@@ -134,9 +134,10 @@ impl Brain {
                     .filter(|h| !h.is_empty() && *h != "default")
                     .map(str::to_owned)
             };
-            let turn_harness = set(&harness)
-                .or_else(|| choice.harness.clone())
-                .unwrap_or_else(|| s.harness.clone());
+            if let Some(h) = &harness {
+                choice.set_turn_harness(h, Some(&s.harness));
+            }
+            let turn_harness = choice.harness.as_deref().unwrap_or(&s.harness);
             // The compactor's family after this set: the set harness's, else
             // the turns' (compaction follows the turns' harness,
             // compactor_follow.rs).
@@ -144,9 +145,9 @@ impl Brain {
                 Some(_) => set(&compactor_harness),
                 None => choice.compactor_harness.clone(),
             }
-            .map_or_else(|| self.family_of(&turn_harness), |h| self.family_of(&h));
+            .map_or_else(|| self.family_of(turn_harness), |h| self.family_of(&h));
             for (value, family) in [
-                (&speed, self.family_of(&turn_harness)),
+                (&speed, self.family_of(turn_harness)),
                 (&compactor_speed, compactor_family),
             ] {
                 if let Some(v) = value.as_deref()
@@ -190,7 +191,6 @@ impl Brain {
             probe.extend(set(&harness));
             let summary = set(&compactor_harness);
             let editing_summary = compactor_harness.is_some() || compactor_model.is_some();
-            apply(&mut choice.harness, harness);
             apply(&mut choice.model, model);
             apply(&mut choice.effort, effort);
             apply(&mut choice.speed, speed);

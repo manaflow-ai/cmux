@@ -421,6 +421,23 @@ pub fn resolve(
     }
 }
 
+impl EngineChoice {
+    /// Model, effort and speed are scoped to the turn harness. Apply the
+    /// new harness first so explicit options in the same edit still win.
+    pub(crate) fn set_turn_harness(&mut self, value: &str, default: Option<&str>) {
+        let next = match value.trim() {
+            "" | "default" => None,
+            h => Some(h),
+        };
+        if next.or(default) != self.harness.as_deref().or(default) {
+            self.model = None;
+            self.effort = None;
+            self.speed = None;
+        }
+        self.harness = next.map(str::to_owned);
+    }
+}
+
 /// `engine set` flags over the current choice: `--harness`, `--model`,
 /// `--effort`, `--compactor-harness`, `--compactor-model`, `--speed`,
 /// `--compactor-speed`, and the reaction classifier's
@@ -437,8 +454,11 @@ pub fn apply_flags(
         changed = true;
         choice = apply_preset(choice, preset)?;
     }
+    if let Some(harness) = flags.value("harness") {
+        changed = true;
+        choice.set_turn_harness(harness, None);
+    }
     for (key, field) in [
-        ("harness", &mut choice.harness),
         ("model", &mut choice.model),
         ("effort", &mut choice.effort),
         ("compactor-harness", &mut choice.compactor_harness),

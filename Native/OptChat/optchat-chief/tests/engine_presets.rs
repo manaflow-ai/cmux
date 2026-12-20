@@ -119,3 +119,47 @@ fn summary_settings_explain_when_a_change_applies() {
     assert_eq!(saved.harness, None);
     assert_eq!(saved.speed, None);
 }
+
+#[test]
+fn changing_harness_resets_only_the_previous_turn_options() {
+    let mut prior = busy();
+    prior.compactor_model = Some("direct:morph-ultra/morph-dsv41flash".into());
+    prior.compactor_harness = Some("pi".into());
+    let unchanged = set(prior.clone(), &["--harness", "opencode"]).unwrap();
+    assert_eq!(unchanged.model, prior.model);
+    assert_eq!(unchanged.speed, prior.speed);
+    assert_eq!(unchanged.effort, prior.effort);
+
+    let changed = set(prior.clone(), &["--harness", " claude "]).unwrap();
+    assert_eq!(changed.harness.as_deref(), Some("claude"));
+    assert_eq!(changed.model, None);
+    assert_eq!(changed.speed, None);
+    assert_eq!(changed.effort, None);
+    assert_eq!(changed.compactor_harness, prior.compactor_harness);
+    assert_eq!(changed.compactor_model, prior.compactor_model);
+    assert_eq!(changed.compactor_speed, prior.compactor_speed);
+    assert_eq!(changed.classifier_model, prior.classifier_model);
+
+    let explicit = set(
+        prior.clone(),
+        &[
+            "--harness",
+            "codex",
+            "--model",
+            "gpt-6.3-astra",
+            "--effort",
+            "medium",
+            "--speed",
+            "fast",
+        ],
+    )
+    .unwrap();
+    assert_eq!(explicit.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(explicit.effort.as_deref(), Some("medium"));
+    assert_eq!(explicit.speed.as_deref(), Some("fast"));
+    let reset = set(prior, &["--harness", "default"]).unwrap();
+    assert_eq!(reset.harness, None);
+    assert_eq!(reset.model, None);
+    assert_eq!(reset.speed, None);
+    assert_eq!(reset.effort, None);
+}
