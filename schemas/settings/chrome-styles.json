@@ -56,28 +56,6 @@
   },
   "styles": [
     {
-      "id": "classic",
-      "actionName": "classic",
-      "title": "Classic",
-      "symbol": "macwindow",
-      "keywords": [
-        "classic",
-        "previous",
-        "legacy",
-        "rounded",
-        "card",
-        "dividers"
-      ],
-      "summary": "The previous cmux window arrangement with a rounded main pane, dividers and a sidebar line.",
-      "implies": {
-        "chrome.mainPane.curved": true,
-        "layout.paneSeparation": "dividers",
-        "sidebar.border": true,
-        "appearance.sidebarSurface": "same",
-        "chrome.mainPane.borderlessStep": 0
-      }
-    },
-    {
       "id": "flat",
       "actionName": "flat",
       "title": "Flat",
@@ -138,6 +116,28 @@
         "chrome.mainPane.curved": true,
         "layout.paneSeparation": "dividers",
         "sidebar.border": false,
+        "appearance.sidebarSurface": "same",
+        "chrome.mainPane.borderlessStep": 0
+      }
+    },
+    {
+      "id": "classic",
+      "actionName": "classic",
+      "title": "Classic",
+      "symbol": "macwindow",
+      "keywords": [
+        "classic",
+        "previous",
+        "legacy",
+        "rounded",
+        "card",
+        "dividers"
+      ],
+      "summary": "One rounded main pane with split dividers and a sidebar line on a shared background.",
+      "implies": {
+        "chrome.mainPane.curved": true,
+        "layout.paneSeparation": "dividers",
+        "sidebar.border": true,
         "appearance.sidebarSurface": "same",
         "chrome.mainPane.borderlessStep": 0
       }

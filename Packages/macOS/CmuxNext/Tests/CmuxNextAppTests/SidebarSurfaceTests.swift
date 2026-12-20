@@ -194,7 +194,7 @@ extension MainPaneGutterSuites {
             #expect(same(mainPaneBackground(root), pane))
         }
 
-        /// Every window style draws the sidebar on one surface (`flat` with a hairline on its edge;
+        /// Every window style draws the sidebar on one surface (`flat` and `classic` with a hairline on its edge;
         /// `shell` and `connected-tab-sheet` without a straight sidebar line).
         @Test(arguments: ChromeStyle.allCases)
         func everyWindowStyleDrawsTheSidebarOnTheWindowsColor(style: ChromeStyle) async {
@@ -206,7 +206,7 @@ extension MainPaneGutterSuites {
             let surface = root.themeTokens.surfaceBackground.withAlpha(1)
             await settle(root) { same(sidebarBackground(root), surface) }
             #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), the window \(surface)")
-            if style == .flat {
+            if style == .flat || style == .classic {
                 #expect(Metrics.sidebarBorderWidth > 0, "\(style): the sidebar shows no edge line")
                 #expect(Metrics.sidebarBorderWidth <= 1, "\(style): the sidebar line is \(Metrics.sidebarBorderWidth) pt, not a hairline")
             } else {

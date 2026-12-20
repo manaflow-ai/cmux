@@ -9,17 +9,6 @@ const GROUP: &str = "ChromeStyleActionCatalog";
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
     Action {
-        id: "appearance.chromeStyle.classic",
-        group: GROUP,
-        title: t("SettingsActions", "action.appearance.chromeStyle.classic", "Window Style: Classic"),
-        keywords: &["window", "style", "chrome", "appearance", "look", "classic", "previous", "legacy", "rounded", "card", "dividers"],
-        category: "settings",
-        symbol: "macwindow",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "settings window-style-classic",
-        ..Action::DEFAULT
-    },
-    Action {
         id: "appearance.chromeStyle.flat",
         group: GROUP,
         title: t("SettingsActions", "action.appearance.chromeStyle.flat", "Window Style: Flat"),
@@ -50,6 +39,17 @@ pub static ACTIONS: &[Action] = &[
         symbol: "rectangle.topthird.inset.filled",
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
         cli_name: "settings window-style-connected-tab-sheet",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "appearance.chromeStyle.classic",
+        group: GROUP,
+        title: t("SettingsActions", "action.appearance.chromeStyle.classic", "Window Style: Classic"),
+        keywords: &["window", "style", "chrome", "appearance", "look", "classic", "previous", "legacy", "rounded", "card", "dividers"],
+        category: "settings",
+        symbol: "macwindow",
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
+        cli_name: "settings window-style-classic",
         ..Action::DEFAULT
     },
 ];

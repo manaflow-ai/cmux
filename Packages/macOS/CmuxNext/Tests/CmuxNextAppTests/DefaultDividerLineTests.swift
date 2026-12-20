@@ -70,13 +70,41 @@ extension MainPaneGutterSuites {
                 #expect(lines.right, "the right split shows its line at rest")
                 #expect(lines.rightBottom, "the right bottom split shows its line at rest")
             }
+        }
 
+        @Test func classicUsesOneRoundedPaneAndRespectsOverrides() {
             let classic = snapshot(["appearance": .object(["chromeStyle": .string("classic")])])
             #expect(classic.chromeStyle == .classic)
+            #expect(ChromeStyleSetting.fileValue(.classic) == .string("classic"))
+            #expect(ChromeStyleSetting.fileValue(.flat) == nil)
+            #expect(SidebarSurfaceSetting.effective(in: classic) == .same)
             with(classic) {
+                #expect(!CornerFlush.isShellActive)
+                #expect(Metrics.cardEdgeIsSidebarSeam)
                 #expect(Metrics.mainPaneCurved, "Classic keeps the previous rounded main pane")
                 #expect(Metrics.paneSeparation == .dividers, "Classic keeps the previous divider separation")
                 #expect(Metrics.sidebarBorderWidth > 0, "Classic keeps the sidebar's faint line")
+                let lines = restingLines()
+                #expect(lines.right && lines.rightBottom)
+            }
+
+            let overridden = snapshot([
+                "appearance": .object(["chromeStyle": .string("classic"), "sidebarSurface": .string("separate")]),
+                "sidebar": .object(["border": .bool(false)]),
+                "layout": .object(["paneSeparation": .string("none")]),
+            ])
+            #expect(SidebarSurfaceSetting.effective(in: overridden) == .separate)
+            with(overridden) {
+                #expect(Metrics.sidebarBorderWidth == 0)
+                #expect(!LayoutStyle().applyingDesignMetrics().showsDividerLine)
+            }
+        }
+
+        @Test func unknownStylesFallBackToFlatWithADiagnostic() {
+            for value in [JSONValue.string("unknown"), .bool(true)] {
+                let file = snapshot(["appearance": .object(["chromeStyle": value])])
+                #expect(file.chromeStyle == .flat)
+                #expect(file.diagnostics.contains { $0.path == "appearance.chromeStyle" })
             }
         }
 
