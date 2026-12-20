@@ -134,7 +134,15 @@ public final class MetalTranscriptNSView: NSView {
         updatePalette()
     }
 
+    /// Runs before the palette is rebuilt for a new appearance: the host updates what the presenter's palette reads
+    /// (its theme's selection colour).
+    public var willUpdatePalette: (() -> Void)?
+
+    /// Rebuilds the palette after the presenter's colours changed.
+    public func refreshPalette() { updatePalette() }
+
     private func updatePalette() {
+        willUpdatePalette?()
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         surface.setDark(dark)
         setNeedsRedraw()

@@ -284,7 +284,10 @@ final class TranscriptRenderer {
         }
         // Selection.
         if let selection = overlay.selection, !selection.isEmpty {
-            let selectionColor = color(.selection)
+            // Fit to what its two ends sit on, as the pane's adaptive `::selection` (a prompt bubble darkens it).
+            let ends = [selection.lower.block, selection.upper.block].filter { document.blocks.indices.contains($0) }
+                .map { (item: document.items[Int(document.blocks[$0].item)], block: document.blocks[$0].kind) }
+            let selectionColor = color(document.presenter.selectionColor(ends: ends))
             for block in visible {
                 // What the page makes unselectable (`user-select: none`: a "Worked for" label, a tool call's header
                 // button, its "more" row, chrome) shows no highlight, as copy leaves it out (verifier on 71af9a2).

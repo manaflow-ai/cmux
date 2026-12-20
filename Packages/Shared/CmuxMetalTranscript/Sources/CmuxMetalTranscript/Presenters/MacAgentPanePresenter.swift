@@ -2,6 +2,7 @@ import CmuxMetalTranscriptCore
 import CoreGraphics
 import CoreText
 import Foundation
+import os
 #if os(macOS)
 import AppKit
 #else
@@ -40,13 +41,25 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let prose: LineHeight = .fixed(22.75)
     let caption = MacAgentPanePresenter.system(12, bold: false)
 
-    /// The theme's selection colour (`--cmux-text-selection`, the host's `Palette.textSelection`) in light and dark.
-    public let selectionBase: (light: RGBA, dark: RGBA)
+    /// The theme's selection colour (`--cmux-text-selection`) in light and dark. The host sets it from the pane's own
+    /// theme (``setSelectionBase(_:)``), the value its page gets, then redraws with the palette.
+    public var selectionBase: (light: RGBA, dark: RGBA) { base.withLock { $0 } }
+    private let base: OSAllocatedUnfairLock<(light: RGBA, dark: RGBA)>
 
     /// `selectionBase` defaults to the default theme's (measured: #ACD9FF light, #3E6289 dark).
     public init(detail: Detail = .normal, selectionBase: (light: RGBA, dark: RGBA)? = nil) {
         self.detail = detail
-        self.selectionBase = selectionBase ?? (RGBA(hex: 0xACD9FF), RGBA(hex: 0x3E6289))
+        base = OSAllocatedUnfairLock(initialState: selectionBase ?? (RGBA(hex: 0xACD9FF), RGBA(hex: 0x3E6289)))
+    }
+
+    /// Whether the base changed (the host then refreshes the palette).
+    @discardableResult
+    public func setSelectionBase(_ new: (light: RGBA, dark: RGBA)) -> Bool {
+        base.withLock { state in
+            guard state.light != new.light || state.dark != new.dark else { return false }
+            state = new
+            return true
+        }
     }
 
     public func palette(dark: Bool) -> TranscriptPalette {
