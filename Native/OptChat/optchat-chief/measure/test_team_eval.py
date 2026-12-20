@@ -2,10 +2,12 @@
 """team_eval.py's numbers that need no model: python3 -m unittest test_team_eval (from measure/)."""
 import importlib.util
 import json
+import multiprocessing
 import os
 import select
 import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -43,7 +45,94 @@ def msg(i, author, text, key="k"):
             "parts": [{"type": "text", "text": text}]}
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class TimelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TimelineTests:
+            _ensure_fork_pool()
+
+    @_fork_case("TimelineTests")
     def test_a_receipt_is_the_first_reply_but_not_the_first_chief_reply(self):
         sent = {"brief": 1000, "status": 5000}
         messages = [
@@ -61,11 +150,13 @@ class TimelineTests(unittest.TestCase):
         self.assertTrue(t["status"]["first_reply_is_receipt"])
         self.assertEqual(t["status"]["first_chief_reply_ms"], 60000)
 
+    @_fork_case("TimelineTests")
     def test_messages_seen_in_the_same_ms_keep_their_order(self):
         messages = [msg(1, "user_local", "hi"), msg(2, "agent_mux", "a"), msg(3, "agent_mux", "b")]
         t = team_eval.timeline({"brief": 1000}, messages, {"m1": 1000, "m2": 2000, "m3": 2000})
         self.assertEqual(t["brief"]["first_reply_ms"], 1000)
 
+    @_fork_case("TimelineTests")
     def test_no_reply_is_none(self):
         t = team_eval.timeline({"brief": 1000}, [msg(1, "user_local", "hi")], {"m1": 1000})
         self.assertIsNone(t["brief"]["first_reply_ms"])
@@ -73,6 +164,12 @@ class TimelineTests(unittest.TestCase):
 
 
 class CostAndLeakTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is CostAndLeakTests:
+            _ensure_fork_pool()
+
+    @_fork_case("CostAndLeakTests")
     def test_cost_counts_each_sessions_rise(self):
         # Running totals: the Chief's one session 0.5 -> 0.8, then a restart at 0.25;
         # subagent a1 0.5 -> 1.25, a2 0.25; a compactor node is its own process.
@@ -82,6 +179,7 @@ class CostAndLeakTests(unittest.TestCase):
               {"ev": "turn.start"}, {"ev": "turn.end", "cost_usd": None}, {"ev": "turn.end", "cost_usd": 0.25}]
         self.assertEqual(team_eval.trace_cost(ev), {"turns": 1.0, "subagents": 1.5, "compactor": 0.01, "all": 2.51})
 
+    @_fork_case("CostAndLeakTests")
     def test_a_mention_of_the_reference_is_a_leak(self):
         task = {"reference_pr": 22727, "reference": "26b1262ade8e52580112d39180286cc89e0ab7d6"}
         hits = team_eval.leak_hits([("message", "see #22727"), ("diff", "+ nothing"), ("stub", "26b1262ad"),
@@ -89,6 +187,7 @@ class CostAndLeakTests(unittest.TestCase):
                                     ("tool", "git show 26b1262ade8e52580112d39180286cc89e0ab7d6")], task)
         self.assertEqual([h["where"] for h in hits], ["message", "stub", "tool"])
 
+    @_fork_case("CostAndLeakTests")
     def test_the_stub_logs_valid_json(self):
         import tempfile
         d = tempfile.mkdtemp()
@@ -100,6 +199,12 @@ class CostAndLeakTests(unittest.TestCase):
 
 
 class TaskFileTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TaskFileTests:
+            _ensure_fork_pool()
+
+    @_fork_case("TaskFileTests")
     def test_every_task_is_complete_and_its_commits_exist(self):
         tasks = load(os.path.join(HERE, "team_eval_tasks.json"))["tasks"]
         self.assertTrue(tasks)
@@ -118,6 +223,12 @@ class TaskFileTests(unittest.TestCase):
 
 
 class LossyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is LossyTests:
+            _ensure_fork_pool()
+
+    @_fork_case("LossyTests")
     def test_assistant_text_blocks_are_the_agents_messages(self):
         events = [
             (1000, {"type": "eval.sent", "key": "te-brief-1", "text": "fix it"}),
@@ -137,6 +248,12 @@ class LossyTests(unittest.TestCase):
 
 
 class ArmTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ArmTests:
+            _ensure_fork_pool()
+
+    @_fork_case("ArmTests")
     def test_heads_down_has_no_team_tools_and_no_receipts(self):
         self.assertEqual(team_eval.ARMS["A"]["tools"], "")
         self.assertEqual(team_eval.ARMS["A"]["grace"], "0")
@@ -146,6 +263,12 @@ class ArmTests(unittest.TestCase):
 
 
 class SpendTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is SpendTests:
+            _ensure_fork_pool()
+
+    @_fork_case("SpendTests")
     def test_a_transcript_counts_each_message_once_and_grows_live(self):
         import tempfile
         d = tempfile.mkdtemp()
@@ -161,12 +284,14 @@ class SpendTests(unittest.TestCase):
             fh.write(line("m2", 0) + '{"type": "assistant", "message": {"id": "m3"')  # m3 is half written
         self.assertAlmostEqual(meter.usd(), (2000 * 5 + 1000 * 25) / 1e6)
 
+    @_fork_case("SpendTests")
     def test_an_unknown_model_is_priced_as_the_dearest_and_cache_writes_by_ttl(self):
         u = {"cache_creation_input_tokens": 10**6, "cache_creation": {"ephemeral_5m_input_tokens": 10**6}}
         self.assertEqual(team_eval.usage_usd("claude-opus-5-5", u), 6.25)
         self.assertEqual(team_eval.usage_usd("claude-opus-5-5", {"cache_creation_input_tokens": 10**6}), 10.0)
         self.assertEqual(team_eval.usage_usd("some-new-model", {"output_tokens": 10**6}), 25.0)
 
+    @_fork_case("SpendTests")
     def test_the_ledger_never_lets_the_eval_pass_its_cap(self):
         import tempfile
         path = os.path.join(tempfile.mkdtemp(), "ledger.json")
@@ -186,19 +311,27 @@ class SpendTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             team_eval.Ledger(path, 800)                             # one cap per eval
 
+    @_fork_case("SpendTests")
     def test_step_spend_reads_the_higher_of_trace_and_live(self):
         out = 'x\nTEAM-EVAL {"cost_usd": {"all": 4.0, "live": 4.5}}\n'
         self.assertEqual(team_eval.step_spend(out), 4.5)
         self.assertIsNone(team_eval.step_spend("no line"))
 
+    @_fork_case("SpendTests")
     def test_followup_skew(self):
         task = {"followups": [{"id": "status", "at": 120}, {"id": "scope", "at": 360}]}
         self.assertEqual(team_eval.followup_skew({"brief": 1000, "status": 121500}, task), {"status": 0.5})
 
 
 class PinTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is PinTests:
+            _ensure_fork_pool()
+
     ENV = dict(team_eval.PIN_ENV)
 
+    @_fork_case("PinTests")
     def test_opus_medium_everywhere_passes_and_the_compactor_is_recorded_apart(self):
         ev = [{"ev": "request", "turn": "t1", "model": "claude-opus-5-5"},
               {"ev": "turn.end", "model": "claude-opus-5-5", "effort": "medium"},
@@ -207,6 +340,7 @@ class PinTests(unittest.TestCase):
         self.assertTrue(p["ok"], p)
         self.assertEqual(p["compactor_models"], ["claude-haiku-5-5"])
 
+    @_fork_case("PinTests")
     def test_another_model_effort_or_env_fails(self):
         self.assertFalse(team_eval.pin_check(self.ENV, {"claude-sonnet-5-5"})["ok"])
         self.assertFalse(team_eval.pin_check(self.ENV, set(), [{"ev": "turn.end", "model": "claude-opus-5-5",
@@ -215,6 +349,7 @@ class PinTests(unittest.TestCase):
         self.assertFalse(team_eval.pin_check(self.ENV, set())["ok"])  # nothing answered: unproven
         self.assertFalse(team_eval.is_pinned_model("claude-opus-5-55"))
 
+    @_fork_case("PinTests")
     def test_a_spawn_at_another_effort_fails_and_compactor_requests_do_not(self):
         ok = [{"ev": "turn.end", "model": "claude-opus-5-5", "effort": "medium"},
               {"ev": "request", "node": "5236+4", "model": "claude-haiku-5-5"}]  # a compactor node's request
@@ -284,6 +419,12 @@ for n, line in enumerate(sys.stdin):
 class LossyRunTests(unittest.TestCase):
     """The whole arm L loop, with a fake claude on a one-file repo (a few seconds)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is LossyRunTests:
+            _ensure_fork_pool()
+
+
     def run_l(self, model):
         import tempfile
         d = tempfile.mkdtemp(prefix="te-test.", dir="/tmp")
@@ -315,6 +456,7 @@ class LossyRunTests(unittest.TestCase):
                            env=env, capture_output=True, text=True, timeout=120)
         return r, load(os.path.join(d, "out", "run.json"))
 
+    @_fork_case("LossyRunTests")
     def test_a_pinned_run_ends_idle_with_its_timeline_cost_diff_and_stub_calls(self):
         r, run = self.run_l("claude-opus-5-5")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -342,6 +484,7 @@ class LossyRunTests(unittest.TestCase):
         self.assertEqual(len(live), 1)  # printed as claude's stdout was read, once per request id
         self.assertEqual(json.loads(live[0][len("TEAM-EVAL-RATELIMIT "):])["headroom"], 0.47)
 
+    @_fork_case("LossyRunTests")
     def test_another_model_stops_the_run_and_fails_it(self):
         r, run = self.run_l("claude-sonnet-5-5")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
@@ -350,6 +493,12 @@ class LossyRunTests(unittest.TestCase):
 
 
 class CampaignOutcomeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is CampaignOutcomeTests:
+            _ensure_fork_pool()
+
+    @_fork_case("CampaignOutcomeTests")
     def test_a_void_attempt_costs_nothing_and_its_run_may_run_again(self):
         import tempfile
         led = team_eval.Ledger(os.path.join(tempfile.mkdtemp(), "l.json"), 60)
@@ -390,48 +539,58 @@ class CampaignOutcomeTests(unittest.TestCase):
             os.environ["PATH"] = path
         return team_eval.Ledger(opts.ledger, opts.cap_usd)
 
+    @_fork_case("CampaignOutcomeTests")
     def test_a_step_the_controller_refused_is_void(self):
         led = self.campaign_with("cmux-ci: controller HTTP 400: invalid ci-step: script is not on the ci-step allowlist", 1)
         self.assertEqual(led.committed(), 0)
 
+    @_fork_case("CampaignOutcomeTests")
     def test_a_step_with_no_id_and_no_refusal_keeps_its_reservation(self):
         led = self.campaign_with("cmux-ci: connection reset", 1)
         self.assertEqual(led.committed(), 37)
 
+    @_fork_case("CampaignOutcomeTests")
     def test_a_refusal_after_the_step_existed_keeps_its_reservation(self):
         led = self.campaign_with("cmux-ci: step s1 (exclusive, key x-A)\ncmux-ci: controller HTTP 404: no such step", 1)
         self.assertEqual(led.committed(), 37)
 
+    @_fork_case("CampaignOutcomeTests")
     def test_each_step_runs_on_a_named_worker(self):
         self.campaign_with("cmux-ci: controller HTTP 400: no", 1, arm=["A", "B", "B2"], parallel=3, worker=["m1", "m2"])
         runs = [c.split() for c in read(self.calls).splitlines() if c.startswith("run ")]
         self.assertEqual(len(runs), 3)
         self.assertTrue(all(c[c.index("--target-worker") + 1] in ("m1", "m2") for c in runs))
 
+    @_fork_case("CampaignOutcomeTests")
     def test_an_unknown_worker_stops_the_campaign_before_any_reservation(self):
         with self.assertRaises(SystemExit):
             self.campaign_with("", 0, worker=["m1", "typo"])
 
+    @_fork_case("CampaignOutcomeTests")
     def test_a_listed_but_offline_worker_stops_the_campaign_before_any_reservation(self):
         with self.assertRaises(SystemExit) as e:
             self.campaign_with("", 0, worker=["m1"], workers={"m1": {"last_seen": "2026-09-25T00:00:00Z"}})
         self.assertIn("not live", str(e.exception))
         self.assertEqual(read(self.calls), "workers\n")
 
+    @_fork_case("CampaignOutcomeTests")
     def test_a_worker_seen_with_a_short_fraction_is_live(self):
         from datetime import datetime, timezone
         seen = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + ".73317Z"
         self.campaign_with("cmux-ci: controller HTTP 400: no", 1, worker=["m1"], workers={"m1": {"last_seen": seen}})
         self.assertIn("--target-worker m1", read(self.calls))
 
+    @_fork_case("CampaignOutcomeTests")
     def test_each_step_carries_the_extra_labels(self):
         self.campaign_with("cmux-ci: controller HTTP 400: no", 1, worker=["m1"], label=["measure", "bench"])
         self.assertIn("--label=measure --label=bench --target-worker m1", read(self.calls))
 
+    @_fork_case("CampaignOutcomeTests")
     def test_no_worker_means_no_target(self):
         self.campaign_with("cmux-ci: controller HTTP 400: no", 1)
         self.assertNotIn("--target-worker", read(self.calls))
 
+    @_fork_case("CampaignOutcomeTests")
     def test_a_short_ref_is_refused_before_any_reservation(self):
         import argparse
         self.assertEqual(team_eval.full_sha("a" * 40), "a" * 40)
@@ -439,10 +598,12 @@ class CampaignOutcomeTests(unittest.TestCase):
             with self.assertRaises(argparse.ArgumentTypeError):
                 team_eval.full_sha(bad)
 
+    @_fork_case("CampaignOutcomeTests")
     def test_a_409_for_an_existing_key_keeps_its_reservation(self):
         led = self.campaign_with("cmux-ci: controller HTTP 409: step_key already names a different step", 1)
         self.assertEqual(led.committed(), 37)
 
+    @_fork_case("CampaignOutcomeTests")
     def test_the_scorer_excludes_failed_and_off_pin_runs(self):
         import team_eval_score
         self.assertIsNone(team_eval_score.excluded({"ok": True, "failed": [], "pin": {"ok": True}}))
@@ -451,6 +612,12 @@ class CampaignOutcomeTests(unittest.TestCase):
 
 
 class StallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is StallTests:
+            _ensure_fork_pool()
+
+    @_fork_case("StallTests")
     def test_waits_first_replies_and_busy_messages_are_summed_per_run(self):
         sent = {"brief": 0, "status": 60000, "scope": 120000, "side": 180000}
         starts = {"brief": 1000, "status": 75000, "scope": 121000, "side": None}  # side never started
@@ -470,6 +637,7 @@ class StallTests(unittest.TestCase):
         self.assertEqual(s["busy"]["first_reply_p50_s"], 90.0)
         self.assertEqual(s["busy"]["unknown"], 1)
 
+    @_fork_case("StallTests")
     def test_a_reply_is_credited_only_after_its_prompt_started_and_the_earlier_ones_reply(self):
         msgs = [msg(1, "user_local", "fix it"), msg(2, "agent_mux", "On it."), msg(3, "user_local", "status?"),
                 msg(4, "agent_mux", "Done with the fix."), msg(5, "user_local", "and x?"),
@@ -483,6 +651,7 @@ class StallTests(unittest.TestCase):
         self.assertEqual(got, {"brief": (1000, False), "status": (40000, False), "scope": (None, False),
                                "side": (None, True)})
 
+    @_fork_case("StallTests")
     def test_two_replies_seen_in_one_poll_go_to_two_prompts(self):
         msgs = [msg(1, "user_local", "fix it"), msg(2, "user_local", "status?"),
                 msg(3, "agent_mux", "Fixed."), msg(4, "agent_mux", "Status: done.")]
@@ -490,6 +659,7 @@ class StallTests(unittest.TestCase):
         got = team_eval.attributed_replies({"brief": 1000, "f1": 2000}, {"brief": 1100, "f1": 2100}, msgs, arrivals)
         self.assertEqual(got, {"brief": (8000, False), "f1": (7000, False)})
 
+    @_fork_case("StallTests")
     def test_a_message_with_no_seq_does_not_break_the_order(self):
         msgs = [msg(1, "user_local", "fix it"), dict(msg(2, "agent_mux", "On it."), seq=None),
                 msg(3, "agent_mux", "Done.")]
@@ -497,12 +667,14 @@ class StallTests(unittest.TestCase):
                                            {"m2": 2000, "m3": 2000})
         self.assertEqual(got, {"brief": (1000, False), "f1": (500, False)})
 
+    @_fork_case("StallTests")
     def test_a_resumed_subagent_runs_again(self):
         ev = [{"ts": 1, "ev": "subagent.start", "id": "a"}, {"ts": 2, "ev": "subagent.done", "id": "a"},
               {"ts": 3, "ev": "subagent.resume", "id": "a"}]
         self.assertEqual(team_eval.chief_state(ev, 2)[1], 0)
         self.assertEqual(team_eval.chief_state(ev, 3)[1], 1)
 
+    @_fork_case("StallTests")
     def test_the_chief_state_comes_from_the_trace_at_the_send(self):
         ev = [{"ts": 10, "ev": "turn.start"}] + [{"ts": 20 + i, "ev": "subagent.start", "id": f"a{i}"} for i in range(6)]
         ev += [{"ts": 40, "ev": "subagent.done", "id": "a0"}, {"ts": 50, "ev": "turn.end"}]
@@ -511,6 +683,7 @@ class StallTests(unittest.TestCase):
         self.assertEqual(team_eval.chief_state(ev, 45), (True, 5))
         self.assertEqual(team_eval.chief_state(ev, 60), (False, 5))
 
+    @_fork_case("StallTests")
     def test_the_chief_starts_a_message_when_its_read_cursor_reaches_it(self):
         messages = [{"seq": 1, "client_msg_id": "te-brief-1"}, {"seq": 3, "client_msg_id": "te-status-2"},
                     {"seq": 5, "client_msg_id": "te-scope-3"}]
@@ -519,6 +692,7 @@ class StallTests(unittest.TestCase):
                                       messages, log)
         self.assertEqual(got, {"brief": 900, "status": 7000, "scope": None})
 
+    @_fork_case("StallTests")
     def test_arm_l_starts_a_message_at_its_echo_and_is_mid_turn_until_a_result(self):
         events = [(1000, {"type": "eval.sent"}), (1200, {"type": "user", "isReplay": True, "uuid": "u1"}),
                   (3000, {"type": "result"}), (4000, {"type": "eval.sent"}),
@@ -530,6 +704,7 @@ class StallTests(unittest.TestCase):
         self.assertEqual(team_eval.lossy_state(events, 3500), (False, 0))
         self.assertEqual(team_eval.lossy_state(events, 5000), (True, 0))
 
+    @_fork_case("StallTests")
     def test_the_scorer_reports_stalls_and_tokens_per_run_and_per_arm(self):
         import argparse
         import shutil
@@ -568,6 +743,12 @@ class StallTests(unittest.TestCase):
 
 
 class SteerArmTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is SteerArmTests:
+            _ensure_fork_pool()
+
+    @_fork_case("SteerArmTests")
     def test_a_steer_is_arm_a_with_the_owners_stop(self):
         a, s = team_eval.ARMS["A"], team_eval.ARMS["A-steer"]
         self.assertEqual({k: v for k, v in s.items() if k != "interrupt"}, a)
@@ -575,6 +756,7 @@ class SteerArmTests(unittest.TestCase):
         self.assertFalse(a.get("interrupt"))
         self.assertIn("A-steer", team_eval.CAMPAIGN_ARMS)
 
+    @_fork_case("SteerArmTests")
     def test_the_step_script_takes_the_arm(self):
         script = os.path.join(HERE, "..", "..", "..", "..", "scripts", "measure", "team-eval.sh")
         args = ["base_url=http://h:1", "task=t", "budget=0"]
@@ -585,6 +767,12 @@ class SteerArmTests(unittest.TestCase):
 
 
 class TokenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TokenTests:
+            _ensure_fork_pool()
+
+    @_fork_case("TokenTests")
     def test_tokens_come_from_transcripts_and_compactor_nodes(self):
         import tempfile
         d = tempfile.mkdtemp()
@@ -598,6 +786,7 @@ class TokenTests(unittest.TestCase):
         ev = [{"ev": "node", "usage": {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4}}, {"ev": "turn.end"}]
         self.assertEqual(team_eval.node_tokens(ev)["total"], 10)
 
+    @_fork_case("TokenTests")
     def test_a_ledger_with_no_cap_reserves_the_run_budget_and_sums_tokens(self):
         import tempfile
         path = os.path.join(tempfile.mkdtemp(), "l.json")
@@ -622,12 +811,19 @@ TEAM_EVAL_LINE = {"cost_usd": {"all": 3.0, "live": 3.5}, "failed": [], "ok": Tru
 class CampaignTests(unittest.TestCase):
     """The campaign's scheduler with a fake cmux-ci whose `run` prints a TEAM-EVAL line."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is CampaignTests:
+            _ensure_fork_pool()
+
+
     campaign_with = CampaignOutcomeTests.campaign_with
 
     def fake_run(self, body=""):
         return ("[ \"$1\" = run ] && { " + body + " echo 'cmux-ci: step s1 (exclusive)' >&2; "
                 f"echo 'TEAM-EVAL {json.dumps(TEAM_EVAL_LINE)}'; exit 0; }}\n")
 
+    @_fork_case("CampaignTests")
     def test_a_steps_tokens_and_reading_go_in_the_ledger_and_the_output(self):
         import contextlib
         import io
@@ -640,6 +836,7 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("ok, 26 tokens, spent $3.50; used 26 tokens, committed $3.50", buf.getvalue())
         self.assertNotIn(" of $", buf.getvalue())
 
+    @_fork_case("CampaignTests")
     def test_no_more_than_max_concurrent_steps_run_at_once(self):
         stamp = "/usr/bin/python3 -c 'import time; print(time.time())'"
         body = (f"echo start $({stamp}) >> {{d}}/spans; sleep 0.4; echo end $({stamp}) >> {{d}}/spans;")
@@ -653,6 +850,7 @@ class CampaignTests(unittest.TestCase):
             most = max(most, now)
         self.assertEqual(most, 2)
 
+    @_fork_case("CampaignTests")
     def test_low_headroom_pauses_new_steps_until_it_comes_back(self):
         import contextlib
         import io
@@ -680,6 +878,12 @@ class CampaignTests(unittest.TestCase):
 
 
 class HeadroomTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is HeadroomTests:
+            _ensure_fork_pool()
+
+    @_fork_case("HeadroomTests")
     def test_the_parser_reads_one_reading_per_response_from_a_real_sample(self):
         rs = team_eval.ratelimit_readings(DEBUG_SAMPLE.splitlines(), at=7)
         self.assertEqual(rs, [{"at": 7, "request_id": "req_010UkMXn2kP8WvvTaLbryLXo", "status": "allowed",
@@ -692,11 +896,13 @@ class HeadroomTests(unittest.TestCase):
         self.assertAlmostEqual(team_eval.reading_headroom(rs[0]), 0.32)
         self.assertEqual(team_eval.ratelimit_readings(["no headers", "}"]), [])
 
+    @_fork_case("HeadroomTests")
     def test_a_7d_status_other_than_allowed_is_no_headroom(self):
         self.assertEqual(team_eval.reading_headroom({"7d_utilization": 0.2, "7d_status": "rejected"}), 0.0)
         self.assertEqual(team_eval.reading_headroom({"7d_utilization": None, "7d_status": "allowed_warning"}), 0.0)
         self.assertIsNone(team_eval.reading_headroom({"7d_utilization": None, "7d_status": None}))
 
+    @_fork_case("HeadroomTests")
     def test_acpmux_session_logs_hold_the_chief_arms_readings(self):
         import tempfile
         home = tempfile.mkdtemp()
@@ -719,6 +925,7 @@ class HeadroomTests(unittest.TestCase):
         return team_eval.Headroom(led, cmd, 0.25, window, max_age, 60, self.logs.append,
                                   sleep=self.slept.append, clock=lambda: now)
 
+    @_fork_case("HeadroomTests")
     def test_the_gate_reads_the_lowest_recent_reading_of_its_window(self):
         r = lambda at, util, status="allowed": {"at": at * 1000, "7d_utilization": util, "7d_status": status}
         g = self.gate([r(9000, 0.9), r(9500, 0.6), r(9900, 0.3)])
@@ -730,6 +937,7 @@ class HeadroomTests(unittest.TestCase):
         g = self.gate([r(9500, 0.1, "rejected"), r(9600, 0.1)])
         self.assertEqual(g.current()[0], 0.0)                   # a refused account has no room
 
+    @_fork_case("HeadroomTests")
     def test_no_recent_reading_and_a_failing_or_garbage_probe_fail_closed(self):
         for cmd, why in (("false", "exit 1"), ("echo lots", "printed 'lots'"), ("echo 1.5", "printed '1.5'")):
             g = self.gate([{"at": 0, "7d_utilization": 0.1, "7d_status": "allowed"}], cmd=cmd)
@@ -750,6 +958,7 @@ class HeadroomTests(unittest.TestCase):
         self.assertIn("failing closed", self.logs[0])
         self.assertIn("resuming", self.logs[1])
 
+    @_fork_case("HeadroomTests")
     def test_old_readings_added_late_never_push_a_fresh_low_one_out(self):
         fresh = {"at": 10000 * 1000, "request_id": "req_low", "7d_utilization": 0.9, "7d_status": "allowed"}
         g = self.gate([fresh], cmd="echo 0.8")
@@ -760,6 +969,7 @@ class HeadroomTests(unittest.TestCase):
         self.assertFalse(g.ok())
         self.assertEqual(g.ledger.readings()[-1]["request_id"], "req_low")  # kept in time order
 
+    @_fork_case("HeadroomTests")
     def test_min_headroom_is_a_fraction(self):
         import argparse
         self.assertEqual(team_eval.fraction("0"), 0.0)
@@ -767,6 +977,7 @@ class HeadroomTests(unittest.TestCase):
             with self.assertRaises(argparse.ArgumentTypeError):
                 team_eval.fraction(bad)
 
+    @_fork_case("HeadroomTests")
     def test_a_live_reading_too_old_for_the_window_is_logged_not_raised(self):
         stale = {"at": 1000, "request_id": "req_old", "7d_utilization": 0.95, "7d_status": "allowed"}
         g = self.gate([stale], cmd="echo 0.9")              # the only reading is 2.7 h old
@@ -777,6 +988,7 @@ class HeadroomTests(unittest.TestCase):
         g.note("k", stale)                                  # out of the window: the newer one is the minimum
         self.assertEqual(self.logs, [])
 
+    @_fork_case("HeadroomTests")
     def test_a_probe_reading_joins_the_window_and_no_command_only_warns(self):
         g = self.gate([], cmd="echo 0.6")
         self.assertEqual(g.wait(), 0.6)
@@ -787,6 +999,7 @@ class HeadroomTests(unittest.TestCase):
         self.assertEqual(len(self.logs), 1)
         self.assertIn("WARNING", self.logs[0])
 
+    @_fork_case("HeadroomTests")
     def test_the_probe_prints_the_headroom_of_a_real_claude_response_or_fails(self):
         import tempfile
         d = tempfile.mkdtemp()
@@ -818,6 +1031,12 @@ class HeadroomTests(unittest.TestCase):
 
 
 class LiveReadingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is LiveReadingTests:
+            _ensure_fork_pool()
+
+    @_fork_case("LiveReadingTests")
     def test_a_reading_is_one_flushed_line_on_stdout_and_the_live_fd_once_per_request(self):
         import contextlib
         import io
@@ -835,6 +1054,7 @@ class LiveReadingTests(unittest.TestCase):
         self.assertTrue(sent.startswith("TEAM-EVAL-RATELIMIT {"))
         self.assertEqual(json.loads(sent.split(" ", 1)[1])["7d_utilization"], 0.53)
 
+    @_fork_case("LiveReadingTests")
     def test_the_follower_reads_appended_bytes_and_new_session_logs_as_they_come(self):
         import queue
         import shutil
@@ -872,6 +1092,7 @@ class LiveReadingTests(unittest.TestCase):
         f.stop()
         self.assertTrue(got.empty())  # each once
 
+    @_fork_case("LiveReadingTests")
     def test_a_failing_callback_or_a_vanished_file_costs_one_pass_not_the_follower(self):
         import queue
         import shutil
@@ -903,6 +1124,7 @@ class LiveReadingTests(unittest.TestCase):
 
     # Without kqueue (Linux) wait_for_change is one sleep of the timeout, as its docstring says.
     @unittest.skipUnless(hasattr(select, "kqueue"), "wait_for_change watches with kqueue (macOS)")
+    @_fork_case("LiveReadingTests")
     def test_wait_for_change_returns_on_a_write_and_at_the_deadline(self):
         import tempfile
         import threading
@@ -917,6 +1139,7 @@ class LiveReadingTests(unittest.TestCase):
         team_eval.wait_for_change([path], 10)
         self.assertLess(time.time() - t, 5)
 
+    @_fork_case("LiveReadingTests")
     def test_a_change_before_the_watch_is_never_waited_for(self):
         import tempfile
         import time
@@ -936,6 +1159,7 @@ class LiveReadingTests(unittest.TestCase):
         team_eval.wait_for_change([path], 0.3, lambda: True)
         self.assertGreaterEqual(time.time() - t, 0.25)
 
+    @_fork_case("LiveReadingTests")
     def test_the_follower_logs_a_kevent_failure_and_closes_its_fds(self):
         import shutil
         import tempfile
@@ -967,6 +1191,7 @@ class LiveReadingTests(unittest.TestCase):
                 os.fstat(fd)
         f.stop()
 
+    @_fork_case("LiveReadingTests")
     def test_the_follower_watches_only_each_sessions_newest_log(self):
         import shutil
         import tempfile
@@ -989,6 +1214,7 @@ class LiveReadingTests(unittest.TestCase):
         f.watched = {}
         f.stop()
 
+    @_fork_case("LiveReadingTests")
     def test_a_live_fd_that_is_not_open_is_dropped(self):
         import tempfile
         d = tempfile.mkdtemp()
@@ -999,6 +1225,11 @@ class LiveReadingTests(unittest.TestCase):
 
 
 class StreamingCampaignTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is StreamingCampaignTests:
+            _ensure_fork_pool()
+
     campaign_with = CampaignOutcomeTests.campaign_with
 
     def reading(self, req, util):
@@ -1013,6 +1244,7 @@ class StreamingCampaignTests(unittest.TestCase):
     def now(self):
         return "$(/usr/bin/python3 -c 'import time; print(int(time.time() * 1000))')"
 
+    @_fork_case("StreamingCampaignTests")
     def test_a_running_steps_readings_reach_the_ledger_while_it_runs(self):
         body = (f"echo 'TEAM-EVAL-RATELIMIT {self.reading('req_live', 0.6)}'; sleep 1.5; "
                 f"echo {self.now()} > {{d}}/ended;")
@@ -1027,6 +1259,7 @@ class StreamingCampaignTests(unittest.TestCase):
         self.assertIn("ok", read(os.path.join(self.d, "out", "team-eval-x-t-A-1-a1", "step.log")))
         self.assertIn("TEAM-EVAL-RATELIMIT", read(os.path.join(self.d, "out", "team-eval-x-t-A-1-a1", "step.log")))
 
+    @_fork_case("StreamingCampaignTests")
     def test_a_step_queued_behind_a_busy_worker_waits_when_a_live_reading_drops_the_headroom(self):
         import contextlib
         import io
@@ -1059,6 +1292,7 @@ class StreamingCampaignTests(unittest.TestCase):
         spans = dict(l.split() for l in read(os.path.join(self.d, "spans")).splitlines())
         self.assertGreater(int(spans["start"]) - int(spans["end"]), 900)  # it waited past the pause
 
+    @_fork_case("StreamingCampaignTests")
     def test_the_pool_lets_max_concurrent_steps_run_whatever_parallel_says(self):
         stamp = "/usr/bin/python3 -c 'import time; print(time.time())'"
         body = f"echo start $({stamp}) >> {{d}}/spans; sleep 1.5; echo end $({stamp}) >> {{d}}/spans;"
@@ -1071,6 +1305,7 @@ class StreamingCampaignTests(unittest.TestCase):
             most = max(most, now)
         self.assertEqual(most, 4)
 
+    @_fork_case("StreamingCampaignTests")
     def test_a_stale_or_bad_live_reading_never_stops_the_step_or_frees_its_worker_early(self):
         import contextlib
         import io
@@ -1088,6 +1323,7 @@ class StreamingCampaignTests(unittest.TestCase):
         self.assertEqual(led.tokens()["total"], 26)
         self.assertIn("ok, 26 tokens", out)
 
+    @_fork_case("StreamingCampaignTests")
     def test_a_stray_byte_in_the_steps_log_never_stops_the_reader(self):
         import contextlib
         import io
@@ -1100,6 +1336,7 @@ class StreamingCampaignTests(unittest.TestCase):
         self.assertEqual(led.tokens()["total"], 26)
         self.assertIn("bad \ufffd byte", read(os.path.join(self.d, "out", "team-eval-x-t-A-1-a1", "step.log")))
 
+    @_fork_case("StreamingCampaignTests")
     def test_a_truncated_team_eval_line_fails_the_attempt_not_the_campaign(self):
         import contextlib
         import io
@@ -1114,6 +1351,7 @@ class StreamingCampaignTests(unittest.TestCase):
         self.assertEqual({a["state"] for a in attempts.values()}, {"unknown"})  # spend unknown: reservation kept
         self.assertTrue(all("did not read" in a["failed"][0] for a in attempts.values()))
 
+    @_fork_case("StreamingCampaignTests")
     def test_the_default_probe_uses_the_steps_route_and_bad_counts_are_refused(self):
         cmd = team_eval.default_headroom_cmd("http://route:9")
         self.assertTrue(cmd.endswith("headroom_probe.py --base-url http://route:9"), cmd)
@@ -1124,6 +1362,9 @@ class StreamingCampaignTests(unittest.TestCase):
                                 flag, "0"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 2, flag)
             self.assertIn(why, r.stderr)
+
+
+_FORK_CLASSES.update({"TimelineTests": TimelineTests, "CostAndLeakTests": CostAndLeakTests, "TaskFileTests": TaskFileTests, "LossyTests": LossyTests, "ArmTests": ArmTests, "SpendTests": SpendTests, "PinTests": PinTests, "LossyRunTests": LossyRunTests, "CampaignOutcomeTests": CampaignOutcomeTests, "StallTests": StallTests, "SteerArmTests": SteerArmTests, "TokenTests": TokenTests, "CampaignTests": CampaignTests, "HeadroomTests": HeadroomTests, "LiveReadingTests": LiveReadingTests, "StreamingCampaignTests": StreamingCampaignTests})
 
 
 if __name__ == "__main__":
