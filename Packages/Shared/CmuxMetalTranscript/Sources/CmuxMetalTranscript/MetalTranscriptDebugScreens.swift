@@ -12,7 +12,9 @@ import Foundation
 /// - `CMUX_METAL_TRANSCRIPT_APPEARANCE=light|dark`.
 public enum MetalTranscriptDebug {
     public static var environment: [String: String] { ProcessInfo.processInfo.environment }
-    public static var isEnabled: Bool { environment["CMUX_METAL_TRANSCRIPT"] == "1" }
+    /// Read once: every agent pane layout and transport delivery asks (a fresh environment copy each time skewed
+    /// the bench builds' numbers).
+    public static let isEnabled: Bool = ProcessInfo.processInfo.environment["CMUX_METAL_TRANSCRIPT"] == "1"
     public static var fixture: String? { environment["CMUX_METAL_TRANSCRIPT_FIXTURE"] }
     public static var benchFixtures: [String]? {
         environment["CMUX_METAL_TRANSCRIPT_BENCH"].map { $0.split(separator: ",").map(String.init) }
@@ -98,7 +100,11 @@ public final class MetalTranscriptDebugWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The window is kept (`isReleasedWhenClosed` false) but its transcript stops: no tick (a stream fixture's
+    /// appends) and, out of the window, no display link.
     public func windowWillClose(_ notification: Notification) {
+        view.onTick = nil
+        view.removeFromSuperview()
         onClose?()
     }
 }
