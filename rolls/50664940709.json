@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50664940709",
+  "recorded_at": "2026-12-20T18:56:18Z",
+  "reason": "cmux-tui 526cda447c29 changes the image's cmux-tui (pinned 4a0e7dc37c26)",
+  "dry_run": false,
+  "cmux_tui": "526cda447c2951bd6707fff87c36e705db13a6dd",
+  "fixes": [
+    {
+      "sha": "59746ab57ae448fdb11f6d1b912f9b42307911d1",
+      "mergedAt": "2026-12-20T18:16:14+00:00",
+      "subject": "perf(rust): consolidate 232 integration test binaries into 13 across 7 crates (2.5x faster clippy, 2.3x faster test build) (#87233)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T18:56:18Z",
+    "snapshot_id": "sh-dfc41be4066e46d4bf2277a56dba2c1a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50664940709): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a4b26c2136593d182469158f1325207f66b1748e",
+    "image": "cloud-native-auto-526cda44-50664940709-1",
+    "revision": "ci-50664940709-1",
+    "at": "2026-12-20T18:56:18Z"
+  },
+  "rolled_back": false
+}
