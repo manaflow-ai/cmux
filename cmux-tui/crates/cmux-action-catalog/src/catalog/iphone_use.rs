@@ -3,7 +3,8 @@
 //! Use). Stop Agents Using Phones is a safety control, so every surface may run it; Forget an
 //! iPhone Use Approval drops a phone's saved approval (Settings > iPhone Use), like
 //! `computerUse.approval.forget` does for an app. Allow cmux to Use Bluetooth asks for the one Bluetooth
-//! permission iPhone Use needs.
+//! permission iPhone Use needs; Allow Camera for the iPhone's Live Screen asks for the helper's Camera
+//! grant (or opens its list once turned off), only from the person's own press.
 
 use super::args;
 use crate::model::*;
@@ -42,6 +43,19 @@ pub static ACTIONS: &[Action] = &[
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         cli_name: "phone allow-bluetooth",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "phone.allowCamera",
+        group: GROUP,
+        title: t("PhoneActions", "action.phone.allowCamera", "Allow Camera for the iPhone’s Live Screen"),
+        description: Some("The person's own step: ask macOS, once, to let cmux's helper use the Camera, which shows a plugged-in iPhone's screen live. When Camera was already turned off, opens System Settings > Privacy & Security > Camera instead. Never offered to agents or the CLI."),
+        keywords: &["iphone use", "setup", "set up", "camera", "live", "screen", "permission", "phone"],
+        category: "agents",
+        symbol: "camera",
+        surfaces: PALETTE,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "phone allow-camera",
         ..Action::DEFAULT
     },
     Action {

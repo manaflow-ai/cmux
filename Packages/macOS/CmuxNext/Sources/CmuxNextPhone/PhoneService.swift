@@ -37,6 +37,9 @@ public final class PhoneService {
     public private(set) var bluetoothStatus: IPhoneBluetoothStatus?
     /// Cable's checks for the status phone, read with the Bluetooth status (``PhoneService/connectionStatus``).
     public internal(set) var cableFacts: IPhoneCableFacts?
+    /// The Computer Use helper's Camera grant, which the live screen needs, read with the Bluetooth status (nil: no
+    /// helper answered; ``PhoneService/allowCamera(open:)``).
+    public internal(set) var camera: IPhoneCameraStatus?
     /// How Cable's checks are read (the app sets it; nil: no Cable checks, Bluetooth's steps alone).
     @ObservationIgnored public var cableReader: IPhoneCableReader?
     /// The setting `iphoneUse.connection` (the app reads it from settings).
@@ -83,7 +86,7 @@ public final class PhoneService {
     /// Reads the Bluetooth status again unless it was read in the last few seconds (`force`: now). Lists phones (which
     /// asks each real phone's drivers), asks the phone over the cable whether it trusts this Mac, apart from
     /// Bluetooth, so a phone shows by name even while Bluetooth can't be used, reads this Mac's Bluetooth, and
-    /// reads Cable's checks (``cableFacts``).
+    /// reads Cable's checks (``cableFacts``) and the helper's Camera grant (``camera``), never asking for it.
     /// A forced read while another runs waits for it, then runs (its facts may predate what changed).
     public func refreshBluetoothStatus(force: Bool = false) {
         guard let reader = statusReader else { return }
@@ -112,6 +115,7 @@ public final class PhoneService {
                 facts.readiness = drivers.lastReadiness(phone.id.raw)[.bluetooth]
             }
             facts.macBluetoothOn = await IPhoneBluetoothStatus.macBluetoothOn(on: reader.work)
+            await readCamera()
             let cable = await readCableFacts(phone, trusted: facts.trusted, developerMode: facts.developerMode)
             if !statusRereadQueued, cable != cableFacts { cableFacts = cable }
             let status = IPhoneBluetoothStatus.make(facts)

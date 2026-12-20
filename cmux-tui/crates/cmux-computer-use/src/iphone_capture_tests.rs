@@ -55,7 +55,11 @@ impl Drop for FakeStream {
 /// test delivers frames from its own thread as the capture queue would.
 struct Fake {
     devices: Vec<DeviceInfo>,
-    authorized: bool,
+    camera: Mutex<Camera>,
+    /// What the person answers macOS's Camera dialog (None: they have not yet), and how many
+    /// times it was shown.
+    answer: Option<Camera>,
+    asked: Mutex<usize>,
     sinks: Mutex<Vec<(String, Arc<dyn FrameSink>)>>,
     events: Mutex<Sender<Event>>,
     /// A first frame each open delivers at once, from another thread.
@@ -69,7 +73,9 @@ impl Fake {
         let (events, received) = channel();
         let fake = Fake {
             devices,
-            authorized: true,
+            camera: Mutex::new(Camera::Granted),
+            answer: None,
+            asked: Mutex::new(0),
             sinks: Mutex::default(),
             events: Mutex::new(events),
             first,
@@ -85,8 +91,15 @@ impl Fake {
 }
 
 impl Backend for Fake {
-    fn authorized(&self) -> bool {
-        self.authorized
+    fn camera(&self) -> Camera {
+        *self.camera.lock().unwrap()
+    }
+
+    fn request_camera(&self, _wait: Duration) -> Option<Camera> {
+        *self.asked.lock().unwrap() += 1;
+        let answer = self.answer?;
+        *self.camera.lock().unwrap() = answer;
+        Some(answer)
     }
 
     fn devices(&self, _name: &str, _wait: Duration) -> Vec<DeviceInfo> {
@@ -192,20 +205,116 @@ fn requests_are_parsed_strictly() {
     assert!(!is_capture_op(&json!({"op": "write"})));
 }
 
-#[test]
-fn camera_not_granted_is_refused_without_asking() {
+/// A fake whose Camera grant is `camera` and whose person answers its dialog `answer`.
+fn camera_fake(camera: Camera, answer: Option<Camera>) -> Arc<Fake> {
     let (events, _received) = channel();
-    let fake = Fake {
+    Arc::new(Fake {
         devices: vec![device("A", "iPhone")],
-        authorized: false,
+        camera: Mutex::new(camera),
+        answer,
+        asked: Mutex::new(0),
         sinks: Mutex::default(),
         events: Mutex::new(events),
         first: None,
         first_after: Duration::ZERO,
-    };
-    let hub = Hub::new(Arc::new(fake));
-    assert_eq!(code(hub.handle(&still("u", "iPhone", &temp("never.png")))), "permission");
+    })
+}
+
+#[test]
+fn camera_not_granted_is_refused_without_asking() {
+    for camera in [Camera::NotDetermined, Camera::Denied, Camera::Restricted, Camera::Unavailable] {
+        let fake = camera_fake(camera, Some(Camera::Granted));
+        let hub = Hub::new(fake.clone());
+        assert_eq!(code(hub.handle(&still("u", "iPhone", &temp("never.png")))), "permission");
+        let watch = json!({"op": "capture_watch", "udid": "u", "device_name": "iPhone"});
+        assert_eq!(code(hub.handle(&watch)), "permission");
+        assert_eq!(*fake.asked.lock().unwrap(), 0, "a capture asked for Camera ({camera:?})");
+        hub.close();
+    }
+}
+
+#[test]
+fn camera_status_reads_the_grant_and_never_asks() {
+    for (camera, wire) in [
+        (Camera::NotDetermined, "not_determined"),
+        (Camera::Denied, "denied"),
+        (Camera::Restricted, "restricted"),
+        (Camera::Granted, "granted"),
+        (Camera::Unavailable, "unavailable"),
+    ] {
+        let fake = camera_fake(camera, Some(Camera::Granted));
+        let hub = Hub::new(fake.clone());
+        assert_eq!(hub.handle(&json!({"op": "camera_status"})).unwrap(), json!({"camera": wire}));
+        assert_eq!(*fake.asked.lock().unwrap(), 0);
+        hub.close();
+    }
+    assert!(is_capture_op(&json!({"op": "camera_status"})));
+    assert!(is_capture_op(&json!({"op": "camera_request"})));
+}
+
+#[test]
+fn camera_request_asks_once_while_undecided_and_answers_the_persons_choice() {
+    let request = json!({"op": "camera_request"});
+    for answer in [Camera::Granted, Camera::Denied] {
+        let fake = camera_fake(Camera::NotDetermined, Some(answer));
+        let hub = Hub::new(fake.clone());
+        assert_eq!(
+            hub.handle(&request).unwrap(),
+            json!({"camera": answer.wire(), "asked": true, "answered": true})
+        );
+        assert_eq!(*fake.asked.lock().unwrap(), 1);
+        // Decided now: a second press shows no dialog and answers the grant as it is.
+        assert_eq!(
+            hub.handle(&request).unwrap(),
+            json!({"camera": answer.wire(), "asked": false, "answered": true})
+        );
+        assert_eq!(*fake.asked.lock().unwrap(), 1);
+        hub.close();
+    }
+}
+
+#[test]
+fn camera_request_on_a_decided_grant_never_asks() {
+    for camera in [Camera::Denied, Camera::Restricted, Camera::Granted, Camera::Unavailable] {
+        let fake = camera_fake(camera, Some(Camera::Granted));
+        let hub = Hub::new(fake.clone());
+        assert_eq!(
+            hub.handle(&json!({"op": "camera_request"})).unwrap(),
+            json!({"camera": camera.wire(), "asked": false, "answered": true})
+        );
+        assert_eq!(*fake.asked.lock().unwrap(), 0);
+        hub.close();
+    }
+}
+
+#[test]
+fn camera_request_with_the_dialog_still_open_says_so() {
+    let fake = camera_fake(Camera::NotDetermined, None);
+    let hub = Hub::new(fake.clone());
+    assert_eq!(
+        hub.handle(&json!({"op": "camera_request"})).unwrap(),
+        json!({"camera": "not_determined", "asked": true, "answered": false})
+    );
+    assert_eq!(*fake.asked.lock().unwrap(), 1);
     hub.close();
+}
+
+#[test]
+fn a_granted_camera_lets_capture_start() {
+    let hub = Hub::new(camera_fake(Camera::NotDetermined, Some(Camera::Granted)));
+    let watch = json!({"op": "capture_watch", "udid": "u", "device_name": "iPhone"});
+    assert_eq!(code(hub.handle(&watch)), "permission");
+    hub.handle(&json!({"op": "camera_request"})).unwrap();
+    assert!(hub.handle(&watch).is_ok());
+    hub.close();
+}
+
+#[test]
+fn the_wait_is_under_the_daemons_call_limit() {
+    assert!(camera::REQUEST_WAIT < Duration::from_secs(20));
+    assert_eq!(Camera::from_status(0), Camera::NotDetermined);
+    assert_eq!(Camera::from_status(3), Camera::Granted);
+    assert_eq!(Camera::from_status(9), Camera::Unavailable);
 }
 
 // MARK: the frame-to-still path

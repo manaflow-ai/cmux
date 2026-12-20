@@ -171,6 +171,9 @@ impl Hub {
 
     /// The answer to one request.
     pub fn handle(&self, request: &Value) -> Result<Value, Failure> {
+        if let Some(answer) = super::camera::answer(self.backend.as_ref(), request) {
+            return answer;
+        }
         match Request::parse(request)? {
             Request::Still { want, path, wait } => self.still(&want, &path, wait),
             Request::Watch { want } => self.watch(&want),
@@ -323,7 +326,7 @@ impl Hub {
     }
 
     fn start(&self, want: &Want) -> Result<(String, Box<dyn Stream>), Failure> {
-        if !self.backend.authorized() {
+        if self.backend.camera() != super::Camera::Granted {
             return Err(Failure::Permission);
         }
         let devices = self.backend.devices(&want.device_name, DEVICE_WAIT);

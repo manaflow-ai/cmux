@@ -23,6 +23,7 @@ public struct IPhoneBluetoothActions {
         phones.openIPhoneUseSettings = { [weak registry] in
             _ = registry?.perform("openSettings", invocation: ActionInvocation(arguments: ["setting": .string("iphoneUse.mode")], origin: .user))
         }
+        IPhoneCameraActions.wire(into: registry, phones: phones)
         registry.bindEffect("phone.allowBluetooth", effect: { [weak phones] _ in
             requestBluetooth()
             phones?.readAllowedBluetooth()

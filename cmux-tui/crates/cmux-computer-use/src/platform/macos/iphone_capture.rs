@@ -9,12 +9,15 @@
 //!
 //! Every framework is opened at run time (as CoreBluetooth is for the Bluetooth driver), so the
 //! daemon and a Mac without them load nothing: a missing symbol is `capture_unavailable`. The
-//! Camera grant is read (`authorizationStatusForMediaType:`), never asked for. Device arrival is
+//! Camera grant is read (`authorizationStatusForMediaType:`); it is asked for
+//! (`requestAccessForMediaType:completionHandler:`) only for `camera_request`, the person's Allow
+//! Camera in the app ([`crate::iphone_capture::camera`]). Device arrival is
 //! waited on through CoreMediaIO's device list listener and AVFoundation's connected
 //! notification, never a poll.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -24,7 +27,7 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 
 use crate::iphone_capture::{
-    Backend, DeviceInfo, Failure, Frame, FrameSink, MODEL, Pixels, Stream,
+    Backend, Camera, DeviceInfo, Failure, Frame, FrameSink, MODEL, Pixels, Stream,
 };
 
 const AV_FOUNDATION: &CStr = c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation";
@@ -41,8 +44,6 @@ const DEVICES: u32 = u32::from_be_bytes(*b"dev#");
 /// `kCMIOObjectPropertyScopeGlobal` ('glob'), `kCMIOObjectPropertyElementMain`.
 const SCOPE_GLOBAL: u32 = u32::from_be_bytes(*b"glob");
 const ELEMENT_MAIN: u32 = 0;
-/// `AVAuthorizationStatusAuthorized`.
-const AUTHORIZED: isize = 3;
 /// `kCVPixelBufferLock_ReadOnly`.
 const LOCK_READ_ONLY: u64 = 1;
 
@@ -332,14 +333,31 @@ fn release_all(devices: Vec<(DeviceInfo, Obj)>) {
 }
 
 impl Backend for MacCapture {
-    fn authorized(&self) -> bool {
+    fn camera(&self) -> Camera {
         let (Some(api), Some(class)) = (api(), AnyClass::get(c"AVCaptureDevice")) else {
-            return false;
+            return Camera::Unavailable;
         };
         // SAFETY: +authorizationStatusForMediaType: reads the grant; it never prompts.
         let status: isize =
             unsafe { msg_send![class, authorizationStatusForMediaType: api.media_video.0] };
-        status == AUTHORIZED
+        Camera::from_status(status)
+    }
+
+    fn request_camera(&self, wait: Duration) -> Option<Camera> {
+        let (Some(api), Some(class)) = (api(), AnyClass::get(c"AVCaptureDevice")) else {
+            return Some(Camera::Unavailable);
+        };
+        let (answered, answer) = sync_channel::<bool>(1);
+        let handler = RcBlock::new(move |granted: Bool| {
+            let _ = answered.try_send(granted.as_bool());
+        });
+        // SAFETY: +requestAccessForMediaType:completionHandler: copies the block and calls it once,
+        // on a queue of its own, after the person answers (at once when the grant is decided).
+        unsafe {
+            let _: () = msg_send![class, requestAccessForMediaType: api.media_video.0,
+                                  completionHandler: &*handler];
+        }
+        answer.recv_timeout(wait).ok().map(|_| self.camera())
     }
 
     fn devices(&self, name: &str, wait: Duration) -> Vec<DeviceInfo> {

@@ -2,7 +2,7 @@ public import Foundation
 
 /// How the bluetooth driver reaches the process that is the Mac's Bluetooth keyboard and pointer and reads the
 /// phone's capture device: the Computer Use helper, which holds the system grants (Bluetooth, Camera beside Screen
-/// Recording and Accessibility), so the person is asked once (plans/cmux-next/iphone-use.md). The app's host is
+/// Recording and Accessibility), each allowed once by the person (plans/cmux-next/iphone-use.md). The app's host is
 /// ``BluetoothHostCall`` over `CmuxRemoteService.iphoneBluetooth` (`remote-host-call computer_use.iphone_bluetooth`).
 /// One JSON object in, one out; the same shape as ``MirroringHosting``.
 public protocol BluetoothHosting: Sendable {

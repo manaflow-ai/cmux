@@ -2,7 +2,8 @@ import CmuxNextCompat
 public import Foundation
 
 /// A wired iPhone's live screen, as QuickTime's New Movie Recording captures it, through the Computer Use helper,
-/// which holds the Camera grant (so the person is asked nothing new): the helper runs one capture session per phone,
+/// which holds the Camera grant: the person allows it once, with Allow Camera in Settings › iPhone Use
+/// (``requestCamera()``; capturing never asks). The helper runs one capture session per phone,
 /// started on demand and stopped once nothing uses it (the worker's `iphone_capture`). Only the cable is needed, so
 /// it serves the Cable driver's screenshots and the phone pane's video whichever connection drives input.
 ///
@@ -68,6 +69,34 @@ public final class IPhoneLiveCapture: Sendable {
             throw PhoneError.unreadable(what: "the iPhone capture's answer")
         }
         return Watch(port: port, secret: secret)
+    }
+
+    /// The helper's Camera grant, read without asking (`camera_status`). Nil when no helper answers or an older one
+    /// has no such op: the setup then shows no Camera row.
+    public func camera() async -> IPhoneCameraAccess? {
+        await cameraCall("camera_status").access
+    }
+
+    /// The person pressed Allow Camera: the helper asks macOS once while the grant was never decided (its dialog) and
+    /// answers the person's choice, or `answered: false` while the dialog is still open (`camera_request`).
+    public func requestCamera() async -> (access: IPhoneCameraAccess?, answered: Bool) {
+        await cameraCall("camera_request")
+    }
+
+    private func cameraCall(_ op: String) async -> (access: IPhoneCameraAccess?, answered: Bool) {
+        var access: IPhoneCameraAccess?
+        var answered = true
+        do {
+            let reply = try await host.call(try JSONSerialization.data(withJSONObject: ["op": op]))
+            let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any]
+            access = (object?["camera"] as? String).flatMap(IPhoneCameraAccess.init(rawValue:))
+            answered = object?["answered"] as? Bool ?? true
+        } catch let error as BluetoothHostError where error.code == "capture_unavailable" {
+            access = .unavailable
+        } catch {
+            access = nil
+        }
+        return (access, answered)
     }
 
     private func request(_ op: String, _ udid: String, points: PhonePoint?) async throws -> [String: Any] {

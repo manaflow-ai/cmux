@@ -25,7 +25,8 @@
 //! <- {"type":"iphone-mirroring","id":N,"result":{...}}          (or "error":{code,message})
 //! -> {"type":"iphone-bluetooth","id":N,"request":{"op":...}}   (crate::iphone_bluetooth)
 //! <- {"type":"iphone-bluetooth","id":N,"result":{...}}          (or "error":{code,message})
-//!    (its `capture` and `capture_watch` ops: crate::iphone_capture, on their own threads)
+//!    (its `capture`, `capture_watch`, `camera_status` and `camera_request` ops: crate::iphone_capture,
+//!    on their own threads)
 //! <- {"type":"replaced"}
 //! ```
 //!

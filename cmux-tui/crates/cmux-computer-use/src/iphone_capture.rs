@@ -2,7 +2,9 @@
 //! CoreMediaIO's screen capture devices (`kCMIOHardwarePropertyAllowScreenCaptureDevices`) make
 //! each wired, trusted phone a muxed `AVCaptureDevice`, about 40 frames a second at the screen's
 //! full size. It runs in the Computer Use worker so the Camera grant is the worker's (the Screen
-//! Sharing helper's), asked once in the existing setup; this side never asks for it.
+//! Sharing helper's, whose Info.plist carries `NSCameraUsageDescription`). Capturing never asks
+//! for it: only `camera_request`, which the app sends when the person presses Allow Camera in its
+//! iPhone Use setup, does ([`camera`]).
 //!
 //! The requests arrive on the `iphone-bluetooth` control line (crate::iphone_bluetooth), as more
 //! ops of `computer_use.iphone_bluetooth`, so the app's Bluetooth and Cable drivers and its phone
@@ -16,6 +18,7 @@
 //!   starts. The app connects to `127.0.0.1:port`, writes the secret's hex and a newline, and reads
 //!   frames ([`FrameHeader`], then the rows) until the session ends (EOF). A reader slower than the
 //!   phone gets only the newest frame.
+//! - `camera_status` and `camera_request`: the Camera grant, read or asked for ([`camera`]).
 //!
 //! Which capture device is the phone ([`pick_device`]): a capture device carries no UDID (its
 //! `uniqueID` is a UUID of its own and CoreMediaIO names no serial), but its name is the phone's
@@ -40,7 +43,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 /// The ops this module answers on the `iphone-bluetooth` control line.
-pub const OPS: [&str; 2] = ["capture", "capture_watch"];
+pub const OPS: [&str; 4] = ["capture", "capture_watch", camera::OPS[0], camera::OPS[1]];
 /// How long a still waits for the first frame when the request does not say: the device appears
 /// 0.4-0.9 s after allowing and the first frame 0.9-2 s after starting (iPhone 16 Plus, iOS 27.2),
 /// but a cold first still through the real worker once took longer than 2.5 s (2026-12-19:
@@ -78,7 +81,7 @@ pub enum Failure {
     /// The frames are not the shape of the phone's screen: another phone's.
     Mismatch,
     NoFrame,
-    /// Camera is not granted to this process (never asked here).
+    /// Camera is not granted to this process (capturing never asks; `camera_request` does).
     Permission,
     Unavailable,
     BadRequest(String),
@@ -382,15 +385,21 @@ pub trait Stream: Send {}
 
 /// What the hub needs from the platform: AVFoundation's screen capture devices.
 pub trait Backend: Send + Sync {
-    /// Whether this process may capture (Camera granted). Never asks.
-    fn authorized(&self) -> bool;
+    /// This process's Camera grant now. Never asks.
+    fn camera(&self) -> Camera;
+    /// Asks macOS for the Camera grant (its one dialog) and waits up to `wait` for the person's
+    /// answer: the grant then, or None while the dialog is still open. Only `camera_request` calls
+    /// this, and only while the grant is [`Camera::NotDetermined`].
+    fn request_camera(&self, wait: Duration) -> Option<Camera>;
     /// The capture devices, once one named `name` appears or `wait` passes.
     fn devices(&self, name: &str, wait: Duration) -> Vec<DeviceInfo>;
     /// Starts the capture device `unique_id`, delivering to `sink`.
     fn open(&self, unique_id: &str, sink: Arc<dyn FrameSink>) -> Result<Box<dyn Stream>, Failure>;
 }
 
+pub mod camera;
 mod hub;
+pub use camera::Camera;
 pub use hub::{Hub, stop_at};
 
 #[cfg(test)]

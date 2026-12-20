@@ -533,6 +533,20 @@ export type IPhoneUseStatus = {
   steps?: IPhoneUseStep[];
   /** Cable and Bluetooth, which one the phone uses and why; null before Cable's checks are read, absent from an older app. */
   connection?: IPhoneUseConnection | null;
+  /** The live screen's Camera grant (the Computer Use helper's); null when no helper answered, absent from an older app. */
+  camera?: IPhoneUseCamera | null;
+};
+/** The Camera row, shown in Cable: the grant as read and the one button, both host-localized. `button` runs
+ * `phone.allowCamera` (the person's own click): `allow` asks macOS once, `open_settings` opens Privacy & Security >
+ * Camera. `busy`: macOS's dialog is open. */
+export type IPhoneUseCamera = {
+  state: "granted" | "not_determined" | "denied" | "restricted" | "unavailable";
+  title: string;
+  line: string;
+  ready: boolean;
+  busy: boolean;
+  button: "allow" | "open_settings" | null;
+  button_title: string | null;
 };
 /** The connection the status phone uses (setting `iphoneUse.connection`): `line` says which and why (host-localized). */
 export type IPhoneUseConnection = {
@@ -3335,6 +3349,8 @@ export const settingsPageActions = [
   "phone.approval.forget",
   // Settings > iPhone Use: Allow Bluetooth asks for the one Bluetooth permission (args `{}`).
   "phone.allowBluetooth",
+  // Settings > iPhone Use > Cable: Allow Camera or Open Camera Settings for the live screen (args `{}`; the person's own click).
+  "phone.allowCamera",
   "import.card",
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).

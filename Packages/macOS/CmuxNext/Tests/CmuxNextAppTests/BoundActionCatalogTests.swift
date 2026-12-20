@@ -46,6 +46,8 @@ struct BoundActionCatalogTests {
         "phone.stopAgents", "phone.approval.forget",
         // Allow Bluetooth (iu-setup-guide) binds before the re-pin carries its Rust row (catalog/iphone_use.rs).
         "phone.allowBluetooth",
+        // Allow Camera for the iPhone's live screen (iu-camera) binds before the re-pin carries its Rust row (catalog/iphone_use.rs).
+        "phone.allowCamera",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {

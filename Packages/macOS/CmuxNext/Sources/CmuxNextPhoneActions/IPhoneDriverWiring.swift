@@ -5,10 +5,10 @@ public import Foundation
 /// (plans/cmux-next/iphone-use.md). The app offers Cable and Bluetooth (``IPhoneDriverKind/offered``). Cable
 /// (``CableIPhoneDriver``) needs no system grant: it reaches the bundled `cmux-iphone-cable` helper directly
 /// (``PhoneService/cableHelper``), which loads Xcode's CoreDevice out of the app's process. Bluetooth needs the
-/// Bluetooth and Camera grants, which the Computer Use helper holds, so it reaches the helper
-/// through cmux Remote (the app passes `CmuxRemoteService.iphoneBluetooth`) and the person grants each permission once,
-/// to the helper, in the existing Computer Use setup. The helper's Camera grant also gives the phone's live screen
-/// (``IPhoneLiveCapture``), which the Cable driver and the phone pane share.
+/// Bluetooth grant, which the Computer Use helper holds, so it reaches the helper
+/// through cmux Remote (the app passes `CmuxRemoteService.iphoneBluetooth`) and the person grants it once, to the
+/// helper. The helper's Camera grant gives the phone's live screen (``IPhoneLiveCapture``), which the Cable driver and
+/// the phone pane share; the person allows it with Allow Camera in Settings › iPhone Use (`phone.allowCamera`).
 ///
 /// The XCTest runner and iPhone Mirroring drivers stay compiled for the judge and tests (``registerUnoffered``), but
 /// the app never registers them, and the app's registry drops them if anything tries.

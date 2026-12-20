@@ -11417,6 +11417,1194 @@
         }
       }
     },
+    "phone.camera.allow": {
+      "comment": "Settings > iPhone Use, Camera row: the button that asks macOS, once, to allow Camera",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Camera"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "السماح بالكاميرا"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dozvoli kameru"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillad kamera"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kamera erlauben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitir cámara"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autoriser la caméra"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consenti fotocamera"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カメラを許可"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អនុញ្ញាតកាមេរ៉ា"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카메라 허용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat kamera"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zezwól na kamerę"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitir câmera"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить камеру"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อนุญาตกล้อง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kameraya İzin Ver"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дозволити камеру"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép camera"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许摄像头"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許相機"
+          }
+        }
+      }
+    },
+    "phone.camera.asking": {
+      "comment": "Settings > iPhone Use, Camera row: the person pressed Allow Camera and the macOS dialog is open",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer the macOS dialog to allow Camera."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أجب على مربع حوار macOS للسماح بالكاميرا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odgovorite na macOS dijalog da dozvolite kameru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar på macOS-dialogen for at tillade kameraet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beantworte den macOS-Dialog, um die Kamera zu erlauben."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Responde al cuadro de diálogo de macOS para permitir la cámara."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Répondez à la fenêtre de macOS pour autoriser la caméra."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rispondi alla finestra di macOS per consentire la fotocamera."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カメラを許可するには macOS のダイアログに答えてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ឆ្លើយប្រអប់ macOS ដើម្បីអនុញ្ញាតកាមេរ៉ា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카메라를 허용하려면 macOS 대화상자에 응답하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svar på macOS-dialogen for å tillate kamera."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odpowiedz w oknie macOS, aby zezwolić na kamerę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Responda à caixa de diálogo do macOS para permitir a câmera."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответьте в окне macOS, чтобы разрешить камеру."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตอบกล่องโต้ตอบของ macOS เพื่ออนุญาตกล้อง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kameraya izin vermek için macOS iletişim kutusunu yanıtlayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дайте відповідь у вікні macOS, щоб дозволити камеру."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy trả lời hộp thoại macOS để cho phép camera."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 macOS 对话框中作答以允许摄像头。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在 macOS 對話框中回應以允許相機。"
+          }
+        }
+      }
+    },
+    "phone.camera.denied": {
+      "comment": "Settings > iPhone Use, Camera row: Camera was turned off; the Open Camera Settings button shows beside it",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera is off for cmux. Turn on the cmux helper in Privacy & Security > Camera to see your iPhone’s screen live."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الكاميرا متوقفة لـ cmux. شغّل مساعد cmux في الخصوصية والأمن > الكاميرا لرؤية شاشة iPhone مباشرةً."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kamera je isključena za cmux. Uključite cmux pomoćnik u Privatnost i sigurnost > Kamera da vidite ekran iPhonea uživo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kameraet er slået fra for cmux. Slå cmux-hjælperen til under Anonymitet og sikkerhed > Kamera for at se din iPhones skærm live."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Kamera ist für cmux aus. Schalte den cmux-Helfer unter Datenschutz & Sicherheit > Kamera ein, um den Bildschirm deines iPhone live zu sehen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La cámara está desactivada para cmux. Activa el asistente de cmux en Privacidad y seguridad > Cámara para ver en directo la pantalla de tu iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La caméra est désactivée pour cmux. Activez l’assistant cmux dans Confidentialité et sécurité > Caméra pour voir l’écran de votre iPhone en direct."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La fotocamera è disattivata per cmux. Attiva l’helper di cmux in Privacy e sicurezza > Fotocamera per vedere dal vivo lo schermo del tuo iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux のカメラはオフです。iPhone の画面をライブで見るには、プライバシーとセキュリティ > カメラ で cmux のヘルパーをオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កាមេរ៉ាត្រូវបានបិទសម្រាប់ cmux។ បើកកម្មវិធីជំនួយ cmux នៅក្នុង ឯកជនភាព និងសុវត្ថិភាព > កាមេរ៉ា ដើម្បីមើលអេក្រង់ iPhone ផ្ទាល់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux의 카메라가 꺼져 있습니다. iPhone 화면을 실시간으로 보려면 개인정보 보호 및 보안 > 카메라에서 cmux 도우미를 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kamera er av for cmux. Slå på cmux-hjelperen under Personvern og sikkerhet > Kamera for å se iPhone-skjermen direkte."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kamera jest wyłączona dla cmux. Włącz pomocnika cmux w Prywatność i ochrona > Kamera, aby widzieć ekran iPhone’a na żywo."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A câmera está desativada para o cmux. Ative o auxiliar do cmux em Privacidade e Segurança > Câmera para ver a tela do iPhone ao vivo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Камера для cmux выключена. Включите помощник cmux в разделе «Конфиденциальность и безопасность» > «Камера», чтобы видеть экран iPhone в реальном времени."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กล้องปิดอยู่สำหรับ cmux เปิดตัวช่วยของ cmux ใน ความเป็นส่วนตัวและความปลอดภัย > กล้อง เพื่อดูหน้าจอ iPhone แบบสด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux için kamera kapalı. iPhone’unuzun ekranını canlı görmek için Gizlilik ve Güvenlik > Kamera’da cmux yardımcısını açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Камеру для cmux вимкнено. Увімкніть помічник cmux у «Приватність і безпека» > «Камера», щоб бачити екран iPhone наживо."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera đang tắt cho cmux. Hãy bật trình trợ giúp cmux trong Quyền riêng tư & Bảo mật > Camera để xem trực tiếp màn hình iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 的摄像头已关闭。请在“隐私与安全性 > 摄像头”中打开 cmux 辅助程序，以实时查看 iPhone 屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 的相機已關閉。請在「隱私權與安全性 > 相機」中開啟 cmux 輔助程式，以即時查看 iPhone 螢幕。"
+          }
+        }
+      }
+    },
+    "phone.camera.granted": {
+      "comment": "Settings > iPhone Use, Camera row: Camera is allowed",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. Your iPhone’s screen shows live while it’s plugged in."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مُفعّل. تظهر شاشة iPhone مباشرةً أثناء توصيله."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uključeno. Ekran vašeg iPhonea prikazuje se uživo dok je priključen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Til. Din iPhones skærm vises live, mens den er tilsluttet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An. Der Bildschirm deines iPhone wird live angezeigt, solange es angeschlossen ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activado. La pantalla de tu iPhone se ve en directo mientras está conectado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activé. L’écran de votre iPhone s’affiche en direct tant qu’il est branché."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attivo. Lo schermo del tuo iPhone si vede dal vivo mentre è collegato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン。iPhone を接続している間、画面がライブで表示されます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បើក។ អេក្រង់ iPhone របស់អ្នកបង្ហាញផ្ទាល់ ពេលវាត្រូវបានភ្ជាប់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "켜짐. iPhone이 연결되어 있는 동안 화면이 실시간으로 표시됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "På. Skjermen på iPhonen vises direkte mens den er tilkoblet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Włączone. Ekran iPhone’a jest widoczny na żywo, gdy jest podłączony."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ativado. A tela do seu iPhone aparece ao vivo enquanto ele está conectado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включено. Экран iPhone показывается в реальном времени, пока он подключён."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดอยู่ หน้าจอ iPhone จะแสดงแบบสดขณะเสียบสาย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açık. iPhone’unuz takılıyken ekranı canlı görünür."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увімкнено. Екран iPhone показується наживо, поки його підключено."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang bật. Màn hình iPhone hiển thị trực tiếp khi đang cắm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启。iPhone 连接时会实时显示其屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟。iPhone 連接時會即時顯示其螢幕。"
+          }
+        }
+      }
+    },
+    "phone.camera.notDetermined": {
+      "comment": "Settings > iPhone Use, Camera row: Camera was never asked for; the Allow Camera button shows beside it",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Camera so cmux can show your plugged-in iPhone’s screen live. Until then it shows still pictures."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اسمح بالكاميرا ليتمكن cmux من عرض شاشة iPhone الموصول مباشرةً. حتى ذلك الحين تظهر صور ثابتة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dozvolite kameru da cmux može uživo prikazati ekran priključenog iPhonea. Do tada prikazuje statične slike."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillad kameraet, så cmux kan vise din tilsluttede iPhones skærm live. Indtil da vises stillbilleder."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube die Kamera, damit cmux den Bildschirm deines angeschlossenen iPhone live zeigen kann. Bis dahin zeigt es Standbilder."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite la cámara para que cmux muestre en directo la pantalla de tu iPhone conectado. Hasta entonces muestra imágenes fijas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisez la caméra pour que cmux affiche en direct l’écran de votre iPhone branché. D’ici là, il affiche des images fixes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consenti la fotocamera perché cmux possa mostrare dal vivo lo schermo del tuo iPhone collegato. Fino ad allora mostra immagini statiche."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カメラを許可すると、cmux は接続された iPhone の画面をライブで表示できます。それまでは静止画を表示します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អនុញ្ញាតកាមេរ៉ា ដើម្បីឱ្យ cmux អាចបង្ហាញអេក្រង់ iPhone ដែលបានភ្ជាប់ផ្ទាល់។ រហូតដល់ពេលនោះ វាបង្ហាញរូបភាពនឹង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카메라를 허용하면 cmux가 연결된 iPhone의 화면을 실시간으로 보여 줍니다. 그전까지는 정지 이미지를 보여 줍니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat kamera så cmux kan vise skjermen på den tilkoblede iPhonen direkte. Inntil da vises stillbilder."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zezwól na kamerę, aby cmux mógł pokazywać na żywo ekran podłączonego iPhone’a. Do tego czasu pokazuje nieruchome obrazy."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permita a câmera para o cmux mostrar ao vivo a tela do seu iPhone conectado. Até lá, ele mostra imagens estáticas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешите камеру, чтобы cmux показывал экран подключённого iPhone в реальном времени. До тех пор показываются снимки."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อนุญาตกล้องเพื่อให้ cmux แสดงหน้าจอ iPhone ที่เสียบสายไว้แบบสดได้ ระหว่างนี้จะแสดงเป็นภาพนิ่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux’un takılı iPhone’unuzun ekranını canlı gösterebilmesi için kameraya izin verin. O zamana kadar durağan görüntüler gösterilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дозвольте камеру, щоб cmux показував екран підключеного iPhone наживо. Доти показуються статичні знімки."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép camera để cmux có thể hiển thị trực tiếp màn hình iPhone đang cắm. Trước đó, nó hiển thị ảnh tĩnh."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许摄像头后，cmux 即可实时显示已连接 iPhone 的屏幕。在此之前会显示静态画面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許相機後，cmux 即可即時顯示已連接 iPhone 的螢幕。在此之前會顯示靜態畫面。"
+          }
+        }
+      }
+    },
+    "phone.camera.openSettings": {
+      "comment": "Settings > iPhone Use, Camera row: the button that opens System Settings > Privacy & Security > Camera",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Camera Settings"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح إعدادات الكاميرا"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otvori postavke kamere"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn kameraindstillinger"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kameraeinstellungen öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir ajustes de cámara"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir les réglages de la caméra"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri impostazioni fotocamera"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カメラの設定を開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បើកការកំណត់កាមេរ៉ា"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카메라 설정 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne kamerainnstillinger"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz ustawienia kamery"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir ajustes da câmera"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть настройки камеры"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดการตั้งค่ากล้อง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kamera Ayarlarını Aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відкрити налаштування камери"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở cài đặt camera"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开摄像头设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開相機設定"
+          }
+        }
+      }
+    },
+    "phone.camera.restricted": {
+      "comment": "Settings > iPhone Use, Camera row: a profile or Screen Time blocks Camera on this Mac",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac doesn’t allow Camera for cmux, so your iPhone’s screen shows still pictures."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يسمح هذا الـ Mac بالكاميرا لـ cmux، لذا تظهر شاشة iPhone كصور ثابتة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj Mac ne dozvoljava kameru za cmux, pa ekran iPhonea prikazuje statične slike."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Mac tillader ikke kameraet for cmux, så din iPhones skærm vises som stillbilleder."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac erlaubt cmux die Kamera nicht, daher zeigt der Bildschirm deines iPhone Standbilder."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac no permite la cámara para cmux, así que la pantalla de tu iPhone muestra imágenes fijas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce Mac n’autorise pas la caméra pour cmux : l’écran de votre iPhone s’affiche en images fixes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo Mac non consente la fotocamera a cmux, quindi lo schermo del tuo iPhone mostra immagini statiche."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac では cmux にカメラが許可されていないため、iPhone の画面は静止画で表示されます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac នេះមិនអនុញ្ញាតកាមេរ៉ាសម្រាប់ cmux ទេ ដូច្នេះអេក្រង់ iPhone បង្ហាញជារូបភាពនឹង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에서는 cmux의 카메라를 허용하지 않으므로 iPhone 화면이 정지 이미지로 표시됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Macen tillater ikke kamera for cmux, så iPhone-skjermen vises som stillbilder."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten Mac nie zezwala cmux na kamerę, więc ekran iPhone’a pokazuje nieruchome obrazy."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac não permite a câmera para o cmux, então a tela do seu iPhone mostra imagens estáticas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac не разрешает cmux камеру, поэтому экран iPhone показывается снимками."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac เครื่องนี้ไม่อนุญาตกล้องให้ cmux หน้าจอ iPhone จึงแสดงเป็นภาพนิ่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac cmux için kameraya izin vermiyor, bu yüzden iPhone’unuzun ekranı durağan görüntülerle gösterilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей Mac не дозволяє cmux камеру, тому екран iPhone показується статичними знімками."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac này không cho phép camera cho cmux, nên màn hình iPhone hiển thị ảnh tĩnh."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 不允许 cmux 使用摄像头，因此 iPhone 屏幕显示为静态画面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 不允許 cmux 使用相機，因此 iPhone 螢幕顯示為靜態畫面。"
+          }
+        }
+      }
+    },
+    "phone.camera.title": {
+      "comment": "Settings > iPhone Use, Cable: the title of the Camera row, which lets cmux show a plugged-in iPhone's screen live",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live screen"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشاشة المباشرة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran uživo"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live-skærm"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live-Bildschirm"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla en directo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran en direct"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermo dal vivo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブ画面"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ផ្ទាល់"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실시간 화면"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direkteskjerm"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran na żywo"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela ao vivo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экран в реальном времени"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าจอสด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canlı ekran"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Екран наживо"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Màn hình trực tiếp"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时屏幕"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "即時螢幕"
+          }
+        }
+      }
+    },
+    "phone.camera.unavailable": {
+      "comment": "Settings > iPhone Use, Camera row: this Mac has no iPhone screen capture",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac can’t show your iPhone’s screen live, so it shows still pictures."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يستطيع هذا الـ Mac عرض شاشة iPhone مباشرةً، لذا تظهر صور ثابتة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj Mac ne može uživo prikazati ekran iPhonea, pa prikazuje statične slike."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Mac kan ikke vise din iPhones skærm live, så den viser stillbilleder."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac kann den Bildschirm deines iPhone nicht live zeigen und zeigt daher Standbilder."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac no puede mostrar en directo la pantalla de tu iPhone, así que muestra imágenes fijas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce Mac ne peut pas afficher l’écran de votre iPhone en direct : il affiche des images fixes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo Mac non può mostrare dal vivo lo schermo del tuo iPhone, quindi mostra immagini statiche."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac では iPhone の画面をライブで表示できないため、静止画を表示します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac នេះមិនអាចបង្ហាញអេក្រង់ iPhone ផ្ទាល់បានទេ ដូច្នេះវាបង្ហាញរូបភាពនឹង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에서는 iPhone 화면을 실시간으로 보여 줄 수 없어 정지 이미지를 보여 줍니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Macen kan ikke vise iPhone-skjermen direkte, så den viser stillbilder."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten Mac nie może pokazywać ekranu iPhone’a na żywo, więc pokazuje nieruchome obrazy."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac não consegue mostrar a tela do seu iPhone ao vivo, então mostra imagens estáticas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac не может показывать экран iPhone в реальном времени, поэтому показывает снимки."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac เครื่องนี้แสดงหน้าจอ iPhone แบบสดไม่ได้ จึงแสดงเป็นภาพนิ่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac iPhone’unuzun ekranını canlı gösteremiyor, bu yüzden durağan görüntüler gösterir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей Mac не може показувати екран iPhone наживо, тому показує статичні знімки."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac này không thể hiển thị trực tiếp màn hình iPhone, nên hiển thị ảnh tĩnh."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 无法实时显示 iPhone 屏幕，因此显示静态画面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 無法即時顯示 iPhone 螢幕，因此顯示靜態畫面。"
+          }
+        }
+      }
+    },
     "phone.connection.bluetooth.needs": {
       "extractionState": "manual",
       "localizations": {

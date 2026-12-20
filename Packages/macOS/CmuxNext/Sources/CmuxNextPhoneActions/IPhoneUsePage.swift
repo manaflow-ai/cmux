@@ -25,14 +25,16 @@ public struct IPhoneUsePage {
     public static func hostList(_ phones: PhoneService) -> JSONValue {
         phones.refreshBluetoothStatus()
         return ["approvals": .array(rows(phones).map { ["phone_id": .string($0.phoneID), "name": .string($0.name), "decision": .string($0.decision)] }),
-                "status": statusJSON(phones.bluetoothStatus, connection: phones.connectionStatus)]
+                "status": statusJSON(phones.bluetoothStatus, connection: phones.connectionStatus, camera: phones.camera)]
     }
 
     /// `{phone_name, line, ready, allow_bluetooth, busy, steps: [{id, state, title, detail}], connection}`, or null before
     /// the first read. `busy`: cmux is reading Allow Bluetooth's answer (the row shows progress).
     /// `state` is done, current, todo or unknown (AssistiveTouch, which cmux can't read). `line` and `steps` are
-    /// Bluetooth's; `connection` (``connectionJSON(_:bluetooth:)``) is absent before Cable's checks are read.
-    public static func statusJSON(_ status: IPhoneBluetoothStatus?, connection: IPhoneConnectionStatus? = nil) -> JSONValue {
+    /// Bluetooth's; `connection` (``connectionJSON(_:bluetooth:)``) is absent before Cable's checks are read, `camera`
+    /// (``cameraJSON(_:)``) when no Computer Use helper answered.
+    public static func statusJSON(_ status: IPhoneBluetoothStatus?, connection: IPhoneConnectionStatus? = nil,
+                                  camera: IPhoneCameraStatus? = nil) -> JSONValue {
         guard let status else { return .null }
         let steps = status.steps.map { row -> JSONValue in
             ["id": .string(row.step.rawValue), "state": .string(row.state.rawValue), "title": .string(row.title),
@@ -40,7 +42,18 @@ public struct IPhoneUsePage {
         }
         return ["phone_name": status.phoneName.map(JSONValue.string) ?? .null, "line": .string(status.line),
                 "ready": .bool(status.isReady), "allow_bluetooth": .bool(status.offersAllowBluetooth), "busy": .bool(status.isBusy),
-                "steps": .array(steps), "connection": connection.map { connectionJSON($0, bluetooth: status) } ?? .null]
+                "steps": .array(steps), "connection": connection.map { connectionJSON($0, bluetooth: status) } ?? .null,
+                "camera": camera.map(cameraJSON) ?? .null]
+    }
+
+    /// The live screen's Camera row: `{state, title, line, ready, busy, button, button_title}`. `state` is the
+    /// helper's grant (granted, not_determined, denied, restricted, unavailable); `button` is `allow` (asks macOS once),
+    /// `open_settings` (Privacy & Security › Camera) or null; both run `phone.allowCamera`, the person's own click.
+    /// `busy`: macOS's dialog is open.
+    public static func cameraJSON(_ camera: IPhoneCameraStatus) -> JSONValue {
+        ["state": .string(camera.access.rawValue), "title": .string(camera.title), "line": .string(camera.line),
+         "ready": .bool(camera.isReady), "busy": .bool(camera.asking), "button": camera.button.map { .string($0.rawValue) } ?? .null,
+         "button_title": camera.buttonTitle.map(JSONValue.string) ?? .null]
     }
 
     /// Both connections with what each needs, which one the phone uses and why: `{preference, active, reason, line,

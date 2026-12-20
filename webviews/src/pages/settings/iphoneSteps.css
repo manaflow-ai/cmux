@@ -139,3 +139,20 @@
 .iphone-connection-option .iphone-steps {
   margin-top: var(--ds-space-2);
 }
+
+/* Cable's live screen Camera row (IPhoneUseCard CameraRow): the grant's line beside Allow Camera or Open Camera
+   Settings, on the same quiet panel as the checklist above it. */
+.iphone-camera {
+  display: flex;
+  gap: var(--ds-space-3);
+  align-items: center;
+  justify-content: space-between;
+  margin: var(--ds-space-2) 0 0;
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-sm);
+  background: var(--input-bg);
+}
+
+.iphone-camera .iphone-step-title {
+  font-weight: var(--weight-emphasis);
+}

@@ -105,6 +105,10 @@ LOCATION_USAGE="Web pages you allow in cmux can use your location."
 # The helper's Computer Use worker is iPhone Use's Bluetooth keyboard and pointer
 # (cmux-computer-use iphone_bluetooth.rs): macOS ends a process that opens Bluetooth with no usage string.
 BLUETOOTH_USAGE="cmux uses Bluetooth to act as a keyboard and pointer for your iPhone."
+# The worker also shows a plugged-in iPhone's screen live (cmux-computer-use iphone_capture.rs), which macOS counts as
+# Camera: without this string macOS never asks, never lists the helper under Privacy & Security > Camera, and ends a
+# process that asks anyway. Asked only when the person presses Allow Camera in Settings > iPhone Use.
+CAMERA_USAGE="cmux shows your plugged-in iPhone’s screen live."
 USAGE_CATALOG="${CMUX_NEXT_SCREEN_HELPER_USAGE_CATALOG:-$repo_root/Resources/ScreenSharingHelper/InfoPlist.xcstrings}"
 
 # Writes <helper>/Contents/Resources/<lang>.lproj/InfoPlist.strings for each language of the catalog but English.
@@ -151,6 +155,7 @@ write_plist() {
   <key>NSLocationUsageDescription</key><string>$LOCATION_USAGE</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>$LOCATION_USAGE</string>
   <key>NSBluetoothAlwaysUsageDescription</key><string>$BLUETOOTH_USAGE</string>
+  <key>NSCameraUsageDescription</key><string>$CAMERA_USAGE</string>
 </dict>
 </plist>
 PLIST

@@ -8,6 +8,9 @@ enum IPhoneUseStrings {
     static var noSuchRequest: String {
         t("handlers.iphoneUse.noSuchRequest", "No iPhone Use request with that id is waiting (answered or expired).")
     }
+    static var allowCameraPersonOnly: String {
+        t("handlers.iphoneUse.allowCameraPersonOnly", "Only the person can allow Camera, from Settings > iPhone Use.")
+    }
     static var anAgent: String { t("iphoneUse.approval.anAgent", "An agent") }
 
     /// "Claude Code wants to use Aziz’s iPhone".

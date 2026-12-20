@@ -95,16 +95,11 @@ test("saved iPhone approvals list each phone's answer, follow the host live, and
   await settle();
   const element = card(page.container)!;
   const rows = [...element.querySelectorAll<HTMLElement>("[data-iphone-approval]")];
-  expect(rows.map((row) => row.dataset.iphoneApproval)).toEqual([
-    "dev:00008160-001074203A080036",
-    "dev:00008140-AAAA",
-  ]);
+  expect(rows.map((row) => row.dataset.iphoneApproval)).toEqual(["dev:00008160-001074203A080036", "dev:00008140-AAAA"]);
   expect(rows[0]!.textContent).toContain("Aziz's iPhone");
   expect(rows[0]!.textContent).toContain("Always Allow");
   expect(rows[1]!.textContent).toContain("Never");
-  await act(async () =>
-    element.querySelector<HTMLButtonElement>('[data-iphone-forget="dev:00008140-AAAA"]')!.click(),
-  );
+  await act(async () => element.querySelector<HTMLButtonElement>('[data-iphone-forget="dev:00008140-AAAA"]')!.click());
   await settle();
   expect(ran(page.provider.log, "phone.approval.forget", { phone: "dev:00008140-AAAA" })).toBe(true);
   expect(card(page.container)!.querySelector('[data-iphone-approval="dev:00008140-AAAA"]')).toBeNull();
@@ -224,7 +219,10 @@ test("an app that sends no steps still shows the one status line and no checklis
   await act(async () =>
     page.provider.setHost({
       ...page.provider.host,
-      iphone_use: { ...saved, status: { phone_name: "Aziz's iPhone", line: "Pair.", ready: false, allow_bluetooth: false } },
+      iphone_use: {
+        ...saved,
+        status: { phone_name: "Aziz's iPhone", line: "Pair.", ready: false, allow_bluetooth: false },
+      },
     }),
   );
   await settle();
@@ -302,11 +300,15 @@ test("the connection picker lists Automatic, Cable and Bluetooth, Automatic by d
 
 test("both connections show what each needs, the one in use, why, and Cable's own checklist", async () => {
   const page = await renderPage({ path: PATH });
-  await act(async () => page.provider.setHost({ ...page.provider.host, iphone_use: { ...saved, status: connectionStatus() } }));
+  await act(async () =>
+    page.provider.setHost({ ...page.provider.host, iphone_use: { ...saved, status: connectionStatus() } }),
+  );
   await settle();
   const row = card(page.container)!.querySelector<HTMLElement>("[data-iphone-status]")!;
   expect(row.dataset.iphoneConnectionActiveId).toBe("bluetooth");
-  expect(row.querySelector("[data-iphone-connection-line]")!.textContent).toBe("Using Bluetooth: Developer Mode is off.");
+  expect(row.querySelector("[data-iphone-connection-line]")!.textContent).toBe(
+    "Using Bluetooth: Developer Mode is off.",
+  );
   const options = [...row.querySelectorAll<HTMLElement>("[data-iphone-connection-option]")];
   expect(options.map((option) => option.dataset.iphoneConnectionOption)).toEqual(["cable", "bluetooth"]);
   const [cable, bluetooth] = options;
@@ -317,16 +319,100 @@ test("both connections show what each needs, the one in use, why, and Cable's ow
   expect(cable!.textContent).toContain("no AssistiveTouch");
   // Cable's checklist in order, Developer Mode the one to do now; Bluetooth keeps its line and its own steps.
   const cableSteps = [...cable!.querySelectorAll<HTMLElement>("[data-iphone-step]")];
-  expect(cableSteps.map((step) => step.dataset.iphoneStep)).toEqual(["xcode", "trust", "developerMode", "developerTools"]);
+  expect(cableSteps.map((step) => step.dataset.iphoneStep)).toEqual([
+    "xcode",
+    "trust",
+    "developerMode",
+    "developerTools",
+  ]);
   expect(cableSteps.map((step) => step.dataset.state)).toEqual(["done", "done", "current", "todo"]);
   expect(bluetooth!.querySelector("[data-iphone-status-line]")!.textContent).toBe("Ready.");
-  expect([...bluetooth!.querySelectorAll<HTMLElement>("[data-iphone-step]")].map((s) => s.dataset.iphoneStep)).toEqual(["trust"]);
+  expect([...bluetooth!.querySelectorAll<HTMLElement>("[data-iphone-step]")].map((s) => s.dataset.iphoneStep)).toEqual([
+    "trust",
+  ]);
 
   // Cable ready: it is the one in use.
-  await act(async () => page.provider.setHost({ ...page.provider.host, iphone_use: { ...saved, status: connectionStatus("cable") } }));
+  await act(async () =>
+    page.provider.setHost({ ...page.provider.host, iphone_use: { ...saved, status: connectionStatus("cable") } }),
+  );
   await settle();
   const active = card(page.container)!.querySelector<HTMLElement>("[data-iphone-connection-option][data-active]")!;
   expect(active.dataset.iphoneConnectionOption).toBe("cable");
-  expect(card(page.container)!.querySelector("[data-iphone-connection-line]")!.textContent).toBe("Using Cable: every step is done.");
+  expect(card(page.container)!.querySelector("[data-iphone-connection-line]")!.textContent).toBe(
+    "Using Cable: every step is done.",
+  );
+  page.unmount();
+});
+
+/** The live screen's Camera row as the app sends it (IPhoneUsePage.cameraJSON). */
+const camera = (
+  state: "granted" | "not_determined" | "denied" | "restricted" | "unavailable",
+  busy = false,
+): NonNullable<NonNullable<IPhoneUseState["status"]>["camera"]> => ({
+  state,
+  title: "Live screen",
+  line: busy ? "Answer the macOS dialog to allow Camera." : `Camera is ${state}.`,
+  ready: state === "granted",
+  busy,
+  button: busy ? null : state === "not_determined" ? "allow" : state === "denied" ? "open_settings" : null,
+  button_title: busy
+    ? null
+    : state === "not_determined"
+      ? "Allow Camera"
+      : state === "denied"
+        ? "Open Camera Settings"
+        : null,
+});
+const withCamera = (value: ReturnType<typeof camera> | null) => ({ ...connectionStatus(), camera: value });
+
+test("Cable shows the live screen's Camera row, and Allow Camera runs phone.allowCamera only on a click", async () => {
+  expect(settingsPageActions).toContain("phone.allowCamera");
+  const page = await renderPage({ path: PATH });
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone_use: { ...saved, status: withCamera(camera("not_determined")) },
+    }),
+  );
+  await settle();
+  const cable = card(page.container)!.querySelector<HTMLElement>('[data-iphone-connection-option="cable"]')!;
+  const row = cable.querySelector<HTMLElement>("[data-iphone-camera]")!;
+  expect(row.dataset.iphoneCamera).toBe("not_determined");
+  expect(row.textContent).toContain("Live screen");
+  // Only Cable carries it, and drawing it asks nothing.
+  expect(card(page.container)!.querySelectorAll("[data-iphone-camera]")).toHaveLength(1);
+  expect(ran(page.provider.log, "phone.allowCamera")).toBe(false);
+  const button = row.querySelector<HTMLButtonElement>('[data-iphone-camera-button="allow"]')!;
+  expect(button.textContent).toBe("Allow Camera");
+  await act(async () => button.click());
+  await settle();
+  expect(ran(page.provider.log, "phone.allowCamera", {})).toBe(true);
+  page.unmount();
+});
+
+test("the Camera row waits on the dialog, offers Settings when off, and no button when on or blocked", async () => {
+  const page = await renderPage({ path: PATH });
+  const show = async (value: ReturnType<typeof camera> | null) => {
+    await act(async () =>
+      page.provider.setHost({ ...page.provider.host, iphone_use: { ...saved, status: withCamera(value) } }),
+    );
+    await settle();
+    return card(page.container)!.querySelector<HTMLElement>("[data-iphone-camera]");
+  };
+  const asking = (await show(camera("not_determined", true)))!;
+  expect(asking.querySelector("[data-iphone-camera-line]")!.getAttribute("aria-busy")).toBe("true");
+  expect(asking.querySelector("[data-iphone-camera-button]")).toBeNull();
+  const denied = (await show(camera("denied")))!;
+  expect(denied.querySelector<HTMLElement>("[data-iphone-camera-button]")!.dataset.iphoneCameraButton).toBe(
+    "open_settings",
+  );
+  expect(denied.querySelector("[data-iphone-camera-button]")!.textContent).toBe("Open Camera Settings");
+  for (const state of ["granted", "restricted", "unavailable"] as const) {
+    const row = (await show(camera(state)))!;
+    expect(row.querySelector("[data-iphone-camera-button]")).toBeNull();
+    expect(row.textContent).toContain(`Camera is ${state}.`);
+  }
+  // No helper answered: no row.
+  expect(await show(null)).toBeNull();
   page.unmount();
 });

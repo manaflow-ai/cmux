@@ -133,6 +133,138 @@
         }
       }
     },
+    "handlers.iphoneUse.allowCameraPersonOnly": {
+      "comment": "iPhone Use: refusal when anything but the person's own press asks to allow Camera for the iPhone's live screen",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the person can allow Camera, from Settings > iPhone Use."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن للشخص فقط السماح بالكاميرا، من الإعدادات > iPhone Use."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samo osoba može dozvoliti kameru, u Postavke > iPhone Use."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun personen kan tillade kameraet, under Indstillinger > iPhone Use."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur die Person selbst kann die Kamera erlauben, unter Einstellungen > iPhone Use."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo la persona puede permitir la cámara, desde Ajustes > iPhone Use."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seule la personne peut autoriser la caméra, dans Réglages > iPhone Use."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo la persona può consentire la fotocamera, da Impostazioni > iPhone Use."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カメラを許可できるのは本人だけです（設定 > iPhone Use）。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មានតែមនុស្សផ្ទាល់ប៉ុណ្ណោះដែលអាចអនុញ្ញាតកាមេរ៉ា ពី ការកំណត់ > iPhone Use។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카메라는 본인만 허용할 수 있습니다(설정 > iPhone Use)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare personen kan tillate kamera, fra Innstillinger > iPhone Use."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tylko osoba może zezwolić na kamerę, w Ustawienia > iPhone Use."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só a pessoa pode permitir a câmera, em Ajustes > iPhone Use."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить камеру может только сам человек: Настройки > iPhone Use."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "มีเพียงเจ้าของเท่านั้นที่อนุญาตกล้องได้ จาก การตั้งค่า > iPhone Use"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kameraya yalnızca kişinin kendisi izin verebilir: Ayarlar > iPhone Use."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дозволити камеру може лише сама людина: Налаштування > iPhone Use."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ người dùng mới có thể cho phép camera, trong Cài đặt > iPhone Use."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有本人可以允许摄像头，在“设置 > iPhone Use”中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有本人可以允許相機，在「設定 > iPhone Use」中。"
+          }
+        }
+      }
+    },
     "handlers.iphoneUse.noSuchRequest": {
       "comment": "iPhone Use: an agent asking to use the person's iPhone",
       "extractionState": "manual",

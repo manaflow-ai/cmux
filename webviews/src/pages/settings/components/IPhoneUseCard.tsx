@@ -12,11 +12,20 @@
 // `iphoneUse.connection` (Automatic, Cable, Bluetooth) as a picker, and, once the app has read Cable's checks
 // (`status.connection`), one line saying which connection the phone uses and why, then both options with what each
 // needs, the one in use marked: Cable with its own checklist, Bluetooth with its status line and checklist.
+// Cable also carries the live screen's Camera row (`status.camera`): the helper's grant and one button, Allow Camera
+// (macOS asks once) or Open Camera Settings, both the app action `phone.allowCamera`, which runs only on the
+// person's own click. Nothing here asks on its own.
 import { useId } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/Spinner";
 import { Button } from "../../../ui/Button";
 import { useRowState, useSettingsState, useStore } from "../context";
-import type { IPhoneUseApproval, IPhoneUseConnectionOption, IPhoneUseStatus, IPhoneUseStep } from "../ops";
+import type {
+  IPhoneUseApproval,
+  IPhoneUseCamera,
+  IPhoneUseConnectionOption,
+  IPhoneUseStatus,
+  IPhoneUseStep,
+} from "../ops";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { RowFrame, RowStatus } from "./SettingRow";
@@ -224,7 +233,15 @@ function BluetoothLine({ status }: { status: IPhoneUseStatus }) {
 }
 
 /** Allow Bluetooth (the app action `phone.allowBluetooth`), only when that is the step. */
-function AllowBluetooth({ status, disabled, describedBy }: { status: IPhoneUseStatus; disabled: boolean; describedBy: string }) {
+function AllowBluetooth({
+  status,
+  disabled,
+  describedBy,
+}: {
+  status: IPhoneUseStatus;
+  disabled: boolean;
+  describedBy: string;
+}) {
   const store = useStore();
   if (!status.allow_bluetooth) return null;
   return (
@@ -241,8 +258,46 @@ function AllowBluetooth({ status, disabled, describedBy }: { status: IPhoneUseSt
   );
 }
 
+/** The live screen's Camera row: its line (progress while macOS's dialog is open) and Allow Camera or Open Camera
+ * Settings (the app action `phone.allowCamera`, the person's own click). */
+function CameraRow({ camera, disabled }: { camera: IPhoneUseCamera; disabled: boolean }) {
+  const store = useStore();
+  const titleId = useId();
+  return (
+    <div
+      className="iphone-camera"
+      data-iphone-camera={camera.state}
+      data-ready={camera.ready ? "" : undefined}
+      aria-labelledby={titleId}
+      role="group"
+    >
+      <div className="iphone-connection-option-label">
+        <div className="iphone-step-title" id={titleId}>
+          {camera.title}
+        </div>
+        <div className="row-help iphone-status-line" data-iphone-camera-line="" aria-busy={camera.busy || undefined}>
+          {camera.busy && <Spinner size={12} loading className="iphone-status-spinner" />}
+          {camera.line}
+        </div>
+      </div>
+      {camera.button && camera.button_title && (
+        <Button
+          type="button"
+          className="button"
+          data-iphone-camera-button={camera.button}
+          aria-describedby={titleId}
+          disabled={disabled}
+          onClick={() => void store.runAction("phone.allowCamera", {})}
+        >
+          {camera.button_title}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** One connection: its title (marked when in use), what it needs, and its checklist. Bluetooth's also carries its
- * status line and Allow Bluetooth. */
+ * status line and Allow Bluetooth; Cable's the live screen's Camera row. */
 function ConnectionOption({
   option,
   status,
@@ -279,6 +334,7 @@ function ConnectionOption({
         {bluetooth && <AllowBluetooth status={status} disabled={disabled} describedBy={titleId} />}
       </div>
       {steps && steps.length > 0 && <Steps steps={steps} label={option.title} />}
+      {option.id === "cable" && status.camera && <CameraRow camera={status.camera} disabled={disabled} />}
     </section>
   );
 }
@@ -303,7 +359,11 @@ function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | unde
             {status.phone_name ?? t("settingsWindow.iphoneUse.status.none")}
           </div>
           {connection ? (
-            <div className="row-help iphone-connection-line" data-iphone-connection-line="" data-reason={connection.reason}>
+            <div
+              className="row-help iphone-connection-line"
+              data-iphone-connection-line=""
+              data-reason={connection.reason}
+            >
               {connection.line}
             </div>
           ) : (

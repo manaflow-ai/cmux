@@ -146,10 +146,15 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   once (the phone's Bluetooth settings; a human tap), (3) AssistiveTouch on for the pointer (Settings >
   Accessibility > Touch > AssistiveTouch; the keyboard can drive this with VoiceOver on, which `devicectl device
   settings voiceover --enable` turns on). A phone that never met a HID app on this Mac reads cmux's own map.
-  (4) for the live screen, Camera allowed for cmux Computer Use (System Settings > Privacy & Security > Camera; a
-  person's step). The worker only reads the Camera authorization and never asks: without it `capture` refuses
-  `permission` and the pane and screenshots use stills. No row in the checklist shows it yet (open work: a
-  read-only status and a person-pressed Allow button in the same flow as Allow Bluetooth).
+  (4) for the live screen, Camera allowed for the Computer Use helper (a person's step). Capturing never asks:
+  without the grant `capture` refuses `permission` and the pane and screenshots use stills. Settings > iPhone Use
+  shows it in Cable as the Live screen row (2026-12-20): the helper's `camera_status`, read with the rest of the
+  status, never asking, and one button the person presses, `phone.allowCamera` (palette or the page's HID-backed
+  click only; CLI, MCP, scripts, other devices and the control socket are refused). While the grant is undecided
+  it is Allow Camera, which sends `camera_request` (`requestAccessForMediaType:`, macOS's one dialog, waited on up
+  to 15 s); once Camera was turned off macOS never asks again, so it is Open Camera Settings (Privacy & Security >
+  Camera). Before this, the helper's Info.plist had no `NSCameraUsageDescription` and nothing asked, so on a Mac
+  that never granted it the helper was never listed under Camera and the live screen could not be turned on.
 
 ## cable driver: paste and the app switcher (2026-12-20, iOS 27.2 iPhone 16 Plus)
 
@@ -195,9 +200,15 @@ bluetooth, mirroring) whatever order they register in.
 - The worker's refusal codes (`permission`, `bluetooth_unavailable`, `bluetooth_not_connected`, `capture_no_frame`,
   `remote_host_unavailable`) become one setup sentence (`BluetoothIPhoneDriver.readiness(for:)`); the phone tab shows
   only `PhoneErrorCopy`'s one sentence, the detail goes to the log.
-- The helper's Info.plist carries `NSBluetoothAlwaysUsageDescription` and `NSCameraUsageDescription`
-  (`build-cmux-remote-dev.sh`), so macOS asks for them once, for cmux Remote, like Screen Recording and
-  Accessibility.
+- cmux Remote's Info.plist carries `NSBluetoothAlwaysUsageDescription` and `NSCameraUsageDescription`
+  (`build-cmux-remote-dev.sh`). The Screen Sharing helper (`<app> Helper.app`, which runs the worker in fleet dev,
+  NIGHTLY and Release builds) carries `NSBluetoothAlwaysUsageDescription` and, since 2026-12-20,
+  `NSCameraUsageDescription` (`bundle-screen-sharing-helper.sh`, localized from
+  `Resources/ScreenSharingHelper/InfoPlist.xcstrings`); until then it had no Camera string, so macOS never asked
+  for or listed it. Under the hardened runtime Camera also needs `com.apple.security.device.camera`:
+  `screen-sharing-helper.entitlements` has it, but release signing (`sign-cmux-bundle.sh` step 2, the Linux release
+  signer, the team-signed helper) still signs the helper with no entitlements, so a NIGHTLY or Release helper's
+  Camera stays refused until those apply that file (ad hoc DEV builds have no hardened runtime and need none).
 
 Still open:
 
@@ -210,10 +221,12 @@ Still open:
    `CBClassicManager` calls as `ClassicHIDDevice`, CoreBluetooth loaded at run time), and the daemon sends
    `computer_use.iphone_bluetooth` to its own worker when it runs one. The Bluetooth grant is the helper's
    (`NSBluetoothAlwaysUsageDescription` in `bundle-screen-sharing-helper.sh`). Its `capture` and
-   `capture_watch` run the phone's capture session under the helper's Camera grant (never asked by the worker:
-   without it they refuse `permission`, and the app takes stills).
-3. Bluetooth and Camera do not yet show as rows in `PermissionKind` and the Computer Use setup; macOS asks the helper
-   on first use. The private classic manager never prompts: for a process macOS has not asked, TCC's preflight is
+   `capture_watch` run the phone's capture session under the helper's Camera grant (never asked by a capture:
+   without it they refuse `permission`, and the app takes stills); `camera_status` reads it and `camera_request`
+   asks, only for the person's Allow Camera (`cmux-computer-use/src/iphone_capture/camera.rs`).
+3. Bluetooth and Camera do not show as rows in `PermissionKind` and the Computer Use setup; Settings > iPhone Use
+   has Allow Bluetooth and Cable's Live screen row (Allow Camera, Open Camera Settings), and macOS asks the helper
+   for Bluetooth on first use. The private classic manager never prompts: for a process macOS has not asked, TCC's preflight is
    "not determined" and bluetoothd answers the classic session "Unsupported" (2026-12-12, `iphone-use-preview6`). So
    the worker reads `+[CBManager authorization]` first: not allowed is the `permission` refusal (Allow Bluetooth),
    and not yet asked also starts a public `CBCentralManager`, whose first use shows macOS's Bluetooth prompt.

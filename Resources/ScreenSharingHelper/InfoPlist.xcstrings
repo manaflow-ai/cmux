@@ -133,6 +133,138 @@
         }
       }
     },
+    "NSCameraUsageDescription": {
+      "comment": "The Screen Sharing helper's Camera prompt: macOS shows it once when the person presses Allow Camera in Settings > iPhone Use, so the helper can show a plugged-in iPhone's screen live (cmux-computer-use iphone_capture.rs, plans/cmux-next/iphone-use.md).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux shows your plugged-in iPhone’s screen live."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعرض cmux شاشة جهاز iPhone الموصول مباشرةً."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux uživo prikazuje ekran vašeg priključenog iPhonea."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux viser skærmen på din tilsluttede iPhone live."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux zeigt den Bildschirm deines angeschlossenen iPhone live."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux muestra en directo la pantalla de tu iPhone conectado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux affiche en direct l’écran de votre iPhone branché."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux mostra dal vivo lo schermo del tuo iPhone collegato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux は接続された iPhone の画面をライブで表示します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux បង្ហាញអេក្រង់ iPhone ដែលបានភ្ជាប់របស់អ្នកផ្ទាល់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux가 연결된 iPhone의 화면을 실시간으로 보여 줍니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux viser skjermen på den tilkoblede iPhonen din direkte."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux pokazuje na żywo ekran podłączonego iPhone’a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux mostra ao vivo a tela do seu iPhone conectado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux показывает экран подключённого iPhone в реальном времени."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux แสดงหน้าจอ iPhone ที่เสียบสายไว้แบบสด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux, takılı iPhone’unuzun ekranını canlı gösterir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux показує екран підключеного iPhone наживо."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux hiển thị trực tiếp màn hình iPhone đang cắm của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 实时显示已连接 iPhone 的屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 即時顯示已連接 iPhone 的螢幕。"
+          }
+        }
+      }
+    },
     "NSLocationUsageDescription": {
       "comment": "The Screen Sharing helper's Location Services prompt: macOS shows it when a web page in cmux that the person allowed asks for their location (plans/cmux-next/browser-permissions-shared-helper.md §7.2).",
       "extractionState": "manual",

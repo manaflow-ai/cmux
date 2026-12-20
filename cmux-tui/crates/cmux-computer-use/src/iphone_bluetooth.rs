@@ -19,7 +19,9 @@
 //! - `write {steps: [{report, after_ms}]}`: writes the reports in order, waiting `after_ms` after
 //!   each. `{"written": N}`.
 //! - `capture` and `capture_watch`: the phone's live screen over the cable, answered by
-//!   [`crate::iphone_capture`] (the worker routes them there, off this queue).
+//!   [`crate::iphone_capture`] (the worker routes them there, off this queue), and
+//!   `camera_status` and `camera_request`, the Camera grant that live screen needs
+//!   ([`crate::iphone_capture::camera`]).
 //!
 //! Refusal codes: `bluetooth_unavailable`, `permission`, `bluetooth_not_connected`,
 //! `bad_request`, `failed`. The platform part (CoreBluetooth's private classic
