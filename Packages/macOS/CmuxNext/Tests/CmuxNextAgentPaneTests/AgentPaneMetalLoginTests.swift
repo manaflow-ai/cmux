@@ -49,4 +49,34 @@ struct AgentPaneMetalLoginTests {
         #expect(seen.first == ["Switch model", "Use an API key"])
         #expect(seen.last == ["Sign in again", "Use an API key", "Retry", "Switch model"])
     }
+
+    #if DEBUG
+    /// Switching to a kept chat: its tail's summary names its harness, so the first frame's card already says
+    /// "Claude Code's" (verify on 7ca739a sw5-card: "The agent's credentials" with only Switch model, a frame early).
+    @Test(.timeLimit(.minutes(1)))
+    func aKeptChatsFirstFrameNamesItsHarness() async throws {
+        let (sentences, sink) = AsyncStream.makeStream(of: String.self)
+        let feed = AgentPaneMetalFeed { change, _ in
+            guard case .reset(let items, _) = change else { return }
+            let card = items.first { $0.id.hasPrefix("failure-") }.map { MacAgentPaneMarks.plainTitle($0.title) } ?? ""
+            sink.yield(card.split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
+                .dropFirst().first.map(String.init) ?? "")
+        }
+        feed.take([try Self.frame(["id": 1, "jsonrpc": "2.0", "result": ["events": [
+            ["seq": 1, "dir": "mux", "kind": "user_message", "at": 1000.0, "msg": ["text": "Hi"]],
+        ]]])], session: "other", harness: "parity")
+        let tail: [String: Any] = ["summary": ["harness": "claude", "sessionId": "s2"], "events": [
+            ["seq": 1, "dir": "mux", "kind": "user_message", "at": 1000.0, "msg": ["text": "Hello"]],
+            ["seq": 2, "dir": "mux", "kind": "turn_started", "at": 1001.0],
+            ["seq": 3, "dir": "mux", "kind": "turn_result", "at": 2900.0,
+             "msg": ["status": "failed", "durationMs": 1900.0, "errorText": "Request failed with status 403 Forbidden"]],
+        ]]
+        let batch = try #require(AgentPaneMetalSide.tailBatch(tail))
+        #expect(batch.harness == "claude")
+        feed.take([batch.frame], session: "s2", harness: batch.harness)
+        var first: String?
+        for await sentence in sentences where !sentence.isEmpty { first = sentence; break }
+        #expect(first == "The provider refused Claude Code\u{2019}s credentials (403).")
+    }
+    #endif
 }

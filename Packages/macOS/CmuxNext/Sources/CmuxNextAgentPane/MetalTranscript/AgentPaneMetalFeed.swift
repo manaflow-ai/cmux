@@ -124,8 +124,10 @@ actor AgentPaneMetalFeed {
         records = [:]
         templates = [:]
         newest = 0
+        // Another chat's harness is not this one's: it comes with this chat's first batch (the tail's summary, the
+        // transport) or its records (verify on 7ca739a: a switch drew "The agent's credentials" a frame early).
         let logins = model.logins
-        model = AgentPaneMetalRecords(harness: model.harness, dayWords: model.dayWords)
+        model = AgentPaneMetalRecords(harness: nil, dayWords: model.dayWords)
         model.logins = logins
     }
 
