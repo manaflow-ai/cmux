@@ -127,6 +127,9 @@ describe("TS/Web Wave #59 parity & edge cases", () => {
       expect(opensBeside("https://github.com/manaflow-ai/cmux")).toBe(false);
       expect(opensBeside("http://localhost:5173/app")).toBe(true);
       expect(opensBeside("  http://LOCALHOST:5173/app")).toBe(true);
+      expect(opensBeside("http://localhost ")).toBe(true);
+      expect(opensBeside("  http://localhost  ")).toBe(true);
+      expect(opensBeside("http://LOCALHOST ")).toBe(true);
       expect(opensBeside("http://local\thost:5173/app")).toBe(true);
       expect(opensBeside("http://127.0.0.1:3000/")).toBe(true);
       expect(opensBeside("http://127.1:3000/")).toBe(true);

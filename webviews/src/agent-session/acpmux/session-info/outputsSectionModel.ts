@@ -135,7 +135,7 @@ export function opensBeside(url: string): boolean {
       while (hostEnd < url.length) {
         const c = url.charCodeAt(hostEnd);
         if (c === 47 || c === 63 || c === 35 || c === 58) break;
-        if (c < 32 || c === 64 || c === 92 || c === 37) {
+        if (c <= 32 || c === 64 || c === 92 || c === 37) {
           complex = true;
           break;
         }
