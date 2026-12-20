@@ -158,6 +158,12 @@ public final class TranscriptSurface {
         viewport.link(at: point).flatMap(URL.init(string:))
     }
 
+    /// What Copy writes for the selection, by the web pane's rules (TranscriptCopy.swift).
+    public var selectionClipboard: TranscriptClipboard? {
+        guard let selection, !selection.isEmpty else { return nil }
+        return selection.clipboard(in: document)
+    }
+
     public var selectedText: String? {
         guard let selection, !selection.isEmpty else { return nil }
         return selection.text(in: document)

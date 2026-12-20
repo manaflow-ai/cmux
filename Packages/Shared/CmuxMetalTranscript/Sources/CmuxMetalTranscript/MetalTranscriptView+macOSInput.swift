@@ -114,10 +114,13 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     // MARK: Copy, Select All, Services
 
+    /// Markdown as the plain text and clean HTML beside it, as the web pane's copy writes (TranscriptCopy.swift).
     @objc public func copy(_ sender: Any?) {
-        guard let text = surface.selectedText else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        guard let clipboard = surface.selectionClipboard else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(clipboard.plain, forType: .string)
+        if let html = clipboard.html { pasteboard.setString(html, forType: .html) }
     }
 
     @objc public override func selectAll(_ sender: Any?) {

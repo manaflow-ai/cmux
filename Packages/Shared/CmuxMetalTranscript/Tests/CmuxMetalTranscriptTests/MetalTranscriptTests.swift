@@ -137,4 +137,48 @@ struct MetalTranscriptTests {
         let moved = try #require(line.replacingBlocks(firstBlocks, with: document.itemRange(ofItem: 0).count))
         #expect(moved.text(in: document) == "let b = 2")
     }
+
+    /// Copy writes what the web pane's copy writes (selectionCopy.ts): Markdown as the plain text with clean
+    /// HTML beside it for prose; the text as drawn inside one message when code is selected; a code card
+    /// copied whole as a fence when a selection across messages touches it.
+    @Test func copyWritesMarkdownLikeTheWebPane() throws {
+        let document = TranscriptDocument(metrics: .mac, width: 700)
+        document.setItems([
+            TranscriptItem(id: "a", role: .assistant, kind: .text,
+                           text: Array("## Plan\n\nRename **the helper** and see [docs](https://example.com).\n\n- one\n- two\n".utf8)),
+            TranscriptItem(id: "b", role: .assistant, kind: .text,
+                           text: Array("Then:\n\n```swift\nlet a = 1\nlet b = 2\n```\n".utf8)),
+        ])
+        func find(_ needle: String) throws -> TranscriptPosition {
+            for block in 0..<document.blockCount {
+                let range = (document.displayText(block) as NSString).range(of: needle)
+                if range.location != NSNotFound { return TranscriptPosition(block: block, index: range.location) }
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        func end(of needle: String) throws -> TranscriptPosition {
+            var position = try find(needle)
+            position.index += (needle as NSString).length
+            return position
+        }
+
+        // Part of one paragraph: inline formatting rebuilt from the runs, no paragraph wrapper.
+        let inline = TranscriptSelection(anchor: try find("the helper"), focus: try end(of: "docs"))
+            .clipboard(in: document)
+        #expect(inline.plain == "**the helper** and see [docs](https://example.com)")
+        #expect(inline.html == "<strong>the helper</strong> and see <a href=\"https://example.com\">docs</a>")
+
+        // From the heading through the list: whole blocks copy their Markdown as written.
+        let blocks = TranscriptSelection(anchor: try find("Plan"), focus: try end(of: "two")).clipboard(in: document)
+        #expect(blocks.plain == "## Plan\n\nRename **the helper** and see [docs](https://example.com).\n\n- one\n- two")
+
+        // Inside one message, code is the page's copy: the text as drawn.
+        let code = TranscriptSelection(anchor: try find("let a"), focus: try end(of: "let b")).clipboard(in: document)
+        #expect(code.plain == "let a = 1\nlet b")
+        #expect(code.html == nil)
+
+        // Across messages, the code card the selection touches copies whole, fenced.
+        let across = TranscriptSelection(anchor: try find("two"), focus: try end(of: "let a")).clipboard(in: document)
+        #expect(across.plain == "- two\n\nThen:\n\n```swift\nlet a = 1\nlet b = 2\n```")
+    }
 }
