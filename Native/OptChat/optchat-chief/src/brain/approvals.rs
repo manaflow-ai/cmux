@@ -103,6 +103,44 @@ impl Brain {
         true
     }
 
+    /// Only the live notification can authorize a memory tool.
+    /// History supplies ownership and detects superseded asks.
+    pub(super) fn reconcile_turn_asks(
+        &mut self,
+        session: &str,
+        through: u64,
+        asks: Vec<(String, u64, Value)>,
+    ) {
+        let start = self.state.earlier_work.get(session).map(|w| w.admitted_at);
+        let mut missed = Vec::new();
+        for (id, seq, request) in asks {
+            if start.is_some_and(|at| seq <= at) {
+                continue;
+            }
+            let key = (session.to_owned(), id.clone());
+            if self
+                .held_turn_asks
+                .get(&key)
+                .is_some_and(|(live, _)| *live > seq)
+            {
+                continue;
+            }
+            if !self.stop_wanted
+                && !self.interrupt.is_hard()
+                && let Some((live, original)) = self.held_turn_asks.remove(&key)
+                && live == seq
+                && self.new_turn_ask(session, &id, seq)
+            {
+                self.turn_permission(session.to_owned(), id, original);
+            } else {
+                missed.push((id, seq, request));
+            }
+        }
+        self.held_turn_asks
+            .retain(|(s, _), (seq, _)| s != session || *seq > through);
+        self.refuse_missed_asks(session, missed);
+    }
+
     /// An unseen request in a main turn's journal has no approval UI.
     /// Only refuse it. A replay must never authorize a tool. The same
     /// watchdog as a live refusal retries an undelivered answer.

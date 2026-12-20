@@ -138,6 +138,7 @@ pub enum Input {
     },
     /// The original live worker caught up on a replacement connection.
     RecoveredAsks {
+        through: u64,
         key: String,
         session: String,
         connection: u64,
@@ -1417,6 +1418,9 @@ pub struct Brain {
     /// Answer at most once per permission receipt on a connection,
     /// including when the live notification and the journal race.
     turn_asks: HashMap<(String, String), u64>,
+    /// Live permissions on a reused session wait for the reader
+    /// to confirm the same permission id and journal sequence.
+    held_turn_asks: HashMap<(String, String), (u64, serde_json::Value)>,
     /// The daemon reissues one agent request under the same permission
     /// id with a new nonce and sequence. Retry delivery for each receipt,
     /// count the underlying model request just once this turn.
@@ -1685,6 +1689,7 @@ impl Brain {
             adopted_turn: None,
             adopted_tools: HashMap::new(),
             turn_asks: HashMap::new(),
+            held_turn_asks: HashMap::new(),
             counted_denials: HashSet::new(),
             connection_generation: 0,
             idle_misses: HashMap::new(),
@@ -2215,6 +2220,7 @@ impl Brain {
                 after,
             } => self.progress(&key, session_id, after),
             Input::RecoveredAsks {
+                through,
                 key,
                 session,
                 connection,
@@ -2225,7 +2231,7 @@ impl Brain {
                     && self.state.turn.as_ref().is_some_and(|t| t.key == key)
                     && self.is_turn_session(&session)
                 {
-                    self.refuse_missed_asks(&session, asks);
+                    self.reconcile_turn_asks(&session, through, asks);
                 }
             }
             Input::CheckedDenials {

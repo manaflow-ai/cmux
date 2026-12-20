@@ -1135,33 +1135,40 @@ pub fn run_with_drafts(
     // The ready snapshot predates admission, and a queued prompt can
     // wait behind another agent. Only our journal start owns the reply.
     let awaiting = std::cell::RefCell::new(reused.map(|r| reuse::Admission::new(r, after)));
+    let admitted_at = std::cell::Cell::new(None::<u64>);
     let hard_cancel = || {
         if awaiting.borrow().is_some() {
             // The next read may contain our start. Never cancel the
             // older task merely because a prompt receipt arrived.
             return Ok(());
         }
-        agents.cancel(&session).map(|()| delivered.set(true))
-    };
-    let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
-        let was_hard = interrupt.is_hard();
-        let keep_reading = || was_hard || !interrupt.is_hard();
-        let until = Some(if was_hard {
-            by.min(Instant::now() + LIVE_READ)
+        let stop = if reused.is_some() {
+            agents.stop_admitted(&session, &start.prompt_id)
         } else {
-            by
-        });
-        // Publish and commit each page before requesting another. If the
-        // next request fails, the next fetch resumes after the last commit.
-        let reviews = || {
-            interrupt
-                .review_asks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            agents.cancel(&session)
         };
-        // A review requested during this read belongs to the next one.
-        let review = reviews().clone();
-        let read =
+        stop.map(|()| delivered.set(true))
+    };
+    let fetch_before =
+        |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
+            let was_hard = interrupt.is_hard();
+            let keep_reading = || was_hard || !interrupt.is_hard();
+            let until = Some(if was_hard {
+                by.min(Instant::now() + LIVE_READ)
+            } else {
+                by
+            });
+            // Publish and commit each page before requesting another. If the
+            // next request fails, the next fetch resumes after the last commit.
+            let reviews = || {
+                interrupt
+                    .review_asks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
+            // A review requested during this read belongs to the next one.
+            let review = reviews().clone();
+            let read =
             agents.visit_event_pages(&session, fold.seq(), until, &keep_reading, &mut |page| {
                 let before = fold.seq();
                 let pending = Pending::of(fold);
@@ -1180,6 +1187,19 @@ pub fn run_with_drafts(
                         &mut entries,
                     ) {
                         continue;
+                    }
+                    if reused.is_some() && event.valid && event.seq>fold.seq() {
+                        // The foreground reader can outlive this prompt.
+                        // Only a carry from our turn shares its receipt.
+                        fold.scope.observe(&event);
+                        if admitted_at.get().is_none(){
+                            admitted_at.set(fold.scope.root);
+                        }
+                        if fold.scope.root!=admitted_at.get(){break}
+                        if fold.outside_foreground(&event){
+                            fold.skip_foreign_ask(event.seq);
+                            continue;
+                        }
                     }
                     entries.extend(fold.apply(&event));
                 }
@@ -1217,54 +1237,54 @@ pub fn run_with_drafts(
                     }
                 }
             });
-        if read.is_ok() {
-            missing_page.set(None);
-            recover_by.set(None);
-            interrupt.set_tool_running(fold.tool_running());
-            if let Some((review, reconnect)) = review {
-                let now = Instant::now();
-                let through = if reconnect {
-                    if let Some((current, armed)) = reviews().as_mut()
-                        && std::sync::Arc::ptr_eq(current, &review)
+            if read.is_ok() {
+                missing_page.set(None);
+                recover_by.set(None);
+                interrupt.set_tool_running(fold.tool_running());
+                if let Some((review, reconnect)) = review {
+                    let now = Instant::now();
+                    let through = if reconnect {
+                        if let Some((current, armed)) = reviews().as_mut()
+                            && std::sync::Arc::ptr_eq(current, &review)
+                        {
+                            *armed = false;
+                        }
+                        Some(fold.seq())
+                    } else {
+                        ask_due
+                            .get()
+                            .filter(|(at, _)| *at <= now)
+                            .map(|(_, through)| through)
+                    };
+                    if let Some(seq) = through {
+                        review(&session, fold, seq);
+                        reviewed_through.set(seq);
+                        ask_due.set(None);
+                    }
+                    if let Some(seq) = fold
+                        .latest_ask()
+                        .filter(|seq| *seq > reviewed_through.get())
                     {
-                        *armed = false;
+                        if ask_due.get().is_none() {
+                            ask_due.set(Some((now + Duration::from_secs(1), seq)));
+                        }
+                    } else {
+                        ask_due.set(None);
                     }
-                    Some(fold.seq())
-                } else {
-                    ask_due
-                        .get()
-                        .filter(|(at, _)| *at <= now)
-                        .map(|(_, through)| through)
-                };
-                if let Some(seq) = through {
-                    review(&session, fold, seq);
-                    reviewed_through.set(seq);
-                    ask_due.set(None);
                 }
-                if let Some(seq) = fold
-                    .latest_ask()
-                    .filter(|seq| *seq > reviewed_through.get())
-                {
-                    if ask_due.get().is_none() {
-                        ask_due.set(Some((now + Duration::from_secs(1), seq)));
-                    }
-                } else {
-                    ask_due.set(None);
+            } else {
+                // Even the first page could hide work or an approval.
+                // Only a complete read proves that it is safe to interrupt.
+                history_gap.set(true);
+                interrupt.set_tool_running(true);
+                let now = Instant::now();
+                if recover_by.get().is_none() {
+                    recover_by.set(Some(now + recovery));
                 }
+                missing_page.set(Some(now + CANCEL_RESEND));
             }
-        } else {
-            // Even the first page could hide work or an approval.
-            // Only a complete read proves that it is safe to interrupt.
-            history_gap.set(true);
-            interrupt.set_tool_running(true);
-            let now = Instant::now();
-            if recover_by.get().is_none() {
-                recover_by.set(Some(now + recovery));
-            }
-            missing_page.set(Some(now + CANCEL_RESEND));
-        }
-        read
-    };
+            read
+        };
     let fetch = |fold: &mut TurnFold| {
         // A responsive but slow local daemon may never make the
         // first, short deadline. Allow the next read to catch up.
@@ -1444,7 +1464,11 @@ pub fn run_with_drafts(
             let attempt = if interrupt.is_hard() {
                 hard_cancel().map(|()| true)
             } else {
-                agents.cancel_text(&session, fold.seq(), handoff_until.is_none())
+                agents.cancel_text(
+                    &session,
+                    fold.seq(),
+                    reused.is_none() && handoff_until.is_none(),
+                )
             };
             match attempt {
                 Err(e) => log(&format!("turn {}: interrupting: {e}", start.key)),
@@ -1496,7 +1520,11 @@ pub fn run_with_drafts(
             let cancelled = if awaiting.borrow().is_some() {
                 agents.remove_queued(&session, &start.prompt_id)
             } else {
-                agents.cancel_text(&session, fold.seq(), handoff_until.is_none())
+                agents.cancel_text(
+                    &session,
+                    fold.seq(),
+                    reused.is_none() && handoff_until.is_none(),
+                )
             };
             if matches!(cancelled, Ok(false)) {
                 // Another tool or an approval can win after the final
@@ -1993,7 +2021,7 @@ pub fn run_with_drafts(
         if owner_stopped && !acknowledged_cancel && awaiting.borrow().is_none() {
             // Stop execution now. Purging the only copy of the log
             // has to wait for a host with a working writer.
-            if let Err(e) = agents.cancel(&session) {
+            if let Err(e) = hard_cancel() {
                 log(&format!("stopping a turn awaiting receipt recovery: {e}"));
             }
         }

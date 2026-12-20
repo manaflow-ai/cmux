@@ -115,6 +115,7 @@ impl Brain {
         let waiting_since = *self
             .settle_clock
             .get_or_insert_with(std::time::Instant::now);
+        self.held_turn_asks.clear();
         self.interrupt = Arc::new(Interrupt::new());
         let trace = self.trace.clone();
         let settle_status = self.settle_status.clone();

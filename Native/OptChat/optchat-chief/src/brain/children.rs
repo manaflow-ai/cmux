@@ -152,6 +152,7 @@ impl Brain {
                 self.connection_generation = self.connection_generation.wrapping_add(1);
                 self.denial_checks.clear();
                 self.turn_asks.clear();
+                self.held_turn_asks.clear();
             }
             AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
@@ -185,6 +186,26 @@ impl Brain {
                             .is_some_and(|r| r.earlier.is_some()))
                 {
                     self.adopt_orphans(false);
+                    return;
+                }
+                if (self.state.earlier_work.contains_key(&session_id)
+                    || self.state.pending_reuse.contains_key(&session_id))
+                    && let Some(turn) = self
+                        .state
+                        .turn
+                        .as_ref()
+                        .filter(|t| t.session_id.as_deref() == Some(session_id.as_str()))
+                {
+                    let key = (session_id, permission_id);
+                    if seq > 0
+                        && self
+                            .held_turn_asks
+                            .get(&key)
+                            .is_none_or(|(old, _)| *old < seq)
+                    {
+                        self.held_turn_asks.insert(key, (seq, request));
+                        self.review_turn_asks(&turn.key, true);
+                    }
                     return;
                 }
                 if self.is_turn_session(&session_id) {
@@ -393,8 +414,9 @@ impl Brain {
                     .into_iter()
                     .filter(|(_, seq, _)| *seq <= through)
                     .collect();
-                if !asks.is_empty() {
+                if !asks.is_empty() || reconnect {
                     let _ = tx.send(super::Input::RecoveredAsks {
+                        through,
                         key: key.clone(),
                         session: session.to_owned(),
                         connection,
@@ -660,17 +682,27 @@ impl Brain {
                 .map(|s| (s.admitted_at, s.prompt.clone()));
             let earlier = saved_scope.as_ref().map(|s| s.0);
             let passive = !force && was_running && (queued.is_some() || earlier.is_some());
+            let stopped_scope =
+                !unverified && orphan.owner_stopped && (queued.is_some() || earlier.is_some());
             let still_runs = match status {
-                Ok(Some(s)) if pending || passive || (busy(s) && force) => {
+                Ok(s) if pending || passive || (s.is_some_and(busy) && force) || stopped_scope => {
                     let fold = prior.get_or_insert_with(Default::default);
                     crate::turn::busy_tool(&*self.agents, &orphan.session, fold).map(|working| {
-                        let complete = fold.ended().is_some()
-                            && fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
-                                queued
-                                    .as_ref()
-                                    .is_some_and(|(key, after)| key == id && seq > after)
-                                    || earlier == Some(*seq)
-                            });
+                        let ours = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
+                            queued
+                                .as_ref()
+                                .is_some_and(|(key, after)| key == id && seq > after)
+                                || earlier == Some(*seq)
+                        });
+                        let complete = fold.ended().is_some() && ours;
+                        if stopped_scope {
+                            // The daemon refuses an exact Stop while an ask
+                            // is open. Only the proven owner may decline it.
+                            if ours && !fold.scope.closed {
+                                self.refuse_missed_asks(&orphan.session, fold.open_asks());
+                            }
+                            return false;
+                        }
                         let changed = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
                             earlier.is_some_and(|admitted| *seq > admitted)
                                 || queued
@@ -684,15 +716,20 @@ impl Brain {
                             // boundary again before releasing the orphan.
                             return !force && !fold.scope.closed;
                         }
-                        if pending {
+                        let scoped = queued.is_some() || earlier.is_some();
+                        if pending && (!scoped || (ours && !fold.scope.closed)) {
                             self.refuse_missed_asks(&orphan.session, fold.open_asks());
                         }
-                        pending || working || (passive && !complete)
+                        (pending && !complete) || working || (passive && !complete)
                     })
                 }
                 result => result.map(|s| s.is_some_and(busy)),
             }
             .unwrap_or_else(|e| {
+                // Reading an approval must not postpone an exact Stop.
+                if stopped_scope {
+                    return false;
+                }
                 if e == crate::acpmux::READING {
                     self.force_orphan_read |= force;
                 } else {
@@ -779,7 +816,10 @@ impl Brain {
                 (Err(e), _) if !e.contains("no session matches") => Err((e, None)),
                 (_, Err(e)) if !orphan.owner_stopped => Err((e, None)),
                 (_, Err(e)) => Ok(crate::turn::Adoption::Stopping(e)),
-                (_, Ok((Some(result), _))) => Ok(result),
+                (_, Ok((Some(result), earlier))) => {
+                    from_journal = earlier;
+                    Ok(result)
+                }
                 (_, Ok((None, earlier))) => {
                     from_journal = earlier;
                     crate::turn::adopt_with_reports(
@@ -878,9 +918,7 @@ impl Brain {
                         // that boundary when the process died between them.
                         if let Some(mut earlier) = from_journal {
                             earlier.answers = std::mem::take(&mut reports.report_route.answers);
-                            if reports.after < earlier.admitted_at || !earlier.tools.is_empty() {
-                                reports.earlier = Some(earlier);
-                            }
+                            reports.earlier = Some(earlier);
                             if let Some(reply) = reply {
                                 reports.report_route.answers = reply.answers;
                             }

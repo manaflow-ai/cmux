@@ -80,6 +80,10 @@ pub struct Reports {
     /// The winning cause may be a notification without a known binding.
     #[serde(default)]
     unbound_notification: bool,
+    /// Every failed Claude task has the same, highest priority.
+    /// The most recent failure wins, even across reader checkpoints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_failure: Option<String>,
     stopped: BTreeSet<u64>,
     reported: bool,
     /// A retired kept session owes its outstanding brackets only. Unlike
@@ -98,6 +102,12 @@ pub struct Reports {
     pub(super) retry_at: Option<Instant>,
     #[serde(skip)]
     failures: u32,
+}
+
+enum ReportSource {
+    Tool(String),
+    Unbound,
+    Unspecified,
 }
 
 impl Reports {
@@ -219,19 +229,20 @@ impl Reports {
     fn notification(&mut self, event: &AcpmuxEvent) {
         let text = |k: &str| event.msg.get(k).and_then(Value::as_str).unwrap_or_default();
         let tool = match text("tool_use_id") {
-            "" => {
-                let Some(Some(tool)) = self.task_tools.get(text("task_id")) else {
-                    self.unbound_notification = true;
-                    return;
-                };
-                tool.as_str()
-            }
-            id => id,
-        };
-        if !self.pending.contains(tool) {
+            "" => self
+                .task_tools
+                .get(text("task_id"))
+                .and_then(|tool| tool.as_deref()),
+            id => Some(id),
+        }
+        .filter(|id| self.pending.contains(*id));
+        if text("status") == "failed" {
+            self.last_failure = tool.map(str::to_owned);
+        }
+        let Some(tool) = tool else {
             self.unbound_notification = true;
             return;
-        }
+        };
         let summary = text("summary");
         if text("status") == "failed"
             || (text("status") != "interim"
@@ -243,28 +254,35 @@ impl Reports {
         }
     }
 
-    // Claude can identify the task on the notification alone. Never
-    // guess which of several completed tasks supplied this report.
-    fn origin<'a>(
-        start: &'a serde_json::Map<String, Value>,
-        notified: &'a BTreeSet<String>,
-        unbound: bool,
-    ) -> Option<&'a str> {
-        start
-            .get("cause")
-            .and_then(|v| v.get("origin"))
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .or_else(|| {
-                if !unbound
-                    && notified.len() == 1
-                    && start.get("trigger").and_then(Value::as_str) == Some("task_notification")
-                {
-                    notified.first().map(String::as_str)
-                } else {
-                    None
-                }
-            })
+    /// A failure beats both success and interim updates. In the
+    /// absence of a winning status or explicit origin a mixed group
+    /// cannot identify a task. See acpmux's background_cause.rs.
+    fn take_source(
+        &mut self,
+        start: &serde_json::Map<String, Value>,
+        notified: &BTreeSet<String>,
+    ) -> ReportSource {
+        let failure = self.last_failure.take();
+        let mixed = std::mem::take(&mut self.unbound_notification);
+        let cause = start.get("cause").unwrap_or(&Value::Null);
+        let task = start.get("trigger").and_then(Value::as_str) == Some("task_notification");
+        if let Some(tool) = cause["origin"].as_str().filter(|id| !id.is_empty()) {
+            ReportSource::Tool(tool.to_owned())
+        } else if task
+            && cause["status"] == "failed"
+            && let Some(tool) = failure.filter(|id| notified.contains(id))
+        {
+            ReportSource::Tool(tool)
+        } else if mixed {
+            ReportSource::Unbound
+        } else if task
+            && notified.len() == 1
+            && let Some(tool) = notified.first()
+        {
+            ReportSource::Tool(tool.clone())
+        } else {
+            ReportSource::Unspecified
+        }
     }
 
     fn foreign_turn(&self) -> bool {
@@ -284,13 +302,7 @@ impl Reports {
                 .is_some_and(|(at, tool)| *at == seq && tool == id)
     }
 
-    fn foreign_report(
-        &self,
-        seq: u64,
-        start: &serde_json::Map<String, Value>,
-        notified: &BTreeSet<String>,
-        unbound: bool,
-    ) -> bool {
+    fn foreign_report(&self, seq: u64, source: &ReportSource, notified: &BTreeSet<String>) -> bool {
         if self
             .earlier
             .as_ref()
@@ -298,13 +310,12 @@ impl Reports {
         {
             return false;
         }
-        match Self::origin(start, notified, unbound) {
-            Some(tool) => !self.known_tool(tool, seq),
-            None => {
-                unbound
-                    || self.foreign_turn()
-                        && (notified.is_empty()
-                            || notified.iter().any(|id| !self.known_tool(id, seq)))
+        match source {
+            ReportSource::Tool(tool) => !self.known_tool(tool, seq),
+            ReportSource::Unbound => true,
+            ReportSource::Unspecified => {
+                self.foreign_turn()
+                    && (notified.is_empty() || notified.iter().any(|id| !self.known_tool(id, seq)))
             }
         }
     }
@@ -542,7 +553,8 @@ impl Brain {
                     old.tools.contains(tool)
                 } else if old.tools.is_empty()
                     && !r.foreign_turn()
-                    && (start == r.after.saturating_add(1) || r.live_contiguous == Some(start))
+                    && (r.live_contiguous == Some(start)
+                        || (start == r.after.saturating_add(1) && !r.unbound_notification))
                 {
                     false
                 } else {
@@ -680,7 +692,7 @@ impl Brain {
                     && r.earlier.is_some()
                     && r.live_origin.is_none()
                     && r.live_contiguous != Some(seq)
-                    && seq > r.after.saturating_add(1)
+                    && (seq > r.after.saturating_add(1) || r.unbound_notification)
                 {
                     self.check_moved(session, r.after);
                 }
@@ -932,7 +944,7 @@ impl Brain {
             start: &'a serde_json::Map<String, Value>,
             seq: u64,
             notified: BTreeSet<String>,
-            unbound: bool,
+            source: ReportSource,
         }
         let mut started: Option<ReportStart<'_>> = None;
         let mut current = self.state.moved_reports.get(session).cloned();
@@ -955,12 +967,7 @@ impl Brain {
                 && let Some(r) = current.as_ref()
                 && started.as_ref().map_or_else(
                     || r.foreign_turn(),
-                    |ReportStart {
-                         start,
-                         seq,
-                         notified,
-                         unbound,
-                     }| { r.foreign_report(*seq, start, notified, *unbound) },
+                    |report| r.foreign_report(report.seq, &report.source, &report.notified),
                 )
             {
                 // Do not retain the foreign card as our retry cursor:
@@ -992,6 +999,7 @@ impl Brain {
                     // notification without a background turn of its own.
                     ("mux", "turn_end") if started.is_none() => {
                         r.unbound_notification = false;
+                        r.last_failure = None;
                         for tool in std::mem::take(&mut r.notified) {
                             r.reported |= r.pending.remove(&tool);
                             r.running.remove(&tool);
@@ -1008,14 +1016,14 @@ impl Brain {
                     .as_mut()
                     .map(|r| std::mem::take(&mut r.notified))
                     .unwrap_or_default();
-                let unbound = current
-                    .as_mut()
-                    .is_some_and(|r| std::mem::take(&mut r.unbound_notification));
+                let source = current.as_mut().map_or(ReportSource::Unspecified, |r| {
+                    r.take_source(&event.msg, &notified)
+                });
                 started = Some(ReportStart {
                     start: &event.msg,
                     seq: event.seq,
                     notified,
-                    unbound,
+                    source,
                 });
             }
             fold.apply(event);
@@ -1026,7 +1034,7 @@ impl Brain {
                 start,
                 seq,
                 notified,
-                unbound,
+                source,
             }) = started.take()
             else {
                 continue;
@@ -1054,7 +1062,7 @@ impl Brain {
                     .earlier
                     .as_ref()
                     .is_some_and(|old| seq <= old.delivered_through);
-                let foreign = r.foreign_report(seq, start, &notified, unbound);
+                let foreign = r.foreign_report(seq, &source, &notified);
                 stopped |= foreign;
                 r.result(start, notified, foreign);
                 r.after = after;
@@ -1111,10 +1119,10 @@ impl Brain {
         // busy until its end arrives. Do not replace a newer live event.
         if caught_up
             && let Some(ReportStart {
-                start,
                 seq,
                 notified,
-                unbound,
+                source,
+                ..
             }) = &started
         {
             let at = self.background_live.entry(session.to_owned()).or_default();
@@ -1124,10 +1132,12 @@ impl Brain {
             if *seq >= *at
                 && let Some(r) = self.state.moved_reports.get_mut(session)
             {
-                r.live_origin =
-                    Reports::origin(start, notified, *unbound).map(|tool| (*seq, tool.to_owned()));
+                r.live_origin = match source {
+                    ReportSource::Tool(tool) => Some((*seq, tool.clone())),
+                    _ => None,
+                };
                 r.live_contiguous = current.as_ref().and_then(|reports| {
-                    (!reports.foreign_report(*seq, start, notified, *unbound)).then_some(*seq)
+                    (!reports.foreign_report(*seq, source, notified)).then_some(*seq)
                 });
                 r.live_owned = r.live_origin.clone().filter(|(_, tool)| {
                     current

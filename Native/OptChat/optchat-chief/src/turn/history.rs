@@ -204,7 +204,11 @@ fn check_work(
                     .get("promptId")
                     .and_then(|id| Some((event.seq, id.as_str()?.to_owned())));
             }
-            fold.apply_history(event);
+            if pass == HistoryPass::Probe && fold.outside_foreground(event) {
+                fold.skip_foreign_ask(event.seq);
+            } else {
+                fold.apply_history(event);
+            }
         }
     })?;
     Ok(fold.expects_carry()
@@ -375,7 +379,9 @@ pub(crate) fn pending_admission(
         Ok(()) if events.queued_stop == Some(QueuedStop::Waiting) => Err(removed
             .err()
             .unwrap_or_else(|| "the queued prompt is changing hands".into())),
-        Ok(()) => Ok((retired(), None)),
+        // An ended prompt still identifies the earlier reader. Stop
+        // cannot cancel it, but must not forget that boundary.
+        Ok(()) => Ok((retired(), earlier)),
     }
 }
 

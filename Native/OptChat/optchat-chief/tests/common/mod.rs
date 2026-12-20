@@ -649,6 +649,7 @@ pub struct Agents {
     pub history_reads: Vec<(String, u64)>,
     /// Sessions whose turn was cancelled, in order.
     pub cancels: Vec<String>,
+    pub exact_stops: Vec<(String, String)>,
     /// Sessions whose running background processes were ended
     /// (`_acpmux/process/kill` of each), in order.
     pub killed_processes: Vec<String>,
@@ -1541,6 +1542,11 @@ impl AgentPort for FakeAgents {
     }
 
     fn stop_admitted(&self, session: &str, prompt: &str) -> Result<(), String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .exact_stops
+            .push((session.to_owned(), prompt.to_owned()));
         let hit = self
             .inner
             .lock()

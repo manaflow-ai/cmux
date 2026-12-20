@@ -557,6 +557,17 @@ impl TurnFold {
 
     /// Record session-level permission state without replaying tool effects.
     /// The caller supplies valid journal records in sequence.
+    /// A report can start while a foreground reader still has the
+    /// previous prompt's identity. Its own reader decides these cards.
+    pub(crate) fn outside_foreground(&self, event: &AcpmuxEvent) -> bool {
+        (self.scope.closed || self.in_background_turn.is_some())
+            && event.dir == "mux"
+            && matches!(
+                event.kind.as_str(),
+                "permission_request" | "permission_reissued"
+            )
+    }
+
     pub(crate) fn observe_ask(&mut self, event: &AcpmuxEvent) {
         // Track open permission IDs before filtering the transcript.
         // A Claude background turn can ask after the foreground ended.
