@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import CmuxNextCompat
 
 extension DaemonService {

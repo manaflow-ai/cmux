@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// One site (registrable domain) that stored data while the page was open.
 public nonisolated struct SiteDataEntry: Hashable, Sendable, Identifiable {

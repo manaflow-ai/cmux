@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// One official engine a Chief runs on: the acpmux harness id the brain is
 /// given (`chief.engine.set` `harness`, `chief.profile.create` `harness`) and

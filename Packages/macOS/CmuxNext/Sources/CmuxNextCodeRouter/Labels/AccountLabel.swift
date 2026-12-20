@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// An account as every caller sees it: an opaque per-user `handle`
 /// (`acct_…`) and a redacted `display`. The raw email or login it was made

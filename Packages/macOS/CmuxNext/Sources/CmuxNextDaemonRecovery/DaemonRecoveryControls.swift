@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDaemon
-public import CmuxNextDaemonService
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextWakeups
 

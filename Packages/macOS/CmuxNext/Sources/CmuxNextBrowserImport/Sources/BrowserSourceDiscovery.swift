@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// Finds browser data folders no registry row names, so a new Chromium fork

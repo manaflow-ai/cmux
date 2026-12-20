@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import os
 
 /// Runs fenced layout size writes and classifies stale-layout-revision rejections cleanly.

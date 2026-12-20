@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextControl
+import CmuxNextControl
 import CmuxNextDesign
 import CmuxNextWakeups
 import os

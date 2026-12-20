@@ -1,5 +1,5 @@
 public import CmuxNextSidebar
-public import Foundation
+import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 

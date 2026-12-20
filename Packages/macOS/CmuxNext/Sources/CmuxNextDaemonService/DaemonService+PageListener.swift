@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 
 /// The app's pages reach this daemon over its loopback page listener (cmux-tui
 /// spec/transports.md "App listener and page files"). An owner that started without it (the CLI

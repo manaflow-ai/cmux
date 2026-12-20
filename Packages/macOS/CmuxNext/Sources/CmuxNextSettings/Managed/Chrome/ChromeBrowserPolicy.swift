@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The Chrome policy enum values that cmux must apply to app-owned browser
 /// surfaces as well as Chromium's native UI.
