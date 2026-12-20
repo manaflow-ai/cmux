@@ -753,6 +753,7 @@ fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action(
             id: format!("m{seq}"),
             remote: None,
             requires_approval,
+            report: requires_approval,
             relay: None,
         },
         images: Vec::new(),

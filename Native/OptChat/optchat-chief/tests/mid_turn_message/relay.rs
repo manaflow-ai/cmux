@@ -118,12 +118,12 @@ fn a_threaded_owner_correction_must_not_steer_the_relay_excerpt() {
 }
 
 #[test]
-fn a_refused_owner_correction_returns_after_the_older_relay() {
+fn a_refused_owner_correction_keeps_the_older_relay_out_of_the_replacement() {
     replacement(false)
 }
 
 #[test]
-fn a_withdrawn_owner_correction_returns_after_the_older_relay() {
+fn a_withdrawn_owner_correction_keeps_the_older_relay_out_of_the_replacement() {
     replacement(true)
 }
 
@@ -148,18 +148,22 @@ fn replacement(withdraw: bool) {
     h.agents.hold(false);
     until_prompts(&mut h, 2);
     let t = prompt_text(&h, 1);
-    assert!(
-        t.find("FIRST-116").unwrap() < t.find("SECOND-116").unwrap(),
-        "{t}"
-    );
-    assert_eq!(
-        h.brain.state().turn.as_ref().unwrap().answers.last(),
-        Some(&owner.id)
-    );
+    // The relay stays earlier in Home. Combining it with the owner
+    // here made an adapter without ask support reject both messages.
+    assert!(t.contains("SECOND-116") && !t.contains("FIRST-116"), "{t}");
+    let report = h.owner.lock().unwrap().messages[1].clone();
+    assert!(report.seq < owner.seq);
+    let answers = &h.brain.state().turn.as_ref().unwrap().answers;
+    assert_eq!(answers.last(), Some(&owner.id));
+    assert!(!answers.contains(&report.id));
     h.settle_posts();
+    assert!(prompt_text(&h, 2).contains("FIRST-116"));
     let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 3);
     assert_eq!(inner.specs.last().unwrap().policy, "ask");
     assert_eq!(inner.steers.len(), 1);
+    assert_eq!(h.brain.state().logged_seq, owner.seq);
+    assert!(h.brain.state().logged_ahead.is_empty());
 }
 
 #[test]
@@ -197,4 +201,46 @@ fn refused_writes_restore_a_child_before_corrections_after_relay_retraction() {
     let order = ["Child-A", "first amendment", "second amendment"]
         .map(|s| next.find(s).unwrap_or_else(|| panic!("{s}: {next}")));
     assert!(order[0] < order[1] && order[1] < order[2], "{order:?}");
+}
+
+#[test]
+fn a_pi_edit_after_an_active_command_cannot_inherit_a_waiting_reports_policy() {
+    let mut h = family_harness("pi", "pi");
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_refused = true;
+    }
+    running(&mut h, "ORIGINAL-803");
+    relay_update(&mut h, "RESTRICTED-803");
+    let report = h.owner.lock().unwrap().messages.last().unwrap().id.clone();
+    let correction = h.say("user_local", "CORRECTED-803");
+    until_cancels(&mut h, 1);
+    h.agents.hold(false);
+    h.settle_posts();
+    let prompt = prompt_text(&h, 1);
+    assert!(
+        prompt.contains("CORRECTED-803") && !prompt.contains("RESTRICTED-803"),
+        "{prompt}"
+    );
+    assert!(prompt_text(&h, 2).contains("RESTRICTED-803"));
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 3);
+    assert_eq!(inner.specs[1].policy, "approve-all");
+    assert_eq!(inner.specs[2].policy, "ask");
+    assert_eq!(inner.steers.len(), 1);
+    drop(inner);
+    let owner = h.owner.lock().unwrap();
+    let answer_ids: Vec<_> = owner
+        .ops
+        .iter()
+        .filter_map(|(_, op)| match op {
+            cmux_conversation::Op::MessageSend { answers, .. } => Some(answers.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answer_ids.len(), 2, "{answer_ids:?}");
+    assert!(answer_ids[0].contains(&correction.id));
+    assert!(!answer_ids[0].contains(&report));
+    assert_eq!(answer_ids[1], [report]);
 }
