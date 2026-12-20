@@ -236,21 +236,22 @@ impl Reports {
             id => Some(id),
         }
         .filter(|id| self.pending.contains(*id));
+        let summary = text("summary");
         if text("status") == "failed" {
             self.last_failure = tool.map(str::to_owned);
-        }
-        let Some(tool) = tool else {
-            self.unbound_notification = true;
-            return;
-        };
-        let summary = text("summary");
-        if text("status") == "failed"
-            || (text("status") != "interim"
-                && event.msg.get("interim").and_then(Value::as_bool) != Some(true)
-                && !summary.contains("waiting on its own background work")
-                && !summary.contains("may be interim"))
+        } else if text("status") == "interim"
+            || event.msg.get("interim").and_then(Value::as_bool) == Some(true)
+            || summary.contains("waiting on its own background work")
+            || summary.contains("may be interim")
         {
+            // Always below a final result in acpmux's cause selection,
+            // including when we missed the task_started notification.
+            return;
+        }
+        if let Some(tool) = tool {
             self.notified.insert(tool.to_owned());
+        } else {
+            self.unbound_notification = true;
         }
     }
 

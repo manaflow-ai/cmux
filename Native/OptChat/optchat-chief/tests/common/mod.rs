@@ -1448,6 +1448,31 @@ impl AgentPort for FakeAgents {
     ) -> Result<optchat_chief::acpmux::SteerWait, String> {
         self.fake_steer(session, blocks, prompt_id, false)
     }
+    fn start_targeted_steer(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        target: &str,
+    ) -> Result<optchat_chief::acpmux::SteerWait, String> {
+        let matches = self
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get(session)
+            .and_then(|events| {
+                events.iter().rev().find(|e| {
+                    e.dir == "mux"
+                        && matches!(e.kind.as_str(), "turn_started" | "turn_end" | "turn_error")
+                })
+            })
+            .is_some_and(|e| e.kind == "turn_started" && e.msg["promptId"] == target);
+        if !matches {
+            return Err("steer.unavailable".into());
+        }
+        self.fake_steer(session, blocks, prompt_id, false)
+    }
 
     fn start_steer_now(
         &self,

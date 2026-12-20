@@ -68,6 +68,11 @@ impl AgentTasks {
 pub(crate) struct PromptScope {
     pub root: Option<u64>,
     turn: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// The handoff can be durable before the successor starts.
+    #[serde(default)]
+    pub carrying_to: Option<String>,
     pub closed: bool,
 }
 
@@ -87,14 +92,34 @@ impl PromptScope {
                 if !carried {
                     self.root = Some(event.seq);
                 }
+                self.prompt = event
+                    .msg
+                    .get("promptId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
                 self.turn = event
                     .msg
                     .get("turnId")
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
+                self.carrying_to = None;
                 self.closed = false;
                 !carried
+            }
+            "turn_result"
+                if self.turn.is_some()
+                    && self.turn.as_deref() == event.msg.get("turnId").and_then(Value::as_str) =>
+            {
+                self.carrying_to = event
+                    .msg
+                    .get("carriedTo")
+                    .and_then(|c| c.get("promptId"))
+                    .and_then(Value::as_str)
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_owned);
+                false
             }
             "turn_end" | "turn_error" => {
                 self.closed = true;

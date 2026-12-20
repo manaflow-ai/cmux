@@ -655,6 +655,17 @@ pub trait AgentPort: Send + Sync {
     ) -> Result<SteerWait, String> {
         Err("steering is not supported".into())
     }
+    /// A shared session can change owners between the journal read
+    /// and the write. A port without a writer-side guard must refuse.
+    fn start_targeted_steer(
+        &self,
+        _session: &str,
+        _blocks: Vec<Value>,
+        _prompt_id: &str,
+        _target: &str,
+    ) -> Result<SteerWait, String> {
+        Err("steer.unavailable".into())
+    }
     /// `start_steer`, then its wait.
     fn steer(&self, session: &str, blocks: Vec<Value>, prompt_id: &str) -> Result<(), String> {
         self.start_steer(session, blocks, prompt_id)?()
@@ -804,6 +815,12 @@ impl Drop for Receipt {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct PromptControls {
+    stop: bool,
+    steer: bool,
+}
+
 /// Capabilities and event subscriptions belong to a single transport.
 /// A watch on another daemon only reports session summaries.
 struct ActiveClient {
@@ -812,7 +829,7 @@ struct ActiveClient {
     rpc: Arc<RpcClient>,
     stop_if_idle: bool,
     interrupt_text: bool,
-    stop_prompt: bool,
+    prompt_controls: PromptControls,
     resume: bool,
     listening: std::collections::HashSet<String>,
     stopped_during_recovery: std::collections::HashSet<String>,
@@ -1099,14 +1116,29 @@ impl Acpmux {
         blocks: Vec<Value>,
         prompt_id: &str,
         now: bool,
+        target: Option<&str>,
     ) -> Result<SteerWait, String> {
         let mut mux = json!({"promptId": prompt_id, "steer": true, "steerOnly": true});
         if now {
             mux["steerNow"] = json!(true);
         }
+        let client = if let Some(target) = target {
+            mux["ifRunningPromptId"] = json!(target);
+            // Test capabilities and take the RPC handle in the same
+            // critical section. A replacement link may be older.
+            self.client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .filter(|link| link.prompt_controls.steer && !link.rpc.is_closed())
+                .map(|link| link.rpc.clone())
+                .ok_or_else(|| "steer.unavailable".to_owned())?
+        } else {
+            self.client()?
+        };
         // Written now, on the caller's thread: steers keep their order.
         let receipt = self.receipts.register(session);
-        let answer = self.client()?.start(
+        let answer = client.start(
             "session/prompt",
             json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": mux}}),
         );
@@ -1275,12 +1307,15 @@ impl Acpmux {
                 builtin_presets(&init),
                 has_feature(&init, "stopIfIdle"),
                 has_feature(&init, "cancelTextAtRevision"),
-                has_feature(&init, "cancelRunningPrompt"),
+                PromptControls {
+                    stop: has_feature(&init, "cancelRunningPrompt"),
+                    steer: has_feature(&init, "steerRunningPrompt"),
+                },
                 has_feature(&init, "sessionResume"),
             ))
         })();
         match result {
-            Ok((list, builtins, stop_if_idle, interrupt_text, stop_prompt, resume)) => {
+            Ok((list, builtins, stop_if_idle, interrupt_text, prompt_controls, resume)) => {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
@@ -1291,7 +1326,7 @@ impl Acpmux {
                     client,
                     stop_if_idle,
                     interrupt_text,
-                    stop_prompt,
+                    prompt_controls,
                     resume,
                     profiles,
                 );
@@ -2421,7 +2456,7 @@ impl AgentPort for Acpmux {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .filter(|l| l.stop_prompt && !l.rpc.is_closed())
+            .filter(|l| l.prompt_controls.stop && !l.rpc.is_closed())
             .map(|l| l.rpc.clone())
             .ok_or("the current acpmux link cannot stop a single running prompt")?;
         let result = client
@@ -2668,7 +2703,16 @@ impl AgentPort for Acpmux {
         blocks: Vec<Value>,
         prompt_id: &str,
     ) -> Result<SteerWait, String> {
-        self.send_steer(session, blocks, prompt_id, false)
+        self.send_steer(session, blocks, prompt_id, false, None)
+    }
+    fn start_targeted_steer(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        target: &str,
+    ) -> Result<SteerWait, String> {
+        self.send_steer(session, blocks, prompt_id, false, Some(target))
     }
 
     fn start_steer_now(
@@ -2677,7 +2721,7 @@ impl AgentPort for Acpmux {
         blocks: Vec<Value>,
         prompt_id: &str,
     ) -> Result<SteerWait, String> {
-        self.send_steer(session, blocks, prompt_id, true)
+        self.send_steer(session, blocks, prompt_id, true, None)
     }
 
     fn prewarm(

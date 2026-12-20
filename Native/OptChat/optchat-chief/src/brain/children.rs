@@ -190,11 +190,11 @@ impl Brain {
                 }
                 if (self.state.earlier_work.contains_key(&session_id)
                     || self.state.pending_reuse.contains_key(&session_id))
-                    && let Some(turn) = self
+                    && self
                         .state
                         .turn
                         .as_ref()
-                        .filter(|t| t.session_id.as_deref() == Some(session_id.as_str()))
+                        .is_some_and(|t| t.session_id.as_deref() == Some(session_id.as_str()))
                 {
                     let key = (session_id, permission_id);
                     if seq > 0
@@ -204,7 +204,7 @@ impl Brain {
                             .is_none_or(|(old, _)| *old < seq)
                     {
                         self.held_turn_asks.insert(key, (seq, request));
-                        self.review_turn_asks(&turn.key, true);
+                        self.interrupt.review_live_ask();
                     }
                     return;
                 }
@@ -408,14 +408,15 @@ impl Brain {
         let connection = self.connection_generation;
         let tx = self.tx.clone();
         self.interrupt.review_asks(
-            std::sync::Arc::new(move |session, fold, through| {
+            std::sync::Arc::new(move |session, fold, through, only_live| {
                 let asks: Vec<_> = fold
                     .open_asks()
                     .into_iter()
                     .filter(|(_, seq, _)| *seq <= through)
                     .collect();
-                if !asks.is_empty() || reconnect {
+                if !asks.is_empty() || reconnect || only_live {
                     let _ = tx.send(super::Input::RecoveredAsks {
+                        only_live,
                         through,
                         key: key.clone(),
                         session: session.to_owned(),

@@ -401,6 +401,16 @@ impl AgentPort for PlacedPort {
     ) -> Result<SteerWait, String> {
         self.port(session).start_steer(session, blocks, prompt_id)
     }
+    fn start_targeted_steer(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        target: &str,
+    ) -> Result<SteerWait, String> {
+        self.port(session)
+            .start_targeted_steer(session, blocks, prompt_id, target)
+    }
     fn start_steer_now(
         &self,
         session: &str,

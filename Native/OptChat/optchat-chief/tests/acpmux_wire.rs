@@ -302,6 +302,11 @@ fn serve_with_history(
                                 );
                             }
                         }
+                        "initialize" if unknown.contains(&"prompt-steer") => {
+                            send(reply(
+                                json!({"_meta":{"acpmux":{"features":["steerRunningPrompt"]}}}),
+                            ));
+                        }
                         "initialize" if unknown.contains(&"prompt-stop") => {
                             send(reply(
                                 json!({"_meta":{"acpmux":{"features":["cancelRunningPrompt"]}}}),
@@ -3335,6 +3340,43 @@ fn an_adopted_session_on_an_older_daemon_must_not_receive_a_blind_purge() {
             .all(|r| r["method"] != "_acpmux/kill")
     );
     assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
+}
+
+#[test]
+fn an_adopted_steer_is_bound_to_the_exact_running_prompt_or_stays_local() {
+    for (features, enabled) in [
+        (&["prompt-steer"][..], true),
+        (&["prompt-stop"][..], false),
+        (&["text-only"][..], false),
+        (&[][..], false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("link.sock");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        serve_with(
+            UnixListener::bind(&socket).unwrap(),
+            calls.clone(),
+            false,
+            features,
+        );
+        let port = Acpmux::new(socket, None, Vec::new());
+        connect(&port);
+        let blocks = vec![json!({"type":"text","text":"my correction"})];
+        let call = port.start_targeted_steer("s-1", blocks, "correction", "owner-31");
+        assert_eq!(call.and_then(|reply| reply()).is_ok(), enabled);
+        let calls = calls.lock().unwrap();
+        let sent: Vec<_> = calls
+            .iter()
+            .filter(|r| r["method"] == "session/prompt")
+            .collect();
+        assert_eq!(sent.len(), usize::from(enabled));
+        if let Some(call) = sent.first() {
+            assert_eq!(
+                call["params"]["_meta"]["acpmux"],
+                json!({"promptId":"correction","steer":true,"steerOnly":true,"ifRunningPromptId":"owner-31"})
+            );
+        }
+    }
 }
 
 #[test]

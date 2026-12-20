@@ -110,6 +110,7 @@ impl Brain {
         session: &str,
         through: u64,
         asks: Vec<(String, u64, Value)>,
+        only_live: bool,
     ) {
         let start = self.state.earlier_work.get(session).map(|w| w.admitted_at);
         let mut missed = Vec::new();
@@ -118,6 +119,14 @@ impl Brain {
                 continue;
             }
             let key = (session.to_owned(), id.clone());
+            if only_live
+                && self
+                    .held_turn_asks
+                    .get(&key)
+                    .is_none_or(|(live, _)| *live != seq)
+            {
+                continue;
+            }
             if self
                 .held_turn_asks
                 .get(&key)

@@ -266,7 +266,10 @@ mod tests {
             RpcClient::over(a, |_| {}).unwrap(),
             true,
             true,
-            true,
+            super::super::PromptControls {
+                stop: true,
+                steer: true,
+            },
             false,
             Default::default(),
         );
@@ -277,7 +280,10 @@ mod tests {
             RpcClient::over(b, |_| {}).unwrap(),
             false,
             true,
-            true,
+            super::super::PromptControls {
+                stop: true,
+                steer: true,
+            },
             false,
             Default::default(),
         );
@@ -297,7 +303,10 @@ mod tests {
             RpcClient::over(a, |_| {}).unwrap(),
             true,
             true,
-            true,
+            super::super::PromptControls {
+                stop: true,
+                steer: true,
+            },
             false,
             profiles.clone(),
         );
@@ -369,7 +378,10 @@ mod tests {
             rpc: rpc.clone(),
             stop_if_idle: true,
             interrupt_text: true,
-            stop_prompt: true,
+            prompt_controls: super::super::PromptControls {
+                stop: true,
+                steer: true,
+            },
             resume: false,
             listening: Default::default(),
             stopped_during_recovery: Default::default(),
@@ -423,7 +435,10 @@ mod tests {
             rpc: rpc.clone(),
             stop_if_idle: true,
             interrupt_text: true,
-            stop_prompt: true,
+            prompt_controls: super::super::PromptControls {
+                stop: true,
+                steer: true,
+            },
             resume: false,
             listening: Default::default(),
             stopped_during_recovery: Default::default(),

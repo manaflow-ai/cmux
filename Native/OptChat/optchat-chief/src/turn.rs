@@ -28,7 +28,8 @@ pub const CANCEL_RESEND: Duration = Duration::from_secs(1);
 /// which acpmux sends after it and which alone carries the token use.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
-type ReviewAsks = std::sync::Arc<dyn Fn(&str, &TurnFold, u64) + Send + Sync>;
+type ReviewAsks = std::sync::Arc<dyn Fn(&str, &TurnFold, u64, bool) + Send + Sync>;
+type ForegroundCheck = Box<dyn FnOnce(bool) + Send>;
 
 /// A human message arrived during the turn (decision 2026-10-04: interrupt
 /// at once, even mid-thinking; a running tool call finishes first). The
@@ -73,14 +74,28 @@ pub struct Interrupt {
     wake: Mutex<Option<Sender<TurnSignal>>>,
     /// A person is waiting to correct a prompt that has not started yet.
     correction_waiting: AtomicBool,
+    // Only a matching turn_started, or a contiguous Claude carry
+    // naming this turn's steer, can move the live correction target.
+    admitted_prompt: Mutex<Option<String>>,
     /// A new connection does not replay permission notifications. The
     /// original worker already has a cursor and the open calls.
     review_asks: Mutex<Option<(ReviewAsks, bool)>>,
+    review_live: AtomicBool,
+    // Only the worker holds the ordered prompt history. Never block
+    // the brain on IO while a tools socket waits for this answer.
+    foreground_checks: Mutex<Vec<ForegroundCheck>>,
     /// Wakes [`Interrupt::wait`] on a request.
     waiting: (Mutex<()>, std::sync::Condvar),
 }
 
 impl Interrupt {
+    pub(crate) fn admitted_prompt(&self) -> Option<String> {
+        self.admitted_prompt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn new() -> Interrupt {
         Interrupt::default()
     }
@@ -120,6 +135,39 @@ impl Interrupt {
         if reconnect {
             self.wake_reader();
         }
+    }
+
+    pub(crate) fn review_live_ask(&self) {
+        self.review_live.store(true, Ordering::SeqCst);
+        self.wake_reader();
+    }
+
+    pub(crate) fn check_foreground(&self, check: ForegroundCheck) {
+        let wake = self
+            .wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(tx) = wake.as_ref() else {
+            return check(false);
+        };
+        self.foreground_checks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(check);
+        if tx.send(TurnSignal::Noted).is_err() {
+            for check in self.take_checks() {
+                check(false);
+            }
+        }
+    }
+
+    fn take_checks(&self) -> Vec<ForegroundCheck> {
+        std::mem::take(
+            &mut *self
+                .foreground_checks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     pub(crate) fn await_correction(&self) {
@@ -282,10 +330,16 @@ impl Interrupt {
     }
 
     fn wake_with(&self, tx: Option<Sender<TurnSignal>>) {
+        let done = tx.is_none();
         *self
             .wake
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = tx;
+        if done {
+            for check in self.take_checks() {
+                check(false);
+            }
+        }
     }
 }
 
@@ -1136,6 +1190,8 @@ pub fn run_with_drafts(
     // wait behind another agent. Only our journal start owns the reply.
     let awaiting = std::cell::RefCell::new(reused.map(|r| reuse::Admission::new(r, after)));
     let admitted_at = std::cell::Cell::new(None::<u64>);
+    let replaced = std::cell::Cell::new(false);
+    let steer_prefix = format!("optchat-steer:{}:", start.key);
     let hard_cancel = || {
         if awaiting.borrow().is_some() {
             // The next read may contain our start. Never cancel the
@@ -1143,32 +1199,34 @@ pub fn run_with_drafts(
             return Ok(());
         }
         let stop = if reused.is_some() {
-            agents.stop_admitted(&session, &start.prompt_id)
+            let active = interrupt.admitted_prompt();
+            agents.stop_admitted(&session, active.as_deref().unwrap_or(&start.prompt_id))
         } else {
             agents.cancel(&session)
         };
         stop.map(|()| delivered.set(true))
     };
-    let fetch_before =
-        |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
-            let was_hard = interrupt.is_hard();
-            let keep_reading = || was_hard || !interrupt.is_hard();
-            let until = Some(if was_hard {
-                by.min(Instant::now() + LIVE_READ)
-            } else {
-                by
-            });
-            // Publish and commit each page before requesting another. If the
-            // next request fails, the next fetch resumes after the last commit.
-            let reviews = || {
-                interrupt
-                    .review_asks
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-            };
-            // A review requested during this read belongs to the next one.
-            let review = reviews().clone();
-            let read =
+    let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
+        let was_hard = interrupt.is_hard();
+        let keep_reading = || was_hard || !interrupt.is_hard();
+        let until = Some(if was_hard {
+            by.min(Instant::now() + LIVE_READ)
+        } else {
+            by
+        });
+        // Publish and commit each page before requesting another. If the
+        // next request fails, the next fetch resumes after the last commit.
+        let reviews = || {
+            interrupt
+                .review_asks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        // A review requested during this read belongs to the next one.
+        let review = reviews().clone();
+        let checks = interrupt.take_checks();
+        let live = interrupt.review_live.swap(false, Ordering::SeqCst);
+        let read =
             agents.visit_event_pages(&session, fold.seq(), until, &keep_reading, &mut |page| {
                 let before = fold.seq();
                 let pending = Pending::of(fold);
@@ -1188,15 +1246,35 @@ pub fn run_with_drafts(
                     ) {
                         continue;
                     }
-                    if reused.is_some() && event.valid && event.seq>fold.seq() {
+                    if reused.is_some() && event.valid && event.seq > fold.seq() {
                         // The foreground reader can outlive this prompt.
                         // Only a carry from our turn shares its receipt.
                         fold.scope.observe(&event);
-                        if admitted_at.get().is_none(){
+                        if admitted_at.get().is_none() {
                             admitted_at.set(fold.scope.root);
                         }
-                        if fold.scope.root!=admitted_at.get(){break}
-                        if fold.outside_foreground(&event){
+                        if fold.scope.root != admitted_at.get() {
+                            replaced.set(true);
+                            interrupt
+                                .admitted_prompt
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take();
+                            break;
+                        }
+                        if event.dir == "mux" && event.kind == "turn_started" {
+                            let target = fold.scope.prompt.as_ref().filter(|p| {
+                                *p == &start.prompt_id
+                                    || p.strip_prefix(&steer_prefix)
+                                        .is_some_and(|id| id.parse::<u64>().is_ok())
+                            });
+                            *interrupt
+                                .admitted_prompt
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                target.cloned();
+                        }
+                        if fold.outside_foreground(&event) {
                             fold.skip_foreign_ask(event.seq);
                             continue;
                         }
@@ -1237,54 +1315,75 @@ pub fn run_with_drafts(
                     }
                 }
             });
-            if read.is_ok() {
-                missing_page.set(None);
-                recover_by.set(None);
-                interrupt.set_tool_running(fold.tool_running());
-                if let Some((review, reconnect)) = review {
-                    let now = Instant::now();
-                    let through = if reconnect {
-                        if let Some((current, armed)) = reviews().as_mut()
-                            && std::sync::Arc::ptr_eq(current, &review)
-                        {
-                            *armed = false;
-                        }
-                        Some(fold.seq())
-                    } else {
-                        ask_due
-                            .get()
-                            .filter(|(at, _)| *at <= now)
-                            .map(|(_, through)| through)
-                    };
-                    if let Some(seq) = through {
-                        review(&session, fold, seq);
-                        reviewed_through.set(seq);
-                        ask_due.set(None);
-                    }
-                    if let Some(seq) = fold
-                        .latest_ask()
-                        .filter(|seq| *seq > reviewed_through.get())
-                    {
-                        if ask_due.get().is_none() {
-                            ask_due.set(Some((now + Duration::from_secs(1), seq)));
-                        }
-                    } else {
-                        ask_due.set(None);
-                    }
+        for check in checks {
+            check(
+                read.is_ok()
+                    && !interrupt.is_hard()
+                    && reused.is_some()
+                    && awaiting.borrow().is_none()
+                    && !replaced.get()
+                    && admitted_at.get().is_some()
+                    && admitted_at.get() == fold.scope.root
+                    && !fold.scope.closed
+                    && interrupt.admitted_prompt().is_some(),
+            );
+        }
+        if live && read.is_err() {
+            interrupt.review_live.store(true, Ordering::SeqCst);
+        }
+        if read.is_ok() {
+            missing_page.set(None);
+            recover_by.set(None);
+            interrupt.set_tool_running(fold.tool_running());
+            if let Some((review, reconnect)) = review {
+                // A live request can be just ahead of another one's
+                // notification. Keep that other request's grace period.
+                if live && !reconnect {
+                    review(&session, fold, fold.seq(), true);
                 }
-            } else {
-                // Even the first page could hide work or an approval.
-                // Only a complete read proves that it is safe to interrupt.
-                history_gap.set(true);
-                interrupt.set_tool_running(true);
                 let now = Instant::now();
-                if recover_by.get().is_none() {
-                    recover_by.set(Some(now + recovery));
+                let through = if reconnect {
+                    if let Some((current, armed)) = reviews().as_mut()
+                        && std::sync::Arc::ptr_eq(current, &review)
+                    {
+                        *armed = false;
+                    }
+                    Some(fold.seq())
+                } else {
+                    ask_due
+                        .get()
+                        .filter(|(at, _)| *at <= now)
+                        .map(|(_, through)| through)
+                };
+                if let Some(seq) = through {
+                    review(&session, fold, seq, false);
+                    reviewed_through.set(seq);
+                    ask_due.set(None);
                 }
-                missing_page.set(Some(now + CANCEL_RESEND));
+                if let Some(seq) = fold
+                    .latest_ask()
+                    .filter(|seq| *seq > reviewed_through.get())
+                {
+                    if ask_due.get().is_none() {
+                        ask_due.set(Some((now + Duration::from_secs(1), seq)));
+                    }
+                } else {
+                    ask_due.set(None);
+                }
             }
-            read
-        };
+        } else {
+            // Even the first page could hide work or an approval.
+            // Only a complete read proves that it is safe to interrupt.
+            history_gap.set(true);
+            interrupt.set_tool_running(true);
+            let now = Instant::now();
+            if recover_by.get().is_none() {
+                recover_by.set(Some(now + recovery));
+            }
+            missing_page.set(Some(now + CANCEL_RESEND));
+        }
+        read
+    };
     let fetch = |fold: &mut TurnFold| {
         // A responsive but slow local daemon may never make the
         // first, short deadline. Allow the next read to catch up.
@@ -2124,6 +2223,7 @@ pub fn run_with_drafts(
     // also kills that command and its pending report.
     let can_follow = !interrupt.ends_session() && orphan.is_none() && moved.is_none();
     let reusable = can_follow
+        && !replaced.get()
         && !fold.expects_carry()
         && missing_page.get().is_none()
         && (error.is_none() || resumable)
@@ -2163,9 +2263,18 @@ pub fn run_with_drafts(
         // The foreground never acquired this session. Preserve the
         // previous reader even when the queued prompt was refused.
         abandon_unstarted();
-    } else if orphan.is_none() && kept.is_none() {
-        let closed = match agents.end_session(&session) {
-            Ok(()) => true,
+    } else if orphan.is_none() && kept.is_none() && !replaced.get() {
+        // Never purge past another user's start. Even when the last
+        // page was clean, admission can race the final close.
+        let close = if reused.is_some() {
+            agents
+                .retire_session(&session, fold.seq())
+                .map(|r| r == crate::acpmux::Retirement::Closed)
+        } else {
+            agents.end_session(&session).map(|()| true)
+        };
+        let closed = match close {
+            Ok(closed) => closed,
             Err(e) if e.contains("no session matches") => true,
             Err(e) => {
                 log(&format!("ending turn session {}: {e}", start.session.name));

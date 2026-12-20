@@ -268,6 +268,14 @@ impl Brain {
         let Some(session) = session else {
             return false;
         };
+        let target = if self.state.earlier_work.contains_key(&session) {
+            let Some(id) = self.interrupt.admitted_prompt() else {
+                return false;
+            };
+            Some(id)
+        } else {
+            None
+        };
         let items =
             self.take_live_inputs(side.as_deref(), Some((optchat_core::VIEW, STEER_IMAGES)));
         if items.is_empty() {
@@ -304,7 +312,12 @@ impl Brain {
         // Their people join the turn before their words reach it, so the
         // rights hook holds the turn's next call to them too.
         self.add_turn_people(&items);
-        let started = self.agents.start_steer(&session, blocks, &prompt_id);
+        let started = if let Some(target) = target {
+            self.agents
+                .start_targeted_steer(&session, blocks, &prompt_id, &target)
+        } else {
+            self.agents.start_steer(&session, blocks, &prompt_id)
+        };
         // Claude Code says when it read the message: one it has not read by
         // the deadline interrupts the turn (`on_steer_deadline`).
         if family == Some(Family::Claude)

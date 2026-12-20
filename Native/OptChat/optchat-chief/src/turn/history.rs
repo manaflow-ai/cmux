@@ -272,6 +272,30 @@ pub(crate) struct Replay<'a> {
 }
 
 impl Replay<'_> {
+    /// Follow a durable handoff only along this exact admission chain.
+    /// Never infer ownership from the session name, timing or reply text.
+    fn carried_target<'a>(&self, fold: &'a TurnFold) -> Option<&'a str> {
+        if fold.scope.root != Some(self.admitted_at?) {
+            return None;
+        }
+        let target = fold.scope.carrying_to.as_deref().or_else(|| {
+            if fold.scope.closed {
+                None
+            } else {
+                fold.scope.prompt.as_deref()
+            }
+        })?;
+        let (stamp, id) = target
+            .strip_prefix("optchat-steer:turn:")?
+            .strip_prefix(self.prompt?)?
+            .strip_prefix(':')?
+            .split_once(':')?;
+        (!stamp.is_empty()
+            && stamp.bytes().all(|b| b.is_ascii_digit())
+            && id.parse::<u64>().is_ok())
+        .then_some(target)
+    }
+
     fn owns(&self, check: &TurnFold) -> bool {
         self.admitted_at.is_none_or(|seq| {
             check
@@ -343,8 +367,9 @@ pub(crate) fn pending_admission(
                     .get("promptId")
                     .and_then(serde_json::Value::as_str)
                     == Some(prompt);
+                fold.scope.observe(event);
                 match event.kind.as_str() {
-                    "turn_started" if ours => {
+                    "turn_started" if ours && fold.admitted_at.is_none() => {
                         fold.admitted_at = Some(event.seq);
                         fold.queued_stop = Some(QueuedStop::Running);
                     }
@@ -368,6 +393,13 @@ pub(crate) fn pending_admission(
             }
         },
     );
+    let carried = (Replay {
+        prompt: Some(prompt),
+        admitted_at: events.admitted_at,
+        ..Default::default()
+    })
+    .carried_target(&events)
+    .is_some();
     let earlier = events
         .admitted_at
         .map(|admitted_at| crate::state::EarlierWork {
@@ -386,7 +418,7 @@ pub(crate) fn pending_admission(
         // prompt finished. Its journal is authoritative. Only a still
         // running prompt may receive a recovered Stop.
         Ok(()) if !stop && events.admitted_at.is_some() => Ok((None, earlier)),
-        Ok(()) if events.queued_stop == Some(QueuedStop::Running) => Ok((None, earlier)),
+        Ok(()) if events.queued_stop == Some(QueuedStop::Running) || carried => Ok((None, earlier)),
         Ok(()) if !stop && events.queued_stop == Some(QueuedStop::Waiting) => {
             Ok((Some(Adoption::Running), None))
         }
@@ -609,6 +641,7 @@ fn recover(
         working,
         replaced,
         ended,
+        carried,
     } = fold_orphan(agents, chat, orphan, replay_scope, log)?;
     if replaced {
         // Another agent has already been admitted. Its text, permissions
@@ -632,6 +665,15 @@ fn recover(
                     ordinary: false,
                 }),
         ));
+    }
+    if orphan.owner_stopped
+        && let Some(target) = carried
+    {
+        // The initial exact Stop is harmless once its predecessor ended.
+        // Recheck the active ID inside the daemon's admission lock.
+        if let Err(error) = agents.stop_admitted(&orphan.session, &target) {
+            return Ok(Adoption::Stopping(error));
+        }
     }
     if working && was_running && !orphan.owner_stopped {
         return Ok(Adoption::Running);
@@ -955,6 +997,7 @@ pub(super) fn stage_terminal(
 }
 
 struct FoldedOrphan {
+    carried: Option<String>,
     revision: u64,
     working: bool,
     replaced: bool,
@@ -1125,6 +1168,7 @@ fn fold_orphan(
         .admitted_at
         .is_some_and(|at| fold.scope.root.is_some_and(|seq| seq > at));
     Ok(FoldedOrphan {
+        carried: replay_scope.carried_target(&fold).map(str::to_owned),
         revision: fold.seq(),
         working,
         replaced,

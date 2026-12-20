@@ -2169,3 +2169,212 @@ fn a_gap_process_live_foreign_approval_never_counts_toward_the_owners_stop() {
     assert!(inner.responses.is_empty(), "{:?}", inner.responses);
     assert!(inner.cancels.is_empty());
 }
+
+#[test]
+fn a_gap_process_stop_without_an_earlier_task_does_not_purge_a_later_prompt() {
+    let mut h = admitted_with_build(false);
+    third_prompt(&h);
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(inner.cancels.is_empty());
+    assert!(
+        inner.ended.is_empty(),
+        "purged a later prompt: {:?}",
+        inner.ended
+    );
+}
+
+#[test]
+fn a_gap_process_steer_cannot_bleed_into_an_unrelated_prompt() {
+    let mut h = admitted_prompt();
+    third_prompt(&h);
+    h.say("user_local", "correction for two only");
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(
+        !inner.steers.iter().any(|(s, _)| s == "s1"),
+        "steered an unrelated third prompt"
+    );
+    assert!(!inner.ended.iter().any(|s| s == "s1"));
+    assert!(inner.prompt_sessions.len() >= 3, "lost the correction");
+}
+
+#[test]
+fn a_gap_process_stop_follows_a_proven_claude_carry() {
+    let mut h = admitted_prompt();
+    h.say("user_local", "correction for two");
+    let deadline = std::time::Instant::now() + WAIT;
+    while h.agents.inner.lock().unwrap().steer_ids.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "steer not admitted");
+        tick(&mut h);
+    }
+    let id = h.agents.inner.lock().unwrap().steer_ids[0].0.clone();
+    h.agents.push_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","status":"completed","carriedTo":{"turnId":"next","promptId":id,"promptIds":[id]}}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":id,"turnId":"next","carried":{"fromTurnId":"new","promptIds":[id]}}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Carried answer."}}))
+    ]);
+    let seq = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    while h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .is_some_and(|turn| turn.after < seq)
+    {
+        assert!(std::time::Instant::now() < deadline, "carry not folded");
+        tick(&mut h);
+    }
+    assert!(h.brain.state().turn.is_some());
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    while h.agents.inner.lock().unwrap().exact_stops.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no exact stop");
+        tick(&mut h);
+    }
+    let stops = h.agents.inner.lock().unwrap().exact_stops.clone();
+    h.agents.hold(false);
+    assert!(
+        stops.iter().any(|(s, p)| s == "s1" && p == &id),
+        "missed the active carried prompt {stops:?}"
+    );
+}
+
+#[test]
+fn a_gap_process_success_outranks_unbound_interim_in_either_order() {
+    for reverse in [false, true] {
+        let h = old_agent(true, true);
+        let mut items = vec![
+            serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":"old","status":"completed"}}),
+            serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":"unbound","interim":true,"status":"completed"}}),
+        ];
+        if reverse {
+            items.reverse();
+        }
+        items.push(serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"unknown","status":"completed","weight":"result"}}}));
+        h.agents.append_events("s1", items);
+        let mut h = restart_at(h, false);
+        let caller = spawner(&h).for_turn_session("s1").unwrap();
+        let one = question(&h, "one");
+        let two = question(&h, "two");
+        let (bad, good) = run(&mut h, move || {
+            (
+                caller.reply(two, "Wrong task."),
+                caller.reply(one, "Known completion."),
+            )
+        });
+        assert!(
+            bad.is_err() && good.is_ok(),
+            "reverse={reverse} bad={bad:?} good={good:?}"
+        );
+        observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+        reported(&mut h, "Known completion.");
+        assert_eq!(posted(&h, "Wrong task."), 0);
+    }
+}
+
+#[test]
+fn a_gap_process_reused_turn_tools_need_a_current_foreground_prompt() {
+    for changed in [false, true] {
+        let mut h = admitted_with_build(false);
+        let caller = spawner(&h).for_turn_session("s1").unwrap();
+        let two = question(&h, "two");
+        if changed {
+            third_prompt(&h);
+        }
+        let sent = run(&mut h, move || caller.reply(two, "Test draft."));
+        h.agents.hold(false);
+        assert_eq!(sent.is_err(), changed, "changed={changed} sent={sent:?}");
+    }
+}
+
+#[test]
+fn a_gap_process_reviewing_a_live_ask_preserves_the_next_asks_delivery_grace() {
+    let mut h = admitted_prompt();
+    let request = serde_json::json!({"toolCall":{"title":"mcp__optchat__zoom"},"options":[{"kind":"allow_once","optionId":"see"},{"kind":"reject_once","optionId":"decline"}]});
+    let asks = ["a", "b"];
+    h.agents.append_events("s1",asks.iter().map(|id|serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":id,"request":request}})).collect());
+    let last = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    let start = std::time::Instant::now();
+    for (i, id) in asks.into_iter().enumerate() {
+        h.brain
+            .step(Input::from(optchat_chief::acpmux::AgentEvent::Permission {
+                session_id: "s1".into(),
+                seq: last - 1 + i as u64,
+                permission_id: id.into(),
+                request: request.clone(),
+            }));
+        while h.agents.inner.lock().unwrap().responses.len() <= i {
+            assert!(start.elapsed() < WAIT, "request {i} stuck");
+            tick(&mut h);
+        }
+        if i == 0 {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(1),
+                "missed live delivery"
+            );
+        }
+    }
+    h.agents.hold(false);
+    let responses = h.agents.inner.lock().unwrap().responses.clone();
+    for id in asks {
+        assert!(
+            responses.contains(&("s1".to_string(), id.to_string(), Some("see".to_string()))),
+            "{responses:?}"
+        );
+    }
+}
+
+#[test]
+fn a_gap_process_owner_stop_after_restart_follows_only_our_active_carry() {
+    for ours in [false, true] {
+        let h = admitted_prompt();
+        let key = h.brain.state().turn.as_ref().unwrap().key.clone();
+        let id = format!("optchat-steer:{key}:921");
+        let from = if ours { "new" } else { "foreign" };
+        h.agents.append_events("s1",vec![
+            serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
+            serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","status":"completed","carriedTo":{"turnId":"next","promptId":id,"promptIds":[id]}}}),
+            serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":id,"turnId":"next","carried":{"fromTurnId":from,"promptIds":[id]}}}),
+            update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Carried answer."}}))
+        ]);
+        let mut h = reopen(h, false);
+        h.agents.inner.lock().unwrap().retained_work = true;
+        h.connect();
+        let (reply, _) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        let deadline = std::time::Instant::now() + WAIT;
+        while h.agents.inner.lock().unwrap().exact_stops.is_empty()
+            && !h.brain.state().orphans.is_empty()
+            && std::time::Instant::now() < deadline
+        {
+            tick(&mut h);
+        }
+        let stops = h.agents.inner.lock().unwrap().exact_stops.clone();
+        assert_eq!(
+            stops.iter().any(|(s, p)| s == "s1" && p == &id),
+            ours,
+            "id={id} stops={stops:?}"
+        );
+        assert!(
+            !h.agents
+                .inner
+                .lock()
+                .unwrap()
+                .ended
+                .iter()
+                .any(|s| s == "s1")
+        );
+    }
+}

@@ -117,6 +117,13 @@ pub enum Input {
         session: String,
         call: Box<Input>,
     },
+    CheckedTurnTool {
+        session: String,
+        key: String,
+        connection: u64,
+        current: bool,
+        call: Box<Input>,
+    },
     /// The brain's timer is due (`sleep_clock::Timer`, or the wait's timeout
     /// where there is none): everything due fires.
     Tick,
@@ -138,6 +145,7 @@ pub enum Input {
     },
     /// The original live worker caught up on a replacement connection.
     RecoveredAsks {
+        only_live: bool,
         through: u64,
         key: String,
         session: String,
@@ -2167,39 +2175,86 @@ impl Brain {
     }
 
     pub fn step(&mut self, input: Input) {
-        let input = match input {
-            Input::TurnTool { session, call } => {
-                if self
-                    .state
-                    .turn
-                    .as_ref()
-                    .and_then(|t| t.session_id.as_deref())
-                    != Some(&session)
-                    || self.state.kept_session.as_ref() == Some(&session)
-                    || self.background_live.contains_key(&session)
+        let input =
+            match input {
+                Input::TurnTool { session, call } => {
+                    if self
+                        .state
+                        .turn
+                        .as_ref()
+                        .and_then(|t| t.session_id.as_deref())
+                        != Some(&session)
+                        || self.state.kept_session.as_ref() == Some(&session)
+                        || self.background_live.contains_key(&session)
+                    {
+                        self.report_tool(&session, *call);
+                        return;
+                    }
+                    if self.state.earlier_work.contains_key(&session)
+                        || self.state.pending_reuse.contains_key(&session)
+                    {
+                        let key = self
+                            .state
+                            .turn
+                            .as_ref()
+                            .expect("matching foreground turn")
+                            .key
+                            .clone();
+                        let tx = self.tx.clone();
+                        let connection = self.connection_generation;
+                        self.interrupt.check_foreground(Box::new(move |current| {
+                            let _ = tx.send(Input::CheckedTurnTool {
+                                session,
+                                key,
+                                connection,
+                                current,
+                                call,
+                            });
+                        }));
+                        return;
+                    }
+                    *call
+                }
+                Input::CheckedTurnTool {
+                    session,
+                    key,
+                    connection,
+                    current,
+                    call,
+                } => {
+                    if !current
+                        || !self.agents_up
+                        || self.connection_generation != connection
+                        || self.stop_wanted
+                        || self.interrupt.is_hard()
+                        || self.background_live.contains_key(&session)
+                        || self.state.kept_session.as_ref() == Some(&session)
+                        || !self.state.turn.as_ref().is_some_and(|t| {
+                            t.key == key && t.session_id.as_ref() == Some(&session)
+                        })
+                    {
+                        self.report_tool(&session, *call);
+                        return;
+                    }
+                    *call
+                }
+                // An older caller with no verified identity must not guess
+                // the current turn's people or conversation. Stop has its
+                // own ambiguity check, including a single background turn.
+                Input::TurnGate { ref tool, .. }
+                    if !self.background_live.is_empty() && tool != "mcp__optchat__stop" =>
                 {
-                    self.report_tool(&session, *call);
+                    self.report_tool("", input);
                     return;
                 }
-                *call
-            }
-            // An older caller with no verified identity must not guess
-            // the current turn's people or conversation. Stop has its
-            // own ambiguity check, including a single background turn.
-            Input::TurnGate { ref tool, .. }
-                if !self.background_live.is_empty() && tool != "mcp__optchat__stop" =>
-            {
-                self.report_tool("", input);
-                return;
-            }
-            Input::RightsHook { .. } if !self.background_live.is_empty() => {
-                self.report_tool("", input);
-                return;
-            }
-            input => input,
-        };
+                Input::RightsHook { .. } if !self.background_live.is_empty() => {
+                    self.report_tool("", input);
+                    return;
+                }
+                input => input,
+            };
         match input {
-            Input::TurnTool { .. } => {}
+            Input::TurnTool { .. } | Input::CheckedTurnTool { .. } => {}
             Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
             Input::Agents(event) => self.on_agents(*event),
@@ -2220,6 +2275,7 @@ impl Brain {
                 after,
             } => self.progress(&key, session_id, after),
             Input::RecoveredAsks {
+                only_live,
                 through,
                 key,
                 session,
@@ -2231,7 +2287,7 @@ impl Brain {
                     && self.state.turn.as_ref().is_some_and(|t| t.key == key)
                     && self.is_turn_session(&session)
                 {
-                    self.reconcile_turn_asks(&session, through, asks);
+                    self.reconcile_turn_asks(&session, through, asks, only_live);
                 }
             }
             Input::CheckedDenials {
