@@ -1777,6 +1777,10 @@ pub struct StoppedReply {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdoptedReply {
+    /// Match only a send made in the interrupted turn. A delayed
+    /// acknowledgement can arrive while a different turn is running.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub turn_key: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent_progress: Vec<String>,
     pub answers: Vec<String>,

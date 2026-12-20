@@ -84,6 +84,16 @@ fn a_pi_final_after_progress_respects_a_retracted_request() {
     assert!(h.owner.lock().unwrap().sends().is_empty());
 }
 
+#[test]
+fn a_pi_send_flushed_while_the_orphan_is_busy_keeps_the_later_answer() {
+    let h = pi_post_send(true, "queued");
+    let owner = h.owner.lock().unwrap();
+    let sends = owner.sends();
+    assert_eq!(owner.messages.len(), 3, "{sends:?}");
+    assert_eq!(sends[0].1, "Looking now");
+    assert_eq!(sends[1].1, "Published ticket 216");
+}
+
 fn pi_tool_recovery(sent: bool) -> Harness {
     pi_post_send(sent, "same")
 }
@@ -97,13 +107,25 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         let file = StateFile::new(&home.join("host.json")).attach(open_chat(&home.join("chat")));
         let mut state = file.load();
         assert_eq!(state.turn.as_ref().unwrap().answers, ["msg_1"]);
-        state
-            .turn
-            .as_mut()
-            .unwrap()
-            .sent_progress
-            .push("msg_1".into());
-        state.awaiting.clear();
+        if route == "queued" {
+            let id = format!(
+                "send-{}-{}-0000000000000001",
+                state.conversation.as_ref().unwrap(),
+                state.turn.as_ref().unwrap().key
+            );
+            state.outbox.push(serde_json::from_value(json!({
+                "conversation":state.conversation, "idempotency_key":id,
+                "op":{"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":"Looking now"}]}
+            })).unwrap());
+        } else {
+            state
+                .turn
+                .as_mut()
+                .unwrap()
+                .sent_progress
+                .push("msg_1".into());
+            state.awaiting.clear();
+        }
         assert!(state.open_answers.is_empty());
         file.save(&state).unwrap();
     }
@@ -132,13 +154,13 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
             .rejects
             .push_back(Some("agent_budget".into()));
     }
-    if matches!(route, "changed" | "retracted") {
+    if matches!(route, "changed" | "retracted" | "queued") {
         {
             let mut o = h.owner.lock().unwrap();
             if route == "changed" {
                 o.summary.as_mut().unwrap().id = "conv_replacement".into();
                 o.messages.clear();
-            } else {
+            } else if route == "retracted" {
                 o.messages[0].retracted_at = Some("now".into());
             }
         }

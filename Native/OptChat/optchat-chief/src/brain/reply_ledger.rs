@@ -116,16 +116,7 @@ impl Brain {
         key: &str,
         done: Option<&str>,
     ) {
-        for id in answers {
-            if !self.state.awaiting.iter().any(|a| &a.id == id) {
-                self.state.awaiting.push(Awaiting {
-                    id: id.clone(),
-                    since_ms: now_ms(),
-                    retry_requires_approval: Some(true),
-                    ..Awaiting::default()
-                });
-            }
-        }
+        self.retain_delivery(answers);
         // A tool-using turn may itself have retained the pending
         // progress post. Transfer that entry to the newer result. Its
         // retry generation belongs to the original post, not the child.
@@ -145,9 +136,27 @@ impl Brain {
         self.rearm_reply_checks();
     }
 
+    fn retain_delivery(&mut self, answers: &[String]) {
+        for id in answers {
+            if !self.state.awaiting.iter().any(|a| &a.id == id) {
+                self.state.awaiting.push(Awaiting {
+                    id: id.clone(),
+                    since_ms: now_ms(),
+                    retry_requires_approval: Some(true),
+                    ..Awaiting::default()
+                });
+            }
+        }
+    }
+
     /// Record a terminal diagnostic separately from execution retries.
     /// Posting can be refused after the originating session was dropped.
     pub(super) fn retain_notice(&mut self, answers: &[String], notice: &str, key: &str) {
+        if let Some(turn) = self.state.turn.as_ref().filter(|t| t.key == key) {
+            let mut progress = turn.sent_progress.clone();
+            progress.retain(|id| answers.contains(id));
+            self.retain_delivery(&progress);
+        }
         for a in &mut self.state.awaiting {
             if answers.contains(&a.id) && a.final_notice.is_none() {
                 a.final_notice = Some(notice.to_owned());
@@ -226,12 +235,24 @@ impl Brain {
                 !answered
             })
             .collect();
-        if let Some(turn) = &mut self.state.turn
-            && !settled.is_empty()
-            && key.starts_with(&format!("send-{conversation}-{}-", turn.key))
+        if !settled.is_empty()
+            && let Some((source, _)) = key
+                .strip_prefix(&format!("send-{conversation}-"))
+                .and_then(|k| k.rsplit_once('-'))
+            && !source.is_empty()
         {
-            settled.retain(|id| turn.answers.contains(id));
-            super::turns::add_answers(&mut turn.sent_progress, settled);
+            if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == source) {
+                settled.retain(|id| turn.answers.contains(id));
+                super::turns::add_answers(&mut turn.sent_progress, settled);
+            } else if let Some(orphan) = self
+                .state
+                .orphan_replies
+                .values_mut()
+                .find(|o| o.turn_key == source)
+            {
+                settled.retain(|id| orphan.answers.contains(id));
+                super::turns::add_answers(&mut orphan.sent_progress, settled);
+            }
         }
         if self.state.awaiting.len() != before {
             self.save();

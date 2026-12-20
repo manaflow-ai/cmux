@@ -1952,6 +1952,7 @@ impl Brain {
             self.state.orphan_replies.insert(
                 orphan.session.clone(),
                 crate::state::AdoptedReply {
+                    turn_key: turn.key.clone(),
                     sent_progress: turn.sent_progress.clone(),
                     answers: turn.answers.clone(),
                     requires_approval: self.turn_ask,

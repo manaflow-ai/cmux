@@ -11,6 +11,7 @@ pub(super) struct Retry {
     // Keep the last tool boundary across pages. A sentence *before*
     // a tool is progress, even if the adapter reports end_turn.
     pub(super) tool_after: Option<u64>,
+    pub(super) spoke_after_tool: bool,
     open: bool,
     awaiting_answer: bool,
     pub(super) sealed: bool,
@@ -50,7 +51,7 @@ impl Retry {
         }
         if !text.trim().is_empty() {
             self.awaiting_answer = false;
-            self.tool_after = None;
+            self.spoke_after_tool = true;
         }
         false
     }
@@ -60,7 +61,7 @@ impl Retry {
         // Never advertise a cooldown or retry the person's tools from this.
         if self.awaiting_answer {
             Some("Pi retried the request but returned no answer.".to_owned())
-        } else if self.sealed && self.tool_after.is_some() {
+        } else if self.sealed && self.tool_after.is_some() && !self.spoke_after_tool {
             Some("Pi finished without an answer after using a tool.".to_owned())
         } else {
             None

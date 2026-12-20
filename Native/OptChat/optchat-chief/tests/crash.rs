@@ -874,7 +874,23 @@ fn pi_failure_handoff(error: bool, rejects: usize) -> Harness {
     pi_failure_events(error, rejects, true)
 }
 
+#[test]
+fn a_pi_post_tool_error_after_partial_text_does_not_replay() {
+    let h = pi_failure_tail(true, 0, false, true);
+    let sends = h.owner.lock().unwrap().sends();
+    assert!(
+        h.agents.inner.lock().unwrap().prompt_sessions.is_empty(),
+        "{sends:?}"
+    );
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert!(sends[0].1.contains("quota exhausted"), "{sends:?}");
+}
+
 fn pi_failure_events(error: bool, rejects: usize, retried: bool) -> Harness {
+    pi_failure_tail(error, rejects, retried, false)
+}
+
+fn pi_failure_tail(error: bool, rejects: usize, retried: bool, partial: bool) -> Harness {
     let work = tempfile::tempdir().unwrap();
     let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
     assert!(aborted);
@@ -890,6 +906,12 @@ fn pi_failure_events(error: bool, rejects: usize, retried: bool) -> Harness {
     }
     if error {
         events.pop();
+        if partial {
+            events.push(update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"I have"}}),
+            ));
+        }
         events.push(json!({"dir":"mux","kind":"turn_error","msg":{"error":"quota exhausted, reset in 10 minutes"}}));
     }
     h.agents.set_events("s1", events);

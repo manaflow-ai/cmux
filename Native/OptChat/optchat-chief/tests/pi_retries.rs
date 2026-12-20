@@ -336,7 +336,20 @@ fn a_refused_live_pi_answer_after_a_tool_cannot_launch_another_prompt() {
     );
 }
 
+#[test]
+fn a_pi_final_refused_after_a_live_send_retries_delivery_only() {
+    after_a_tool(
+        vec![chunk("Published ticket IVY-704")],
+        "Published ticket IVY-704",
+        true,
+    );
+}
+
 fn refused_after_a_tool(tail: Vec<Value>, expected: &str) {
+    after_a_tool(tail, expected, false);
+}
+
+fn after_a_tool(tail: Vec<Value>, expected: &str, send: bool) {
     let mut events = vec![
         update(
             "tool_call",
@@ -349,23 +362,46 @@ fn refused_after_a_tool(tail: Vec<Value>, expected: &str) {
     ];
     events.extend(tail);
     let mut h = ready("pi-acp", "pi-acp", events);
+    h.agents.hold(send);
+    h.say("user_local", "Publish ticket once.");
+    h.step_to_prompts(1);
+    if send {
+        let (reply, result) = std::sync::mpsc::channel();
+        h.brain.step(optchat_chief::brain::Input::Send {
+            call: optchat_chief::tools::SendCall {
+                text: Some("Looking now".into()),
+                ..Default::default()
+            },
+            reply,
+        });
+        result.recv().unwrap().unwrap();
+        assert_eq!(h.owner.lock().unwrap().messages.len(), 2);
+        assert!(h.brain.awaiting_replies().is_empty());
+    }
     h.owner
         .lock()
         .unwrap()
         .rejects
         .push_back(Some("agent_budget".into()));
-    h.say("user_local", "Publish ticket once.");
-    h.step_to_prompts(1);
-    h.settle();
+    if send {
+        h.agents.hold(false);
+        h.agents.release();
+    }
+    h.settle_posts();
     h.brain.fire_reply_checks_at(u64::MAX / 2);
-    h.settle();
+    h.settle_posts();
     assert_eq!(
         h.agents.inner.lock().unwrap().prompts.len(),
         1,
         "replayed live Pi work"
     );
     let owner = h.owner.lock().unwrap();
-    assert_eq!(owner.messages.len(), 2, "{:?}", owner.sends());
+    assert_eq!(
+        owner.messages.len(),
+        2 + usize::from(send),
+        "{:?}",
+        owner.sends()
+    );
     assert!(owner.sends().last().unwrap().1.contains(expected));
     assert!(h.brain.awaiting_replies().is_empty());
 }

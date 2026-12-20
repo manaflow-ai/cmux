@@ -263,6 +263,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 state.orphan_replies.insert(
                     session.clone(),
                     crate::state::AdoptedReply {
+                        turn_key: turn.key.clone(),
                         sent_progress: turn.sent_progress.clone(),
                         answers: adopted_answers,
                         requires_approval,

@@ -1060,6 +1060,7 @@ impl TurnFold {
         if tool.first_seq == 0 {
             if let Some(pi) = &mut self.pi {
                 pi.tool_after = Some(self.last_seq.saturating_sub(1));
+                pi.spoke_after_tool = false;
             }
             tool.first_seq = self.last_seq;
             if self.last_seq != 0 {
