@@ -44,7 +44,11 @@ pub mod wire;
 mod feature_gate_tests {
     #[test]
     fn lean_wire_and_ticket_work_without_server_feature() {
-        assert_eq!(crate::wire::MAGIC, *b"CMXH");
-        assert!(crate::ticket::verify(&[0u8; 32], "not-a-ticket", 1000).is_err());
+        assert_eq!(crate::wire::MAGIC, 0xC1);
+        let auth = crate::ticket::TicketAuthority::hmac(vec![0x5a; 32]).unwrap();
+        let now = crate::ticket::unix_now().unwrap();
+        let issued = auth.issue("sess-1", now + 60).unwrap();
+        assert_eq!(auth.verify(issued.as_bytes()).unwrap(), b"sess-1");
+        assert!(auth.verify(b"not-a-ticket").is_err());
     }
 }
