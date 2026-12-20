@@ -352,7 +352,7 @@ class Finding:
         return dataclasses.asdict(self)
 
 
-_STORE_RULES_CACHE: dict[Path, Any] = {}
+_STORE_RULES_CACHE: dict[tuple[Path, int], Any] = {}
 
 
 class Lint:
@@ -851,7 +851,8 @@ class Lint:
         if not path.is_file():
             return None
         resolved = path.resolve()
-        cached = _STORE_RULES_CACHE.get(resolved)
+        cache_key = (resolved, resolved.stat().st_mtime_ns)
+        cached = _STORE_RULES_CACHE.get(cache_key)
         if cached is not None:
             return cached
         import importlib.util  # noqa: PLC0415
@@ -861,7 +862,7 @@ class Lint:
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
-        _STORE_RULES_CACHE[resolved] = module
+        _STORE_RULES_CACHE[cache_key] = module
         return module
 
     def project_info(self) -> dict:
