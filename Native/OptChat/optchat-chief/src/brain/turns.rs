@@ -394,6 +394,9 @@ impl Brain {
             self.queue.drain(..).partition(|q| q.conversation == side);
         self.queue.extend(rest);
         self.turn_from_automation = items.iter().any(super::automations::is_automation_note);
+        self.agent_fyi_only = self.state.carry_answers.is_empty()
+            && !items.is_empty()
+            && items.iter().all(Queued::agent_fyi);
         self.scheduled_only =
             self.turn_from_automation && items.iter().all(|item| item.source == Source::Scheduled);
         // The messages, their bookkeeping (floors, children) and the pending
@@ -1119,6 +1122,7 @@ impl Brain {
     /// Stop preserves these inputs for Continue without starting image work.
     pub(super) fn record_turn_input(&mut self, items: &[Queued]) -> bool {
         self.taint_approval(items);
+        self.agent_fyi_only &= items.iter().all(Queued::agent_fyi);
         self.scheduled_only &= items.iter().all(|item| item.source == Source::Scheduled);
         if items.iter().any(super::automations::is_automation_note) {
             self.turn_from_automation = true;

@@ -891,6 +891,16 @@ impl Queued {
         }
     }
 
+    fn agent_fyi(&self) -> bool {
+        matches!(
+            self.source,
+            Source::Message {
+                agent_fyi: true,
+                ..
+            }
+        )
+    }
+
     fn requires_approval(&self) -> bool {
         matches!(
             self.source,
@@ -929,6 +939,8 @@ enum Source {
         /// (`relay.trustedAgents`): its turn may tell and spawn the Chief's
         /// own subagents. None for every other message.
         relay: Option<String>,
+        /// Explicitly informational delivery, from sender metadata only.
+        agent_fyi: bool,
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },
@@ -1249,6 +1261,8 @@ pub struct Brain {
     turn_from_automation: bool,
     /// A scheduled run with no other source, including mid-turn messages.
     scheduled_only: bool,
+    /// The whole turn is informational. A refused ask policy needs no reply.
+    agent_fyi_only: bool,
     /// The last turn was an ask turn: a tool call of it that reaches the
     /// host after it ended is still held to its rules (`turn_gate`) until
     /// the next turn starts.
@@ -1507,6 +1521,7 @@ impl Brain {
             turn_ask: false,
             turn_from_automation: false,
             scheduled_only: false,
+            agent_fyi_only: false,
             last_turn_ask: unverified,
             turn_relay: None,
             turn_denied: Vec::new(),

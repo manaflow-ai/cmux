@@ -337,6 +337,15 @@ impl Brain {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
         {
+            // The FYI is already in the transcript, attributed and logged.
+            // Keep the restriction and diagnostic, without asking the owner
+            // to change harnesses just to acknowledge a receipt.
+            if self.agent_fyi_only {
+                (self.log)(&format!(
+                    "turn {key} recorded agent FYI without tools: {error}"
+                ));
+                return Some(String::new());
+            }
             return Some(format!(
                 "I couldn’t respond because {harness} can’t request tool approval for this message. Choose a harness that supports tool approval to handle restricted messages."
             ));

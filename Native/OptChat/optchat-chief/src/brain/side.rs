@@ -343,6 +343,7 @@ impl Brain {
                     remote,
                     requires_approval: !owner_msg && !lifts_floor,
                     relay,
+                    agent_fyi: sender.as_ref().is_some_and(|s| s.class == "fyi"),
                 },
             );
             return;
