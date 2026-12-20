@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "build": "5068371212501",
+  "notes": "notes/5068371212501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86254,
+      "title": "fix(next): prevent MacScreen pipe SIGPIPE after child exit",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86254/hv-7cc8e7152f6e-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
