@@ -83,8 +83,9 @@ final class TranscriptTouchTracker: UIGestureRecognizer {
 /// The text between blocks counts as one newline (offsets, the tokenizer); Copy writes `TranscriptSelection.text(in:)`
 /// (a blank line between items), the same as the Mac.
 final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, UIGestureRecognizerDelegate {
-    private unowned let host: MetalTranscriptUIView
-    private var surface: TranscriptSurface { host.surface }
+    /// The view this text is the content of (it owns this view).
+    private weak var host: MetalTranscriptUIView?
+    private let surface: TranscriptSurface
     private var document: TranscriptDocument { surface.document }
     let interaction = UITextInteraction(for: .nonEditable)
     private let tracker = TranscriptTouchTracker()
@@ -98,6 +99,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
 
     init(host: MetalTranscriptUIView) {
         self.host = host
+        surface = host.surface
         super.init(frame: .zero)
         backgroundColor = .clear
         isOpaque = false
@@ -148,6 +150,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     /// After a frame or a change: the view stays as tall as the document, and when the selection's text moved in the
     /// document (an estimate above it replaced by its layout, the item it is in edited), the handles move with it.
     func documentChanged() {
+        guard let host else { return }
         let height = max(CGFloat(document.totalHeight), host.bounds.height)
         let frame = CGRect(x: 0, y: 0, width: host.bounds.width, height: height)
         if self.frame != frame { self.frame = frame }
@@ -168,6 +171,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     /// The edit menu goes when its selection leaves the screen (a streaming reply following the bottom, the reader
     /// scrolling away), as UITextView's does, instead of staying pinned to the top or bottom edge.
     private func menuFollowsSelection(_ selection: TranscriptSelection) {
+        guard let host else { return }
         let visible = convert(host.bounds, from: host)
         let onScreen = rects(selection.lower, selection.upper).contains { $0.rect.intersects(visible) }
         defer { selectionOnScreen = onScreen }
@@ -205,7 +209,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     /// A selection this view changed itself (not the system's gestures): the system is told, so the handles move.
     private func setSelection(_ new: TranscriptSelection?) {
         surface.selection = new
-        host.setNeedsRedraw()
+        host?.setNeedsRedraw()
         notifyChange()
     }
 
@@ -258,7 +262,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
 
     override func selectAll(_ sender: Any?) {
         surface.selectAll()
-        host.setNeedsRedraw()
+        host?.setNeedsRedraw()
         notifyChange()
     }
 
@@ -293,10 +297,11 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
             stopAutoscroll()
             if surface.isSelecting {
                 surface.endSelection()
-                host.contentMoved()
+                host?.contentMoved()
             }
             return
         }
+        guard let host else { return }
         let y = touch.location(in: host).y
         if surface.isSelecting, y < 0 || y > host.bounds.height {
             if autoscroll == nil {
@@ -321,7 +326,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         }
         let seconds = max(1.0 / 120, link.targetTimestamp - link.timestamp)
         guard surface.autoscroll(pointer: touch.location(in: host), frameSeconds: seconds) else { return }
-        host.contentMoved()
+        host?.contentMoved()
         notifyChange()
     }
 
@@ -362,7 +367,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         guard lower < upper, lower != current.lower || upper != current.upper else { return }
         surface.selection = TranscriptSelection(anchor: lower, focus: upper)
         systemMoved(to: TranscriptTextRange(lower, upper), from: current)
-        host.setNeedsRedraw()
+        host?.setNeedsRedraw()
         touchChanged()
     }
 
@@ -386,7 +391,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         let (laid, delta) = document.laidBlock(block)
         if delta != 0 {
             surface.viewport.applyHeightChange(block: block, delta: delta, anchor: anchor)
-            host.contentMoved()
+            host?.contentMoved()
         }
         return laid
     }
@@ -473,13 +478,13 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
             let old = selection
             guard let range = newValue as? TranscriptTextRange, !range.isEmpty else {
                 surface.selection = nil
-                host.setNeedsRedraw()
+                host?.setNeedsRedraw()
                 return
             }
             surface.selection = TranscriptSelection(anchor: range.lower, focus: range.upper)
             systemMoved(to: range, from: old)
             lastGeometry = (document.top(of: range.lower.block), document.top(of: range.upper.block))
-            host.setNeedsRedraw()
+            host?.setNeedsRedraw()
         }
     }
 
