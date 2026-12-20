@@ -18,8 +18,12 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/cmux_next_fast_gates.py")))
-import cmux_next_fast_gates as fast_gates  # by name: one module object per file (tests/test_script_module_loads.py)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+fast_gates = _script_module.load(ROOT / "scripts/ci/cmux_next_fast_gates.py", "cmux_next_fast_gates")
 
 
 def load_head_webview_checks():

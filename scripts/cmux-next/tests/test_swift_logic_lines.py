@@ -44,14 +44,15 @@ TABLE = "plans/cmux-next/swift-logic-classes.tsv"
 HEADER = "module\tkind\tname\tordinal\tclass\tlogic_share\tmirror_share\tpath\treason\n"
 
 
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+
+
 def load(name: str, path: Path):
-    if name in sys.modules:  # one module object per file, whichever test loads it first
-        return sys.modules[name]  # (tests/test_script_module_loads.py)
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _script_module.load(path, name)
 
 
 logic = load("cmux_next_swift_logic_lines", SCRIPTS / "swift-logic-lines.py")

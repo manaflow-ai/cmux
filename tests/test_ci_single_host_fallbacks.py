@@ -66,9 +66,12 @@ def base_interpreter() -> str:
     assert asked == "True", f"{base} is itself a venv, so it cannot stand for a base interpreter"
     return base
 SCRIPT = ROOT / "scripts" / "cmux-next" / "check-single-host-fallbacks.py"
-_spec = importlib.util.spec_from_file_location("check_single_host_fallbacks", SCRIPT)
-checker = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(checker)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+checker = _script_module.load(SCRIPT, "check_single_host_fallbacks")
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 DECLARATION = ROOT / ".github" / "single-host-fallbacks.json"

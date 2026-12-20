@@ -179,7 +179,7 @@ RECEIPT = re.compile(r"Review \((?P<who>[^()]+)\): SHIP at (?P<sha>[0-9a-f]{40})
 
 def load_counts():
     """arch_counts.py next to this file (the installed hook copy runs its own)."""
-    name = "cmux_next_arch_counts"
+    name = "arch_counts"
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, HERE / "arch_counts.py")

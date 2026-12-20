@@ -26,14 +26,12 @@ git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
 _git_fixture_env.loader.exec_module(git_fixture_env)
 
 HERE = Path(__file__).resolve().parent
-gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-if gate is None:
-    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-    if gate is None:
-        _gate_spec = importlib.util.spec_from_file_location('prepush_gate', HERE.parent / "prepush-gate.py")
-        gate = importlib.util.module_from_spec(_gate_spec)
-        sys.modules['prepush_gate'] = gate
-        _gate_spec.loader.exec_module(gate)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+gate = _script_module.load(HERE.parent / "prepush-gate.py", "prepush_gate")
 
 FOLD = gate.SIDEBAR_CODE + "Logic/SidebarLayout+DoneFold.swift"
 ROW = gate.SIDEBAR_CODE + "Logic/SidebarRow.swift"

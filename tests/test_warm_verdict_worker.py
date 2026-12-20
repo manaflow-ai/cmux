@@ -14,26 +14,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
-_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
-git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
-_git_fixture_spec.loader.exec_module(git_fixture_env)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+git_fixture_env = _script_module.load(ROOT / "tests" / "git_fixture_env.py", "git_fixture_env")
+
+
 
 
 def load(name: str, rel: str):
-    # By name, never by path: one module object per file, whichever test loads it first
-    # (tests/test_script_module_loads.py).
-    script = os.fspath(ROOT / rel)
-    sys.path.insert(0, os.path.dirname(script))
-    name = os.path.basename(script)[:-3]
-    if "-" not in name:
-        return importlib.import_module(name)
-    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
-    if canon not in sys.modules:
-        spec = importlib.util.spec_from_file_location(canon, script)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[canon] = module
-        spec.loader.exec_module(module)
-    return sys.modules[canon]
+    return _script_module.load(ROOT / rel, name)
 
 
 w = load("warm_verdict_worker", "scripts/ci/warm-verdict-worker.py")

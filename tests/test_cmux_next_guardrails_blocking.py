@@ -52,14 +52,15 @@ A label `<x>` in prose, and `com.cmuxterm.next.prose-only` outside the section, 
 """
 
 
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+
+
 def _load(name, path):
-    if name in sys.modules:  # one module object per file, whichever test loads it first
-        return sys.modules[name]  # (tests/test_script_module_loads.py)
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _script_module.load(path, name)
 
 
 import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)

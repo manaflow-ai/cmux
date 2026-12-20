@@ -30,9 +30,12 @@ git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
 _git_fixture_env.loader.exec_module(git_fixture_env)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("perf_cron_arch_report", os.path.join(HERE, "..", "perf-cron-arch-report.py"))
-report = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(report)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+report = _script_module.load(os.path.join(HERE, "..", "perf-cron-arch-report.py"), "perf_cron_arch_report")
 
 REPO = "manaflow-ai/cmux"
 BOT = {"login": "github-actions[bot]"}

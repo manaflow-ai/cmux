@@ -100,8 +100,13 @@ class GateSkipsWithoutMigrationChanges(unittest.TestCase):
         self.assertIn("always()", gate["if"])
 
 
-sys.path.insert(0, os.path.dirname(str(_git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "test_ci_pr_runs_cancel_superseded.py"))))
-import test_ci_pr_runs_cancel_superseded as cancel_superseded  # by name: one module object per file (tests/test_script_module_loads.py)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = _git_fixture_importlib.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = _git_fixture_importlib.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+cancel_superseded = _script_module.load(
+    _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "test_ci_pr_runs_cancel_superseded.py"))
 
 
 class OnlyReadOnlyRunsCancel(unittest.TestCase):

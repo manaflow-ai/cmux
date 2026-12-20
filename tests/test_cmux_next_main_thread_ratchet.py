@@ -22,10 +22,12 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1]
 SCRIPT = SOURCE / "scripts/cmux-next/main-thread-ratchet.py"
-_spec = importlib.util.spec_from_file_location("cmux_next_main_thread_ratchet", SCRIPT)
-ratchet = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = ratchet
-_spec.loader.exec_module(ratchet)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+ratchet = _script_module.load(SCRIPT, "cmux_next_main_thread_ratchet")
 
 KIT = "Packages/macOS/CmuxNext/Sources/CmuxNextKit"
 

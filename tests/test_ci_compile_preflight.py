@@ -44,10 +44,13 @@ CALLEE = ROOT / ".github/workflows/cmux-next-compile-preflight.yml"
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
 MANIFEST = ROOT / "scripts/ci/pr_router.json"
 
-sys.path.insert(0, os.path.dirname(str(SCRIPT)))
-import compile_preflight as cp  # by name: one module object per file (tests/test_script_module_loads.py)
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/pr_router.py")))
-import pr_router as router  # by name: one module object per file (tests/test_script_module_loads.py)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+cp = _script_module.load(SCRIPT, "compile_preflight")
+router = _script_module.load(ROOT / "scripts/ci/pr_router.py", "pr_router")
 
 # NIGHTLY run 45907763450 (feat-cmux-next 0b7f5de6, after cmux#57269), the web bundle build's own lines.
 NIGHTLY_57269 = """\
