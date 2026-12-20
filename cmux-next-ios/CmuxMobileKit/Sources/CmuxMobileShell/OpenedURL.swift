@@ -22,14 +22,12 @@ enum OpenedURL: Equatable {
     /// Workspaces stress bench and the performance monitor (`PerfHub`): the link's host and query.
     case devPerf(String, [String: String])
 
-    /// A cmux-owned pairing or attach handoff. The URL is deliberately not
-    /// retained or decoded here. It is only a wake-up hint for the signed-in
-    /// account pairing flow, so query values can never become an authorization
-    /// or consent bypass.
-    case pairingHandoff
+    /// A classic Mac's attach link can only show compatibility help. Never carry a ticket
+    /// into discovery, the machine invite flow or a Mac's approval request.
+    case legacyAttach
 
     /// What `url` opens; nil when the app opens nothing for it.
-    init?(url: URL) {
+    init?(url: URL, bundleID: String? = Bundle.main.bundleIdentifier) {
         #if DEBUG
         if let command = DevSwitchCommand(url: url) {
             self = .devSwitch(command)
@@ -48,8 +46,12 @@ enum OpenedURL: Equatable {
             return
         }
         #endif
-        if Self.isPairingHandoff(url) {
-            self = .pairingHandoff
+        if url.scheme?.lowercased().hasPrefix("cmux-ios-") == true {
+            // Match the entire route for this installation, without parsing the opaque query.
+            guard let bundleID, !bundleID.isEmpty, url.fragment == nil,
+                  url.absoluteString.prefix(while: { $0 != "?" }).lowercased() == "cmux-ios-\(bundleID.lowercased())://attach"
+            else { return nil }
+            self = .legacyAttach
             return
         }
         if let invite = MachineInvite(url: url) {
@@ -59,35 +61,5 @@ enum OpenedURL: Equatable {
         } else {
             return nil
         }
-    }
-
-    /// Pairing schemes are namespaced by the complete iOS bundle id. Keep this
-    /// parser fail-closed and accept only cmux's release lanes plus tagged
-    /// development bundles. The payload is intentionally ignored.
-    private static func isPairingHandoff(_ url: URL) -> Bool {
-        guard let rawScheme = url.scheme?.lowercased(),
-              rawScheme.hasPrefix("cmux-ios-"),
-              let host = url.host?.lowercased(), host == "pair" || host == "attach" else {
-            return false
-        }
-
-        let bundleID = String(rawScheme.dropFirst("cmux-ios-".count))
-        let knownReleaseBundleIDs = [
-            "com.cmux.app",
-            "dev.cmux.app.beta",
-            "dev.cmux.app.internal",
-            "dev.cmux.app.demo",
-        ]
-        let isTaggedDevelopmentBundle = bundleID.hasPrefix("dev.cmux.ios.")
-            || bundleID.hasPrefix("dev.cmux.mobile.")
-            || bundleID == "dev.cmux.mobile"
-        guard knownReleaseBundleIDs.contains(bundleID) || isTaggedDevelopmentBundle else {
-            return false
-        }
-        guard bundleID.contains("."),
-              bundleID.range(of: #"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$"#, options: .regularExpression) != nil else {
-            return false
-        }
-        return true
     }
 }

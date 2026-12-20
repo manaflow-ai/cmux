@@ -1174,7 +1174,7 @@ extension LiveCoordinator {
                     // Connect your Mac says the failure as a sentence, with Try Again only when it can help.
                     self.setPairing(.failed(LinkPairing.refusalText(error)), for: session, access: .failure(error))
                 }
-                self.schedulePairingRetry(session, link, after: error)
+                self.schedulePairingRetry(session, link, after: error.code)
                 return false
             }
         }
@@ -1189,22 +1189,6 @@ extension LiveCoordinator {
         session.pairingRetries += 1
         let macID = session.macID
         // task-owner: stored in `session.pairingRetry`; a newer refusal or retry cancels it
-        session.pairingRetry = Task { [weak self, weak session, clock] in
-            do { try await clock.sleep(for: delay) } catch { return }
-            guard let self, let session, self.sessions[macID] === session, session.currentLink === link,
-                  session.servedLink == nil else { return }
-            log.info("pairing: asking the Mac again (attempt \(session.pairingRetries, privacy: .public))")
-            self.retry(macID: macID)
-        }
-    }
-
-    /// Error-aware overload used by pairing so explicit plan/build gates never
-    /// cause an automatic retry loop.
-    func schedulePairingRetry(_ session: MacSession, _ link: any MacLink, after error: LinkError) {
-        session.pairingRetry?.cancel()
-        guard let delay = LinkPairing.retryDelay(after: error, attempt: session.pairingRetries) else { return }
-        session.pairingRetries += 1
-        let macID = session.macID
         session.pairingRetry = Task { [weak self, weak session, clock] in
             do { try await clock.sleep(for: delay) } catch { return }
             guard let self, let session, self.sessions[macID] === session, session.currentLink === link,

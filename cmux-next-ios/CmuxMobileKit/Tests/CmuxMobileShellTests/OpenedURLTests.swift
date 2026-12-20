@@ -51,15 +51,22 @@ import Testing
         #expect(opened("cmux-next://pair?mac=m1&team=t1&name=Mac&t=0123456789abcdef&k=\(key)&e=9999999999") == nil)
     }
 
-    @Test func appStoreAttachHandoffIsOpaque() {
-        let url = "cmux-ios-com.cmux.app://attach?v=1&payload=synthetic-secret-ticket"
-        #expect(opened(url) == .pairingHandoff)
-        #expect(opened("cmux-ios-com.cmux.app://pair?v=1&payload=synthetic-secret-ticket") == .pairingHandoff)
+    @Test func classicAttachOnlyOffersHelpForThisInstallation() throws {
+        for bundle in ["com.cmux.app", "com.cmux.app.beta", "dev.cmux.app.internal", "dev.cmux.mobile", "dev.cmux.mobile.fixture"] {
+            for query in ["v=1&payload=fixture", "v=2&r=fixture", "v=3&i=fixture", "payload=%FF&payload=duplicate"] {
+                let url = try #require(URL(string: "cmux-ios-\(bundle)://attach?\(query)"))
+                #expect(OpenedURL(url: url, bundleID: bundle) == .legacyAttach)
+                #expect(OpenedURL(url: url, bundleID: "dev.cmux.mobile.other") == nil)
+                #expect(OpenedURL(url: url, bundleID: nil) == nil)
+            }
+        }
     }
 
-    @Test func pairingHandoffRejectsForeignSchemesAndHosts() {
-        #expect(opened("cmux-ios-evil.example://attach?v=1&payload=x") == nil)
-        #expect(opened("cmux-ios-com.cmux.app://settings?v=1&payload=x") == nil)
-        #expect(opened("cmux-ios-com.cmux.app://attach?token=never-retained") == .pairingHandoff)
+    @Test func classicAttachRejectsOtherRoutesAndAuthorities() throws {
+        for route in ["pair", "settings", "attach/path", "attach/", "user@attach", "attach:80",
+                      "attach.example", "attach#fragment", "attach?i=fixture#fragment", "%61ttach"] {
+            let url = try #require(URL(string: "cmux-ios-com.cmux.app://\(route)"))
+            #expect(OpenedURL(url: url, bundleID: "com.cmux.app") == nil)
+        }
     }
 }

@@ -38,6 +38,9 @@ public struct RootView: View {
     @State private var keyboard = MobileKeyboardFrameTracker()
     /// The window's layout class: a fold or unfold changes it, and the orientations follow.
     @Environment(\.cmuxMobileLayoutClass) private var layoutClass
+    // On a cold start remember only that help was requested until sign-in resolves.
+    @State private var pendingAttachHelp = false
+    @State private var showsAttachHelp = false
     @State private var launchFinished = false
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
@@ -216,6 +219,15 @@ public struct RootView: View {
         // for whoever signs in; sign-out forgets the old account's plan.
         .onChange(of: auth.isResolved ? auth.isSignedIn : nil, initial: true) { _, signedIn in
             syncBilling(signedIn: signedIn)
+            if let signedIn {
+                if !signedIn { showsAttachHelp = false }
+                if signedIn && pendingAttachHelp { showsAttachHelp = true }
+                pendingAttachHelp = false
+            }
+        }
+        .alert(ConnectMacSteps.legacyLinkTitle, isPresented: $showsAttachHelp) {
+        } message: {
+            Text(ConnectMacSteps.legacyLinkHelp)
         }
         // DEBUG: the billing switch applies live (Settings > Developer > Switches, `cmux-dev://switch`).
         .onChange(of: billingOn) { _, _ in
@@ -388,16 +400,13 @@ public struct RootView: View {
             #else
             _ = (host, query)
             #endif
-        case .pairingHandoff:
-            guard auth.isSignedIn else {
-                log.info("ignored pairing handoff while signed out")
-                return
+        case .legacyAttach:
+            // Discovery and consent stay in the normal signed-in flow, even after a refusal.
+            if auth.isResolved {
+                showsAttachHelp = auth.isSignedIn
+            } else {
+                pendingAttachHelp = true
             }
-            // The attach ticket is only a wake-up hint. The normal account
-            // discovery, Mac approval and authenticated LinkPairing handshake
-            // remain the sole path to a connection.
-            log.info("retrying authenticated pairing after handoff")
-            live?.pairingHandoffReceived()
         }
     }
 

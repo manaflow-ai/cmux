@@ -31,17 +31,6 @@ import Testing
             #expect(!text.contains("Retry"), "the button says Try Again: \(text)")
             #expect(canRetry, "\(code)")
         }
-        let compatibility = LinkError(code: "legacy-dialect", message: "CmxIrohTrustBrokerClientError")
-        #expect(LinkPairing.refusalText(compatibility) == "This Mac needs a supported cmux build to pair. Update cmux on your Mac.")
-        #expect(LinkPairing.retryDelay(after: compatibility, attempt: 0) == nil)
-        #expect(LinkPairing.retryDelay(after: "legacy-dialect", attempt: 0) == nil)
-        #expect(LinkPairing.refusalText(LinkError(code: "pairing_unavailable", message: ""))
-            == "This Mac needs a supported cmux build to pair. Update cmux on your Mac.")
-        #expect(LiveCoordinator.MacAccess.failure(compatibility)
-            == .failed("This Mac needs a supported cmux build to pair. Update cmux on your Mac.", canRetry: false))
-        let plan = LinkError(code: "plan_required", message: "")
-        #expect(LiveCoordinator.MacAccess.failure(plan)
-            == .failed("iOS pairing requires a supported cmux plan. Check your plan to pair.", canRetry: false))
         // A changed Mac key fails the same proof on any link: no Try Again, only the Settings way out.
         #expect(LiveCoordinator.MacAccess.failure(LinkError(code: "mac_identity_changed", message: ""))
             == .failed(LinkPairing.identityChanged, canRetry: false))

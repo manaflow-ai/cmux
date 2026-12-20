@@ -401,49 +401,6 @@ public struct LinkError: Error, Equatable, Sendable {
         self.code = code
         self.message = message
     }
-
-    /// Compatibility failures from the Mac's TrustBroker/legacy dialect path
-    /// need a build requirement instead of an internal error name.
-    public var isPairingCompatibilityFailure: Bool {
-        let normalizedCode = code.lowercased()
-        let normalizedMessage = message.lowercased()
-        let compatibilityMarkers = [
-            "trustbroker", "trust_broker", "trust-broker", "trust broker",
-            "legacy-dialect", "legacy_dialect", "legacy dialect",
-            "compatibility-start", "compatibility_start", "unsupported build",
-            "unsupported_build", "unsupported-pairing", "unsupported_pairing",
-            "pairing-unavailable", "pairing_unavailable", "build-required", "build_required",
-        ]
-        return compatibilityMarkers.contains { normalizedCode.contains($0) || normalizedMessage.contains($0) }
-    }
-
-    /// Plan restrictions are recognized only from an explicit plan/entitlement
-    /// signal. The pairing URL never infers a plan from account state.
-    public var isPairingPlanFailure: Bool {
-        let normalizedCode = code.lowercased()
-        let normalizedMessage = message.lowercased()
-        let explicitCodes = [
-            "plan_required", "plan-required", "pairing_plan_required",
-            "unsupported_plan", "unsupported-plan", "plan_restricted", "plan-restricted",
-            "pairing_plan_restricted", "founders_required", "pro_required",
-            "subscription_required", "entitlement_required",
-        ]
-        if explicitCodes.contains(where: { normalizedCode.contains($0) }) { return true }
-        guard normalizedMessage.contains("plan") else { return false }
-        return ["required", "unavailable", "not included", "upgrade", "founders", "pro"]
-            .contains { normalizedMessage.contains($0) }
-    }
-
-    /// User-facing copy for an explicitly reported pairing availability gate.
-    public var pairingAvailabilitySentence: String? {
-        if isPairingPlanFailure {
-            return "iOS pairing requires a supported cmux plan. Check your plan to pair."
-        }
-        if isPairingCompatibilityFailure {
-            return "This Mac needs a supported cmux build to pair. Update cmux on your Mac."
-        }
-        return nil
-    }
 }
 
 /// What a person reads for a link error: never the code or the type.
@@ -452,12 +409,6 @@ extension LinkError: LocalizedError {
     /// and a sentence for alerts and failure states.
     private var known: (reason: String, sentence: String)? {
         switch code {
-        case _ where isPairingPlanFailure:
-            return (reason: "iOS pairing needs a supported cmux plan",
-                    sentence: pairingAvailabilitySentence ?? "iOS pairing requires a supported cmux plan. Check your plan to pair.")
-        case _ where isPairingCompatibilityFailure:
-            return (reason: "the Mac needs a supported cmux build",
-                    sentence: pairingAvailabilitySentence ?? "This Mac needs a supported cmux build to pair. Update cmux on your Mac.")
         case _ where isTimeout:
             return (reason: LinkError.timeoutReason, sentence: LinkError.timeoutSentence)
         case "not_admitted":
