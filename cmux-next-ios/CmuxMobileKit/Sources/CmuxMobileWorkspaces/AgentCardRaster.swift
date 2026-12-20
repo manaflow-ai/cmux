@@ -578,7 +578,9 @@ struct AgentTabCard: View {
             } else if reading {
                 Color.cmuxMobileBackground
             } else {
+                // Its rows' menus draw as labels: a `Menu` stayed an element of the card (`menusDrawLabels`).
                 AgentChatPreview(store: feed.store, turns: feed.turns, topInset: topInset, bottomInset: bottomInset)
+                    .environment(\.menusDrawLabels, true)
             }
         }
         // The chat's rows arriving on a card built before them dissolve in (`AgentCardArrival`):

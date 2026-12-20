@@ -32,6 +32,11 @@ extension EnvironmentValues {
     /// In a still, the trailing fade a `HorizontalScroll` draws when its content runs past its
     /// edge (`TrailingOverflowFade`'s width).
     @Entry var stillOverflowFade: CGFloat? = nil
+    /// Set on a live view drawn inside a grid card (`AgentTabCard`): its `StillMenu`s draw only their
+    /// labels, as in a still. A card is one element ("<title>, tab"), but a `Menu` is a UIKit control
+    /// and stays an accessibility element through SwiftUI's `accessibilityRepresentation`: the open
+    /// chat's card left a row's "More" in the tree, at card scale over the grid's bar (2026-12-19).
+    @Entry public var menusDrawLabels = false
 }
 
 extension View {
@@ -169,6 +174,7 @@ public struct StillMenu<Content: View, Label: View>: View {
     let content: Content
     let label: Label
     @Environment(\.stillDrawing) private var still
+    @Environment(\.menusDrawLabels) private var labelsOnly
 
     public init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
         self.content = content()
@@ -176,7 +182,7 @@ public struct StillMenu<Content: View, Label: View>: View {
     }
 
     public var body: some View {
-        if still != nil {
+        if still != nil || labelsOnly {
             Button {} label: { label }
         } else {
             Menu { content } label: { label }
