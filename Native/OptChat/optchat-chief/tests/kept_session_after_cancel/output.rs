@@ -61,6 +61,15 @@ fn line_of(h: &Harness, text: &str) -> u64 {
 
 #[test]
 fn a_finished_report_can_send_one_plain_reply_only_to_its_own_message() {
+    report_to_own_message(false);
+}
+
+#[test]
+fn an_explicit_reply_to_the_original_message_works_after_leaving_the_foreground() {
+    report_to_own_message(true);
+}
+
+fn report_to_own_message(explicit: bool) {
     let mut h = report_during_question();
     let target = line_of(&h, "send me the other report tomorrow");
     let later = line_of(&h, "Do not let the earlier report answer this");
@@ -89,13 +98,25 @@ fn a_finished_report_can_send_one_plain_reply_only_to_its_own_message() {
         });
         assert!(send.is_err(), "{session} {line} {attachment} {delay:?}");
     }
-    let args = serde_json::json!({"reply_to":target,"text":body});
+    let caller = sp.for_turn_session("s2").unwrap();
+    assert!(run(&mut h, move || caller.reply(later, "Wrong destination.")).is_err());
+    let (tool, args) = if explicit {
+        (
+            "mcp__optchat__reply",
+            serde_json::json!({"id":target,"text":body}),
+        )
+    } else {
+        (
+            "mcp__optchat__send",
+            serde_json::json!({"reply_to":target,"text":body}),
+        )
+    };
     let (reply, answer) = std::sync::mpsc::channel();
     h.brain.step(Input::TurnTool {
         session: "s2".into(),
         call: Box::new(Input::RightsHook {
             phase: "pre".into(),
-            payload: serde_json::json!({"tool_name":"mcp__optchat__send","tool_input":args}),
+            payload: serde_json::json!({"tool_name":tool,"tool_input":args}),
             reply,
         }),
     });
@@ -105,13 +126,13 @@ fn a_finished_report_can_send_one_plain_reply_only_to_its_own_message() {
         "{decision}"
     );
     let caller = sp.for_turn_session("s2").unwrap();
-    run(&mut h, move || {
-        caller.turn_gate("mcp__optchat__send", &args)
-    })
-    .unwrap();
-    for _ in 0..2 {
+    run(&mut h, move || caller.turn_gate(tool, &args)).unwrap();
+    for turn in 0..2 {
         let caller = sp.for_turn_session("s2").unwrap();
         run(&mut h, move || {
+            if explicit && turn == 0 {
+                return caller.reply(target, body);
+            }
             caller.send(SendCall {
                 text: Some(body.into()),
                 reply_to: Some(target),
@@ -179,6 +200,8 @@ fn a_stopped_report_cannot_send_during_cancel() {
             ..Default::default()
         })
     });
+    let caller = spawner(&h).for_turn_session("s2").unwrap();
+    assert!(run(&mut h, move || caller.reply(target, "already stopped")).is_err());
     observed_bracket(&mut h, "s2", "ended", "NO_REPLY");
     assert!(gate.is_err() && send.is_err(), "{gate:?} {send:?}");
     assert_eq!(posted(&h, "already stopped"), 0);

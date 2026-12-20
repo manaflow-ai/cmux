@@ -217,14 +217,30 @@ pub fn adopt_orphan(
     orphan: &Orphan,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
-    match adopt_with_reports(agents, chat, orphan, None, None, &mut HashMap::new(), log)
-        .map_err(|(e, _)| e)?
+    match adopt_with_reports(
+        agents,
+        chat,
+        orphan,
+        Replay::default(),
+        None,
+        &mut HashMap::new(),
+        log,
+    )
+    .map_err(|(e, _)| e)?
     {
         Adoption::Done(_) => Ok(()),
         Adoption::Deferred => Err(crate::acpmux::NO_CONDITIONAL_CLOSE.into()),
         Adoption::Running => Err("adopted session is still active".into()),
         Adoption::Stopping(error) => Err(error),
     }
+}
+
+/// The report reader can precede the foreground journal boundary.
+/// Advancing either cursor must not confer rights over the other.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Replay {
+    pub following: Option<u64>,
+    pub admitted_at: Option<u64>,
 }
 
 pub(crate) struct Follow {
@@ -251,7 +267,7 @@ pub(crate) fn pending_admission(
     after: u64,
     delivered: Option<u64>,
     stop: bool,
-) -> Result<(Option<Adoption>, Option<u64>), String> {
+) -> Result<(Option<Adoption>, Option<crate::state::EarlierWork>), String> {
     let retired = || {
         Some(Adoption::Done(Some(Follow {
             // Admission scans start before the preceding report may
@@ -280,6 +296,9 @@ pub(crate) fn pending_admission(
                 .iter()
                 .filter(|e| e.valid && e.seq > after && e.dir == "mux")
             {
+                if fold.admitted_at.is_none() {
+                    fold.observe_earlier_process(event);
+                }
                 let ours = event
                     .msg
                     .get("promptId")
@@ -310,6 +329,13 @@ pub(crate) fn pending_admission(
             }
         },
     );
+    let earlier = events
+        .admitted_at
+        .map(|admitted_at| crate::state::EarlierWork {
+            admitted_at,
+            tools: events.earlier_tools,
+            answers: Vec::new(),
+        });
     match read {
         Err(e) if e.contains("no session matches") || e.contains("unknown session") => {
             Ok((Some(Adoption::Done(None)), None))
@@ -318,8 +344,8 @@ pub(crate) fn pending_admission(
         // A crash can lose the brain's second receipt even after the
         // prompt finished. Its journal is authoritative. Only a still
         // running prompt may receive a recovered Stop.
-        Ok(()) if !stop && events.admitted_at.is_some() => Ok((None, events.admitted_at)),
-        Ok(()) if events.queued_stop == Some(QueuedStop::Running) => Ok((None, events.admitted_at)),
+        Ok(()) if !stop && events.admitted_at.is_some() => Ok((None, earlier)),
+        Ok(()) if events.queued_stop == Some(QueuedStop::Running) => Ok((None, earlier)),
         Ok(()) if !stop && events.queued_stop == Some(QueuedStop::Waiting) => {
             Ok((Some(Adoption::Running), None))
         }
@@ -337,7 +363,7 @@ pub(crate) fn adopt_with_reports(
     agents: &dyn AgentPort,
     chat: &OptChat,
     orphan: &Orphan,
-    following: Option<u64>,
+    replay_scope: Replay,
     observed: Option<SessionStatus>,
     revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
@@ -347,7 +373,7 @@ pub(crate) fn adopt_with_reports(
     let unconfirmed = orphan.owner_stopped && agents.cancel_for_recovery(&orphan.session).is_err();
     // A session can disappear at any RPC, including the final check
     // after a successful read. Publish the saved fallback exactly once.
-    match recover(agents, chat, orphan, following, observed, revisions, log) {
+    match recover(agents, chat, orphan, replay_scope, observed, revisions, log) {
         Err(e)
             if (e.contains("no session matches")
                 || e == "unknown session"
@@ -517,7 +543,7 @@ fn recover(
     agents: &dyn AgentPort,
     chat: &OptChat,
     orphan: &Orphan,
-    following: Option<u64>,
+    replay_scope: Replay,
     observed: Option<SessionStatus>,
     revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
@@ -529,7 +555,8 @@ fn recover(
     // Stop the execution promptly. A failed journal read is never proof
     // of an empty tail, even if the last saved command has a preview.
     // Only a confirmed missing session can publish that fallback.
-    let (revision, working) = fold_orphan(agents, chat, orphan, following, log)?;
+    let following = replay_scope.following;
+    let (revision, working) = fold_orphan(agents, chat, orphan, replay_scope, log)?;
     if working && was_running && !orphan.owner_stopped {
         return Ok(Adoption::Running);
     }
@@ -808,7 +835,7 @@ fn fold_orphan(
     agents: &dyn AgentPort,
     chat: &OptChat,
     orphan: &Orphan,
-    following: Option<u64>,
+    replay_scope: Replay,
     log: &dyn Fn(&str),
 ) -> Result<(u64, bool), String> {
     let after = orphan
@@ -823,7 +850,7 @@ fn fold_orphan(
         .chain(pending.completed)
         .chain(pending.moved)
         .chain(pending.background)
-        .chain(following.filter(|v| *v <= after))
+        .chain(replay_scope.following.filter(|v| *v <= after))
         .min();
     let mut fold = TurnFold::after(replay.unwrap_or(after));
     if let Some(value) = chat
@@ -832,6 +859,7 @@ fn fold_orphan(
     {
         fold.restore_profiles(&value)?;
     }
+    let mut between = super::reuse::Between::new(replay.unwrap_or(after));
     let mut restoring = replay.is_some();
     let mut resume = |fold: &mut TurnFold| {
         if std::mem::take(&mut restoring) {
@@ -864,6 +892,21 @@ fn fold_orphan(
             let before = after.max(fold.seq());
             let mut entries = Vec::new();
             for event in page {
+                if replay_scope
+                    .admitted_at
+                    .is_some_and(|start| event.seq < start)
+                {
+                    if event.valid && event.seq > fold.seq() {
+                        if event.seq > after {
+                            between.record(event, &mut entries);
+                        }
+                        fold.observe_before_start(event);
+                    }
+                    continue;
+                }
+                if Some(event.seq) == replay_scope.admitted_at {
+                    between.finish(&mut entries);
+                }
                 if event.seq <= after {
                     if replay.is_some() {
                         fold.apply_history(event);

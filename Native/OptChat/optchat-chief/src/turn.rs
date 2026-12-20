@@ -294,7 +294,8 @@ mod receipt;
 mod reuse;
 pub use history::adopt_orphan;
 pub(crate) use history::{
-    Adoption, adopt_with_reports, busy_tool, finish_orphan, observe_profile, pending_admission,
+    Adoption, Replay, adopt_with_reports, busy_tool, finish_orphan, observe_profile,
+    pending_admission,
 };
 use history::{Pending, append_folded};
 use receipt::{acpmux_forced_end, carried};

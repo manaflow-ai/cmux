@@ -197,6 +197,11 @@ pub enum Input {
         conversation: Option<String>,
         completed: Option<Vec<cmux_chief::acp::AcpmuxEvent>>,
     },
+    EarlierWork {
+        session: String,
+        start: u64,
+        tools: std::collections::BTreeSet<String>,
+    },
     ReleaseRetired {
         session: String,
     },
@@ -1470,6 +1475,9 @@ impl Brain {
         let saved_resume = state.turn.is_none() && state.resumes.len() == 1;
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
         state
+            .earlier_work
+            .retain(|s, _| state.orphans.iter().any(|o| &o.session == s));
+        state
             .pending_reuse
             .retain(|s, _| state.orphans.iter().any(|o| &o.session == s));
         // The new turn is logged before the host chooses whether to
@@ -2278,6 +2286,29 @@ impl Brain {
                     self.state.moved_reports.insert(session.clone(), reports);
                     self.save();
                     self.check_moved(&session, cursor);
+                }
+            }
+            Input::EarlierWork {
+                session,
+                start,
+                tools,
+            } => {
+                if let Some(old) = self
+                    .state
+                    .kept_turn
+                    .as_ref()
+                    .filter(|k| k.session == session)
+                    && self.state.pending_reuse.contains_key(&session)
+                {
+                    self.state.earlier_work.insert(
+                        session,
+                        crate::state::EarlierWork {
+                            admitted_at: start,
+                            tools,
+                            answers: old.report_route.answers.clone(),
+                        },
+                    );
+                    // TurnProgress persists these together with admission.
                 }
             }
             Input::ReleaseRetired { session } => {

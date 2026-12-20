@@ -145,6 +145,15 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// A process can start on a kept session before Chief gets the next
+/// prompt. Its completion may come after that prompt has finished.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierWork {
+    pub admitted_at: u64,
+    pub tools: std::collections::BTreeSet<String>,
+    pub answers: Vec<String>,
+}
+
 /// The original message ids this session answered. A later report can
 /// reply to exactly those messages. Never consult the current turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +332,8 @@ pub struct HostState {
     /// after the saved cursor shows our turn in control.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pending_reuse: BTreeMap<String, (String, u64)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub earlier_work: BTreeMap<String, EarlierWork>,
     /// Main reply obligations carried by a specific adopted turn.
     /// Stop must never dismiss messages queued after that turn.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

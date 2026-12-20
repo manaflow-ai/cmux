@@ -1853,6 +1853,11 @@ impl Brain {
             }
         }
         self.keep_turn_session(key, &mut outcome);
+        if outcome.orphan.is_none()
+            && let Some(session) = self.state.turn.as_ref().and_then(|t| t.session_id.as_ref())
+        {
+            self.state.earlier_work.remove(session);
+        }
         if self.state.turn.as_ref().is_some_and(|t| t.key == key) {
             self.turn_view = None;
         }
@@ -3558,6 +3563,9 @@ impl Brain {
                 .entry(kept.session.clone())
                 .or_insert_with(|| super::MovedReports::new(kept.after, conversation));
             reports.report_route = report_route;
+            if let Some(saved) = self.state.earlier_work.remove(&kept.session) {
+                reports.earlier = Some(saved);
+            }
             reports.drain_idle |= !moved && (outcome.ordinary_report || !outcome.drain_only);
             if let Some(cursor) = outcome.follow_after {
                 reports.asks_after = Some(reports.asks_after.map_or(cursor, |was| was.min(cursor)));

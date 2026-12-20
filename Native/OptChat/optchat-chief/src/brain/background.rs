@@ -43,7 +43,11 @@ pub struct Reports {
     /// A recovered foreground may have started after an earlier
     /// bracket in the journal. Those replies retain the old recipient.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) earlier_recipient: Option<(u64, Vec<String>)>,
+    pub(super) earlier: Option<crate::state::EarlierWork>,
+    /// A live start can be repeated by journal catch-up. Bind its
+    /// origin to the exact bracket before authorizing a tool.
+    #[serde(skip)]
+    live_origin: Option<(u64, String)>,
     pub(super) after: u64,
     /// An unanswered permission may precede a published report. On a
     /// restart reread just its receipts, without posting the report twice.
@@ -315,8 +319,17 @@ impl Brain {
             Input::Send { call, reply } => {
                 let _ = reply.send(self.send_report(session, call, WHY));
             }
-            Input::Reply { reply, .. }
-            | Input::React { reply, .. }
+            Input::Reply { id, text, reply } => {
+                // Claude commonly chooses reply(id) instead of send(reply_to).
+                // Both spellings must share the report's recipient and receipt.
+                let call = crate::tools::SendCall {
+                    reply_to: Some(id),
+                    text: Some(text),
+                    ..Default::default()
+                };
+                let _ = reply.send(self.send_report(session, call, WHY));
+            }
+            Input::React { reply, .. }
             | Input::Sleep { reply, .. }
             | Input::Watch { reply, .. }
             | Input::WakeTool { reply, .. }
@@ -348,13 +361,17 @@ impl Brain {
     /// Only the narrow, text-only shape can reach the report sender.
     /// Its authoritative destination check runs again at actual send.
     fn report_send_gate(&self, session: &str, tool: &str, args: &Value) -> bool {
-        tool == "mcp__optchat__send"
-            && self.writable_report(session).is_some()
+        let target = match tool {
+            "mcp__optchat__send" => "reply_to",
+            "mcp__optchat__reply" => "id",
+            _ => return false,
+        };
+        self.writable_report(session).is_some()
             && args
                 .get("attachments")
                 .is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty))
             && args.get("delay_seconds").is_none_or(Value::is_null)
-            && args["reply_to"].is_u64()
+            && args[target].is_u64()
             && args["text"].is_string()
     }
 
@@ -382,10 +399,24 @@ impl Brain {
         let line = call.reply_to.ok_or_else(denied)?;
         let (conversation, route) = if let Some(r) = self.state.moved_reports.get(session) {
             let mut route = r.report_route.clone();
-            if let Some((at, answers)) = &r.earlier_recipient
-                && start < *at
-            {
-                route.answers.clone_from(answers);
+            if let Some(old) = &r.earlier {
+                // Both questions may have started a command. A reconnect
+                // without a cause is not evidence that the newer one won.
+                let earlier = if start < old.admitted_at {
+                    true
+                } else if old.tools.is_empty() {
+                    false
+                } else {
+                    let (_, tool) = r
+                        .live_origin
+                        .as_ref()
+                        .filter(|(at, tool)| *at == start && !tool.is_empty())
+                        .ok_or_else(denied)?;
+                    old.tools.contains(tool)
+                };
+                if earlier {
+                    route.answers.clone_from(&old.answers);
+                }
             }
             (r.conversation.clone(), route)
         } else if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session) {
@@ -491,10 +522,21 @@ impl Brain {
     }
 
     /// acpmux reports the start or end of a turn Claude runs on its own.
-    pub(super) fn on_background_turn(&mut self, session: &str, state: &str, seq: u64) {
+    pub(super) fn on_background_turn(
+        &mut self,
+        session: &str,
+        state: &str,
+        seq: u64,
+        origin: Option<String>,
+    ) {
         if state == "started" {
             if self.follows(session) {
                 let at = self.background_live.entry(session.to_owned()).or_default();
+                if seq >= *at
+                    && let Some(r) = self.state.moved_reports.get_mut(session)
+                {
+                    r.live_origin = origin.map(|tool| (seq, tool));
+                }
                 *at = (*at).max(seq);
             }
             return;
@@ -796,12 +838,6 @@ impl Brain {
             if let Some(r) = &mut current {
                 r.result(start, notified);
                 r.after = after;
-                if r.earlier_recipient
-                    .as_ref()
-                    .is_some_and(|(at, _)| after >= *at)
-                {
-                    r.earlier_recipient = None;
-                }
                 r.asks_after = fold.asks_after();
                 stopped |= r.report_route.posted.is_some_and(|(start, _)| start == seq);
                 stopped |= r.stopped.remove(&seq);
@@ -853,8 +889,17 @@ impl Brain {
         }
         // A reconnect can miss a start. A stopped bracket is still
         // busy until its end arrives. Do not replace a newer live event.
-        if caught_up && let Some((_, seq, _)) = &started {
+        if caught_up && let Some((start, seq, _)) = &started {
             let at = self.background_live.entry(session.to_owned()).or_default();
+            if *seq >= *at
+                && let Some(r) = &mut current
+            {
+                r.live_origin = start
+                    .get("cause")
+                    .and_then(|v| v.get("origin"))
+                    .and_then(Value::as_str)
+                    .map(|tool| (*seq, tool.to_owned()));
+            }
             *at = (*at).max(*seq);
         }
         if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {

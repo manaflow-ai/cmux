@@ -437,7 +437,7 @@ fn serve_with_history(
                             // A turn Claude Code ran on its own in a session no
                             // turn of this host runs (acpmux SessionEvent shape).
                             send(
-                                json!({"jsonrpc": "2.0", "method": "_acpmux/event", "params": {"sessionId": "kept-1", "seq": 9, "dir": "mux", "kind": "background_turn", "msg": {"state": "ended", "id": "b1", "trigger": "task_notification", "reason": "result"}}}),
+                                json!({"jsonrpc": "2.0", "method": "_acpmux/event", "params": {"sessionId": "kept-1", "seq": 9, "dir": "mux", "kind": "background_turn", "msg": {"state": "ended", "id": "b1", "cause":{"origin":"original-bash"}, "trigger": "task_notification", "reason": "result"}}}),
                             );
                         }
                         "_acpmux/sessions" => send(reply(
@@ -2089,8 +2089,8 @@ fn a_turn_over_the_acpmux_wire() {
     }
     assert!(
         seen.iter().any(
-            |e| matches!(e, AgentEvent::BackgroundTurn { session_id, state,.. }
-            if session_id == "kept-1" && state == "ended")
+            |e| matches!(e, AgentEvent::BackgroundTurn { session_id, state, origin: Some(tool),.. }
+            if session_id == "kept-1" && state == "ended" && tool == "original-bash")
         ),
         "a background turn's end in an idle session reaches the brain"
     );

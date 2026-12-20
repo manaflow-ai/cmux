@@ -204,6 +204,15 @@ pub(super) fn before_start(
     let ours = event.msg.get("promptId").and_then(|v| v.as_str()) == Some(prompt);
     if event.dir == "mux" && event.kind == "turn_started" && ours {
         gap.log.finish(out);
+        // Send on the same channel before progress clears the old
+        // receipt. The journal recovers this boundary if we crash.
+        if !fold.earlier_tools.is_empty() {
+            let _ = gap.owner.reports.send(crate::brain::Input::EarlierWork {
+                session: gap.owner.kept.session.clone(),
+                start: event.seq,
+                tools: std::mem::take(&mut fold.earlier_tools),
+            });
+        }
         if gap.bracket.is_some() {
             fold.background_after.get_or_insert(gap.after);
         }

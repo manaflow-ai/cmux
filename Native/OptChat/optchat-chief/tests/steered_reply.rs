@@ -207,3 +207,20 @@ fn a_second_steer_covers_an_item_announced_after_the_first() {
     assert_eq!(finish(&mut fold), "answer");
     assert_eq!(fold.take_segments().0[0].1, "draft tail");
 }
+
+#[test]
+fn a_silent_opencode_message_before_a_later_answer_is_not_a_prefix() {
+    let mut fold = TurnFold::new();
+    fold.apply(&receipt(1, "steer_read"));
+    fold.apply(&token(2, "a", "NO_REPLY"));
+    fold.apply(&token(3, "b", "TORREY-890"));
+    assert_eq!(finish(&mut fold), "TORREY-890");
+}
+#[test]
+fn a_silent_marker_in_a_single_message_is_literal_text() {
+    let mut fold = TurnFold::new();
+    fold.apply(&receipt(1, "steer_read"));
+    fold.apply(&token(2, "a", "NO_REPLY"));
+    fold.apply(&token(3, "a", " is a literal."));
+    assert_eq!(finish(&mut fold), "NO_REPLY is a literal.");
+}

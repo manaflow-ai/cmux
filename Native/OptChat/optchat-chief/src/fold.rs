@@ -145,6 +145,7 @@ pub struct TurnFold {
     pub(crate) origin_prompt: (usize, Option<String>),
     /// Matching journal start, even if the prompt has since completed.
     pub(crate) admitted_at: Option<u64>,
+    pub(crate) earlier_tools: std::collections::BTreeSet<String>,
     /// Current queue state while recovering an unacknowledged prompt.
     pub(crate) queued_stop: Option<QueuedStop>,
     last_seq: u64,
@@ -504,7 +505,21 @@ impl TurnFold {
     /// A pre-admission report still needs the ordinary report reader.
     /// Advance the session cursor without giving another agent's tools,
     /// text or terminal state to the foreground answer.
+    pub(crate) fn observe_earlier_process(&mut self, event: &AcpmuxEvent) {
+        if event.kind == "process_update"
+            && event.dir == "mux"
+            && let Some(process) = event.msg.get("process").filter(|p| follows_process(p))
+            && let Some(tool) = process
+                .get("toolCallId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        {
+            self.earlier_tools.insert(tool.to_owned());
+        }
+    }
+
     pub(crate) fn observe_before_start(&mut self, event: &AcpmuxEvent) {
+        self.observe_earlier_process(event);
         if event.dir == "mux" && event.kind == "process_update" {
             self.apply(event);
             return;
@@ -803,9 +818,22 @@ impl TurnFold {
                     } else {
                         if let Some(id) = message {
                             if self.talk_message.as_deref() != Some(id) {
-                                if let Some(count) = self.steer_read
-                                    && count > 0
-                                    && self.items.get(id).is_none_or(|index| *index >= count)
+                                // A provider may finish a quiet inbox message
+                                // and start the owner's answer after reading
+                                // the correction but before its first token.
+                                // Only split the exact marker across distinct
+                                // message ids. Never strip text from an item.
+                                let quiet_item = self.talk_message.is_some()
+                                    && crate::membership::is_no_reply(&self.talk)
+                                    && !text.trim().is_empty();
+                                if quiet_item
+                                    || self.steer_read.is_some_and(|count| {
+                                        count > 0
+                                            && self
+                                                .items
+                                                .get(id)
+                                                .is_none_or(|index| *index >= count)
+                                    })
                                 {
                                     self.finish_talk(&mut out);
                                 }

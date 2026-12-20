@@ -164,7 +164,8 @@ impl Brain {
                 session_id,
                 state,
                 seq,
-            } => self.on_background_turn(&session_id, &state, seq),
+                origin,
+            } => self.on_background_turn(&session_id, &state, seq, origin),
             AgentEvent::Permission {
                 session_id,
                 seq,
@@ -702,25 +703,35 @@ impl Brain {
             } else {
                 Ok((None, None))
             };
-            let admitted_at = admission.as_ref().ok().and_then(|(_, at)| *at);
+            let admitted_at = admission
+                .as_ref()
+                .ok()
+                .and_then(|(_, at)| at.as_ref().map(|v| v.admitted_at));
+            let mut from_journal = None;
             let adoption = match (stop, admission) {
                 (Err(e), _) if !e.contains("no session matches") => Err((e, None)),
                 (_, Err(e)) if !orphan.owner_stopped => Err((e, None)),
                 (_, Err(e)) => Ok(crate::turn::Adoption::Stopping(e)),
                 (_, Ok((Some(result), _))) => Ok(result),
-                _ => crate::turn::adopt_with_reports(
-                    &*self.agents,
-                    &self.chat,
-                    &orphan,
-                    existing,
-                    if unverified {
-                        Some(SessionStatus::Closed)
-                    } else {
-                        observed
-                    },
-                    &mut self.orphan_profile_revisions,
-                    &*self.log,
-                ),
+                (_, Ok((None, earlier))) => {
+                    from_journal = earlier;
+                    crate::turn::adopt_with_reports(
+                        &*self.agents,
+                        &self.chat,
+                        &orphan,
+                        crate::turn::Replay {
+                            following: existing,
+                            admitted_at,
+                        },
+                        if unverified {
+                            Some(SessionStatus::Closed)
+                        } else {
+                            observed
+                        },
+                        &mut self.orphan_profile_revisions,
+                        &*self.log,
+                    )
+                }
             };
             if !unverified
                 && !orphan.owner_stopped
@@ -777,6 +788,7 @@ impl Brain {
                 }
                 Ok(crate::turn::Adoption::Done(cursor)) => {
                     let queued = self.state.pending_reuse.remove(&orphan.session).is_some();
+                    let saved_earlier = self.state.earlier_work.remove(&orphan.session);
                     self.stopped_busy.remove(&orphan.session);
                     let reply = self.state.orphan_replies.remove(&orphan.session);
                     let conversation = self.state.orphan_conversations.remove(&orphan.session);
@@ -790,10 +802,10 @@ impl Brain {
                         // The first receipt persists the old reader, the
                         // second normally transfers ownership. Reconstruct
                         // that boundary when the process died between them.
-                        if let Some(start) = admitted_at {
-                            let old = std::mem::take(&mut reports.report_route.answers);
-                            if reports.after < start {
-                                reports.earlier_recipient = Some((start, old));
+                        if let Some(mut earlier) = from_journal {
+                            earlier.answers = std::mem::take(&mut reports.report_route.answers);
+                            if reports.after < earlier.admitted_at || !earlier.tools.is_empty() {
+                                reports.earlier = Some(earlier);
                             }
                             if let Some(reply) = reply {
                                 reports.report_route.answers = reply.answers;
@@ -803,6 +815,9 @@ impl Brain {
                             && let Some(reply) = reply
                         {
                             reports.report_route.answers = reply.answers;
+                        }
+                        if saved_earlier.is_some() {
+                            reports.earlier = saved_earlier;
                         }
                         reports.after = reports.after.min(after);
                         reports.drain_idle |= cursor.ordinary;

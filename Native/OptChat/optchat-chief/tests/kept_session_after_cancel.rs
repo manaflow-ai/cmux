@@ -621,6 +621,7 @@ fn a_background_task_claude_code_answers_on_its_own_after_the_turn_posts_its_rep
     );
     let ended = || {
         Input::from(optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: "s1".into(),
             seq: 0,
             state: "ended".into(),
@@ -671,6 +672,7 @@ fn stop_in_a_turn_claude_code_runs_on_its_own_ends_that_turn() {
     );
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: "s1".into(),
             seq: 0,
             state: "started".into(),
@@ -696,6 +698,7 @@ fn stop_in_a_turn_claude_code_runs_on_its_own_ends_that_turn() {
     );
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: "s1".into(),
             seq: 0,
             state: "ended".into(),
@@ -778,6 +781,7 @@ fn an_early_background_report_survives_and_does_not_accept_a_new_prompt() {
     }
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: "s1".into(),
             seq: 0,
             state: "ended".into(),
@@ -882,6 +886,7 @@ fn moved_work_outlives_its_turn(answer_late: bool) {
     );
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: "s1".into(),
             seq: 0,
             state: "ended".into(),
@@ -1025,6 +1030,7 @@ fn reported(h: &mut Harness, reply: &str) {
 fn report_ended(h: &mut Harness) {
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: "s1".into(),
             seq: 0,
             state: "ended".into(),
@@ -1347,6 +1353,7 @@ fn a_moved_report_for_a_stopped_bracket_preserves_the_previous_reply() {
         .seq;
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: "s1".into(),
             state: "started".into(),
             seq,
@@ -2124,6 +2131,7 @@ fn observed_bracket(h: &mut Harness, session: &str, state: &str, reply: &str) {
         .seq;
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            origin: None,
             session_id: session.into(),
             seq,
             state: state.into(),

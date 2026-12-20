@@ -988,6 +988,10 @@ fn a_queued_reuse_stop_recovers_when_dequeue_won_after_a_keyless_update() {
 }
 
 fn check_report_address(h: &mut Harness, expected: &str, other: &str) {
+    check_report_cause(h, expected, other, None);
+}
+
+fn check_report_cause(h: &mut Harness, expected: &str, other: &str, origin: Option<&str>) {
     let line = |target: &str| {
         h.log()
             .iter()
@@ -998,7 +1002,23 @@ fn check_report_address(h: &mut Harness, expected: &str, other: &str) {
     };
     let dest = line(expected);
     let wrong = line(other);
-    observed_bracket(h, "s1", "started", "Finished correctly.");
+    if let Some(tool) = origin {
+        h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":tool}}})]);
+        let seq = h.agents.inner.lock().unwrap().events["s1"]
+            .last()
+            .unwrap()
+            .seq;
+        h.brain.step(Input::from(
+            optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+                session_id: "s1".into(),
+                seq,
+                state: "started".into(),
+                origin: Some(tool.to_owned()),
+            },
+        ));
+    } else {
+        observed_bracket(h, "s1", "started", "Finished correctly.");
+    }
     let caller = spawner(h).for_turn_session("s1").unwrap();
     let (denied, sent) = run(h, move || {
         let deliver = |line, text: &str| {
@@ -1082,4 +1102,82 @@ fn a_message_after_the_models_own_stop_gets_its_own_reply() {
     assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions.len(), 2);
     assert_eq!(posted(&h, "answer 1"), 1);
     assert_eq!(posted(&h, "Started."), 1);
+}
+
+fn process_before_next_start(restart: bool) -> Harness {
+    let mut h = queued_reuse();
+    let mut new_process = process_from("background", "running");
+    new_process["msg"]["process"]["toolCallId"] = serde_json::json!("fresh");
+    new_process["msg"]["process"]["taskId"] = serde_json::json!("b2");
+    new_process["msg"]["process"]["id"] = serde_json::json!("s1/b2");
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Other progress 267."}})),
+        process_from("background","running"),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        update("tool_call",serde_json::json!({"toolCallId":"fresh","title":"Bash","rawInput":{"command":"echo 267"},"_meta":{"claude":{"tool":"Bash"}}})),
+        new_process,
+        update("tool_call_update",serde_json::json!({"toolCallId":"fresh","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Juniper tool result 267"}}]})),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"New answer 267."}})),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
+    ]);
+    h.agents.hold(false);
+    if restart {
+        h = restart_at(h, true);
+    } else {
+        h.settle_posts();
+    }
+    h
+}
+#[test]
+fn a_gap_process_reports_to_its_question_when_the_next_prompt_has_finished() {
+    let mut h = process_before_next_start(false);
+    check_report_cause(&mut h, "one", "two", Some("build"));
+}
+#[test]
+fn a_gap_process_retains_its_question_when_the_next_receipt_was_lost() {
+    let mut h = process_before_next_start(true);
+    check_report_cause(&mut h, "one", "two", Some("build"));
+}
+#[test]
+fn a_gap_process_does_not_hide_the_admitted_tool_after_a_restart() {
+    let h = process_before_next_start(true);
+    let log = h.log();
+    let unique = log
+        .iter()
+        .filter(|(_, s)| s.contains("Juniper tool result 267"))
+        .count();
+    assert_eq!(unique, 1, "lost or replayed tool result");
+    assert!(logged(&h, "talk", "Other progress 267.").is_empty());
+    assert!(
+        log.iter()
+            .any(|(k, s)| k == "note" && s.contains("Other progress 267."))
+    );
+}
+
+#[test]
+fn a_gap_process_can_coexist_with_a_new_background_task() {
+    let mut h = process_before_next_start(true);
+    check_report_cause(&mut h, "two", "one", Some("fresh"));
+}
+
+#[test]
+fn a_gap_process_cannot_guess_the_reply_to_after_losing_its_cause() {
+    let mut h = process_before_next_start(true);
+    observed_bracket(&mut h, "s1", "started", "Ambiguous.");
+    for target in ["two", "one"] {
+        let line = h
+            .log()
+            .iter()
+            .enumerate()
+            .find(|(i, (_, s))| s == target && h.chat.logged_key(*i as u64).is_some())
+            .unwrap()
+            .0 as u64;
+        let caller = spawner(&h).for_turn_session("s1").unwrap();
+        let sent = run(&mut h, move || caller.reply(line, "Ambiguous."));
+        assert!(sent.is_err(), "guessed {target}: {sent:?}");
+    }
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    assert_eq!(posted(&h, "Ambiguous."), 0);
 }

@@ -331,6 +331,8 @@ pub enum AgentEvent {
         session_id: String,
         seq: u64,
         state: String,
+        /// The adapter's tool id, not the background bracket id.
+        origin: Option<String>,
     },
 }
 
@@ -1436,6 +1438,11 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
                 drop(turns);
                 sink(AgentEvent::BackgroundTurn {
                     session_id: session.to_owned(),
+                    origin: n
+                        .params
+                        .pointer("/msg/cause/origin")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                     seq: n
                         .params
                         .get("seq")
