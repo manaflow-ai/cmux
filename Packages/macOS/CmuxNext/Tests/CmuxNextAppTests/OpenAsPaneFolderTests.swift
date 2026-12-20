@@ -59,7 +59,7 @@ struct OpenAsPaneFolderTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (services, controller) = try Self.services(capabilities: [.pageTabs])
         defer { controller.teardown(); controller.window?.close() }
-        let invocation = ActionInvocation(origin: .cli, arguments: ["path": .string(folder.path)])
+        let invocation = ActionInvocation(arguments: ["path": .string(folder.path)], origin: .cli)
         let refusal = services.registry.capturingRefusal {
             #expect(services.registry.perform("palette.openFilesPane", invocation: invocation))
         }
@@ -71,7 +71,7 @@ struct OpenAsPaneFolderTests {
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-open-as-pane-\(UUID().uuidString)", isDirectory: true)
-        let invocation = ActionInvocation(origin: .cli, arguments: ["path": .string(folder.path)])
+        let invocation = ActionInvocation(arguments: ["path": .string(folder.path)], origin: .cli)
         let refusal = services.registry.capturingRefusal {
             #expect(services.registry.perform("palette.openFilesPane", invocation: invocation))
         }
@@ -145,7 +145,7 @@ struct OpenAsPaneFolderTests {
         store.connectionState = .connected(identity)
         store.apply(snapshot: Self.tree())
         let controller = try #require(services.windows.openWindow(workspaces: ["open-as-ws"], frame: CGRect(x: 200, y: 200, width: 900, height: 600)))
-        controller.state.savedFocusedPane = PaneID(rawValue: 1).rawValue
+        controller.state.savedFocusedPane = PaneID(rawValue: 1).rawValue.description
         return (services, controller)
     }
 
