@@ -61,7 +61,26 @@ impl Session {
 struct ExactStop {
     turn: String,
     main_only: bool,
-    drained: Option<tokio::sync::oneshot::Receiver<()>>,
+    drained: Option<InboundFence>,
+}
+
+enum InboundFence {
+    /// The reader releases its guard by dropping it at the end of replay.
+    Replay(tokio::sync::oneshot::Receiver<()>),
+    /// Only the FIFO consumer can release this guard. During shutdown a
+    /// full queue can outlive the task waiting for a slot for the barrier.
+    Barrier(tokio::sync::oneshot::Receiver<()>),
+}
+
+impl InboundFence {
+    fn pending(&mut self) -> bool {
+        match self {
+            Self::Replay(rx) => {
+                matches!(rx.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty))
+            }
+            Self::Barrier(rx) => rx.try_recv().is_err(),
+        }
+    }
 }
 
 impl ExactStop {
@@ -96,9 +115,12 @@ impl Session {
         let mut stop = self.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stop) = stop.as_mut()
             && let Some(drained) = stop.drained.as_mut()
-            && matches!(drained.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty))
         {
-            return Some(stop.turn.clone());
+            if drained.pending() {
+                return Some(stop.turn.clone());
+            }
+            // Reading the Ack consumes it. Do not poll it again as Closed.
+            stop.drained = None;
         }
         current.as_ref().map(|turn| turn.turn_id.clone())
     }
@@ -127,7 +149,7 @@ impl Session {
                 .filter(|stop| stop.turn == turn_id)
         {
             let (done, drained) = tokio::sync::oneshot::channel();
-            stop.drained = Some(drained);
+            stop.drained = Some(InboundFence::Barrier(drained));
             if let Err(tokio::sync::mpsc::error::TrySendError::Full(barrier)) =
                 channel.tx.try_send(crate::agent::Inbound::Barrier(done))
             {
@@ -149,7 +171,7 @@ impl Session {
     ) -> tokio::sync::oneshot::Sender<()> {
         let (done, drained) = tokio::sync::oneshot::channel();
         *self.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(ExactStop { turn, main_only, drained: Some(drained) });
+            Some(ExactStop { turn, main_only, drained: Some(InboundFence::Replay(drained)) });
         done
     }
 

@@ -562,3 +562,55 @@ async fn a_recovered_stop_does_not_hold_shutdown_for_an_answered_prompt() {
     assert!(report.joined(), "{report}");
     hub.shutdown_all().await;
 }
+
+fn stopped_inbound() -> (Arc<Hub>, Arc<Session>) {
+    let hub =
+        Hub::new(crate::config::Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let s = hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s0", "name": "stopped", "harness": "claude",
+            "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2
+        }))
+        .unwrap(),
+    );
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    drop(s.replay_stopped_turn("t".to_owned(), false));
+    (hub, s)
+}
+
+#[tokio::test]
+async fn a_full_stop_barrier_keeps_its_owner_through_shutdown() {
+    let (hub, s) = stopped_inbound();
+    let tx = s.inbound_tx();
+    for _ in 0..tx.max_capacity() {
+        let (done, _) = tokio::sync::oneshot::channel();
+        tx.try_send(crate::agent::Inbound::Barrier(done)).unwrap();
+    }
+    s.take_answered_turn(&hub.scope, "t", None).unwrap();
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+    let report = hub.scope.close(std::time::Duration::from_millis(500)).await;
+    assert!(report.joined(), "{report}");
+    // A queued request drained ahead of shutdown still belongs to t.
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+}
+
+#[tokio::test]
+async fn a_stop_barrier_releases_after_ack_and_replay_releases_on_drop() {
+    let (hub, s) = stopped_inbound();
+    let mut rx = s.inbound_rx().lock().await.take().unwrap();
+    let next = TurnInfo::prompted("test", "work", "next", "q", Control::Local);
+    s.take_answered_turn(&hub.scope, "t", Some(next)).unwrap();
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+    let Some(crate::agent::Inbound::Barrier(done)) = rx.recv().await else {
+        panic!("expected barrier")
+    };
+    done.send(()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(s.inbound_request_turn().as_deref(), Some("next"));
+    }
+    let replay = s.replay_stopped_turn("old".to_owned(), false);
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("old"));
+    drop(replay);
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("next"));
+}
