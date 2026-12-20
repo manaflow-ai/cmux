@@ -68,25 +68,28 @@ final class BarPagingUITests: XCTestCase {
 
         // Past the first tab: two quick flicks back band and spring back onto it.
         mark(look, "first-band")
-        quickly { for _ in 0..<2 { fling(app, left: false, y: y) } }
-        pause(1.2)
+        check(look, "first-band-sent", flicks(app, count: 2, left: false, y: y), state(app), app)
+        pause(1.5)
         check(look, "first-band", isActive(app, Self.tabIDs[0]) && stripIndex(app) == 0, state(app), app)
 
-        // Three quick flicks, each mid-landing: three tabs over.
+        // Three quick flicks, each 0.2 s after the last one lifted, inside its 0.4 s landing:
+        // three tabs over.
         mark(look, "three-flicks")
-        quickly { for _ in 0..<3 { fling(app, left: true, y: y) } }
+        check(look, "three-flicks-sent", flicks(app, count: 3, left: true, y: y), state(app), app)
         pause(1.5)
         check(look, "three-flicks", isActive(app, Self.tabIDs[3]) && stripIndex(app) == 3, state(app), app)
 
         // Three quick flicks back: the first tab again.
         mark(look, "three-back")
-        quickly { for _ in 0..<3 { fling(app, left: false, y: y) } }
+        _ = flicks(app, count: 3, left: false, y: y)
         pause(1.5)
         check(look, "three-back", isActive(app, Self.tabIDs[0]) && stripIndex(app) == 0, state(app), app)
 
-        // Past the last tab: ten quick flicks run to it, band and spring back, never onto New Tab.
+        // Past the last tab: from the one before it, three quick flicks run onto it, band and
+        // spring back, never onto New Tab.
+        guard goTo(app, index: 7, y: y) else { return check(look, "last-band-ready", false, state(app), app) }
         mark(look, "last-band")
-        quickly { for _ in 0..<10 { fling(app, left: true, y: y) } }
+        _ = flicks(app, count: 3, left: true, y: y)
         pause(1.5)
         let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
         check(look, "last-band", isActive(app, Self.tabIDs[8]) && stripIndex(app) == 8 && !menu.exists,
@@ -102,7 +105,7 @@ final class BarPagingUITests: XCTestCase {
         guard ready(app, look) else { return }
         let y = contentY(app)
         mark(look, "off-three-flicks")
-        quickly { for _ in 0..<3 { fling(app, left: true, y: y) } }
+        _ = flicks(app, count: 3, left: true, y: y)
         pause(1.5)
         let index = stripIndex(app) ?? -1
         check(look, "off-three-flicks", (1...2).contains(index), state(app) + " index=\(index) (on: 3)", app)
@@ -122,16 +125,14 @@ final class BarPagingUITests: XCTestCase {
         fling(app, left: true, y: y)
         pause(1.2)
         check(look, "bar-chat-content", isActive(app, Self.tabIDs[0]), state(app), app)
-        let chat = app.textViews["conversation.composer.text"]
-        let chatY = chat.waitForExistence(timeout: 6) ? chat.frame.midY : y
+        let chatY = chatComposerY(app)
         mark(look, "bar-chat-composer")
         fling(app, left: true, y: chatY)
         pause(1.2)
         check(look, "bar-chat-composer", isActive(app, Self.tabIDs[1]), state(app) + " y=\(Int(chatY))", app)
         // On to the terminal by the composer.
         for id in Self.tabIDs[2...3] {
-            let field = app.textViews["conversation.composer.text"]
-            fling(app, left: true, y: field.waitForExistence(timeout: 4) ? field.frame.midY : chatY)
+            fling(app, left: true, y: chatComposerY(app))
             pause(1.2)
             _ = isActive(app, id)
         }
@@ -191,14 +192,11 @@ final class BarPagingUITests: XCTestCase {
         pause(1.2)
         check(look, "dots-back", isActive(app, Self.tabIDs[1]), state(app), app)
 
-        // Two quick taps, the second while the first one's landing runs: two tabs over.
+        // Two quick taps, the second 0.15 s after the first, while its landing runs: two tabs over.
         mark(look, "dots-quick")
-        let trailing = dots.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
-        quickly {
-            trailing.tap()
-            pause(0.12)
-            trailing.tap()
-        }
+        let tapAt = CGPoint(x: dots.frame.minX + dots.frame.width * 0.85, y: dots.frame.midY)
+        let taps = Touches.send([[(tapAt, 0), (tapAt, 0.04)], [(tapAt, 0.2), (tapAt, 0.24)]], lifts: [0.05, 0.25], name: "two taps")
+        if let taps { _ = XCTWaiter.wait(for: [taps], timeout: 10) }
         pause(1.5)
         check(look, "dots-quick", isActive(app, Self.tabIDs[3]), state(app), app)
         app.terminate()
@@ -262,20 +260,26 @@ final class BarPagingUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Hold the web page's address row still, slide three tabs and a half on (28 pt a tab): the
+    /// pill names the tab under the finger while it is down, and letting go opens it (index 4 + 3).
     @MainActor
     private func scrub(look: String) {
         let app = open(look: look, barNav: "scrub")
         guard ready(app, look) else { return }
         let y = contentY(app)
-        // To the web page (index 4) by flicks.
         guard goTo(app, index: 4, y: y) else { return check(look, "scrub-ready", false, state(app), app) }
-        // Hold the address row, slide three tabs and a half on: the fourth tab past it opens... three.
-        let rowY = addressRowY(app, fallback: y)
-        let x = app.windows.firstMatch.frame.width * 0.3
+        guard let point = holdPoint(app, kind: "browser") else { return check(look, "scrub-point", false, state(app), app) }
         mark(look, "scrub-browser")
-        hold(app, at: CGPoint(x: x, y: rowY), slide: 28 * 3 + 14, look: look, kind: "browser")
+        let pill = hold(app, at: point, slide: 28 * 3 + 14, look: look, name: "scrub-pill-browser-\(look)-\(device)")
+        check(look, "scrub-pill", pill.shown && pill.label.contains("tests"), "pill=\(pill.shown) label=\(pill.label)", app)
         pause(1.5)
-        check(look, "scrub-browser", isActive(app, Self.tabIDs[7]), state(app) + " y=\(Int(rowY))", app)
+        check(look, "scrub-browser", isActive(app, Self.tabIDs[7]), state(app) + " at=\(Int(point.x)),\(Int(point.y))", app)
+        // A hold that slides back past the first tab stops on it.
+        guard let back = holdPoint(app, kind: "terminal") else { return check(look, "scrub-back-point", false, state(app), app) }
+        mark(look, "scrub-back")
+        _ = hold(app, at: back, slide: -28 * 12, look: look, name: nil)
+        pause(1.5)
+        check(look, "scrub-back", isActive(app, Self.tabIDs[0]), state(app), app)
         app.terminate()
     }
 
@@ -286,8 +290,8 @@ final class BarPagingUITests: XCTestCase {
         let dots = app.descendants(matching: .any)["tabs.barNav.dots"]
         _ = dots.waitForExistence(timeout: 6)
         check(look, "kbd-dots-before", dots.exists, state(app), app)
-        let chat = app.textViews["conversation.composer.text"]
-        guard chat.waitForExistence(timeout: 6) else { return check(look, "kbd-composer", false, state(app), app) }
+        let chat = chatField(app)
+        guard chat.waitForExistence(timeout: 6) else { return check(look, "kbd-composer", false, state(app) + "\n\(app.debugDescription)", app) }
         chat.tap()
         let up = waitForKeyboard(app, up: true, timeout: 6)
         dismissKeyboardTip(app)
@@ -328,13 +332,17 @@ final class BarPagingUITests: XCTestCase {
                     }
                     pause(0.8)
                 case "scrub":
-                    // A hold on the bar and a slide one tab on, held: the pill (frames from the recording),
-                    // then back to where it was.
+                    // A hold on the bar and a slide two tabs on, still down: the pill, then the tab
+                    // it opened, then back to where it was.
                     if let point = holdPoint(app, kind: kind) {
                         mark(look, "scrub-gallery-\(kind)")
-                        hold(app, at: point, slide: 28 * 1 + 14, look: look, kind: "\(kind)-gallery")
+                        let pill = hold(app, at: point, slide: 28 * 2 + 14, look: look,
+                                        name: "variant-scrubpill-\(kind)-\(look)-\(device)")
                         pause(1.2)
-                        _ = goTo(app, index: index, y: y)
+                        check(look, "gallery-scrub-\(kind)", pill.shown && isActive(app, Self.tabIDs[index + 2]),
+                              state(app) + " pill=\(pill.shown) label=\(pill.label)", app)
+                    } else {
+                        check(look, "gallery-scrub-\(kind)-point", false, state(app), app)
                     }
                 default:
                     break
@@ -402,40 +410,95 @@ final class BarPagingUITests: XCTestCase {
                    withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: hold)
     }
 
-    /// Holds `point` still past the scrub's hold (0.4 s), slides `slide` points (toward the next tab),
-    /// holds there (the pill shows: `scrub-hold-<kind>` marks its middle), and lets go.
+    /// Holds `point` still past the scrub's hold (0.4 s), slides `slide` points (toward the next
+    /// tab), stays down there, and lets go: one synthesized touch (`Touches`), so while it is still
+    /// down the pill is read and, with `name`, the screen attached. Returns whether the pill showed
+    /// and what it said.
     @MainActor
-    private func hold(_ app: XCUIApplication, at point: CGPoint, slide: CGFloat, look: String, kind: String) {
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: point.x, dy: point.y))
-        let velocity: CGFloat = 200
-        let press: TimeInterval = 0.8, held: TimeInterval = 2.0
-        let now = Date().timeIntervalSince1970
-        markAt(look, "scrub-hold-\(kind)", now + press + Double(abs(slide) / velocity) + held / 2)
-        start.press(forDuration: press, thenDragTo: start.withOffset(CGVector(dx: slide, dy: 0)),
-                    withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: held)
+    private func hold(_ app: XCUIApplication, at point: CGPoint, slide: CGFloat, look: String, name: String?) -> (shown: Bool, label: String) {
+        let still = 0.8, move = 0.5, down = 3.2
+        let end = CGPoint(x: point.x + slide, y: point.y)
+        var path: [(CGPoint, Double)] = [(point, 0), (point, still)]
+        for step in 1...10 {
+            let t = Double(step) / 10
+            path.append((CGPoint(x: point.x + slide * t, y: point.y), still + move * t))
+        }
+        path.append((end, down))
+        markAt(look, "scrub-hold", Date().timeIntervalSince1970 + still + move + 0.5)
+        guard let sent = Touches.send([path], lift: down + 0.05, name: "bar scrub") else {
+            XCTFail("no event synthesizer")
+            return (false, "")
+        }
+        // Down and slid: the pill names the tab under the finger.
+        pause(still + move + 0.5)
+        let pill = app.descendants(matching: .any)["tabs.barNav.scrubPill"]
+        let shown = pill.exists
+        let label = shown ? pill.label : ""
+        if let name { attach(app, name) }
+        _ = XCTWaiter.wait(for: [sent], timeout: down + 10)
+        return (shown, label)
     }
 
-    /// Where a scrub may start on `kind`'s bar: not on text (a hold there is the text's).
+    /// Quick flicks one after another, each `gap` seconds after the last one lifted, as one
+    /// synthesized event (`Touches`): XCUITest's own drags wait for the app to idle between them,
+    /// so a landing always ended before the next one came. Each flick: 220 pt in 0.1 s.
+    @MainActor
+    private func flicks(_ app: XCUIApplication, count: Int, left: Bool, y: CGFloat, gap: Double = 0.2) -> Bool {
+        let width = app.windows.firstMatch.frame.width
+        let from = width * (left ? 0.8 : 0.2), to = width * (left ? 0.25 : 0.75)
+        let flick = 0.1
+        var paths: [[(CGPoint, Double)]] = []
+        var lifts: [Double] = []
+        for i in 0..<count {
+            let t0 = Double(i) * (flick + gap)
+            var path: [(CGPoint, Double)] = [(CGPoint(x: from, y: y), t0)]
+            for step in 1...6 {
+                let t = Double(step) / 6
+                path.append((CGPoint(x: from + (to - from) * t, y: y), t0 + flick * t))
+            }
+            paths.append(path)
+            lifts.append(t0 + flick)
+        }
+        guard let sent = Touches.send(paths, lifts: lifts, name: "quick flicks") else { return false }
+        return XCTWaiter.wait(for: [sent], timeout: 10 + Double(count)) == .completed
+    }
+
+    /// Where a scrub may start on `kind`'s bar: on the bar, clear of its buttons (a hold there would
+    /// also press them) and its text (a hold there is the text's).
     @MainActor
     private func holdPoint(_ app: XCUIApplication, kind: String) -> CGPoint? {
-        let width = app.windows.firstMatch.frame.width
+        let window = app.windows.firstMatch.frame
         switch kind {
         case "browser":
-            return CGPoint(x: width * 0.3, y: addressRowY(app, fallback: contentY(app)))
+            // The address row, between the back and forward buttons and the address capsule.
+            let label = app.descendants(matching: .any)["browser.addressLabel"]
+            guard label.waitForExistence(timeout: 4) else { return nil }
+            return CGPoint(x: window.width * 0.3, y: label.frame.midY)
         case "terminal":
-            let attach = app.buttons["terminal.composer.attach"]
-            return attach.waitForExistence(timeout: 3) ? CGPoint(x: attach.frame.midX, y: attach.frame.midY) : nil
+            // The dock under the composer's field, above the home indicator.
+            let field = app.textViews["terminal.composer.field"]
+            guard field.waitForExistence(timeout: 4) else { return nil }
+            return CGPoint(x: field.frame.midX, y: min(window.maxY - 12, field.frame.maxY + 10))
         default:
-            let plus = app.buttons["conversation.composer.plus"]
-            let text = app.textViews["conversation.composer.text"]
-            guard text.waitForExistence(timeout: 3) else { return nil }
-            // Between the plus button and the field, else just under the field.
-            if plus.exists, plus.frame.maxX < text.frame.minX - 4 {
-                return CGPoint(x: (plus.frame.maxX + text.frame.minX) / 2, y: text.frame.midY)
-            }
-            return CGPoint(x: text.frame.midX, y: text.frame.maxY + 6)
+            let field = chatField(app)
+            guard field.waitForExistence(timeout: 4) else { return nil }
+            return CGPoint(x: field.frame.midX, y: min(window.maxY - 12, field.frame.maxY + 10))
         }
+    }
+
+    /// The chat's composer field (a started chat's "Reply to ..." field, or a new chat's).
+    @MainActor
+    private func chatField(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@",
+                                                             ["chat.composer.field", "conversation.composer.text"])).firstMatch
+    }
+
+    /// Where a swipe on the chat's composer goes: the field's middle, else the composer's row
+    /// above the home indicator.
+    @MainActor
+    private func chatComposerY(_ app: XCUIApplication) -> CGFloat {
+        let field = chatField(app)
+        return field.waitForExistence(timeout: 4) ? field.frame.midY : app.windows.firstMatch.frame.height * 0.93
     }
 
     /// Steps by flicks on the page to tab `index` (from wherever it is).
@@ -458,23 +521,6 @@ final class BarPagingUITests: XCTestCase {
         let row = app.descendants(matching: .any)["browser.bottomSearch"]
         if label.waitForExistence(timeout: 4) { return label.frame.midY }
         return row.exists ? row.frame.midY : fallback
-    }
-
-    /// XCUITest waits for an idle app before and after each touch; a landing that runs is not idle, so
-    /// each flick would wait for the last one's landing to end. While `body` runs the waits are skipped
-    /// (`TerminalOlderRowsWhileStreamingUITests.withoutIdleWaits`), so a flick catches the landing.
-    @MainActor
-    private func quickly(_ body: () -> Void) {
-        var swapped: [(Method, IMP)] = []
-        if let process = NSClassFromString("XCUIApplicationProcess") {
-            for name in ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"] {
-                guard let method = class_getInstanceMethod(process, NSSelectorFromString(name)) else { continue }
-                let skip: @convention(block) (AnyObject) -> Bool = { _ in true }
-                swapped.append((method, method_setImplementation(method, imp_implementationWithBlock(skip))))
-            }
-        }
-        body()
-        for (method, was) in swapped { method_setImplementation(method, was) }
     }
 
     // MARK: State
@@ -526,7 +572,9 @@ final class BarPagingUITests: XCTestCase {
     private func state(_ app: XCUIApplication) -> String {
         let chip = selectedChip(app)
         let strip = app.descendants(matching: .any)["tabs.strip"]
-        let value = (strip.value as? String ?? "-").split(separator: ";").dropFirst().joined(separator: ";")
+        let value = (strip.value as? String ?? "-").components(separatedBy: "; ").filter {
+            $0.hasPrefix("centered") || $0.hasPrefix("off ") || $0.hasPrefix("in ")
+        }.joined(separator: "; ")
         return "active=\(chip?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") ?? "-") title=\(chip?.label ?? "-") strip=\(value.trimmingCharacters(in: .whitespaces))"
     }
 
@@ -608,5 +656,65 @@ final class BarPagingUITests: XCTestCase {
     @MainActor
     private func pause(_ seconds: TimeInterval) {
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "pace")], timeout: seconds)
+    }
+}
+
+/// Touches at exact points and times, sent as one `XCSynthesizedEventRecord` of
+/// `XCPointerEventPath`s through the device's event synthesizer (XCTest's own classes, reached by
+/// name, as `TwoFingers` in TabZoomOutKeyboardUITests does). Each path is a finger: its first point
+/// is where and when it comes down (seconds from the start), then where it is at each later time,
+/// lifting at its `lift`. `send` returns at once; the expectation is fulfilled when XCTest has sent
+/// it all, so a test can look at the screen while a finger is still down.
+enum Touches {
+    private typealias RecordInit = @convention(c) (Unmanaged<AnyObject>, Selector, NSString, Int) -> Unmanaged<AnyObject>?
+    private typealias TouchInit = @convention(c) (Unmanaged<AnyObject>, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
+    private typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+    private typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
+    private typealias Add = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    private typealias Synthesize = @convention(c) (AnyObject, Selector, AnyObject, @escaping @convention(block) @Sendable () -> Void) -> Unmanaged<AnyObject>?
+
+    @MainActor
+    static func send(_ paths: [[(CGPoint, Double)]], lift: Double, name: String) -> XCTestExpectation? {
+        send(paths, lifts: Array(repeating: lift, count: paths.count), name: name)
+    }
+
+    @MainActor
+    static func send(_ paths: [[(CGPoint, Double)]], lifts: [Double], name: String) -> XCTestExpectation? {
+        let device = XCUIDevice.shared
+        let synthesizerName = NSSelectorFromString("eventSynthesizer")
+        guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let pathClass = NSClassFromString("XCPointerEventPath"),
+              device.responds(to: synthesizerName),
+              let synthesizer = device.perform(synthesizerName)?.takeUnretainedValue(),
+              let synthesizerClass = object_getClass(synthesizer),
+              case let (recordInit, recordInitName)? = method(recordClass, "initWithName:interfaceOrientation:", as: RecordInit.self),
+              case let (add, addName)? = method(recordClass, "addPointerEventPath:", as: Add.self),
+              case let (touchInit, touchInitName)? = method(pathClass, "initForTouchAtPoint:offset:", as: TouchInit.self),
+              case let (move, moveName)? = method(pathClass, "moveToPoint:atOffset:", as: Move.self),
+              case let (lift, liftName)? = method(pathClass, "liftUpAtOffset:", as: Lift.self),
+              case let (synthesize, synthesizeName)? = method(synthesizerClass, "synthesizeEvent:completion:", as: Synthesize.self),
+              let record = make(recordClass, { recordInit($0, recordInitName, name as NSString, 1) })
+        else { return nil }
+        for (points, up) in zip(paths, lifts) {
+            guard let first = points.first,
+                  let path = make(pathClass, { touchInit($0, touchInitName, first.0, first.1) }) else { return nil }
+            for (point, offset) in points.dropFirst() { move(path, moveName, point, offset) }
+            lift(path, liftName, up)
+            add(record, addName, path)
+        }
+        let done = XCTestExpectation(description: name)
+        _ = synthesize(synthesizer, synthesizeName, record) { done.fulfill() }
+        return done
+    }
+
+    private static func method<T>(_ cls: AnyClass, _ name: String, as _: T.Type) -> (T, Selector)? {
+        let selector = NSSelectorFromString(name)
+        guard class_respondsToSelector(cls, selector), let imp = class_getMethodImplementation(cls, selector) else { return nil }
+        return (unsafeBitCast(imp, to: T.self), selector)
+    }
+
+    private static func make(_ cls: AnyClass, _ initialize: (Unmanaged<AnyObject>) -> Unmanaged<AnyObject>?) -> AnyObject? {
+        guard let instance = class_createInstance(cls, 0).map({ $0 as AnyObject }) else { return nil }
+        return initialize(Unmanaged.passRetained(instance))?.takeRetainedValue()
     }
 }
