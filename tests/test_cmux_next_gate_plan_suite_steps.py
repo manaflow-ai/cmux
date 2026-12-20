@@ -14,12 +14,14 @@ patterns, distinct idempotency keys, and that the steps together run every filte
 from __future__ import annotations
 
 import importlib.util
+import multiprocessing
 import os
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -37,11 +39,50 @@ MAX_ARGS, MAX_ARG_LEN = 16, 2048
 HEAD = "59eaf7ccdc6a4f4d4812b8da9427561c3e803b59"
 
 
+_GATE_PLAN_GRAPH: dict | None = None
+
+
+def _usable_cpus() -> int:
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _target_suite_filters(target: str) -> list[str]:
+    assert _GATE_PLAN_GRAPH is not None
+    return gate_plan.suite_filters(_GATE_PLAN_GRAPH, target, [], every=True)[0]
+
+
 def every_suite_filter() -> list[str]:
+    global _GATE_PLAN_GRAPH
     graph = gate_plan.route_mod.load_graph(ROOT)
+    targets = sorted(n for n, t in graph["targets"].items() if t["kind"] == "test")
+    workers = min(len(targets), _usable_cpus())
+    chunks: list[list[str]] | None = None
+    if workers > 1 and sys.platform != "win32" and threading.active_count() == 1:
+        _GATE_PLAN_GRAPH = graph
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+            try:
+                chunks = pool.map(_target_suite_filters, targets)
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            else:
+                pool.close()
+                pool.join()
+        except (OSError, ValueError):
+            chunks = None
+        finally:
+            _GATE_PLAN_GRAPH = None
+    if chunks is None:
+        chunks = [gate_plan.suite_filters(graph, target, [], every=True)[0] for target in targets]
     names: list[str] = []
-    for target in sorted(n for n, t in graph["targets"].items() if t["kind"] == "test"):
-        names += gate_plan.suite_filters(graph, target, [], every=True)[0]
+    for chunk in chunks:
+        names += chunk
     return list(dict.fromkeys(names))
 
 
