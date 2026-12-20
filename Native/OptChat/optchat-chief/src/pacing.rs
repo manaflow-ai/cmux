@@ -14,7 +14,7 @@ use crate::state::OutboxEntry;
 /// The longest wait between two tries of one refused message.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
-/// Merges each run of untried `message.send` entries of one conversation into
+/// Merges each run of equally addressed, untried `message.send` entries of one conversation into
 /// the first: its key, the texts joined by a blank line. An entry already tried
 /// keeps its content (a retry under its key must send the same text), and an
 /// entry with a reply target or a non-text part is never merged. Returns
@@ -28,6 +28,10 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
             && entries[i].pending_media.is_empty()
             && entries[i + 1].pending_media.is_empty()
             && entries[i].conversation == entries[i + 1].conversation
+            // Relay replies are returned by exact answer ID. Never let a
+            // separate Home post inherit that audience or hide its answer.
+            && matches!((&entries[i].op, &entries[i + 1].op),
+                (Op::MessageSend { answers: a, .. }, Op::MessageSend { answers: b, .. }) if a == b)
             // A message in a voice and a turn's reply stay two messages (voice.rs).
             && crate::voice::of(&entries[i].idempotency_key)
                 == crate::voice::of(&entries[i + 1].idempotency_key)
@@ -43,38 +47,24 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
             entries[i].idempotency_key.clone(),
         ));
         let tail = plain_text(&next.op).unwrap_or_default();
-        let (more, more_pending) = match next.op {
+        if let (
             Op::MessageSend {
-                answers,
+                parts,
                 answers_pending,
                 ..
-            } => (answers, answers_pending),
-            _ => (Vec::new(), Vec::new()),
-        };
-        if let Op::MessageSend {
-            parts,
-            answers,
-            answers_pending,
-            ..
-        } = &mut entries[i].op
+            },
+            Op::MessageSend {
+                answers_pending: newer,
+                ..
+            },
+        ) = (&mut entries[i].op, next.op)
         {
             if let Some(Part::Text { text, .. }) = parts.first_mut() {
                 text.push_str("\n\n");
                 text.push_str(&tail);
             }
-            // E22: the merged message answers both; the later entry knows
-            // best whether a message it answers still has work running.
-            answers_pending.retain(|id| !more.contains(id));
-            for id in more {
-                if !answers.contains(&id) {
-                    answers.push(id);
-                }
-            }
-            for id in more_pending {
-                if !answers_pending.contains(&id) {
-                    answers_pending.push(id);
-                }
-            }
+            // The latest post knows which of the same messages still has work.
+            *answers_pending = newer;
         }
     }
     merged

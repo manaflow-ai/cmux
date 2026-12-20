@@ -1020,10 +1020,11 @@ impl Brain {
                 if let Source::Message {
                     report: true, id, ..
                 } = &q.source
-                    && next.turn.as_ref().is_some_and(|t| t.answers.contains(id))
-                    && !next.relay_waiters.contains(id)
+                    && let Some(turn) = next.turn.as_ref()
+                    && turn.answers.contains(id)
+                    && let Some(chat) = &turn.conversation
                 {
-                    next.relay_waiters.push(id.clone());
+                    next.relay_waiters.insert(id.clone(), chat.clone());
                 }
             }
             writes = file.writes(&next);
@@ -1919,13 +1920,21 @@ impl Brain {
         }
         // E22: what this reply answers, and which of those messages still
         // have subagents at work (more replies to them follow).
-        let answers = self
+        let mut answers = self
             .state
             .turn
             .as_ref()
             .filter(|t| t.key == key)
             .map(|t| t.answers.clone())
             .unwrap_or_default();
+        // A saved child report can reach Home before a side chat resumes.
+        // Only the originating chat may answer or release its relay.
+        answers.retain(|id| {
+            self.state
+                .relay_waiters
+                .get(id)
+                .is_none_or(|chat| Some(chat) == conversation.as_ref())
+        });
         // A turn that never started carries its messages to the turn that
         // answers them, as a superseded one does.
         if superseded || unstarted {
@@ -1952,7 +1961,7 @@ impl Brain {
                 answers
                     .iter()
                     .filter(|id| {
-                        self.state.relay_waiters.contains(id)
+                        self.state.relay_waiters.contains_key(id.as_str())
                             || self.state.open_answers.contains(id)
                     })
                     .cloned(),
@@ -1960,9 +1969,11 @@ impl Brain {
         }
         let closes = completed
             .iter()
-            .any(|id| self.state.relay_waiters.contains(id) || !pending.contains(id));
+            .any(|id| self.state.relay_waiters.contains_key(id.as_str()) || !pending.contains(id));
         if !superseded && !unstarted {
-            self.state.relay_waiters.retain(|id| !answers.contains(id));
+            self.state
+                .relay_waiters
+                .retain(|id, _| !answers.contains(id));
         }
         // An owner-stopped turn posts no done marker, so the work it would
         // close stays open for a later turn to close; so does a turn that

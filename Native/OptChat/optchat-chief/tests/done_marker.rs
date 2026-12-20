@@ -187,7 +187,10 @@ fn hold_report(h: &mut Harness) -> String {
     {
         h.poll_step();
     }
-    assert_eq!(h.brain.state().relay_waiters, [id.clone()]);
+    assert_eq!(
+        h.brain.state().relay_waiters,
+        [(id.clone(), CONV.to_owned())].into()
+    );
     id
 }
 
@@ -241,7 +244,7 @@ fn a_reaction_to_one_report_does_not_strand_its_transport_waiter() {
     let a = hold_report(&mut h);
     let b = report(&mut h, "agent~Fern~fyi~~another");
     h.agents.wait_steers(1);
-    while !h.brain.state().relay_waiters.contains(&b) {
+    while !h.brain.state().relay_waiters.contains_key(&b) {
         h.poll_step();
     }
     let line = h.chat.logged_id(&format!("{CONV}#1")).unwrap();
@@ -349,7 +352,14 @@ fn restart_between_two_receipts_completes_only_the_confirmed_reports() {
     h.tx = tx;
     h.rx = rx;
     let state = h.brain.state();
-    assert_eq!(state.relay_waiters, [initial.clone(), later.clone()]);
+    assert_eq!(
+        state.relay_waiters,
+        [
+            (initial.clone(), CONV.to_owned()),
+            (later.clone(), CONV.to_owned())
+        ]
+        .into()
+    );
     assert_eq!(state.resumes[0].answers, [initial.clone(), later.clone()]);
     assert!(state.outbox.iter().any(|entry|matches!(&entry.op, Op::MessageSend{answers,..} if answers==std::slice::from_ref(&missing))));
     h.connect();
@@ -359,4 +369,69 @@ fn restart_between_two_receipts_completes_only_the_confirmed_reports() {
     assert_eq!(done.len(), 1);
     assert_eq!(done[0].0.len(), 2);
     assert!(done[0].0.contains(&initial) && done[0].0.contains(&later));
+}
+
+#[test]
+fn restart_keeps_a_finished_assignment_and_silent_relay_in_the_originating_chat() {
+    use optchat_chief::state::{Resume, SpawnRecord, SubRecord, SubStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let side = "conv_side";
+    let id = "side_msg_one";
+    let answers = vec![id.to_owned()];
+    let run = "turn:optchat:assignment";
+    let mut saved = HostState {
+        conversation: Some(CONV.to_owned()),
+        relay_waiters: [(id.to_owned(), side.to_owned())].into(),
+        resumes: vec![Resume {
+            conversation: Some(side.to_owned()),
+            answers: answers.clone(),
+            requires_approval: true,
+            messages: vec!["completion owed".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    saved.spawns.insert(
+        "batch".into(),
+        SpawnRecord {
+            conversation: Some(side.into()),
+            answers: answers.clone(),
+            turn: Some(run.into()),
+            subs: vec![SubRecord {
+                id: "a1".into(),
+                status: SubStatus::Done,
+                answers: answers.clone(),
+                report: Some("side-only result".into()),
+                report_run: Some((side.into(), run.into())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&saved)
+        .unwrap();
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Default::default()
+    }));
+    let mut h = Harness::in_dir(dir, no_reply(), owner);
+    h.add_side(side, "user_local");
+    h.connect();
+    h.settle_posts();
+    assert!(
+        markers(&h).is_empty(),
+        "a side report cannot acknowledge Home"
+    );
+    let owner = h.owner.lock().unwrap();
+    let count = owner.stores[side]
+        .ops
+        .iter()
+        .filter(|(_, op)| {
+            matches!(op, Op::MessageSend { answers:ids, parts, .. } if ids==&answers
+          && matches!(parts.as_slice(), [Part::Work {status:WorkStatus::Done,preview:None,..}]))
+        })
+        .count();
+    assert_eq!(count, 1);
+    assert!(h.brain.state().relay_waiters.is_empty());
 }

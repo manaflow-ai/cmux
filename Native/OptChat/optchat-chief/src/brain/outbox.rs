@@ -165,13 +165,30 @@ impl Brain {
                     // A card rejection must not discard originals that
                     // already uploaded successfully alongside the card.
                     if let (
-                        Op::MessageSend { parts, .. },
+                        Op::MessageSend {
+                            parts,
+                            answers,
+                            answers_pending,
+                            thread_root,
+                            reply_to,
+                            ..
+                        },
                         Op::MessageSend {
                             parts: fallback_parts,
+                            answers: retry_answers,
+                            answers_pending: retry_pending,
+                            reply_to: retry_to,
+                            thread_root: retry_root,
                             ..
                         },
                     ) = (&op, &mut fallback.op)
                     {
+                        // Only the card changed. Preserve the original
+                        // thread, recipients and outstanding work.
+                        retry_answers.clone_from(answers);
+                        retry_pending.clone_from(answers_pending);
+                        retry_to.clone_from(reply_to);
+                        retry_root.clone_from(thread_root);
                         fallback_parts.extend(
                             parts
                                 .iter()
@@ -301,4 +318,32 @@ fn has_cards(op: &Op) -> bool {
     parts
         .iter()
         .any(|p| matches!(p, Part::LinkPreview { .. } | Part::Question(_)))
+}
+
+#[test]
+fn coalescing_preserves_the_audience_of_each_answer() {
+    use super::answer_entry;
+    let answer = |key: &str, id: Option<&str>| {
+        answer_entry(
+            "home".to_owned(),
+            key,
+            key,
+            id.into_iter().map(str::to_owned).collect(),
+            Vec::new(),
+        )
+    };
+    for (a, b) in [
+        (None, Some("q")),
+        (Some("q"), None),
+        (Some("q"), Some("other")),
+    ] {
+        let mut queue = vec![answer("first", a), answer("second", b)];
+        assert!(crate::pacing::coalesce(&mut queue).is_empty());
+        assert_eq!(queue.len(), 2);
+    }
+    for id in [None, Some("q")] {
+        let mut queue = vec![answer("first", id), answer("second", id)];
+        assert_eq!(crate::pacing::coalesce(&mut queue).len(), 1);
+        assert_eq!(queue.len(), 1);
+    }
 }

@@ -147,7 +147,7 @@ impl Brain {
     /// (chief.stop: the person asked for the silence), need no reply.
     pub(super) fn reply_not_needed(&mut self, ids: &[String]) {
         let waiting = self.state.relay_waiters.len();
-        self.state.relay_waiters.retain(|id| !ids.contains(id));
+        self.state.relay_waiters.retain(|id, _| !ids.contains(id));
         self.acknowledged(ids);
         if self.state.relay_waiters.len() != waiting {
             self.save();

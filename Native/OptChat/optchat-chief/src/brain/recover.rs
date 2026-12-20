@@ -305,9 +305,9 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         // The stop may have committed just before the worker exited. Do
         // not reconstruct a resume or let the reply watchdog restart it.
         state.awaiting.retain(|a| !turn.answers.contains(&a.id));
-        state
-            .relay_waiters
-            .retain(|id| !adopted_answers.contains(id));
+        state.relay_waiters.retain(|id, chat| {
+            Some(&*chat) != turn.conversation.as_ref() || !adopted_answers.contains(id)
+        });
         state.carry_answers.retain(|id| !turn.answers.contains(id));
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
@@ -350,7 +350,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 let _ = chat.append_with(&[entry], |_| Vec::new());
                 cut.push(text.clone());
                 if item.report {
-                    super::turns::add_answers(&mut state.relay_waiters, vec![id.clone()]);
+                    state.relay_waiters.insert(id.clone(), conversation.clone());
                 }
                 // Resume.answers preserves the whole confirmed sequence.
                 // Prepending a subset in carry_answers would change the reply target.
