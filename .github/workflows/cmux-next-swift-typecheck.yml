@@ -84,15 +84,16 @@ jobs:
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=swift typecheck::ref must be 40 hex"; exit 2; }
-          # The controller runs only a ci/steps.toml step that is already on feat-cmux-next, so the PR that adds the step
-          # (cmux#80148) could only ever post a red check. Until the step is there, post nothing and say why. The slot's
-          # image has no gh or curl: Python's urllib reads it.
+          # The controller resolves a named step from the exact ref it receives. An older PR head can predate the
+          # step's landing on feat-cmux-next, so check the head before submitting instead of sending an unavailable
+          # step and turning a harmless bootstrap mismatch into a red gateway check. The slot's image has no gh or
+          # curl: Python's urllib reads it.
           if ! python3 -I -c 'import os, sys, urllib.request
           r = urllib.request.Request(sys.argv[1], headers={"Accept": "application/vnd.github.raw", "Authorization": "Bearer " + os.environ["GH_TOKEN"]})
           body = urllib.request.urlopen(r, timeout=30).read().decode()
           sys.exit(0 if any(l.strip() == "[step.swift-isolation-typecheck]" for l in body.splitlines()) else 1)' \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/ci/steps.toml?ref=feat-cmux-next" 2>/dev/null; then
-            echo "::notice title=swift typecheck::ci/steps.toml on feat-cmux-next has no swift-isolation-typecheck step yet; nothing to submit"
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/ci/steps.toml?ref=$SHA" 2>/dev/null; then
+            echo "::notice title=swift typecheck::ci/steps.toml on $SHA has no swift-isolation-typecheck step yet; nothing to submit"
             exit 0
           fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"

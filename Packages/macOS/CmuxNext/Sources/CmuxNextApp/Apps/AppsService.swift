@@ -38,6 +38,7 @@ final class AppsService {
     /// The route of the show running now, for the page it makes (``makeView(for:in:)``).
     private var pendingRoute: String?
     private var machineCatalog: MachineCatalogPublisher?
+    private var commandShortcuts: AppCommandShortcuts?
     init(services: AppServices) {
         self.services = services
         transport = DaemonAppsTransport(daemon: services.daemon, feeds: [.agentChats(), .systemCalendar(SystemCalendarChanges()), .media { [weak services] in services?.cache.pageRequests.sidebarSources.nowPlaying }], inventoryRoutes: { [weak machines = services.machines] in
@@ -59,6 +60,18 @@ final class AppsService {
     func start() {
         client.start()
         client.followKeyBindings(in: services.registry) // the apps' catalog shortcuts, the binding table's app layer
+        // Extension command chords are registry actions and follow the live app catalog.
+        commandShortcuts = AppCommandShortcuts(registry: services.registry) { [weak services] app, op in
+            guard let services, let entry = AppCommandPalette.entries(services.apps).first(where: { $0.app.id == app && $0.command.op == op }) else { return }
+            services.registry.track(AppCommandPalette.run(entry, services: services, origin: .user))
+        }
+        commandShortcuts?.follow { [weak self] in
+            self.map { apps in
+                AppCommandPalette.entries(apps).map {
+                    AppCommandShortcuts.Entry(app: $0.app.id, appName: $0.app.manifest.name.resolved(), command: $0.command)
+                }
+            } ?? []
+        }
         // task-owner: one off-main load of the bundled package directories and the scope table at launch
         Task { [client] in client.useBundledDirectories(await AppPlatformResources.bundledDirectories()) }
     }
@@ -74,7 +87,7 @@ final class AppsService {
         let memory = AgentMemorySearchHandler(enabled: { [weak services] in
             services?.settings?.snapshot.agentMemoryEnabled ?? false
         }, index: BundledAgentMemoryIndex.bundled())
-        transport.provider.attach(AppHostCapabilities([ActionAppOps(control: actionControl), inventory, memory, ToastAppOps.inMainWindow(), AgentChatAppOps.sidebarChats(), PageAppOps(control: control, appControl: actionControl), CalendarAppOps(), EffectAppOps(sparks: { [weak services] terminal in EffectAppOps.target(terminal, among: services?.effectShownTerminals() ?? []) }, shake: { [weak services] in EffectAppOps.shakeHost(services?.windows.active?.window) }), MediaAppOps.card({ [weak services] in services?.cache.pageRequests.sidebarSources.nowPlaying }, perform: { [weak services] in services?.cache.pageRequests.sidebarSources.perform($0) })]))
+        transport.provider.attach(AppHostCapabilities([ActionAppOps(control: actionControl), BrowserPageAppOps(control: actionControl), inventory, memory, ToastAppOps.inMainWindow(), AgentChatAppOps.sidebarChats(), PageAppOps(control: control, appControl: actionControl), CalendarAppOps(), EffectAppOps(sparks: { [weak services] terminal in EffectAppOps.target(terminal, among: services?.effectShownTerminals() ?? []) }, shake: { [weak services] in EffectAppOps.shakeHost(services?.windows.active?.window) }), MediaAppOps.card({ [weak services] in services?.cache.pageRequests.sidebarSources.nowPlaying }, perform: { [weak services] in services?.cache.pageRequests.sidebarSources.perform($0) })]))
         if machineCatalog == nil {
             machineCatalog = MachineCatalogPublisher { [weak machines = services.machines] in
                 machines?.catalogSource()
