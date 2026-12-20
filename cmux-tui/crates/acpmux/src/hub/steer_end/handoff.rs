@@ -315,16 +315,19 @@ impl Hub {
             let emit_now = {
                 let mut st =
                     session.stream.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if st.reply_segment.is_some() {
+                if st.is_reply_streaming_actively() {
                     // `agy acp` resolves the earlier prompt `end_turn` immediately on RPC handoff
                     // even while Gemini is still mid-sentence streaming text. Keep `reply_segment`
                     // intact so the rest of the sentence stays in one bubble, and defer `steer_read`
-                    // until `cuts_reply` naturally ends the streaming reply.
+                    // until `cuts_reply` or a step-boundary `usage_update` ends the streaming reply.
                     if let Some(prompt_id) = newly_read {
                         st.deferred_handoff_steer_reads.push((turn_id.clone(), prompt_id));
                     }
                     None
                 } else {
+                    st.reply_segment = None;
+                    st.reply_streaming_active = false;
+                    st.last_reply_chunk_at = None;
                     st.open_message = None;
                     newly_read
                 }
