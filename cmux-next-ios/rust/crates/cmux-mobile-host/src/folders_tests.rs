@@ -23,7 +23,7 @@ fn home() -> (tempfile::TempDir, Scope) {
     {
         std::fs::write(home.join(file), b"x").unwrap();
     }
-    (dir, Scope { home, full_disk: false, granted: Default::default() })
+    (dir, Scope { home, full_disk: false, granted: Default::default(), account_home: None })
 }
 
 fn names(listing: &Listing) -> Vec<&str> {
@@ -465,4 +465,27 @@ fn a_phone_file_in_a_protected_tab_folder_waits_for_its_grant_not_a_prompt() {
     });
     assert!(phone_may_open(&granted, &file).is_ok());
     assert!(phone_may_open(&scope, &format!("{}/code/app/README.md", scope.home.display())).is_ok());
+}
+
+/// macOS guards the account's own Desktop, Documents and Downloads wherever `HOME` points (a
+/// shell that sets HOME, a test rig's per-pair HOME). Judged only under `HOME`, the account's
+/// Documents looked unprotected: hostd opened it and macOS asked on the Mac.
+#[test]
+fn the_accounts_own_folders_stay_guarded_when_home_points_elsewhere() {
+    let (_dir, scope) = home();
+    let account = PathBuf::from("/Users/you");
+    let moved = Scope::probe(scope.home.clone(), false, |_| false).with_account_home(Some(account.clone()));
+    assert_eq!(moved.closed(&account.join("Documents/taxes")), Some(Closed::Privacy("documents")));
+    assert_eq!(moved.closed(&account.join("Desktop")), Some(Closed::Privacy("desktop")));
+    assert_eq!(moved.closed(&scope.home.join("Downloads")), Some(Closed::Privacy("downloads")));
+    assert_eq!(moved.closed(&account.join("src")), None);
+    let documents = Scope::probe(scope.home.clone(), false, |service| {
+        service == "kTCCServiceSystemPolicyDocumentsFolder"
+    })
+    .with_account_home(Some(account.clone()));
+    assert_eq!(documents.closed(&account.join("Documents/taxes")), None);
+    assert_eq!(documents.closed(&account.join("Desktop")), Some(Closed::Privacy("desktop")));
+    // The same folder twice is one home.
+    let same = Scope::probe(scope.home.clone(), false, |_| false).with_account_home(Some(scope.home.clone()));
+    assert_eq!(same.account_home, None);
 }

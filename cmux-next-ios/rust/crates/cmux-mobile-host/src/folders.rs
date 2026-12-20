@@ -415,12 +415,40 @@ pub struct Scope {
     /// The protected kinds (`documents`, ...) whose own grants the app holds, every one of
     /// [`tcc::services`].
     pub granted: std::collections::BTreeSet<&'static str>,
+    /// The account's own home folder when `HOME` names another one. macOS guards the account's
+    /// Desktop, Documents and Downloads wherever `HOME` points, so those stay closed too.
+    pub account_home: Option<PathBuf>,
 }
 
 /// Whether the app (hostd's responsible process) has Full Disk Access: the TCC
 /// database opens only with it, and macOS never asks for it (no prompt).
 fn probe_full_disk(home: &Path) -> bool {
     std::fs::File::open(home.join("Library/Application Support/com.apple.TCC/TCC.db")).is_ok()
+}
+
+/// The signed-in account's home folder from the user database, not `HOME`.
+fn account_home() -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0_u8; 4096];
+    let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: getpwuid_r writes only into `pwd` and `buf` (sized as given) and sets `out` to
+    // `pwd` or null; `pw_dir` points into `buf`, read before `buf` drops.
+    let rc = unsafe {
+        libc::getpwuid_r(libc::getuid(), pwd.as_mut_ptr(), buf.as_mut_ptr().cast(), buf.len(), &mut out)
+    };
+    if rc != 0 || out.is_null() {
+        return None;
+    }
+    // SAFETY: `out` is non-null, so `pwd` was filled; `pw_dir` is null or a C string in `buf`.
+    let dir = unsafe { (*out).pw_dir };
+    if dir.is_null() {
+        return None;
+    }
+    // SAFETY: as above.
+    let bytes = unsafe { CStr::from_ptr(dir) }.to_bytes();
+    (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
 }
 
 impl Scope {
@@ -436,7 +464,13 @@ impl Scope {
                 !services.is_empty() && services.iter().all(|service| holds(service))
             })
             .collect();
-        Scope { home, full_disk, granted }
+        Scope { home, full_disk, granted, account_home: None }
+    }
+
+    /// The same scope, the account's own home folder guarded too when it is not `home`.
+    pub fn with_account_home(mut self, account: Option<PathBuf>) -> Scope {
+        self.account_home = account.filter(|account| fold(account) != fold(&self.home));
+        self
     }
 
     /// Whether a protected folder of `kind` opens now: Full Disk Access or its own grant.
@@ -473,7 +507,9 @@ impl Scope {
             .map(PathBuf::from)
             .and_then(|home| crate::services::stored_spelling(&home))
             .ok_or_else(|| Refusal::new("unavailable", "this Mac's home folder is unknown"))?;
-        let scope = Scope::probe(home.clone(), probe_full_disk(&home), tcc::granted);
+        let account = account_home().and_then(|home| crate::services::stored_spelling(&home));
+        let full_disk = probe_full_disk(&home) || account.as_deref().is_some_and(probe_full_disk);
+        let scope = Scope::probe(home, full_disk, tcc::granted).with_account_home(account);
         *cache = Some((Instant::now(), scope.clone()));
         Ok(scope)
     }
@@ -492,14 +528,19 @@ impl Scope {
         if self.full_disk {
             return None;
         }
-        let home = fold(&self.home);
+        let homes: Vec<String> =
+            std::iter::once(&self.home).chain(self.account_home.as_ref()).map(|h| fold(h)).collect();
         let Some(list) = protected() else { return Some(Closed::Privacy("folders macOS protects")) };
         list.iter().find_map(|(entry, kind, in_home)| {
             if self.granted.contains(kind) {
                 return None;
             }
-            let root = if *in_home { format!("{home}/{entry}") } else { entry.clone() };
-            under(&path, &root).then_some(Closed::Privacy(kind))
+            let closed = if *in_home {
+                homes.iter().any(|home| under(&path, &format!("{home}/{entry}")))
+            } else {
+                under(&path, entry)
+            };
+            closed.then_some(Closed::Privacy(kind))
         })
     }
 
