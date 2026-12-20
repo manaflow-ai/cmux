@@ -105,6 +105,7 @@ extension MetalTranscriptUIView {
         let top = surface.lastVisible.first { $0.index == ref.block }.map { CGFloat($0.y) }
             ?? CGFloat(surface.document.top(of: ref.block) - surface.viewport.offset)
         controlFrame = control.rect.offsetBy(dx: 0, dy: top)
+        controlBlock = ref.block
         onControl?(itemID, control.action)
     }
 

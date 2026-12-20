@@ -36,6 +36,8 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     public var onControl: ((_ itemID: String, _ action: String) -> Void)?
     /// The control `onControl` runs for, in this view's coordinates (a menu or popover anchors on it).
     public internal(set) var controlFrame: CGRect?
+    /// The block of the control `onControl` runs for (the host finds which part of its item it is, a code fence).
+    public internal(set) var controlBlock: Int?
     private let metalView = MetalLayerView()
     private var link: CADisplayLink?
     private var idleTicks = 0
