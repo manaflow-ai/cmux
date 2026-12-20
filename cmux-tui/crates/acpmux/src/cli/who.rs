@@ -29,44 +29,63 @@ pub struct WhoArgs {
     #[arg(long)]
     pub model: Option<String>,
     /// Only chats with a failed turn, even if the agent is ready again.
+    /// For a local agent, use acp_session (or session if absent) with `cmux chat read <id>`
+    /// to see its messages or `cmux retry <id>` to retry a failed turn.
     #[arg(long)]
     pub failed: bool,
 }
 
 impl WhoArgs {
     /// Filter after matching tabs to sessions so that text and JSON use the same identities.
-    fn filter(&self, answer: &mut Value) -> Result<()> {
+    fn filter(&self, answer: &mut Value) {
         if self.harness.is_none() && self.model.is_none() && !self.failed {
-            return Ok(());
+            return;
         }
         let Some(rows) = answer.get_mut("sessions").and_then(Value::as_array_mut) else {
-            return Ok(());
+            return;
         };
-        if (self.model.is_some() || self.failed)
-            && rows.iter().any(|r| matches!(field(r, "state"), Some("live" | "idle")))
-            && !rows
-                .iter()
-                .any(|r| field(r, "status").is_some() || field(r, "lane_state").is_some())
-        {
-            bail!(
-                "The workspace roster has no turn details. Check the daemon version or use `cmux acp ls --json`."
-            );
-        }
         let prefix = self.model.as_deref().map(str::to_ascii_lowercase);
+        let mut missing = 0usize;
         rows.retain(|row| {
-            field(row, "session").is_some()
-                && self.harness.as_ref().is_none_or(|h| {
-                    field(row, "harness").is_some_and(|v| v.eq_ignore_ascii_case(h))
-                })
-                && prefix.as_deref().is_none_or(|p| {
-                    field(row, "model").is_some_and(|v| v.to_ascii_lowercase().starts_with(p))
-                })
-                && (!self.failed || field(row, "lane_state") == Some("failed"))
+            if field(row, "session").is_none() {
+                return false;
+            }
+            let mut incomplete = false;
+            if let Some(h) = &self.harness {
+                match field(row, "harness") {
+                    Some(v) if !v.eq_ignore_ascii_case(h) => return false,
+                    None => incomplete = true,
+                    _ => {}
+                }
+            }
+            if let Some(p) = prefix.as_deref() {
+                match field(row, "model") {
+                    Some(v) if !v.to_ascii_lowercase().starts_with(p) => return false,
+                    None => incomplete = true,
+                    _ => {}
+                }
+            }
+            if self.failed {
+                match field(row, "lane_state") {
+                    Some("failed") => {}
+                    Some(_) => return false,
+                    None => incomplete = true,
+                }
+            }
+            if incomplete {
+                missing += 1;
+            }
+            !incomplete
         });
-        if rows.is_empty() && answer.get("message").is_none() {
+        if missing > 0 {
+            answer["skipped_missing_details"] = json!(missing);
+            let noun = if missing == 1 { "chat" } else { "chats" };
+            answer["message"] = json!(format!(
+                "Skipped {missing} {noun} without enough details to check these filters."
+            ));
+        } else if rows.is_empty() && answer.get("message").is_none() {
             answer["message"] = json!("No agents match these filters.");
         }
-        Ok(())
     }
 }
 
@@ -309,10 +328,13 @@ pub(crate) fn text(answer: &Value) -> String {
         if let Some(session) = field(row, "session").filter(|_| field(row, "name").is_some()) {
             line.push(format!("session={session}"));
         }
+        if let Some(id) = field(row, "acp_session") {
+            line.push(format!("acp_session={id}"));
+        }
         out.push_str(&line.join("  ").replace(char::is_control, " "));
         out.push('\n');
     }
-    if out.is_empty() {
+    if out.is_empty() || answer.get("skipped_missing_details").is_some() {
         out.push_str(field(answer, "message").unwrap_or("No agents in this workspace."));
         out.push('\n');
     }
@@ -323,7 +345,7 @@ pub async fn run(args: WhoArgs, json_out: bool) -> Result<()> {
     let params = params_for_session(args.workspace.as_deref(), args.tab.as_deref(), "").await?;
     let client = crate::daemon::connect(true).await?;
     let mut answer = client.request(method::MUX_WORKSPACE_ROSTER, params).await?;
-    args.filter(&mut answer)?;
+    args.filter(&mut answer);
     if json_out {
         crate::output::print_json(&answer);
     } else {

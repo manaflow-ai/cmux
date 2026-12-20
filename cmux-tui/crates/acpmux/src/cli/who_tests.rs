@@ -178,7 +178,7 @@ fn who_filters_the_same_roster_for_text_and_json() -> Result<()> {
          "status":"ready", "state":"live", "lane_state":"failed", "failure":"quota",
          "resets_at": 1735689600000_u64}
     ]});
-    args.filter(&mut answer)?;
+    args.filter(&mut answer);
     assert_eq!(answer["workspace"], WS);
     assert_eq!(answer["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(answer["sessions"][0]["session"], "target");
@@ -196,11 +196,31 @@ fn who_never_reports_no_failures_when_the_daemon_lacks_turn_status() -> Result<(
     let Some(Command::Who(args)) = cli.command else { bail!("expected who") };
     for state in ["live", "idle"] {
         let mut answer = json!({"sessions": [{"session":"s", "state":state, "harness":"gemini"}]});
-        assert!(args.filter(&mut answer).is_err());
+        args.filter(&mut answer);
+        assert_eq!(answer["skipped_missing_details"], 1);
+        assert!(text(&answer).contains("Skipped"));
     }
     let mut healthy = json!({"sessions": [{"session":"s", "state":"live", "lane_state":"done"}]});
-    args.filter(&mut healthy)?;
+    args.filter(&mut healthy);
     assert_eq!(healthy["sessions"], json!([]));
     assert_eq!(text(&healthy), "No agents match these filters.\n");
+    Ok(())
+}
+
+#[test]
+fn who_reports_partial_results_only_for_chats_that_could_match() -> Result<()> {
+    let cli = Cli::try_parse_from(["cmux", "who", "--harness", "fake", "--failed"])?;
+    let Some(Command::Who(args)) = cli.command else { bail!("expected who") };
+    let mut answer = json!({"sessions": [
+        {"session":"other", "harness":"other", "status":"idle"},
+        {"session":"maybe", "harness":"fake", "status":"ready"},
+        {"session":"target", "acp_session":"engine-id", "harness":"fake", "lane_state":"failed"}
+    ]});
+    args.filter(&mut answer);
+    assert_eq!(answer["skipped_missing_details"], 1);
+    assert_eq!(answer["sessions"].as_array().unwrap().len(), 1);
+    let result = text(&answer);
+    assert!(result.contains("acp_session=engine-id"));
+    assert!(result.contains("Skipped"));
     Ok(())
 }

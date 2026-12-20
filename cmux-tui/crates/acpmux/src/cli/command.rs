@@ -377,7 +377,6 @@ pub enum Command {
         query: String,
     },
     /// Find chats in a workspace or tab by harness, model and turn status.
-    /// Use the session ID with `cmux chat read <session>` or `cmux retry <session>` to retry a failed turn.
     Who(crate::cli::who::WhoArgs),
     /// Who else works on these files: the other live and recent sessions, here and on peers, that
     /// read or edited them, share this worktree or branch, or work on the same topic. With no
