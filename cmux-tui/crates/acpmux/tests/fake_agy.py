@@ -186,6 +186,41 @@ for line in sys.stdin:
                     },
                 }})
             continue
+        if STREAM_MODE == "after_usage_steer":
+            if pending:
+                while pending:
+                    send({"jsonrpc": "2.0", "id": pending.pop(0), "result": {"stopReason": "end_turn"}})
+                record("steer " + text)
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Addressing " + text},
+                    },
+                }})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            else:
+                pending.append(mid)
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {
+                            "type": "text",
+                            "text": "Launching Wave 60B and waiting on subagents.",
+                        },
+                    },
+                }})
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "agy-1",
+                    "update": {
+                        "sessionUpdate": "usage_update",
+                        "used": 12000,
+                        "size": 1000000,
+                        "_meta": {"antigravity": {"turnUsage": {"inputTokens": 12000, "outputTokens": 250}}},
+                    },
+                }})
+            continue
         if STEER_MODE and pending:
             # Mirror real `agy acp` mid-turn steering: immediately resolve the earlier open
             # prompt with `end_turn` and keep the running turn open under the newest prompt.

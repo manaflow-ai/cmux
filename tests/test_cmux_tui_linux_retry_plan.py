@@ -4,7 +4,6 @@ runner or failed before its compile is built again in the same run, and publish 
 from __future__ import annotations
 
 import http.server
-import importlib.util
 import json
 import os
 import re
@@ -137,7 +136,7 @@ class WaiterReadsThePublisher(unittest.TestCase):
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 gh = Path(tmp) / "gh"

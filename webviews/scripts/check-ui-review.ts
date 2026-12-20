@@ -16,7 +16,23 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import {
+  isNumericLiteral,
+  isStringLiteral,
+  jsxTextGetText,
+  jsxTextStart,
+  lineNumberAt,
+  logicalAncestorIndex,
+  parseOxc,
+  stringLikeText,
+  unwrapChain,
+  runOxcWorkers,
+  walkOxcStack,
+  type IndexedItem,
+  type OxcNode,
+  type ParsedOxcFile,
+} from "./oxcAst";
 
 export type Rule =
   | "narration"
@@ -166,80 +182,99 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-function sourceKind(file: string): ts.ScriptKind {
-  return file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+function parseSource(file: string, text: string): ParsedOxcFile {
+  return parseOxc(file, text, file.endsWith(".tsx") ? "tsx" : "ts");
 }
 
-function parseSource(file: string, text: string): ts.SourceFile {
-  return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, sourceKind(file));
+function nodeStart(node: OxcNode, source: string): number {
+  return node.type === "JSXText" ? jsxTextStart(node, source) : node.start;
 }
 
-function propertyName(node: ts.PropertyName | undefined): string | undefined {
-  if (!node) return undefined;
-  if (ts.isIdentifier(node) || ts.isStringLiteral(node)) return node.text;
+function propertyName(node: OxcNode | undefined): string | undefined {
+  if (!node || node.computed) return undefined;
+  const key = node.key as OxcNode | undefined;
+  if (!key) return undefined;
+  if (key.type === "Identifier") return key.name as string;
+  if (isStringLiteral(key)) return key.value as string;
   return undefined;
 }
 
-function jsxName(node: ts.JsxTagNameExpression): string {
-  return ts.isIdentifier(node) ? node.text : node.getText();
+function jsxName(tagName: OxcNode, source: string): string {
+  return tagName.type === "JSXIdentifier" ? (tagName.name as string) : source.slice(tagName.start, tagName.end);
 }
 
-function openingElement(element: ts.JsxElement | ts.JsxSelfClosingElement): ts.JsxOpeningLikeElement {
-  return ts.isJsxElement(element) ? element.openingElement : element;
-}
-
-function jsxAttribute(element: ts.JsxElement | ts.JsxSelfClosingElement, name: string): ts.JsxAttribute | undefined {
-  const props = openingElement(element).attributes.properties;
+function jsxAttribute(element: OxcNode, name: string): OxcNode | undefined {
+  const opening = element.openingElement as OxcNode | undefined;
+  const props = (opening?.attributes as OxcNode[] | undefined) ?? [];
   return props.find(
-    (prop): prop is ts.JsxAttribute => ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === name,
+    (prop) =>
+      prop.type === "JSXAttribute" &&
+      (prop.name as OxcNode | undefined)?.type === "JSXIdentifier" &&
+      (prop.name as OxcNode).name === name,
   );
 }
 
-function attributeText(element: ts.JsxElement | ts.JsxSelfClosingElement, name: string): string | undefined {
+function attributeText(element: OxcNode, name: string): string | undefined {
   const attr = jsxAttribute(element, name);
-  if (!attr?.initializer) return undefined;
-  if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text;
-  if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
-    const expression = attr.initializer.expression;
-    if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) return expression.text;
+  const val = attr?.value as OxcNode | null | undefined;
+  if (!val) return undefined;
+  if (isStringLiteral(val)) return val.value as string;
+  if (val.type === "JSXExpressionContainer") {
+    const expression = val.expression as OxcNode | undefined;
+    if (expression && expression.type !== "JSXEmptyExpression") {
+      return stringLikeText(expression);
+    }
   }
   return undefined;
-}
-
-function ancestors(node: ts.Node): ts.Node[] {
-  const result: ts.Node[] = [];
-  for (let parent = node.parent; parent; parent = parent.parent) result.push(parent);
-  return result;
 }
 
 /** Attributes whose value a person reads or hears; className, type, name and the like are not copy. */
 const COPY_ATTRIBUTE = /^(?:title|placeholder|alt|label|aria-label|aria-description|aria-valuetext|aria-placeholder)$/i;
 
-function isUiLiteral(node: ts.StringLiteral | ts.NoSubstitutionTemplateLiteral): boolean {
-  const parent = node.parent;
-  if (ts.isPropertyAssignment(parent)) {
-    const name = propertyName(parent.name);
+function isRenderedBranch(node: OxcNode, parent: OxcNode): boolean {
+  if (parent.type === "ConditionalExpression") return node !== parent.test;
+  if (parent.type !== "LogicalExpression") return false;
+  const op = parent.operator as string;
+  return op === "||" || op === "??" || (op === "&&" && node === parent.right);
+}
+
+function isUiLiteral(node: OxcNode, ancestors: readonly OxcNode[]): boolean {
+  const pi = logicalAncestorIndex(ancestors);
+  const parent = pi >= 0 ? ancestors[pi] : undefined;
+  if (
+    parent &&
+    parent.type === "Property" &&
+    parent.kind === "init" &&
+    !parent.shorthand &&
+    !parent.method &&
+    parent.value === node
+  ) {
+    const name = propertyName(parent);
     return Boolean(name && /^(?:label|title|text|description|placeholder|ariaLabel|aria-label|alt)$/i.test(name));
   }
   // A literal reaches the screen only through ?:, && and ||/?? into a JSX child or a copy attribute; a comparison
   // operand (`message === "Read after this turn"`) or another call's argument never renders.
-  let current: ts.Node = node;
-  while (ts.isParenthesizedExpression(current.parent) || isRenderedBranch(current)) current = current.parent;
-  const slot = current.parent;
-  const host = ts.isJsxExpression(slot) ? slot.parent : slot;
-  if (ts.isJsxAttribute(host)) return ts.isIdentifier(host.name) && COPY_ATTRIBUTE.test(host.name.text);
-  return ts.isJsxExpression(slot) && (ts.isJsxElement(host) || ts.isJsxFragment(host));
-}
-
-function isRenderedBranch(node: ts.Node): boolean {
-  const parent = node.parent;
-  if (ts.isConditionalExpression(parent)) return node !== parent.condition;
-  if (!ts.isBinaryExpression(parent)) return false;
-  const operator = parent.operatorToken.kind;
-  return (
-    operator === ts.SyntaxKind.BarBarToken ||
-    operator === ts.SyntaxKind.QuestionQuestionToken ||
-    (operator === ts.SyntaxKind.AmpersandAmpersandToken && node === parent.right)
+  let current: OxcNode = node;
+  let idx = ancestors.length - 1;
+  while (idx >= 0) {
+    const p = ancestors[idx]!;
+    if (p.type === "ParenthesizedExpression" || p.type === "ChainExpression" || isRenderedBranch(current, p)) {
+      current = p;
+      idx--;
+      continue;
+    }
+    break;
+  }
+  const slot = idx >= 0 ? ancestors[idx] : undefined;
+  const host = slot?.type === "JSXExpressionContainer" ? (idx > 0 ? ancestors[idx - 1] : undefined) : slot;
+  if (host?.type === "JSXAttribute") {
+    return (
+      (host.name as OxcNode | undefined)?.type === "JSXIdentifier" &&
+      COPY_ATTRIBUTE.test((host.name as OxcNode).name as string)
+    );
+  }
+  return Boolean(
+    slot?.type === "JSXExpressionContainer" && (host?.type === "JSXElement" || host?.type === "JSXFragment"),
   );
 }
 
@@ -247,19 +282,24 @@ function normalizeCopy(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function candidateCopy(node: ts.Node, translations: Map<string, string>): string | undefined {
-  if (ts.isJsxText(node)) return node.getText();
-  if (!(ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))) return undefined;
-  const call = node.parent;
-  if (
-    ts.isCallExpression(call) &&
-    call.arguments[0] === node &&
-    ts.isIdentifier(call.expression) &&
-    /^(?:t|translate|i18n)$/i.test(call.expression.text)
-  ) {
-    return translations.get(node.text);
+function candidateCopy(
+  node: OxcNode,
+  ancestors: readonly OxcNode[],
+  source: string,
+  translations: Map<string, string>,
+): string | undefined {
+  if (node.type === "JSXText") return jsxTextGetText(node, source);
+  const str = stringLikeText(node);
+  if (str === undefined) return undefined;
+  const pi = logicalAncestorIndex(ancestors);
+  const call = pi >= 0 ? ancestors[pi] : undefined;
+  if (call?.type === "CallExpression" && (call.arguments as OxcNode[])[0] === node) {
+    const callee = unwrapChain(call.callee as OxcNode | undefined);
+    if (callee?.type === "Identifier" && /^(?:t|translate|i18n)$/i.test(callee.name as string)) {
+      return translations.get(str);
+    }
   }
-  if (isUiLiteral(node)) return node.text;
+  if (isUiLiteral(node, ancestors)) return str;
   return undefined;
 }
 
@@ -302,8 +342,15 @@ function finding(
   offset: number,
   fingerprint: string,
   message: string,
+  ast?: ParsedOxcFile,
 ): Finding {
-  return { rule, file: relativeFile(file), line: lineAt(source, offset), fingerprint, message };
+  return {
+    rule,
+    file: relativeFile(file),
+    line: ast ? lineNumberAt(ast, offset) : lineAt(source, offset),
+    fingerprint,
+    message,
+  };
 }
 
 function mayHaveNarration(
@@ -318,8 +365,8 @@ function mayHaveNarration(
 function checkNarrationCopy(
   file: string,
   source: string,
-  ast: ts.SourceFile,
-  node: ts.Node,
+  ast: ParsedOxcFile,
+  node: OxcNode,
   copy: string | undefined,
   findings: Finding[],
 ): void {
@@ -327,7 +374,7 @@ function checkNarrationCopy(
   const match = NARRATION_PATTERNS.find(([pattern]) => pattern.test(copy));
   if (match) {
     findings.push(
-      finding("narration", file, source, node.getStart(ast), normalizeCopy(copy), `narration: ${match[1]}`),
+      finding("narration", file, source, nodeStart(node, source), normalizeCopy(copy), `narration: ${match[1]}`, ast),
     );
   }
 }
@@ -354,21 +401,20 @@ export function findNarration(file: string, source: string, translations = new M
     return findings;
   }
   const ast = parseSource(file, source);
-  const visit = (node: ts.Node) => {
-    checkNarrationCopy(file, source, ast, node, candidateCopy(node, translations), findings);
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
+    checkNarrationCopy(file, source, ast, node, candidateCopy(node, ancestors, source, translations), findings);
+  });
   return findings;
 }
 
-function translatedCall(node: ts.Expression, translations: Map<string, string>): string | undefined {
-  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return undefined;
-  if (!/^(?:t|translate|i18n)$/i.test(node.expression.text)) return undefined;
-  const key = node.arguments[0];
-  return key && (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key))
-    ? translations.get(key.text)
-    : undefined;
+function translatedCall(rawNode: OxcNode, translations: Map<string, string>): string | undefined {
+  const node = unwrapChain(rawNode);
+  if (!node || node.type !== "CallExpression") return undefined;
+  const callee = unwrapChain(node.callee as OxcNode | undefined);
+  if (!callee || callee.type !== "Identifier") return undefined;
+  if (!/^(?:t|translate|i18n)$/i.test(callee.name as string)) return undefined;
+  const key = stringLikeText((node.arguments as OxcNode[])[0]);
+  return key !== undefined ? translations.get(key) : undefined;
 }
 
 /** Rendered copy in order; null marks content the source cannot prove (`{item.name}`, a component's output). */
@@ -378,79 +424,93 @@ type CopyChunk = string | null;
  * The copy an expression child renders. Only values JSX would print count: literals, t() calls, nested JSX and
  * the branches of ?:, && and ||/??. A comparison operand (`kind === "agent"`) or another call's argument is not copy.
  */
-function renderedCopy(node: ts.Expression, translations: Map<string, string>, chunks: CopyChunk[]): void {
-  if (ts.isParenthesizedExpression(node)) renderedCopy(node.expression, translations, chunks);
-  else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isNumericLiteral(node))
-    chunks.push(node.text);
-  else if (ts.isTemplateExpression(node)) chunks.push(node.head.text, null);
-  else if (ts.isConditionalExpression(node)) {
-    renderedCopy(node.whenTrue, translations, chunks);
-    renderedCopy(node.whenFalse, translations, chunks);
-  } else if (ts.isBinaryExpression(node)) {
-    const operator = node.operatorToken.kind;
-    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) renderedCopy(node.right, translations, chunks);
-    else if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken) {
-      renderedCopy(node.left, translations, chunks);
-      renderedCopy(node.right, translations, chunks);
-    } else chunks.push(null);
-  } else if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
-    jsxChildrenCopy(node, translations, chunks);
-  } else if (
-    node.kind === ts.SyntaxKind.NullKeyword ||
-    node.kind === ts.SyntaxKind.TrueKeyword ||
-    node.kind === ts.SyntaxKind.FalseKeyword ||
-    (ts.isIdentifier(node) && node.text === "undefined")
-  ) {
-    // Renders nothing.
-  } else chunks.push(translatedCall(node, translations) ?? null);
-}
-
-function jsxChildrenCopy(
-  node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment,
-  translations: Map<string, string>,
-  chunks: CopyChunk[],
-): void {
-  if (ts.isJsxSelfClosingElement(node)) {
-    // An intrinsic like <img /> renders no copy; a component's output is unknown here.
-    if (/^[A-Z]/.test(jsxName(node.tagName))) chunks.push(null);
-    return;
-  }
-  for (const child of node.children) {
-    if (ts.isJsxText(child)) chunks.push(child.getText());
-    else if (ts.isJsxExpression(child) && child.expression) renderedCopy(child.expression, translations, chunks);
-    else if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child) || ts.isJsxFragment(child))
-      jsxChildrenCopy(child, translations, chunks);
+function renderedCopy(rawNode: OxcNode, source: string, translations: Map<string, string>, chunks: CopyChunk[]): void {
+  const node = unwrapChain(rawNode);
+  if (!node) return;
+  if (node.type === "ParenthesizedExpression") {
+    renderedCopy(node.expression as OxcNode, source, translations, chunks);
+  } else {
+    const str = stringLikeText(node);
+    if (str !== undefined) {
+      chunks.push(str);
+    } else if (isNumericLiteral(node)) {
+      chunks.push(String(node.value));
+    } else if (node.type === "TemplateLiteral") {
+      const quasis = node.quasis as Array<{ value?: { cooked?: string | null; raw?: string } }>;
+      chunks.push(quasis[0]?.value?.cooked ?? quasis[0]?.value?.raw ?? "", null);
+    } else if (node.type === "ConditionalExpression") {
+      renderedCopy(node.consequent as OxcNode, source, translations, chunks);
+      renderedCopy(node.alternate as OxcNode, source, translations, chunks);
+    } else if (node.type === "LogicalExpression") {
+      const op = node.operator as string;
+      if (op === "&&") renderedCopy(node.right as OxcNode, source, translations, chunks);
+      else if (op === "||" || op === "??") {
+        renderedCopy(node.left as OxcNode, source, translations, chunks);
+        renderedCopy(node.right as OxcNode, source, translations, chunks);
+      } else chunks.push(null);
+    } else if (node.type === "BinaryExpression") {
+      chunks.push(null);
+    } else if (node.type === "JSXElement" || node.type === "JSXFragment") {
+      jsxChildrenCopy(node, source, translations, chunks);
+    } else if (
+      (node.type === "Literal" && (node.value === null || node.value === true || node.value === false)) ||
+      (node.type === "Identifier" && node.name === "undefined")
+    ) {
+      // Renders nothing.
+    } else {
+      chunks.push(translatedCall(node, translations) ?? null);
+    }
   }
 }
 
-function copyChunks(node: ts.Node, translations: Map<string, string>): CopyChunk[] {
+function jsxChildrenCopy(node: OxcNode, source: string, translations: Map<string, string>, chunks: CopyChunk[]): void {
+  if (node.type === "JSXElement") {
+    const opening = node.openingElement as OxcNode;
+    if (opening.selfClosing) {
+      // An intrinsic like <img /> renders no copy; a component's output is unknown here.
+      if (/^[A-Z]/.test(jsxName(opening.name as OxcNode, source))) chunks.push(null);
+      return;
+    }
+  }
+  for (const child of (node.children as OxcNode[] | undefined) ?? []) {
+    if (child.type === "JSXText") chunks.push(jsxTextGetText(child, source));
+    else if (child.type === "JSXExpressionContainer") {
+      const expr = child.expression as OxcNode | undefined;
+      if (expr && expr.type !== "JSXEmptyExpression") renderedCopy(expr, source, translations, chunks);
+    } else if (child.type === "JSXElement" || child.type === "JSXFragment") {
+      jsxChildrenCopy(child, source, translations, chunks);
+    }
+  }
+}
+
+function copyChunks(node: OxcNode, source: string, translations: Map<string, string>): CopyChunk[] {
   const chunks: CopyChunk[] = [];
-  if (ts.isExpression(node)) renderedCopy(node, translations, chunks);
+  renderedCopy(node, source, translations, chunks);
   return chunks;
 }
 
 /** The copy a node renders: its JSX children's text, never its attributes (type, className, name). */
-function visibleText(node: ts.Node, translations: Map<string, string>): string {
+function visibleText(node: OxcNode, source: string, translations: Map<string, string>): string {
   return normalizeCopy(
-    copyChunks(node, translations)
+    copyChunks(node, source, translations)
       .filter((chunk) => chunk !== null)
       .join(" "),
   );
 }
 
 /** The copy a node certainly starts with, or undefined when unknown content may come first. */
-function leadingText(node: ts.Node, translations: Map<string, string>): string | undefined {
-  const first = copyChunks(node, translations).find((chunk) => chunk === null || chunk.trim());
+function leadingText(node: OxcNode, source: string, translations: Map<string, string>): string | undefined {
+  const first = copyChunks(node, source, translations).find((chunk) => chunk === null || chunk.trim());
   return first === null || first === undefined ? undefined : normalizeCopy(first);
 }
 
 const ACTIVATION = ["onClick", "onPointerDown", "onMouseDown", "onDoubleClick"];
 
 /** Pointer activation handlers as source text. Focusability (tabIndex, onKeyDown) alone opens nothing. */
-function activationHandlers(element: ts.JsxElement | ts.JsxSelfClosingElement): string[] {
+function activationHandlers(element: OxcNode, source: string): string[] {
   return ACTIVATION.flatMap((name) => {
-    const initializer = jsxAttribute(element, name)?.initializer;
-    return initializer ? [initializer.getText()] : [];
+    const initializer = jsxAttribute(element, name)?.value as OxcNode | null | undefined;
+    return initializer ? [source.slice(initializer.start, initializer.end)] : [];
   });
 }
 
@@ -458,15 +518,15 @@ function activationHandlers(element: ts.JsxElement | ts.JsxSelfClosingElement): 
  * A row that performs the button's action: the button has no activation of its own (its click falls through to
  * the row) or the same handler as the row. A row that only stops propagation does not duplicate the button.
  */
-function sameActionRow(
-  button: ts.JsxElement | ts.JsxSelfClosingElement,
-): ts.JsxElement | ts.JsxSelfClosingElement | undefined {
-  const own = activationHandlers(button);
-  return ancestors(button).find((ancestor): ancestor is ts.JsxElement | ts.JsxSelfClosingElement => {
-    if (!ts.isJsxElement(ancestor) && !ts.isJsxSelfClosingElement(ancestor)) return false;
-    const row = activationHandlers(ancestor);
-    return row.length > 0 && (own.length === 0 || own.some((handler) => row.includes(handler)));
-  });
+function sameActionRow(button: OxcNode, ancestors: readonly OxcNode[], source: string): OxcNode | undefined {
+  const own = activationHandlers(button, source);
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const ancestor = ancestors[i]!;
+    if (ancestor.type !== "JSXElement") continue;
+    const row = activationHandlers(ancestor, source);
+    if (row.length > 0 && (own.length === 0 || own.some((handler) => row.includes(handler)))) return ancestor;
+  }
+  return undefined;
 }
 
 function mayHaveRedundantOpen(
@@ -487,24 +547,27 @@ function mayHaveRedundantOpen(
 function checkRedundantOpenNode(
   file: string,
   source: string,
-  ast: ts.SourceFile,
-  node: ts.Node,
+  ast: ParsedOxcFile,
+  node: OxcNode,
+  ancestors: readonly OxcNode[],
   translations: Map<string, string>,
   findings: Finding[],
 ): void {
-  if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return;
-  if (jsxName(openingElement(node).tagName).toLowerCase() !== "button") return;
-  const label = visibleText(node, translations) || attributeText(node, "aria-label") || "";
+  if (node.type !== "JSXElement") return;
+  const opening = node.openingElement as OxcNode;
+  if (jsxName(opening.name as OxcNode, source).toLowerCase() !== "button") return;
+  const label = visibleText(node, source, translations) || attributeText(node, "aria-label") || "";
   if (!/^open(?:\s|…|$)/i.test(label)) return;
-  if (sameActionRow(node)) {
+  if (sameActionRow(node, ancestors, source)) {
     findings.push(
       finding(
         "redundant-open",
         file,
         source,
-        node.getStart(ast),
+        node.start,
         normalizeCopy(label),
         `redundant Open button inside a clickable row (${normalizeCopy(label)})`,
+        ast,
       ),
     );
   }
@@ -529,11 +592,9 @@ export function findRedundantOpenButtons(
   }
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
-  const visit = (node: ts.Node) => {
-    checkRedundantOpenNode(file, source, ast, node, translations, findings);
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
+    checkRedundantOpenNode(file, source, ast, node, ancestors, translations, findings);
+  });
   return findings;
 }
 
@@ -548,8 +609,8 @@ function mayHaveMultiSpace(source: string, hints: TranslationHints, hasTranslati
 function checkMultiSpaceCopy(
   file: string,
   source: string,
-  ast: ts.SourceFile,
-  node: ts.Node,
+  ast: ParsedOxcFile,
+  node: OxcNode,
   copy: string | undefined,
   findings: Finding[],
 ): void {
@@ -559,9 +620,10 @@ function checkMultiSpaceCopy(
         "multi-space",
         file,
         source,
-        node.getStart(ast),
+        nodeStart(node, source),
         normalizeCopy(copy),
         "multiple spaces in inline UI copy",
+        ast,
       ),
     );
   }
@@ -583,21 +645,31 @@ export function findMultiSpace(file: string, source: string, translations = new 
     return findings;
   }
   const ast = parseSource(file, source);
-  const visit = (node: ts.Node) => {
-    checkMultiSpaceCopy(file, source, ast, node, candidateCopy(node, translations), findings);
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
+    checkMultiSpaceCopy(file, source, ast, node, candidateCopy(node, ancestors, source, translations), findings);
+  });
   return findings;
 }
 
-function mapCallback(node: ts.CallExpression): ts.Node | undefined {
-  if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "map") return undefined;
-  const callback = node.arguments[0];
-  if (!callback || (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback))) return undefined;
-  if (!ts.isBlock(callback.body)) return callback.body;
-  for (const statement of callback.body.statements) {
-    if (ts.isReturnStatement(statement) && statement.expression) return statement.expression;
+function mapCallback(node: OxcNode): OxcNode | undefined {
+  const callee = unwrapChain(node.callee as OxcNode | undefined);
+  if (
+    !callee ||
+    callee.type !== "MemberExpression" ||
+    callee.computed ||
+    (callee.property as OxcNode | undefined)?.type !== "Identifier" ||
+    (callee.property as OxcNode).name !== "map"
+  ) {
+    return undefined;
+  }
+  const callback = (node.arguments as OxcNode[])[0];
+  if (!callback || (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression")) {
+    return undefined;
+  }
+  const body = callback.body as OxcNode;
+  if (body.type !== "BlockStatement") return body;
+  for (const statement of (body.body as OxcNode[] | undefined) ?? []) {
+    if (statement.type === "ReturnStatement" && statement.argument) return statement.argument as OxcNode;
   }
   return undefined;
 }
@@ -618,15 +690,15 @@ function mayHaveRepeatedLeading(
 function checkRepeatedLeadingNode(
   file: string,
   source: string,
-  ast: ts.SourceFile,
-  node: ts.Node,
+  ast: ParsedOxcFile,
+  node: OxcNode,
   translations: Map<string, string>,
   findings: Finding[],
 ): void {
-  if (!ts.isCallExpression(node)) return;
+  if (node.type !== "CallExpression") return;
   const row = mapCallback(node);
   if (!row) return;
-  const text = leadingText(row, translations) ?? "";
+  const text = leadingText(row, source, translations) ?? "";
   const first = /^(\p{L}[\p{L}-]*)\b/u.exec(text)?.[1]?.toLowerCase();
   if (first && TYPE_LABELS.has(first)) {
     findings.push(
@@ -634,9 +706,10 @@ function checkRepeatedLeadingNode(
         "repeated-leading-label",
         file,
         source,
-        node.getStart(ast),
+        node.start,
         first,
         `mapped rows repeat the type label “${first}”; use the row icon after the list header names the type`,
+        ast,
       ),
     );
   }
@@ -661,23 +734,24 @@ export function findRepeatedLeadingLabels(
   }
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
-  const visit = (node: ts.Node) => {
+  walkOxcStack(ast.program as unknown as OxcNode, (node) => {
     checkRepeatedLeadingNode(file, source, ast, node, translations, findings);
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  });
   return findings;
 }
 
-function className(element: ts.JsxElement | ts.JsxSelfClosingElement): string {
+function className(element: OxcNode): string {
   return attributeText(element, "className") ?? "";
 }
 
-function insideAgentMark(node: ts.Node): boolean {
-  return ancestors(node).some((ancestor) => {
-    if (!ts.isJsxElement(ancestor) && !ts.isJsxSelfClosingElement(ancestor)) return false;
-    return jsxName(openingElement(ancestor).tagName) === "AgentMark";
-  });
+function insideAgentMark(ancestors: readonly OxcNode[], source: string): boolean {
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const ancestor = ancestors[i]!;
+    if (ancestor.type !== "JSXElement") continue;
+    const opening = ancestor.openingElement as OxcNode;
+    if (jsxName(opening.name as OxcNode, source) === "AgentMark") return true;
+  }
+  return false;
 }
 
 function mayHaveHardCodedAgentIcon(file: string, source: string, hasEscape: boolean): boolean {
@@ -687,22 +761,28 @@ function mayHaveHardCodedAgentIcon(file: string, source: string, hasEscape: bool
 function checkHardCodedAgentIconNode(
   file: string,
   source: string,
-  ast: ts.SourceFile,
-  node: ts.Node,
+  ast: ParsedOxcFile,
+  node: OxcNode,
+  ancestors: readonly OxcNode[],
   findings: Finding[],
 ): void {
-  if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return;
+  if (node.type !== "JSXElement") return;
+  const opening = node.openingElement as OxcNode;
   if (
-    jsxName(openingElement(node).tagName) !== "Icon" ||
+    jsxName(opening.name as OxcNode, source) !== "Icon" ||
     !HARNESS_ICON.test(attributeText(node, "name") ?? "") ||
-    insideAgentMark(node)
+    insideAgentMark(ancestors, source)
   ) {
     return;
   }
-  const row = ancestors(node).find(
-    (ancestor): ancestor is ts.JsxElement | ts.JsxSelfClosingElement =>
-      (ts.isJsxElement(ancestor) || ts.isJsxSelfClosingElement(ancestor)) && ROW_CLASS.test(className(ancestor)),
-  );
+  let row: OxcNode | undefined;
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const ancestor = ancestors[i]!;
+    if (ancestor.type === "JSXElement" && ROW_CLASS.test(className(ancestor))) {
+      row = ancestor;
+      break;
+    }
+  }
   if (row) {
     const icon = attributeText(node, "name") ?? "agent";
     findings.push(
@@ -710,9 +790,10 @@ function checkHardCodedAgentIconNode(
         "hard-coded-agent-icon",
         file,
         source,
-        node.getStart(ast),
+        node.start,
         `${className(row)}|${icon}`,
         `agent/session row uses ${icon}; render the harness icon component with a stable item colour`,
+        ast,
       ),
     );
   }
@@ -722,11 +803,9 @@ export function findHardCodedAgentIcons(file: string, source: string): Finding[]
   if (!mayHaveHardCodedAgentIcon(file, source, STRING_CHAR_ESCAPE.test(source))) return [];
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
-  const visit = (node: ts.Node) => {
-    checkHardCodedAgentIconNode(file, source, ast, node, findings);
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
+    checkHardCodedAgentIconNode(file, source, ast, node, ancestors, findings);
+  });
   return findings;
 }
 
@@ -757,39 +836,52 @@ export function roleExempt(file: string): boolean {
 }
 
 /** Every string a role value can evaluate to: literals and the branches of ?:, && and ||/??. */
-function roleLiterals(node: ts.Expression, out: string[] = []): string[] {
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node))
-    roleLiterals(node.expression, out);
-  else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) out.push(node.text);
-  else if (ts.isConditionalExpression(node)) {
-    roleLiterals(node.whenTrue, out);
-    roleLiterals(node.whenFalse, out);
-  } else if (ts.isBinaryExpression(node)) {
-    const operator = node.operatorToken.kind;
-    if (operator === ts.SyntaxKind.AmpersandAmpersandToken) roleLiterals(node.right, out);
-    else if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.QuestionQuestionToken) {
-      roleLiterals(node.left, out);
-      roleLiterals(node.right, out);
+function roleLiterals(rawNode: OxcNode, out: string[] = []): string[] {
+  const node = unwrapChain(rawNode);
+  if (!node) return out;
+  if (
+    node.type === "ParenthesizedExpression" ||
+    node.type === "TSAsExpression" ||
+    node.type === "TSSatisfiesExpression"
+  ) {
+    roleLiterals(node.expression as OxcNode, out);
+  } else {
+    const str = stringLikeText(node);
+    if (str !== undefined) out.push(str);
+    else if (node.type === "ConditionalExpression") {
+      roleLiterals(node.consequent as OxcNode, out);
+      roleLiterals(node.alternate as OxcNode, out);
+    } else if (node.type === "LogicalExpression") {
+      const op = node.operator as string;
+      if (op === "&&") roleLiterals(node.right as OxcNode, out);
+      else if (op === "||" || op === "??") {
+        roleLiterals(node.left as OxcNode, out);
+        roleLiterals(node.right as OxcNode, out);
+      }
     }
   }
   return out;
 }
 
 /** The nearest named function, method, class or variable around a node: a fingerprint that survives line moves. */
-function enclosingName(node: ts.Node): string {
-  for (const ancestor of ancestors(node)) {
-    if (
-      (ts.isFunctionDeclaration(ancestor) ||
-        ts.isClassDeclaration(ancestor) ||
-        ts.isMethodDeclaration(ancestor) ||
-        ts.isVariableDeclaration(ancestor) ||
-        ts.isPropertyAssignment(ancestor)) &&
-      ancestor.name &&
-      (ts.isIdentifier(ancestor.name) || ts.isStringLiteral(ancestor.name))
-    ) {
+function enclosingName(ancestors: readonly OxcNode[]): string {
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const ancestor = ancestors[i]!;
+    if (ancestor.type === "FunctionDeclaration" || ancestor.type === "ClassDeclaration") {
+      const id = ancestor.id as OxcNode | null | undefined;
+      if (id?.type === "Identifier") return id.name as string;
+    } else if (ancestor.type === "VariableDeclarator") {
+      const id = ancestor.id as OxcNode | undefined;
+      if (id?.type === "Identifier") return id.name as string;
+    } else if (ancestor.type === "MethodDefinition") {
+      const name = propertyName(ancestor);
+      if (name) return name;
+    } else if (ancestor.type === "Property" && ancestor.kind === "init" && !ancestor.shorthand) {
+      const name = propertyName(ancestor);
+      if (!name) continue;
       // A `role:` property names itself; look past it for the owner.
-      if (ts.isPropertyAssignment(ancestor) && propertyName(ancestor.name) === "role") continue;
-      return ancestor.name.text;
+      if (!ancestor.method && name === "role") continue;
+      return name;
     }
   }
   return "<module>";
@@ -814,20 +906,36 @@ function mayHaveHandSetRole(file: string, source: string, hasEscape: boolean): b
 function checkHandSetRoleNode(
   file: string,
   source: string,
-  ast: ts.SourceFile,
-  node: ts.Node,
+  ast: ParsedOxcFile,
+  node: OxcNode,
+  ancestors: readonly OxcNode[],
   findings: Finding[],
 ): void {
-  let value: ts.Expression | undefined;
+  let value: OxcNode | undefined;
   let host: string | undefined;
-  if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === "role" && node.initializer) {
-    const candidate = ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer;
-    if (candidate && ts.isExpression(candidate)) {
+  if (
+    node.type === "JSXAttribute" &&
+    (node.name as OxcNode | undefined)?.type === "JSXIdentifier" &&
+    (node.name as OxcNode).name === "role" &&
+    node.value
+  ) {
+    const rawVal = node.value as OxcNode;
+    const candidate = rawVal.type === "JSXExpressionContainer" ? (rawVal.expression as OxcNode | undefined) : rawVal;
+    if (candidate && candidate.type !== "JSXEmptyExpression") {
       value = candidate;
-      host = jsxName(node.parent.parent.tagName);
+      const opening = ancestors[ancestors.length - 1];
+      if (opening?.type === "JSXOpeningElement") {
+        host = jsxName(opening.name as OxcNode, source);
+      }
     }
-  } else if (ts.isPropertyAssignment(node) && propertyName(node.name) === "role") {
-    value = node.initializer;
+  } else if (
+    node.type === "Property" &&
+    node.kind === "init" &&
+    !node.shorthand &&
+    !node.method &&
+    propertyName(node) === "role"
+  ) {
+    value = node.value as OxcNode;
     host = "props";
   }
   if (!value || !host) return;
@@ -838,9 +946,10 @@ function checkHandSetRoleNode(
         "hand-set-role",
         file,
         source,
-        node.getStart(ast),
-        `${role}|${host}|${enclosingName(node)}`,
+        node.start,
+        `${role}|${host}|${enclosingName(ancestors)}`,
         `hand-set role="${role}" outside src/ui/; use the ui/ component (Menu, Select, Listbox, Combobox, Dialog, Tabs) that owns its keyboard and focus contract`,
+        ast,
       ),
     );
   }
@@ -850,11 +959,9 @@ export function findHandSetRoles(file: string, source: string): Finding[] {
   if (!mayHaveHandSetRole(file, source, STRING_CHAR_ESCAPE.test(source))) return [];
   const ast = parseSource(file, source);
   const findings: Finding[] = [];
-  const visit = (node: ts.Node) => {
-    checkHandSetRoleNode(file, source, ast, node, findings);
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
+    checkHandSetRoleNode(file, source, ast, node, ancestors, findings);
+  });
   return findings;
 }
 
@@ -948,19 +1055,17 @@ function scanFileWithHints(
   const hardCodedAgentIcons: Finding[] = [];
   const handSetRoles: Finding[] = [];
   const needCopy = runNarration || runMultiSpace;
-  const visit = (node: ts.Node) => {
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
     if (needCopy) {
-      const copy = candidateCopy(node, translations);
+      const copy = candidateCopy(node, ancestors, source, translations);
       if (runNarration) checkNarrationCopy(file, source, ast, node, copy, narration);
       if (runMultiSpace) checkMultiSpaceCopy(file, source, ast, node, copy, spaces);
     }
-    if (runRedundantOpen) checkRedundantOpenNode(file, source, ast, node, translations, redundantOpen);
+    if (runRedundantOpen) checkRedundantOpenNode(file, source, ast, node, ancestors, translations, redundantOpen);
     if (runRepeatedLeading) checkRepeatedLeadingNode(file, source, ast, node, translations, repeatedLeading);
-    if (runHardCodedAgentIcons) checkHardCodedAgentIconNode(file, source, ast, node, hardCodedAgentIcons);
-    if (runHandSetRoles) checkHandSetRoleNode(file, source, ast, node, handSetRoles);
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+    if (runHardCodedAgentIcons) checkHardCodedAgentIconNode(file, source, ast, node, ancestors, hardCodedAgentIcons);
+    if (runHandSetRoles) checkHandSetRoleNode(file, source, ast, node, ancestors, handSetRoles);
+  });
   return [...narration, ...redundantOpen, ...spaces, ...repeatedLeading, ...hardCodedAgentIcons, ...handSetRoles];
 }
 
@@ -1047,9 +1152,65 @@ export function shrinkAllowlist(allowlist: AllowlistEntry[], stale: AllowlistEnt
   });
 }
 
-function main(): void {
+const WORKER_TAG = "check-ui-review";
+
+function scanUiReviewBatch(
+  batch: readonly IndexedItem<string>[],
+  translations: Map<string, string>,
+  hints: TranslationHints,
+): Array<[number, Finding[]]> {
+  const out: Array<[number, Finding[]]> = [];
+  for (const { index, item: file } of batch) {
+    const findings = scanFileWithHints(file, readFileSync(file, "utf8"), translations, hints);
+    if (findings.length) out.push([index, findings]);
+  }
+  return out;
+}
+
+export async function scanTreeAsync(root = SOURCE_ROOT, allowlist = loadAllowlist()): Promise<ScanResult> {
+  const files = sourceFiles(root);
+  const translations = new Map<string, string>();
+  const xcstringsFindings = new Map<number, Finding[]>();
+  const nonXcstrings: IndexedItem<string>[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i]!;
+    if (!file.endsWith(".xcstrings")) {
+      nonXcstrings.push({ index: i, item: file });
+      continue;
+    }
+    const text = readFileSync(file, "utf8");
+    for (const [key, value] of translationMap(file, text)) translations.set(key, value);
+    // Collect xcstrings findings after full map is loaded? xcstrings scanFileWithHints does not use translations.
+    const f = scanFileWithHints(file, text, translations, {
+      hasNarration: false,
+      hasOpen: false,
+      hasMultiSpace: false,
+      hasTypeLabel: false,
+    });
+    if (f.length) xcstringsFindings.set(i, f);
+  }
+  const hints = computeTranslationHints(translations);
+  const workerEntries = await runOxcWorkers({
+    scriptUrl: import.meta.url,
+    tag: WORKER_TAG,
+    items: nonXcstrings.map((entry) => entry.item),
+    extra: { translationsEntries: [...translations.entries()], hints },
+    runInline: (batch) => scanUiReviewBatch(batch, translations, hints),
+    merge: (parts) => parts.flat(),
+  });
+  // Map worker indices (relative to nonXcstrings) back to original `files` order.
+  const allIndexed: Array<[number, Finding[]]> = [...xcstringsFindings.entries()];
+  for (const [subIndex, findings] of workerEntries) {
+    allIndexed.push([nonXcstrings[subIndex]!.index, findings]);
+  }
+  allIndexed.sort((a, b) => a[0] - b[0]);
+  const findings = allIndexed.flatMap(([, items]) => items);
+  return classifyFindings(findings, allowlist);
+}
+
+async function main(): Promise<void> {
   const allowlist = loadAllowlist();
-  const result = scanTree(SOURCE_ROOT, allowlist);
+  const result = await scanTreeAsync(SOURCE_ROOT, allowlist);
   if (process.argv.includes("--shrink-allowlist")) {
     const kept = shrinkAllowlist(allowlist, result.staleAllowlist);
     writeFileSync(ALLOWLIST, kept.map((entry) => JSON.stringify(entry)).join("\n") + (kept.length ? "\n" : ""));
@@ -1087,4 +1248,20 @@ function main(): void {
   }
 }
 
-if (import.meta.main) main();
+if (
+  !isMainThread &&
+  parentPort &&
+  workerData &&
+  typeof workerData === "object" &&
+  (workerData as { __oxcWorker?: string }).__oxcWorker === WORKER_TAG
+) {
+  const { items, translationsEntries, hints } = workerData as {
+    items: IndexedItem<string>[];
+    translationsEntries: Array<[string, string]>;
+    hints: TranslationHints;
+  };
+  const translations = new Map<string, string>(translationsEntries);
+  parentPort.postMessage(scanUiReviewBatch(items, translations, hints));
+} else if (import.meta.main) {
+  await main();
+}
