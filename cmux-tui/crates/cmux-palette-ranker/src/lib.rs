@@ -19,6 +19,7 @@
 
 pub mod ffi;
 pub mod filter;
+pub mod nav;
 pub mod global_search;
 pub mod model;
 mod rank;
