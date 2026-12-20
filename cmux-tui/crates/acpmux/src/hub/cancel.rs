@@ -754,27 +754,27 @@ impl Hub {
         // Match and fence while holding the turn identity lock. A workflow's stale
         // child record must not cancel a queued/person turn that replaced its prompt.
         let turn = {
+            // Queue edits and Stop-index hydration can wait for the journal,
+            // and a journal writer can wait for turn. Always take turn last.
+            let _queue = if let Some((_, Replacement::Queued(id))) = &target {
+                let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if !queue.iter().any(|q| q.prompt_id == *id && q.sent_now)
+                    || self.prompt_is_stopped(session, id)?
+                {
+                    return Ok(());
+                }
+                Some(queue)
+            } else {
+                None
+            };
             let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
             if expected_prompt
                 .is_some_and(|expected| turn.as_ref().is_none_or(|turn| turn.prompt_id != expected))
+                || target.is_some_and(|(expected, _)| {
+                    turn.as_ref().is_none_or(|t| t.turn_id != expected)
+                })
             {
                 return Ok(());
-            }
-            // Linearize an interrupt with withdrawal and promotion of
-            // the next queued prompt. A stale interrupt cannot stop it.
-            if let Some((expected, source)) = target {
-                if turn.as_ref().is_none_or(|t| t.turn_id != expected) {
-                    return Ok(());
-                }
-                if let Replacement::Queued(id) = source {
-                    let queue =
-                        session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if !queue.iter().any(|q| q.prompt_id == id && q.sent_now)
-                        || self.prompt_is_stopped(session, id)?
-                    {
-                        return Ok(());
-                    }
-                }
             }
             // First: a prompt about to be written sees it (`turns.rs`).
             session.record_cancel(turn.as_ref().map(|t| t.turn_id.as_str()));

@@ -64,10 +64,11 @@ impl Hub {
                     "user_message"
                         if e.msg.get("steer").and_then(Value::as_bool) == Some(true)
                             && e.msg.get("hiddenContext").is_none()
-                            && field("turnId") == Some(turn_id)
-                            && let Some(id) = prompt_id
-                            && !settled.contains(&id) =>
+                            && field("turnId") == Some(turn_id) =>
                     {
+                        let Some(id) = prompt_id.filter(|id| !settled.contains(id)) else {
+                            return true;
+                        };
                         let images =
                             e.msg.get("images").and_then(Value::as_array).map_or(0, Vec::len);
                         let text = field("text").filter(|t| !t.trim().is_empty());
@@ -95,6 +96,39 @@ impl Hub {
                 .then_some(quote)
             })
             .collect()
+    }
+
+    /// Only the retry of an exited agent loses unread corrections. Take
+    /// the snapshot after admission, so a Stop during dispatch still wins.
+    pub(in crate::hub) fn quote_after_exit(
+        &self,
+        session: &Session,
+        cut: Option<&str>,
+        provenance: Option<&Value>,
+        blocks: &mut [Value],
+        text: &mut String,
+    ) -> bool {
+        let Some(turn) = cut else { return false };
+        if !provenance.is_some_and(|p| p["kind"] == "auto_resume" && p["reason"] == "agent_exited")
+        {
+            return false;
+        }
+        let unread = self.unread_steers(session, turn);
+        if unread.is_empty() {
+            return false;
+        }
+        let Some(block) = blocks
+            .iter_mut()
+            .find(|b| !crate::prompt_context::is_context(b) && b["text"].is_string())
+        else {
+            return false;
+        };
+        block["text"] = Value::String(with_unread(
+            block["text"].as_str().unwrap_or_default().to_owned(),
+            &unread,
+        ));
+        *text = super::super::session::prompt_text(blocks);
+        true
     }
 }
 

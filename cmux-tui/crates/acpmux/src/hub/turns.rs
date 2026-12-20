@@ -617,7 +617,7 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
-        let text = prompt_text(&blocks);
+        let mut text = prompt_text(&blocks);
         // A subagent retry waits out Claude Code's own turn (`subagent_retry.rs`); a person's
         // never waits: `start_turn` refuses it then.
         if !no_queue {
@@ -727,9 +727,10 @@ impl Hub {
                 let _ = release.await;
             }
         }
-        // An agent message's turn takes the agent messages waiting behind it (`digest.rs`), once
-        // the turn has started, so none leaves the queue for a turn that never runs. A forum push
-        // is no agent's message: it never leads one.
+        let cut = fired.and(after_turn.as_deref());
+        let origin = provenance.as_ref();
+        let quoted = self.quote_after_exit(session, cut, origin, &mut blocks, &mut text);
+        // Take waiting agent messages only after their leading turn starts.
         let parts = self.take_joined(session, &run, &prompt_id, &turn_id, joined);
         // The message that leads it goes back with them when the account's limit refuses the
         // turn before its model read it (`digest.rs` `requeue_unread`).
@@ -763,7 +764,7 @@ impl Hub {
         // Another agent's message leaves its sender and words, not its envelope (`prompt_line.rs`).
         let line = super::prompt_line::prompt_line(&text, client, provenance.as_ref());
         // A turn that took in the messages behind its own shows them all, as its last prompt does.
-        if digested
+        if (digested || quoted)
             && let Some(t) = session.turn.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
             && t.turn_id == turn_id
         {

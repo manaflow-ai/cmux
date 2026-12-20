@@ -577,6 +577,16 @@ async fn a_targeted_stop_keeps_a_dequeued_steer_withdrawn_after_its_wrapper_exit
     ] {
         hub.append(&session, "mux", kind, msg);
     }
+    let first = hub.prompt_outcome(&session, "change").await.unwrap();
+    assert_eq!(first["_meta"]["acpmux"]["status"], "withdrawn", "{first}");
+    // The stop writer scans the queue after persisting the prompt root.
+    // The wrapper can finish its refusal before that scan completes.
+    hub.append(
+        &session,
+        "mux",
+        "turn_stop_requested",
+        json!({"turnId":"later","promptId":"change"}),
+    );
     let status = hub.prompt_outcome(&session, "change").await.unwrap();
     assert_eq!(status["_meta"]["acpmux"]["status"], "withdrawn", "{status}");
     hub.shutdown_all().await;

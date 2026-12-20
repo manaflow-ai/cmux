@@ -533,6 +533,7 @@ impl Hub {
                 if rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)
                     && !started
                     && ended.is_none()
+                    && refused_steer.is_none()
                 {
                     turn_id = Some(id.to_owned());
                 }

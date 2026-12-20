@@ -279,6 +279,9 @@ impl Hub {
             return;
         }
         let mut provenance = json!({"kind": "auto_resume", "promptId": root, "attempt": attempt, "turnId": cut_turn});
+        if reason == "agent_exited" {
+            provenance.set("reason", json!(reason));
+        }
         if let Some(from) = cut.from {
             provenance.set("from", json!(from));
         }
@@ -302,13 +305,8 @@ impl Hub {
             ..PromptOptions::default()
         };
         // A cut `/compact` goes again as itself: the chat still needs compacting.
-        let mut text =
+        let text =
             cut.slash.map_or_else(|| continue_text_for(session, cut.error, reason), str::to_owned);
-        // A dead agent took the steers it had not read with it (`unread_steers.rs`). A live one
-        // still holds them and runs them itself (`carried_turn.rs`).
-        if reason == "agent_exited" {
-            text = unread_steers::with_unread(text, &self.unread_steers(session, cut_turn));
-        }
         let blocks = vec![json!({"type": "text", "text": text})];
         // An agent sent through an earlier daemon's vault egress proxy cannot reach it
         // (`ECONNREFUSED`, or a CA it does not trust): retrying in that process fails the same

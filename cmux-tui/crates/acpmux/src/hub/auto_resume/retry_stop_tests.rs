@@ -93,3 +93,61 @@ fn a_hidden_correction_without_a_receipt_is_never_quoted_as_a_complete_command()
     hub.append(&session, "mux", "agent_exited", json!({"turnId":"cut"}));
     assert!(hub.unread_steers(&session, "cut").is_empty());
 }
+
+#[tokio::test]
+async fn an_exited_agent_retry_drops_a_correction_stopped_during_admission() {
+    let (hub, session) = live_retry_chat().await;
+    hub.append(&session, "mux", "turn_started", json!({"turnId":"cut","promptId":"original"}));
+    for id in ["correction-one", "correction-two"] {
+        hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"steer":true,"turnId":"cut","promptId":id,"text":id}),
+        );
+    }
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId":"cut","promptId":"original","status":"failed","errorText":"agent process closed"
+    }));
+    hub.set_waiting_for_test(&session, "cut", RetryReason::Transport);
+    let (entered, wait) = tokio::sync::oneshot::channel();
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *hub.prompt_admission_seam.lock().unwrap() = Some((entered, gate));
+    let retry = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            hub.auto_resume(
+                &session,
+                CutTurn {
+                    from: None,
+                    prompt_id: "original",
+                    turn_id: "cut",
+                    control: Control::Local,
+                    device: None,
+                    trust_gate: false,
+                    error: "agent process closed",
+                    not_before: None,
+                    slash: None,
+                },
+                1,
+                None,
+            )
+            .await;
+        })
+    };
+    let bound = Duration::from_secs(8);
+    tokio::time::timeout(bound, wait).await.unwrap().unwrap();
+    hub.stop_cancelled_prompt(&session, "correction-one").await;
+    release.send(()).unwrap();
+    tokio::time::timeout(bound, retry).await.unwrap().unwrap();
+    let rows = hub.events(&session.id, 0, 1000).unwrap();
+    let retries: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "user_message" && r.msg["promptId"] == "original~resume-1")
+        .collect();
+    assert_eq!(retries.len(), 1, "retry record missing or duplicated: {rows:?}");
+    let text = retries[0].msg["text"].as_str().unwrap();
+    assert!(text.contains("correction-two"), "{text}");
+    assert!(!text.contains("correction-one"), "{text}");
+    hub.shutdown_all().await;
+}
