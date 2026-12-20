@@ -274,7 +274,10 @@ impl Brain {
             };
             let reply_text =
                 self.reply_framed(Some(summary), conversation, &message, parent_msg, &text);
-            let labelled = if self.settings.membership.local_side {
+            let sender = self.settings.membership.agent_sender(summary, &message);
+            let labelled = if let Some(sender) = &sender {
+                labelled_agent(summary, &sender.name, &reply_text)
+            } else if self.settings.membership.local_side {
                 labelled_from(
                     summary,
                     &message.author,
@@ -308,13 +311,12 @@ impl Brain {
                 .filter(|p| p.kind == cmux_conversation::ParticipantKind::Human)
                 .and_then(|p| p.person.as_deref())
                 .filter(|id| *id != cmux_chief::rules::USER_LOCAL);
-            let from = super::inbox::message_from(summary, &message);
+            let from = super::inbox::message_from(summary, &message, sender.is_some());
             self.trace.emit(
                 "usage.message",
                 serde_json::json!({"id": message.id, "person": person, "from": from,
                     "images": has_images, "files": has_files, "remote": false, "side": true}),
             );
-            let sender = self.settings.membership.agent_sender(summary, &message);
             let relay = sender
                 .as_ref()
                 .filter(|s| self.chief.trusts_agent(&s.name))
@@ -434,6 +436,12 @@ fn labelled_from(summary: &Summary, author: &str, text: &str, owner: &str) -> St
     format!("{head} from {kind} \"{name}\"] {text}")
 }
 
+fn labelled_agent(summary: &Summary, name: &str, text: &str) -> String {
+    let base = labelled(summary, "");
+    let head = base.trim_end().trim_end_matches(']');
+    format!("{head} from agent \"{}\"] {text}", clean_label(name))
+}
+
 /// Longest title (characters) in a side message's label.
 const LABEL_TITLE_CHARS: usize = 80;
 
@@ -482,6 +490,61 @@ mod owner_label_tests {
             ]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn an_agent_report_is_never_the_person_in_a_transcript_or_a_side_label() {
+        let s = summary();
+        let mut m: cmux_conversation::Message = serde_json::from_value(json!({
+            "id":"msg_1","conversation":"conv_launch","seq":1,"author":"user_local",
+            "client_msg_id":"agent~Basil~result~~x",
+            "parts":[{"type":"text","text":"[from Basil] on task"}],
+            "created_at":"2026-10-26T00:00:00Z","reactions":[]
+        }))
+        .unwrap();
+        let show = |m: &cmux_conversation::Message| {
+            super::super::transcript::render(m, Some(&s), "agent_mux", "user_local", None, &|_| {
+                None
+            })
+        };
+        assert_eq!(
+            super::labelled_agent(&s, "Basil", "on task"),
+            "[in conv conv_launch \"Launch\" from agent \"Basil\"] on task"
+        );
+        let header = show(&m);
+        assert!(
+            header.lines().next().unwrap().contains("Basil (agent)"),
+            "{header}"
+        );
+        m.author = "user_leo".into();
+        let label = show(&m);
+        let first = label.lines().next().unwrap();
+        assert!(first.contains("Leo (user_leo)"), "{first}");
+        assert!(first.contains("unverified agent"), "{first}");
+        assert!(!first.contains("Basil"), "{first}");
+        m.author = "user_local".into();
+        m.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+        m.reply_to = Some(cmux_conversation::PartRef {
+            message_id: "root".into(),
+            part_index: 0,
+        });
+        assert!(
+            show(&m)
+                .lines()
+                .next()
+                .unwrap()
+                .contains("Lawrence (user_local)")
+        );
+        m.thread_root = Some("root".into());
+        assert!(show(&m).lines().next().unwrap().contains("acpmux (agent)"));
+        m.client_msg_id = "cli-person-1234567890abcdef1234567890abcdef".into();
+        assert!(
+            show(&m)
+                .lines()
+                .next()
+                .unwrap()
+                .contains("Lawrence (user_local)")
+        );
     }
 
     #[test]

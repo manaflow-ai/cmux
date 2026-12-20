@@ -902,6 +902,12 @@ export class SettingsStore {
     await this.request("cmux.settings.server.pair", {});
   }
 
+  /** Settings > Mobile: Allow (macOS's prompt) or Open System Settings for one grant the iPhone needs, then re-reads the lists. */
+  async grantPhoneAccess(kind: string): Promise<void> {
+    await this.request("cmux.settings.phone_access.grant", { kind });
+    await this.refreshHost();
+  }
+
   /** Settings > Mobile: this Mac was removed; allows iPhone connections again, then re-reads the lists. */
   async allowPhonesAgain(): Promise<void> {
     await this.request("cmux.settings.mobile.allow_again", {});

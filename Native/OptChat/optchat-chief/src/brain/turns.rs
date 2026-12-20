@@ -2445,7 +2445,7 @@ fn source_name(source: &Source) -> &'static str {
         Source::Message { .. } => "human",
         Source::Child { .. } => "child",
         Source::Spawn(_) => "subagents",
-        Source::Note => "note",
+        Source::Note | Source::ReplyCheck { .. } => "note",
         Source::Peer { .. } => "peer_chief",
         Source::OwnerAction { .. } => "owner_action",
         Source::Resume { .. } => "resume",
@@ -2504,6 +2504,12 @@ pub(super) fn item(queued: &Queued) -> Item {
             requires_approval: *requires_approval,
             resume: true,
             cut: vec![queued.text.clone()],
+            ..Item::default()
+        },
+        Source::ReplyCheck { requires_approval } => Item {
+            images,
+            note: true,
+            requires_approval: *requires_approval,
             ..Item::default()
         },
         Source::Note => Item {
