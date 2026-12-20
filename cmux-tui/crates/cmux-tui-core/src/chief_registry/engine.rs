@@ -15,37 +15,6 @@ pub(crate) fn turn_harness_changed(before: Option<&str>, after: Option<&str>) ->
 }
 
 impl Engine {
-    /// A legacy record may predate the engine file mirror. Publish its
-    /// initial settings once. A concurrent profile or direct edit wins.
-    #[cfg(unix)]
-    pub(crate) fn seed_if_missing(&self, home: &std::path::Path) -> anyhow::Result<()> {
-        use std::fs::{self, DirBuilder, OpenOptions};
-        use std::io::{ErrorKind, Write};
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-
-        let dir = home.join("optchat");
-        let path = dir.join("engine.json");
-        if self == &Self::default() || path.try_exists()? {
-            return Ok(());
-        }
-        DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-        let tmp = dir.join(format!("engine-{}.tmp", uuid::Uuid::new_v4()));
-        let mut out = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
-        let result = (|| -> anyhow::Result<()> {
-            serde_json::to_writer_pretty(&mut out, self)?;
-            out.write_all(b"\n")?;
-            out.sync_all()?;
-            if let Err(error) = fs::hard_link(&tmp, path)
-                && error.kind() != ErrorKind::AlreadyExists
-            {
-                return Err(error.into());
-            }
-            Ok(())
-        })();
-        let _ = fs::remove_file(tmp);
-        result
-    }
-
     pub(crate) fn apply(&mut self, fields: &Map<String, Value>) {
         let choice = |v: &Value| {
             v.as_str()

@@ -72,29 +72,73 @@ pub(super) fn mirror(record: &ChiefRecord) {
     }
 }
 
-/// [`mirror`]'s write.
+// A profile may change while the supervisor is preparing the brain.
+// Serialize the read, merge and publish with profile updates.
+static FILE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(unix)]
+impl Engine {
+    /// Profiles created before turn mirroring may already have an
+    /// independent compactor. Keep any more recent turn choice intact.
+    pub(crate) fn seed_if_missing(&self, home: &Path) -> anyhow::Result<()> {
+        if self == &Self::default() {
+            return Ok(());
+        }
+        write_profile(&home.join("optchat/engine.json"), self, true)
+    }
+}
+
+/// The registry mirror fully replaces its turn fields on a profile edit.
 pub(super) fn write(path: &Path, engine: &Engine) -> anyhow::Result<()> {
-    let existing = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|value| value.as_object().cloned());
+    write_profile(path, engine, false)
+}
+
+fn write_profile(path: &Path, engine: &Engine, seed: bool) -> anyhow::Result<()> {
+    use std::io::ErrorKind;
+    let _guard = FILE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let existing: Option<Map<String, Value>> = match std::fs::read(path) {
+        Ok(bytes) => Some(serde_json::from_slice(&bytes)?),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if seed
+        && existing.as_ref().is_some_and(|current| {
+            ["harness", "model", "effort", "speed"].iter().any(|k| current.contains_key(*k))
+        })
+    {
+        return Ok(());
+    }
+    let create_only = seed && existing.is_none();
     let file = merged(existing, engine);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut out = options.open(&tmp)?;
-    let mut bytes = serde_json::to_vec_pretty(&Value::Object(file))?;
-    bytes.push(b'\n');
-    out.write_all(&bytes)?;
-    out.sync_all()?;
-    drop(out);
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    let result = (|| -> anyhow::Result<()> {
+        serde_json::to_writer_pretty(&mut out, &Value::Object(file))?;
+        out.write_all(b"\n")?;
+        out.sync_all()?;
+        drop(out);
+        if create_only {
+            if let Err(error) = std::fs::hard_link(&tmp, path)
+                && error.kind() != ErrorKind::AlreadyExists
+            {
+                return Err(error.into());
+            }
+        } else {
+            std::fs::rename(&tmp, path)?;
+        }
+        Ok(())
+    })();
+    if create_only || result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
 }
 
 #[cfg(test)]

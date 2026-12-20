@@ -88,3 +88,26 @@ fn a_legacy_profile_seeds_once_without_overwriting_a_subsequent_choice() {
     assert_eq!(std::fs::read(&path).unwrap(), next);
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+#[cfg(unix)]
+fn a_legacy_profile_preserves_an_existing_compactor_while_seeding_its_turn_route() {
+    let home = std::env::temp_dir().join(format!("chief-profile-{}", uuid::Uuid::new_v4()));
+    let path = home.join("optchat/engine.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        br#"{"compactor_harness":"claude","compactor_model":"independent","extra":7}"#,
+    )
+    .unwrap();
+    let profile = engine(Some("codex"), Some("astra"), Some("high"));
+    profile.seed_if_missing(&home).unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["harness"], "codex");
+    assert_eq!(saved["model"], "astra");
+    assert_eq!(saved["effort"], "high");
+    assert_eq!(saved["compactor_harness"], "claude");
+    assert_eq!(saved["compactor_model"], "independent");
+    assert_eq!(saved["extra"], 7);
+    std::fs::remove_dir_all(home).unwrap();
+}
