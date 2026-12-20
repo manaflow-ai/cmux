@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -33,7 +32,8 @@ enum NewTabNowPlaying {
     static var page = Page()
 
     /// Pushes `shown` to `player`'s pages (every agent page's, but a test's own player in tests).
-    static func show(_ shown: SidebarNowPlaying?, from source: any NowPlayingSource, to player: AgentPaneNowPlaying = .shared) {
+    static func show(_ shown: SidebarNowPlaying?, from source: any NowPlayingSource, to player: (any NewTabNowPlayingSink)?) {
+        guard let player else { return }
         player.onCommand = { [weak source] command in
             guard let source else { return }
             perform(command, on: source)
@@ -45,7 +45,7 @@ enum NewTabNowPlaying {
     }
 
     /// Runs a page's control: the transport on `source`, the menu's page items through ``page``.
-    static func perform(_ command: AgentPaneNowPlaying.Command, on source: any NowPlayingSource) {
+    static func perform(_ command: NewTabNowPlayingCommand, on source: any NowPlayingSource) {
         switch command {
         case .open: if let app = source.nowPlaying?.app { page.openApp(app.bundleIdentifier) }
         case .show(let shown): page.setShown(shown)
@@ -60,9 +60,9 @@ enum NewTabNowPlaying {
     }
 
     /// The card's track as the page draws it.
-    static func track(_ shown: SidebarNowPlaying, artwork: String?) -> AgentPaneNowPlaying.Track {
+    static func track(_ shown: SidebarNowPlaying, artwork: String?) -> NewTabNowPlayingTrack {
         let labels = shown.labels
-        return AgentPaneNowPlaying.Track(
+        return NewTabNowPlayingTrack(
             title: shown.title, artist: shown.artist, artwork: artwork, isPlaying: shown.isPlaying, position: shown.position,
             duration: shown.duration, rate: shown.rate, positionDate: shown.positionDate, canPrevious: shown.canPrevious,
             canNext: shown.canNext,
@@ -71,7 +71,7 @@ enum NewTabNowPlaying {
     }
 
     /// The transport control a page's command is, nil for the menu's page items.
-    static func sidebarCommand(_ command: AgentPaneNowPlaying.Command) -> SidebarNowPlayingCommand? {
+    static func sidebarCommand(_ command: NewTabNowPlayingCommand) -> SidebarNowPlayingCommand? {
         switch command {
         case .playPause: .playPause
         case .previous: .previous

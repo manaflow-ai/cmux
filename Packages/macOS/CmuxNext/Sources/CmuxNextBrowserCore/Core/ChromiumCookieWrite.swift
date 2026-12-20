@@ -46,14 +46,14 @@ public nonisolated struct ChromiumCookieWrite: Sendable, Equatable, CustomString
     public var description: String { "ChromiumCookieWrite(\(name) @ \(domain)\(path), value: <redacted>)" }
 
     /// Microseconds since 1601-01-01 (`cef_basetime_t`), as a decimal string.
-    static func baseTime(_ date: Date?) -> String {
+    public static func baseTime(_ date: Date?) -> String {
         guard let date else { return "0" }
         return String(microseconds(since1601: date))
     }
 
     /// `date` in microseconds since 1601-01-01, held to the Int64 range: another browser's files
     /// carry far-future expiries (a raw double or Int64), and `Int64(_:)` of those traps.
-    static func microseconds(since1601 date: Date) -> Int64 {
+    public static func microseconds(since1601 date: Date) -> Int64 {
         let microseconds = (date.timeIntervalSince1970 + 11_644_473_600) * 1_000_000
         guard !microseconds.isNaN else { return 0 }
         return Int64(min(max(microseconds, -9.2e18), 9.2e18))
@@ -89,7 +89,7 @@ public nonisolated struct ChromiumCookieWriteResult: Sendable, Equatable {
     }
 
     /// Parses the shim's reply `{"written","rejected"}`.
-    static func parse(_ json: String) -> ChromiumCookieWriteResult? {
+    public static func parse(_ json: String) -> ChromiumCookieWriteResult? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let written = object["written"] as? Int, let rejected = object["rejected"] as? Int else { return nil }
         return ChromiumCookieWriteResult(written: written, rejected: rejected)
