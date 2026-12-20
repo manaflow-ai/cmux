@@ -47,7 +47,7 @@ pub const LEASED_CODE: &str = "window_leased";
 pub const IDLE: Duration = Duration::from_secs(10 * 60);
 
 /// The longest an acting call's `wait_ms` waits for a held window.
-pub const MAX_WAIT: Duration = Duration::from_secs(120);
+pub const MAX_WAIT: Duration = crate::limits::LEASE_MAX_WAIT;
 
 /// A waiting call looks at its own stop this often (the window freeing wakes
 /// it at once; this is only for the person's Stop of the waiting agent).

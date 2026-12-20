@@ -10,15 +10,123 @@ description = "What a cmux host lets the agent pane page send to acpmux: the met
 [lints]
 workspace = true
 
+[features]
+default = ["full"]
+# Daemon-side build identity, home/share rules, model-id check, and acpmux socket layout
+# (`environment`), skipping `regex`, `serde`/`serde_json`, `sha2`, and Unicode tables.
+daemon = ["dep:cmux-unix-socket"]
+# Full agent-pane policy, FFI, JSON validation, gesture tickets, and socket helpers.
+full = [
+    "daemon",
+    "dep:regex",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:unicode-normalization",
+    "dep:unicode-segmentation",
+]
+
 [dependencies]
 # The longest socket path every platform binds (environment.rs).
 # A literal path, as every app FFI crate names an in-tree crate: check-app-ffi-pin.sh follows only `path =`.
-cmux-unix-socket = { path = "../cmux-unix-socket" }
-serde.workspace = true
-serde_json.workspace = true
-regex.workspace = true
+cmux-unix-socket = { path = "../cmux-unix-socket", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
 # The digest a gesture ticket binds a question's answers by (src/canonical.rs).
-sha2.workspace = true
-unicode-normalization.workspace = true
+sha2 = { workspace = true, optional = true }
+unicode-normalization = { workspace = true, optional = true }
 # Swift's String.count and prefix(n) count grapheme clusters (src/page_request.rs).
-unicode-segmentation.workspace = true
+unicode-segmentation = { workspace = true, optional = true }
+
+[[test]]
+name = "act_as_me"
+required-features = ["full"]
+
+[[test]]
+name = "agent_pane_tunables"
+required-features = ["full"]
+
+[[test]]
+name = "answer_ticket_boundary"
+required-features = ["full"]
+
+[[test]]
+name = "check_frame_op"
+required-features = ["full"]
+
+[[test]]
+name = "click_only"
+required-features = ["full"]
+
+[[test]]
+name = "context"
+required-features = ["full"]
+
+[[test]]
+name = "ffi"
+required-features = ["full"]
+
+[[test]]
+name = "ffi_bench"
+required-features = ["full"]
+
+[[test]]
+name = "frame_refusal_parity"
+required-features = ["full"]
+
+[[test]]
+name = "gesture_pick"
+required-features = ["full"]
+
+[[test]]
+name = "handshake_reply"
+required-features = ["full"]
+
+[[test]]
+name = "page_request"
+required-features = ["full"]
+
+[[test]]
+name = "parity"
+required-features = ["full"]
+
+[[test]]
+name = "path_policy"
+required-features = ["full"]
+
+[[test]]
+name = "pull_request"
+required-features = ["full"]
+
+[[test]]
+name = "races"
+required-features = ["full"]
+
+[[test]]
+name = "reply_shapes"
+required-features = ["full"]
+
+[[test]]
+name = "session_routing"
+required-features = ["full"]
+
+[[test]]
+name = "socket_alias"
+required-features = ["full"]
+
+[[test]]
+name = "state_snapshot"
+required-features = ["full"]
+
+[[test]]
+name = "swift"
+required-features = ["full"]
+
+[[test]]
+name = "typescript"
+required-features = ["full"]
+
+[[test]]
+name = "unknown_params"
+required-features = ["full"]

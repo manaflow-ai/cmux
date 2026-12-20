@@ -112,6 +112,6 @@ pub fn stopped_in_flight(acted: bool) -> ToolOutput {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 #[path = "stop_tests.rs"]
 mod tests;

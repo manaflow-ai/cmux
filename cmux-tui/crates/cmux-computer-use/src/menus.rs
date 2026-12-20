@@ -11,13 +11,14 @@
 //! open in the background (the app's menu bar is the frontmost app's).
 //!
 //! An open menu belongs to the app that opened it, and the deny list holds
-//! inside it through the same [`MenuGuard`] as the menu bar: an item that
+//! inside it through the same `MenuGuard` as the menu bar: an item that
 //! would launch, open or hand data to a denied or protected app (Open With,
 //! Services, Recent Items, or any item whose title names one) is hidden from
 //! the tree and refused on press, the same as that app's windows.
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "engine")]
 use crate::desktop::MenuGuard;
 
 /// `computerUse.menus`.
@@ -64,7 +65,7 @@ impl MenuMode {
 }
 
 /// What a desktop needs to decide about menus: the setting. (The deny list
-/// reaches menus through the desktop's [`MenuGuard`].)
+/// reaches menus through the desktop's `MenuGuard`.)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuPolicy {
     pub mode: MenuMode,
@@ -77,6 +78,7 @@ impl MenuPolicy {
 }
 
 /// The longest app name, in words, a menu title is searched for.
+#[cfg(feature = "engine")]
 const NAME_WORDS: usize = 4;
 
 /// Whether some run of whole words in `title` names an app the guard blocks
@@ -85,6 +87,7 @@ const NAME_WORDS: usize = 4;
 /// of the installed apps with a display name (none for an unknown name);
 /// while it cannot answer yet (None), the item counts as blocked, whatever
 /// the deny list (the protected apps always apply).
+#[cfg(feature = "engine")]
 pub fn title_names_blocked_app(
     guard: &dyn MenuGuard,
     title: &str,
@@ -394,6 +397,6 @@ pub fn not_found(wanted: &str, found: &ItemMatch, titles: &[String]) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 #[path = "menus_tests.rs"]
 mod tests;

@@ -119,7 +119,7 @@ pub struct PolicyConfig {
     /// (`computerUse.menus`, [`crate::menus`]).
     pub menus: crate::menus::MenuMode,
     /// Show a live view of the window an agent drives in its cmux surface
-    /// (`computerUse.livePreview`, [`crate::preview`]).
+    /// (`computerUse.livePreview`, `crate::preview`).
     pub live_preview: bool,
     /// While the screen is locked, app and window lists, window captures and
     /// background input to a window go on (`computerUse.whileLocked`,
@@ -127,7 +127,7 @@ pub struct PolicyConfig {
     pub while_locked: bool,
     /// `list_alerts` and `dismiss_alert` work: system alerts are read through
     /// accessibility and put off by a known button (`computerUse.alerts`,
-    /// [`crate::alerts`]); off, both are refused. Every other tool refuses
+    /// `crate::alerts`); off, both are refused. Every other tool refuses
     /// those processes either way.
     pub alerts: bool,
 }

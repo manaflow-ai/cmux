@@ -32,7 +32,8 @@ cmux-json.workspace = true
 cmux-panic-log.workspace = true
 # Locks that unlock before they close (a forked child keeps none).
 cmux-file-lock.workspace = true
-cmux-agent-pane-policy.workspace = true
+# Build identity, home/share rules, model-id check, and socket layout (`daemon`): skip regex/serde/sha2/unicode.
+cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy", default-features = false, features = ["daemon"] }
 # The hybrid stream of agent CLI terminals (server/agent_cli_hybrid.rs).
 cmux-agent-cli-render = { path = "../cmux-agent-cli-render" }
 ghostty-vt.workspace = true

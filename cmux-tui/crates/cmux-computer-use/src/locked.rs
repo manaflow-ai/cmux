@@ -7,7 +7,7 @@
 //! but `status` is refused with [`CODE`] while the screen is locked, before it
 //! reads or posts anything (the bridge maps the code to one typed state,
 //! cmux#48175). The engine reads the lock before every call
-//! ([`crate::desktop::Desktop::screen_locked`]), and a batch before each step.
+//! (`crate::desktop::Desktop::screen_locked`), and a batch before each step.
 //!
 //! What still works on a locked Mac (measured in a macOS 26 guest, cmux#46147
 //! step 78eda65e): a window's own capture by its window id returns the live
@@ -212,6 +212,6 @@ pub fn session_screen_locked() -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine"))]
 #[path = "locked_tests.rs"]
 mod tests;

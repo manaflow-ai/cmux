@@ -2,8 +2,11 @@ use std::fmt;
 
 use serde_json::{Value, json};
 
+#[cfg(feature = "engine")]
 use crate::desktop::DesktopError;
-use crate::policy::{OriginKind, Refusal, TargetApp};
+use crate::policy::OriginKind;
+#[cfg(feature = "engine")]
+use crate::policy::{Refusal, TargetApp};
 
 /// Who is calling.
 #[derive(Clone)]
@@ -76,9 +79,11 @@ impl ToolOutput {
             png_base64: None,
         }
     }
+    #[cfg(feature = "engine")]
     pub(crate) fn refused(refusal: &Refusal, app: Option<&TargetApp>) -> Self {
         Self::error(refusal.code(), refusal.message(app))
     }
+    #[cfg(feature = "engine")]
     pub(crate) fn desktop(e: &DesktopError) -> Self {
         Self::error(e.code(), e.to_string())
     }
@@ -151,3 +156,45 @@ fn project_mcp_body<'a>(
 #[cfg(test)]
 #[path = "engine_types_tests.rs"]
 mod tests;
+
+/// The tools a `batch` may run (and `wait_for`, which only a batch has).
+pub(crate) const BATCHABLE: &[&str] =
+    &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
+
+/// Most characters of an agent label shown to the person.
+pub const LABEL_MAX_CHARS: usize = 60;
+
+/// An agent label fit to show the person: no control characters, one line,
+/// at most [`LABEL_MAX_CHARS`] characters, never empty.
+pub fn safe_label(label: &str) -> String {
+    let mut out = String::new();
+    let mut space = false;
+    for c in label.chars() {
+        if c.is_control() || c.is_whitespace() {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(c);
+    }
+    let mut out: String = out.chars().take(LABEL_MAX_CHARS).collect();
+    if label.chars().filter(|c| !c.is_control()).count() > LABEL_MAX_CHARS {
+        out.pop();
+        out.push('\u{2026}');
+    }
+    if out.is_empty() { "Agent".into() } else { out }
+}
+
+/// Inserts `key = value` into a JSON object (a `Null` target becomes an empty object first),
+/// without panicking on any other value: a non-object is left as it is.
+pub(crate) fn set_key(target: &mut Value, key: &str, value: Value) {
+    if target.is_null() {
+        *target = Value::Object(serde_json::Map::new());
+    }
+    if let Value::Object(map) = target {
+        map.insert(key.to_string(), value);
+    }
+}

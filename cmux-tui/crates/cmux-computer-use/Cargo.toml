@@ -14,9 +14,19 @@ workspace = true
 
 [features]
 default = ["desktop", "server"]
-# The real platform desktops. Without it the crate is the engine only
-# (acpmux links it for the tool catalog and the wire types).
+# The full tool-execution engine, frame redaction/encoding (PNG + JPEG), and live preview.
+# Lean callers that only need the tool catalog, policy config, wire types, and client
+# (`acpmux`, `cmux-tui-core`) disable default features so they skip `png`, `jpeg-encoder`,
+# `base64`, and `libc`.
+engine = [
+    "dep:base64",
+    "dep:jpeg-encoder",
+    "dep:png",
+]
+# The real platform desktops.
 desktop = [
+    "engine",
+    "dep:libc",
     "dep:cmux-process",
     "dep:x11rb",
     "dep:zbus",
@@ -30,16 +40,20 @@ desktop = [
 ]
 # The worker side: the agent socket server (server.rs) and the worker's
 # control channel (worker.rs). acpmux and the daemon leave it off.
-server = ["dep:windows-sys"]
+server = [
+    "engine",
+    "dep:libc",
+    "dep:windows-sys",
+]
 
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-base64 = { workspace = true }
-png = { workspace = true }
+base64 = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 # The live preview's frames (preview_poll.rs), pure Rust.
-jpeg-encoder = { workspace = true }
-libc = { workspace = true }
+jpeg-encoder = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # Owned child processes: an app launched for the agent (linux) and bounded
@@ -109,3 +123,7 @@ features = [
 [[example]]
 name = "linux_live"
 required-features = ["desktop"]
+
+[[test]]
+name = "seeded_engine"
+required-features = ["engine"]

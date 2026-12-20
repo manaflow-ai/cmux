@@ -8,6 +8,7 @@ use crate::policy::Access;
 
 /// Reads a non-empty `app_id` argument, falling back to its `app` alias so callers passing
 /// `{"app": "Calculator"}` work identically to `{"app_id": "Calculator"}`.
+#[cfg(feature = "engine")]
 pub(crate) fn app_id_arg(args: &Value) -> Option<&str> {
     args.get("app_id")
         .and_then(Value::as_str)
@@ -16,6 +17,7 @@ pub(crate) fn app_id_arg(args: &Value) -> Option<&str> {
 }
 
 /// Like [`app_id_arg`], returning the `invalid_arguments` error expected by `launch_app`.
+#[cfg(feature = "engine")]
 pub(crate) fn need_app_id(args: &Value) -> Result<&str, crate::engine::ToolOutput> {
     app_id_arg(args)
         .ok_or_else(|| crate::engine::ToolOutput::error("invalid_arguments", "app_id is required"))
@@ -30,7 +32,7 @@ pub const TOOL_PREFIX: &str = "cu";
 /// (`CallContext::tag`). The bridge takes it out of the arguments and keeps it
 /// for the session's later calls.
 pub const CURSOR_TAG_ARG: &str = "cursor_tag";
-/// The acting calls' wait for a window another agent holds ([`crate::leases`]).
+/// The acting calls' wait for a window another agent holds (`crate::leases`).
 pub const WAIT_ARG: &str = "wait_ms";
 
 /// An agent cursor tag fit to show the person: one line of at most
@@ -56,7 +58,7 @@ pub const OBSERVES: &[&str] = &[
     "batch",
 ];
 
-/// The acting tools whose pre-action guards `force` skips ([`crate::observe::guards`]).
+/// The acting tools whose pre-action guards `force` skips (`crate::observe::guards`).
 pub const GUARDED: &[&str] = &["click", "type_text", "scroll", "set_value", "perform_action"];
 
 /// `format`: how a look comes back.
@@ -113,7 +115,7 @@ impl Tool {
             if self.acts() && props.contains_key("window_id") {
                 props.insert(
                     WAIT_ARG.into(),
-                    json!({"type": "integer", "minimum": 0, "maximum": crate::leases::MAX_WAIT.as_millis() as u64, "description": "When another agent holds the window (window_leased), wait up to this long for it instead of being refused at once; the call runs as soon as that agent's lease ends. Default 0: refused at once, naming the holder and when its lease expires."}),
+                    json!({"type": "integer", "minimum": 0, "maximum": crate::limits::LEASE_MAX_WAIT.as_millis() as u64, "description": "When another agent holds the window (window_leased), wait up to this long for it instead of being refused at once; the call runs as soon as that agent's lease ends. Default 0: refused at once, naming the holder and when its lease expires."}),
                 );
             }
             if self.acts() {
@@ -477,11 +479,11 @@ pub static TOOLS: &[Tool] = &[
             obj(
                 json!({
                     "action": {"type": "string", "enum": ["record", "start", "stop", "read"], "description": "record (the default): record for seconds and return the file. start, stop: a recording that runs between two calls. read: bytes of a finished recording."},
-                    "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::record::MAX_SECONDS, "description": "How long to record (action record)."},
-                    "max_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::record::MAX_SECONDS, "description": "action start: the recording ends by itself after this long (default 300)."},
+                    "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::limits::RECORD_MAX_SECONDS, "description": "How long to record (action record)."},
+                    "max_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::limits::RECORD_MAX_SECONDS, "description": "action start: the recording ends by itself after this long (default 300)."},
                     "display": {"type": "string", "description": "A display id; omit for the main display."},
-                    "fps": {"type": "integer", "minimum": 1, "maximum": crate::record::MAX_FPS, "description": "Frames per second to aim for (default 10)."},
-                    "max_edge": {"type": "integer", "minimum": crate::record::MIN_MAX_EDGE, "maximum": crate::record::MAX_MAX_EDGE, "description": "The picture's long edge in pixels at most (default 1920)."},
+                    "fps": {"type": "integer", "minimum": 1, "maximum": crate::limits::RECORD_MAX_FPS, "description": "Frames per second to aim for (default 10)."},
+                    "max_edge": {"type": "integer", "minimum": crate::limits::RECORD_MIN_MAX_EDGE, "maximum": crate::limits::RECORD_MAX_MAX_EDGE, "description": "The picture's long edge in pixels at most (default 1920)."},
                     "recording_id": {"type": "string", "description": "stop: the recording to stop (default: this session's). read: the finished recording to read."},
                     "offset": {"type": "integer", "minimum": 0, "description": "read: where to read from (the last next_offset)."},
                 }),

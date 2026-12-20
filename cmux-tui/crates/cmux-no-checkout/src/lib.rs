@@ -20,18 +20,42 @@
 //!
 //! The token is the GitHub App installation token cmux already mints for one repository (on a
 //! cmux Cloud machine, the Cloud agent's `POST /v1/integrations/github/token` through
-//! `cmux github`), handed in as a [`github::Token`]; it lives in memory only.
+//! `cmux github`), handed in as a `github::Token`; it lives in memory only.
 
+#[cfg(feature = "http")]
 pub mod github;
 #[cfg(all(unix, feature = "mock"))]
 pub mod mock;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "http"))]
 pub mod patch;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "http"))]
 pub mod remote;
 pub mod tier;
 
+#[cfg(feature = "http")]
 pub use github::{GitHub, GitWriter, Meter, Token};
-#[cfg(unix)]
+#[cfg(all(unix, feature = "http"))]
 pub use remote::{Projected, Remote};
 pub use tier::{Choice, Folder, Run, Task, Tier, choose};
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn http_feature_gates_network_and_runtime_deps() {
+        let manifest = include_str!("../Cargo.toml");
+        let deps =
+            manifest.split_once("[dependencies]").expect("Cargo.toml missing [dependencies]").1;
+        for dep in ["cmux-egress", "reqwest", "tokio", "cmux-process", "tempfile", "zeroize"] {
+            let needle = format!(""dep:{dep}"");
+            assert!(manifest.contains(&needle), "Cargo.toml must gate {dep} via {needle}");
+            let line = deps
+                .lines()
+                .find(|l| l.trim().starts_with(&format!("{dep} =")))
+                .unwrap_or_else(|| panic!("Cargo.toml missing {dep}"));
+            assert!(
+                line.contains("optional = true"),
+                "Cargo.toml {dep} must be optional = true so tier-only callers skip it: {line}"
+            );
+        }
+    }
+}

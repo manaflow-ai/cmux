@@ -32,15 +32,15 @@ use crate::session::Sessions;
 use crate::stop::Stops;
 
 /// No recording runs longer than this, whatever the caller asks.
-pub const MAX_SECONDS: f64 = 1800.0;
+pub const MAX_SECONDS: f64 = crate::limits::RECORD_MAX_SECONDS;
 /// `start` without `max_seconds`.
 pub const DEFAULT_MAX_SECONDS: f64 = 300.0;
 pub const DEFAULT_FPS: u32 = 10;
-pub const MAX_FPS: u32 = 30;
+pub const MAX_FPS: u32 = crate::limits::RECORD_MAX_FPS;
 /// The picture's long edge, in pixels, unless the caller asks otherwise.
 pub const DEFAULT_MAX_EDGE: u32 = 1920;
-pub const MIN_MAX_EDGE: u32 = 320;
-pub const MAX_MAX_EDGE: u32 = 3840;
+pub const MIN_MAX_EDGE: u32 = crate::limits::RECORD_MIN_MAX_EDGE;
+pub const MAX_MAX_EDGE: u32 = crate::limits::RECORD_MAX_MAX_EDGE;
 /// The bytes one `read` returns (base64 of it stays well under the 1 MiB a
 /// daemon reply may be).
 pub const READ_CHUNK: usize = 256 * 1024;
