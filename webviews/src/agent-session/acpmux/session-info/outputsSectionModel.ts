@@ -19,6 +19,19 @@ export type OutputArtifact = {
   readonly artifact: Artifact;
 };
 
+export function filesWithoutPreview<File extends { path: string; canonical?: string }>(
+  files: readonly File[],
+  documents: readonly OutputArtifact[],
+  existing: readonly { path: string; canonical?: string }[] = [],
+): readonly File[] {
+  if (!files.length || (!documents.length && !existing.length)) return files;
+  const key = (path: string) => path.replace(/^\/private\/(tmp|var)\//, "/$1/");
+  const paths = new Set<string>();
+  for (const file of existing) paths.add(key(file.canonical ?? file.path));
+  for (const { artifact } of documents) if (artifact.path) paths.add(key(artifact.path));
+  return paths.size ? files.filter((file) => !paths.has(key(file.canonical ?? file.path))) : files;
+}
+
 // All three selectors retain their result when an unrelated tail update leaves their inputs
 // unchanged. Cache the combined list by those results, not the transcript snapshot. Weak keys
 // also avoid retaining the last closed chat (including chats with no finished documents).

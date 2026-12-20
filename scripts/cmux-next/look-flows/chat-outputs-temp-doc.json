@@ -1,0 +1,84 @@
+{
+  "name": "chat-outputs-temp-doc",
+  "fakeHarness": {
+    "id": "claude"
+  },
+  "why": "An agent writes a Markdown document to /tmp and the file is later deleted: Session Info's Outputs should keep the document row (reopened from the chat's recorded write) instead of dropping it when the file disappears.",
+  "paths": [
+    "webviews/src/agent-session/acpmux/session-info/chatOutputs.ts",
+    "webviews/src/agent-session/acpmux/session-info/outputsSectionModel.ts",
+    "webviews/src/agent-session/acpmux/session-info/native/outputs.ts",
+    "webviews/src/agent-session/acpmux/conversation/artifactWrites.ts"
+  ],
+  "steps": [
+    {
+      "cmux": [
+        "settings",
+        "set",
+        "agent.sessionInfo",
+        "true"
+      ],
+      "name": "Make Session Info available"
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "chat": {
+        "prompt": "temp-doc: /tmp/cmux-look-outputs/look-plan.md",
+        "expect": "temp doc written",
+        "harness": "claude",
+        "show": true,
+        "timeout": 60
+      },
+      "name": "The agent writes a temporary Markdown document to /tmp"
+    },
+    {
+      "action": "agentPane.toggleSessionInfo",
+      "name": "Open Session Info (an action step requests focus, which the toggle needs)"
+    },
+    {
+      "wait": 2.5
+    },
+    {
+      "shot": "outputs-with-file"
+    },
+    {
+      "action": "agentPane.toggleSessionInfo",
+      "name": "Close Session Info so the composer has focus"
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "type": {
+        "text": "rm-file: /tmp/cmux-look-outputs/look-plan.md"
+      },
+      "name": "Ask the same chat to delete the temporary file"
+    },
+    {
+      "key": "return",
+      "name": "Send it"
+    },
+    {
+      "wait": 4.0,
+      "name": "The file is gone"
+    },
+    {
+      "action": "agentPane.toggleSessionInfo",
+      "name": "Open Session Info again"
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "shot": "outputs-after-file-deleted"
+    }
+  ],
+  "cleanup": [
+    {
+      "action": "closeTab",
+      "name": "Close the chat"
+    }
+  ]
+}

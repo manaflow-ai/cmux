@@ -55,6 +55,42 @@ test("a complete create opens its document", () => {
   ).toEqual(opened(newDoc));
 });
 
+const temporaryWrites: [string, string, Artifact["kind"], string][] = [
+  ["/tmp/notes.md", "md", "markdown", "# Notes"],
+  ["/private/tmp/plan.MARKDOWN", "markdown", "markdown", "# Plan"],
+  ["/var/tmp/map.svg", "svg", "svg", "<svg />"],
+  ["/private/var/folders/ab/cd/T/demo.jsx", "jsx", "html", "<main>Demo</main>"],
+  ["/tmp/demo.tsx", "tsx", "html", "export default () => <main>Demo</main>"],
+];
+
+test.each(temporaryWrites)("a completed temporary write keeps the recorded %s source", (path, lang, kind, code) => {
+  const expected = [{ path, lang, kind, code }];
+  expect(toolArtifacts(call({ diffs: [{ path, newText: code }] }))).toEqual(expected);
+  expect(toolArtifacts(call({ inputSummary: JSON.stringify({ file_path: path, content: code }) }))).toEqual(expected);
+  expect(toolArtifacts(call({ status: "failed", diffs: [{ path, newText: code }] }))).toEqual([]);
+  expect(toolArtifacts(call({ title: "Edit", diffs: [{ path, newText: code, fragment: true }] }))).toEqual([]);
+});
+
+test("canonical scratch paths count, but project source and ordinary edits stay out", () => {
+  const code = "<main>Demo</main>";
+  const path = "/private/tmp/demo.tsx";
+  expect(toolArtifacts(call({ diffs: [{ path: "demo.tsx", canonical: path, newText: code }] }))).toEqual([
+    { path, lang: "tsx", kind: "html", code },
+  ]);
+  for (const name of [
+    "/tmpx/demo.tsx",
+    "src/demo.jsx",
+    "README.md",
+    "/tmp/demo.ts",
+    "/tmp/chart.svg.ts",
+    "/private/var/db/demo.jsx",
+    "/var/folders/ab/cd/C/plan.md",
+    "/tmp/../repo/demo.tsx",
+  ])
+    expect(toolArtifacts(call({ diffs: [{ path: name, newText: code }] }))).toEqual([]);
+  expect(toolArtifacts(call({ title: "Edit", diffs: [{ path, newText: newDoc }] }))).toEqual([]);
+});
+
 test.each([
   ["Edit weather.html", { file_path: "weather.html", old_string: "<p>Rain</p>", new_string: "<p>Sunny</p>" }],
   ["edit", { filePath: "weather.html", oldString: "<p>Rain</p>", newString: "<p>Sunny</p>" }],
