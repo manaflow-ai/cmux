@@ -509,10 +509,9 @@ final class WindowManager {
 
     /// Prepare the first workspace off screen. The dedicated tour restores it on exit.
     private func waitsForLaunchTour(_ id: String) -> Bool {
-        guard startsInWorkspace, services.environment.immersiveOnboarding else { return false }
-        let tour = services.onboarding
-        guard !tour.immersiveFinishedThisLaunch, let demo = tour.immersiveDedicatedWindowID else { return false }
-        return id != demo && tour.immersiveController?.isPresented == true
+        guard startsInWorkspace, services.environment.immersiveOnboarding,
+              let demo = services.onboarding.immersiveDedicatedWindowID, id != demo else { return false }
+        return !services.onboarding.immersiveFinishedThisLaunch && services.onboarding.immersiveController?.isPresented == true
     }
 
     /// Orders a new window in without taking focus under no-activate.
