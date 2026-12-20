@@ -74,14 +74,21 @@ import Testing
         return (try #require(server), port)
     }
 
-    /// The events up to and including the first that `last` accepts (one iterator for the whole test).
-    static func events(_ iterator: inout AsyncStream<Event>.Iterator, until last: (Event) -> Bool) async -> [Event] {
-        var seen: [Event] = []
-        while let event = await iterator.next(isolation: #isolation) {
-            seen.append(event)
-            if last(event) { break }
+    /// One reader of a test's events for the whole test, off the main actor (the iterator never crosses
+    /// isolation; `next(isolation:)` needs macOS 15).
+    nonisolated final class EventReader: @unchecked Sendable { // crash-allow: one test awaits it at a time
+        private var iterator: AsyncStream<Event>.Iterator
+        init(_ events: AsyncStream<Event>) { iterator = events.makeAsyncIterator() }
+
+        /// The events up to and including the first that `last` accepts.
+        func until(_ last: @Sendable (Event) -> Bool) async -> [Event] {
+            var seen: [Event] = []
+            while let event = await iterator.next() {
+                seen.append(event)
+                if last(event) { break }
+            }
+            return seen
         }
-        return seen
     }
 
     static func watch(_ stream: IPhoneLiveStream, _ events: AsyncStream<Event>.Continuation) {
@@ -100,12 +107,12 @@ import Testing
         let stream = IPhoneLiveStream(port: port, secret: "c0ffee")
         Self.watch(stream, sink)
         stream.start()
-        var iterator = events.makeAsyncIterator()
-        let seen = await Self.events(&iterator) { $0 == .sample(width: 4, height: 6) }
+        let reader = EventReader(events)
+        let seen = await reader.until { $0 == .sample(width: 4, height: 6) }
         #expect(seen.first == .secret("c0ffee\n"))
         #expect(!seen.contains(.ended))
         stream.stop()
-        let after = await Self.events(&iterator) { $0 == .serverSawEnd || $0 == .ended }
+        let after = await reader.until { $0 == .serverSawEnd || $0 == .ended }
         #expect(after.last == .serverSawEnd, "stop() closes the connection and reports no end of its own")
     }
 
@@ -116,8 +123,8 @@ import Testing
         let stream = IPhoneLiveStream(port: port, secret: "ab")
         Self.watch(stream, sink)
         stream.start()
-        var iterator = events.makeAsyncIterator()
-        let seen = await Self.events(&iterator) { $0 == .ended }
+        let reader = EventReader(events)
+        let seen = await reader.until { $0 == .ended }
         #expect(seen.contains(.sample(width: 2, height: 2)))
     }
 
@@ -130,8 +137,8 @@ import Testing
         let stream = IPhoneLiveStream(port: port, secret: "ab")
         Self.watch(stream, sink)
         stream.start()
-        var iterator = events.makeAsyncIterator()
-        let seen = await Self.events(&iterator) { $0 == .ended }
+        let reader = EventReader(events)
+        let seen = await reader.until { $0 == .ended }
         #expect(!seen.contains { if case .sample = $0 { true } else { false } })
     }
 }
