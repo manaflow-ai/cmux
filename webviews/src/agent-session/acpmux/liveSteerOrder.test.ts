@@ -477,3 +477,87 @@ test("clicking Steer on a previously-queued prompt places it below intervening a
     client.close?.();
   }
 });
+
+test("accepted steerOnStart preserves its sent place above later assistant messages across rebuild", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const rpc: { params?: any; resolve?: (value: unknown) => void } = {};
+  let socket!: InstanceType<typeof MockAcpmuxSocket>;
+  class Held extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const hooks = this as unknown as Hooks;
+      const answer = hooks.answer.bind(this);
+      hooks.answer = (method, params) => {
+        if (method !== "session/prompt") return answer(method, params);
+        rpc.params = params;
+        return new Promise((resolve) => (rpc.resolve = resolve));
+      };
+    }
+  }
+  let rows: readonly AcpmuxRow[] = [];
+  let shown: any;
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (snapshot) => {
+      shown = snapshot;
+      rows = snapshot.rows;
+    },
+    undefined,
+    () => (socket = new Held()) as unknown as WebSocket,
+  );
+  try {
+    const id = mockHost.sessionId!;
+    const daemon = socket as unknown as Daemon;
+    await settle(() => shown?.summary !== undefined);
+    const mux = (kind: string, msg: unknown) => daemon.emit(id, { mux: kind, msg });
+    const say = (text: string, messageId: string) =>
+      daemon.emit(id, { update: { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } } });
+    const has = (text: string) => rows.some((row) => (row.text ?? "").includes(text));
+
+    daemon.touch(id, { status: "running", turn: { turnId: "t1" } });
+    mux("user_message", { text: "Start task", promptId: "p-1", turnId: "t1", _meta: person });
+    mux("turn_started", { promptId: "p-1", turnId: "t1" });
+    say("Opening message.", "m-open");
+    await settle(() => has("Opening message."));
+
+    // User sends steer; acpmux holds it with steerOnStart while assistant emits a message before the echo.
+    const sent = client.send("Keep me above", [], "sos-1", undefined, undefined, true).catch(() => undefined);
+    await settle(() => rpc.params !== undefined && has("Keep me above"));
+    mux("queued", {
+      text: "Keep me above",
+      promptId: "sos-1",
+      client: "cmux-react-agent-pane#01a1ce",
+      turnId: "t1",
+      steerOnStart: true,
+      position: 1,
+    });
+    say("Arrived between send and echo.", "m-between");
+    await settle(() => has("Arrived between send and echo."));
+
+    mux("dequeued", { promptId: "sos-1", turnId: "t1" });
+    mux("user_message", {
+      text: "Keep me above",
+      promptId: "sos-1",
+      steer: true,
+      turnId: "t1",
+      client: "cmux-react-agent-pane#01a1ce",
+      _meta: person,
+    });
+    rpc.resolve?.({ stopReason: "steered" });
+    mux("steer_read", { promptId: "sos-1", turnId: "t1" });
+    say("Answer to steer.", "m-answer");
+    await settle(() => has("Answer to steer."));
+    void sent;
+
+    expect(where(rows, "Keep me above")).toBeLessThan(where(rows, "Arrived between send and echo."));
+    // Rebuilding replays queued(steerOnStart) -> dequeued -> user_message and must keep sentPlaces intact.
+    (client as unknown as { rebuild(): void }).rebuild();
+    expect(where(rows, "Keep me above")).toBeLessThan(where(rows, "Arrived between send and echo."));
+    // Second rebuild stays idempotent.
+    (client as unknown as { rebuild(): void }).rebuild();
+    expect(where(rows, "Keep me above")).toBeLessThan(where(rows, "Arrived between send and echo."));
+  } finally {
+    client.close?.();
+  }
+});
