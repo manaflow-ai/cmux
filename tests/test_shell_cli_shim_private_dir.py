@@ -16,7 +16,9 @@ else controls.
 
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
+import functools
 import os
 import shutil
 import stat
@@ -87,7 +89,8 @@ claude >/dev/null 2>&1
 '''
 
 
-def shells() -> dict[str, tuple[str, list[str], Path, str]]:
+@functools.lru_cache(maxsize=1)
+def _discovered_shells() -> tuple[tuple[str, tuple[str, list[str], Path, str]], ...]:
     found: dict[str, tuple[str, list[str], Path, str]] = {}
     bash_integration = INTEGRATION_DIR / "cmux-bash-integration.bash"
     # macOS ships bash 3.2 as /bin/bash; also cover a newer bash when present.
@@ -98,7 +101,11 @@ def shells() -> dict[str, tuple[str, list[str], Path, str]]:
     fish = shutil.which("fish")
     if fish is not None:
         found[fish] = (fish, ["--no-config", "-c"], INTEGRATION_DIR / "fish/config.fish", FISH_DRIVER)
-    return found
+    return tuple(found.items())
+
+
+def shells() -> dict[str, tuple[str, list[str], Path, str]]:
+    return {name: (exe, list(argv), integ, driver) for name, (exe, argv, integ, driver) in _discovered_shells()}
 
 
 def mode(path: Path) -> int:
@@ -194,10 +201,30 @@ class CliShimPrivateDirectory(unittest.TestCase):
     def tearDown(self) -> None:
         os.umask(self.previous_umask)
 
+    def _run_shell_scenarios(self, jobs: list[tuple[dict[str, str], tuple[str, list[str], Path, str], object]]) -> None:
+        def _worker(job: tuple[dict[str, str], tuple[str, list[str], Path, str], object]) -> BaseException | None:
+            _, shell, scenario = job
+            try:
+                with new_case("cmux-shim-private-") as case:
+                    scenario(shell, case)
+                return None
+            except BaseException as exc:
+                return exc
+
+        if len(jobs) > 1:
+            workers = min(len(jobs), os.cpu_count() or 4)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                errors = list(pool.map(_worker, jobs))
+        else:
+            errors = [_worker(job) for job in jobs]
+        for (sub_labels, _, _), exc in zip(jobs, errors):
+            with self.subTest(**sub_labels):
+                if exc is not None:
+                    raise exc
+
     def for_each_shell(self, scenario, **labels) -> None:
-        for name, shell in shells().items():
-            with self.subTest(shell=name, **labels), new_case("cmux-shim-private-") as case:
-                scenario(shell, case)
+        jobs = [({"shell": name, **labels}, shell, scenario) for name, shell in shells().items()]
+        self._run_shell_scenarios(jobs)
 
     def assert_no_shim(self, case: Case, out: dict[str, str], *unsafe: Path) -> None:
         self.assertEqual(out["root"], "", out)
@@ -268,17 +295,25 @@ class CliShimPrivateDirectory(unittest.TestCase):
         self.for_each_shell(scenario)
 
     def test_writable_inherited_root_falls_back_to_private_root(self) -> None:
+        shell_items = list(shells().items())
+        jobs = []
         for parent_mode, root_mode in ((0o700, 0o777), (0o777, 0o700), (0o700, 0o720)):
-            def scenario(shell, case: Case) -> None:
-                inherited, planted = self.plant_inherited_root(case, parent_mode, root_mode)
-                out = case.run(shell)
-                self.assertEqual(out["root"], str(case.root), out)
-                self.assertEqual(out["shim"], str(case.root / "claude"), out)
-                self.assertNotIn(str(inherited), out["path"].split(":"), out)
-                self.assertEqual((inherited / "claude").read_text(encoding="utf-8"), planted)
-                self.assertEqual(case.marker_lines(), ["wrapper", "wrapper"])
+            def make_scenario(pm: int, rm: int):
+                def scenario(shell, case: Case) -> None:
+                    inherited, planted = self.plant_inherited_root(case, pm, rm)
+                    out = case.run(shell)
+                    self.assertEqual(out["root"], str(case.root), out)
+                    self.assertEqual(out["shim"], str(case.root / "claude"), out)
+                    self.assertNotIn(str(inherited), out["path"].split(":"), out)
+                    self.assertEqual((inherited / "claude").read_text(encoding="utf-8"), planted)
+                    self.assertEqual(case.marker_lines(), ["wrapper", "wrapper"])
 
-            self.for_each_shell(scenario, parent_mode=oct(parent_mode), root_mode=oct(root_mode))
+                return scenario
+
+            sc = make_scenario(parent_mode, root_mode)
+            for name, shell in shell_items:
+                jobs.append(({"shell": name, "parent_mode": oct(parent_mode), "root_mode": oct(root_mode)}, shell, sc))
+        self._run_shell_scenarios(jobs)
 
     def test_rejected_inherited_root_without_private_fallback_disables_shim(self) -> None:
         def scenario(shell, case: Case) -> None:
@@ -328,12 +363,28 @@ class BashStateFilePrivateDirectory(unittest.TestCase):
         os.umask(self.previous_umask)
 
     def for_each_bash(self, scenario) -> None:
-        for name, shell in shells().items():
-            if "bash" not in Path(name).name:
-                continue
-            with self.subTest(shell=name), new_case("cmux-bash-state-") as case:
-                case.env["CMUX_SHELL_INTEGRATION_DIR"] = ""
-                scenario(shell, case, case.tmp / f"cmux-bash-{os.geteuid()}")
+        bash_items = [(name, shell) for name, shell in shells().items() if "bash" in Path(name).name]
+
+        def _worker(item: tuple[str, tuple[str, list[str], Path, str]]) -> BaseException | None:
+            _, shell = item
+            try:
+                with new_case("cmux-bash-state-") as case:
+                    case.env["CMUX_SHELL_INTEGRATION_DIR"] = ""
+                    scenario(shell, case, case.tmp / f"cmux-bash-{os.geteuid()}")
+                return None
+            except BaseException as exc:
+                return exc
+
+        if len(bash_items) > 1:
+            workers = min(len(bash_items), os.cpu_count() or 4)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                errors = list(pool.map(_worker, bash_items))
+        else:
+            errors = [_worker(item) for item in bash_items]
+        for (name, _), exc in zip(bash_items, errors):
+            with self.subTest(shell=name):
+                if exc is not None:
+                    raise exc
 
     def test_state_files_live_in_private_directory(self) -> None:
         def scenario(shell, case: Case, state: Path) -> None:

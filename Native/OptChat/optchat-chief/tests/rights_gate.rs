@@ -569,3 +569,50 @@ fn a_hook_denial_asked_for_again_and_again_stops_the_turn() {
     h.agents.wait_cancels(1);
     finish(&mut h);
 }
+
+#[test]
+fn repeated_peer_updates_do_not_reverse_owner_corrections_on_refusal() {
+    let mut table = commercial();
+    table.people.insert(
+        "chief:ben-chief".into(),
+        optchat_chief::rights::Person {
+            owner: Some(TEAMMATE.into()),
+            allow: vec!["WebFetch".into()],
+            ..Default::default()
+        },
+    );
+    let mut h = harness(Some(table), held());
+    h.agents.hold(true);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_refused = true;
+    }
+    say(&mut h, "user_local", "@Chief initial");
+    h.step_to_prompts(1);
+    wait_turn(&mut h);
+    let report = |label: &str| Input::PeerChiefNote {
+        text: format!("[chief:ben-chief] {label}"),
+    };
+    h.brain.step(report("peer-11"));
+    say(&mut h, "user_local", "@Chief owner-12");
+    say(&mut h, "user_local", "@Chief owner-13");
+    h.brain.step(report("peer-14"));
+    let writes = serde_json::to_string(&h.agents.inner.lock().unwrap().steers).unwrap();
+    assert!(
+        writes.contains("owner-12") && !writes.contains("owner-13") && !writes.contains("peer-"),
+        "{writes}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.agents.inner.lock().unwrap().cancels.is_empty() {
+        assert!(Instant::now() < deadline);
+        h.poll_step();
+    }
+    finish(&mut h);
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    let text = serde_json::to_string(&inner.prompts[1]).unwrap();
+    let order = ["peer-11", "owner-12", "owner-13", "peer-14"].map(|s| text.find(s).unwrap());
+    assert!(order.is_sorted(), "{order:?}");
+    assert_eq!(inner.specs.last().unwrap().policy, "ask");
+}

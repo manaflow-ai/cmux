@@ -137,6 +137,24 @@ public struct HomeMirror: Hashable, Sendable {
         return .applied
     }
 
+    /// A history read may race an edit, close or update. Only the
+    /// immutable reply evidence of the very same message can change.
+    mutating func restoreThreadEvidence(_ fresh: [Message], in id: ConversationID) -> Bool {
+        guard var window = windows[id] else { return false }
+        var changed = false
+        for message in fresh where message.conversation == id {
+            guard let explicit = message.hasExplicitThreadRoot,
+                  var cached = window.message(clientID: message.clientMessageID),
+                  cached.hasExplicitThreadRoot == nil, cached.id == message.id, cached.seq == message.seq,
+                  cached.author == message.author, cached.replyTo == message.replyTo,
+                  cached.threadRoot == message.threadRoot else { continue }
+            cached.hasExplicitThreadRoot = explicit
+            changed = window.apply(cached) || changed
+        }
+        if changed { windows[id] = window }
+        return changed
+    }
+
     /// Prepends older history. False when the page no longer joins the window
     /// (it was replaced during the fetch); the caller drops the page.
     @discardableResult

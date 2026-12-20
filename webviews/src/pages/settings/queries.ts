@@ -157,9 +157,7 @@ export type Write =
   | { kind: "reset"; key: string }
   | { kind: "resetAll" };
 
-/** The scope as it reads once `write` lands, shown while the owner confirms it. */
-export function optimistic(data: ScopeData, write: Write): ScopeData {
-  const rows = new Map(data.rows);
+function applyOptimisticWrite(rows: Map<string, ListRow>, write: Write): void {
   const apply = (key: string, value: unknown) => {
     const row = rows.get(key);
     if (!row || row.managed) return;
@@ -173,6 +171,20 @@ export function optimistic(data: ScopeData, write: Write): ScopeData {
   if (write.kind === "set") apply(write.key, write.value);
   else if (write.kind === "reset") apply(write.key, rows.get(write.key)?.default);
   else for (const [key, row] of rows) if (!rowsByKey.get(key)?.kept_on_reset_all) apply(key, row.default);
+}
+
+/** The scope as it reads once `write` lands, shown while the owner confirms it. */
+export function optimistic(data: ScopeData, write: Write): ScopeData {
+  const rows = new Map(data.rows);
+  applyOptimisticWrite(rows, write);
+  return { ...data, rows };
+}
+
+/** The scope as it reads once every write in `writes` lands in order, with one rows Map copy. */
+export function optimisticAll(data: ScopeData, writes: readonly Write[]): ScopeData {
+  if (writes.length === 0) return data;
+  const rows = new Map(data.rows);
+  for (const write of writes) applyOptimisticWrite(rows, write);
   return { ...data, rows };
 }
 
