@@ -11,13 +11,19 @@ import Foundation
 /// removed one on a red tint with a dashed bar; the last line 5 above the card's bottom ring. The patch's `---`,
 /// `+++` and first `@@` lines are the file row (React draws no hunk header for a file's first hunk).
 ///
-/// The card's title carries its counts and flags, unit-separated: `Edited <file>`, `+N`, `-M`, then `f` (the reader
-/// folded the file to its row) and `w` (its lines wrap).
+/// The card's title carries what its blocks cannot see (a block is laid out with only its own line), unit-separated:
+/// `Edited <file>`, `+N`, `-M`, the flags (`f`: the reader folded the file to its row; `w`: its lines wrap), the
+/// file's first hunk header, and its path.
 extension MacAgentPanePresenter {
-    public static func editFlags(_ item: TranscriptItem) -> String {
+    private static func editField(_ item: TranscriptItem, _ index: Int) -> String? {
         let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
-        return parts.count > 3 ? String(parts[3]) : ""
+        return parts.count > index ? String(parts[index]) : nil
     }
+
+    public static func editFlags(_ item: TranscriptItem) -> String { editField(item, 3) ?? "" }
+
+    /// The card's file: its title's path, else (a whole item) its patch's `---` line.
+    static func editPath(_ item: TranscriptItem) -> String { editField(item, 5) ?? diffPath(item.text) }
 
     /// The file row and its rules under an opened card's head at `top`; `height` is where the lines start.
     func editFileRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext)
@@ -29,7 +35,7 @@ extension MacAgentPanePresenter {
         if !folded {
             rects.append(PlacedRect(rect: CGRect(x: col.left + 1, y: top + 95, width: inner, height: 1), color: MacColor.editCardRing.index))
         }
-        let path = Self.diffPath(item.text)
+        let path = Self.editPath(item)
         var name = DisplayBuilder()
         name.append(path, font: row, color: MacColor.codeText.index)
         var text = TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 28, top: top + 70,
@@ -68,12 +74,14 @@ extension MacAgentPanePresenter {
     func editCardLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let flags = Self.editFlags(item)
         if flags.contains("f") { return Self.empty }
-        let language = Self.language(path: Self.diffPath(item.text))
-        let last = block.flags.contains(.lastInItem)
+        let language = Self.language(path: Self.editPath(item))
+        let last = block.flags.contains(.lastInItem), firstHunk = Array((Self.editField(item, 4) ?? "").utf8)
         return item.text.withUnsafeBufferPointer { bytes -> LaidBlock in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
             let mark = range.isEmpty ? UInt8(ascii: " ") : bytes[range.lowerBound]
-            if Self.isPatchHeader(bytes, range) || (mark == UInt8(ascii: "@") && Self.followsFileHeader(bytes, range.lowerBound)) {
+            let isFirstHunk = mark == UInt8(ascii: "@")
+                && (Self.followsFileHeader(bytes, range.lowerBound) || bytes[range].elementsEqual(firstHunk))
+            if Self.isPatchHeader(bytes, range) || isFirstHunk {
                 return last ? closing(col: col) : Self.empty
             }
             let hunk = mark == UInt8(ascii: "@")
@@ -83,9 +91,11 @@ extension MacAgentPanePresenter {
             } else {
                 appendSyntax(bytes, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound, language: language, into: &builder)
             }
-            let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 14, top: 0,
+            var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 14, top: 0,
                                                width: col.right - col.left - 28, lineHeight: .fixed(hunk ? 24 : 18),
                                                wrap: flags.contains("w"))
+            // Unwrapped, a long line stops at the card's edge (React scrolls it inside the card).
+            if !flags.contains("w") { text.glyphs.removeAll { CGFloat($0.x) > col.right - 20 } }
             let height = text.bottom
             var rects = editSlice(height: height + (last ? 6 : 0), col: col, last: last)
             let tint: MacColor? = mark == UInt8(ascii: "+") ? .diffAddLine : mark == UInt8(ascii: "-") ? .diffDeleteLine : nil
