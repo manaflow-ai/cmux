@@ -588,3 +588,49 @@ fn chief_acp_cancel_after_a_saved_fyi_does_not_need_a_live_wake_sender() {
     // A cancel ends the caller's wait. It does not silently retract the message.
     let _ = home.person_message();
 }
+
+fn named_agent_reply(script: bool) {
+    let (server, _home, conversation, token) = chief_daemon("named-agent-reply");
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut args = if script {
+        vec!["send", "status?", "--wait", "--as"]
+    } else {
+        vec!["-p", "status?", "--from"]
+    };
+    args.extend(["Basil", "--class", "question", "--json", "--timeout", "12"]);
+    let output = std::thread::scope(|s| {
+        let pending = s.spawn(|| chief_cli(&server, &args, ""));
+        let row = brain.person_message();
+        let id = row["id"].as_str().unwrap();
+        let seq = row["seq"].as_u64().unwrap();
+        brain.request("conversation-op", json!({"conversation":conversation,"idempotency_key":format!("cursor:{seq}"),"op":{"kind":"read_cursor.set","seq":seq}}));
+        typing(&mut brain, &conversation, true);
+        // A plain send can inherit the same thread. Only an explicit
+        // reply from Chief acknowledging this request is addressed to Basil.
+        for (key, text, answers) in [
+            (format!("send-{conversation}-1234567890abcdef"), "unrelated Home note", vec![]),
+            (format!("reply-{conversation}-{id}-1234567890abcdef"), "Basil answer", vec![id]),
+        ] {
+            let params = json!({"conversation":conversation,"idempotency_key":key,
+                "op":{"kind":"message.send","client_msg_id":key,"parts":text_parts(text),
+                    "reply_to":{"message_id":id,"part_index":0},"thread_root":id,"answers":answers}});
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while let Some(why) = brain.attempt("conversation-op", params.clone()) {
+                assert!(why.contains("agent_rate") && Instant::now() < deadline, "{key}: {why}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        typing(&mut brain, &conversation, false);
+        pending.join().unwrap()
+    });
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("unrelated Home note"), "{stdout}");
+    assert!(stdout.contains("Basil answer"), "{stdout}");
+}
+
+#[test]
+fn chief_acp_named_reply_scope_is_required_even_in_the_right_thread() {
+    named_agent_reply(false);
+    named_agent_reply(true);
+}

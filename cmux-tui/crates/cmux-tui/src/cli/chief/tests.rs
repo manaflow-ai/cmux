@@ -1013,3 +1013,28 @@ fn an_agents_shared_pending_receipt_never_prints_home_text_or_hides_its_own_fina
     assert!(watch.done);
     assert_eq!(watch.replies, [mine]);
 }
+
+#[test]
+fn a_gap_after_the_direct_reply_cannot_reopen_a_mixed_pending_receipt() {
+    use cmux_conversation::agent_sender::AgentSender;
+    let agent = AgentSender::new("Basil", Some("question"), None).unwrap();
+    let mut watch = TurnWatch::new(10).answering("m0", true, Some(&agent));
+    watch.on(&cursor(10));
+    watch.on(&typing(true));
+    let mut shared = message(11, "agent_mux", "home text", "turn:optchat:10");
+    shared["answers"] = json!(["m0", "owner"]);
+    shared["answers_pending"] = json!(["m0"]);
+    assert!(watch.on(&UiEvent::Message(shared.clone())).is_none());
+    assert!(!watch.done && watch.replies.is_empty());
+    let mut mine = message(12, "agent_mux", "for Basil", "turn:optchat:11");
+    mine["answers"] = json!(["m0"]);
+    assert_eq!(watch.on(&UiEvent::Message(mine.clone())), Some(mine.clone()));
+    assert!(!watch.done);
+    watch.on(&UiEvent::Snapshot {
+        summary: json!({"read_cursors":{"agent_mux":10}}),
+        messages: vec![shared, mine.clone()],
+        typing: vec![],
+    });
+    assert!(watch.done);
+    assert_eq!(watch.replies, [mine]);
+}

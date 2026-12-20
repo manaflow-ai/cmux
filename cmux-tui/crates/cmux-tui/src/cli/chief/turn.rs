@@ -54,6 +54,9 @@ pub(super) struct TurnWatch {
     wait_agents: bool,
     /// A reply answered the message.
     answered: bool,
+    /// Newest receipt, even when it was private to somebody else. The
+    /// visible replies alone cannot deduplicate a snapshot after a gap.
+    acknowledged_through: u64,
     /// The last reply that answered it says its subagents still work.
     open: bool,
     /// This turn's reply answered other messages only.
@@ -222,6 +225,10 @@ impl TurnWatch {
                 }
                 return None;
             }
+            if seq <= self.acknowledged_through {
+                return None;
+            }
+            self.acknowledged_through = seq;
             // An older ID may be acknowledged separately from a full
             // visible post. Use its own pending bit, never the post's.
             let linked = if !self.owner || self.exact_reply {
