@@ -51,7 +51,7 @@ import Testing
         #expect(on[key] == file.path)
     }
 
-    @Test func theSpawnEnvironmentKeepsTheBrainsValueAndRecordsTheSpace() throws {
+    @Test func theSpawnEnvironmentKeepsTheBrainsValueAndBuildSpace() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("prefetch-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let home = ChiefHome(root: root, isolated: false, buildID: "com.cmuxterm.app.debug.my-tag")

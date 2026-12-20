@@ -5,7 +5,7 @@ import Testing
 /// cmuxterm-hq#6338: the Chief owner's environment held the main thread 2.86 s at launch
 /// (`ChiefConversationOwner.start` -> `ownerEnvironment` -> acpmux's team-signature check, a read
 /// of the whole executable). The launcher now takes that environment as a provider that runs only
-/// when `server ensure` spawns an owner, never while the launcher is made.
+/// when preparing a possible spawn, never while the launcher is made.
 struct ChiefOwnerEnvironmentLazyTests {
     @Test func onlyThePreparedOwnerCanSupplyTheLiveDebugSettingsFile() async throws {
         let state = FileManager.default.temporaryDirectory
@@ -31,7 +31,45 @@ struct ChiefOwnerEnvironmentLazyTests {
         #expect(disabled[key] == nil)
     }
 
-    @Test func theOwnersEnvironmentIsBuiltOnlyWhenAnOwnerSpawns() async throws {
+    @Test(arguments: ["fast", "running", "started", "restarted", "replaced"])
+    func preparingAnEnvironmentDoesNotClaimAnExistingOwner(_ status: String) async throws {
+        let state = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chief-attach-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: state) }
+        let cli = state.appendingPathComponent("cmux-tui")
+        let response = status == "fast" ? "running" : status
+        // The status fast path and the ensure race both reuse the old owner.
+        let script = """
+        #!/bin/sh
+        case "$5" in
+          status) test "\(status)" = fast || exit 1 ;;
+          ensure) ;;
+          *) exit 1 ;;
+        esac
+        echo '{"status":"\(response)","pid":8,"generation":"two","socket":"/tmp/chief-attach.sock","session":"attach"}'
+        """
+        try #require(FileManager.default.createFile(atPath: cli.path, contents: Data(script.utf8),
+                                                    attributes: [.posixPermissions: 0o700]))
+        let starts = Calls()
+        let prepared = Calls()
+        let launcher = try DaemonLauncher.forChief(
+            session: "attach", stateDirectory: state, processEnvironment: [DaemonLauncher.binaryOverrideKey: cli.path],
+            ownerStarted: { result in
+                #expect(result.pid == 8)
+                #expect(result.generation == "two")
+                await starts.bump()
+            }, ownerEnvironment: {
+                await prepared.bump()
+                return ["CMUX_NEXT_DEBUG_TUNABLES_FILE": "/new/debug-tunables.json"]
+            })
+        let actual = try await launcher.ensure()
+        #expect(actual.status == response)
+        #expect(await prepared.count == 1)
+        #expect(await starts.count == (response == "running" ? 0 : 1))
+    }
+
+    @Test func theOwnersEnvironmentIsBuiltLazily() async throws {
         let state = FileManager.default.temporaryDirectory
             .appendingPathComponent("chief-owner-env-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: state) }

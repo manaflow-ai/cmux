@@ -59,7 +59,7 @@ public final class ChiefConversationOwner {
     /// (`brainsValue`). An owner that another build already started keeps
     /// its environment until it restarts.
     ///
-    /// Off the main actor, and only when `server ensure` spawns an owner (``start(bundle:environment:)``):
+    /// Off the main actor, when preparing a possible spawn (``start(bundle:environment:)``):
     /// `brainsValue` resolves acpmux, whose team-signature check reads the whole executable (2.86 s
     /// on the main thread at launch, cmuxterm-hq#6338). A refused acpmux still gives no `acpmux_bin`.
     @concurrent nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String],
@@ -69,11 +69,10 @@ public final class ChiefConversationOwner {
     }
 
     /// ``ownerEnvironment(home:process:resources:debugTunablesFile:)`` with `brains` already built (``OwnerEnvironmentPrefetch``).
-    /// Records the build space, so it runs only when an owner is spawned.
+    /// Preparing the environment does not mean the running owner adopted it.
     nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String], brains: String?,
                                              debugTunablesFile: URL? = nil) -> [String: String] {
         var environment = process
-        recordBuildSpace(home: home, environment: process, debugTunablesFile: debugTunablesFile)
         environment["CMUX_TUI_CHIEF_TOOLS_SOCKET"] = home.muxHome.appendingPathComponent("optchat/tools.sock").path
         environment["CMUX_TUI_CHIEF_BRAINS"] = brains
         if let debugTunablesFile {
@@ -119,6 +118,11 @@ public final class ChiefConversationOwner {
         do {
             launcher = try DaemonLauncher.forChief(session: home.session, stateDirectory: home.daemonStateDirectory,
                                                    bundle: bundle, processEnvironment: environment,
+                                                   ownerStarted: { result in
+                                                       await Self.recordBuildSpace(home: ownerHome, environment: environment,
+                                                                                   pid: result.pid, generation: result.generation,
+                                                                                   debugTunablesFile: debugTunablesFile)
+                                                   },
                                                    ownerEnvironment: {
                                                        Self.ownerEnvironment(home: ownerHome, process: environment,
                                                                              brains: await prefetch.value(),

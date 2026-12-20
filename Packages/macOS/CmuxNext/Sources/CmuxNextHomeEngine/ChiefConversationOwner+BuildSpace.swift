@@ -22,15 +22,22 @@ extension ChiefConversationOwner {
         environment[DaemonLauncher.buildSpaceKey] ?? ""
     }
 
-    /// Records the space an owner is started with. Runs in ``ownerEnvironment(home:process:resources:)``, which runs
-    /// only when `server ensure` spawns an owner, off the main actor.
-    nonisolated static func recordBuildSpace(home: ChiefHome, environment: [String: String],
-                                              debugTunablesFile: URL? = nil) {
+    /// Bind the selected file to the actual owner. A CLI-launched replacement
+    /// can have the same home and build, even a reused pid, but a different generation.
+    nonisolated static func debugBinding(pid: Int32, generation: DaemonGeneration, file: URL?) -> String {
+        "\(pid):\(generation.rawValue)\n\(file?.path ?? "")"
+    }
+
+    /// Called after a confirmed spawn, never from the environment provider.
+    @concurrent nonisolated static func recordBuildSpace(home: ChiefHome, environment: [String: String],
+                                                         pid: Int32, generation: DaemonGeneration,
+                                                         debugTunablesFile: URL? = nil) async {
         let record = buildSpaceRecord(home: home)
         try? FileManager.checked.createDirectory(at: record.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data(buildSpace(of: environment).utf8).blockingWrite(to: record, options: .atomic)
         guard mayRestartForInstallKey(home: home) else { return }
-        try? Data((debugTunablesFile?.path ?? "").utf8).blockingWrite(to: debugFileRecord(home: home), options: .atomic)
+        let binding = debugBinding(pid: pid, generation: generation, file: debugTunablesFile)
+        try? Data(binding.utf8).blockingWrite(to: debugFileRecord(home: home), options: .atomic)
     }
 
     /// Whether the running owner calls the cloud in another space than this launch's: its record says another
@@ -38,13 +45,17 @@ extension ChiefConversationOwner {
     /// one. Only for a home that is this build's alone (``mayRestartForInstallKey(home:)``): NIGHTLY's shared home
     /// holds no dev space, and an owner shared on purpose (`CMUX_NEXT_CHIEF_HOME`) is never restarted from here.
     @concurrent nonisolated static func ownerInOtherSpace(home: ChiefHome, environment: [String: String],
+                                                           pid: Int32, generation: DaemonGeneration,
                                                            debugTunablesFile: URL? = nil) async -> Bool {
         guard mayRestartForInstallKey(home: home) else { return false }
         let expected = buildSpace(of: environment)
         let recorded = (try? Data(blockingContentsOf: buildSpaceRecord(home: home))).flatMap { String(data: $0, encoding: .utf8) }
         if (recorded ?? "") != expected { return true }
-        let path = (try? Data(blockingContentsOf: debugFileRecord(home: home))).flatMap { String(data: $0, encoding: .utf8) }
-        return (path ?? "") != (debugTunablesFile?.path ?? "")
+        guard let data = try? Data(blockingContentsOf: debugFileRecord(home: home)) else {
+            return debugTunablesFile != nil
+        }
+        let expectedFile = debugBinding(pid: pid, generation: generation, file: debugTunablesFile)
+        return data != Data(expectedFile.utf8)
     }
 
     /// A dev build's Chief owner must call the cloud in this build's space only (AGENTS.md "Dev builds are
@@ -55,7 +66,8 @@ extension ChiefConversationOwner {
     static func restartIfOtherSpace(home: ChiefHome, environment: [String: String], debugTunablesFile: URL?,
                                     launcher: DaemonLauncher, connection: DaemonConnection, identity: DaemonIdentity,
                                     logger: Logger) async -> IdleOwnerRestart? {
-        guard await ownerInOtherSpace(home: home, environment: environment, debugTunablesFile: debugTunablesFile) else { return nil }
+        guard await ownerInOtherSpace(home: home, environment: environment, pid: identity.pid, generation: identity.generation,
+                                      debugTunablesFile: debugTunablesFile) else { return nil }
         let restart = IdleOwnerRestart(probe: OwnerIdleProbe(connection)) {
             guard await connection.identity?.pid == identity.pid else { return false }
             let started = await launcher.handOffForBuildSpace(identity: identity, using: connection)
