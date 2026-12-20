@@ -1,0 +1,23 @@
+{
+  "id": "tab-bar-swipe-and-controls",
+  "title": "Quick page swipes each catch the running landing and move one more tab (three quick flicks from the first tab land on the fourth; with devswitch.tabs.interruptPaging off they land fewer), quick flicks past the first and the last tab rubber-band; with devswitch.tabs.pagingSurface bar only a tab's bottom bar pages (a chat's composer, a terminal's dock, a web page's address row); the bottom bar's tab controls (devswitch.tabs.barNav: dots step and chain, chevrons gone at the ends, the counter's menu jumps, a hold-and-slide scrub opens a far tab) and they go with the keyboard up (light and dark)",
+  "source": ["aziz:2026-12-19-tab-bar-swipe"],
+  "kit": [],
+  "ui": ["BarPagingUITests"],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/PageSettle.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/BarNavigator.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/ContentPaging.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/BarNavigatorView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ContentPagingGesture.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsDataSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PageBottomBar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+ContentPaging.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/UITests/BarPagingUITests.swift"
+  ],
+  "swift": [
+    {"package": "Packages/iOS/CmuxTabsKit", "filter": "ContentPagingTests"}
+  ]
+}
