@@ -763,3 +763,96 @@ async fn antigravity_explicit_send_now_mid_stream_defers_steer_read_until_reply_
         "deferred steer_read must land after the sentence tail and before the steer reply: {chunks:?} {steer_reads:?}"
     );
 }
+
+/// After Antigravity finishes a progress update with a step-boundary `usage_update` and pauses
+/// waiting on background subagents (no foreground `tool_call` / `agent_thought_chunk`), an
+/// implicit mid-turn steer (`steer = true, send_now = false`) must steer IMMEDIATELY (not queue)
+/// and emit `steer_read` immediately on handoff with a fresh `reply_segment` for the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_implicit_steer_after_usage_update_steers_immediately_and_emits_steer_read() {
+    let (hub, s, dir) = chat_with_env(
+        true,
+        &[("FAKE_AGY_STEER", "1"), ("FAKE_AGY_STREAM_MODE", "after_usage_steer")],
+    )
+    .await;
+    let base_task = running_until(&hub, &s, |event| event.record.kind == "usage_update").await;
+
+    let steer_opts =
+        PromptOptions { prompt_id: Some("steer-after-usage".into()), ..PromptOptions::default() };
+    let steer_res = tokio::time::timeout(
+        WAIT,
+        hub.prompt_with(
+            &s,
+            vec![json!({"type": "text", "text": "Follow up while waiting on subagents"})],
+            "test",
+            true,
+            steer_opts,
+        ),
+    )
+    .await
+    .expect("steer after usage_update finished")
+    .unwrap();
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base settled").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert_eq!(steer_res["stopReason"], "end_turn");
+    assert_eq!(cancels(&dir), ["steer Follow up while waiting on subagents"]);
+
+    let records = hub.events(&s.id, 0, 100_000).unwrap();
+    assert!(
+        !records.iter().any(|r| r.dir == "mux"
+            && r.kind == "queued"
+            && r.msg["promptId"] == "steer-after-usage"),
+        "steer after usage_update must not queue: {records:?}"
+    );
+    let usage_seq = records
+        .iter()
+        .find(|r| r.dir == "in" && r.kind == "usage_update")
+        .expect("step-boundary usage_update")
+        .seq;
+    let steer_user_seq = records
+        .iter()
+        .find(|r| {
+            r.dir == "mux" && r.kind == "user_message" && r.msg["promptId"] == "steer-after-usage"
+        })
+        .expect("steer user_message")
+        .seq;
+    let steer_read_seq = records
+        .iter()
+        .find(|r| {
+            r.dir == "mux" && r.kind == "steer_read" && r.msg["promptId"] == "steer-after-usage"
+        })
+        .expect("immediate steer_read on handoff")
+        .seq;
+    let chunks: Vec<(u64, String, String)> = records
+        .iter()
+        .filter(|r| r.dir == "in" && r.kind == "agent_message_chunk")
+        .map(|r| {
+            let seg = r
+                .msg
+                .pointer("/params/_meta/acpmux/segment")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let text = r
+                .msg
+                .pointer("/params/update/content/text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            (r.seq, seg, text)
+        })
+        .collect();
+    assert_eq!(chunks.len(), 2, "expected progress update + steer reply chunks: {chunks:?}");
+    assert_ne!(
+        chunks[0].1, chunks[1].1,
+        "steer reply after usage_update handoff must start a fresh reply_segment: {chunks:?}"
+    );
+    assert!(
+        chunks[0].0 < usage_seq
+            && usage_seq < steer_user_seq
+            && steer_user_seq < steer_read_seq
+            && steer_read_seq < chunks[1].0,
+        "expected chunk1 < usage_update < steer_user < steer_read < chunk2: chunks={chunks:?} usage={usage_seq} user={steer_user_seq} read={steer_read_seq}"
+    );
+}

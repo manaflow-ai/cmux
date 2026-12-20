@@ -5,7 +5,6 @@ import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -45,11 +44,14 @@ class CachePolicyTests(unittest.TestCase):
                 requests.append(self.path)
                 return super().do_GET()
 
+            def address_string(self):
+                return self.client_address[0]
+
             def log_message(self, *_args):
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(self.public)))
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
         self.addCleanup(self.stop_server)
         self.url = "http://127.0.0.1:" + str(self.server.server_port)

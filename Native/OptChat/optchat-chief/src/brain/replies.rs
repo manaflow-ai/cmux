@@ -144,6 +144,36 @@ fn aside(message: &Message) -> bool {
 }
 
 impl Brain {
+    /// The parent is still waiting for its own restricted turn. An
+    /// owner reply can reach the running turn first. Preserve the
+    /// reference without copying the parent into the prompt or log.
+    fn waiting_parent(&self, conversation: &str, id: &str) -> bool {
+        // While settling there is no active turn. A parent whose
+        // steer receipt is pending can still be refused and requeued.
+        self.unread_inputs().any(|q| {
+            q.conversation.as_deref().or(self.state.conversation.as_deref()) == Some(conversation)
+                && matches!(&q.source, super::Source::Message { id: other, requires_approval: true, .. } if other == id)
+        })
+    }
+
+    pub(super) fn remember_thread(&mut self, chat: Option<&str>, parent: &str, root: &str) {
+        let len = if chat.is_some() {
+            self.state.side_threads.len()
+        } else {
+            self.state.message_roots.len()
+        };
+        let mut queued = std::collections::HashSet::new();
+        if len >= crate::state::MESSAGE_ROOTS_KEPT {
+            queued.extend(self.unread_inputs().filter_map(|q| match &q.source {
+                super::Source::Message { id, .. } if q.conversation.is_some() == chat.is_some() => {
+                    Some(id.clone())
+                }
+                _ => None,
+            }));
+        }
+        self.state.record_thread(chat, parent, root, queued);
+    }
+
     /// Records a message of the Chief conversation as it is handled: the
     /// newest seq, its thread root (when it is itself a thread reply, saved
     /// so a later report or reply still finds it), and for a user message its
@@ -153,13 +183,10 @@ impl Brain {
         if !(own && aside(message)) {
             self.newest_seq = self.newest_seq.max(message.seq);
         }
-        if let Some(root) = message.thread_root.clone().or_else(|| {
-            message
-                .reply_to
-                .as_ref()
-                .map(|r| self.state.root_of(&r.message_id))
-        }) {
-            self.state.note_root(&message.id, &root);
+        // The owner sets thread_root for nested replies. A quote
+        // without a thread_root remains its own root.
+        if let Some(root) = &message.thread_root {
+            self.remember_thread(None, &message.id, root);
         }
         if own {
             return;
@@ -216,6 +243,8 @@ impl Brain {
             return text.to_owned();
         };
         let me = self.settings.membership.participant.as_str();
+        let parent_message =
+            parent_message.filter(|_| !self.waiting_parent(conversation, &parent.message_id));
         let header = match parent_message {
             Some(pm) => {
                 let by = clean_reply_inline(
@@ -265,6 +294,9 @@ impl Brain {
             return;
         }
         let main = message.conversation.clone();
+        if self.waiting_parent(&main, &parent.message_id) {
+            return;
+        }
         let logged =
             |brain: &Self, seq: u64| brain.chat.logged_id(&format!("{main}#{seq}")).is_some();
         if self
@@ -328,7 +360,7 @@ impl Brain {
     }
 
     /// The thread `(root, parent)` a reply in `conversation` that answers
-    /// `answers` goes into: a group message's thread (`reply_threads`), or in
+    /// `answers` goes into: the recorded side thread, or in
     /// the Chief conversation the thread of its last answered user message,
     /// by `replies.thread`. None: the top level.
     pub(super) fn reply_thread(
@@ -336,13 +368,13 @@ impl Brain {
         conversation: &str,
         answers: &[String],
     ) -> Option<(String, String)> {
-        if let Some(thread) = answers.last().and_then(|id| self.reply_threads.get(id)) {
-            return Some(thread.clone());
-        }
-        if self.state.conversation.as_deref() != Some(conversation) {
-            return None;
-        }
         let last = answers.last()?;
+        if self.state.conversation.as_deref() != Some(conversation) {
+            return self
+                .state
+                .side_root(conversation, last)
+                .map(|root| (root.to_owned(), last.clone()));
+        }
         let thread = || Some((self.state.root_of(last), last.clone()));
         match self.chief.reply_threads {
             ReplyThreads::Never => None,
@@ -371,27 +403,52 @@ impl Brain {
         }
     }
 
+    /// An explicit older report keeps its chat. Otherwise a tool send
+    /// that has no thread stays in the turn that produced it.
+    pub(super) fn unthreaded_destination(&self, id: Option<u64>) -> Option<String> {
+        id.and_then(|id| self.state.report_routes.get(&id))
+            .map(|route| route.conversation.clone())
+            .or_else(|| self.turn_side())
+            .or_else(|| self.state.conversation.clone())
+    }
+
     /// The thread a reply naming view line `view_id` goes into when that line
     /// is no conversation message: for a subagent's report (`[a12] ...`), the
     /// thread of the person's message the subagent answers, as its report
     /// itself would post (`answers_of`); `(conversation, message id, root)`.
     /// None: no person message is behind the line (a note, a tool line, or a
     /// report of a subagent no message started); the reply goes to the top level.
-    pub(super) fn thread_behind_line(&self, view_id: u64) -> Option<(String, String, String)> {
-        let (_, text) = self.chat.message(view_id)?;
-        let id = text.strip_prefix('[')?.split(']').next()?;
-        let answers = self.state.spawns.values().find_map(|record| {
-            let sub = record.subs.iter().find(|s| s.id == id)?;
-            Some(if sub.answers.is_empty() {
-                record.answers.clone()
-            } else {
-                sub.answers.clone()
-            })
-        })?;
-        let message = answers.last()?.clone();
-        let conversation = self.state.conversation.clone()?;
-        let root = self.state.root_of(&message);
-        Some((conversation, message, root))
+    pub(super) fn thread_behind_line(
+        &self,
+        view_id: u64,
+    ) -> Result<Option<(String, String, String)>, String> {
+        if let Some(route) = self.state.report_routes.get(&view_id) {
+            if let (Some(message), Some(root)) = (&route.message, &route.root) {
+                return Ok(Some((
+                    route.conversation.clone(),
+                    message.clone(),
+                    root.clone(),
+                )));
+            }
+            if self.state.conversation.as_ref() == Some(&route.conversation) {
+                return Ok(None);
+            }
+            return Err(format!(
+                "line {view_id} has no message to reply to in its own chat"
+            ));
+        }
+        // Legacy or evicted report. Guessing from a child's current assignment
+        // could redirect a private response to an unrelated conversation.
+        if let Some((_, text)) = self.chat.message(view_id)
+            && let Some((number, _)) = text.strip_prefix("[a").and_then(|s| s.split_once(']'))
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(format!(
+                "the original thread of report {view_id} is unavailable; name the message to answer"
+            ));
+        }
+        Ok(None)
     }
 
     /// The conversation message the Chief's view line `view_id` logged.
@@ -468,7 +525,7 @@ impl Brain {
         // A tapback is the Chief's answer to the message it is on (the
         // react tool: "instead of a reply that only acknowledges"): it
         // leaves the reply ledger, so no retry turn adds words to it.
-        self.reply_not_needed(std::slice::from_ref(&message.id));
+        self.acknowledged(std::slice::from_ref(&message.id));
         self.save();
         self.flush_outbox();
         Ok(format!(
@@ -490,19 +547,13 @@ impl Brain {
             let root = message
                 .thread_root
                 .clone()
-                .or_else(|| {
-                    message
-                        .reply_to
-                        .as_ref()
-                        .map(|r| self.state.root_of(&r.message_id))
-                })
                 .unwrap_or_else(|| message.id.clone());
             (
                 Some((message.conversation.clone(), message.id.clone(), root)),
                 format!("outcome: done. replied in the thread of message {view_id}"),
             )
         } else {
-            match self.thread_behind_line(view_id) {
+            match self.thread_behind_line(view_id)? {
                 Some(thread) => (
                     Some(thread),
                     format!(
@@ -520,9 +571,7 @@ impl Brain {
         let conversation = match &target {
             Some((c, _, _)) => c.clone(),
             None => self
-                .state
-                .conversation
-                .clone()
+                .unthreaded_destination(Some(view_id))
                 .ok_or("reply: the conversation is not connected yet; try again")?,
         };
         let key = format!(

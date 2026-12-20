@@ -309,9 +309,10 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         // The stop may have committed just before the worker exited. Do
         // not reconstruct a resume or let the reply watchdog restart it.
         state.awaiting.retain(|a| !adopted_answers.contains(&a.id));
-        state
-            .carry_answers
-            .retain(|id| !adopted_answers.contains(id));
+        state.relay_waiters.retain(|id, chat| {
+            Some(&*chat) != turn.conversation.as_ref() || !adopted_answers.contains(id)
+        });
+        state.carry_answers.retain(|id| !adopted_answers.contains(id));
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
     {
@@ -352,7 +353,11 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 // The host's save fails with the same closed/fatal state.
                 let _ = chat.append_with(&[entry], |_| Vec::new());
                 cut.push(text.clone());
-                super::turns::add_answers(&mut state.carry_answers, vec![id.clone()]);
+                if item.report {
+                    state.relay_waiters.insert(id.clone(), conversation.clone());
+                }
+                // Resume.answers preserves the whole confirmed sequence.
+                // Prepending a subset in carry_answers would change the reply target.
             } else {
                 ids.push(id.clone());
             }

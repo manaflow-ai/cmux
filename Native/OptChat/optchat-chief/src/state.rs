@@ -228,6 +228,10 @@ pub struct HostState {
     /// requests it explicitly continues, even across a restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub carry_requires_approval: bool,
+    /// Origin of each carried answer. Older Home corrections can be
+    /// waiting when another conversation receives its saved reports.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub carry_conversations: BTreeMap<String, String>,
     /// The Chief conversation's person messages that no posted reply has
     /// answered yet (brain/reply_ledger.rs, user 2026-10-21: "the Chief never
     /// forgets to respond"). Kept across restarts; a message leaves only when
@@ -262,6 +266,16 @@ pub struct HostState {
     /// marker), so a waiting `cmux chief -p` ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_answers: Vec<String>,
+    /// Delivered agent messages waiting for an exact ACP completion.
+    /// A silent reply ends the wait without satisfying a person's watchdog.
+    /// Map the message ID to its chat. A child can mention a side-chat
+    /// assignment when reporting back in Home after a restart.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub relay_waiters: BTreeMap<String, String>,
+    /// The report's own address, captured before its receipt is consumed.
+    /// A child can have another assignment by the time a reply names the line.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub report_routes: BTreeMap<u64, ReportRoute>,
     /// Child sessions (acpmux session id) the Chief started.
     #[serde(default)]
     pub children: BTreeMap<String, ChildRecord>,
@@ -334,10 +348,14 @@ pub struct HostState {
     /// The thread root of each user message of the Chief conversation that
     /// is itself a thread reply, by message id (a top-level message is its
     /// own root and has no entry): a reply to it, even a subagent's report
-    /// after a restart, goes into that thread. At most
-    /// [`MESSAGE_ROOTS_KEPT`], oldest dropped first.
+    /// after a restart, goes into that thread. Keep recent roots plus
+    /// any still referenced by active work, just as in side chats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub message_roots: Vec<(String, String)>,
+    /// (conversation, parent, root) for recent side threads. A group
+    /// reply to a top-level message uses that same message as its root.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side_threads: Vec<(String, String, String)>,
     /// Wakes the Chief asked for with `sleep` (brain/wakes.rs), soonest
     /// first. At most [`WAKES_KEPT`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -432,6 +450,13 @@ pub struct Wake {
 /// How many thread roots `HostState::message_roots` keeps.
 pub const MESSAGE_ROOTS_KEPT: usize = 512;
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportRoute {
+    pub conversation: String,
+    pub message: Option<String>,
+    pub root: Option<String>,
+}
+
 impl HostState {
     /// The old harness may already be gone while a tool accepted by
     /// that turn still waits for its launch policy. Keep its floor
@@ -456,14 +481,111 @@ impl HostState {
         self.logged_ahead.retain(|at, _| *at > seq);
     }
 
-    /// Records that user message `id` is a reply in the thread of `root`.
-    pub fn note_root(&mut self, id: &str, root: &str) {
-        if id == root || self.message_roots.iter().any(|(m, _)| m == id) {
+    /// Protect the whole live batch, including reports delivered while
+    /// the agent is answering. A resume quotes lines from a previous
+    /// turn, so keep the chat's routes until that resume finishes.
+    pub(crate) fn prune_report_routes(&mut self) {
+        let mut older = self.report_routes.len().saturating_sub(MESSAGE_ROOTS_KEPT);
+        if older == 0 {
             return;
         }
-        self.message_roots.push((id.to_owned(), root.to_owned()));
-        let extra = self.message_roots.len().saturating_sub(MESSAGE_ROOTS_KEPT);
-        self.message_roots.drain(..extra);
+        let main = self.conversation.as_deref();
+        let turn = self.turn.as_ref();
+        let resumed = turn.is_some_and(|t| {
+            t.items
+                .iter()
+                .chain(t.mid.iter().flat_map(|b| &b.items))
+                .any(|i| i.resume)
+        });
+        self.report_routes.retain(|line, route| {
+            if older == 0 {
+                return true;
+            }
+            older -= 1;
+            let chat = Some(route.conversation.as_str());
+            turn.is_some_and(|t| {
+                t.conversation.as_deref().or(main) == chat
+                    && (resumed
+                        || t.first_id.is_none_or(|first| *line >= first)
+                        // A refused correction transfers carry_answers into
+                        // the replacement in this very transaction.
+                        || route.message.as_ref().is_some_and(|id| t.answers.contains(id)))
+            }) || self
+                .resumes
+                .iter()
+                .any(|r| r.conversation.as_deref().or(main) == chat)
+                || route
+                    .message
+                    .as_ref()
+                    .is_some_and(|id| self.carry_answers.contains(id))
+        });
+    }
+
+    /// The recent-history limit must not orphan live work. A busy
+    /// conversation can otherwise displace a thread just before a
+    /// report is addressed, including across a restart.
+    pub(crate) fn record_thread(
+        &mut self,
+        chat: Option<&str>,
+        parent: &str,
+        root: &str,
+        mut queued: std::collections::HashSet<String>,
+    ) {
+        let extra = if let Some(chat) = chat {
+            self.side_threads
+                .retain(|(c, p, _)| c != chat || p != parent);
+            self.side_threads
+                .push((chat.to_owned(), parent.to_owned(), root.to_owned()));
+            self.side_threads.len()
+        } else {
+            if parent == root || self.message_roots.iter().any(|(m, _)| m == parent) {
+                return;
+            }
+            self.message_roots
+                .push((parent.to_owned(), root.to_owned()));
+            self.message_roots.len()
+        }
+        .saturating_sub(MESSAGE_ROOTS_KEPT);
+        if extra == 0 {
+            return;
+        }
+        // A late spawn still inherits the last completed assignment.
+        queued.extend(self.last_answers.iter().cloned());
+        queued.extend(self.open_answers.iter().cloned());
+        queued.extend(self.relay_waiters.keys().cloned());
+        queued.extend(self.carry_answers.iter().cloned());
+        queued.extend(self.awaiting.iter().map(|a| a.id.clone()));
+        queued.extend(self.turn.iter().flat_map(|t| t.answers.iter().cloned()));
+        queued.extend(self.resumes.iter().flat_map(|r| r.answers.iter().cloned()));
+        let mut old = extra;
+        let mut keep = |id: &str| {
+            if old == 0 {
+                return true;
+            }
+            old -= 1;
+            queued.contains(id) || self.spawns.values().any(|s| s.working_for(id))
+        };
+        if chat.is_some() {
+            self.side_threads.retain(|(_, id, _)| keep(id));
+        } else {
+            self.message_roots.retain(|(id, _)| keep(id));
+        }
+    }
+
+    pub fn note_root(&mut self, id: &str, root: &str) {
+        self.record_thread(None, id, root, Default::default());
+    }
+
+    pub fn note_side_thread(&mut self, chat: &str, parent: &str, root: &str) {
+        self.record_thread(Some(chat), parent, root, Default::default());
+    }
+
+    pub fn side_root(&self, chat: &str, parent: &str) -> Option<&str> {
+        self.side_threads
+            .iter()
+            .rev()
+            .find(|(c, p, _)| c == chat && p == parent)
+            .map(|(_, _, root)| root.as_str())
     }
 
     /// The thread root of user message `id`: its recorded root, else itself.
@@ -552,7 +674,54 @@ pub struct SpawnRecord {
     pub answers: Vec<String>,
 }
 
+/// A completed result still in the queue or awaiting a steer receipt
+/// when the child began another assignment. Removed atomically on log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadResult {
+    pub text: String,
+    pub conversation: Option<String>,
+    pub answers: Vec<String>,
+    pub requires_approval: bool,
+}
+
 impl SubRecord {
+    pub(crate) fn report_floor(&self) -> u64 {
+        self.report_floor
+            .unwrap_or_else(|| self.floor.max(self.next_receipt))
+    }
+
+    pub(crate) fn replace_report(&mut self, report: Option<String>) {
+        if self.report.is_some() {
+            self.next_receipt = self.report_floor().saturating_add(1);
+        }
+        self.report = report;
+        self.report_floor = None;
+    }
+
+    /// The next command can be assigned before the previous answer was
+    /// logged. Retain the complete unconsumed result as one unit. A quiet
+    /// update belongs to continuing work, so its final result replaces it.
+    pub(crate) fn preserve_result(&mut self) {
+        if self.stopped || self.waiting_ms != 0 || self.report.is_none() {
+            return;
+        }
+        let receipt = self.report_floor();
+        let conversation = self.report_run.take().map(|(chat, _)| chat);
+        let previous = UnreadResult {
+            text: self.report.take().expect("checked above"),
+            answers: if conversation.is_some() {
+                self.answers.clone()
+            } else {
+                Vec::new()
+            },
+            conversation,
+            requires_approval: self.policy.as_deref() == Some(crate::approval::ASK),
+        };
+        self.previous_results.insert(receipt, previous);
+        self.next_receipt = receipt.saturating_add(1);
+        self.report_floor = None;
+    }
+
     /// Starting or running and not cancelled: a cancelled one whose session
     /// never ends its turn is not at work (#7).
     pub fn at_work(&self) -> bool {
@@ -562,7 +731,7 @@ impl SubRecord {
     /// Its task goes on: it runs, or has a report that starts a turn, or it
     /// waits on its own background work.
     fn still_works(&self) -> bool {
-        self.waiting()
+        self.continuing()
             || (self.status != SubStatus::Reported
                 && !(self.status == SubStatus::Done && self.stopped))
     }
@@ -580,7 +749,17 @@ impl SubRecord {
 impl SpawnRecord {
     /// A subagent still works or has a report waiting that starts a turn.
     pub fn working(&self) -> bool {
-        self.subs.iter().any(|s| s.still_works())
+        self.subs
+            .iter()
+            .any(|s| s.still_works() || (!s.cancelled && !s.inbox.is_empty()))
+    }
+
+    /// Assignment answers stay available for replying to the old report.
+    /// A standalone run has no new assignment, even when its session
+    /// resumed before Chief saw the previous result. A tell binds anew.
+    pub(crate) fn assigned(&self, sub: &SubRecord) -> bool {
+        sub.report_run.is_some()
+            || (sub.previous_results.is_empty() && (!self.delivered || self.conversation.is_none()))
     }
 
     /// A subagent still works for user message `id`: its own `answers` (a
@@ -592,7 +771,22 @@ impl SpawnRecord {
             } else {
                 s.answers.iter().any(|a| a == id)
             };
-            for_it && s.still_works()
+            // A pending tell is independent of the result in flight.
+            // A legacy inbox without a route still belongs to its
+            // recorded assignment until the next delivery.
+            let legacy = !s.cancelled
+                && !s.inbox.is_empty()
+                && s.report_run.is_some()
+                && s.inbox.iter().all(|m| m.assignment.is_none());
+            (for_it && self.assigned(s) && (s.still_works() || legacy))
+                || (!s.cancelled
+                    && s.inbox
+                        .iter()
+                        .filter_map(|m| m.assignment.as_ref())
+                        .any(|a| a.answers.iter().any(|v| v == id)))
+                || s.previous_results
+                    .values()
+                    .any(|result| result.answers.iter().any(|a| a == id))
         })
     }
 }
@@ -641,6 +835,14 @@ pub struct Brief {
     /// How many times it was sent.
     #[serde(default)]
     pub sends: u32,
+}
+
+/// Completion notices received since the last autonomous turn started.
+/// They can cross the end of an earlier turn, even across a restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskGroup {
+    pub tasks: Option<bool>,
+    pub exits: Option<bool>,
 }
 
 /// One subagent.
@@ -700,6 +902,21 @@ pub struct SubRecord {
     /// The report waiting for the log.
     #[serde(default)]
     pub report: Option<String>,
+    /// An empty follow-up can advance the session cursor before the
+    /// earlier report is read. Its receipt still names the old cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_floor: Option<u64>,
+    /// The receipt is normally the session cursor. Two results at the
+    /// same cursor (such as a failed launch) still need different IDs.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub next_receipt: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub previous_results: BTreeMap<u64, UnreadResult>,
+    /// A real result can arrive while a continuation is queued. Its
+    /// progress receipt may already have been read when the follow-up
+    /// ends without a result of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_result: Option<String>,
     /// The waiting report is of a run the user stopped: it starts no turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
@@ -839,11 +1056,24 @@ pub struct SubRecord {
     /// When the tick last read a held subagent's background work.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub waiting_checked_ms: u64,
+    /// Pending inbox wakes recorded before this child's event cursor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_wakes: Vec<(String, u64)>,
     /// Its background work still pending at its last run end: acpmux
     /// process ids (`process_update` running) and daemon task ids
     /// (`bg-…` from `bg_start`, until their notice).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<String>,
+    /// Process or daemon task and (if known) its tool call. Keep the
+    /// binding through exit, since the notice may start a later turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub report_tasks: Vec<(String, Option<String>)>,
+    /// A later process preview or metadata refresh is not a launch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_processes: Vec<String>,
+    /// Notifications still pending at this exact event cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_group: Option<(u64, TaskGroup)>,
     /// Its last report's first words, kept after the report is logged, for
     /// `<open-items>`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -864,9 +1094,96 @@ pub const TELL_KEYS_KEPT: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxMessage {
     pub text: String,
+    /// The run that requested this work. None for a resume prompt,
+    /// a peer update, and older hosts' unscoped messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignment: Option<QueuedAssignment>,
+    /// A required continuation runs before the next assignment and
+    /// never shares its prompt with another chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continuation: bool,
     /// When the Chief sent it (ms since the epoch).
     #[serde(default)]
     pub at_ms: u64,
+}
+
+/// Keep a queued tell and its recipients in one durable record. It
+/// becomes the active assignment only when its own prompt is accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedAssignment {
+    pub run: (String, String),
+    pub answers: Vec<String>,
+}
+
+impl SubRecord {
+    /// A waiting child may have reopened before the quiet update
+    /// reached the log. The wait belongs to that same assignment.
+    pub(crate) fn continuing(&self) -> bool {
+        !self.cancelled
+            && (self.waiting_ms != 0
+                || self.moving.is_some()
+                || self.resume_attempts > 0
+                || !self.fleet_wait.is_empty()
+                || self.inbox.iter().any(|m| m.continuation))
+    }
+
+    /// A paused run may still be delivering its cancellation. Do not
+    /// reassign its report. A resume instruction before a required
+    /// continuation belongs with it, never with the next assignment.
+    pub(crate) fn inbox_batch(&self) -> usize {
+        if let Some(end) = self
+            .inbox
+            .iter()
+            .take_while(|m| m.assignment.is_none())
+            .position(|m| m.continuation)
+        {
+            return if self.at_work() || self.waiting() {
+                0
+            } else {
+                end + 1
+            };
+        }
+        let Some(assignment) = self.inbox.iter().find_map(|m| m.assignment.as_ref()) else {
+            return self.inbox.len();
+        };
+        if self.at_work() || self.continuing() {
+            return 0;
+        }
+        self.inbox
+            .iter()
+            .take_while(|m| m.assignment.as_ref().is_none_or(|a| a == assignment))
+            .count()
+    }
+
+    pub(crate) fn bound_process_history(processes: &mut Vec<String>) {
+        let excess = processes.len().saturating_sub(2 * Self::BACKGROUND_KEPT);
+        processes.drain(..excess);
+    }
+    pub(crate) const BACKGROUND_KEPT: usize = 64;
+
+    pub(crate) fn begin_assignment(&mut self, assignment: QueuedAssignment) {
+        self.preserve_result();
+        if self.stopped && self.report.is_some() {
+            self.replace_report(None);
+        }
+        self.stopped = false;
+        self.continuation_result = None;
+        // A new assignment can reuse the same session while an earlier
+        // server still runs. Its preview, exit and task notice stay with
+        // the old work. A same-chat continuation still owns its waits.
+        let same_work = self.report_run.as_ref().is_some_and(|run| {
+            run == &assignment.run || (run.0 == assignment.run.0 && self.continuing())
+        });
+        if !same_work {
+            self.waiting_wakes.clear();
+            self.report_tasks.clear();
+            self.other_processes.append(&mut self.background);
+            Self::bound_process_history(&mut self.other_processes);
+            self.report_group = None;
+        }
+        self.answers = assignment.answers;
+        self.report_run = Some(assignment.run);
+    }
 }
 
 /// A subagent's permission request that waits for an answer.
@@ -1061,6 +1378,9 @@ impl PendingTurn {
 /// read as the owner's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
+    /// A confirmed steer may need its relay waiter rebuilt after restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report: bool,
     /// The conversation seq of a human message.
     #[serde(default)]
     pub seq: Option<u64>,
@@ -1144,7 +1464,8 @@ pub struct Resume {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpawnRef {
     pub spawn: String,
-    /// (subagent id, its floor once this report is logged).
+    /// (subagent id, receipt identifying this result). Older receipts
+    /// are the event cursor of the turn that produced the result.
     pub subs: Vec<(String, u64)>,
     /// The report came from a subagent spawned under the spawn floor
     /// (another person's turn): the turn that reads it refuses local effects.
@@ -1161,19 +1482,61 @@ pub struct SpawnRef {
 }
 
 impl HostState {
+    pub(crate) fn carried_in(&self, conversation: Option<&str>) -> Vec<String> {
+        self.carry_answers
+            .iter()
+            .filter(|id| {
+                let origin = self
+                    .carry_conversations
+                    .get(*id)
+                    .or_else(|| self.relay_waiters.get(*id))
+                    .or_else(|| {
+                        self.side
+                            .iter()
+                            .find(|(_, floor)| {
+                                floor.ids.contains(*id)
+                                    || floor.logged_ahead.values().any(|known| known == *id)
+                            })
+                            .map(|(chat, _)| chat)
+                    })
+                    .or(self.conversation.as_ref());
+                origin.map(String::as_str) == conversation
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Marks the subagents of a logged report reported.
     pub fn spawn_logged(&mut self, r: &SpawnRef) {
         if let Some(record) = self.spawns.get_mut(&r.spawn) {
             record.delivered = true;
             for (id, floor) in &r.subs {
-                if let Some(sub) = record.subs.iter_mut().find(|s| &s.id == id)
-                    && sub.status == SubStatus::Done
+                let Some(sub) = record.subs.iter_mut().find(|s| &s.id == id) else {
+                    continue;
+                };
+                if !r.quiet && sub.previous_results.remove(floor).is_some() {
+                    continue;
+                }
+                if (sub.status == SubStatus::Done
+                        || (sub.status == SubStatus::Running && sub.reopened && sub.report.is_some()))
+                    // An older steer receipt or replay of an interrupted
+                    // turn cannot consume the child's newer completion.
+                    && sub.report_floor() == *floor
+                    && sub.stopped == r.quiet
                 {
-                    sub.status = SubStatus::Reported;
-                    sub.report = None;
-                    sub.report_run = None;
-                    sub.stopped = false;
-                    sub.floor = sub.floor.max(*floor);
+                    sub.replace_report(None);
+                    // An independent run can start before Chief reads the
+                    // previous final result. Release that assignment without
+                    // stopping the new run. A wait update still owes a result,
+                    // even while its follow-up is running.
+                    if sub.status == SubStatus::Done {
+                        sub.status = SubStatus::Reported;
+                    }
+                    if !sub.continuing() {
+                        sub.report_run = None;
+                        sub.continuation_result = None;
+                        sub.stopped = false;
+                    }
                 }
             }
         }
@@ -1192,9 +1555,11 @@ impl HostState {
             .iter()
             .filter(|(_, record)| {
                 record.subs.iter().all(|sub| {
-                    sub.cancelled
-                        || sub.status == SubStatus::Reported
-                        || (sub.status == SubStatus::Done && sub.stopped)
+                    sub.previous_results.is_empty()
+                        && (sub.cancelled || (sub.inbox.is_empty() && !sub.continuing()))
+                        && (sub.cancelled
+                            || sub.status == SubStatus::Reported
+                            || (sub.status == SubStatus::Done && sub.stopped))
                 })
             })
             .map(|(id, record)| (id.clone(), record.started_ms))
@@ -1609,6 +1974,55 @@ impl FrozenRecord {
 
 #[cfg(test)]
 mod auto_resume_tests {
+    #[test]
+    fn unresolved_side_threads_survive_route_churn_and_restart() {
+        let mut state = HostState {
+            open_answers: vec!["pending".into()],
+            carry_answers: vec!["carried".into()],
+            last_answers: vec!["late".into()],
+            relay_waiters: [("relay".into(), "room".into())].into(),
+            ..Default::default()
+        };
+        state.spawns.insert(
+            "batch".into(),
+            SpawnRecord {
+                subs: vec![SubRecord {
+                    answers: vec!["working".into()],
+                    status: SubStatus::Running,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        for id in ["pending", "carried", "relay", "working", "late", "old"] {
+            state.note_side_thread("room", id, "original");
+            state.note_root(id, "original");
+        }
+        let churn = |state: &mut HostState| {
+            for i in 0..=super::MESSAGE_ROOTS_KEPT {
+                state.note_side_thread("busy", &i.to_string(), "other");
+                state.note_root(&i.to_string(), "other");
+            }
+        };
+        churn(&mut state);
+        let mut restored: HostState =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        for id in ["pending", "carried", "relay", "working", "late"] {
+            assert_eq!(restored.side_root("room", id), Some("original"), "{id}");
+            assert_eq!(restored.root_of(id), "original", "{id}");
+        }
+        assert!(restored.side_root("room", "old").is_none());
+        restored.spawns.clear();
+        restored.open_answers.clear();
+        restored.carry_answers.clear();
+        restored.last_answers.clear();
+        restored.relay_waiters.clear();
+        churn(&mut restored);
+        assert!(restored.side_threads.len() <= super::MESSAGE_ROOTS_KEPT);
+        assert_eq!(restored.root_of("pending"), "pending");
+        assert!(restored.side_root("room", "pending").is_none());
+    }
+
     use super::{HostState, SpawnRecord, SubRecord, SubStatus};
 
     fn sub(id: &str, status: SubStatus, attempts: u32) -> SubRecord {
@@ -1672,6 +2086,26 @@ mod spawn_retention_tests {
     }
 
     #[test]
+    fn legacy_carried_message_above_an_unlogged_gap_stays_in_its_chat() {
+        let saved = HostState {
+            conversation: Some("home".into()),
+            carry_answers: vec!["side_q".into()],
+            side: [(
+                "side".into(),
+                super::SideFloor {
+                    seq: 1,
+                    logged_ahead: [(3, "side_q".into())].into(),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        };
+        assert_eq!(saved.carried_in(Some("side")), ["side_q"]);
+        assert!(saved.carried_in(Some("home")).is_empty());
+    }
+
+    #[test]
     fn logging_a_report_bounds_finished_spawn_metadata_but_keeps_active_work() {
         let mut state = HostState::default();
         for n in 0..(EXPECTED_SPAWNS as u64 + 2) {
@@ -1724,12 +2158,8 @@ mod security_tests {
             seqs: vec![Some(7), None],
             ..PendingTurn::default()
         };
-        assert!(
-            legacy_turn
-                .opening()
-                .iter()
-                .all(|item| !item.requires_approval)
-        );
+        let opening = legacy_turn.opening();
+        assert!(opening.iter().all(|item| !item.requires_approval));
 
         let item = Item {
             requires_approval: true,

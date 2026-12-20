@@ -370,7 +370,7 @@ fn a_reply_whose_card_the_owner_refuses_goes_again_as_its_text() {
         })
         .collect();
     assert_eq!(ids.len(), 2);
-    assert!(!ids[0].0.is_empty());
+    assert_eq!(ids[0].0, &["msg_1".to_owned()]);
     assert_eq!(
         ids[0], ids[1],
         "a refused card cannot drop thread and answer ids"

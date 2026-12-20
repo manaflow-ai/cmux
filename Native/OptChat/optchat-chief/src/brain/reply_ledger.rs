@@ -4,8 +4,8 @@
 //!
 //! A message joins `HostState::awaiting` when it is queued for a turn and
 //! leaves only when the owner takes a post that answers it: a reply that
-//! names it (`answers`, or `reply_to` it), or any other text the Chief posts
-//! once its turn has seen the message. The ledger is saved with the host
+//! names it (`answers`, or `reply_to` it), or an unaddressed post the Chief
+//! makes once its turn has seen the message. The ledger is saved with the host
 //! state, so a crash, a host restart or a lost turn keeps it.
 //!
 //! A turn that ends without such a post (it said `NO_REPLY`, it stopped with
@@ -49,6 +49,49 @@ pub(super) const WHY_SILENT: &str = "the turn ended without a reply";
 pub(super) const WHY_UNSTARTED: &str = "its agent could not start";
 
 impl Brain {
+    /// An empty child completion or a later tell can finish a pending
+    /// report without starting another Chief turn. Do not borrow the
+    /// next assignment's text or wake a person's reply watchdog.
+    pub(super) fn finish_unclaimed_relays(&mut self) {
+        if self.state.relay_waiters.is_empty()
+            || self.state.open_answers.is_empty()
+            || !self.agents_up
+            || !self.ready()
+            || !self.is_idle()
+            || self.state.turn.is_some()
+        {
+            return;
+        }
+        let finished = self
+            .state
+            .open_answers
+            .iter()
+            .filter_map(|id| {
+                let chat = self.state.relay_waiters.get(id)?;
+                if self.state.carry_answers.contains(id)
+                    || self.state.resumes.iter().any(|r| r.answers.contains(id))
+                    || self.state.spawns.values().any(|s| s.working_for(id))
+                {
+                    return None;
+                }
+                Some((id.clone(), chat.clone()))
+            })
+            .collect::<Vec<_>>();
+        if finished.is_empty() {
+            return;
+        }
+        for (id, chat) in finished {
+            self.state.relay_waiters.remove(&id);
+            self.state.open_answers.retain(|old| old != &id);
+            // Both the idempotency key and work label have byte limits.
+            let key = format!("relay-done-{:016x}", super::replies::fnv(id.as_bytes()));
+            let entry = super::turns::done_entry(chat, &key, vec![id], vec![], key.clone());
+            self.state.outbox.push(entry);
+        }
+        self.save();
+        self.flush_outbox();
+    }
+
     /// Person message `message` of the Chief conversation is queued for a
     /// turn: it waits for a reply from now on.
     pub(super) fn await_reply(&mut self, message: &Message, text: &str, requires_approval: bool) {
@@ -323,7 +366,9 @@ impl Brain {
                     return true;
                 }
                 let answered = named.contains(&a.id)
-                    || (seen.is_some_and(|ids| ids.contains(&a.id))
+                    || (reply_to.is_none()
+                        && !crate::pacing::explicit_target(key)
+                        && seen.is_some_and(|ids| ids.contains(&a.id))
                         && a.final_notice.is_none()
                         && !self.reply_queued(&a.id));
                 if answered && source.is_some() {
@@ -359,42 +404,80 @@ impl Brain {
     /// end the turn over them (brain/wakes.rs): one reply now is cheaper
     /// than the `[no reply]` retry turn it would cost.
     pub(super) fn unanswered_in_turn(&self) -> Vec<&Awaiting> {
-        let pending_post = self.state.outbox.iter().any(|e| {
-            matches!(&e.op, Op::MessageSend { parts, .. } if says_something(parts))
-                && (e.idempotency_key.starts_with("send-")
-                    || e.idempotency_key.starts_with("reply-"))
-        });
-        if pending_post {
-            return Vec::new();
-        }
+        let pending_post = |id: &str| {
+            self.state.outbox.iter().any(|entry| {
+                if self.state.conversation.as_ref() != Some(&entry.conversation) {
+                    return false;
+                }
+                let key = &entry.idempotency_key;
+                let Op::MessageSend {
+                    parts,
+                    answers,
+                    reply_to,
+                    ..
+                } = &entry.op
+                else {
+                    return false;
+                };
+                says_something(parts)
+                    && (key.starts_with("send-") || key.starts_with("reply-"))
+                    && (answers.iter().any(|a| a == id)
+                        || reply_to
+                            .as_ref()
+                            .is_some_and(|parent| parent.message_id == id)
+                        || (answers.is_empty()
+                            && reply_to.is_none()
+                            && !crate::pacing::explicit_target(key)
+                            && key.starts_with("send-")
+                            && entry.coverage.as_ref().is_some_and(|post| {
+                                post.seen.iter().any(|m| m == id)
+                            })))
+            })
+        };
         self.state
             .awaiting
             .iter()
             // Do not feed an unverified historical preview into an
             // unrelated owner turn before the watchdog reads its source.
-            .filter(|a| a.sender_checked && a.final_notice.is_none() && !self.reply_queued(&a.id))
+            .filter(|a| {
+                a.sender_checked
+                    && a.final_notice.is_none()
+                    && !self.reply_queued(&a.id)
+                    && !pending_post(&a.id)
+            })
             .collect()
     }
 
     /// A retraction also removes the pending work marker. Stop or a
     /// reaction can leave a child running and still owe its completion.
     pub(super) fn reply_retracted(&mut self, ids: &[String]) {
-        self.forget_reply(ids, true);
+        self.forget_reply(ids, true, true);
     }
 
     /// Messages the person retracted, or whose turn the owner stopped
     /// (chief.stop: the person asked for the silence), need no reply.
     pub(super) fn reply_not_needed(&mut self, ids: &[String]) {
-        self.forget_reply(ids, false);
+        self.forget_reply(ids, false, true);
     }
 
-    fn forget_reply(&mut self, ids: &[String], retracted: bool) {
+    /// A tapback clears the human reminder, but an ACP client still
+    /// needs an answer ID to know the report's turn has ended.
+    pub(super) fn acknowledged(&mut self, ids: &[String]) {
+        self.forget_reply(ids, false, false);
+    }
+
+    fn forget_reply(&mut self, ids: &[String], retracted: bool, clear_waiters: bool) {
         let before = self.state.awaiting.len();
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
         let carried = self.state.carry_answers.len();
         self.state.carry_answers.retain(|id| !ids.contains(id));
         let mut changed = carried != self.state.carry_answers.len();
+        if clear_waiters {
+            let waiting = self.state.relay_waiters.len();
+            self.state.relay_waiters.retain(|id, _| !ids.contains(id));
+            changed |= self.state.relay_waiters.len() != waiting;
+        }
         if retracted {
             let open = self.state.open_answers.len();
             self.state.open_answers.retain(|id| !ids.contains(id));

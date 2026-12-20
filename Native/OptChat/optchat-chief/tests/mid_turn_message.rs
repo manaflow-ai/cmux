@@ -12,6 +12,9 @@
 mod common;
 use common::*;
 
+#[path = "mid_turn_message/relay.rs"]
+mod relay;
+
 use std::time::Duration;
 
 use optchat_chief::voice;
@@ -875,9 +878,19 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);
     h.agents.wait_cancels(1);
     let (tx, _rx) = std::sync::mpsc::channel();
+    // The old turn worker can finish its own end_session at any
+    // point. Give the restarted host a new connection with the same
+    // session and history. Only its calls prove Stop survived restart.
+    let reconnected = FakeAgents::new(default_script());
+    {
+        let original = h.agents.inner.lock().unwrap();
+        let mut peer = reconnected.inner.lock().unwrap();
+        peer.specs.clone_from(&original.specs);
+        peer.events.clone_from(&original.events);
+    }
     let mut restored = Brain::new(
         h.chat.clone(),
-        h.agents.clone(),
+        reconnected.clone(),
         settings(h.dir.path()),
         StateFile::new(&h.dir.path().join("host.json")),
         tx,
@@ -895,7 +908,8 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     let orphans = &restored.state().orphans;
     assert!(orphans.iter().any(|o| o.session == session));
     {
-        let mut inner = h.agents.inner.lock().unwrap();
+        let mut inner = reconnected.inner.lock().unwrap();
+        inner.ignore_cancels = usize::MAX;
         inner
             .session_status
             .insert(session.clone(), "running".into());
@@ -907,8 +921,8 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     // The host is ignoring cancels. Re-deliver the durable stop, but
     // never purge a running journal before its last events can arrive.
     {
-        let mut a = h.agents.inner.lock().unwrap();
-        assert!(a.cancels.iter().filter(|s| **s == session).count() >= 2);
+        let mut a = reconnected.inner.lock().unwrap();
+        assert_eq!(a.cancels, [session.clone()]);
         assert!(a.ended.is_empty());
         assert!(
             restored
@@ -922,10 +936,17 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
         Vec::new(),
     )));
-    let ended = h.agents.inner.lock().unwrap().ended.clone();
     h.agents.hold(false);
+    let peer = reconnected.inner.lock().unwrap();
+    // Each reconnect re-delivers the durable Stop before reading status.
+    // Only the second reconnect can confirm idle and close the journal.
+    assert_eq!(peer.cancels, [session.clone(), session.clone()]);
+    assert!(
+        peer.prompts.is_empty(),
+        "a stopped request must never replay"
+    );
     assert_eq!(
-        ended,
+        peer.ended,
         [session],
         "a confirmed Stop must survive a reconnect"
     );
@@ -1276,4 +1297,47 @@ fn an_unexpected_codex_cancellation_explains_how_to_resume_without_replaying() {
     h.say("user_local", "continue");
     h.settle_posts();
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+}
+
+#[test]
+fn restart_threads_the_resumed_answer_under_the_last_confirmed_correction() {
+    use optchat_chief::{
+        brain::{Brain, Input},
+        state::StateFile,
+    };
+    let (mut h, missing) = pending_receipt("pi", "pi", false);
+    let later = h.say("user_local", "use the later instruction");
+    h.agents.wait_steers(2);
+    h.brain.step(Input::Steered {
+        id: 2,
+        result: Ok(()),
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    let peer = FakeAgents::new(default_script());
+    let restored = Brain::new(
+        h.chat.clone(),
+        peer.clone(),
+        settings(h.dir.path()),
+        StateFile::new(&h.dir.path().join("host.json")),
+        tx.clone(),
+        std::sync::Arc::new(|_| {}),
+    );
+    h.agents.hold(false);
+    h.agents = peer;
+    h.brain = restored;
+    h.tx = tx;
+    h.rx = rx;
+    h.brain.set_setting("replies.thread", "always").unwrap();
+    h.connect();
+    h.settle_posts();
+    assert_eq!(
+        h.brain.state().last_answers,
+        ["msg_1".to_owned(), later.id.clone()]
+    );
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.ops.iter().any(|(_, op)| {
+        matches!(op, cmux_conversation::Op::MessageSend { answers, reply_to: Some(target), .. }
+            if !answers.contains(&missing.id) && answers.contains(&later.id)
+            && target.message_id == later.id)
+    }));
 }
