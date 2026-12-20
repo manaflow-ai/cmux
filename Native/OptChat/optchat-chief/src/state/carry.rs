@@ -68,10 +68,20 @@ impl HostState {
                             && !only.owner_stopped
                             && !self.orphan_replies.contains_key(id)
                             && !self.moved_reports.contains_key(id)
-                            && self.orphan_conversations.get(id).is_none_or(|chat| {
-                                Some(chat)
-                                    == resume.conversation.as_ref().or(self.conversation.as_ref())
-                            }))
+                            && self.carry_answers.is_empty()
+                            && match self.orphan_conversations.get(id) {
+                                Some(chat) => {
+                                    Some(chat)
+                                        == resume
+                                            .conversation
+                                            .as_ref()
+                                            .or(self.conversation.as_ref())
+                                }
+                                // A side chat may have waited behind a
+                                // newer, unrelated Home turn. A missing
+                                // route cannot identify a side handoff.
+                                None => resume.conversation.is_none() && self.side.is_empty(),
+                            })
                         .then_some(id)
                     });
                     if let Some(id) =
@@ -133,6 +143,35 @@ impl HostState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lone_unrouted_home_session_does_not_belong_to_a_side_resume() {
+        use crate::state::Resume;
+        use crate::turn::Orphan;
+        for carry in [false, true] {
+            let mut state = HostState {
+                conversation: Some("home".into()),
+                relay_waiters: [("report".into(), "side".into())].into(),
+                orphans: vec![Orphan {
+                    session: "home-owner".into(),
+                    after: 1,
+                    owner_stopped: false,
+                }],
+                resumes: vec![Resume {
+                    conversation: Some("side".into()),
+                    answers: vec!["report".into()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            if carry {
+                state.carry_answers.push("owner".into());
+            }
+            state.restore_relay_approval(true);
+            assert!(state.resumes[0].requires_approval);
+            assert!(state.unverified_relay_sessions.is_empty());
+        }
+    }
 
     #[test]
     fn a_relay_upgrade_retires_only_the_matching_live_handoff() {

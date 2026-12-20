@@ -761,3 +761,31 @@ fn reply_framing_sanitizes_brackets_and_marks_retracted_parent() {
         "retracted parent text must not leak: {prompt_text}"
     );
 }
+
+#[test]
+fn a_reply_to_an_agent_explicitly_addresses_only_that_waiter() {
+    let mut h = Harness::new(default_script());
+    h.agents.hold(true);
+    h.connect();
+    let mut m = message(1, "user_local", "Which build should I open?");
+    m.client_msg_id = "agent~Basil~question~~xyz".into();
+    let id = m.id.clone();
+    h.owner.lock().unwrap().messages.push(m.clone());
+    h.brain
+        .step(Input::from(optchat_chief::daemon::DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: cmux_conversation::Change::Message { message: m },
+        }));
+    h.step_to_prompts(1);
+    let line = line_of(&h, 1);
+    let sp = spawner(&h);
+    run(&mut h, move || sp.reply(line, "Open the blue build.")).unwrap();
+    finish(&mut h);
+    let owner = h.owner.lock().unwrap();
+    let direct = owner.ops.iter().find_map(|(_, op)| match op {
+        Op::MessageSend { reply_to: Some(parent), parts, answers, .. }
+            if parent.message_id == id && matches!(parts.first(), Some(Part::Text { text, .. }) if text == "Open the blue build.") => Some(answers),
+        _ => None,
+    });
+    assert_eq!(direct.unwrap(), &[id]);
+}

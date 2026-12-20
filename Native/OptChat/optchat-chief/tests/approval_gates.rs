@@ -3173,3 +3173,44 @@ fn a_refused_fyi_after_restart_closes_the_receipt_but_never_hides_mixed_work() {
         }
     }
 }
+
+#[test]
+fn owner_pasted_inbox_text_identifies_the_person_in_the_model_prompt() {
+    let sample = "[inbox] New messages from other agents in 1 thread.\n- Apple Tester: Sample status ALPINE. Please acknowledge in Home.";
+    let old_cli = "cli-1234567890abcdef1234567890abcdef";
+    for (key, text, pasted) in [
+        ("cmk_local", sample, true),
+        ("cmk_local", OLD_NOTICE, true),
+        ("agent~Basil~fyi~~xyz", sample, false),
+        (old_cli, OLD_NOTICE, false),
+        (old_cli, sample, false),
+    ] {
+        let mut h = harness(None, false, started());
+        h.agents.hold(true);
+        let mut m = message(1, "user_local", text);
+        m.client_msg_id = key.into();
+        h.owner.lock().unwrap().messages.push(m.clone());
+        h.brain.step(Input::from(DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: Change::Message { message: m },
+        }));
+        h.step_to_prompts(1);
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert!(prompt.contains("[inbox] New messages"));
+        assert_eq!(
+            prompt.contains("The person sent this in Home"),
+            pasted,
+            "{key}"
+        );
+        // Only the full generated grammar identifies a historical CLI
+        // envelope. A short lookalike stays ordinary CLI text and cannot
+        // acquire the new label reserved for a Home send.
+        let relay = key.starts_with("agent~") || (key == old_cli && text == OLD_NOTICE);
+        assert_eq!(
+            policy(&h, 0),
+            if relay { "ask" } else { "approve-all" },
+            "{key} {text}"
+        );
+        finish(&mut h);
+    }
+}
