@@ -78,7 +78,7 @@ cmux-message-preview = { workspace = true, optional = true }
 cmux-theme-tokens = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 # The Time of Day schedule and shuffle periods in the person's time zone (src/backdrop_switch.rs).
-chrono = { workspace = true, optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 chrono-tz = { workspace = true, optional = true }
 notify = { workspace = true, optional = true }
 plist = { version = "1", optional = true }
