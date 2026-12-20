@@ -44,7 +44,7 @@ getrandom = { workspace = true, optional = true }
 hmac.workspace = true
 serde_json = { workspace = true, optional = true }
 sha2.workspace = true
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 cmux-unix-socket = { workspace = true, optional = true }
