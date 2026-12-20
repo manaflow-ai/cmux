@@ -45,7 +45,8 @@ struct AgentPaneMetalShellTests {
         #expect(MacAgentPaneMarks.isOpenTitle(title) && title.hasPrefix("Run `cargo test`"))
         #expect(title == MacAgentPaneMarks.shellTitle(title, flipped: true))
         // Its row still reads the pane's words, not the flag.
-        let row = try #require(Self.laid(try #require(rebuilt.items.first { $0.id == "crun-1" })).first)
+        let rebuiltItem = try #require(rebuilt.items.first { $0.id == "crun-1" })
+        let row = try #require(Self.laid(rebuiltItem).first)
         #expect(!row.text.contains(MacAgentPaneMarks.field))
     }
 
