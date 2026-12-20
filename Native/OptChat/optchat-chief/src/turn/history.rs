@@ -197,6 +197,10 @@ fn check_work(
         for event in page {
             if event.valid && event.dir == "mux" && event.kind == "turn_started" {
                 fold.next_history_turn(event.seq.saturating_sub(1));
+                fold.probed_prompt = event
+                    .msg
+                    .get("promptId")
+                    .and_then(|id| Some((event.seq, id.as_str()?.to_owned())));
             }
             fold.apply_history(event);
         }
@@ -240,6 +244,9 @@ pub fn adopt_orphan(
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Replay<'a> {
     pub prompt: Option<&'a str>,
+    /// Reconnect found an ended prompt while the session was still
+    /// running. A newer foreground prompt is not ours to interrupt.
+    pub passive: bool,
     pub following: Option<u64>,
     pub admitted_at: Option<u64>,
 }
@@ -293,12 +300,12 @@ pub(crate) fn pending_admission(
         HistoryPass::Admission,
         &mut events,
         &mut |fold, page| {
-            for event in page
-                .iter()
-                .filter(|e| e.valid && e.seq > after && e.dir == "mux")
-            {
+            for event in page.iter().filter(|e| e.valid && e.seq > after) {
                 if fold.admitted_at.is_none() {
                     fold.observe_earlier_process(event);
+                }
+                if event.dir != "mux" {
+                    continue;
                 }
                 let ours = event
                     .msg
@@ -334,6 +341,7 @@ pub(crate) fn pending_admission(
         .admitted_at
         .map(|admitted_at| crate::state::EarlierWork {
             admitted_at,
+            delivered_through: delivered.unwrap_or(after),
             tools: events.earlier_tools,
             answers: Vec::new(),
         });
@@ -632,6 +640,9 @@ fn recover(
                 return Ok(Adoption::Running);
             }
             if was_running && check.ended().is_none() {
+                if replay_scope.passive {
+                    return Ok(Adoption::Running);
+                }
                 let interrupted = agents.interrupt_text(&orphan.session, revision);
                 recheck()?;
                 interrupted?;
@@ -649,6 +660,9 @@ fn recover(
         // Only the daemon can fence a correction against a command
         // starting after our last read. Always re-check at close.
         if was_running {
+            if replay_scope.passive {
+                return Ok(Adoption::Running);
+            }
             let interrupted = agents.interrupt_text(&orphan.session, revision);
             recheck()?;
             interrupted?;

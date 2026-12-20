@@ -146,6 +146,8 @@ pub struct TurnFold {
     /// Matching journal start, even if the prompt has since completed.
     pub(crate) admitted_at: Option<u64>,
     pub(crate) earlier_tools: std::collections::BTreeSet<String>,
+    /// Most recent foreground start observed by the passive recovery probe.
+    pub(crate) probed_prompt: Option<(u64, String)>,
     /// Current queue state while recovering an unacknowledged prompt.
     pub(crate) queued_stop: Option<QueuedStop>,
     last_seq: u64,
@@ -506,26 +508,55 @@ impl TurnFold {
     /// Advance the session cursor without giving another agent's tools,
     /// text or terminal state to the foreground answer.
     pub(crate) fn observe_earlier_process(&mut self, event: &AcpmuxEvent) {
-        if event.kind == "process_update"
-            && event.dir == "mux"
-            && let Some(process) = event.msg.get("process").filter(|p| follows_process(p))
-            && let Some(tool) = process
-                .get("toolCallId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        {
-            self.earlier_tools.insert(tool.to_owned());
+        let tool = match (event.dir.as_str(), event.kind.as_str()) {
+            ("mux", "process_update") => event
+                .msg
+                .get("process")
+                .filter(|p| follows_process(p))
+                .and_then(|p| p.get("toolCallId")),
+            // Claude agents have task records instead of the shell's
+            // process_update. They can also move after their first start.
+            ("in", "claude.system.task_started" | "claude.system.task_updated") => {
+                event.msg.get("tool_use_id")
+            }
+            _ => None,
+        };
+        if let Some(id) = tool.and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            self.earlier_tools.insert(id.to_owned());
         }
     }
 
     pub(crate) fn observe_before_start(&mut self, event: &AcpmuxEvent) {
         self.observe_earlier_process(event);
+        if Self::background_agent(event).is_some() {
+            // The previous prompt can leave a Claude agent running
+            // without ever starting a shell. Preserve its reader too.
+            self.background_after
+                .get_or_insert(event.seq.saturating_sub(1));
+            self.moved_after.get_or_insert(event.seq.saturating_sub(1));
+        }
         if event.dir == "mux" && event.kind == "process_update" {
             self.apply(event);
             return;
         }
         self.observe_ask(event);
         self.last_seq = event.seq;
+    }
+
+    pub(crate) fn background_agent(event: &AcpmuxEvent) -> Option<&str> {
+        let background = match (event.dir.as_str(), event.kind.as_str()) {
+            ("in", "claude.system.task_started") => event.msg.get("is_backgrounded"),
+            ("in", "claude.system.task_updated") => event.msg.get("patch")?.get("is_backgrounded"),
+            _ => return None,
+        };
+        if background.and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        event
+            .msg
+            .get("tool_use_id")?
+            .as_str()
+            .filter(|s| !s.is_empty())
     }
 
     /// Record session-level permission state without replaying tool effects.

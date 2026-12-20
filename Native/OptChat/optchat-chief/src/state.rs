@@ -150,6 +150,10 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EarlierWork {
     pub admitted_at: u64,
+    /// Old reports can be committed before admission while the
+    /// process reader still has to replay their start records.
+    #[serde(default)]
+    pub delivered_through: u64,
     pub tools: std::collections::BTreeSet<String>,
     pub answers: Vec<String>,
 }

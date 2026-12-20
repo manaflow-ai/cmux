@@ -412,6 +412,11 @@ impl Brain {
                         .as_ref()
                         .filter(|(at, tool)| *at == start && !tool.is_empty())
                         .ok_or_else(denied)?;
+                    if !old.tools.contains(tool) && !r.seen.contains(tool) {
+                        // An unknown id is never authority to answer
+                        // the later request on this shared session.
+                        return Err(denied());
+                    }
                     old.tools.contains(tool)
                 };
                 if earlier {
@@ -788,6 +793,12 @@ impl Brain {
                 continue;
             }
             if let Some(r) = &mut current {
+                if r.earlier.is_some()
+                    && let Some(tool) = TurnFold::background_agent(event)
+                    && r.seen.insert(tool.to_owned())
+                {
+                    r.pending.insert(tool.to_owned());
+                }
                 match (event.dir.as_str(), event.kind.as_str()) {
                     ("mux", "process_update") => r.process(event),
                     ("in", "claude.system.task_notification") => r.notification(event),
@@ -836,6 +847,12 @@ impl Brain {
             }
             let mut stopped = false;
             if let Some(r) = &mut current {
+                // An earlier reader may already have posted this bracket.
+                // Consume the process and notification receipts either way.
+                stopped |= r
+                    .earlier
+                    .as_ref()
+                    .is_some_and(|old| seq <= old.delivered_through);
                 r.result(start, notified);
                 r.after = after;
                 r.asks_after = fold.asks_after();

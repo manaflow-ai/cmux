@@ -2304,6 +2304,7 @@ impl Brain {
                         session,
                         crate::state::EarlierWork {
                             admitted_at: start,
+                            delivered_through: old.after,
                             tools,
                             answers: old.report_route.answers.clone(),
                         },

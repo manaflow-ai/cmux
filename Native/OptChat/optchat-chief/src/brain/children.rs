@@ -617,14 +617,31 @@ impl Brain {
             let misses = self.idle_misses.remove(&orphan.session).unwrap_or(0);
             let observed = status.as_ref().ok().copied().flatten();
             let was_running = observed.is_some_and(busy);
+            // The session can stay Running for an earlier background
+            // agent after our own prompt has ended. Verify its exact
+            // journal boundary without requesting an interruption.
+            let queued = self.state.pending_reuse.get(&orphan.session).cloned();
+            let earlier = self
+                .state
+                .earlier_work
+                .get(&orphan.session)
+                .map(|s| s.admitted_at);
+            let passive = !force && was_running && (queued.is_some() || earlier.is_some());
             let still_runs = match status {
-                Ok(Some(s)) if pending || (busy(s) && force) => {
+                Ok(Some(s)) if pending || passive || (busy(s) && force) => {
                     let fold = prior.get_or_insert_with(Default::default);
                     crate::turn::busy_tool(&*self.agents, &orphan.session, fold).map(|working| {
                         if pending {
                             self.refuse_missed_asks(&orphan.session, fold.open_asks());
                         }
-                        pending || working
+                        let complete = fold.ended().is_some()
+                            && fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
+                                queued
+                                    .as_ref()
+                                    .is_some_and(|(key, after)| key == id && seq > after)
+                                    || earlier == Some(*seq)
+                            });
+                        pending || working || (passive && !complete)
                     })
                 }
                 result => result.map(|s| s.is_some_and(busy)),
@@ -667,7 +684,7 @@ impl Brain {
                 // Tool completion need not change Running to Idle.
                 // A queued correction should yield at the next text,
                 // not wait for the whole reply or the orphan deadline.
-                if force || pending {
+                if force || pending || passive {
                     self.orphan_retry =
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                 }
@@ -729,6 +746,7 @@ impl Brain {
                         &self.chat,
                         &orphan,
                         crate::turn::Replay {
+                            passive,
                             prompt: self
                                 .state
                                 .pending_reuse

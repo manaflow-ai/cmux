@@ -74,6 +74,13 @@ fn restart(h: Harness) -> Harness {
 }
 
 fn restart_at(h: Harness, idle: bool) -> Harness {
+    let mut h = reopen(h, idle);
+    h.connect();
+    h.settle();
+    h
+}
+
+fn reopen(h: Harness, idle: bool) -> Harness {
     let already_dequeued = h.agents.inner.lock().unwrap().already_dequeued;
     let specs = h.agents.inner.lock().unwrap().specs.clone();
     let events = h.agents.inner.lock().unwrap().events.clone();
@@ -92,7 +99,7 @@ fn restart_at(h: Harness, idle: bool) -> Harness {
         engine_file: Some(dir.path().join("engine.json")),
         ..settings(dir.path())
     };
-    let mut h = Harness::configured(dir, default_script(), owner, s, Arc::new(|_: &str| {}));
+    let h = Harness::configured(dir, default_script(), owner, s, Arc::new(|_: &str| {}));
     {
         let mut inner = h.agents.inner.lock().unwrap();
         inner.system_prompts = true;
@@ -105,8 +112,6 @@ fn restart_at(h: Harness, idle: bool) -> Harness {
         }
     }
 
-    h.connect();
-    h.settle();
     h
 }
 
@@ -509,6 +514,10 @@ fn a_racing_unkeyed_agent_before_the_prompt_id_cannot_answer_the_owner() {
 }
 
 fn race_harness(background: bool, other: Option<&'static str>) -> Harness {
+    race_with_process(background, other, false)
+}
+
+fn race_with_process(background: bool, other: Option<&'static str>, moved: bool) -> Harness {
     let agents = Arc::new(std::sync::OnceLock::<std::sync::Weak<FakeAgents>>::new());
     let ids = agents.clone();
     let script: Script = Box::new(move |turn, blocks| {
@@ -545,6 +554,16 @@ fn race_harness(background: bool, other: Option<&'static str>) -> Harness {
                 serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"earlier"}}),
             ]
         };
+        if moved {
+            let mut process = vec![
+                process_from("background", "running"),
+                serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{
+                    "tool_use_id":"build","task_id":"b1","status":"completed"}}),
+                process_from("background", "exited"),
+            ];
+            process.extend(earlier);
+            earlier = process;
+        }
         earlier.extend(answer);
         earlier
     });
@@ -889,7 +908,16 @@ fn a_late_stop_does_not_rewind_a_report_after_restart() {
     restart_after_report(true);
 }
 fn restart_after_report(stop: bool) {
-    let mut h = race_harness(true, None);
+    cut_after_report(stop, false);
+}
+
+#[test]
+fn a_gap_process_restart_after_admission_never_reposts_the_completed_report() {
+    cut_after_report(false, true);
+}
+
+fn cut_after_report(stop: bool, admitted: bool) {
+    let mut h = race_with_process(true, None, admitted);
     h.agents.append_events(
         "s1",
         vec![serde_json::json!({"dir":"mux","kind":"notice","msg":{}})],
@@ -906,11 +934,15 @@ fn restart_after_report(stop: bool) {
                 h.brain.step(gap);
                 posted_gap = true;
             }
-            _ if posted_gap => {}
+            _ if posted_gap && !admitted => {}
             _ => h.brain.step(input),
         }
     }
     assert!(posted_gap);
+    if admitted {
+        assert!(h.brain.state().earlier_work.contains_key("s1"));
+        assert!(!h.brain.state().pending_reuse.contains_key("s1"));
+    }
     reported(&mut h, "Earlier report.");
     if stop {
         h.agents.inner.lock().unwrap().already_dequeued = true;
@@ -1003,7 +1035,7 @@ fn check_report_cause(h: &mut Harness, expected: &str, other: &str, origin: Opti
     let dest = line(expected);
     let wrong = line(other);
     if let Some(tool) = origin {
-        h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":tool}}})]);
+        h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":if tool=="agent-old" {"subagent"}else{"shell"},"status":"completed","origin":tool}}})]);
         let seq = h.agents.inner.lock().unwrap().events["s1"]
             .last()
             .unwrap()
@@ -1105,11 +1137,18 @@ fn a_message_after_the_models_own_stop_gets_its_own_reply() {
 }
 
 fn process_before_next_start(restart: bool) -> Harness {
+    earlier_tasks(restart, None)
+}
+
+fn earlier_tasks(restart: bool, extra: Option<Value>) -> Harness {
     let mut h = queued_reuse();
     let mut new_process = process_from("background", "running");
     new_process["msg"]["process"]["toolCallId"] = serde_json::json!("fresh");
     new_process["msg"]["process"]["taskId"] = serde_json::json!("b2");
     new_process["msg"]["process"]["id"] = serde_json::json!("s1/b2");
+    if let Some(extra) = extra {
+        h.agents.append_events("s1", vec![extra]);
+    }
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
     h.agents.append_events("s1",vec![
         update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Other progress 267."}})),
@@ -1291,4 +1330,109 @@ fn a_gap_process_preserves_the_admitted_prefix_after_the_second_receipt() {
             .iter()
             .any(|part| matches!(part,Part::Text{text,..} if text=="answer 0"))
     );
+}
+
+#[test]
+fn a_gap_process_and_an_earlier_background_agent_retain_the_original_question() {
+    let agent = serde_json::json!({"dir":"in","kind":"claude.system.task_started","msg":{
+        "tool_use_id":"agent-old","task_id":"old","task_type":"local_agent","is_backgrounded":true
+    }});
+    let mut h = earlier_tasks(false, Some(agent));
+    check_report_cause(&mut h, "one", "two", Some("agent-old"));
+}
+
+#[test]
+fn a_gap_process_and_an_earlier_background_agent_retain_the_recipient_after_restart() {
+    let agent = serde_json::json!({"dir":"in","kind":"claude.system.task_updated","msg":{
+        "tool_use_id":"agent-old","task_id":"old","patch":{"is_backgrounded":true}
+    }});
+    let mut h = earlier_tasks(true, Some(agent));
+    check_report_cause(&mut h, "one", "two", Some("agent-old"));
+}
+
+#[test]
+fn a_gap_process_agent_alone_preserves_its_original_question() {
+    only_earlier_agent(false);
+}
+
+#[test]
+fn a_gap_process_agent_alone_keeps_its_question_after_restart() {
+    only_earlier_agent(true);
+}
+
+fn only_earlier_agent(restart: bool) {
+    let mut h = queued_reuse();
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"in","kind":"claude.system.task_started","msg":{"task_type":"local_agent","tool_use_id":"agent-old","task_id":"old","is_backgrounded":true}}),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"No new commands."}})),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
+    ]);
+    h.agents.hold(false);
+    if restart {
+        h = restart_at(h, false);
+    } else {
+        h.settle_posts();
+    }
+    check_report_cause(&mut h, "one", "two", Some("agent-old"));
+}
+
+#[test]
+fn a_gap_process_unknown_origin_cannot_select_the_new_question() {
+    let mut h = process_before_next_start(false);
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"subagent","status":"completed","origin":"unknown-agent"}}})]);
+    let seq = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            seq,
+            state: "started".into(),
+            origin: Some("unknown-agent".to_owned()),
+        },
+    ));
+    let wrong = h
+        .log()
+        .iter()
+        .enumerate()
+        .find(|(i, (_, s))| s == "two" && h.chat.logged_key(*i as u64).is_some())
+        .unwrap()
+        .0 as u64;
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || caller.reply(wrong, "No such origin."));
+    assert!(sent.is_err(), "{sent:?}");
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    assert_eq!(posted(&h, "No such origin."), 0);
+}
+
+#[test]
+fn a_gap_process_passive_recovery_never_interrupts_the_next_prompt() {
+    let h = queued_reuse();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        process_from("background", "running"),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"owner"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"owner","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"another","turnId":"unrelated"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Unrelated draft."}}))
+    ]);
+    let mut h = reopen(h, false);
+    h.agents.inner.lock().unwrap().conditional_busy = false;
+    h.connect();
+    let until = std::time::Instant::now() + Duration::from_millis(250);
+    while std::time::Instant::now() < until {
+        tick(&mut h);
+    }
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(inner.cancels.is_empty() && inner.ended.is_empty());
+    assert!(inner.prompts.is_empty());
+    assert!(h.brain.state().orphans.iter().any(|o| o.session == "s1"));
+    drop(inner);
+    assert_eq!(posted(&h, "Unrelated draft."), 0);
 }
