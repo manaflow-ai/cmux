@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50626966723",
+  "recorded_at": "2026-12-20T13:02:49Z",
+  "reason": "cmux-tui ddb774f585fa changes the image's cmux-tui (pinned b39c7cefa59b)",
+  "dry_run": false,
+  "cmux_tui": "ddb774f585fadeca87f3bae476aaf7d6e19f6959",
+  "fixes": [
+    {
+      "sha": "5899bdbc4fb750534db68bc8427523fa783edb3b",
+      "mergedAt": "2026-12-20T04:18:15-08:00",
+      "subject": "fix(acpmux): report pinned account home as active in route/list (#87213)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T13:02:49Z",
+    "snapshot_id": "sh-b91f4f3545da49ac85a5fe75b631eeb8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50626966723): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "67e8627f0862d7aa3a095315dac52fa877c44749",
+    "image": "cloud-native-auto-ddb774f5-50626966723-1",
+    "revision": "ci-50626966723-1",
+    "at": "2026-12-20T13:02:49Z"
+  },
+  "rolled_back": false
+}
