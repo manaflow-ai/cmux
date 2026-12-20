@@ -8,30 +8,48 @@ use std::time::Duration;
 
 const MAX_BYTES: usize = 12 * 1024;
 const DEADLINE: Duration = Duration::from_secs(1);
-const WINDOW: u64 = 64;
+const WINDOW: u64 = 4096;
+const KINDS: [&str; 6] = [
+    "claude.system.task_notification",
+    "process_update",
+    "background_turn",
+    "turn_started",
+    "turn_end",
+    "turn_error",
+];
 
 pub(super) fn fetch(client: &RpcClient, session: &str, start: u64, path: &str) -> Option<String> {
     if session.is_empty() || session.contains('/') || start == 0 || path.is_empty() {
         return None;
     }
-    let after = start.saturating_sub(WINDOW);
-    let result = client
-        .request_within(
-            "_acpmux/events",
-            json!({"sessionId":session, "afterSeq":after,"limit":2 * WINDOW}),
-            DEADLINE,
-        )
-        .ok()?;
-    let events = result.get("events")?.as_array()?;
-    if result
-        .get("hasMore")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || events.len() >= (2 * WINDOW) as usize
-    {
-        return None;
-    }
-    let id = completed_process(events, session, start, path)?;
+    // Only lifecycle records matter. Hundreds of streamed deltas or a
+    // large tool response cannot crowd the notification off this page.
+    let until = std::time::Instant::now() + DEADLINE;
+    let mut after = start.saturating_sub(WINDOW);
+    let mut events = Vec::new();
+    let id = loop {
+        let mut result = client
+            .request_within(
+                "_acpmux/events",
+                json!({"sessionId":session,"afterSeq":after,"limit":128,"kinds":KINDS}),
+                until.checked_duration_since(std::time::Instant::now())?,
+            )
+            .ok()?;
+        let more = result.get("hasMore").map_or(Some(false), Value::as_bool)?;
+        let rows = result.get_mut("events")?.as_array_mut()?;
+        if rows.len() > 128 || events.len() + rows.len() > 512 {
+            return None;
+        }
+        let previous = after;
+        after = rows.last()?.get("seq")?.as_u64()?;
+        if after <= previous {
+            return None;
+        }
+        events.append(rows);
+        if !more {
+            break completed_process(&events, session, start, path)?;
+        }
+    };
     let tail = client
         .request_within(
             "_acpmux/process/tail",
@@ -45,8 +63,9 @@ pub(super) fn fetch(client: &RpcClient, session: &str, start: u64, path: &str) -
 fn completed_process(events: &[Value], session: &str, start: u64, path: &str) -> Option<String> {
     let mut last = 0;
     let mut notice = None;
-    let mut process: Option<&str> = None;
+    let mut process: Option<(&str, &str)> = None;
     let mut cause = None;
+    let mut others = Vec::new();
     for event in events {
         let seq = event.get("seq")?.as_u64()?;
         if seq <= last || event.get("sessionId").is_some_and(|sid| sid != session) {
@@ -55,13 +74,28 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
         last = seq;
         let msg = event.get("msg")?;
         match (event.get("dir")?.as_str()?, event.get("kind")?.as_str()?) {
-            ("in", "claude.system.task_notification") if msg["output_file"] == path => {
-                if notice.is_some() || seq >= start || msg["status"] != "completed" {
+            ("in", "claude.system.task_notification") => {
+                if msg["output_file"] != path {
+                    if seq < start && matches!(msg["status"].as_str(), Some("completed" | "failed"))
+                    {
+                        others.push(msg);
+                    }
+                    continue;
+                }
+                if notice.is_some()
+                    || seq >= start
+                    || msg["status"] != "completed"
+                    || msg["interim"] == true
+                {
                     return None;
                 }
                 let task = msg["task_id"].as_str()?;
-                let tool = msg["tool_use_id"].as_str()?;
-                if task.is_empty() || task.contains('/') || tool.is_empty() {
+                let tool = msg["tool_use_id"].as_str();
+                if task.is_empty()
+                    || task.contains('/')
+                    || tool == Some("")
+                    || (tool.is_none() && !msg["tool_use_id"].is_null())
+                {
                     return None;
                 }
                 notice = Some((task, tool));
@@ -69,50 +103,86 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
             ("mux", "process_update") => {
                 let p = msg.get("process")?;
                 if p["outputFile"] != path {
-                    if process.is_some_and(|id| p["id"] == id) {
+                    if process.is_some_and(|(id, _)| p["id"] == id) {
                         return None;
                     }
                     continue;
                 }
-                // The earlier running event can name the same path.
                 if notice.is_none() && p["state"] == "running" {
                     continue;
                 }
                 let (task, tool) = notice?;
+                let call = p["toolCallId"].as_str().filter(|id| !id.is_empty())?;
                 if process.is_some()
                     || seq >= start
                     || p["sessionId"] != session
                     || p["harness"] != "claude"
                     || p["origin"] != "user_backgrounded"
                     || p["state"] != "exited"
-                    || p["exitCode"] != 0
+                    || (!p["exitCode"].is_null() && p["exitCode"] != 0)
                     || !p["subagentSessionId"].is_null()
                     || p["taskId"] != task
-                    || p["toolCallId"] != tool
+                    || tool.is_some_and(|t| call != t)
                     || p["id"] != format!("{session}/{task}")
                 {
                     return None;
                 }
-                process = Some(p["id"].as_str()?);
+                process = Some((p["id"].as_str()?, call));
             }
-            ("mux", "background_turn") if seq >= start => {
-                if seq != start
-                    || process.is_none()
-                    || msg["state"] != "started"
-                    || msg["trigger"] != "task_notification"
-                    || msg["cause"]["kind"] != "shell"
-                    || msg["cause"]["status"] != "completed"
-                    || msg["cause"]["origin"] != notice?.1
-                {
+            ("mux", "background_turn" | "turn_started" | "turn_end" | "turn_error")
+                if seq < start =>
+            {
+                // Never use a result already due to an earlier report.
+                if notice.is_some() {
                     return None;
                 }
-                cause = process;
+                others.clear();
             }
-            ("mux", "turn_started" | "turn_end" | "turn_error") if seq >= start => return None,
+            ("mux", "background_turn") if seq == start => {
+                if msg["state"] != "started" || msg["trigger"] != "task_notification" {
+                    return None;
+                }
+                cause = Some(msg.get("cause")?);
+            }
+            ("mux", "background_turn" | "turn_started" | "turn_end" | "turn_error") => return None,
             _ => {}
         }
     }
-    cause.map(str::to_owned)
+    let (task, tool) = notice?;
+    let (id, call) = process?;
+    let cause = cause?;
+    // A wake groups several notifications and names only its heaviest
+    // cause. Verify the named source belongs to that same group.
+    if !matches!(
+        cause["kind"].as_str(),
+        Some("shell" | "monitor" | "subagent_step" | "subagent" | "unknown")
+    ) {
+        return None;
+    }
+    if others
+        .iter()
+        .any(|n| n["task_id"] == task || n["tool_use_id"] == call)
+    {
+        return None;
+    }
+    let own = cause["origin"] == call
+        || (cause["origin"].is_null() && tool.is_none() && others.is_empty());
+    if own {
+        if cause["status"] != "completed"
+            || !matches!(cause["kind"].as_str(), Some("shell" | "unknown"))
+        {
+            return None;
+        }
+    } else {
+        let origin = cause["origin"].as_str().filter(|s| !s.is_empty())?;
+        if !others
+            .iter()
+            .any(|n| n["tool_use_id"] == origin && n["status"] == cause["status"])
+        {
+            return None;
+        }
+    }
+    Some(id.to_owned())
 }
 
 fn decode(tail: &Value) -> Option<String> {
@@ -168,35 +238,105 @@ mod tests {
 
     #[test]
     fn a_completed_background_command_uses_only_the_process_id_on_the_wire() {
+        wire(events());
+    }
+
+    #[test]
+    fn one_background_wake_can_collect_several_final_shells() {
+        for kind in ["shell", "monitor", "subagent_step"] {
+            let mut batch = events();
+            let mut start = batch.pop().unwrap();
+            let status = if kind == "shell" {
+                "completed"
+            } else {
+                "failed"
+            };
+            batch.push(json!({"seq":182,"dir":"in","kind":"claude.system.task_notification","msg":{"tool_use_id":"other","task_id":"other","output_file":"/other","status":status}}));
+            start["msg"]["cause"] = json!({"origin":"other","kind":kind,"status":status});
+            batch.push(start);
+            wire(batch);
+        }
+    }
+
+    #[test]
+    fn a_unique_task_only_completion_can_omit_an_exit_code() {
+        let mut e = events();
+        e[0]["msg"].as_object_mut().unwrap().remove("tool_use_id");
+        e[1]["msg"]["process"]["exitCode"] = Value::Null;
+        e[2]["msg"]["cause"]
+            .as_object_mut()
+            .unwrap()
+            .remove("origin");
+        wire(e);
+    }
+
+    #[test]
+    fn unrelated_deltas_cannot_fill_the_page_before_read() {
+        let mut history = events();
+        for seq in 189..500 {
+            history.push(json!({"dir":"in","seq":seq,"kind":"agent_thought_chunk","msg":{}}));
+        }
+        wire(history);
+    }
+
+    #[test]
+    fn a_completed_task_from_an_earlier_bracket_cannot_be_reused() {
+        for kind in ["background_turn", "turn_started", "turn_end", "turn_error"] {
+            let mut e = events();
+            e.insert(
+                2,
+                json!({"seq":183,"dir":"mux","kind":kind,"msg":{"state":"ended"}}),
+            );
+            assert!(completed_process(&e, "here", 188, FILE).is_none(), "{kind}");
+        }
+    }
+
+    fn wire(history: Vec<Value>) {
         let (a, b) = UnixStream::pair().unwrap();
         let client = RpcClient::over(a, |_| {}).unwrap();
         let worker = std::thread::spawn(move || {
             b.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
             let mut reader = BufReader::new(b);
-            for (method, params, result) in [
-                (
-                    "_acpmux/events",
-                    json!({"sessionId":"here","afterSeq":124,"limit":128}),
-                    json!({"events":events(),"hasMore":false}),
-                ),
-                (
-                    "_acpmux/process/tail",
-                    json!({"processId":"here/job","maxBytes":MAX_BYTES}),
-                    contents(),
-                ),
-            ] {
+            let mut after = 0;
+            loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 let req: Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(req["method"], method);
-                assert_eq!(req["params"], params);
-                writeln!(
-                    reader.get_mut(),
-                    "{}",
-                    json!({"jsonrpc":"2.0","id":req["id"],"result":result})
-                )
-                .unwrap();
+                let p = &req["params"];
+                assert_eq!(req["method"], "_acpmux/events");
+                assert_eq!(p["sessionId"], "here");
+                assert_eq!(p["kinds"], json!(KINDS));
+                assert_eq!(p["afterSeq"], after);
+                let selected = history
+                    .iter()
+                    .filter(|e| {
+                        p["kinds"].as_array().unwrap().contains(&e["kind"])
+                            && e["seq"].as_u64().unwrap() > after
+                    })
+                    .collect::<Vec<_>>();
+                // Simulate a daemon page split by its byte budget.
+                let more = selected.len() > 2;
+                let events = selected.into_iter().take(2).collect::<Vec<_>>();
+                after = events.last().unwrap()["seq"].as_u64().unwrap();
+                writeln!(reader.get_mut(),"{}",json!({"jsonrpc":"2.0","id":req["id"],"result":{"events":events,"hasMore":more}})).unwrap();
+                if !more {
+                    break;
+                }
             }
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(req["method"], "_acpmux/process/tail");
+            assert_eq!(
+                req["params"],
+                json!({"processId":"here/job","maxBytes":MAX_BYTES})
+            );
+            writeln!(
+                reader.get_mut(),
+                "{}",
+                json!({"jsonrpc":"2.0","id":req["id"],"result":contents()})
+            )
+            .unwrap();
         });
         let result = fetch(&client, "here", 188, FILE);
         worker.join().unwrap();
@@ -217,6 +357,7 @@ mod tests {
             (1, "/msg/process/toolCallId", json!("wrong")),
             (1, "/msg/process/outputFile", json!("/other")),
             (1, "/msg/process/state", json!("running")),
+            (1, "/msg/process/exitCode", json!(11)),
             (1, "/msg/process/origin", json!("daemon")),
             (2, "/msg/cause/origin", json!("wrong")),
             (2, "/msg/cause/kind", json!("agent")),
