@@ -1007,7 +1007,7 @@ fn preview_head(s: &str, max: usize) -> &str {
 
 #[path = "session_prompt.rs"]
 mod prompt;
-pub(crate) use prompt::{mark_pasted, prompt_text, prompt_text_parts};
+pub(crate) use prompt::{mark_pasted, prompt_text};
 
 /// What acpmux last set on a session (`Session::applied`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

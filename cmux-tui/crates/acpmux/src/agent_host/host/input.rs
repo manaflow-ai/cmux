@@ -76,15 +76,14 @@ impl CodexTurns {
                         self.announced = id.filter(|s| !s.is_empty()).map(str::to_owned);
                     }
                 }
-                Some("turn/completed") => {
+                Some("turn/completed")
                     if id.is_none()
                         || self.announced.as_deref() == id
                         || self.accepted.as_deref() == id
                         || self.running.as_deref() == id
-                        || (self.announced.is_none() && self.accepted.is_none())
-                    {
-                        self.clear();
-                    }
+                        || (self.announced.is_none() && self.accepted.is_none()) =>
+                {
+                    self.clear();
                 }
                 Some("thread/compacted") => self.clear(),
                 Some("item/completed")

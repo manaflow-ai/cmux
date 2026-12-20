@@ -281,7 +281,12 @@ for s in sys.stdin:
         assert!(next, "genuinely new prompt remained blocked in {case}");
     }
     let delivery = read_until(&link, &mut h, |e| is_response(e, 3)).await;
-    assert_eq!(delivery.iter().filter(|(_,e)|matches!(e,Entry::Tap{msg,..} if msg["method"]=="session/cancel" && msg.pointer("/params/_meta/acpmux/yieldedTurn").is_some()==!lost_custody)).count(),1);
+    let cancellations = delivery.iter().filter(|(_, event)| {
+        matches!(event, Entry::Tap { msg, .. }
+            if msg["method"] == "session/cancel"
+            && msg.pointer("/params/_meta/acpmux/yieldedTurn").is_none() == lost_custody)
+    });
+    assert_eq!(cancellations.count(), 1);
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;

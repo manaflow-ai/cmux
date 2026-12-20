@@ -33,6 +33,8 @@ impl Hub {
         let ready = || child.can_interrupt();
         if !ready()
             || !matches!(
+                // timeout: Never pin adoption for more than half a second
+                // on a stalled link. A slow check leaves the turn running.
                 tokio::time::timeout(std::time::Duration::from_millis(500), async {
                     child.is_alive().await
                         && Self::drain_inbound(session).await
