@@ -80,6 +80,8 @@ extension TranscriptSelection {
     private func pageCopy(_ document: TranscriptDocument, last: Int) -> TranscriptClipboard {
         var plain = "", html = ""
         var previousItem: Int32?
+        // Rich HTML needs each block laid out: wide selections (Select All on a long chat) keep it plain.
+        let richHTML = last - lower.block < 400
         for block in lower.block...last {
             let kind = document.blocks[block].kind
             if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block) { continue }
@@ -97,9 +99,17 @@ extension TranscriptSelection {
                 piece = prefix + "\n" + piece
             }
             plain += piece
-            html += CopyWriter.family(kind) != nil
-                ? "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">\(CopyWriter.escape(piece))</pre>"
-                : "<p>\(CopyWriter.escape(piece))</p>"
+            if CopyWriter.family(kind) != nil {
+                html += "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">\(CopyWriter.escape(piece))</pre>"
+            } else if richHTML {
+                // As a browser's own copy does: the plain text is as drawn, the HTML keeps links, bold, italics and
+                // inline code (verifier on 9916570: a copy across a "Worked for" row lost them).
+                let spans = CopyWriter.spans(of: document.laidBlock(block).block, from: from, to: to,
+                                             boldIsPlain: kind == .heading)
+                html += "<p>\(spans.map(\.html).joined())</p>"
+            } else {
+                html += "<p>\(CopyWriter.escape(piece))</p>"
+            }
         }
         return TranscriptClipboard(plain: plain, html: html.isEmpty ? nil : html)
     }

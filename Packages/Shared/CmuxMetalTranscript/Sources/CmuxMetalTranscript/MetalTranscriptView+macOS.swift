@@ -213,6 +213,9 @@ public final class MetalTranscriptNSView: NSView {
 /// A transcript control or link as VoiceOver sees it: pressing it runs the control's action or opens the link.
 private final class TranscriptControlElement: NSAccessibilityElement {
     var press: (() -> Void)?
+    /// Answers AXEnabled, or computer-use drivers do not index the element and cannot press it
+    /// (AccessibilityEnabledRuntimeTests).
+    override func isAccessibilityEnabled() -> Bool { true }
     override func accessibilityPerformPress() -> Bool {
         guard let press else { return false }
         press()
