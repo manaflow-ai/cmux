@@ -238,15 +238,12 @@ extension SettingsController {
         classicURL: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         preserveNextSidebarRowDefaults: Bool = false,
-        retry: Bool = false,
-        terminalPoints: Double? = nil,
-        chromePoints: Double = 13
+        retry: Bool = false, terminalPoints: Double? = nil, chromePoints: Double = 13
     ) async throws {
         guard retry || !marker.bool(forKey: Self.classicConfigImportedKey) else { return }
         let classic = classicURL ?? CmuxConfigFile.classicURL(environment: environment)
-        let allEdits = try await file.missingClassicSettings(
-            from: classic, terminalPoints: terminalPoints, chromePoints: chromePoints,
-            magnification: marker.object(forKey: "globalFontMagnificationPercent").flatMap(ClassicPreferenceImport.json))
+        let magnification = marker.object(forKey: "globalFontMagnificationPercent").flatMap(ClassicPreferenceImport.json)
+        let allEdits = try await file.missingClassicSettings(from: classic, terminalPoints: terminalPoints, chromePoints: chromePoints, magnification: magnification)
         let edits = preserveNextSidebarRowDefaults ? allEdits.filter { edit in
             let p = edit.path
             if p == ["sidebar", "showWorkspaceDirectory"] { return false }

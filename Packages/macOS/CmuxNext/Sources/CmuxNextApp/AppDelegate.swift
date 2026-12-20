@@ -366,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.onboarding.importClassicSettings = { [weak services] retry in
             GhosttyRuntime.shared.reloadConfig()
             var failure: (any Error)?
-            do { try await settings.importClassicConfig(marker: .standard, preserveNextSidebarRowDefaults: classicUpgrade, retry: retry, terminalPoints: GhosttyRuntime.classicFontSize, chromePoints: Double(Metrics.tokens.bodySize)) } catch { failure = error }
+            do { try await settings.importClassicConfig(marker: .standard, preserveNextSidebarRowDefaults: classicUpgrade, retry: retry, terminalPoints: ClassicTerminalFont.points, chromePoints: Double(Metrics.tokens.bodySize)) } catch { failure = error }
             do { try await settings.importClassicDefaults(marker: .standard, retry: retry) } catch { failure = failure ?? error }
             do { try await services?.paletteUsage.importClassicHistory() } catch { failure = failure ?? error }
             if let failure { throw failure }

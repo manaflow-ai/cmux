@@ -38,12 +38,6 @@ extension GhosttyRuntime {
         include.withCString { ghostty_config_load_string(config, $0, UInt(include.utf8.count), "cmux-next") }
     }
 
-    /// Resolve the copied Classic layer before any NEXT override or per-tab zoom.
-    /// The import can run before the first terminal and its live config exist.
-    public static var classicFontSize: Double? {
-        defaultFilesFontSize(importedLayer: importedClassicConfig).map { Double($0) }
-    }
-
     static func defaultFilesFontSize(importedLayer: URL) -> Float? {
         _ = shared // runs ghostty_init, which config_new needs
         guard let config = ghostty_config_new() else { return nil }
