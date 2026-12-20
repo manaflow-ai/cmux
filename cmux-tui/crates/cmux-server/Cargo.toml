@@ -21,6 +21,7 @@ default = ["full"]
 # tokio-tungstenite, cmux-egress, tar, flate2, and cmux-signed-envelope (`aws-lc-rs`).
 pairing-identity = [
     "dep:base64",
+    "dep:url",
     "dep:zeroize",
 ]
 # Cloud machine HTTP client and timers (`cloud_http`, `deadline`) for `cmux-host`,

@@ -52,9 +52,12 @@ pub mod pairing {
 
     mod credentials;
     mod identity;
+    mod native;
+    mod origin;
     mod protect;
 
     pub use credentials::EnrolledIdentity;
+    pub use origin::api_origin;
 }
 #[cfg(feature = "full")]
 pub mod pg;

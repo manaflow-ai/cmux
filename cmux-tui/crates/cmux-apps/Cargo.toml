@@ -43,3 +43,7 @@ required-features = ["full"]
 [[test]]
 name = "publish"
 required-features = ["full"]
+
+[[test]]
+name = "infer"
+required-features = ["full"]

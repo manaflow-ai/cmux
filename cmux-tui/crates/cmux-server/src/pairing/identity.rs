@@ -1,19 +1,26 @@
 //! One private, locked enrollment record. Public status never serializes it.
 
-use std::fs::{OpenOptions, TryLockError};
+use std::fs::OpenOptions;
+#[cfg(feature = "full")]
+use std::fs::TryLockError;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "full")]
+use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use cmux_server_core::install_key::{InstallKey, SystemRandom};
 use cmux_server_core::pairing::enrollment::Paired;
-use cmux_server_core::pairing::native::{Grant, Registration};
+#[cfg(feature = "full")]
+use cmux_server_core::pairing::native::Grant;
+use cmux_server_core::pairing::native::Registration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{Error, Result};
+#[cfg(feature = "full")]
 use crate::fsx;
 
 #[derive(Serialize, Deserialize)]
@@ -34,7 +41,9 @@ pub(super) struct Identity {
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum NativeState {
     Pending {
+        #[allow(dead_code)]
         response: String,
+        #[allow(dead_code)]
         received_at: u64,
     },
     Registered {
@@ -60,6 +69,7 @@ impl Drop for Keys {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(dead_code)]
 pub(super) struct Attempt {
     pub started_at: u64,
     pub intent: Option<String>,
@@ -71,6 +81,7 @@ pub(super) struct Attempt {
 }
 
 impl Identity {
+    #[cfg(feature = "full")]
     pub fn new(api: &str) -> Result<Self> {
         let key = InstallKey::generate(&SystemRandom::new()).map_err(|_| invalid())?;
         let keys = Keys {
@@ -120,6 +131,7 @@ impl Identity {
         Ok(STANDARD.encode(x25519_dalek::PublicKey::from(&secret).as_bytes()))
     }
 
+    #[cfg(feature = "full")]
     pub fn begin_response(&self) -> Result<Option<Value>> {
         let Some(encoded) = self.attempt.as_ref().and_then(|a| a.response.as_ref()) else {
             return Ok(None);
@@ -129,6 +141,7 @@ impl Identity {
         serde_json::from_slice(&plaintext).map(Some).map_err(|_| invalid())
     }
 
+    #[cfg(feature = "full")]
     pub fn save_response(&mut self, response: &Value) -> Result<()> {
         let plaintext = Zeroizing::new(serde_json::to_vec(response).map_err(|_| invalid())?);
         let (protection, bytes) = super::protect::seal(&plaintext)?;
@@ -140,6 +153,7 @@ impl Identity {
         Ok(())
     }
 
+    #[cfg(feature = "full")]
     pub fn save_native(&mut self, grant: &Grant, received_at: u64) -> Result<()> {
         let private = grant.private_record().map_err(|_| invalid())?;
         let bytes = Zeroizing::new(serde_json::to_vec(&private).map_err(|_| invalid())?);
@@ -152,6 +166,7 @@ impl Identity {
             Some(NativeState::Pending { response: URL_SAFE_NO_PAD.encode(sealed), received_at });
         Ok(())
     }
+    #[cfg(feature = "full")]
     pub fn native_grant(&self) -> Result<Option<Grant>> {
         let Some(NativeState::Pending { response, .. }) = &self.native else { return Ok(None) };
         let bytes = URL_SAFE_NO_PAD.decode(response).map_err(|_| invalid())?;
@@ -165,6 +180,7 @@ fn invalid() -> Error {
     Error::verification("server.pair.invalid_identity")
 }
 
+#[cfg(feature = "full")]
 pub(super) struct Store {
     path: PathBuf,
     _lock: fsx::FileLock,
@@ -239,6 +255,7 @@ pub(super) fn read(path: &Path) -> Result<Option<Identity>> {
     Ok(Some(identity))
 }
 
+#[cfg(feature = "full")]
 impl Store {
     pub fn acquire(path: &Path) -> Result<Self> {
         let parent = path.parent().ok_or_else(invalid)?;
@@ -275,6 +292,6 @@ impl Store {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "full"))]
 #[path = "identity_tests.rs"]
 mod tests;
