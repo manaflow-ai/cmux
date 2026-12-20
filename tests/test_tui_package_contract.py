@@ -921,7 +921,6 @@ def main() -> None:
     tests = (
         test_npm_contract_packs_and_installs_matching_platform,
         test_npm_relay_contract_installs_and_runs_isolated_smoke,
-        lambda _directory: test_host_npm_target_rejects_unknown_architecture(),
         test_npm_contract_rejects_a_binary_that_reports_another_release,
         test_npm_contract_rejects_missing_hook,
         test_npm_contract_rejects_extra_file,
@@ -944,6 +943,8 @@ def main() -> None:
     # Run under the strict umask some CI runners use (027), so a package that
     # leans on a permissive umask fails here on any host, not only there.
     os.umask(0o027)
+    # Monkeypatches process-global platform.system/machine; run serially before worker threads.
+    test_host_npm_target_rejects_unknown_architecture()
 
     def _run_one(test_fn) -> BaseException | None:
         try:
