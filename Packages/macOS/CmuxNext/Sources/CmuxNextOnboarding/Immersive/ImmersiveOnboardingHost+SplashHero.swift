@@ -177,8 +177,8 @@ extension ImmersiveOnboardingHostImpl {
 
             let browserEnabled = adapter.settings?.snapshot.linkRouting.browserEnabled ?? true
             var createdBrowserSurface: String?
-            if browserEnabled {
-                adapter.openBrowserTab(inPaneID: chatPaneID, url: SplashHomepage.tabURL, splitRight: true, useWebKit: true) {
+            if browserEnabled, let tabURL = SplashHomepage.tabURL {
+                adapter.openBrowserTab(inPaneID: chatPaneID, url: tabURL, splitRight: true, useWebKit: true) {
                     createdBrowserSurface = $0
                 }
             }
@@ -243,6 +243,7 @@ extension ImmersiveOnboardingHostImpl {
                 logPrep("termSent")
             }
 
+            let homepageImage = browserEnabled ? await SplashHomepage.loadFallback() : nil
             await chatReplayTask.value
             guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
             var chatPainted = false
@@ -280,7 +281,7 @@ extension ImmersiveOnboardingHostImpl {
                     let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
                         ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
                     if let tabID, let tab = adapter.existingBrowserEntry(tabID)?.tab {
-                        browserDone = SplashHomepage.install(in: tab)
+                        browserDone = SplashHomepage.install(in: tab, image: homepageImage)
                         if browserDone { logPrep("browserDone") }
                     }
                 }

@@ -69,9 +69,14 @@ extension ImmersiveOnboardingController {
         }
     }
 
+    /// A delayed splash or layout pass may move focus within the tour only.
+    var canRestoreTourFocus: Bool {
+        guard shouldFloatAboveDock, backdropWindow?.isMiniaturized != true else { return false }
+        return NSApp.keyWindow.map { isLockingWindow($0) } ?? true
+    }
+
     func syncOnboardingFocusAndRing(stage: ImmersiveStage, beat: TourBeat) {
-        guard shouldFloatAboveDock, backdropWindow?.isMiniaturized != true,
-              NSApp.keyWindow == nil || NSApp.keyWindow is ImmersiveStageWindow else { return }
+        guard canRestoreTourFocus else { return }
         if stage == .splash || stage == .tour || stage == .personalize {
             FocusRoute(.person, "immersive sync featured window key").makeKey(featuredAppWindow)
         }
@@ -82,7 +87,7 @@ extension ImmersiveOnboardingController {
         let clampedAlpha = max(0, min(1, alpha))
         if overlay.isVisible && overlay.parent === backdrop && abs(overlay.alphaValue - clampedAlpha) < 0.01 {
             theater.restackChildren(controller: self)
-            if isAppActive && shouldFloatAboveDock && overlay.acceptsKey && !overlay.isKeyWindow {
+            if canRestoreTourFocus && overlay.acceptsKey && !overlay.isKeyWindow {
                 FocusRoute(.person, "immersive overlay raise").makeKey(overlay)
                 if let content = overlay.contentView {
                     FocusRoute(.person, "immersive overlay raise").moveKeyboard(in: overlay, to: content)
@@ -98,7 +103,7 @@ extension ImmersiveOnboardingController {
         NSAnimationContext.endGrouping()
         theater.attachChild(overlay, to: backdrop)
         theater.restackChildren(controller: self)
-        if isAppActive && shouldFloatAboveDock && overlay.acceptsKey {
+        if canRestoreTourFocus && overlay.acceptsKey {
             FocusRoute(.person, "immersive overlay show").makeKey(overlay)
             if let content = overlay.contentView {
                 FocusRoute(.person, "immersive overlay show").moveKeyboard(in: overlay, to: content)

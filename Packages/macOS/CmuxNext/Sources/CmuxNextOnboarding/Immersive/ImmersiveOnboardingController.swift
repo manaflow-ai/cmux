@@ -283,7 +283,7 @@ public final class ImmersiveOnboardingController {
         let clampedInitialAlpha = CGFloat(max(0.0, min(1.0, initialBackdropAlpha)))
         let backdrop = makeStageWindow(
             frame: stageFrame,
-            acceptsKey: false,
+            acceptsKey: stage == .splash && appWindow == nil,
             ignoresMouse: false,
             level: StageLayer.backdrop,
             isTheaterWindow: true
@@ -385,7 +385,8 @@ public final class ImmersiveOnboardingController {
             overlay.acceptsKey = false
             showOverlayAboveEverything(overlay, alpha: splashIntro.hasPage ? 1 : 0.004)
             theater.restackChildren(controller: self)
-            FocusRoute(.person, "immersive splash window key").makeKey(featuredAppWindow)
+            // A replay's dedicated workspace can arrive after the first Return.
+            FocusRoute(.person, "immersive splash window key").makeKey(featuredAppWindow ?? backdrop)
             if clampedInitialAlpha >= 0.99 { splashIntro.startLeadIn() }
             splashPrewarmFallbackTask?.cancel()
             splashPrewarmFallbackTask = Task { [weak self] in
@@ -654,7 +655,7 @@ public final class ImmersiveOnboardingController {
             // Preserve `splashWindowRevealedAlpha` (`0` before reveal, `1` after) so late preview
             // completion never hides an already-revealed Splash window.
             opticalScaler.applyTracked(window: appWindow, visualRect: splashRect, alpha: splashWindowRevealedAlpha)
-            if isAppActive && !backdrop.isMiniaturized && !appWindow.isKeyWindow {
+            if canRestoreTourFocus && !appWindow.isKeyWindow {
                 FocusRoute(.person, "immersive splash ready").makeKey(appWindow)
             }
         } else {
@@ -697,7 +698,7 @@ public final class ImmersiveOnboardingController {
             theater.attachChild(appWindow, to: backdrop)
             theater.restackChildren(controller: self)
         }
-        if isAppActive && !backdrop.isMiniaturized && !appWindow.isKeyWindow {
+        if canRestoreTourFocus && !appWindow.isKeyWindow {
             FocusRoute(.person, "immersive featured app window key").makeKey(appWindow)
         }
         let clampedAlpha = CGFloat(max(0, min(1, alpha)))
@@ -795,7 +796,7 @@ public final class ImmersiveOnboardingController {
             appWindow.ignoresMouseEvents = true
             appWindow.level = StageLayer.app
             theater.attachChild(appWindow, to: backdrop)
-            if isAppActive && !appWindow.isKeyWindow {
+            if canRestoreTourFocus && !appWindow.isKeyWindow {
                 FocusRoute(.person, "immersive splash expansion key").makeKey(appWindow)
             }
         } else {
@@ -956,7 +957,7 @@ public final class ImmersiveOnboardingController {
                 if alreadyAtTarget || isAnimatingSplashExpansion {
                     lockedAppWindowFrame = showcaseAppRect
                     opticalScaler.setTreeAlpha(1, window: appWindow)
-                    if isAppActive && !backdrop.isMiniaturized {
+                    if canRestoreTourFocus && !appWindow.isKeyWindow {
                         FocusRoute(.person, "immersive tour window key").makeKey(appWindow)
                     }
                 } else {

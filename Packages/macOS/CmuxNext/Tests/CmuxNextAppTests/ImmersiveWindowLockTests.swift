@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import struct CmuxNextBridge.TourSidebar
 import CmuxNextDesign
 @testable import CmuxNextOnboarding
 @testable import CmuxNextSidebar

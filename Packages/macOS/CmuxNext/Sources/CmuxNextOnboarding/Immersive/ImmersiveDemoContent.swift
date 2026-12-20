@@ -162,7 +162,7 @@ enum ImmersiveDemoContent {
         makeWebappPreviewURL(splashDarkMode: false)
     }
 
-    static let splashWebappBrowserURL = URL(string: "https://cmux.com/")!
+    static let splashWebappBrowserURL = URL(string: "https://cmux.com/")
 
     static func makeWebappPreviewURL(splashDarkMode: Bool) -> URL? {
         let splashZoomCSS = splashDarkMode ? "html { zoom: 0.72; }" : ""

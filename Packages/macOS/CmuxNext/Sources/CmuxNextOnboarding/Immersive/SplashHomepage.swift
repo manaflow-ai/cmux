@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBrowser
+import ImageIO
 import WebKit
 
 /// The showcase tab supplies the browser chrome. Only this nonpersistent view
@@ -8,10 +9,16 @@ import WebKit
 final class SplashHomepage: NSView, WKNavigationDelegate {
     private static let pageWidth = 630
     static let terminalShare = 0.42
-    static let tabURL = URL(string: "data:text/html;charset=utf-8;cmux-demo=cmux.com,%3Ctitle%3Ecmux%3C/title%3E")!
+    static let tabURL = URL(string: "data:text/html;charset=utf-8;cmux-demo=cmux.com,%3Ctitle%3Ecmux%3C/title%3E")
 
     let page: WKWebView
-    private let fallback = NSImageView()
+    private weak var tab: WebKitTab?
+
+    @concurrent static func loadFallback() async -> CGImage? {
+        guard let url = Bundle.module.url(forResource: "TourHomepage", withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
 
     static func viewport(for size: CGSize) -> BrowserEmulation? {
         guard size.width > 0, size.height > 0 else { return nil }
@@ -22,18 +29,20 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
 
     /// The local preview is ready immediately. Its live page can finish after
     /// the splash animation, or fail and leave the same image in place.
-    static func install(in tab: any BrowserTab, load: (WKWebView) -> Void = { _ = $0.load(URLRequest(url: ImmersiveDemoContent.splashWebappBrowserURL)) }) -> Bool {
+    static func install(in tab: any BrowserTab, image: CGImage?,
+                        load: (WKWebView, URL) -> Void = { _ = $0.load(URLRequest(url: $1)) }) -> Bool {
         guard let browser = tab as? WebKitTab, let viewport = viewport(for: tab.contentView.frame.size) else { return false }
         browser.applyEmulation(viewport)
         let host = browser.webView
         guard !host.subviews.contains(where: { $0 is SplashHomepage }) else { return true }
-        let preview = SplashHomepage(frame: host.bounds)
+        let preview = SplashHomepage(frame: host.bounds, tab: browser, image: image)
         host.addSubview(preview)
-        load(preview.page)
+        if let url = ImmersiveDemoContent.splashWebappBrowserURL, preview.allows(url) { load(preview.page, url) }
         return true
     }
 
-    override init(frame: NSRect) {
+    private init(frame: NSRect, tab: WebKitTab, image: CGImage?) {
+        self.tab = tab
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         page = WKWebView(frame: .zero, configuration: config)
@@ -42,11 +51,11 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
         page.navigationDelegate = self
         page.appearance = NSAppearance(named: .darkAqua)
         page.isHidden = true
-        if let url = Bundle.module.url(forResource: "TourHomepage", withExtension: "png"),
-           let image = NSImage(contentsOf: url) {
+        let fallback = NSImageView()
+        if let image {
             let width = CGFloat(Self.pageWidth)
-            image.size = NSSize(width: width, height: image.size.height * width / image.size.width)
-            fallback.image = image
+            let size = NSSize(width: width, height: CGFloat(image.height) * width / CGFloat(image.width))
+            fallback.image = NSImage(cgImage: image, size: size)
         }
         fallback.imageAlignment = .alignTop
         fallback.imageScaling = .scaleNone
@@ -60,15 +69,25 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    private func allows(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", url.host() == "cmux.com", url.port == nil || url.port == 443 else { return false }
+        return tab?.blocksNavigation(to: url) == false
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard action.targetFrame?.isMainFrame == true, allows(action.request.url) else { return .cancel }
+        return .allow
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse {
-            guard http.url?.scheme == "https", http.url?.host() == "cmux.com", (200..<300).contains(http.statusCode) else { return .cancel }
+            guard allows(http.url), (200..<300).contains(http.statusCode) else { return .cancel }
         }
         return .allow
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView.url?.host() == "cmux.com" else { return }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+        guard allows(webView.url) else { return }
         webView.evaluateJavaScript("window.scrollTo({ top: 64, behavior: 'instant' })") { [weak self] _, error in
             guard let self, error == nil else { return }
             page.isHidden = false

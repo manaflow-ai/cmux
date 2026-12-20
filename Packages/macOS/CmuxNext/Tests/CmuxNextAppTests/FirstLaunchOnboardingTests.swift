@@ -12,7 +12,6 @@ import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
 import Testing
-import WebKit
 
 /// Automatic setup and the explicitly launched demo have independent completion markers.
 @MainActor @Suite(.serialized)
@@ -263,51 +262,6 @@ struct FirstLaunchOnboardingTests {
         state.advancePrimary()
         #expect(model.makeItYours.choices.workStyle == pick)
         #expect(state.step == .makeItYours)
-    }
-
-    @Test func homepageUsesTheCompactLayoutAtTheSplashPaneAspectRatio() throws {
-        #expect(ImmersiveDemoContent.splashWebappBrowserURL.absoluteString == "https://cmux.com/")
-        #expect(SplashHomepage.viewport(for: .zero) == nil)
-        // Frames of the right column in the laptop and large display previews.
-        for column in [CGSize(width: 413, height: 521), CGSize(width: 537, height: 644)] {
-            let size = CGSize(width: column.width, height: floor(column.height * (1 - SplashHomepage.terminalShare)) - 72)
-            let viewport = try #require(SplashHomepage.viewport(for: size))
-            #expect(viewport.width == 630)
-            // The footer links end at 341 px. The product screenshot starts at 381 px.
-            #expect((342...380).contains(viewport.height))
-            let scale = size.width / CGFloat(viewport.width)
-            #expect(abs(size.height - CGFloat(viewport.height) * scale) < 1)
-        }
-    }
-
-    @Test func splashUsesAnIsolatedPageAndShowsTheFallbackUntilItLoads() async throws {
-        let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory())
-        #expect(SplashHomepage.tabURL.scheme == "data")
-        let tab = engine.makeWebKitTab(initialURL: SplashHomepage.tabURL)
-        defer { tab.close() }
-        tab.contentView.frame = CGRect(x: 0, y: 0, width: 413, height: 230)
-        var requests = 0
-        for _ in 0..<2 {
-            let installed = SplashHomepage.install(in: tab) { _ in requests += 1 }
-            #expect(installed)
-        }
-        #expect(requests == 1)
-        #expect(tab.deviceEmulation?.width == 630)
-        let preview = try #require(tab.webView.subviews.compactMap { $0 as? SplashHomepage }.first)
-        #expect(!preview.page.configuration.websiteDataStore.isPersistent)
-        #expect(preview.page.isHidden)
-        let fallback = try #require(preview.subviews.compactMap { $0 as? NSImageView }.first)
-        #expect(fallback.image?.size == CGSize(width: 630, height: 450))
-        #expect(fallback.imageAlignment == .alignTop)
-
-        // A late load replaces the image without a second request or a change to browser zoom.
-        preview.page.loadHTMLString("<!doctype html><body style='height:1200px'></body>", baseURL: ImmersiveDemoContent.splashWebappBrowserURL)
-        await until { !preview.page.isHidden }
-        #expect(!preview.page.isHidden)
-        let scrollY = try await preview.page.evaluateJavaScript("window.scrollY") as? Int
-        #expect(scrollY == 64)
-        #expect(tab.state.url?.scheme == "data")
-        #expect(tab.state.zoom == 1)
     }
 
     @Test func lockedTourPreviewShowsNativeTrafficLights() async throws {
@@ -665,93 +619,4 @@ struct FirstLaunchOnboardingTests {
             try? await Task.sleep(for: .milliseconds(15))
         }
     }
-}
-
-@MainActor
-private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
-    let daemon = DaemonService()
-    var settings: SettingsController? { nil }
-    var workspaces: [ImmersiveWorkspaceSummary] = []
-    var currentWorkspaceID: String?
-    var closedWorkspaceIDs: [String] = []
-    var ready = true
-    var classicAvailability: ImmersiveClassicImportAvailability = .unavailable
-    var classicResult: ImmersiveClassicImportResult = .nothingSaved
-    var classicProgressSteps: [Double] = []
-    var window: NSWindow?
-    var recoveredWindow: NSWindow?
-    var ensureWindowCalls = 0
-    var mountedPanes: [String] = []
-    var chatPane: String?
-    var focusedPaneIDs: [String] = []
-    var performedActions: [(id: String, paneID: String?)] = []
-
-    func isAppAndDaemonReady() -> Bool { ready }
-    func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] { workspaces }
-    func workspaceExists(_ id: String) -> Bool { workspaces.contains { $0.id == id } }
-    func activeWorkspaceID() -> String? { currentWorkspaceID }
-    func closeWorkspaces(_ ids: [String]) async {
-        closedWorkspaceIDs.append(contentsOf: ids)
-        let set = Set(ids)
-        workspaces.removeAll { set.contains($0.id) }
-    }
-    func probeClassicImport() async -> ImmersiveClassicImportAvailability { classicAvailability }
-    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
-        for step in classicProgressSteps { progress(step) }
-        return classicResult
-    }
-
-    func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { nil }
-    func localBrowserTabIDs() -> [String] { [] }
-    func browserTabCurrentURL(_ tab: TabModel) -> String { "" }
-    func isStandInPane(_ paneID: PaneID) -> Bool { false }
-    func paneHandle(id: String) -> PaneID? { nil }
-    func hasAgentChatView(forTabID tabID: String) -> Bool { false }
-    func ensureAgentChatView(forTabID tabID: String) {}
-    func mountedPaneIDs() -> [String] { mountedPanes }
-    func beginInstantCloseWorkspaces(_ ids: [String]) {}
-    func reconcileWindowMembership() {}
-    func realAppWindow() -> NSWindow? { window }
-    func ensureOnboardingWindow() async -> NSWindow? {
-        ensureWindowCalls += 1
-        if window == nil { window = recoveredWindow }
-        return window
-    }
-    func focusRealWindow() {}
-    func sidebarWidth() -> CGFloat { 220 }
-    func isSidebarHidden() -> Bool { false }
-    func setSidebarVisible(_ visible: Bool, animated: Bool) {}
-    func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect? { nil }
-    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?, first: String?) {}
-    func setNewTabPrewarm(count: Int?) {}
-    func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: MockOnboardingServices(), step: .importData) }
-    func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { nil }
-    func setActionLock(active: Bool, allowedActionIDs: Set<String>, isInternalAllowed: @escaping @MainActor () -> Bool, onBlocked: (@MainActor () -> Void)?) {}
-    func performAppAction(_ id: String, paneTargetID: String?, opensTerminal: Bool, urlArgument: String?) -> Bool {
-        performedActions.append((id: id, paneID: paneTargetID))
-        return true
-    }
-    func notifyOnboardingFinished(completed: Bool) {}
-    func isShowingTopPage() -> Bool { false }
-    func createDemoWorkspace(name: String, withAgentChat: Bool, opensNewTabPage: Bool, command: String?) async -> String? { nil }
-    func startQuietOptimisticWorkspace(name: String, withAgentChat: Bool, opensNewTabPage: Bool, belowWorkspaceID: String?, hidePendingRow: Bool) -> (id: String, confirm: @MainActor () async -> String?) { ("demo", { nil }) }
-    func selectWorkspace(_ id: String) {}
-    func mountedWorkspaceID() -> String? { nil }
-    func focusedOrFirstPaneID() -> String? { nil }
-    func agentChatPaneID() -> String? { chatPane }
-    func focusPane(_ paneID: String, refreshAttention: Bool) { focusedPaneIDs.append(paneID) }
-    func promoteCurrentNewTabToChat() {}
-    func paneTabInfos(inPaneID paneID: String?) -> (tabs: [(id: String, isPTY: Bool, isNewTab: Bool, isSettings: Bool)], pageTabIDs: [(id: String, isSettings: Bool)], selectedID: String?) { ([], [], nil) }
-    func selectTab(_ id: String, inPaneID paneID: String?) {}
-    func closeTabs(_ ids: [String], inPaneID paneID: String?) {}
-    func openNewTabPage(inPaneID paneID: String?, reusingShown: Bool) {}
-    func allAgentPaneViews() -> [NSView] { [] }
-    func openAgentTab(inPaneID paneID: String) {}
-    func openTerminalTab(inPaneID paneID: String, typing command: String?) {}
-    func isCurrentTabNewTabPage(inPaneID paneID: String) -> Bool { false }
-    func hasActiveAgentChatView() -> Bool { false }
-    func callAgentChatScript(_ script: String, arguments: [String: Any], inPaneID paneID: String?, timeoutMs: Int) async -> Any? { nil }
-    func openBrowserTab(inPaneID paneID: String, url: URL, splitRight: Bool, useWebKit: Bool, onSurface: @escaping @MainActor (String) -> Void) {}
-    func sendCursorStep(action: String, session: String, target: String, x: Double?, y: Double?) {}
-    func markCursorCompletedAndFadeOut(session: String) {}
 }

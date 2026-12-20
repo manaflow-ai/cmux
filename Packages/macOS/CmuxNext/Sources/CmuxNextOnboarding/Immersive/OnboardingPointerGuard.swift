@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 import CmuxNextWakeups
 
 /// Pure pointer-event gating policy for immersive onboarding.
@@ -175,6 +176,10 @@ extension ImmersiveWindowLockCoordinator {
         }
         if event.type == .scrollWheel { return event }
         if event.type == .leftMouseDown {
+            if win is ImmersiveStageWindow, c.isLockingWindow(win), !c.canRestoreTourFocus {
+                let target = c.overlayWindow?.acceptsKey == true ? c.overlayWindow : c.featuredAppWindow
+                FocusRoute(.person, "return to the tour").makeKey(target ?? c.backdropWindow)
+            }
             c.theater.noteStageMouseDown(event, in: win, controller: c)
             if win === c.featuredAppWindow {
                 MainDelivery().run { [weak c] in

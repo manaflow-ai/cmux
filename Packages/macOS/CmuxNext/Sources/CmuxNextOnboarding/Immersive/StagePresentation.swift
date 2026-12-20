@@ -20,14 +20,13 @@ nonisolated enum StagePresentation {
     /// Preserves the person's own presentation options (and `.fullScreen` whenever another window
     /// in the app owns a native macOS Full-Screen Space) without ever hiding the Dock or Menu Bar.
     static func target(
-        stageInFront: Bool,
+        stageInFront _: Bool,
         saved: NSApplication.PresentationOptions?,
         current: NSApplication.PresentationOptions
     ) -> NSApplication.PresentationOptions {
         if current.contains(.fullScreen) {
             return current
         }
-        let _ = stageInFront
         return saved ?? personal(from: current)
     }
 }
