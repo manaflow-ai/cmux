@@ -41,7 +41,9 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
                     records[seq] = record
                     if seq > newest, !rebuild {
                         newest = seq
-                        ops += model.take(record)
+                        let taken = model.take(record)
+                        if taken.contains(where: { if case .rebuild = $0 { true } else { false } }) { rebuild = true }
+                        ops += taken
                     } else {
                         newest = max(newest, seq)
                         rebuild = true

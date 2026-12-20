@@ -95,6 +95,7 @@ final class AgentPaneMetalSide {
                 case .appendText(let bytes): view.appendText(bytes)
                 case .replace(let index, let item): view.replaceItem(at: index, with: item)
                 case .image(let id, let data): setImage(data, id)
+                case .rebuild: break
                 }
             }
         }

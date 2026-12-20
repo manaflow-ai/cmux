@@ -12,6 +12,9 @@ import Foundation
 /// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; `.image` for an image |
 /// | `tool_call_update` | the same item, merged (status, title, content) and replaced |
 /// | `turn_result`, `turn_started` (mux) | end the streamed run: the next chunk starts a new item |
+/// | `turn_result` (mux) | the turn's work folds as the React pane folds it: one `Worked for Ns` row (a `.tool` item with no
+///   text; `.completed` when it hides more than thoughts, drawn with a chevron), then the turn's last reply if it ended
+///   on one |
 ///
 /// Skipped: plans, mode and command updates, permissions, notices, subagent trees, hidden rows and steers.
 nonisolated struct AgentPaneMetalRecords {
@@ -20,6 +23,8 @@ nonisolated struct AgentPaneMetalRecords {
         case appendText([UInt8])
         case replace(Int, TranscriptItem)
         case image(id: String, base64: String)
+        /// The items changed in place (a turn's work folded): the feed rebuilds them from every record.
+        case rebuild
     }
 
     private(set) var items: [TranscriptItem] = []
@@ -27,6 +32,8 @@ nonisolated struct AgentPaneMetalRecords {
     private var tools: [String: (index: Int, call: [String: Any])] = [:]
     /// The newest item takes text chunks of this kind and segment.
     private var streaming: (kind: TranscriptItem.Kind, segment: String?)?
+    /// The running turn: its first item and its start (ms).
+    private var turn: (start: Int, at: Double)?
 
     /// One record (`{seq, dir, kind, msg}`, acpmux `SessionEvent`): the item changes it makes.
     mutating func take(_ record: [String: Any]) -> [Op] {
@@ -55,12 +62,34 @@ nonisolated struct AgentPaneMetalRecords {
             return chunk(update, role: .assistant, kind: .thought, id: "t\(seq)")
         case "tool_call", "tool_call_update":
             return tool(update ?? [:], seq: seq)
-        case "turn_result", "turn_started":
+        case "turn_started" where record["dir"] as? String == "mux":
             streaming = nil
+            turn = (items.count, record["at"] as? Double ?? 0)
             return []
+        case "turn_result" where record["dir"] as? String == "mux":
+            streaming = nil
+            return fold(at: record["at"] as? Double ?? 0)
         default:
             return []
         }
+    }
+
+    /// The finished turn as the React pane shows it: its work under one `Worked for` row, then its last reply.
+    private mutating func fold(at end: Double) -> [Op] {
+        guard let running = turn, running.start <= items.count else { return [] }
+        turn = nil
+        let work = Array(items[running.start...])
+        let reply = work.last.flatMap { $0.role == .assistant && $0.kind == .text ? $0 : nil }
+        let folded = reply == nil ? work : Array(work.dropLast())
+        let seconds = max(0, Int(((end - running.at) / 1000).rounded()))
+        let label = seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
+        let row = TranscriptItem(id: "fold-\(running.start)", role: .assistant, kind: .tool, title: "Worked for \(label)",
+                                 status: folded.contains { $0.kind != .thought } ? .completed : .none, text: [])
+        items.removeSubrange(running.start...)
+        items.append(row)
+        if let reply { items.append(reply) }
+        tools = [:]
+        return [.rebuild]
     }
 
     private mutating func add(_ item: TranscriptItem) -> Op {

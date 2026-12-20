@@ -91,6 +91,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let col = column(context.width)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
         switch block.kind {
+        case .toolHeader where item.text.isEmpty && item.title.hasPrefix("Worked for "):
+            return foldRow(item, top: top, col: col, context: context)
         case .toolHeader: return toolRow(item, top: top, col: col, context: context)
         case .toolLine, .toolMore: return detail == .normal ? Self.empty : outputLine(block, item: item, col: col, context: context)
         case .diffLine: return detail == .normal ? Self.empty : diffLine(block, item: item, col: col, context: context)
@@ -317,6 +319,23 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let icons = [PlacedIcon(rect: CGRect(x: col.proseLeft, y: rowTop + 8, width: 16, height: 16), name: icon,
                                 color: MacColor.activity.index)]
         return finish(text, height: rowTop + 32, rects: rects, icons: icons)
+    }
+
+    /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the
+    /// prose edge, a chevron when it hides tool work, and a 1 px rule 28.5 px below the line's top across the column
+    /// (measured off the React pane at 2x). Its height stops at 20 so the reply below lands 36 px under it.
+    private func foldRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        var builder = DisplayBuilder()
+        builder.append(item.title, font: body, color: MacColor.muted.index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top,
+                                           width: col.proseWidth, lineHeight: prose, wrap: false)
+        let icons = item.status == .completed
+            ? [PlacedIcon(rect: CGRect(x: col.proseLeft + text.maxLineWidth + 5, y: top + 6.5, width: 10, height: 10),
+                          name: "chevron.right", color: MacColor.muted.index)]
+            : []
+        let rule = PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 28.5, width: col.right - col.proseLeft, height: 1),
+                              color: MacColor.rule.index)
+        return finish(text, height: top + 20, rects: [rule], icons: icons)
     }
 
     /// An opened tool's output (cc:5136-5152): a card, 12/18 SF Mono in the muted color, 12 px in.
