@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import concurrent.futures
+import functools
 import hashlib
+import os
 import subprocess
 import tempfile
 import unittest
@@ -13,13 +16,18 @@ import yaml
 from test_ci_nightly_labels_reserved import evaluate
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/release.yml"
 
 
+@functools.lru_cache(maxsize=1)
+def _workflow_doc() -> dict:
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
+
+
 def _job(name: str) -> dict:
-    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return document["jobs"][name]
+    return _workflow_doc()["jobs"][name]
 
 
 def _overlay_downloads(job: dict) -> list[dict]:
@@ -67,7 +75,7 @@ class ReleaseRcHelpers(unittest.TestCase):
     def test_every_release_linux_control_plane_job_uses_deploy_pool_on_attempt_1(self):
         """Replay RC5 (run 49842864768): tiny release control-plane Linux jobs must not queue
         behind shared cmux-linux backlogs on attempt 1 when CI_OVERFLOW_LINUX is unset."""
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _workflow_doc()["jobs"]
         secretless_jobs = ("refuse-release-ref", "resolve-release-ghostty-cli-helper", "resolve-variants")
         owned_only_jobs = ("pick-sign-runner", "resolve-release-cmux-tui-client", "publish-release")
         base_ctx = {
@@ -149,7 +157,7 @@ esac
             self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
 
     def test_release_packaging_admission(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = _workflow_doc()
         jobs = workflow["jobs"]
         steps = jobs["build-sign-notarize"]["steps"]
         self.assertEqual(steps, jobs["build-sign-notarize-blacksmith"]["steps"])
@@ -164,13 +172,7 @@ esac
         self.assertLessEqual(step["timeout-minutes"], 6)
         version = workflow["env"]["CREATE_DMG_VERSION"]
         node_version = "v" + (ROOT / ".node-version-22").read_text().strip()
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tools = root / "tools"
-            tools.mkdir()
-            store = root / "store/create-dmg-kit"
-            store.mkdir(parents=True)
-            fake = r"""
+        fake = r"""
 set -eu
 case "${0##*/}" in
   node)
@@ -185,70 +187,95 @@ case "${0##*/}" in
   xcrun) [ "$1" = --find ] && [ "$2" != "$FAULT" ] ;;
 esac
 """
-            for tool in ("node", "npm", "xcrun", "xcodebuild", "codesign", "ditto", "spctl", "hdiutil"):
-                (tools / tool).write_text("#!/bin/bash\n" + fake)
-                (tools / tool).chmod(0o755)
-            env = dict(PATH=f"{tools}:/usr/bin:/bin", RUNNER_TEMP=tmp, CMUX_TOOLCHAIN_STORE=str(store.parent),
-                       NODE_VERSION=node_version, CREATE_DMG_VERSION=version, INSTALL_VERSION=version,
-                       NPM_CALLS=str(root / "npm.calls"), UNEXPECTED=str(root / "unexpected"),
-                       GITHUB_PATH=str(root / "path"), GITHUB_ENV=str(root / "env"))
-            for fault, message, installs, code in (
-                ("hit", "Verified resident", 0, 0), ("missing", "archive missing", 1, 0),
-                ("unconfigured", "no SHA-256 configured", 1, 0), ("tamper", "SHA-256 mismatch", 1, 0),
-                ("wrong-kit", "found 0.0.1", 1, 0), ("invalid-pin", "invalid SHA-256", 1, 0),
-                ("wrong-node", "Node differs", 1, 0), ("bad-tar", "invalid archive", 1, 0),
-                ("wrong-install", "found 0.0.2", 1, 1), ("npm-failed", "pinned npm fallback", 1, 43),
-                ("stapler", "Selected Xcode lacks stapler", 0, 1),
-                ("notarytool", "Selected Xcode lacks notarytool", 0, 1),
-                ("wrong-setup", "Release Node requires", 0, 1),
-            ):
+        cases = (
+            ("hit", "Verified resident", 0, 0), ("missing", "archive missing", 1, 0),
+            ("unconfigured", "no SHA-256 configured", 1, 0), ("tamper", "SHA-256 mismatch", 1, 0),
+            ("wrong-kit", "found 0.0.1", 1, 0), ("invalid-pin", "invalid SHA-256", 1, 0),
+            ("wrong-node", "Node differs", 1, 0), ("bad-tar", "invalid archive", 1, 0),
+            ("wrong-install", "found 0.0.2", 1, 1), ("npm-failed", "pinned npm fallback", 1, 43),
+            ("stapler", "Selected Xcode lacks stapler", 0, 1),
+            ("notarytool", "Selected Xcode lacks notarytool", 0, 1),
+            ("wrong-setup", "Release Node requires", 0, 1),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            def _run_pkg_case(item):
+                idx, (fault, _message, _installs, code) = item
+                root = base / f"case-{idx}"
+                tools = root / "tools"
+                tools.mkdir(parents=True)
+                store = root / "store/create-dmg-kit"
+                store.mkdir(parents=True)
+                for tool in ("node", "npm", "xcrun", "xcodebuild", "codesign", "ditto", "spctl", "hdiutil"):
+                    (tools / tool).write_text("#!/bin/bash\n" + fake)
+                    (tools / tool).chmod(0o755)
+                env = dict(PATH=f"{tools}:/usr/bin:/bin", RUNNER_TEMP=str(root), CMUX_TOOLCHAIN_STORE=str(store.parent),
+                           NODE_VERSION=node_version, CREATE_DMG_VERSION=version, INSTALL_VERSION=version,
+                           NPM_CALLS=str(root / "npm.calls"), UNEXPECTED=str(root / "unexpected"),
+                           GITHUB_PATH=str(root / "path"), GITHUB_ENV=str(root / "env"))
+                for path_name in ("path", "env", "npm.calls"):
+                    (root / path_name).write_text("")
+                cli = root / "npm-global/lib/node_modules/create-dmg/cli.js"
+                cli.parent.mkdir(parents=True, exist_ok=True)
+                cli.write_text("0.0.1" if fault == "wrong-kit" else version)
+                archive = root / "pack.tar.gz"
+                subprocess.run(["bash", "scripts/create-dmg-kit.sh", "pack"], cwd=ROOT, check=True,
+                               env=dict(env, FAULT=fault, CREATE_DMG_KIT=str(archive)), timeout=10)
+                if fault == "bad-tar":
+                    archive.write_bytes(b"invalid archive")
+                pin = hashlib.sha256(archive.read_bytes()).hexdigest()
+                if fault in ("missing", "wrong-install", "npm-failed"):
+                    pin = "0" * 64
+                elif fault == "invalid-pin":
+                    pin = "../other"
+                elif fault == "unconfigured":
+                    pin = ""
+                else:
+                    archive.replace(store / f"{pin}.tar.gz")
+                if fault == "tamper":
+                    (store / f"{pin}.tar.gz").write_bytes(b"broken")
+                if fault == "wrong-node":
+                    with (tools / "node").open("a") as out:
+                        out.write("\n# different node build\n")
+                result = subprocess.run(
+                    ["bash", "-e", "-c", step["run"]], cwd=ROOT, capture_output=True, text=True, timeout=10,
+                    env=dict(env, FAULT=fault, RELEASE_CREATE_DMG_KIT_SHA256=pin,
+                             NODE_VERSION="v0" if fault == "wrong-setup" else node_version,
+                             INSTALL_VERSION="0.0.2" if fault == "wrong-install" else version))
+                path = (root / "path").read_text().strip()
+                exported = (root / "env").read_text().strip()
+                dmg_ver = None
+                if not code and path:
+                    dmg_ver = subprocess.check_output([f"{path}/create-dmg", "--version"], env=env,
+                                                      text=True, timeout=5).strip()
+                return (
+                    result,
+                    (root / "unexpected").exists(),
+                    (root / "npm.calls").read_text().splitlines(),
+                    path,
+                    exported,
+                    dmg_ver,
+                )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), os.cpu_count() or 4)) as pool:
+                outcomes = list(pool.map(_run_pkg_case, enumerate(cases)))
+
+            for (fault, message, installs, code), (result, unexpected, calls, path, exported, dmg_ver) in zip(cases, outcomes):
                 with self.subTest(fault=fault):
-                    for path in ("path", "env", "npm.calls"):
-                        (root / path).write_text("")
-                    cli = root / "npm-global/lib/node_modules/create-dmg/cli.js"
-                    cli.parent.mkdir(parents=True, exist_ok=True)
-                    cli.write_text("0.0.1" if fault == "wrong-kit" else version)
-                    archive = root / "pack.tar.gz"
-                    subprocess.run(["bash", "scripts/create-dmg-kit.sh", "pack"], cwd=ROOT, check=True,
-                                   env=dict(env, FAULT=fault, CREATE_DMG_KIT=str(archive)), timeout=10)
-                    if fault == "bad-tar":
-                        archive.write_bytes(b"invalid archive")
-                    pin = hashlib.sha256(archive.read_bytes()).hexdigest()
-                    if fault in ("missing", "wrong-install", "npm-failed"):
-                        pin = "0" * 64
-                    elif fault == "invalid-pin":
-                        pin = "../other"
-                    elif fault == "unconfigured":
-                        pin = ""
-                    else:
-                        archive.replace(store / f"{pin}.tar.gz")
-                    if fault == "tamper":
-                        (store / f"{pin}.tar.gz").write_bytes(b"broken")
-                    if fault == "wrong-node":
-                        with (tools / "node").open("a") as out:
-                            out.write("\n# different node build\n")
-                    result = subprocess.run(
-                        ["bash", "-e", "-c", step["run"]], cwd=ROOT, capture_output=True, text=True, timeout=10,
-                        env=dict(env, FAULT=fault, RELEASE_CREATE_DMG_KIT_SHA256=pin,
-                                 NODE_VERSION="v0" if fault == "wrong-setup" else node_version,
-                                 INSTALL_VERSION="0.0.2" if fault == "wrong-install" else version))
                     log = result.stdout + result.stderr
-                    self.assertFalse((root / "unexpected").exists(), "packaging invoked codesign or xcodebuild")
+                    self.assertFalse(unexpected, "packaging invoked codesign or xcodebuild")
                     self.assertEqual(result.returncode, code, log)
                     self.assertIn(message, log)
-                    calls = (root / "npm.calls").read_text().splitlines()
                     self.assertEqual(len(calls), installs, log)
                     if installs:
                         self.assertIn(f"install --global create-dmg@{version} ", calls[0])
-                    path = (root / "path").read_text().strip()
-                    exported = (root / "env").read_text().strip()
                     if code:
                         self.assertEqual((path, exported), ("", ""))
                     else:
                         self.assertTrue(path)
                         self.assertEqual(exported, f"CMUX_RELEASE_DMG_BIN={path}/create-dmg")
-                        self.assertEqual(subprocess.check_output([f"{path}/create-dmg", "--version"], env=env,
-                                                                 text=True, timeout=5).strip(), version)
+                        self.assertEqual(dmg_ver, version)
 
     def test_notary_failures_identify_the_phase_before_delivery(self):
         step = next(s for s in _job("build-sign-notarize")["steps"] if s.get("name") == "Notarize app")
@@ -278,50 +305,67 @@ case "${0##*/}:$1" in
   verify-dmg-artifact.sh:*) echo "verified $*"; [ "$FAULT" != verify ] ;;
 esac
 """
+        cases = (
+            ("shadow", "check create-dmg path", 0), ("stapler", "locate stapler", 0),
+            # Run 49676786085 found a 0600 profile only after both Apple waits.
+            ("unreadable", "check the app is readable by every user", 0),
+            ("transport", "app submission or wait (transport error)", 1),
+            ("empty", "create DMG", 1), ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
+            ("pending", "app verdict (In Progress)", 1), ("malformed", "parse app verdict", 1),
+            ("rejected", "DMG verdict (Invalid)", 2), ("dmg-ticket", "validate DMG ticket", 2),
+            ("verify", "verify final DMG", 2), ("", "", 2),
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "scripts/ci/lib").mkdir(parents=True)
-            (root / "scripts/ci/lib/notary-auth.sh").write_text(
-                'notary_auth_init() { NOTARY_AUTH_ARGS=(--key fixture); }\nnotary_auth_forget() { :; }\n')
-            app = root / "build-universal/Build/Products/Release/cmux.app"
-            (app / "Contents/MacOS").mkdir(parents=True)
-            owner_only = app / "Contents/embedded.provisionprofile"
-            owner_only.write_text("profile")
-            for name in ("xcrun", "ditto", "spctl", "create-dmg", "hdiutil", "codesign", "scripts/codesign-retry.sh",
-                         "scripts/ci/signing-keychain.sh", "scripts/ci/verify-dmg-artifact.sh"):
-                (root / name).write_text("#!/bin/bash\n" + fake)
-                (root / name).chmod(0o755)
-            # A previous variant's image cannot satisfy or confuse this run's packaging.
-            stale = root / "cmux-macos-x86_64.dmg"
-            stale.write_text("unrelated")
-            for fault, phase, submissions in (
-                ("shadow", "check create-dmg path", 0), ("stapler", "locate stapler", 0),
-                # Run 49676786085 found a 0600 profile only after both Apple waits.
-                ("unreadable", "check the app is readable by every user", 0),
-                ("transport", "app submission or wait (transport error)", 1),
-                ("empty", "create DMG", 1), ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
-                ("pending", "app verdict (In Progress)", 1), ("malformed", "parse app verdict", 1),
-                ("rejected", "DMG verdict (Invalid)", 2), ("dmg-ticket", "validate DMG ticket", 2),
-                ("verify", "verify final DMG", 2), ("", "", 2),
-            ):
+            base = Path(tmp)
+
+            def _run_notary_case(item):
+                idx, (fault, _phase, _submissions) = item
+                root = base / f"case-{idx}"
+                (root / "scripts/ci/lib").mkdir(parents=True)
+                (root / "scripts/ci/lib/notary-auth.sh").write_text(
+                    'notary_auth_init() { NOTARY_AUTH_ARGS=(--key fixture); }\nnotary_auth_forget() { :; }\n')
+                app = root / "build-universal/Build/Products/Release/cmux.app"
+                (app / "Contents/MacOS").mkdir(parents=True)
+                owner_only = app / "Contents/embedded.provisionprofile"
+                owner_only.write_text("profile")
+                for name in ("xcrun", "ditto", "spctl", "create-dmg", "hdiutil", "codesign", "scripts/codesign-retry.sh",
+                             "scripts/ci/signing-keychain.sh", "scripts/ci/verify-dmg-artifact.sh"):
+                    (root / name).write_text("#!/bin/bash\n" + fake)
+                    (root / name).chmod(0o755)
+                # A previous variant's image cannot satisfy or confuse this run's packaging.
+                stale = root / "cmux-macos-x86_64.dmg"
+                stale.write_text("unrelated")
+                (root / "submissions").write_text("")
+                owner_only.chmod(0o600 if fault == "unreadable" else 0o644)
+                variant = "universal" if fault in {"timeout", "verify", "pending"} else "arm64"
+                result = subprocess.run(
+                    ["bash", "-e", "-c", script], cwd=root, capture_output=True, text=True, timeout=10,
+                    env=dict(PATH=f"{root}:/usr/bin:/bin", RUNNER_TEMP=str(root), FAULT=fault,
+                             APPLE_SIGNING_IDENTITY="fixture",
+                             CMUX_RELEASE_DMG_BIN="elsewhere" if fault == "shadow" else f"{root}/create-dmg",
+                             RELEASE_VARIANT=variant),
+                )
+                return (
+                    variant,
+                    result,
+                    owner_only.stat().st_mode & 0o777,
+                    (root / "submissions").read_text().splitlines(),
+                    list(root.glob("cmux-notary.*")),
+                    stale.read_text(),
+                )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), os.cpu_count() or 4)) as pool:
+                outcomes = list(pool.map(_run_notary_case, enumerate(cases)))
+
+            for (fault, phase, submissions), (variant, result, mode, sub_lines, notary_left, stale_text) in zip(cases, outcomes):
                 with self.subTest(fault=fault):
-                    (root / "submissions").write_text("")
-                    owner_only.chmod(0o600 if fault == "unreadable" else 0o644)
-                    variant = "universal" if fault in {"timeout", "verify", "pending"} else "arm64"
-                    result = subprocess.run(
-                        ["bash", "-e", "-c", script], cwd=root, capture_output=True, text=True, timeout=10,
-                        env=dict(PATH=f"{tmp}:/usr/bin:/bin", RUNNER_TEMP=tmp, FAULT=fault,
-                                 APPLE_SIGNING_IDENTITY="fixture",
-                                 CMUX_RELEASE_DMG_BIN="elsewhere" if fault == "shadow" else f"{tmp}/create-dmg",
-                                 RELEASE_VARIANT=variant),
-                    )
                     if fault == "unreadable":
                         self.assertIn("::error::Unreadable signed entry -rw-------", result.stderr)
                         self.assertIn("Contents/embedded.provisionprofile", result.stderr)
-                        self.assertEqual(owner_only.stat().st_mode & 0o777, 0o600)
-                    self.assertEqual(len((root / "submissions").read_text().splitlines()), submissions, result.stderr)
-                    self.assertFalse(list(root.glob("cmux-notary.*")))
-                    self.assertEqual(stale.read_text(), "unrelated")
+                        self.assertEqual(mode, 0o600)
+                    self.assertEqual(len(sub_lines), submissions, result.stderr)
+                    self.assertFalse(notary_left)
+                    self.assertEqual(stale_text, "unrelated")
                     if fault:
                         self.assertNotEqual(result.returncode, 0)
                         if fault in {"ticket", "dmg-ticket"}:

@@ -2,6 +2,7 @@
 """Tests for compile-once -> thin-3x -> parallel sign+notarize in release.yml."""
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import http.server
 import json
@@ -16,6 +17,7 @@ import unittest
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/release.yml"
 PRESIGN_SCRIPT = ROOT / "scripts/nightly/release-presign-checkpoint.cjs"
@@ -78,62 +80,106 @@ def install_fake_macho_tools(bin_dir: Path) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     make_executable(
         bin_dir / "file",
-        """#!/usr/bin/env python3
-import sys
-args = [a for a in sys.argv[1:] if not a.startswith("-")]
-p = args[-1]
-try:
-    line = open(p, "rb").readline().decode("utf-8", "ignore").strip()
-except OSError:
-    print("data")
-    sys.exit(0)
-if line.startswith("FAKE_MACHO:"):
-    archs = line.split(":", 1)[1].split()
-    if len(archs) > 1:
-        print(f"Mach-O universal binary with {len(archs)} architectures: " + " ".join(archs))
-    else:
-        print(f"Mach-O 64-bit executable {archs[0]}")
-else:
-    print("ASCII text")
+        """#!/bin/sh
+set -f
+p=""
+for a in "$@"; do
+  case "$a" in
+    -*) ;;
+    *) p="$a" ;;
+  esac
+done
+if [ -z "$p" ] || [ ! -r "$p" ]; then
+  printf 'data\n'
+  exit 0
+fi
+IFS= read -r line < "$p" || line=""
+case "$line" in
+  FAKE_MACHO:*)
+    rest="${line#FAKE_MACHO:}"
+    set -- $rest
+    if [ "$#" -gt 1 ]; then
+      printf 'Mach-O universal binary with %d architectures: %s\n' "$#" "$*"
+    else
+      printf 'Mach-O 64-bit executable %s\n' "$1"
+    fi
+    ;;
+  *)
+    printf 'ASCII text\n'
+    ;;
+esac
 """,
     )
     make_executable(
         bin_dir / "lipo",
-        """#!/usr/bin/env python3
-import os, sys
+        """#!/bin/sh
+set -f
+read_archs() {
+  if [ ! -r "$1" ]; then
+    printf "lipo: can't figure out architecture of %s\n" "$1" >&2
+    exit 1
+  fi
+  IFS= read -r first < "$1" || first=""
+  case "$first" in
+    FAKE_MACHO:*) ARCHS="${first#FAKE_MACHO:}" ;;
+    *)
+      printf "lipo: can't figure out architecture of %s\n" "$1" >&2
+      exit 1
+      ;;
+  esac
+}
 
-args = sys.argv[1:]
-def read_archs(path):
-    line = open(path, "rb").readline().decode("utf-8", "ignore").strip()
-    if not line.startswith("FAKE_MACHO:"):
-        sys.stderr.write(f"lipo: can't figure out architecture of {path}\\n")
-        sys.exit(1)
-    return line.split(":", 1)[1].split()
+if [ "$1" = "-archs" ]; then
+  read_archs "$2"
+  set -- $ARCHS
+  printf '%s\n' "$*"
+  exit 0
+fi
 
-if args[0] == "-archs":
-    print(" ".join(read_archs(args[1])))
-    sys.exit(0)
+path="$1"
+read_archs "$path"
+if [ "$#" -ge 3 ] && [ "$2" = "-verify_arch" ]; then
+  shift 2
+  for w in "$@"; do
+    found=0
+    for a in $ARCHS; do
+      if [ "$a" = "$w" ]; then
+        found=1
+        break
+      fi
+    done
+    if [ "$found" -eq 0 ]; then
+      exit 1
+    fi
+  done
+  exit 0
+fi
 
-path = args[0]
-archs = read_archs(path)
-if len(args) >= 3 and args[1] == "-verify_arch":
-    want = args[2:]
-    sys.exit(0 if all(w in archs for w in want) else 1)
-if len(args) >= 5 and args[1] == "-thin" and args[3] == "-output":
-    target = args[2]
-    out = args[4]
-    if len(archs) < 2 or target not in archs:
-        sys.stderr.write(f"lipo: cannot thin {path} to {target}\\n")
-        sys.exit(1)
-    with open(path, "rb") as src:
-        lines = src.read().decode("utf-8", "ignore").splitlines()
-    rest = "\\n".join(lines[1:])
-    with open(out, "w", encoding="utf-8") as dst:
-        dst.write(f"FAKE_MACHO:{target}\\n{rest}\\n")
-    os.chmod(out, 0o755)
-    sys.exit(0)
-sys.stderr.write(f"unsupported fake lipo args: {args}\\n")
-sys.exit(2)
+if [ "$#" -ge 5 ] && [ "$2" = "-thin" ] && [ "$4" = "-output" ]; then
+  target="$3"
+  out="$5"
+  count=0
+  found=0
+  for a in $ARCHS; do
+    count=$((count + 1))
+    if [ "$a" = "$target" ]; then
+      found=1
+    fi
+  done
+  if [ "$count" -lt 2 ] || [ "$found" -eq 0 ]; then
+    printf 'lipo: cannot thin %s to %s\n' "$path" "$target" >&2
+    exit 1
+  fi
+  {
+    printf 'FAKE_MACHO:%s\n' "$target"
+    tail -n +2 "$path"
+  } > "$out"
+  chmod 0755 "$out"
+  exit 0
+fi
+
+printf 'unsupported fake lipo args: %s\n' "$*" >&2
+exit 2
 """,
     )
     make_executable(
@@ -257,7 +303,7 @@ class FakeR2Server:
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self._server.server_address[1]
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self._thread.start()
 
     @property
@@ -337,11 +383,18 @@ class ThinUniversalReleaseAppTests(unittest.TestCase):
 
     def test_thins_universal_app_to_arm64_and_x86_64_cleanly(self):
         self.assertTrue(THIN_RELEASE_SCRIPT.is_file(), f"Missing {THIN_RELEASE_SCRIPT}")
-        for arch in ("arm64", "x86_64"):
+        archs = ("arm64", "x86_64")
+
+        def _thin_one(arch: str):
+            app = self.tmp / f"cmux-{arch}.app"
+            build_fake_universal_app(app)
+            return app, self._run_thin(app, arch)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(archs)) as pool:
+            outcomes = list(pool.map(_thin_one, archs))
+
+        for arch, (app, res) in zip(archs, outcomes):
             with self.subTest(arch=arch):
-                app = self.tmp / f"cmux-{arch}.app"
-                build_fake_universal_app(app)
-                res = self._run_thin(app, arch)
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
                 for rel in (
@@ -527,108 +580,165 @@ class UniversalCompiledPresignHandoffTests(unittest.TestCase):
         self.assertEqual(probe_hit_kv.get("hit"), "true")
         self.assertEqual(probe_hit_kv.get("archive_sha256"), archive_sha)
 
-        # 4. Restore in build-sign-notarize for all 3 variants (including arm64 & x86_64 thinning)
-        for variant, expected_arch, expected_thinned in (
-            ("universal", "arm64 x86_64", "none"),
-            ("arm64", "arm64", "universal"),
-            ("x86_64", "x86_64", "universal"),
-        ):
-            with self.subTest(variant=variant):
-                ws = self.tmp / f"restore-{variant}"
-                ws.mkdir()
-                os.symlink(ROOT / "scripts", ws / "scripts")
-                rtmp = self.tmp / f"restore-tmp-{variant}"
-                rtmp.mkdir()
-                out = self.tmp / f"restore-{variant}.out"
-                ef = self.tmp / f"restore-{variant}.env"
-                res = self._run_presign(
-                    "restore",
-                    ws,
-                    self._base_env(
-                        job="build-sign-notarize",
-                        variant=variant,
-                        out=out,
-                        env_file=ef,
-                        runner_temp=rtmp,
-                        extra={
-                            "RESUME_FROM": "auto",
-                            "SPARKLE_PUBLIC_KEY": "test-sparkle-pub",
-                            "APPLE_RELEASE_PROVISIONING_PROFILE_BASE64": "dGVzdC1wcm9maWxl",
-                            "COMPILED_IN_THIS_RUN": "1",
-                            "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": archive_sha,
-                        },
-                    ),
-                )
-                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-                kv = parse_kv(out)
-                self.assertEqual(kv.get("restored"), "true")
-                self.assertEqual(kv.get("needs_release_metadata"), "true")
-                self.assertEqual(kv.get("thinned_from"), expected_thinned)
-                app_bin = ws / "build-universal/Build/Products/Release/cmux.app/Contents/MacOS/cmux"
-                got_arch = subprocess.check_output([str(self.fake_bin / "lipo"), "-archs", str(app_bin)], text=True).strip()
-                self.assertEqual(got_arch, expected_arch)
-                self.assertTrue((ws / "remote-daemon-assets/cmuxd-remote-manifest.json").is_file())
-
-        # 5. RESUME_FROM=compile + COMPILED_IN_THIS_RUN=1 still restores the fresh universal build
-        ws_fresh = self.tmp / "restore-fresh-compile"
-        ws_fresh.mkdir()
-        os.symlink(ROOT / "scripts", ws_fresh / "scripts")
-        rtmp_fresh = self.tmp / "restore-tmp-fresh"
-        rtmp_fresh.mkdir()
-        out_fresh = self.tmp / "restore-fresh.out"
-        ef_fresh = self.tmp / "restore-fresh.env"
-        res = self._run_presign(
-            "restore",
-            ws_fresh,
-            self._base_env(
-                job="build-sign-notarize",
-                variant="arm64",
-                out=out_fresh,
-                env_file=ef_fresh,
-                runner_temp=rtmp_fresh,
-                extra={
+        # 4, 5 & 6. Run all 7 independent restores concurrently after save completes
+        restore_specs = (
+            (
+                "auto",
+                "universal",
+                "arm64 x86_64",
+                "none",
+                "restore-universal",
+                "restore-tmp-universal",
+                {
+                    "RESUME_FROM": "auto",
+                    "SPARKLE_PUBLIC_KEY": "test-sparkle-pub",
+                    "APPLE_RELEASE_PROVISIONING_PROFILE_BASE64": "dGVzdC1wcm9maWxl",
+                    "COMPILED_IN_THIS_RUN": "1",
+                    "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": archive_sha,
+                },
+            ),
+            (
+                "auto",
+                "arm64",
+                "arm64",
+                "universal",
+                "restore-arm64",
+                "restore-tmp-arm64",
+                {
+                    "RESUME_FROM": "auto",
+                    "SPARKLE_PUBLIC_KEY": "test-sparkle-pub",
+                    "APPLE_RELEASE_PROVISIONING_PROFILE_BASE64": "dGVzdC1wcm9maWxl",
+                    "COMPILED_IN_THIS_RUN": "1",
+                    "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": archive_sha,
+                },
+            ),
+            (
+                "auto",
+                "x86_64",
+                "x86_64",
+                "universal",
+                "restore-x86_64",
+                "restore-tmp-x86_64",
+                {
+                    "RESUME_FROM": "auto",
+                    "SPARKLE_PUBLIC_KEY": "test-sparkle-pub",
+                    "APPLE_RELEASE_PROVISIONING_PROFILE_BASE64": "dGVzdC1wcm9maWxl",
+                    "COMPILED_IN_THIS_RUN": "1",
+                    "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": archive_sha,
+                },
+            ),
+            (
+                "fresh",
+                "arm64",
+                "",
+                "",
+                "restore-fresh-compile",
+                "restore-tmp-fresh",
+                {
                     "RESUME_FROM": "compile",
                     "COMPILED_IN_THIS_RUN": "1",
                     "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": archive_sha,
                 },
             ),
+            (
+                "bad-auto",
+                "x86_64",
+                "",
+                "",
+                "restore-bad-sha-auto",
+                "restore-tmp-bad-auto",
+                {
+                    "RESUME_FROM": "auto",
+                    "COMPILED_IN_THIS_RUN": "1",
+                    "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": "0" * 64,
+                },
+            ),
+            (
+                "bad-compile",
+                "x86_64",
+                "",
+                "",
+                "restore-bad-sha-compile",
+                "restore-tmp-bad-compile",
+                {
+                    "RESUME_FROM": "compile",
+                    "COMPILED_IN_THIS_RUN": "1",
+                    "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": "0" * 64,
+                },
+            ),
+            (
+                "bad-sign",
+                "x86_64",
+                "",
+                "",
+                "restore-bad-sha-sign",
+                "restore-tmp-bad-sign",
+                {
+                    "RESUME_FROM": "sign",
+                    "COMPILED_IN_THIS_RUN": "1",
+                    "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": "0" * 64,
+                },
+            ),
         )
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(parse_kv(out_fresh).get("restored"), "true")
 
-        # 6. Wrong EXPECTED_UNIVERSAL_ARCHIVE_SHA256 fails closed!
-        for resume in ("auto", "compile", "sign"):
-            with self.subTest(resume=resume):
-                ws_bad = self.tmp / f"restore-bad-sha-{resume}"
-                ws_bad.mkdir()
-                os.symlink(ROOT / "scripts", ws_bad / "scripts")
-                rtmp_bad = self.tmp / f"restore-tmp-bad-{resume}"
-                rtmp_bad.mkdir()
-                out_bad = self.tmp / f"restore-bad-{resume}.out"
-                ef_bad = self.tmp / f"restore-bad-{resume}.env"
-                res = self._run_presign(
-                    "restore",
-                    ws_bad,
-                    self._base_env(
-                        job="build-sign-notarize",
-                        variant="x86_64",
-                        out=out_bad,
-                        env_file=ef_bad,
-                        runner_temp=rtmp_bad,
-                        extra={
-                            "RESUME_FROM": resume,
-                            "COMPILED_IN_THIS_RUN": "1",
-                            "EXPECTED_UNIVERSAL_ARCHIVE_SHA256": "0" * 64,
-                        },
-                    ),
-                )
-                self.assertNotEqual(res.returncode, 0)
+        def _run_restore(spec):
+            kind, variant, _exp_arch, _exp_thinned, ws_name, tmp_name, extra = spec
+            ws = self.tmp / ws_name
+            ws.mkdir()
+            os.symlink(ROOT / "scripts", ws / "scripts")
+            rtmp = self.tmp / tmp_name
+            rtmp.mkdir()
+            out = self.tmp / f"{ws_name}.out"
+            ef = self.tmp / f"{ws_name}.env"
+            res = self._run_presign(
+                "restore",
+                ws,
+                self._base_env(
+                    job="build-sign-notarize",
+                    variant=variant,
+                    out=out,
+                    env_file=ef,
+                    runner_temp=rtmp,
+                    extra=extra,
+                ),
+            )
+            kv = parse_kv(out) if out.is_file() else {}
+            got_arch = ""
+            has_manifest = False
+            if kind == "auto" and res.returncode == 0:
+                app_bin = ws / "build-universal/Build/Products/Release/cmux.app/Contents/MacOS/cmux"
+                got_arch = subprocess.check_output(
+                    [str(self.fake_bin / "lipo"), "-archs", str(app_bin)], text=True, timeout=60
+                ).strip()
+                has_manifest = (ws / "remote-daemon-assets/cmuxd-remote-manifest.json").is_file()
+            return res, kv, got_arch, has_manifest
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(restore_specs), os.cpu_count() or 4)) as pool:
+            restore_outcomes = list(pool.map(_run_restore, restore_specs))
+
+        for (kind, variant, expected_arch, expected_thinned, _, _, extra), (res, kv, got_arch, has_manifest) in zip(
+            restore_specs, restore_outcomes
+        ):
+            if kind == "auto":
+                with self.subTest(variant=variant):
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertEqual(kv.get("restored"), "true")
+                    self.assertEqual(kv.get("needs_release_metadata"), "true")
+                    self.assertEqual(kv.get("thinned_from"), expected_thinned)
+                    self.assertEqual(got_arch, expected_arch)
+                    self.assertTrue(has_manifest)
+            elif kind == "fresh":
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(kv.get("restored"), "true")
+            else:
+                with self.subTest(resume=extra["RESUME_FROM"]):
+                    self.assertNotEqual(res.returncode, 0)
 
 
 class ReleaseWorkflowCompileOnceStructureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        cls.doc = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
         cls.jobs = cls.doc["jobs"]
 
     def test_compile_universal_job_exists_and_holds_zero_signing_secrets(self):

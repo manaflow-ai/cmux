@@ -15,14 +15,20 @@ This builds a fake DerivedData tree, holds one dir open from a child process,
 and runs both the script and the workflow step that calls it.
 """
 
+import concurrent.futures
+import contextlib
+import functools
+import io
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "ci", "prune_media_derived_data.py")
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "cmux-next-media.yml")
@@ -30,12 +36,32 @@ STEP_NAME = "Bound the tour DerivedData on this Mac"
 CLAIM_STEP = "Claim a tour slot on this Mac"
 HOUR = 3600
 FAILURES = []
+_JOBS_LOCK = threading.Lock()
+_SCENARIO_LOCAL = threading.local()
+
+
+@functools.lru_cache(maxsize=1)
+def _load_workflow():
+    with open(WORKFLOW, encoding="utf-8") as handle:
+        return yaml.load(handle, Loader=_YAML_SAFE_LOADER)
+
+
+def _emit(text):
+    buf = getattr(_SCENARIO_LOCAL, "buf", None)
+    if buf is not None:
+        buf.write(text + "\n")
+    else:
+        print(text)
 
 
 def _check(ok, message):
-    print(("ok: " if ok else "FAIL: ") + message)
+    _emit(("ok: " if ok else "FAIL: ") + message)
     if not ok:
-        FAILURES.append(message)
+        local_failures = getattr(_SCENARIO_LOCAL, "failures", None)
+        if local_failures is not None:
+            local_failures.append(message)
+        else:
+            FAILURES.append(message)
 
 
 def make_dir(root, name, age_seconds, recent_log=False):
@@ -101,8 +127,10 @@ def asleep_or_gone(child):
 def held_by_a_running_job():
     """media_tag_lock.py arguments that tie a hold to a stand-in for another tour's Runner.Worker, alive until
     the checks end: a hold that lapsed by --max-hold while a loaded machine ran the prune would read as a bug."""
-    JOBS.append(subprocess.Popen(["sleep", "600"]))
-    return ["--max-hold", "600", "--worker-pid", str(JOBS[-1].pid)]
+    proc = subprocess.Popen(["sleep", "600"])
+    with _JOBS_LOCK:
+        JOBS.append(proc)
+    return ["--max-hold", "600", "--worker-pid", str(proc.pid)]
 
 
 def hold_open(path):
@@ -162,7 +190,7 @@ def scenario_keep_four():
         finally:
             child.kill()
             child.wait()
-        print(result.stdout + result.stderr)
+        _emit(result.stdout + result.stderr)
         _check(result.returncode == 0, "--keep-others 4 exits 0")
         names = remaining(root)
         _check("cmux-ci-media-pr-1-base" not in names, "removes the oldest idle pair's base")
@@ -181,7 +209,7 @@ def scenario_keep_zero():
         finally:
             child.kill()
             child.wait()
-        print(result.stdout + result.stderr)
+        _emit(result.stdout + result.stderr)
         _check(result.returncode == 0, "--keep-others 0 exits 0")
         names = remaining(root)
         for name in [
@@ -213,7 +241,7 @@ def scenario_held_tag():
         finally:
             child.kill()
             child.wait()
-        print(result.stdout + result.stderr)
+        _emit(result.stdout + result.stderr)
         names = remaining(root)
         _check("cmux-ci-media-pr-1-base" in names, "keeps a held tag's base")
         _check("cmux-ci-media-pr-1-head" in names, "keeps a held tag's head")
@@ -242,7 +270,7 @@ def scenario_slots():
         finally:
             child.kill()
             child.wait()
-        print(result.stdout + result.stderr)
+        _emit(result.stdout + result.stderr)
         _check(result.returncode == 0, "--slots 2 exits 0")
         names = remaining(root)
         for side in ("base", "head"):
@@ -309,7 +337,8 @@ def run_from(path, age_seconds):
     os.makedirs(os.path.dirname(binary))
     shutil.copy(shutil.which("sleep"), binary)
     child = subprocess.Popen([binary, "600"], start_new_session=True)
-    JOBS.append(child)
+    with _JOBS_LOCK:
+        JOBS.append(child)
     if not wait_for(lambda: asleep_or_gone(child)):
         raise AssertionError(f"the copied sleep in {path} neither reached its sleep nor exited in 10 s")
     stamp = time.time() - age_seconds
@@ -339,7 +368,7 @@ def scenario_dead_tours_app():
         _check(held.returncode == 0, "a tour holds ci-media-pr-10")
         if any(process.poll() is not None for process in (dead, shared, held_tag, fresh)):
             # macOS kills a copied system binary (exit 137); the Linux guard lane runs this scenario.
-            print("skip: this platform will not run a copied sleep")
+            _emit("skip: this platform will not run a copied sleep")
             return
         child = hold_open(os.path.join(root, "cmux-ci-media-pr-3-base"))
         other = hold_open(shared_dir)
@@ -351,7 +380,7 @@ def scenario_dead_tours_app():
             for process in (child, other):
                 process.kill()
                 process.wait()
-        print(result.stdout + result.stderr)
+        _emit(result.stdout + result.stderr)
         _check(result.returncode == 0, "the prune exits 0")
         names = remaining(root)
         _check(wait_for(lambda: dead.poll() is not None), "ends the dead tour's own process")
@@ -366,8 +395,7 @@ def scenario_dead_tours_app():
 
 
 def workflow_step():
-    with open(WORKFLOW) as handle:
-        workflow = yaml.safe_load(handle)
+    workflow = _load_workflow()
     steps = workflow["jobs"]["tour"]["steps"]
     names = [step.get("name") for step in steps]
     if STEP_NAME not in names:
@@ -396,7 +424,7 @@ def scenario_workflow_step():
         finally:
             child.kill()
             child.wait()
-        print(result.stdout + result.stderr)
+        _emit(result.stdout + result.stderr)
         _check(result.returncode == 0, "the workflow step exits 0")
         names = remaining(root)
         _check("cmux-ci-media-pr-1-base" not in names, "the workflow step removes an idle old dir")
@@ -411,7 +439,7 @@ def scenario_old_head_prunes_with_the_lock(head_kind):
     import shutil
 
     lock = os.path.join(ROOT, "scripts", "ci", "media_tag_lock.py")
-    steps = workflow["jobs"]["tour"]["steps"] if (workflow := yaml.safe_load(open(WORKFLOW))) else []
+    steps = workflow["jobs"]["tour"]["steps"] if (workflow := _load_workflow()) else []
     by_name = {step.get("name"): step for step in steps}
     hold_step, prune_step = by_name.get(CLAIM_STEP), by_name.get(STEP_NAME)
     _check(hold_step is not None and prune_step is not None, "the tour claims a slot, then prunes")
@@ -450,7 +478,7 @@ def scenario_old_head_prunes_with_the_lock(head_kind):
         try:
             held = subprocess.run(["bash", "-c", hold_step["run"]], cwd=head, env=env, capture_output=True,
                                   text=True, timeout=120)
-            print(held.stdout + held.stderr)
+            _emit(held.stdout + held.stderr)
             _check(held.returncode == 0, f"{head_kind}: the claim step claims a slot")
             for line in open(github_env).read().splitlines():
                 key, _, value = line.partition("=")
@@ -458,7 +486,7 @@ def scenario_old_head_prunes_with_the_lock(head_kind):
             _check(env.get("TOUR_TAG") == "ci-media-slot0", f"{head_kind}: the tour builds in slot 0")
             pruned = subprocess.run(["bash", "-c", prune_step["run"]], cwd=head, env=env, capture_output=True,
                                     text=True, timeout=120)
-            print(pruned.stdout + pruned.stderr)
+            _emit(pruned.stdout + pruned.stderr)
         finally:
             # This tour's holder has no Runner.Worker to outlive, so it would hold for hours.
             subprocess.run(["pkill", "-f", temp], check=False)
@@ -478,16 +506,51 @@ def main():
             job.wait()
 
 
+def _run_scenario(fn, *, capture_stdout=False):
+    buf = io.StringIO()
+    local_failures = []
+    _SCENARIO_LOCAL.buf = buf
+    _SCENARIO_LOCAL.failures = local_failures
+    try:
+        if capture_stdout:
+            with contextlib.redirect_stdout(buf):
+                fn()
+        else:
+            fn()
+    finally:
+        _SCENARIO_LOCAL.buf = None
+        _SCENARIO_LOCAL.failures = None
+    return buf.getvalue(), local_failures
+
+
 def checks():
-    scenario_keep_four()
-    scenario_keep_zero()
-    scenario_held_tag()
-    scenario_tag_held_while_removing()
-    scenario_slots()
-    scenario_old_head_prunes_with_the_lock("no-lock")
-    scenario_old_head_prunes_with_the_lock("hold-only")
-    scenario_workflow_step()
-    scenario_dead_tours_app()
+    _load_workflow()
+    # scenario_tag_held_while_removing monkeypatches process-global shutil.rmtree and sys.argv,
+    # so run it serially on the main thread before starting the thread pool, then emit in original order.
+    serial_result = _run_scenario(scenario_tag_held_while_removing, capture_stdout=True)
+    parallel_scenarios = (
+        scenario_keep_four,
+        scenario_keep_zero,
+        scenario_held_tag,
+        scenario_slots,
+        lambda: scenario_old_head_prunes_with_the_lock("no-lock"),
+        lambda: scenario_old_head_prunes_with_the_lock("hold-only"),
+        scenario_workflow_step,
+        scenario_dead_tours_app,
+    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(parallel_scenarios), os.cpu_count() or 4)) as pool:
+        parallel_results = list(pool.map(_run_scenario, parallel_scenarios))
+    ordered_results = [
+        parallel_results[0],
+        parallel_results[1],
+        parallel_results[2],
+        serial_result,
+        *parallel_results[3:],
+    ]
+    for output, local_failures in ordered_results:
+        if output:
+            sys.stdout.write(output)
+        FAILURES.extend(local_failures)
     if FAILURES:
         print(f"{len(FAILURES)} failure(s)")
         return 1
