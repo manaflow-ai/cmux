@@ -98,6 +98,8 @@ public enum InlineMarkdown {
     public static func append(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, style fonts: MarkdownTextStyle,
                               base: CTFont? = nil, color role: ColorIndex, into builder: inout DisplayBuilder) {
         var style = Style()
+        // The marker that opened the italic run (`*` or `_`): only the same marker closes it.
+        var italicMarker: UInt8?
         var runStart = range.lowerBound
         var i = range.lowerBound
         let end = range.upperBound
@@ -157,10 +159,40 @@ public enum InlineMarkdown {
                 } else {
                     i += ticks
                 }
-            case UInt8(ascii: "*"), UInt8(ascii: "_"), UInt8(ascii: "~"):
+            case UInt8(ascii: "_"),
+                 UInt8(ascii: "*") where !(i + 1 < end && bytes[i + 1] == c):
+                // A single `*` or `_` is italic on the web pane's word boundaries (markdownModel.ts INLINE_RE): it
+                // opens after a non-word character and before a non-space, closes after a non-space and before a
+                // non-word character. A run of two or more `_` is text (`__init__`): the pane has no `__` bold.
+                if c == UInt8(ascii: "_"), i + 1 < end, bytes[i + 1] == c {
+                    while i < end, bytes[i] == c { i += 1 }
+                    continue
+                }
+                let before: UInt8 = i > range.lowerBound ? bytes[i - 1] : 32
+                let after: UInt8 = i + 1 < end ? bytes[i + 1] : 32
+                func closes(at j: Int) -> Bool {
+                    let previous = bytes[j - 1], next: UInt8 = j + 1 < end ? bytes[j + 1] : 32
+                    return !isSpace(previous) && !isWordByte(next) && next != c
+                }
+                if style.italic {
+                    guard italicMarker == c, closes(at: i) else { i += 1; continue }
+                    flush(i)
+                    style.italic = false
+                    italicMarker = nil
+                } else {
+                    let opens = !isWordByte(before) && before != c && !isSpace(after) && after != c
+                    var j = i + 2
+                    while opens, j < end, !(bytes[j] == c && closes(at: j)) { j += 1 }
+                    guard opens, j < end else { i += 1; continue }
+                    flush(i)
+                    style.italic = true
+                    italicMarker = c
+                }
+                i += 1
+                runStart = i
+            case UInt8(ascii: "*"), UInt8(ascii: "~"):
                 let double = i + 1 < end && bytes[i + 1] == c
                 if c == UInt8(ascii: "~") && !double { i += 1; continue }
-                if c == UInt8(ascii: "_"), i > range.lowerBound, isWordByte(bytes[i - 1]) { i += 1; continue }
                 let width = double ? 2 : 1
                 let marker = [UInt8](repeating: c, count: width)
                 let opening: Bool
@@ -225,6 +257,8 @@ public enum InlineMarkdown {
         }
         return has(https) || has(http)
     }
+
+    private static func isSpace(_ c: UInt8) -> Bool { c == 32 || c == 9 || c == 10 || c == 13 }
 
     private static func isWordByte(_ c: UInt8) -> Bool {
         (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c >= 128

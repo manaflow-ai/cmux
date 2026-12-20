@@ -274,6 +274,17 @@ struct MetalTranscriptTests {
         #expect(chip.maxX <= spaceAfter + 0.5, "chip \(chip) over the space after it at \(spaceAfter)")
     }
 
+    /// Emphasis follows the web pane's inline rules (markdownModel.ts INLINE_RE): a single `*` or `_` is italic only
+    /// on word boundaries, `__` is never bold, so identifiers and arithmetic stay as written (verifier on bc01a06:
+    /// Metal turned `__init__` and the rest of the line bold).
+    @Test func emphasisKeepsIdentifiersAndArithmetic() throws {
+        let document = TranscriptDocument(metrics: .mac, width: 2_000)
+        let source = "keep __init__ and snake_case_name, 2*3 = 6 and a*b*c, a *real* word, an _it_ word, **bold**"
+        document.setItems([TranscriptItem(id: "a", role: .assistant, kind: .text, text: Array((source + "\n").utf8))])
+        #expect(document.displayText(0)
+            == "keep __init__ and snake_case_name, 2*3 = 6 and a*b*c, a real word, an it word, bold")
+    }
+
     /// A prompt is Markdown only when the web pane renders it as Markdown (promptMarkdown.ts): a typed prompt is drawn
     /// as typed, one block with its line breaks and its asterisks, and page copy leaves it with one newline, as
     /// Chromium leaves the pane's `cv-user__typed` span; a Markdown prompt ends in a paragraph and a blank line
