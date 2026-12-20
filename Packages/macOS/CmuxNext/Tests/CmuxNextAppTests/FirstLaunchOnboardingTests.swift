@@ -12,6 +12,7 @@ import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
 import Testing
+import WebKit
 
 /// Automatic setup and the explicitly launched demo have independent completion markers.
 @MainActor @Suite(.serialized)
@@ -262,6 +263,46 @@ struct FirstLaunchOnboardingTests {
         state.advancePrimary()
         #expect(model.makeItYours.choices.workStyle == pick)
         #expect(state.step == .makeItYours)
+    }
+
+    @Test func homepageUsesTheCompactLayoutAtTheSplashPaneAspectRatio() throws {
+        #expect(ImmersiveDemoContent.splashWebappBrowserURL.absoluteString == "https://cmux.com/")
+        #expect(SplashHomepage.viewport(for: .zero) == nil)
+        // Frames of the right column in the laptop and large display previews.
+        for column in [CGSize(width: 413, height: 521), CGSize(width: 537, height: 644)] {
+            let size = CGSize(width: column.width, height: floor(column.height * (1 - SplashHomepage.terminalShare)) - 72)
+            let viewport = try #require(SplashHomepage.viewport(for: size))
+            #expect(viewport.width == 630)
+            // The footer links end at 341 px. The product screenshot starts at 381 px.
+            #expect((342...380).contains(viewport.height))
+            let scale = size.width / CGFloat(viewport.width)
+            #expect(abs(size.height - CGFloat(viewport.height) * scale) < 1)
+        }
+    }
+
+    @Test func splashUsesOneFallbackWhileWaitingAndLeavesBrowserZoomAlone() async throws {
+        let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory())
+        let tab = engine.makeWebKitTab(initialURL: URL(string: "about:blank"))
+        defer { tab.close() }
+        tab.contentView.frame = CGRect(x: 0, y: 0, width: 413, height: 230)
+        let homepage = SplashHomepage()
+        #expect(await homepage.prepare(tab) == false)
+        #expect(await homepage.prepare(tab) == false)
+        #expect(tab.state.zoom == 1)
+        #expect(tab.deviceEmulation?.width == 630)
+        let previews = tab.webView.subviews.compactMap { $0 as? NSImageView }
+        #expect(previews.count == 1)
+        let preview = try #require(previews.first)
+        #expect(preview.image?.size == CGSize(width: 630, height: 450))
+        #expect(preview.imageAlignment == .alignTop)
+
+        // Exercise the handoff without fetching the public site.
+        tab.webView.loadHTMLString("<!doctype html><body style='height:1200px'></body>", baseURL: ImmersiveDemoContent.splashWebappBrowserURL)
+        await until { tab.state.url?.host() == "cmux.com" && tab.state.hasEndedLoad && !tab.state.isLoading }
+        #expect(await homepage.prepare(tab))
+        #expect(preview.superview == nil)
+        #expect(try await tab.evaluate("window.scrollY", world: .page, gesture: .agent) == .number(64))
+        #expect(tab.state.zoom == 1)
     }
 
     @Test func lockedTourPreviewShowsNativeTrafficLights() async throws {

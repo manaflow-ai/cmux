@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextBrowser
 import CmuxNextPages
 import Foundation
 
@@ -174,17 +175,10 @@ extension ImmersiveOnboardingHostImpl {
                 }
             }
 
-            let splashBrowserURL = ImmersiveDemoContent.splashWebappBrowserURL ?? ImmersiveDemoContent.computerUseSearchURL
+            let splashBrowserURL = ImmersiveDemoContent.splashWebappBrowserURL
             var createdBrowserSurface: String?
-            if let browserURL = splashBrowserURL {
-                adapter.openBrowserTab(
-                    inPaneID: chatPaneID,
-                    url: browserURL,
-                    splitRight: true,
-                    useWebKit: true
-                ) { surface in
-                    createdBrowserSurface = surface
-                }
+            adapter.openBrowserTab(inPaneID: chatPaneID, url: splashBrowserURL, splitRight: true, useWebKit: true) {
+                createdBrowserSurface = $0
             }
 
             var rightPaneID: String?
@@ -217,7 +211,8 @@ extension ImmersiveOnboardingHostImpl {
                     inWorkspace: showcaseID,
                     argv: ["/bin/sh", ImmersiveDemoContent.splashWebappTermScriptPath],
                     name: "~/webapp",
-                    targetPaneID: rightPaneID
+                    targetPaneID: rightPaneID,
+                    terminalShare: SplashHomepage.terminalShare
                 ) {
                     sentPtySurface = surface
                     spawnedDirectTermScript = true
@@ -243,13 +238,6 @@ extension ImmersiveOnboardingHostImpl {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 adapter.focusPane(chatPaneID, refreshAttention: false)
 
-                if let browserURL = splashBrowserURL {
-                    let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
-                        ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
-                    if let tabID {
-                        adapter.loadBrowserURL(browserURL, inTabID: tabID, onlyIfNil: true)
-                    }
-                }
                 logPrep("termSent")
             }
 
@@ -259,7 +247,7 @@ extension ImmersiveOnboardingHostImpl {
             var termDone = false
             var browserDone = false
             var retriedPtySend = spawnedDirectTermScript
-            var retriedBrowserLoad = false
+            let homepage = SplashHomepage()
             for iter in 0..<80 {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 if !chatPainted {
@@ -290,14 +278,9 @@ extension ImmersiveOnboardingHostImpl {
                 if !browserDone {
                     let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
                         ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
-                    if let tabID, let loadState = adapter.browserLoadState(forTabID: tabID) {
-                        if loadState.hasEndedLoad && !loadState.isLoading {
-                            browserDone = true
-                            logPrep("browserDone")
-                        } else if !retriedBrowserLoad && iter == 16, let browserURL = splashBrowserURL {
-                            retriedBrowserLoad = true
-                            adapter.loadBrowserURL(browserURL, inTabID: tabID, onlyIfNil: false)
-                        }
+                    if let tabID, let tab = adapter.existingBrowserEntry(tabID)?.tab {
+                        browserDone = await homepage.prepare(tab)
+                        if browserDone { logPrep("browserDone") }
                     }
                 }
                 if chatPainted && termDone && browserDone {

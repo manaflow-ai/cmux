@@ -162,7 +162,12 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     var daemon: DaemonService { services.daemon }
     var settings: SettingsController? { services.settings }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { services.cache.existingBrowser(tabID) }
-    func localBrowserTabIDs() -> [String] { activeOnboardingController()?.state.localBrowserTabs.all.flatMap { $0.tabs.map(\.id) } ?? [] }
+    func localBrowserTabIDs() -> [String] {
+        // The live homepage stays in the background showcase. Only the current
+        // workspace's tabs can satisfy the later "visit a website" step.
+        guard let controller = activeOnboardingController() else { return [] }
+        return mountedPaneIDs().flatMap { controller.state.localBrowserTabs[$0].map(\.id) }
+    }
     func browserTabCurrentURL(_ tab: TabModel) -> String { services.browserProfiles.currentURL(of: tab) }
     func isStandInPane(_ paneID: PaneID) -> Bool { ProvisionalPane.isStandIn(paneID) }
     func paneHandle(id: String) -> PaneID? { paneController(id: id)?.pane.handle }

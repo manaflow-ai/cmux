@@ -345,7 +345,8 @@ public extension ImmersiveOnboardingAppAdapter {
         inWorkspace workspaceID: String,
         argv: [String],
         name: String,
-        targetPaneID: String
+        targetPaneID: String,
+        terminalShare: Double? = nil
     ) async -> String? {
         guard let conn = daemon.connection,
               let wsKey = daemon.store.workspaces.first(where: { $0.id == workspaceID })?.key,
@@ -353,7 +354,7 @@ public extension ImmersiveOnboardingAppAdapter {
               let surface = (try? await conn.createTerminal(in: wsKey, argv: argv, name: name))?.surface else {
             return nil
         }
-        _ = try? await conn.split(handle, direction: .down, movingTab: surface)
+        _ = try? await conn.moveTabToSplit(surface, pane: handle, edge: .bottom, ratio: terminalShare)
         return String(surface.rawValue)
     }
 
@@ -406,11 +407,6 @@ public extension ImmersiveOnboardingAppAdapter {
         if !onlyIfNil || tab.state.url == nil {
             tab.load(url)
         }
-    }
-
-    func browserLoadState(forTabID tabID: String) -> ImmersiveBrowserLoadState? {
-        guard let state = existingBrowserEntry(tabID)?.tab.state else { return nil }
-        return ImmersiveBrowserLoadState(hasEndedLoad: state.hasEndedLoad, isLoading: state.isLoading)
     }
 
     func evaluateBrowserPoint(_ script: String, inTabID tabID: String, xKey: String, yKey: String) async -> (Double, Double)? {
