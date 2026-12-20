@@ -207,38 +207,41 @@ impl Repairs {
             .lines()
             .filter(|line| !self.removed(line.trim(), ""))
             .collect();
-        let mut additions: Vec<_> = rules(kept)
+        let (swaps, additions): (Vec<_>, Vec<_>) = rules(kept)
             .filter(|line| !self.removed(line, kept))
             .map(|line| (line, self.predecessors(line, kept)))
-            .collect();
-        additions
-            .sort_by_key(|(line, _)| !self.replacements.iter().any(|(_, to)| same_rule(line, to)));
+            .partition(|(line, _)| self.replacements.iter().any(|(_, to)| same_rule(line, to)));
+        let mut skipped = 0;
         // A later, shorter swap can make room for an earlier one. Each
         // successful pass consumes at least one proposal.
-        while !additions.is_empty() {
-            let count = additions.len();
-            additions.retain(|(line, chain)| {
-                let mut next: Vec<_> = lines
-                    .iter()
-                    .copied()
-                    .filter(|prior| !self.removed(prior.trim(), chain))
-                    .collect();
-                if !next.iter().any(|prior| same_rule(prior.trim(), line)) {
-                    next.push(*line);
+        // Finish replacements before optional new rules can spend
+        // any space they free.
+        for mut batch in [swaps, additions] {
+            while !batch.is_empty() {
+                let count = batch.len();
+                batch.retain(|(line, chain)| {
+                    let mut next: Vec<_> = lines
+                        .iter()
+                        .copied()
+                        .filter(|prior| !self.removed(prior.trim(), chain))
+                        .collect();
+                    if !next.iter().any(|prior| same_rule(prior.trim(), line)) {
+                        next.push(*line);
+                    }
+                    let size =
+                        next.iter().map(|l| l.len()).sum::<usize>() + next.len().saturating_sub(1);
+                    if size > BODY_MAX {
+                        return true;
+                    }
+                    lines = next;
+                    false
+                });
+                if count == batch.len() {
+                    break;
                 }
-                let size =
-                    next.iter().map(|l| l.len()).sum::<usize>() + next.len().saturating_sub(1);
-                if size > BODY_MAX {
-                    return true;
-                }
-                lines = next;
-                false
-            });
-            if count == additions.len() {
-                break;
             }
+            skipped += batch.len();
         }
-        let skipped = additions.len();
         let mut result = lines.join("\n");
         if result.trim().is_empty() && !old.trim().is_empty() && !self.revoked.is_empty() {
             result = "# Standing rules".into();
@@ -622,6 +625,16 @@ mod tests {
         assert_eq!(skipped, 0);
         assert!(body.contains(&c) && body.contains(&d));
         assert!(!body.contains(&a) && !body.contains(&b));
+
+        // An unrelated addition would fit between the smaller swap
+        // and the retry, but both actual replacements take precedence.
+        let extra = rule(&"Include a station name. ".repeat(7), 5);
+        for proposals in [format!("{c}\n{d}\n{extra}"), format!("{extra}\n{d}\n{c}")] {
+            let (body, skipped) = updates.merge(&old, &proposals);
+            assert_eq!(skipped, 1);
+            assert!(body.contains(&c) && body.contains(&d));
+            assert!(!body.contains(&a) && !body.contains(&b) && !body.contains(&extra));
+        }
     }
 
     #[test]
