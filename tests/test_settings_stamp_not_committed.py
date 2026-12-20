@@ -19,6 +19,12 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -223,7 +229,7 @@ class ExportsAreComparedWithAFreshExport(unittest.TestCase):
         """The one script every `settings` step of cmux-next.yml runs: the generated-files job's and
         the daemon-test job's folded copy (CMUX_NEXT_FOLD_GENERATED). Two inline copies would drift,
         and did: the fold's was still asking `defaults_guard.py check-stamp` (review of #23915)."""
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
         steps = [step for job in workflow["jobs"].values() for step in job.get("steps", [])
                  if step.get("id") == "settings"]
         self.assertGreaterEqual(len(steps), 1)

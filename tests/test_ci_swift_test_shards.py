@@ -23,6 +23,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 # tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
 _process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
 process_gone = importlib.util.module_from_spec(_process_gone_spec)
@@ -327,7 +333,7 @@ class Route(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_the_broad_pass_runs_the_shards(self) -> None:
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
         broad = next(s for s in steps if s.get("name", "").startswith("Run package tests (changed suites first"))
         self.assertIn("swift-test-shards.py run", step_run(broad))
         self.assertIn('--targets "$SWIFT_TARGETS"', step_run(broad))
@@ -335,7 +341,7 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("swift-test-with-hang-sampler.sh --skip-build ${filter", step_run(broad))
 
     def test_the_spilled_shards_run_in_the_next_step_after_a_red_broad_pass_too(self) -> None:
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
         names = [s.get("name", "") for s in steps]
         broad = next(i for i, n in enumerate(names) if n.startswith("Run package tests (changed suites first"))
         spill = steps[broad + 1]
@@ -348,7 +354,7 @@ class Workflow(unittest.TestCase):
         # Run 40932106119: shards that started after a CmuxNextDaemonTests suite fetched the same-tree cmux-tui ran
         # live-daemon suites the base's one process skipped. The tree is resolved once, after the changed-suites
         # pass, and only the broad pass gets it (the changed-suites pass keeps its own lookup and fetch).
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
         broad = next(s for s in steps if s.get("name", "").startswith("Run package tests (changed suites first"))
         self.assertNotIn("CMUX_NEXT_TUI_TREE_PATH", broad.get("env", {}))
         run = step_run(broad)

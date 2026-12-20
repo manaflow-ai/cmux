@@ -8,6 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 spec = importlib.util.spec_from_file_location("fast_check_route", ROOT / "scripts/ci/fast_check_route.py")
@@ -207,7 +213,7 @@ class ReactDoctorRouteRunsOnlyWhereItsGateCanTest(unittest.TestCase):
 
     def test_the_route_runs_exactly_where_the_gate_can(self):
         import yaml  # noqa: PLC0415
-        jobs = yaml.safe_load((ROOT / DOCTOR).read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml((ROOT / DOCTOR).read_text(encoding="utf-8"))["jobs"]
         route_if, gate_if = jobs["fast-check-route"]["if"], jobs["react-doctor"]["if"]
         for base, labels in (("feat-cmux-next", ()), ("feat-cmux-next", ("full-ci",)), ("main", ()),
                              ("main", ("full-ci",))):

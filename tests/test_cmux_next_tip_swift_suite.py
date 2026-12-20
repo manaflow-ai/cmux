@@ -20,6 +20,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from cmux_next_step_text import inline_steps  # noqa: E402
@@ -79,13 +85,13 @@ class TipSwiftSuite(unittest.TestCase):
         self.assertEqual(sorted(scheduled - suites), [], "retire the CI steps for removed Swift suites")
 
     def test_swift_tip_dispatches_serialize_by_head_without_cancelling_the_active_run(self):
-        concurrency = yaml.safe_load(WORKFLOW)["concurrency"]
+        concurrency = _safe_load_yaml(WORKFLOW)["concurrency"]
         self.assertIn("inputs.tip_swift_suite == true && format('cmux-next-tip-swift-{0}', github.sha)",
                       concurrency["group"])
         self.assertIn("github.ref != 'refs/heads/feat-cmux-next'", concurrency["cancel-in-progress"])
 
     def test_only_first_attempts_read_prior_verdicts_before_placement(self):
-        jobs = yaml.safe_load(WORKFLOW)["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW)["jobs"]
         admit, head = jobs["push-head-preflight"]["steps"]
         self.assertIn("github.run_attempt == 1", admit["if"])
         self.assertEqual(head["env"]["SWIFT_TIP_COVERED"], "${{ steps.tip-swift-admission.outputs.covered }}")
@@ -95,7 +101,7 @@ class TipSwiftSuite(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_admission_requires_an_exact_head_swift_verdict(self):
-        steps = yaml.safe_load(WORKFLOW)["jobs"]["push-head-preflight"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW)["jobs"]["push-head-preflight"]["steps"]
         body = steps[0]["with"]["script"]
         harness = r"""
 const [body, name, status, conclusion, step, matching] = process.argv.slice(1);
@@ -168,7 +174,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
     SUITES = "InTreePageWindowPlacementTests,NewTabSparePressureTests,RelaunchBeforeHomeEnsuredTests"
 
     def test_the_input_reaches_the_route_step(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())
         inputs = workflow[True]["workflow_dispatch"]["inputs"]  # PyYAML reads the `on:` key as True
         self.assertEqual(inputs["tip_priority_suites"].get("default"), "")
         self.assertNotIn("type", inputs["tip_priority_suites"])  # a string

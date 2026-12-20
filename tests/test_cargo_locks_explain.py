@@ -37,6 +37,12 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -483,7 +489,7 @@ WORKFLOW_SITES = {
 
 def steps(path: Path) -> list[tuple[str, dict]]:
     """(job, step) for every step of a workflow or composite action."""
-    data = yaml.safe_load(path.read_text()) or {}
+    data = _safe_load_yaml(path.read_text()) or {}
     found = [(job, step) for job, body in (data.get("jobs") or {}).items() if isinstance(body, dict)
              for step in (body.get("steps") or []) if isinstance(step, dict)]
     runs = data.get("runs") if isinstance(data.get("runs"), dict) else {}

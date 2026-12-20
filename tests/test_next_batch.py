@@ -23,6 +23,12 @@ from unittest import mock
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import next_batch as nb  # noqa: E402
@@ -1970,7 +1976,7 @@ class Landing(unittest.TestCase):
 
 class WorkflowShape(unittest.TestCase):
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.jobs = self.workflow["jobs"]
 
     def test_nothing_on_a_pull_request_is_cancelled(self):

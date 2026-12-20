@@ -23,6 +23,12 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -313,7 +319,7 @@ class HistoryTests(unittest.TestCase):
 
 
 def load(path):
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return _safe_load_yaml(path.read_text(encoding="utf-8"))
 
 
 def step(steps, name):
@@ -401,7 +407,7 @@ class BatchingFailsOpenTests(unittest.TestCase):
 
     def test_batching_steps_continue_on_error(self):
         for path, names in self.STEPS.items():
-            workflow = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+            workflow = _safe_load_yaml((ROOT / path).read_text(encoding="utf-8"))
             steps = [
                 step
                 for job in workflow["jobs"].values()

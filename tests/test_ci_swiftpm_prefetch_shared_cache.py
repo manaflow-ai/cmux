@@ -24,6 +24,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_prefetch_binary_artifacts.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -210,7 +216,7 @@ class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
         # (`run: *owned-spm-scratch-prefetch`) is a keep step too.
         found = 0
         for name in SEEDING_WORKFLOWS:
-            jobs = yaml.safe_load((ROOT / name).read_text()).get("jobs") or {}
+            jobs = _safe_load_yaml((ROOT / name).read_text()).get("jobs") or {}
             for job_name, job in jobs.items():
                 for step in job.get("steps") or []:
                     run = step.get("run") or ""
@@ -246,7 +252,7 @@ class DirectSwiftTestsSeedTheirPackage(unittest.TestCase):
     def test_each_swift_test_follows_a_seed_of_its_package_and_pin(self) -> None:
         checked = 0
         for name in DIRECT_SWIFT_TEST_WORKFLOWS:
-            jobs = yaml.safe_load((ROOT / name).read_text()).get("jobs") or {}
+            jobs = _safe_load_yaml((ROOT / name).read_text()).get("jobs") or {}
             for job_name, job in jobs.items():
                 seeded: set[str] = set()
                 for step in job.get("steps") or []:

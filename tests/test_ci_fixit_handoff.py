@@ -18,6 +18,12 @@ from unittest import mock
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci" / "oops"))
 import fixit_handoff as fh  # noqa: E402
@@ -384,7 +390,7 @@ class WorkflowTest(unittest.TestCase):
     """The type check jobs stay read-only; only the hand-off's land job holds a write token, behind the kill switch."""
 
     def load(self, name: str) -> dict:
-        return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+        return _safe_load_yaml((ROOT / ".github/workflows" / name).read_text())
 
     def test_handoff_workflow(self) -> None:
         wf = self.load(fh.WORKFLOW)

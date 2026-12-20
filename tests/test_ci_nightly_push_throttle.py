@@ -15,6 +15,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
 
@@ -442,7 +448,7 @@ def test_decide_checks_out_before_it_classifies() -> None:
     """Without the checkout the gate silently never fires."""
     import yaml
 
-    steps = yaml.safe_load(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]["steps"]
+    steps = _safe_load_yaml(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]["steps"]
     names = [step.get("id") or step.get("uses", "") for step in steps]
     checkout = next(i for i, n in enumerate(names) if n.startswith("actions/checkout@"))
     assert checkout < names.index("decide"), "decide must classify a checked-out tree"
@@ -452,7 +458,7 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     """NEXT needs only its controls; other branches still classify the full tree."""
     import yaml
 
-    steps = yaml.safe_load(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]["steps"]
+    steps = _safe_load_yaml(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]["steps"]
     checkouts = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
     assert len(checkouts) == 2
     sparse = next(step for step in checkouts if "sparse-checkout" in step["with"])
@@ -522,7 +528,7 @@ def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
     """
     import yaml
 
-    job = yaml.safe_load(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]
+    job = _safe_load_yaml(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]
     steps = job["steps"]
     guard = next(step for step in steps if step.get("id") == "saved-data")
     cleanup = next(step for step in steps if step.get("name") == "Drop the mirror-borrowing git store")

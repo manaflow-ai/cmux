@@ -16,6 +16,12 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -273,7 +279,7 @@ class SwiftPMBuildMetricsTests(unittest.TestCase):
         self.assertIsNone(state["cache_hit"])
 
     def test_actual_workflow_commands_leave_failed_build_receipts_in_upload_directory(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
         (self.root / "scripts").mkdir()
         (self.root / "scripts/ci").symlink_to(SCRIPT.parent, target_is_directory=True)
         # A runner's RUNNER_TEMP always exists; github-egress-run.sh makes its log there before the build runs.

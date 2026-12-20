@@ -21,6 +21,12 @@ from pathlib import Path
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -194,7 +200,7 @@ class TeamSignScript(unittest.TestCase):
         self.assertTrue(lines[-1].endswith("completion.json"))
 
     def test_the_publish_job_packs_after_it_checks_the_set(self):
-        steps = [step.get("name", "") for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]]
+        steps = [step.get("name", "") for step in _safe_load_yaml(WORKFLOW.read_text())["jobs"]["publish"]["steps"]]
         self.assertLess(steps.index("Check the signed set"), steps.index("Pack the signed set (zstd copies)"))
         self.assertLess(steps.index("Pack the signed set (zstd copies)"),
                         steps.index("Sign the Team-signed completion envelope"))
@@ -224,7 +230,7 @@ class TeamSignScript(unittest.TestCase):
 
 class TeamSignedWorkflow(unittest.TestCase):
     def setUp(self):
-        self.doc = yaml.safe_load(WORKFLOW.read_text())
+        self.doc = _safe_load_yaml(WORKFLOW.read_text())
         self.jobs = self.doc["jobs"]
 
     def test_mirror_and_fallback_checkouts_carry_the_lay_action(self):
@@ -316,7 +322,7 @@ class TeamSignedWorkflow(unittest.TestCase):
         self.assertIn("cmux_tui_team_sign.py objects", run)
 
     def test_the_artifacts_workflow_requests_it_and_nothing_waits_on_that(self):
-        jobs = yaml.safe_load(ARTIFACTS.read_text())["jobs"]
+        jobs = _safe_load_yaml(ARTIFACTS.read_text())["jobs"]
         request = jobs["request-team-signed-tree"]
         self.assertTrue(request["continue-on-error"])
         self.assertIn("refs/heads/feat-cmux-next", request["if"])

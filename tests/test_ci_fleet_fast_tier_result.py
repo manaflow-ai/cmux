@@ -10,6 +10,12 @@ import sys
 import unittest
 from pathlib import Path
 
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
@@ -178,7 +184,7 @@ class Main(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def setUp(self):
         import yaml
-        self.wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        self.wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())
         self.jobs = self.wf["jobs"]
 
     def test_fast_tier_fleet_runs_on_linux_and_reads_the_verdict(self):
