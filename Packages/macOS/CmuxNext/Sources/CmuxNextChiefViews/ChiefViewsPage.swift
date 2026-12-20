@@ -16,8 +16,9 @@ extension PageDescriptor {
 /// What the gallery needs from the app: where the agents are and how to show one. The app passes
 /// its machines and its navigation; nothing here holds an app object.
 public struct ChiefViewsHost {
-    /// A workspace's machine identity and display name for the Chief view gallery and backdrop glow.
-    public typealias Machine = (id: String, isLocal: Bool, name: String?)
+    /// A workspace's machine identity and lazy display-name reader for the Chief view gallery and backdrop glow.
+    /// `name` is evaluated inside each workspace's observation so list reads do not subscribe to machine labels.
+    public typealias Machine = (id: String, isLocal: Bool, name: @MainActor () -> String?)
     /// Every workspace on every machine (`MachineRegistry.allWorkspaces`).
     var workspaces: @MainActor () -> [(WorkspaceModel, Machine)]
     /// Localized refusal when a page invokes a person-only op without a click or key.

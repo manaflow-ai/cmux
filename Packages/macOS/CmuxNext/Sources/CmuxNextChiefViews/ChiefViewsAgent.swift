@@ -105,7 +105,7 @@ extension ChiefViewsAgent {
     static func terminals(in workspace: WorkspaceModel, machine info: ChiefViewsHost.Machine) -> [ChiefViewsAgent] {
         // Keyed by the machine's name when it has one, the word acpmux names the same machine's
         // peer by, so its chats and terminals group together; else by its id.
-        let name = info.isLocal ? nil : info.name
+        let name = info.isLocal ? nil : info.name()
         let machine = info.isLocal ? localMachine : name ?? info.id
         var agents: [ChiefViewsAgent] = []
         for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {

@@ -68,7 +68,7 @@ final class AgentGlowTerminals {
     /// report's time or prompt wakes nothing.
     private func glow(of workspace: WorkspaceModel) -> WorkspaceGlow? {
         guard let machine = machines[ObjectIdentifier(workspace)] else { return nil }
-        var glow = WorkspaceGlow(machine: machine.name ?? machine.id, working: 0, needsYou: 0)
+        var glow = WorkspaceGlow(machine: machine.name() ?? machine.id, working: 0, needsYou: 0)
         for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {
             // A chat tab is an acpmux session: its lane already counts it.
             guard tab.agentSession == nil, !tab.dead, let state = tab.agentState else { continue }

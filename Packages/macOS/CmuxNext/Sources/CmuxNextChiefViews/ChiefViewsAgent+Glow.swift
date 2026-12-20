@@ -22,7 +22,7 @@ extension BackdropAgentGlow.Agent {
                                localMachine: String, lanes: AgentLaneStore = .shared) -> [Self] {
         var agents = Self.lanes(localMachine: localMachine, lanes: lanes)
         for (workspace, info) in workspaces {
-            let machine = info.name ?? info.id
+            let machine = info.name() ?? info.id
             for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {
                 // A chat tab is an acpmux session: its lane above already counts it.
                 guard tab.agentSession == nil, !tab.dead, let state = tab.agentState else { continue }

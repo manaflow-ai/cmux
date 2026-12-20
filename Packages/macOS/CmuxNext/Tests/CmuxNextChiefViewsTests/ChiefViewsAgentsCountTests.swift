@@ -5,6 +5,7 @@ import CmuxNextAgentActivity
 import CmuxNextDesign
 import CmuxNextSettings
 import Foundation
+import Observation
 import Testing
 
 /// The Chief view gallery's `agents_changed` stream and the backdrop's agent glow, in a session of 200 workspaces and
@@ -90,7 +91,7 @@ struct ChiefViewsAgentsCountTests {
         let store = DaemonStore()
         let models = try Self.session(store, workspaces: workspaces)
         let lanes = Self.lanes()
-        let local: ChiefViewsHost.Machine = (id: "local", isLocal: true, name: nil)
+        let local: ChiefViewsHost.Machine = (id: "local", isLocal: true, name: { nil })
         let pairs = models.map { ($0, local) }
         let feed = ChiefViewsAgentsFeed(lanes: lanes, workspaces: { pairs })
         let events = Events()
@@ -157,7 +158,7 @@ struct ChiefViewsAgentsCountTests {
     func oneTerminalAgentThatWaitsAdjustsTheGlowByItsWorkspaceOnly(workspaces: Int) async throws {
         let store = DaemonStore()
         let models = try Self.session(store, workspaces: workspaces)
-        let local: ChiefViewsHost.Machine = (id: "local", isLocal: true, name: "this-mac")
+        let local: ChiefViewsHost.Machine = (id: "local", isLocal: true, name: { "this-mac" })
         let pairs = models.map { ($0, local) }
         let terminals = AgentGlowTerminals(enabled: { true }, workspaces: { pairs })
         let work = ObservationWork()
@@ -185,5 +186,31 @@ struct ChiefViewsAgentsCountTests {
         // Every agent stops: the machine has no agent left.
         for index in Self.agentWorkspaces(workspaces) { Self.tab(models[index]).setAgent(Self.status(.idle)) }
         try #require(await Self.until { terminals.agents.isEmpty }, "the glow kept an agent that stopped")
+    }
+
+    @Observable @MainActor private final class MachineLabel {
+        var name: String?
+        init(_ name: String?) { self.name = name }
+    }
+
+    /// A machine rename wakes the workspace's own observation and updates the glow without re-listing workspaces.
+    @Test(.timeLimit(.minutes(1)))
+    func machineNameChangeReMapsWorkspaceWithoutReListing() async throws {
+        let store = DaemonStore()
+        let models = try Self.session(store, workspaces: 20)
+        let label = MachineLabel("dev-old")
+        let machine: ChiefViewsHost.Machine = (id: "ssh-1", isLocal: false, name: { label.name })
+        let pairs = models.map { ($0, machine) }
+        let terminals = AgentGlowTerminals(enabled: { true }, workspaces: { pairs })
+        let work = ObservationWork()
+        ObservationWork.$current.withValue(work) { terminals.start() }
+        defer { terminals.stop() }
+        try #require(await Self.until { terminals.agents == [.init(machine: "dev-old", level: .working)] })
+
+        work.reset()
+        label.name = "dev-renamed"
+        try #require(await Self.until { terminals.agents == [.init(machine: "dev-renamed", level: .working)] },
+                     "glow kept stale machine name: \(terminals.agents)")
+        #expect(work.byStep["ObservedItems.list"] == nil, "machine rename re-listed workspaces: \(work.byStep)")
     }
 }
