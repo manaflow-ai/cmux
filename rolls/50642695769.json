@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50642695769",
+  "recorded_at": "2026-12-20T15:26:52Z",
+  "reason": "cmux-tui 398fd155277e changes the image's cmux-tui (pinned b0d6bdaabd32)",
+  "dry_run": false,
+  "cmux_tui": "398fd155277ebf5301866390fdcfdda4064ce9bf",
+  "fixes": [
+    {
+      "sha": "398fd155277ebf5301866390fdcfdda4064ce9bf",
+      "mergedAt": "2026-12-20T07:00:02-08:00",
+      "subject": "perf(rust): wave 27 — trim cmux-vm/cmux-install-import defaults and layer 4 cmux-tui crates (#87323)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T15:26:52Z",
+    "snapshot_id": "sh-ffe8d6bf357e4571b2ce1b0edf9de898",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50642695769): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "67b09af16aa63f9d308040d01cb79c29a973f724",
+    "image": "cloud-native-auto-398fd155-50642695769-1",
+    "revision": "ci-50642695769-1",
+    "at": "2026-12-20T15:26:52Z"
+  },
+  "rolled_back": false
+}
