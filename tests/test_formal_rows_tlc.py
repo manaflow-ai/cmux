@@ -82,7 +82,7 @@ class RowsRunnerTest(unittest.TestCase):
         cls._cache = cls._shared_dir / "cache"
         cls._cache.mkdir()
         (cls._cache / "tla2tools-1.7.4.jar").touch()
-        for name, script in {"java": JAVA, "shasum": "#!/bin/sh\nexit 0\n",
+        for name, script in {"java": JAVA, "shasum": "#!/bin/sh\ncat >/dev/null\nexit 0\n",
                              "curl": "#!/bin/sh\nexit 99\n"}.items():
             stub = cls._bin_dir / name
             stub.write_text(script, encoding="utf-8")
