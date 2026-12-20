@@ -227,7 +227,8 @@ await requireBrowserLane("composer-row-steps.test.ts", async () => {
       const model = controls.model?.labels.join(" ") ?? "";
       if (model !== expected.model) problems.push(`the model button reads "${model}", not "${expected.model}"`);
       // The level is the effort chip's alone: the model button names none.
-      if (controls.model?.detail.length) problems.push(`the model button names a level: ${controls.model.detail.join(" ")}`);
+      if (controls.model?.detail.length)
+        problems.push(`the model button names a level: ${controls.model.detail.join(" ")}`);
       if (!controls.effortChip) problems.push("no effort chip in the row");
       if (controls.effortChip?.chevron) problems.push("the effort chip draws a chevron");
       if (controls.model && controls.effortChip && controls.effortChip.rect.left < controls.model.rect.left)
