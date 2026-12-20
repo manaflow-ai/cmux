@@ -49,4 +49,19 @@ public nonisolated struct SettingsRust {
     public static func decode<T: Decodable>(_ value: JSONValue?, as _: T.Type = T.self) -> T? {
         value.flatMap { try? JSONDecoder().decode(T.self, from: Data($0.compactText.utf8)) }
     }
+
+    /// Renders the DEV build chrome mark via Rust `dev_build_mark.render`.
+    public static func devBuildMark() -> JSONValue {
+        let identity = BuildIdentity(bundle: .main)
+        let payload: [String: JSONValue] = [
+            "is_dev": .bool(identity.kind == .dev),
+            "bundle_id": .string(identity.bundleID ?? ""),
+            "tag": .string(identity.tag ?? ""),
+            "now": .number(Date().timeIntervalSince1970),
+            "locale": .string(Locale.current.identifier),
+            "time_zone": .string(TimeZone.current.identifier),
+            "info": JSONValue(foundation: Bundle.main.infoDictionary ?? [:]) ?? .null,
+        ]
+        return answer("dev_build_mark.render", .object(payload))
+    }
 }
