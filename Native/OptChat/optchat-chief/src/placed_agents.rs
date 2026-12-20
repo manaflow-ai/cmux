@@ -234,6 +234,9 @@ impl AgentPort for PlacedPort {
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }
+    fn completed_output(&self, session: &str, start: u64, path: &str) -> Option<String> {
+        self.port(session).completed_output(session, start, path)
+    }
     fn link_down(&self, session: &str) -> bool {
         self.port(session).link_down(session)
     }

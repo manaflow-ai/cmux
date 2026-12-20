@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::rpc::{Notification, RpcClient, RpcError};
 
 mod models;
+mod moved_output;
 mod profiles;
 pub use profiles::ProfileWatch;
 mod recovery;
@@ -388,6 +389,11 @@ pub trait AgentPort: Send + Sync {
     }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
+    /// A completed command, attested by the daemon for exactly this
+    /// background bracket. The requested path is a match key only.
+    fn completed_output(&self, _session: &str, _start: u64, _path: &str) -> Option<String> {
+        None
+    }
     /// Whether a failed history read lost its transport. A live daemon
     /// can reject a page too. Never block the turn on another RPC here.
     fn link_down(&self, _session: &str) -> bool {
@@ -2085,6 +2091,10 @@ impl AgentPort for Acpmux {
     }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         events(&*self.client()?, session, after)
+    }
+
+    fn completed_output(&self, session: &str, start: u64, path: &str) -> Option<String> {
+        moved_output::fetch(self.client().ok()?.as_ref(), session, start, path)
     }
 
     fn visit_event_pages(

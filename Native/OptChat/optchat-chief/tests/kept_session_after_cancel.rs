@@ -12,6 +12,8 @@
 //! when a person interrupts and writes again.
 
 mod common;
+#[path = "kept_session_after_cancel/output.rs"]
+mod output;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

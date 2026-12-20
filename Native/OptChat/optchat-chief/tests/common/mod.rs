@@ -632,6 +632,7 @@ pub struct Agents {
     pub probed: Vec<String>,
     pub prompt_ids: Vec<String>,
     pub events: BTreeMap<String, Vec<AcpmuxEvent>>,
+    pub finished_output: BTreeMap<(String, u64, String), String>,
     pub ended: Vec<String>,
     /// `prompt <session>` and `end <session>`, in the order they ran.
     pub calls: Vec<String>,
@@ -1138,6 +1139,14 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
+    fn completed_output(&self, session: &str, start: u64, path: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .finished_output
+            .get(&(session.into(), start, path.into()))
+            .cloned()
+    }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         let successor = {
             let mut a = self.inner.lock().unwrap();
