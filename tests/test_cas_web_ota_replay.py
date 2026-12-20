@@ -60,6 +60,9 @@ def test_token_stays_on_github():
             self.end_headers()
             self.wfile.write(b"zip")
 
+        def address_string(self):
+            return self.client_address[0]
+
         def log_message(self, *a):
             pass
 
@@ -72,12 +75,15 @@ def test_token_stays_on_github():
             self.send_header("Location", f"http://127.0.0.1:{blob.server_port}/blob")
             self.end_headers()
 
+        def address_string(self):
+            return self.client_address[0]
+
         def log_message(self, *a):
             pass
 
     gh = http.server.HTTPServer(("127.0.0.1", 0), Api)
     for srv in (blob, gh):
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     spec = importlib.util.spec_from_file_location("web_ota_replay", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -111,11 +117,14 @@ def test_blob_busy_retries():
             self.end_headers()
             self.wfile.write(b"zip")
 
+        def address_string(self):
+            return self.client_address[0]
+
         def log_message(self, *a):
             pass
 
     blob = http.server.HTTPServer(("127.0.0.1", 0), Blob)
-    threading.Thread(target=blob.serve_forever, daemon=True).start()
+    threading.Thread(target=blob.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     spec = importlib.util.spec_from_file_location("web_ota_replay", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
