@@ -1,6 +1,6 @@
 public import Foundation
 import os
-public import CmuxNextCompat
+import CmuxNextCompat
 
 /// Locates the bundled cmux-tui binary and runs `cmux-tui --session <S>
 /// --json server ensure`, which returns a running owner or spawns a detached
@@ -118,49 +118,6 @@ public struct DaemonLauncher: Sendable {
         self.clock = clock
     }
 
-    /// The build selects the session, never an inherited CMUX_TAG. Spawned shells
-    /// get the bundled CLI and terminal environment. Only ensure gets daemonEnvironment.
-    public static func forApp(
-        build: BuildIdentity,
-        terminalEnvironment: [String: String],
-        daemonEnvironment: [String: String] = [:], webSocketPageOrigins: [String] = [],
-        bundle: Bundle = .main,
-        processEnvironment: [String: String] = ProcessInfo.processInfo.environment,
-        socketMemory: DaemonSocketMemory = DaemonSocketMemory(),
-        applicationSupport: URL = DaemonLauncher.applicationSupportDirectory(),
-        health: DaemonHealthSink? = nil, secondCopy: Bool = false
-    ) throws -> DaemonLauncher {
-        let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
-        DaemonLaunchTimings.shared.mark("daemon.binary_resolved")
-        let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
-        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory, session: session, nextSupport: nextSupport(applicationSupport))
-        var configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
-                                          rememberedSocket: socketMemory.socket(session: session).flatMap {
-                                              DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil
-                                          },
-                                          installKey: keyStore?.loadOrCreate(),
-                                          binaryIsBundled: isBundledBinary(binary, bundle: bundle), webSocketPageOrigins: webSocketPageOrigins)
-        configuration.attachOnly = secondCopy
-        var overrides = terminalEnvironment
-        if let stateDirectory { overrides["CMUX_TUI_STATE_DIR"] = stateDirectory.path }
-        // A terminal the daemon starts with no caller env gets this env; its
-        // shell integration keeps the bundled `cmux` first (cmux-tui `cli_path`).
-        let cli = bundle.resourceURL.map { BundledCLIEnvironment(binDirectory: $0.path + "/bin", pathIntegration: nil) }
-        let environment = appEnvironment(cache: .shared, base: processEnvironment, overrides: overrides, cli: cli)
-        // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its terminals' Files and Folders
-        // checks are one identity's for every DEV build. The helper check reads the disk, so it runs with the ensure, not here.
-        let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
-        var launcher = DaemonLauncher(configuration: configuration, environment: {
-            let ownerEnvironment = filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
-                                                        processEnvironment: processEnvironment)
-                .merging(daemonEnvironment) { _, given in given }
-                .merging(DaemonAcpmuxHome.environment(build: build, processEnvironment: processEnvironment)) { given, _ in given }
-            return await environment().merging(ownerEnvironment) { _, owner in owner }
-        })
-        launcher.health = health
-        return launcher
-    }
-
     /// The launcher of a Chief home's conversation owner
     /// (plans/cmux-next/home-state-ownership.md): session `session` with its
     /// state in `stateDirectory`, shared by every build of one account. It
@@ -191,7 +148,7 @@ public struct DaemonLauncher: Sendable {
                                           installKey: installKey, binaryIsBundled: isBundledBinary(binary, bundle: bundle))
         let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
         let filesHost: @Sendable () -> [String: String] = {
-            filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
+            DaemonLaunchEnvironment.filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
                                  processEnvironment: processEnvironment)
         }
         var launcher: DaemonLauncher
@@ -215,153 +172,10 @@ public struct DaemonLauncher: Sendable {
         return launcher
     }
 
-    /// `CMUX_TUI_OWNER_LAUNCHER` for `server ensure` when the app at `bundleURL` is a DEV build that embeds
-    /// "cmux Files (dev)" (``FilesHost``), else nothing.
-    static func filesHostEnvironment(bundleURL: URL, bundleIdentifier: String?,
-                                     processEnvironment: [String: String]) -> [String: String] {
-        FilesHost(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
-                  environment: processEnvironment)?.ownerEnvironment ?? [:]
-    }
-
-    /// The Chief owner's `server ensure` environment: the user's basic
-    /// variables only, never a build's `CMUX_*` identity; the brain's tools socket (chief.*) and
-    /// what the owner needs to run the other Chiefs' brains (`CMUX_TUI_CHIEF_BRAINS`); and the
-    /// app's settings file when it runs on its own (`CMUX_NEXT_CONFIG_FILE`, which `LaunchIdentity`
-    /// strips when inherited from another cmux), so the owner and its brains read the file the app
-    /// writes, as the app's own daemon does. Also the
-    /// R-DAEMON-STATE input lane switch from the app's launch knobs (``DaemonDiagnosticKnobs``):
-    /// the Chief owner follows the same rules as the app's own daemon, so its off switch must reach it too.
-    ///
-    /// `CMUX_BUILD_SPACE` is kept: it is this build's cloud data space (cmux-tui `cmux-build-space`), not an
-    /// identity that would make the owner another build's, and without it a dev build's Chief (its conversations,
-    /// automations and hands) would reach nightly's cloud data. A dev build's own Chief home
-    /// (``ChiefHome``) makes the owner this build's alone, so no other build or space shares it.
+    /// The Chief owner receives the account and build settings it needs,
+    /// without inheriting the terminal or workspace of its caller.
     public static func chiefEnvironment(_ base: [String: String]) -> [String: String] {
-        let kept = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "SHELL", "CMUX_TUI_CHIEF_TOOLS_SOCKET",
-                    "CMUX_TUI_CHIEF_BRAINS", buildSpaceKey, egressModeKey]
-        var environment = base.filter { kept.contains($0.key) }
-        // The same absolute path the app's terminals and daemon get (``SettingsFileOverride``).
-        let home = base["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.homeDirectoryForCurrentUser
-        if let file = SettingsFileOverride(environment: base, home: home).path {
-            environment[SettingsFileOverride.key] = file
-        }
-        let knobs = DaemonDiagnosticKnobs(processEnvironment: base).daemonEnvironment
-        for name in DaemonDiagnosticKnobs.chiefOwnerDaemonNames {
-            if let value = knobs[name] {
-                environment[name] = value
-            }
-        }
-        return environment
-    }
-
-    /// The variable that carries a build's cloud data space to its Rust children (cmux-tui `cmux-build-space`).
-    public static let buildSpaceKey = "CMUX_BUILD_SPACE"
-    /// The build's egress mode (`LaunchIdentity.egressModeKey`), kept for every Rust child so it enforces as the app does.
-    public static let egressModeKey = "CMUX_EGRESS"
-
-    /// The app launcher's `server ensure` environment: the login
-    /// environment `cache` has now (`LoginEnvironmentCache.immediate()`:
-    /// this launch's capture, else the one remembered from the last launch,
-    /// else the app's own), filtered, plus the app's identity keys and
-    /// `overrides`, then `cli` (the bundled `cmux` first on `PATH`). It
-    /// never waits for `$SHELL -l -i`, which takes 5-17 s on some setups;
-    /// the app's terminals do not depend on it, because each carries its
-    /// own login `env` (`TerminalEnvironment.shared`).
-    static func appEnvironment(
-        cache: LoginEnvironmentCache,
-        base: [String: String],
-        overrides: [String: String],
-        cli: BundledCLIEnvironment? = nil
-    ) -> @Sendable () async -> [String: String] {
-        {
-            DaemonLaunchTimings.shared.mark("daemon.login_env_start")
-            let login = await cache.immediate()
-            DaemonLaunchTimings.shared.mark("daemon.login_env_end")
-            let environment = LoginEnvironment.shared.daemonEnvironment(login: login, base: base, overrides: overrides)
-            return cli?.apply(to: environment) ?? environment
-        }
-    }
-
-    // MARK: - Resolution
-
-    /// `CMUX_NEXT_TUI_BIN`, then `Contents/Resources/bin/cmux-tui`.
-    public static func resolveBinary(bundle: Bundle, environment: [String: String]) throws -> URL {
-        var searched: [String] = []
-        let fileManager = FileManager.default
-        if let override = environment[binaryOverrideKey], !override.isEmpty {
-            searched.append(override)
-            if fileManager.isExecutableFile(atPath: override) { return URL(fileURLWithPath: override) }
-        }
-        if let resources = bundle.resourceURL {
-            let bundled = resources.appendingPathComponent("bin/cmux-tui")
-            searched.append(bundled.path)
-            // A copy Sparkle unpacked to install from is deleted after the install: a daemon started
-            // from it keeps running a stale binary no `cmux app try` can name. The installed app,
-            // relaunched by the updater, starts the daemon from its own bin.
-            if isUpdaterStagingPath(bundled.path) { throw DaemonError.binaryNotFound(searched: searched) }
-            if fileManager.isExecutableFile(atPath: bundled.path) { return bundled }
-        }
-        throw DaemonError.binaryNotFound(searched: searched)
-    }
-
-    /// True when `path` is inside Sparkle's installer staging folder (`org.sparkle-project.Sparkle`).
-    public static func isUpdaterStagingPath(_ path: String) -> Bool {
-        URL(fileURLWithPath: path).pathComponents.contains("org.sparkle-project.Sparkle")
-    }
-
-    /// True when `binary` is `bundle`'s `Contents/Resources/bin/cmux-tui`.
-    static func isBundledBinary(_ binary: URL, bundle: Bundle) -> Bool {
-        guard let resources = bundle.resourceURL else { return false }
-        let bundled = resources.appendingPathComponent("bin/cmux-tui")
-        return binary.standardizedFileURL.resolvingSymlinksInPath().path
-            == bundled.standardizedFileURL.resolvingSymlinksInPath().path
-    }
-
-    /// The untagged channel builds (bundle id to channel), each with its own
-    /// daemon session and state. Mirrors `ControlSocketPath.channelBundleIDs`
-    /// and cmux-tui's `app_identity.rs` `CHANNELS`. Release
-    /// (`com.cmuxterm.app`) is not here: it keeps `cmux-app`.
-    public static let channelBundleIDs = [
-        ("com.cmuxterm.app.nightly", "nightly"),
-        ("com.cmuxterm.app.rc", "rc"),
-        ("com.cmuxterm.app.staging", "staging"),
-    ]
-
-    /// `cmux-app`, or `cmux-app-<tag>` with the tag reduced to a safe single
-    /// path component (a kept name, ``BuildIdentity/appSession``).
-    public static func sessionName(tag: String?) throws -> String {
-        guard let tag else { return "cmux-app" }
-        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
-        let cleaned = String(tag.map { allowed.contains($0) ? $0 : "-" })
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-."))
-        guard !cleaned.isEmpty else { throw DaemonError.invalidSessionName(tag) }
-        return "cmux-app-\(cleaned)"
-    }
-
-    /// `~/Library/Application Support/cmux-next/tags/<tag>/tui`.
-    public static func tagStateDirectory(tag: String) -> URL {
-        tagStateDirectory(tag: tag, applicationSupport: applicationSupportDirectory())
-    }
-
-    /// `<applicationSupport>/cmux-next/tags/<tag>/tui`.
-    public static func tagStateDirectory(tag: String, applicationSupport: URL) -> URL {
-        let component = (try? sessionName(tag: tag).dropFirst("cmux-app-".count)).map(String.init) ?? "default"
-        return nextSupport(applicationSupport).appendingPathComponent("tags/\(component)/tui", isDirectory: true)
-    }
-
-    /// NEXT's own folder in `applicationSupport`, `cmux-next`, which holds the
-    /// daemon state of every build (``BuildIdentity/daemonStateDirectory(appSupport:)``).
-    /// Classic cmux owns `cmux` beside it: NEXT keeps nothing there, so removing
-    /// classic never removes NEXT's workspaces (``StateFolderMove`` moved what
-    /// older builds kept there).
-    public static func nextSupport(_ applicationSupport: URL = applicationSupportDirectory()) -> URL {
-        NextSupport(applicationSupport: applicationSupport).folder
-    }
-
-    /// The user's `~/Library/Application Support`.
-    public static func applicationSupportDirectory() -> URL {
-        NextSupport.applicationSupportDirectory()
+        DaemonLaunchEnvironment.chief(base)
     }
 
     // MARK: - Ensure
