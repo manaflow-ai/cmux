@@ -256,3 +256,114 @@ fn chief_acp_answers_a_model_probe_without_opening_the_chief() {
     let message = refused["error"]["message"].as_str().unwrap_or_default();
     assert!(message.contains("no Chief conversation"), "{refused}");
 }
+
+/// A relay notification is read in Home. Returning ambient draft text or
+/// a combined answer to the sending agent leaks the person's other work.
+fn relay_response(name: &str, sender: Value, parts: Value, shared: bool) -> String {
+    let (server, _home, conversation, token) = chief_daemon(name);
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut agent = Agent::start(&server);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp", "mcpServers":[]}));
+    let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let request = agent.send(
+        "session/prompt",
+        json!({
+            "sessionId":session, "_meta":{"acpmux":{"sender":sender}},
+            "prompt":[{"type":"text","text":"status update"}]
+        }),
+    );
+    let message = brain.person_message();
+    let id = message["id"].as_str().unwrap();
+    assert!(message["client_msg_id"].as_str().unwrap().starts_with("agent~"));
+    let mut answers = vec![id];
+    if shared {
+        answers.push("msg_person");
+    }
+    if name != "relay-delayed-cursor" {
+        let seq = message["seq"].as_u64().unwrap();
+        brain.request(
+            "conversation-op",
+            json!({"conversation":conversation, "idempotency_key":format!("cursor:{seq}"),
+                "op":{"kind":"read_cursor.set","seq":seq}}),
+        );
+    }
+    typing(&mut brain, &conversation, true);
+    if name == "relay-foreign" {
+        reply(&mut brain, &conversation, "turn:optchat:8", text_parts("private note"), &[], &[]);
+        reply(
+            &mut brain,
+            &conversation,
+            "turn:optchat:9",
+            text_parts("private answer"),
+            &["msg_person"],
+            &[],
+        );
+        typing(&mut brain, &conversation, false);
+        typing(&mut brain, &conversation, true);
+    }
+    reply(&mut brain, &conversation, "turn:optchat:10", parts, &answers, &[]);
+    typing(&mut brain, &conversation, false);
+    let (result, notes) = agent.answer(request);
+    assert_eq!(result["result"]["stopReason"], "end_turn", "{result}");
+    streamed(&notes, &session)
+}
+
+fn verified(class: &str) -> Value {
+    json!({"name":"Basil","sessionName":"Basil","sessionId":"session-1","verified":true,"class":class})
+}
+
+#[test]
+fn chief_acp_silent_marker_completes_without_a_chat_chunk() {
+    let parts = json!([{"type":"work", "session":"optchat-turn-4", "status":"done"}]);
+    assert_eq!(relay_response("relay-marker", verified("question"), parts, false), "");
+}
+
+#[test]
+fn chief_acp_unverified_caller_does_not_receive_home_text() {
+    let sender = json!({"name":"Basil","class":"question","verified":true});
+    assert_eq!(relay_response("relay-anon", sender, text_parts("owner marker"), false), "");
+}
+
+#[test]
+fn chief_acp_one_way_reports_do_not_echo_private_results() {
+    for class in ["result", "fyi"] {
+        assert_eq!(
+            relay_response("relay-report", verified(class), text_parts("owner marker"), false),
+            ""
+        );
+    }
+}
+
+#[test]
+fn chief_acp_verified_questions_receive_only_their_own_answer() {
+    assert_eq!(
+        relay_response("relay-match", verified("question"), text_parts("for Basil"), false),
+        "for Basil"
+    );
+    assert_eq!(
+        relay_response("relay-shared", verified("question"), text_parts("also for owner"), true),
+        ""
+    );
+}
+
+#[test]
+fn chief_acp_question_waits_past_unscoped_and_unrelated_turns() {
+    assert_eq!(
+        relay_response("relay-foreign", verified("question"), text_parts("for Basil"), false),
+        "for Basil"
+    );
+}
+
+#[test]
+fn chief_acp_exact_answer_precedes_a_delayed_cursor() {
+    assert_eq!(
+        relay_response(
+            "relay-delayed-cursor",
+            verified("question"),
+            text_parts("for Basil"),
+            false
+        ),
+        "for Basil"
+    );
+}

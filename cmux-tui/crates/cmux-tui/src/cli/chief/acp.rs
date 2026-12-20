@@ -364,14 +364,17 @@ fn send_back(
     back: AgentSender,
     reply: &str,
 ) -> Result<(), String> {
-    let text = if reply.trim().is_empty() { "(no reply)" } else { reply };
+    // A transport completion is not a new message in the other Chief's Home.
+    if reply.trim().is_empty() {
+        return Ok(());
+    }
     let mut session =
         Session::connect(global, options.chief_home.as_deref(), &ChatTarget::default())
             .map_err(|(_, why)| why)?;
     let conversation = chief_conversation(&mut session, to).map_err(|(_, why)| why)?;
     session.select(Some(&conversation)).map_err(|(_, why)| why)?;
     session.sender = Some(back);
-    session.send(text).map(|_| ()).map_err(|e| e.to_string())
+    session.send(reply).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// The env a stable Chief session names its Chief by (optchat-chief
@@ -511,14 +514,17 @@ fn chief_thread(
                 continue;
             }
         };
+        let audience = Audience::for_prompt(session.sender.as_ref(), &message_id);
         let watch = Follow {
             seq,
             id: &message_id,
             wait_agents: options.wait_agents,
-            stream: true,
+            // Drafts do not name a recipient. A report can arrive mid-answer.
+            stream: audience == Audience::Person,
+            require_answer_id: session.sender.is_some(),
             timeout_secs: options.timeout_secs,
         };
-        let mut sink = Updates::new(out.clone(), session_id);
+        let mut sink = Updates::new(out.clone(), session_id, audience);
         let cancelled = || cancel.cancelled.load(Ordering::SeqCst) == generation;
         match follow(session, &watch, &mut sink, &cancelled) {
             Ending::Done => {
@@ -547,9 +553,50 @@ fn chief_thread(
     }
 }
 
+/// All ACP sessions share Home. Reading a notification there does not
+/// entitle its sender to the person's answers or in-progress work.
+#[derive(Debug, PartialEq, Eq)]
+enum Audience {
+    Person,
+    Receipt,
+    Agent(String),
+}
+
+impl Audience {
+    fn for_prompt(sender: Option<&AgentSender>, id: &str) -> Self {
+        match sender {
+            None => Self::Person,
+            Some(s)
+                if s.name == UNVERIFIED_SENDER || matches!(s.class.as_str(), "result" | "fyi") =>
+            {
+                Self::Receipt
+            }
+            Some(_) => Self::Agent(id.to_owned()),
+        }
+    }
+
+    fn includes(&self, message: &Value) -> bool {
+        // A hidden work marker advances TurnWatch but carries no chat text.
+        if let Some([part]) = message["parts"].as_array().map(Vec::as_slice)
+            && part["type"] == "work"
+            && part["status"] == "done"
+            && part["preview"].is_null()
+        {
+            return false;
+        }
+        match self {
+            Self::Person => true,
+            Self::Receipt => false,
+            Self::Agent(id) => matches!(message["answers"].as_array().map(Vec::as_slice),
+                Some([one]) if one.as_str() == Some(id.as_str())),
+        }
+    }
+}
+
 /// The reply as `session/update` `agent_message_chunk` notifications: the
 /// live draft's new text, then what the posted message adds to it.
 struct Updates {
+    audience: Audience,
     out: Out,
     session: String,
     /// The text of each reply message posted, oldest first.
@@ -560,8 +607,8 @@ struct Updates {
 }
 
 impl Updates {
-    fn new(out: Out, session: String) -> Self {
-        Self { out, session, replies: Vec::new(), streamed: String::new(), wrote: false }
+    fn new(out: Out, session: String, audience: Audience) -> Self {
+        Self { out, session, audience, replies: Vec::new(), streamed: String::new(), wrote: false }
     }
 
     fn chunk(&mut self, text: &str) {
@@ -589,6 +636,9 @@ impl ReplySink for Updates {
     }
 
     fn message(&mut self, message: &Value) {
+        if !self.audience.includes(message) {
+            return;
+        }
         let text = message_text(message);
         if !text.trim().is_empty() {
             self.replies.push(text.clone());

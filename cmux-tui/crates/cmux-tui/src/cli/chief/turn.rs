@@ -43,6 +43,8 @@ pub(super) struct TurnWatch {
     /// The id of the message sent (E22): set, replies that name what they
     /// answer count only when they answer it.
     id: Option<String>,
+    /// Ignore unscoped posts for an ACP agent waiting on a specific message.
+    pub require_answer_id: bool,
     /// Wait for the subagents the message started (`--no-wait-agents`
     /// clears it).
     wait_agents: bool,
@@ -113,7 +115,9 @@ impl TurnWatch {
                 if *on {
                     self.foreign = false;
                     self.working |= self.read;
-                } else if self.working && self.answered {
+                } else if self.answered {
+                    // The read cursor can stay behind a skipped report.
+                    // A reply naming our ID already proves delivery.
                     self.answered_turn_ended();
                 } else if self.working && self.foreign {
                     // That turn answered other messages: ours waits for
@@ -175,7 +179,7 @@ impl TurnWatch {
         };
         let answers = ids("answers");
         if let Some(id) = self.id.as_deref()
-            && !answers.is_empty()
+            && (self.require_answer_id || !answers.is_empty())
         {
             if !answers.contains(&id) {
                 // A reply to other messages: not ours, and its turn does
