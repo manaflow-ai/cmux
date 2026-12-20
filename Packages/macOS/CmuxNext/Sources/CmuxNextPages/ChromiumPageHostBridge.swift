@@ -42,8 +42,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Longest message accepted (page calls are small; large data goes through replies and pushes).
     nonisolated public static let maximumPayloadBytes = 4 << 20
 
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "page-host.chromium")
-    private weak var page: (any PageChromiumPage)?
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "page-host.chromium")
+    weak var page: (any PageChromiumPage)?
     /// Handler names without a reply (the paint probe): their messages go to ``onMessage``.
     private let fireAndForget: [String]
     private var handler: PageHostHandler?
@@ -67,8 +67,14 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// The host's pushes into the page since it was made: scripts, `Runtime.evaluate` batches and their bytes, each
     /// batch JSON-parsed by Chromium on the main thread (`debug.page` state's `pushes`; the many-chats bench reads it).
     public private(set) var pushes = (scripts: 0, batches: 0, bytes: 0)
-    /// Binding calls waiting for their parse off the main actor, in arrival order.
-    private var inbox: AsyncStream<String>.Continuation?
+    nonisolated enum SenderLookup: Equatable {
+        case resolved(ChromiumPageHostWire.Sender)
+        case contextReplaced
+        case failed
+    }
+
+    /// Binding calls waiting for their parse off the main actor, in arrival order, with the `senderEpoch` at arrival.
+    private var inbox: AsyncStream<(json: String, senderEpoch: Int)>.Continuation?
     private var reading: Task<Void, Never>?
     /// Whether the Runtime domain is on in the page's DevTools session, as the calls sent so far
     /// leave it (``setUp(documentScripts:)`` turns it on, ``documentCommitted()`` off).
@@ -80,13 +86,13 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     private var runtimeSwitch: Task<Void, Never>?
     private var runtimeSwitches = 0
     /// The sender each execution context answered (``sender(of:)``), until its document goes.
-    private var senders: [Int: ChromiumPageHostWire.Sender] = [:]
+    var senders: [Int: ChromiumPageHostWire.Sender] = [:]
     /// The sender asks out now, one per context: the messages of a context that arrive while its
     /// ask is out wait for that ask instead of each sending its own.
-    private var senderAsks: [Int: Task<ChromiumPageHostWire.Sender?, Never>] = [:]
+    var senderAsks: [Int: Task<SenderLookup, Never>] = [:]
     /// Which documents the kept senders are of: a commit or a renderer's end starts a new one, and an
     /// ask that answers after that keeps nothing (a new renderer may number its contexts again).
-    private var senderEpoch = 0
+    var senderEpoch = 0
     /// A child frame's navigation invalidates the sender cache, but the main page still
     /// needs the rest of its reply. Only replacing that page ends an in-flight transfer.
     private var documentEpoch = 0
@@ -330,7 +336,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         }
         guard head.method == "Runtime.bindingCalled", head.contains(Self.bindingName) else { return false }
         if inbox == nil { startReading() }
-        if case .dropped = inbox?.yield(json) { logger.error("page host binding call dropped: \(Self.maximumWaitingCalls) wait for their parse") }
+        if case .dropped = inbox?.yield((json, senderEpoch)) { logger.error("page host binding call dropped: \(Self.maximumWaitingCalls) wait for their parse") }
         return true
     }
 
@@ -338,17 +344,17 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     nonisolated static let maximumWaitingCalls = 4096
 
     private func startReading() {
-        let (calls, inbox) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(Self.maximumWaitingCalls))
+        let (calls, inbox) = AsyncStream<(json: String, senderEpoch: Int)>.makeStream(bufferingPolicy: .bufferingOldest(Self.maximumWaitingCalls))
         self.inbox = inbox
         // task-owner: the bridge's binding-call reader; deinit finishes its stream and cancels it
         reading = Task { [weak self] in
-            for await json in calls {
+            for await (json, arrivalEpoch) in calls {
                 let parsed = await Self.parse(json)
                 guard let self else { return }
                 switch parsed {
                 case .call(let message, let context):
                     // task-owner: one message; its reply goes back to the context that sent it
-                    Task { [weak self] in await self?.answer(message, context: context) }
+                    Task { [weak self] in await self?.answer(message, context: context, arrivalEpoch: arrivalEpoch) }
                 case .refused:
                     logger.error("page host binding payload refused")
                 case .other:
@@ -358,9 +364,15 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         }
     }
 
-    private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
+    private func answer(_ message: ChromiumPageHostWire.Message, context: Int, arrivalEpoch: Int) async {
         guard let page else { return }
-        guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
+        let sender: ChromiumPageHostWire.Sender
+        switch await lookupSender(of: context, keepsAsking: fireAndForget.contains(message.name), arrivalEpoch: arrivalEpoch) {
+        case .resolved(let found):
+            sender = found
+        case .contextReplaced:
+            return
+        case .failed:
             // Answered as if from a subframe, the main frame's message was refused as untrusted and a
             // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
             // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
@@ -395,76 +407,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
             _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
         }
         answered += 1
-    }
-
-    /// The sender of the messages of execution context `context`: kept from its first answer, else
-    /// asked of the context (one ask at a time per context, ``askSender(of:)``). Before, every message
-    /// cost a DevTools round trip in the browser's call order, behind the page's queued scripts
-    /// (cmux#48605: a chat page's open makes dozens of calls, and under load the handshake and the
-    /// first-paint report waited behind them until the loading state gave up). Nil when no try answered.
-    func sender(of context: Int) async -> ChromiumPageHostWire.Sender? {
-        if let known = senders[context] { return known }
-        if let out = senderAsks[context] { return await out.value }
-        let epoch = senderEpoch
-        // task-owner: one context's sender ask; bounded by senderTries DevTools calls, each bounded
-        // by the DevTools call deadline, and dropped with the context's document (forgetSenders)
-        let ask = Task { [weak self] in await self?.askSender(of: context) }
-        senderAsks[context] = ask
-        let sender = await ask.value
-        guard epoch == senderEpoch else { return sender }
-        senderAsks[context] = nil
-        if let sender { senders[context] = sender }
-        return sender
-    }
-
-    /// The sender check of `context`, ``senderTries`` times at most (20 then 80 ms apart): under full CPU load
-    /// (or right after a navigation) one `Runtime.evaluate` can time out or fail, and the message is the
-    /// page's main frame more often than not. Nil when every try failed; that failure is not kept, so the
-    /// context's next message asks again.
-    private func askSender(of context: Int) async -> ChromiumPageHostWire.Sender? {
-        var backoff = Backoff(initial: .milliseconds(20), maximum: .milliseconds(80), multiplier: 4, jitter: 0)
-        var failure = "the page is gone"
-        for attempt in 0..<Self.senderTries {
-            if attempt > 0 {
-                // concurrency-allow: Backoff.wait is an async sleep after a failed sender check, not a blocking wait.
-                do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
-            }
-            guard let page else { break }
-            do {
-                let json = try await page.devTools("Runtime.evaluate", params: [
-                    "expression": ChromiumPageHostWire.senderExpression,
-                    "contextId": context, "returnByValue": true, "silent": true,
-                ])
-                if let sender = ChromiumPageHostWire.Sender(evaluation: json) { return sender }
-                // Not the answer itself: it can name the page's address.
-                failure = "an unreadable answer (\(json.utf8.count) bytes)"
-            } catch {
-                failure = String(describing: error)
-            }
-        }
-        logger.error("page host sender check of context \(context) failed \(Self.senderTries) times: \(failure, privacy: .public)")
-        return nil
-    }
-
-    /// How many times the sender check is tried before its message is dropped.
-    nonisolated static let senderTries = 3
-
-    /// The sender of a message the page sends once and never again (its first-paint report
-    /// `cmuxPagePainted`, its input readiness): asked again for ``fireAndForgetRounds`` more rounds, spaced by
-    /// ``fireAndForgetBackoff`` (each round follows a failed check), before the message is dropped. Dropped after one round,
-    /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
-    /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
-    /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
-    func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
-        if let sender = await sender(of: context) { return sender }
-        guard keepsAsking else { return nil }
-        var backoff = fireAndForgetBackoff
-        for _ in 0..<fireAndForgetRounds {
-            do { try await backoff.wait(owner: "page-host.sender-check") } catch { return nil }
-            guard page != nil else { return nil }
-            if let sender = await sender(of: context) { return sender }
-        }
-        return nil
     }
 
     /// How many further rounds a fire-and-forget message's sender check gets (tests set 0 or shorten the spacing).
