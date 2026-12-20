@@ -294,7 +294,7 @@ fn bare_small_numbers_stay_text_in_fresh_chat_of_large_repo_and_persist_across_e
     // Explicit naming in the chat still binds #1 for this chat.
     store.observe(Some("fresh"), &utf16("Check cmux#1"));
     assert_eq!(
-        links(&mut store, "fresh", "Re-checking #1 and #2"),
+        links(&mut store, "fresh", "Checking #1 and #2"),
         pairs(&[("#1", "manaflow-ai/cmux#1")])
     );
 
