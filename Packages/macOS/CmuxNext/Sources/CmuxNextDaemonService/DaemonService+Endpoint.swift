@@ -9,7 +9,7 @@ extension DaemonService: DaemonServiceEndpoint, DaemonRecoveryTarget, DaemonHeal
     public var recoveryTarget: any DaemonRecovering { recovery }
     public var isDaemonNotAnswering: Bool { recovery.daemonNotAnswering }
     public var isPolicyBlocked: Bool { policyBlock.isBlocked }
-    public func setHoldsReplace(_ holds: (@Sendable () -> Bool)?) { recovery.holdsReplace = holds }
+    public func setHoldsReplace(_ holds: @escaping @Sendable () -> Bool) { recovery.holdsReplace = holds }
     public func retryRecoveryNow() { recovery.retryNow() }
     public func supports(_ capability: String) -> Bool { store.supports(capability) }
 

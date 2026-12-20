@@ -66,7 +66,7 @@ enum DaemonRestart {
     /// Runs Restart cmux-tui.
     static func restart(_ recovery: any DaemonRecovering) {
         // task-owner: one restart per click; DaemonRecovery ignores another while one runs
-        Task { await recovery.restart() }
+        Task { await recovery.restart(automatic: false) }
     }
 
     /// What the restart shows while it runs or after it failed, or that the start failed on a

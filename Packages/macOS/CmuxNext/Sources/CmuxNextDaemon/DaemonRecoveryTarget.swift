@@ -2,8 +2,8 @@
 @MainActor public protocol DaemonRecovering: AnyObject, Sendable {
     var canRetry: Bool { get }; var offersRestart: Bool { get }; var isRestarting: Bool { get }
     var startFailure: DaemonStartFailure? { get }; var startFailurePersists: Bool { get }; var requestedRestartFailed: Bool { get }
-    var restartFailure: String? { get }; var restoring: RestoreProgressReport? { get }; var restartsUnresponsiveOwner: (@Sendable () -> Bool)? { get set }
-    var refusalCopy: DaemonRecoveryRefusalCopy { get }; func retryNow(); func restart() async
+    var restartFailure: String? { get }; var restoring: RestoreProgressReport? { get }; nonisolated var restartsUnresponsiveOwner: @Sendable () -> Bool { get set }
+    var refusalCopy: DaemonRecoveryRefusalCopy { get }; func retryNow(); @discardableResult func restart(automatic: Bool) async -> Bool
 }
 
 /// Refusal copy hooks supplied by `DaemonService` (`RefusalStrings`) so `CmuxNextDaemonRecovery` does not import `CmuxNextDaemonService`.
