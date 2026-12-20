@@ -491,6 +491,7 @@ impl Hub {
         let (mut phone, mut phone_at) = (Value::Null, 0);
         let mut pending_input = Vec::new();
         let mut retracted = std::collections::HashSet::new();
+        let mut returned = std::collections::HashSet::new();
         let mut prompts: Vec<String> = Vec::new();
         let mut images: Vec<Value> = Vec::new();
         // A Web steer made the turn a Web turn (`web_control.rs` `check_steer`).
@@ -535,9 +536,10 @@ impl Hub {
                     | "turn_stop_requested"
                     | "prompt_stop_requested"
                     | "steer_withdrawn"
+                    | "steer_returned"
                     | "auto_resume_scheduled"
-            ) || (head.dir == "out"
-                && crate::hub::stop_cause::is_session_cancel(kind));
+            ) || (started && matches!(kind, "queued" | "queue_removed"))
+                || (head.dir == "out" && crate::hub::stop_cause::is_session_cancel(kind));
             if !needs_record {
                 return true;
             }
@@ -591,6 +593,11 @@ impl Hub {
                         retracted.insert(split_attempt(&id).0.to_owned());
                     }
                 }
+                // A correction that went back into the queue must not
+                // also run in the continuation, even if removed later.
+                "queued" | "queue_removed" | "steer_returned" if started && e.dir == "mux" => {
+                    returned.extend(field("promptId"));
+                }
                 "turn_stop_requested" if is_turn => stopped = true,
                 // A delivered yield can predate the daemon's acknowledgement.
                 // Only the host's receipt for this exact turn prevents replay.
@@ -613,6 +620,9 @@ impl Hub {
                     }
                     let named = e.msg.get("images").and_then(Value::as_array);
                     let text = field("text").filter(|t| !t.trim().is_empty());
+                    if let Some(id) = field("promptId") {
+                        returned.remove(&id);
+                    }
                     pending_input.push((
                         field("promptId"),
                         text,
@@ -655,9 +665,11 @@ impl Hub {
         if prompt_id.as_deref().is_some_and(withdrawn) {
             return None;
         }
-        carried_ids.retain(|id| !withdrawn(id));
+        carried_ids.retain(|id| !withdrawn(id) && !returned.contains(id));
         for (id, text, named) in pending_input {
-            if id.as_deref().is_some_and(withdrawn) {
+            if id.as_deref().is_some_and(|id| {
+                withdrawn(id) || (prompt_id.as_deref() != Some(id) && returned.contains(id))
+            }) {
                 continue;
             }
             let shown = named.len();

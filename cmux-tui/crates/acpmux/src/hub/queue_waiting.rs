@@ -114,13 +114,27 @@ pub(super) struct Order {
 
 impl Order {
     /// A reorder (`queue_order`): these prompts, in this order.
-    pub(super) fn set<'a>(&mut self, ids: impl Iterator<Item = &'a Value>) {
+    pub(super) fn set<'a>(&mut self, ids: impl Iterator<Item = &'a Value>, waiting: &Waiting) {
+        self.recoveries.retain(|name, _| waiting.by_prompt.contains_key(name));
         self.place.clear();
         for (i, id) in ids.enumerate() {
             if let Some(id) = id.as_str() {
                 let seq = self.recoveries.get(id).copied().unwrap_or_default();
                 self.place.entry(id.to_owned()).or_insert((i as i64, seq));
             }
+        }
+        // A move can be written after a refusal is journalled but
+        // before it joins the live queue. Replay that insertion against
+        // the exact siblings that the move could see.
+        let mut omitted: Vec<_> = self
+            .recoveries
+            .iter()
+            .filter(|(id, _)| !self.place.contains_key(*id))
+            .map(|(id, seq)| (*seq, id.clone()))
+            .collect();
+        omitted.sort_unstable();
+        for (seq, id) in omitted {
+            self.recover_steer(&id, seq, waiting);
         }
     }
 
@@ -167,7 +181,8 @@ impl Order {
 
     /// Recovered steers go before ordinary waiting prompts. Restore
     /// the relative order even across older per-receipt order records.
-    pub(super) fn recover_steer(&mut self, id: &str, seq: u64) {
+    pub(super) fn recover_steer(&mut self, id: &str, seq: u64, waiting: &Waiting) {
+        self.recoveries.retain(|name, _| waiting.by_prompt.contains_key(name));
         // A late refusal joins its closest recovered sibling in its
         // current slot. Never move an existing row past a manual reorder.
         let neighbors = self.recoveries.iter().filter_map(|(name, accepted)| {

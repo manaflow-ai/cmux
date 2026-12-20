@@ -440,6 +440,77 @@ async fn a_late_refusal_keeps_explicit_moves_ahead_of_an_earlier_recovery() {
 }
 
 #[tokio::test]
+async fn a_late_refusal_ignores_a_recovery_that_was_withdrawn() {
+    for restart in [false, true] {
+        let (hub, session) = hub_with_a_steer();
+        hub.append(
+            &session,
+            "mux",
+            "queued",
+            json!({"promptId":"q","turnId":"t-q","text":"ordinary","control":"local"}),
+        );
+        hub.append(&session,"mux","queued",json!({"promptId":"a","turnId":"t-a","text":"first","control":"local","restored":"unstarted","recoveredSteerSeq":11}));
+        hub.append(&session, "mux", "queue_order", json!({"order":["q","a"]}));
+        hub.append(
+            &session,
+            "mux",
+            "queue_removed",
+            json!({"turnId":"t-a","promptId":"a","reason":"removed"}),
+        );
+        if !restart {
+            hub.restore_queue(&session);
+            let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+            assert_eq!(ids, ["q"]);
+        }
+        hub.append(&session,"mux","queued",json!({"promptId":"b","turnId":"t-b","text":"second","control":"local","restored":"unstarted","recoveredSteerSeq":12}));
+        if restart {
+            hub.restore_queue(&session)
+        } else {
+            hub.restore_queue_only(&session, Some("b"))
+        }
+        let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+        assert_eq!(ids, ["b", "q"], "restart={restart}");
+        hub.shutdown_all().await;
+    }
+}
+
+#[tokio::test]
+async fn a_late_refusal_uses_the_next_live_slot_when_the_preceding_one_is_gone() {
+    for restart in [false, true] {
+        let (hub, session) = hub_with_a_steer();
+        hub.append(
+            &session,
+            "mux",
+            "queued",
+            json!({"promptId":"q","turnId":"t-q","text":"ordinary","control":"local"}),
+        );
+        hub.append(&session,"mux","queued",json!({"promptId":"a","turnId":"t-a","text":"first","control":"local","restored":"unstarted","recoveredSteerSeq":11}));
+        hub.append(&session,"mux","queued",json!({"promptId":"c","turnId":"t-c","text":"third","control":"local","restored":"unstarted","recoveredSteerSeq":13}));
+        hub.append(&session, "mux", "queue_order", json!({"order":["a","q","c"]}));
+        hub.append(
+            &session,
+            "mux",
+            "queue_removed",
+            json!({"turnId":"t-a","promptId":"a","reason":"removed"}),
+        );
+        if !restart {
+            hub.restore_queue(&session);
+            let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+            assert_eq!(ids, ["q", "c"]);
+        }
+        hub.append(&session,"mux","queued",json!({"promptId":"b","turnId":"t-b","text":"second","control":"local","restored":"unstarted","recoveredSteerSeq":12}));
+        if restart {
+            hub.restore_queue(&session)
+        } else {
+            hub.restore_queue_only(&session, Some("b"))
+        }
+        let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+        assert_eq!(ids, ["q", "b", "c"], "restart={restart}");
+        hub.shutdown_all().await;
+    }
+}
+
+#[tokio::test]
 async fn stopping_a_subsequent_turn_during_rebuild_keeps_the_earlier_correction() {
     let (hub, session) = hub_with_a_steer();
     hub.append(&session, "mux", "turn_result", json!({"turnId":"t-1","stopReason":"end_turn"}));
@@ -451,5 +522,24 @@ async fn stopping_a_subsequent_turn_during_rebuild_keeps_the_earlier_correction(
         Some(copy)
     });
     assert_eq!(queued(&hub, &session), 1);
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_recovery_omitted_by_a_concurrent_order_joins_its_visible_sibling() {
+    let (hub, session) = hub_with_a_steer();
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({"promptId":"q","turnId":"t-q","text":"ordinary","control":"local"}),
+    );
+    for (id, seq) in [("b", 12), ("a", 11)] {
+        hub.append(&session,"mux","queued",json!({"promptId":id,"turnId":format!("t-{id}"),"text":id,"control":"local","restored":"unstarted","recoveredSteerSeq":seq}));
+    }
+    hub.append(&session, "mux", "queue_order", json!({"order":["q","b"]}));
+    hub.restore_queue(&session);
+    let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+    assert_eq!(ids, ["q", "a", "b"]);
     hub.shutdown_all().await;
 }

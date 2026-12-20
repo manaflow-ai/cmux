@@ -407,7 +407,7 @@ impl Hub {
             || (!opts.send_now
                 && super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
                     .is_some());
-        if !from_agent && session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels {
+        if !from_agent && session.cancelled_since(cancels, Some(turn_id)) {
             return Err(super::turns::stopped_before_prompt());
         }
         let mut params = json!({"sessionId": agent_sid, "prompt": wire_blocks});
@@ -695,9 +695,7 @@ impl Hub {
             Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN) => {
                 // A refusal can arrive after Stop. Re-entering run_prompt
                 // would sample the new epoch and start the stopped input.
-                if !from_agent
-                    && session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels
-                {
+                if !from_agent && session.cancelled_since(cancels, Some(turn_id)) {
                     self.append(
                         session,
                         "mux",
@@ -735,8 +733,9 @@ impl Hub {
                 // it stops no other.
                 let opts = PromptOptions {
                     prompt_id: Some(prompt_id.clone()),
-                    admission: (!from_agent)
-                        .then(|| super::prompt_admission::Admission::for_steer(session, cancels)),
+                    admission: (!from_agent).then(|| {
+                        super::prompt_admission::Admission::for_steer(session, cancels, turn_id)
+                    }),
                     message_id: opts.message_id,
                     control,
                     cloud_mobile: opts.cloud_mobile,
@@ -756,9 +755,7 @@ impl Hub {
                     ..PromptOptions::default()
                 };
                 let answer = Box::pin(self.run_prompt(session, blocks, client, false, opts)).await;
-                if answer.is_err()
-                    && !from_agent
-                    && session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels
+                if answer.is_err() && !from_agent && session.cancelled_since(cancels, Some(turn_id))
                 {
                     self.append(
                         session,
@@ -919,7 +916,7 @@ impl Session {
     ) -> Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>, RpcError> {
         let epoch = self.cancels.load(std::sync::atomic::Ordering::SeqCst);
         let claim = self.delivery_gate(turn).read_owned().await;
-        if self.cancels.load(std::sync::atomic::Ordering::SeqCst) != epoch {
+        if self.cancelled_since(epoch, Some(turn)) {
             return Err(super::turns::stopped_before_prompt());
         }
         Ok((self.turn().is_some_and(|t| t.turn_id == turn)

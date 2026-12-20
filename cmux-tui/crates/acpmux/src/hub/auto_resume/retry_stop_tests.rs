@@ -16,3 +16,33 @@ fn an_exited_agent_retry_quotes_only_the_uncancelled_correction() {
     hub.append(&session, "mux", "agent_exited", json!({"turnId":"cut"}));
     assert_eq!(hub.unread_steers(&session.id, "cut"), ["kept"]);
 }
+
+#[test]
+fn a_returned_or_withdrawn_steer_is_not_quoted_on_exit() {
+    let (hub, session) = retry_chat();
+    hub.append(&session, "mux", "turn_started", json!({"turnId":"cut","promptId":"parent"}));
+    for id in ["withdrawn", "separate", "kept"] {
+        hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"steer":true,"turnId":"cut","promptId":id,"text":id}),
+        );
+        if id != "kept" {
+            hub.append(
+                &session,
+                "mux",
+                "queued",
+                json!({"promptId":id,"turnId":format!("new-{id}"),"recoveredSteerSeq":31}),
+            );
+        }
+    }
+    hub.append(
+        &session,
+        "mux",
+        "queue_removed",
+        json!({"promptId":"withdrawn","turnId":"new-withdrawn"}),
+    );
+    hub.append(&session, "mux", "agent_exited", json!({"turnId":"cut"}));
+    assert_eq!(hub.unread_steers(&session.id, "cut"), ["kept"]);
+}

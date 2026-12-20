@@ -20,13 +20,15 @@ use serde_json::Value;
 const MAX_QUOTE_CHARS: usize = 4_000;
 
 /// The record kinds the scan reads; every other line is passed without parsing.
-const KINDS: [&[u8]; 6] = [
+const KINDS: [&[u8]; 8] = [
     b"user_message",
     b"turn_started",
     b"steer_read",
     b"steer_withdrawn",
     b"steer_returned",
     b"prompt_stop_requested",
+    b"queued",
+    b"queue_removed",
 ];
 
 impl Hub {
@@ -49,6 +51,11 @@ impl Hub {
                         if let Some(id) = prompt_id {
                             stopped.insert(super::split_attempt(&id).0.to_owned());
                         }
+                    }
+                    // A returned steer is now a separate prompt. The
+                    // queue owns its delivery and any later withdrawal.
+                    "queued" | "queue_removed" if e.dir == "mux" => {
+                        settled.extend(prompt_id);
                     }
                     "steer_read" | "steer_withdrawn" | "steer_returned" => {
                         settled.extend(prompt_id);

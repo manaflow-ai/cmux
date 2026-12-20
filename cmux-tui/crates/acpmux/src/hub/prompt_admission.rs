@@ -70,6 +70,19 @@ impl Stage {
     }
 }
 
+/// A Stop before fallback admission must be for the original
+/// turn (or for the session while no turn was selected).
+pub(super) struct SteerStart {
+    epoch: u64,
+    turn: String,
+}
+
+impl SteerStart {
+    pub(super) fn stopped(&self, session: &Session) -> bool {
+        session.cancelled_since(self.epoch, Some(&self.turn))
+    }
+}
+
 /// One prompt's admission: the lock while it holds it, the step it is in, and whether it reached
 /// a step it must finish (then it is never deferred).
 pub struct Admission {
@@ -78,7 +91,7 @@ pub struct Admission {
     committed: AtomicBool,
     /// The only admission that has already seen this chat's Stop
     /// epoch is the fallback of a refused personal steer.
-    pub(super) steer_epoch: Option<u64>,
+    pub(super) steer_epoch: Option<SteerStart>,
     acquired: AtomicBool,
     came: Instant,
     /// Someone waits on its acceptance or refusal.
@@ -102,11 +115,11 @@ impl Admission {
         Self::at(session, came, None)
     }
 
-    pub(super) fn for_steer(session: &Session, epoch: u64) -> Arc<Self> {
-        Self::at(session, Instant::now(), Some(epoch))
+    pub(super) fn for_steer(session: &Session, epoch: u64, turn: &str) -> Arc<Self> {
+        Self::at(session, Instant::now(), Some(SteerStart { epoch, turn: turn.to_owned() }))
     }
 
-    fn at(session: &Session, came: Instant, steer_epoch: Option<u64>) -> Arc<Self> {
+    fn at(session: &Session, came: Instant, steer_epoch: Option<SteerStart>) -> Arc<Self> {
         Arc::new(Self {
             guard: StdMutex::new(None),
             stage: StdMutex::new(Stage::Setup("admission")),

@@ -145,14 +145,14 @@ impl Hub {
                         }
                         if let Some(seq)=e.msg.get("recoveredSteerSeq").and_then(Value::as_u64)
                             && let Some(id)=e.msg.get("promptId").and_then(Value::as_str){
-                            order.recover_steer(id,seq);
+                            order.recover_steer(id,seq,&waiting);
                         }
                         // An inbox digest holds the queue's order with it in it, as its
                         // `queue_order` record does.
                         if super::digest::inbox_digest::is_digest_record(&e.msg)
                             && let Some(ids) = e.msg.get("order").and_then(Value::as_array)
                         {
-                            order.set(ids.iter());
+                            order.set(ids.iter(),&waiting);
                             unstarted.lead(&mut order);
                         }
                         // Put back after a failed turn (`requeue_joined`): this copy replaces
@@ -286,7 +286,7 @@ impl Hub {
                             }
                         }
                         let ids = e.msg.get("order").and_then(Value::as_array);
-                        order.set(ids.into_iter().flatten());
+                        order.set(ids.into_iter().flatten(),&waiting);
                         unstarted.lead(&mut order);
                     }
                     _ => {}

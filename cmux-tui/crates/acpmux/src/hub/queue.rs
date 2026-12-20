@@ -226,7 +226,7 @@ pub(super) struct Slot<'a> {
     /// `PromptOptions::admitted`.
     pub(super) admitted: bool,
     /// Only until accepted: a Stop after queueing deliberately starts the queue.
-    pub(super) steer_epoch: Option<u64>,
+    pub(super) steer_epoch: Option<&'a super::prompt_admission::SteerStart>,
     /// An automatic continuation (`PromptOptions::after_turn`, `auto_resume.rs`): it never
     /// queues, so a prompt about to start its turn (`Session::turn_claimed`) does not make it
     /// queue; it waits for the lock, and `check_cut` decides after.
@@ -994,7 +994,7 @@ impl Hub {
         let refused = |_: &RpcError| {
             session.queued.fetch_sub(1, Ordering::SeqCst);
         };
-        if p.steer_epoch.is_some_and(|epoch| epoch != session.cancels.load(Ordering::SeqCst)) {
+        if p.steer_epoch.is_some_and(|start| start.stopped(session)) {
             session.queued.fetch_sub(1, Ordering::SeqCst);
             return Err(super::turns::stopped_before_prompt());
         }

@@ -901,3 +901,32 @@ async fn a_cancelled_steer_cannot_return_in_the_parent_continuation() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn a_requeued_steer_cannot_return_in_the_parent_continuation() {
+    let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+    for name in ["retracted-command", "retained-command"] {
+        hub.append(&session,"mux","user_message",json!({"turnId":"t1","promptId":name,"steer":true,"text":name,"images":[{"id":format!("image-{name}")}]}));
+    }
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({"promptId":"retracted-command","turnId":"new-turn","recoveredSteerSeq":31}),
+    );
+    assert!(hub.log_restart_continuation(&session, "t1").is_some());
+    let events = hub.events("c1", 0, 100_000).unwrap();
+    let restored = events
+        .iter()
+        .find(|e| e.kind == "queued" && e.msg["promptId"] != "retracted-command")
+        .unwrap()
+        .msg
+        .to_string();
+    assert!(
+        restored.contains("do the thing") && restored.contains("retained-command"),
+        "{restored}"
+    );
+    assert!(!restored.contains("retracted-command"), "{restored}");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

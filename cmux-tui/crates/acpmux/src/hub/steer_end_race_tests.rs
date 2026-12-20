@@ -316,11 +316,18 @@ async fn a_yield_first_enqueues_the_correction_without_sending_a_stale_frame() {
 
 #[tokio::test]
 async fn a_web_send_now_cannot_shed_the_devices_asking_mode_check() {
-    yielded_steer_with_origin(false, false, true, false).await;
+    yielded_steer_with_origin(false, false, true, false, false).await;
 }
 
 async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: bool) {
-    yielded_steer_with_origin(stop_at_admission, delayed_tap, yield_first, true).await;
+    yielded_steer_with_origin(stop_at_admission, delayed_tap, yield_first, true, false).await;
+}
+
+#[tokio::test]
+async fn stopping_an_unrelated_turn_preserves_a_steer_at_admission_and_before_refusal() {
+    for at_admission in [true, false] {
+        yielded_steer_with_origin(at_admission, false, false, true, true).await;
+    }
 }
 
 async fn yielded_steer_with_origin(
@@ -328,6 +335,7 @@ async fn yielded_steer_with_origin(
     delayed_tap: bool,
     yield_first: bool,
     local_click: bool,
+    stop_other: bool,
 ) {
     use crate::hub::stop_cause::{StopCause, note_interrupt};
     let (hub, session) = codex_session("fake", "0").await;
@@ -457,12 +465,23 @@ async fn yielded_steer_with_origin(
         *hub.prompt_admission_seam.lock().unwrap() = Some((inside, gate));
         release.take().unwrap().send(()).unwrap();
         tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
-        hub.cancel(&session).await.unwrap();
+        if stop_other {
+            session.record_cancel(Some("later-turn"));
+        } else {
+            hub.cancel(&session).await.unwrap();
+        }
         resume.send(()).unwrap();
         let answer = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap();
         hub.shutdown_all().await;
-        assert!(answer.is_err(), "the correction ran after Stop: {answer:?}");
+        if stop_other {
+            assert_eq!(answer.unwrap()["stopReason"], "end_turn");
+        } else {
+            assert!(answer.is_err(), "the correction ran after Stop: {answer:?}");
+        }
         return;
+    }
+    if stop_other {
+        session.record_cancel(Some("later-turn"));
     }
     if let Some(release) = release {
         release.send(()).unwrap();
