@@ -1,4 +1,5 @@
 #if DEBUG && os(iOS)
+import CmuxMobileArtifacts
 import CmuxMobileBrowserStream
 import CmuxMobileDesign
 import CmuxMobileModel
@@ -171,12 +172,12 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         native.preference = { preference }
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
         native.mirrorAvailable = { [directory] _ in directory.isLive }
-        native.readMacHTML = { url, _ in
+        native.macFiles = ClosureMacFileReader { path in
             try await Task.sleep(for: .milliseconds(250))
-            if url.path().hasPrefix("/private/tmp") {
+            if path.hasPrefix("/private/tmp") {
                 throw DemoUnreadable()
             }
-            return BrowserPlacementDemoFixture.reportHTML
+            return Data(BrowserPlacementDemoFixture.reportHTML.utf8)
         }
         let url = URL(string: address)
         let serverDown = kind.hasPrefix("localhost-")
