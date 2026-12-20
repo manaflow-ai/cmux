@@ -8,8 +8,10 @@ survived the timeout and kept running after the CI step had failed.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
+import multiprocessing
 import os
 import pathlib
 import signal
@@ -17,7 +19,9 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
+import traceback
 import unittest
 
 
@@ -39,7 +43,92 @@ def wait_for_exit(pid: int, seconds: float = 5.0) -> bool:
     return process_gone.died(pid, within=seconds)
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        outcome = self._case_results[fn.__name__]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_CLS = None
+
+
+def _run_fork_case(name: str):
+    assert _FORK_CLS is not None
+    inst = _FORK_CLS(methodName=name)
+    inst._running_in_pool = True
+    try:
+        try:
+            inst.setUp()
+            try:
+                getattr(inst, name)()
+            finally:
+                inst.tearDown()
+        finally:
+            inst.doCleanups()
+        return name, None
+    except unittest.SkipTest as exc:
+        return name, ("skip", str(exc))
+    except BaseException:
+        return name, ("fail", traceback.format_exc())
+
+
+def _run_cases_in_fork_pool(cls, case_names, max_workers: int):
+    global _FORK_CLS
+    prev = _FORK_CLS
+    _FORK_CLS = cls
+    try:
+        workers = min(_usable_cpus(), len(case_names), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    items = pool.map(_run_fork_case, case_names)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(items)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(name) for name in case_names)
+    finally:
+        _FORK_CLS = prev
+
+
 class RunWithTimeoutProcessTreeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_fork_case", False)
+        )
+        cls._case_results = _run_cases_in_fork_pool(cls, case_names, max_workers=4)
+
+    @_fork_case
     def test_sigterm_cleans_up_descendants_before_exiting(self) -> None:
         """Runner cancellation must not orphan a detached test helper."""
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -88,6 +177,7 @@ class RunWithTimeoutProcessTreeTests(unittest.TestCase):
                     if pid is not None and pid_alive(pid):
                         os.kill(pid, signal.SIGKILL)
 
+    @_fork_case
     def test_sigint_kills_signal_ignoring_tree_before_actions_escalates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             record = pathlib.Path(directory) / "tree.json"
@@ -134,6 +224,7 @@ class RunWithTimeoutProcessTreeTests(unittest.TestCase):
                     if pid is not None and pid_alive(pid):
                         os.kill(pid, signal.SIGKILL)
 
+    @_fork_case
     def test_timeout_kills_a_grandchild_outside_the_process_group(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             record = pathlib.Path(temp_dir) / "tree.json"
@@ -189,6 +280,7 @@ class RunWithTimeoutProcessTreeTests(unittest.TestCase):
                 if helper is not None and pid_alive(helper):
                     os.kill(helper, 9)
 
+    @_fork_case
     def test_exit_status_passes_through_without_a_timeout(self) -> None:
         completed = subprocess.run(
             [sys.executable, str(RUNNER), "--timeout-seconds", "30", "--",

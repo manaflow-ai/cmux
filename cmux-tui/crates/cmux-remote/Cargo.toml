@@ -11,51 +11,68 @@ description = "Authenticated remote daemon, transports, and workspace services f
 workspace = true
 
 [features]
-default = ["wireguard-transport"]
+default = ["wireguard-transport", "direct-ws-server", "workspace", "ssh-artifacts"]
 iroh-transport = ["dep:iroh"]
 # Dial `ws://` routes through an in-process WireGuard tunnel (cmux-wg) when
 # the target sits inside the tunnel's routes.
-wireguard-transport = ["dep:cmux-wg"]
+wireguard-transport = ["dep:cmux-wg", "dep:cmux-json"]
+# Direct HTTP/WebSocket listener (`serve_direct_websocket*`, `AxumWebSocketLink`) via `axum`.
+# Client-only callers (`acpmux --features hub-carrier`, `cmux-terminal-client`) do not need it.
+direct-ws-server = ["dep:axum"]
+# Remote workspace services (filesystem, git, PTY processes, HTTP server, link port forwards).
+workspace = [
+    "direct-ws-server",
+    "dep:cmux-pty",
+    "dep:diffy",
+    "dep:ghostty-vt",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:tower",
+    "dep:tower-http",
+    "cmux-remote-protocol/schema",
+]
+# Signed Linux release artifact lookup, `.zst` decoding, and SSH remote bootstrap.
+ssh-artifacts = ["dep:cmux-signed-envelope", "dep:zstd"]
 
 [dependencies]
 cmux-braid-carrier.workspace = true
 cmux-braid-path.workspace = true
-cmux-json.workspace = true
+cmux-json = { workspace = true, optional = true }
 cmux-braid-session.workspace = true
 cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-process.workspace = true
 cmux-scope.workspace = true
 async-trait.workspace = true
-axum.workspace = true
+axum = { workspace = true, optional = true }
 base64.workspace = true
 bytes.workspace = true
-cmux-pty.workspace = true
+cmux-pty = { workspace = true, optional = true }
 cmux-link.workspace = true
 cmux-netwatch.workspace = true
 # The system proxy (PAC on macOS, the environment elsewhere) for the relay and `wss` routes, and the
 # inspected-TLS mark (src/provider/proxied.rs).
 cmux-proxy.workspace = true
-cmux-remote-protocol.workspace = true
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
 # The signed Linux release file an unbundled build's pin comes from (ssh_artifacts).
-cmux-signed-envelope.workspace = true
+cmux-signed-envelope = { workspace = true, optional = true }
 # tailscaled's LocalAPI path hints for the opt-in tailnet carrier (provider/tailnet.rs).
 cmux-tailnet-local.workspace = true
 # The terminal host's wire and keepalive, and accept backoff, without cmux-tui-core: a
 # cmux-tui-core edit then rebuilds neither this crate nor acpmux (its hub carrier uses it).
-cmux-terminal-host-protocol.workspace = true
+cmux-terminal-host-protocol = { path = "../cmux-terminal-host-protocol", default-features = false }
 cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 cmux-wg = { workspace = true, optional = true }
-diffy.workspace = true
+diffy = { workspace = true, optional = true }
 flate2.workspace = true
 fs4.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
-ghostty-vt.workspace = true
+ghostty-vt = { workspace = true, optional = true }
 hmac.workspace = true
 http.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 libc.workspace = true
 rand_core = { version = "0.9", default-features = false }
@@ -72,14 +89,14 @@ tokio.workspace = true
 tokio-tungstenite.workspace = true
 # The daemon's warn when it refuses a handshake (crypto_refusal.rs).
 tracing = "0.1"
-tower.workspace = true
-tower-http.workspace = true
+tower = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true }
 url.workspace = true
 uuid.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
 # A Linux build's wire-only `.zst` sibling, decoded on arrival (ssh_artifacts).
-zstd.workspace = true
+zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
 cmux-wire-lockstep.workspace = true

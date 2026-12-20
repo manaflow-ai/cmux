@@ -27,7 +27,7 @@ OVERFLOW_FAILOVER = re.compile(r"vars\.CI_CLOUD_OVERFLOW_SAVED && fromJSON\(vars
     r"|vars\.CI_OVERFLOW_LINUX \|\| ")
 
 def workflow(name: str) -> dict:
-    return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
 
 
 def environment_name(job: dict) -> object:
@@ -78,7 +78,7 @@ def test_secret_dispatch_jobs_use_branch_restricted_environments_and_ephemeral_r
 def test_pull_request_target_jobs_never_receive_oidc() -> None:
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        document = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
         triggers = document.get("on") or {}
         if "pull_request_target" not in triggers:
             continue
@@ -94,7 +94,7 @@ def test_pull_request_target_jobs_never_receive_oidc() -> None:
 def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        document = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
         if "workflow_dispatch" not in (document.get("on") or {}):
             continue
         for job_name, job in (document.get("jobs") or {}).items():
@@ -115,7 +115,7 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
                     if called in seen:
                         continue
                     seen.add(called)
-                    callee = yaml.load((ROOT / called[2:]).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+                    callee = yaml.load((ROOT / called[2:]).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
                     for callee_name, callee_job in (callee.get("jobs") or {}).items():
                         if not workflow_jobs.secret_names(callee_job) - {"GITHUB_TOKEN"}:
                             continue

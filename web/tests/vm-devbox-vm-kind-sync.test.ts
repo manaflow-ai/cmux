@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,7 @@ type VmGuestKind = "owner" | "team";
 
 const roots: string[] = [];
 const holders: (() => void)[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const release of holders.splice(0)) release();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });

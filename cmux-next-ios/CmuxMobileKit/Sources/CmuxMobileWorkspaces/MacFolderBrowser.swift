@@ -1,4 +1,6 @@
 #if os(iOS)
+import CmuxAgentBrands
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -249,7 +251,7 @@ struct MacFolderPage: View {
     @ViewBuilder private func footer(_ listing: MacFolderListing) -> some View {
         let lines = Self.footerLines(listing, macName: session.macName)
         if !lines.isEmpty {
-            // At most three lines, each its own sentence: one Text, not a list.
+            // A few lines, each its own sentence or settings path: one Text, not a list.
             Text(lines.joined(separator: "\n\n"))
             .accessibilityIdentifier("folders.footer")
         }
@@ -285,9 +287,16 @@ struct MacFolderPage: View {
         Button {
             if let listing { open(listing.path, true) }
         } label: {
-            Text(Self.newAgentChatTitle)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The person's most used agents' trio leads the title, as on every New Agent Chat button.
+            HStack(spacing: 8) {
+                let agents = NewChatTrios.shared.agents(mac: session.macID)
+                if !agents.isEmpty {
+                    AgentTrioMark(agents: agents, size: 15)
+                }
+                Text(Self.newAgentChatTitle)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .cmuxMobileGlassButtonStyle()
         .disabled(listing == nil)
@@ -334,7 +343,19 @@ struct MacFolderPage: View {
     /// Why some items don't open, and what the Mac left out.
     static func footerLines(_ listing: MacFolderListing, macName: String) -> [String] {
         var lines: [String] = []
-        if listing.entries.contains(where: { $0.locked == .privacy }) {
+        let locked = listing.entries.compactMap { entry in entry.privacyAccess.map { (entry, $0) } }
+        // Folders their own Files & Folders switch opens (a Mac that names it): which ones, and where.
+        var named: [String] = []
+        for (entry, access) in locked {
+            guard case .filesAndFolders(let kind) = access else { continue }
+            let name = kind.flatMap(MacPrivacyAccess.folderName(kind:)) ?? entry.name
+            if !named.contains(name) { named.append(name) }
+        }
+        if !named.isEmpty {
+            lines.append(MacPrivacyAccess.allowTitle(folders: named, macName: macName))
+            lines.append(MacPrivacyAccess.filesAndFolders(kind: nil).settingsPath)
+        }
+        if locked.contains(where: { $0.1 == .fullDisk }) {
             lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
         }
         if listing.truncated {
@@ -347,6 +368,7 @@ struct MacFolderPage: View {
         switch error.code {
         case "off": String(localized: "Folder Browsing Is Off")
         case "unknown_service": String(localized: "Update cmux on Your Mac")
+        case "privacy" where error.access != .fullDisk && error.access != nil: MacPrivacyAccess.needsFilesAndFolders
         case "privacy": String(localized: "Needs Full Disk Access")
         case "not_found": String(localized: "Folder Not Found")
         case "offline", "timeout": String(localized: "Can't Reach Your Mac")
@@ -439,7 +461,9 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .privacy: return String(localized: "Needs Full Disk Access")
+        case .privacy:
+            if case .filesAndFolders = entry.privacyAccess { return MacPrivacyAccess.needsFilesAndFolders }
+            return String(localized: "Needs Full Disk Access")
         case nil: break
         }
         var parts: [String] = []

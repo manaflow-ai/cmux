@@ -34,6 +34,8 @@ public final class LiveFeed: FeedActions {
     let now: @MainActor () -> Date
     /// The Mac this feed reads (`MacSession`): every item it makes names it.
     var macID: String?
+    /// That Mac's name, for a blocked read's "Allow cmux to access … on <Mac>".
+    var macName: String?
     /// Open asks per session (resolved when the session reports none pending).
     private(set) var openAsks: [String: Set<String>] = [:]
     /// Every ask's session, by Feed item id.
@@ -72,6 +74,16 @@ public final class LiveFeed: FeedActions {
         self.now = now
     }
 
+    /// A permission ask's Feed text; a read macOS blocked on the Mac says which setting on which
+    /// Mac opens it (`ACPExternalAccess`), as the chat's card does.
+    static func markdown(_ permission: ACPPermissionRequest, macName: String?) -> String {
+        if let external = permission.externalAccess {
+            let lines = external.explanation(macName: macName).map(MacNeedsYouFeed.escaped)
+            return (["**" + MacNeedsYouFeed.escaped(external.title) + "**"] + lines).joined(separator: "\n\n")
+        }
+        return permission.toolCall.title.isEmpty ? "Permission requested" : "**Permission:** \(permission.toolCall.title)"
+    }
+
     public func handle(_ event: AcpmuxHub.WatchEvent, sessions: [String: AcpmuxSession]) {
         switch event {
         case .permissionPending(let sessionID, let permissionID, let request):
@@ -88,7 +100,7 @@ public final class LiveFeed: FeedActions {
             case .permissionRequest(let permission):
                 kind = .permission(permission)
                 waits = .permission
-                markdown = permission.toolCall.title.isEmpty ? "Permission requested" : "**Permission:** \(permission.toolCall.title)"
+                markdown = Self.markdown(permission, macName: macName)
             default:
                 return
             }

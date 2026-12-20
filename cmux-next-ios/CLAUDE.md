@@ -66,6 +66,30 @@ shipped). You need no other checkout to use them.
    ([TESTING-ON-YOUR-IPHONE.md](TESTING-ON-YOUR-IPHONE.md)). Report that build's number when you say a
    fix is out.
 
+## Menus that hold still
+
+A menu rebuilt while it is open moves its rows under the finger and can drop the tap: the person
+"chases" the option (Aziz, 2026-12-18). SwiftUI builds a `Menu`'s, a `.contextMenu`'s and a bar
+item's content again on each run of the view that declares it, and re-hosts a `.toolbar`'s items on
+each run of the view that declares the toolbar, whatever their `Equatable`. So for every menu:
+
+- **Its declaring view reads no live state.** Workspaces with agents at work (`store.workspaces`,
+  `store.workspace(id:)`, `WorkspaceTabsSource.workspace`: every Mac publish), agent status, a chat's
+  turns, clocks, connection state. Read what the menu shows through `MenuSnapshotHost`
+  (`Packages/iOS/CmuxMobileSupport/.../MenuSnapshot.swift`): a reader behind the menu re-runs, and the
+  menu gets a new model only when what it lists changes (`same:` can ignore an order that churns;
+  `setPresented` holds it still while a custom panel is open). Declare a toolbar inside the host's
+  content (`.background { MenuSnapshotHost(...) { model, _ in Color.clear.toolbar { ... } } }`).
+- **Inside a view that must re-run** (a grid reading its tabs, a composer reading its draft), the menu
+  is its own view whose fields are plain values and kept objects (`MenuActions` in `@State`), never
+  closures, so SwiftUI skips it.
+- **Prove it.** Put `MenuBuildProbe.built("name")` (DEBUG) in the menu's content and add a kit test
+  that publishes churn the menu does not show and expects no new builds (`WorkspacePagesMenusStillTests`,
+  `ComposeMenuStableTests`, `ChatMenusStillTests`). The FlowSuite flow `menus-hold-still` runs them.
+
+UIKit menus built in a provider at press time (`UIContextMenuInteraction`, `UIDeferredMenuElement.uncached`)
+are fine; never reassign a shown button's `.menu` on a live update.
+
 ## An iPhone dev build to hand over: review.sh, only
 
 When a task needs an iPhone build in the person's hands, the one command is the [hand-off](#hand-off-command),

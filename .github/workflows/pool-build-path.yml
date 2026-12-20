@@ -14,8 +14,8 @@ name: pool build path
 
 on:
   pull_request:
-    branches:
-      - feat-cmux-next
+    # feat-cmux-next PRs run through ci/steps.d/pool-build-path.toml (land_gate); main does not carry this workspace.
+    branches-ignore: [feat-cmux-next, main]
     types: [opened, synchronize, reopened, ready_for_review]
     # Only the workspace and path dependencies that reach cmux-tui/crates/cmux-app-ffi
     # (kept in sync by tests/test_ci_pool_build_path_scope.py), so edits to unrelated
@@ -101,6 +101,7 @@ on:
       - "cmux-tui/crates/cmux-url-input/**"
       - "cmux-tui/crates/cmux-vnc/**"
       - "cmux-tui/crates/cmux-wallpaper/**"
+      - "cmux-tui/crates/cmux-wallpaper-manifest/**"
       - "cmux-tui/crates/cmux-wallpaper-signature/**"
       - "cmux-tui/crates/cmux-window-rules/**"
       - "cmux-tui/rust-toolchain.toml"
