@@ -311,18 +311,19 @@ import Testing
 
     @Test func aConfirmedProgressFrameDoesNotHideALaterSilentOrDeliveredRow() {
         for final in ["NO_REPLY", "Workspace closed."] {
-            for order in ["early", "late", "freed", "reversed"] {
+            for order in ["early", "late", "freed", "reversed", "stale"] {
                 let store = HomeStore(source: MockHomeSource(options: .immediate))
                 store.handle(.connection(.online))
                 activity(store, "Writing the reply")
                 let progress = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "p",
                                              isTalk: true, seq: 0, text: "Checking.", isFinal: true)
                 store.handle(.live(.delta(progress)))
-                if order == "freed" {
+                if order == "freed" || order == "stale" {
                     var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
                     update.talkRows = [.init(id: "p", place: 1, revision: 1, text: "Checking.")]
                     store.handle(.live(.run(update)))
-                    let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 1, text: String(final.dropLast(2)))
+                    let text = order == "stale" ? final + " More" : String(final.dropLast(2))
+                    let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 1, text: text)
                     let snap = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: [partial], activity: nil)
                     store.handle(.live(.snapshot(conversation: conv, runs: [snap])))
                 }
@@ -334,7 +335,7 @@ import Testing
                 if order == "early" { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
                 store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
                 if order != "early" { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
-                #expect(store.liveRun(in: conv) == nil)
+                #expect((store.liveRun(in: conv) == nil) == (order != "stale"))
             }
         }
     }
