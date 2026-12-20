@@ -778,7 +778,7 @@ def _scan_overlay_chunk(
         ]
         check_unthemed_card = "takesThemeTint" in raw and bool(UNTHEMED_CARD.search(raw))
         check_raw_glass = rel not in RAW_GLASS_BUILDERS and (
-            ("NSGlassEffectView" in raw or "glassEffect" in raw) and bool(RAW_GLASS_VIEW.search(raw))
+            ("NSGlassEffectView" in raw or "NSVisualEffectView" in raw or "glassEffect" in raw) and bool(RAW_GLASS_VIEW.search(raw))
         )
         check_raw_veil = ".veil" in raw and bool(RAW_NEUTRAL_VEIL.search(raw))
         check_unthemed_tone = "tone:" in raw and bool(UNTHEMED_TONE.search(raw))
