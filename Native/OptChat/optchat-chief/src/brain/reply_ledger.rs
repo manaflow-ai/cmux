@@ -87,7 +87,9 @@ impl Brain {
             let mut entry = super::answer_entry(chat, &key, "", vec![id], vec![]);
             if let Op::MessageSend { parts, .. } = &mut entry.op {
                 *parts = vec![Part::Work {
-                    session: String::new(),
+                    // Synthetic closure has no harness session. Work needs a
+                    // nonempty short label even for the invisible Done marker.
+                    session: format!("relay-done-{:016x}", super::replies::fnv(key.as_bytes())),
                     host: None,
                     status: cmux_conversation::WorkStatus::Done,
                     preview: None,
@@ -153,7 +155,7 @@ impl Brain {
         // newer owner questions, even in the very same conversation.
         let chief_post = answers.is_empty()
             && reply_to.is_none()
-            && !key.ends_with(":top")
+            && !crate::pacing::explicit_target(key)
             && (key.starts_with("send-") || key.starts_with("turn:optchat:"));
         let mut named: Vec<String> = answers.clone();
         if let Some(parent) = reply_to {
@@ -203,7 +205,7 @@ impl Brain {
                             .is_some_and(|parent| parent.message_id == id)
                         || (answers.is_empty()
                             && reply_to.is_none()
-                            && !key.ends_with(":top")
+                            && !crate::pacing::explicit_target(key)
                             && key.starts_with("send-")))
             })
         };
@@ -372,7 +374,14 @@ impl Brain {
             let requires_approval = retry
                 .iter()
                 .any(|a| a.retry_requires_approval.unwrap_or(true));
-            self.queue(text, Source::ReplyCheck { requires_approval });
+            let answers = retry.into_iter().map(|a| a.id).collect();
+            self.queue(
+                text,
+                Source::ReplyCheck {
+                    answers,
+                    requires_approval,
+                },
+            );
         } else {
             self.save();
         }

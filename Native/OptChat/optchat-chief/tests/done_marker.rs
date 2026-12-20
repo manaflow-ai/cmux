@@ -722,6 +722,9 @@ fn assignment_in(
         relay_waiters: [(id.clone(), side.to_owned())].into(),
         ..Default::default()
     };
+    if side != CONV {
+        saved.note_root(&id, "side-original-root");
+    }
     saved.spawns.insert(
         "batch".into(),
         SpawnRecord {
@@ -1370,6 +1373,7 @@ fn report_address(
                 Op::MessageSend {
                     parts,
                     reply_to,
+                    thread_root,
                     answers,
                     ..
                 } if parts
@@ -1380,6 +1384,7 @@ fn report_address(
                         chat.as_str(),
                         reply_to.as_ref().map(|r| r.message_id.as_str()),
                         answers.clone(),
+                        thread_root.clone(),
                     ))
                 }
                 _ => None,
@@ -1388,5 +1393,6 @@ fn report_address(
         .collect();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert_eq!((posts[0].0, posts[0].1), (side, Some(first)));
+    assert_eq!(posts[0].3.as_deref(), Some("side-original-root"));
     assert!(!posts[0].2.iter().any(|a| a == second));
 }

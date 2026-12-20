@@ -165,6 +165,16 @@ impl Brain {
         if !(own && aside(message)) {
             self.newest_seq = self.newest_seq.max(message.seq);
         }
+        self.note_message_root(message);
+        if own {
+            return;
+        }
+        self.message_seqs.insert(message.id.clone(), message.seq);
+    }
+
+    /// Keep the original root after the assigning turn drops its
+    /// in-memory reply target. A child may report after a restart.
+    pub(super) fn note_message_root(&mut self, message: &Message) {
         if let Some(root) = message.thread_root.clone().or_else(|| {
             message
                 .reply_to
@@ -173,10 +183,6 @@ impl Brain {
         }) {
             self.state.note_root(&message.id, &root);
         }
-        if own {
-            return;
-        }
-        self.message_seqs.insert(message.id.clone(), message.seq);
     }
 
     /// Looks up the parent message that `message.reply_to` points at, checking

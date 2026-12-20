@@ -173,8 +173,15 @@ impl Brain {
         if let Some(seconds) = call.delay_seconds {
             fingerprint.push_str(&format!("\u{0}delay={seconds}"));
         }
+        // Same top-level fallback as a rejected thread. Preserve that
+        // this targets a specific line, even across a delayed send/restart.
+        let suffix = if call.reply_to.is_some() && thread.is_none() {
+            ":top"
+        } else {
+            ""
+        };
         let key = format!(
-            "send-{conversation}-{turn}-{:016x}",
+            "send-{conversation}-{turn}-{:016x}{suffix}",
             super::replies::fnv(fingerprint.as_bytes())
         );
         if self.sent_keys.contains(&key)

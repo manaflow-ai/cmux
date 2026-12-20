@@ -2036,7 +2036,8 @@ impl Brain {
             .as_ref()
             .filter(|t| t.key == key)
             .map(|t| t.session.clone())
-            .unwrap_or_default();
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("chief-done-{:016x}", super::replies::fnv(key.as_bytes())));
         // In a group conversation the reply goes into the thread of the last
         // message it answers (membership::thread_target); a superseded turn's
         // messages keep theirs for the turn that answers them.
@@ -2601,7 +2602,9 @@ pub(super) fn item(queued: &Queued) -> Item {
             cut: vec![queued.text.clone()],
             ..Item::default()
         },
-        Source::ReplyCheck { requires_approval } => Item {
+        Source::ReplyCheck {
+            requires_approval, ..
+        } => Item {
             images,
             note: true,
             requires_approval: *requires_approval,
@@ -2673,10 +2676,11 @@ impl Brain {
         let mut answers = Vec::new();
         for queued in items {
             match &queued.source {
+                Source::ReplyCheck { answers: prior, .. }
+                | Source::Resume { answers: prior, .. } => add_answers(&mut answers, prior.clone()),
                 Source::Message { id, .. } if !id.is_empty() => {
                     add_answers(&mut answers, vec![id.clone()]);
                 }
-                Source::Resume { answers: prior, .. } => add_answers(&mut answers, prior.clone()),
                 Source::Spawn(r) => {
                     if let Some(record) = self.state.spawns.get(&r.spawn) {
                         // A subagent told during a later turn answers that

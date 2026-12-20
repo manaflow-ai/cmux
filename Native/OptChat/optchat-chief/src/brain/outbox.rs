@@ -341,6 +341,15 @@ fn coalescing_preserves_the_audience_of_each_answer() {
         assert!(crate::pacing::coalesce(&mut queue).is_empty());
         assert_eq!(queue.len(), 2);
     }
+    // Top-level fallbacks must retain their original explicit target
+    // semantics even through link-preview retries.
+    for key in ["send-1:top", "send-1:top:text", "reply-chat-top-2"] {
+        for (a, b) in [("send-2", key), (key, "send-2")] {
+            let mut queue = vec![answer(a, None), answer(b, None)];
+            assert!(crate::pacing::coalesce(&mut queue).is_empty());
+            assert_eq!(queue.len(), 2);
+        }
+    }
     for id in [None, Some("q")] {
         let mut queue = vec![answer("first", id), answer("second", id)];
         assert_eq!(crate::pacing::coalesce(&mut queue).len(), 1);

@@ -14,6 +14,12 @@ use crate::state::OutboxEntry;
 /// The longest wait between two tries of one refused message.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
+/// A reply that lost its thread is still addressed to a particular
+/// line. A link preview retry adds a trailing ":text" to the key.
+pub(crate) fn explicit_target(key: &str) -> bool {
+    key.starts_with("reply-") || key.trim_end_matches(":text").ends_with(":top")
+}
+
 /// Merges each run of equally addressed, untried `message.send` entries of one conversation into
 /// the first: its key, the texts joined by a blank line. An entry already tried
 /// keeps its content (a retry under its key must send the same text), and an
@@ -28,6 +34,8 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
             && entries[i].pending_media.is_empty()
             && entries[i + 1].pending_media.is_empty()
             && entries[i].conversation == entries[i + 1].conversation
+            && !explicit_target(&entries[i].idempotency_key)
+            && !explicit_target(&entries[i + 1].idempotency_key)
             // Relay replies are returned by exact answer ID. Never let a
             // separate Home post inherit that audience or hide its answer.
             && matches!((&entries[i].op, &entries[i + 1].op),

@@ -275,3 +275,43 @@ fn upgrade_rechecks_old_pending_reports_before_nudging_the_user() {
         assert!(h.brain.awaiting_replies().is_empty());
     }
 }
+
+#[test]
+fn a_retry_followed_by_a_live_correction_answers_both_exact_ids() {
+    let mut h = Harness::new(says(vec!["NO_REPLY", "I finished both requests."]));
+    h.agents.inner.lock().unwrap().steering = true;
+    h.connect();
+    let first = h.say("user_local", "Check the build.");
+    h.settle_posts();
+    h.agents.hold(true);
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.step_to_prompts(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .and_then(|t| t.session_id.as_ref())
+        .is_none()
+    {
+        assert!(std::time::Instant::now() < deadline, "retry did not start");
+        h.poll_step();
+    }
+    let second = h.say("user_local", "Check the tests too.");
+    h.agents.wait_steers(1);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    fire(&mut h);
+    assert_eq!(prompts(&h).len(), 2);
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert_eq!(posted(&h), ["I finished both requests."]);
+    let owner = h.owner.lock().unwrap();
+    let ids = [first.id, second.id];
+    let combined = owner.ops.iter().any(|(_, op)| {
+        matches!(op, cmux_conversation::Op::MessageSend { answers, parts, .. }
+            if answers == &ids && matches!(parts.first(), Some(cmux_conversation::Part::Text { .. })))
+    });
+    assert!(combined, "{:?}", owner.ops);
+}

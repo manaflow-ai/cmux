@@ -328,6 +328,7 @@ impl Brain {
                 ),
                 &files,
             );
+            self.note_message_root(&message);
             if let Some(target) = crate::membership::thread_target(summary, &message) {
                 self.reply_threads.insert(message.id.clone(), target);
             }

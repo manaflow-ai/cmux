@@ -215,6 +215,12 @@ fn check_silent_close(h: &Harness, chat: &str, answers: &[String]) {
     } else {
         &owner.stores[chat].ops
     };
+    for (_, op) in ops {
+        if let Op::MessageSend { parts, .. } = op {
+            cmux_conversation::validate_parts(parts)
+                .expect("the conversation owner must accept this payload");
+        }
+    }
     let count=ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{parts,answers:a,answers_pending,..}
         if a==answers && answers_pending.is_empty() && matches!(parts.as_slice(),[Part::Work{status:WorkStatus::Done,..}]))).count();
     assert_eq!(count, 1, "{ops:?}");
@@ -259,6 +265,21 @@ fn answering_an_older_home_report_cannot_dismiss_a_newer_owner_watchdog() {
         .iter()
         .position(|(_, t)| t.starts_with("[a1] "))
         .expect("first report") as u64;
+    check_owner_still_owed(h, line);
+}
+
+#[test]
+fn answering_a_parentless_line_cannot_dismiss_a_newer_owner_watchdog() {
+    let mut h = Harness::new(no_reply());
+    h.connect();
+    let line = h
+        .chat
+        .append(optchat_core::Kind::Note, "Background notification")
+        .unwrap();
+    check_owner_still_owed(h, line);
+}
+
+fn check_owner_still_owed(mut h: Harness, line: u64) {
     let n = prompts(&h).len();
     h.agents.hold(true);
     let id = h.say("user_local", "Please answer this new question.").id;
@@ -287,4 +308,30 @@ fn answering_an_older_home_report_cannot_dismiss_a_newer_owner_watchdog() {
         owed.iter().any(|r| r.id == id),
         "new question lost: {owed:?}"
     );
+}
+
+#[test]
+fn a_side_assignment_remembers_its_original_root_after_reply_and_restart() {
+    let mut h = Harness::new(no_reply());
+    h.connect();
+    let side = "conv_side";
+    h.add_side(side, "user_local");
+    let root = h.post_side(side, "user_local", "Root");
+    let parent = h.post_side(side, "user_local", "Nested request");
+    {
+        let mut owner = h.owner.lock().unwrap();
+        let store = owner.stores.get_mut(side).unwrap();
+        store.messages[1].thread_root = Some(root.id.clone());
+    }
+    h.wake(&[(side, parent.seq)]);
+    h.settle_posts();
+    assert!(
+        h.log()
+            .iter()
+            .any(|(_, line)| line.contains("Nested request")),
+        "{:?}",
+        h.log()
+    );
+    let h = restart_child_harness(h);
+    assert_eq!(h.brain.state().root_of(&parent.id), root.id);
 }
