@@ -169,7 +169,32 @@ function matchingBrace(source: string, open: number): number {
   return source.length;
 }
 
-function parseRules(source: string, start = 0, end = source.length, context = ""): Rule[] {
+function createLineLookup(source: string): (offset: number) => number {
+  const starts: number[] = [0];
+  let nl = source.indexOf("\n");
+  while (nl !== -1) {
+    starts.push(nl + 1);
+    nl = source.indexOf("\n", nl + 1);
+  }
+  return (offset: number) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (starts[mid]! <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+}
+
+function parseRules(
+  source: string,
+  lineOf: (offset: number) => number,
+  start = 0,
+  end = source.length,
+  context = "",
+): Rule[] {
   const rules: Rule[] = [];
   let cursor = start;
   while (cursor < end) {
@@ -177,12 +202,12 @@ function parseRules(source: string, start = 0, end = source.length, context = ""
     if (open < 0 || open >= end) break;
     const close = Math.min(matchingBrace(source, open), end - 1);
     const prelude = source.slice(cursor, open).trim();
-    if (prelude.startsWith("@")) rules.push(...parseRules(source, open + 1, close, `${context}${prelude};`));
+    if (prelude.startsWith("@")) rules.push(...parseRules(source, lineOf, open + 1, close, `${context}${prelude};`));
     else if (prelude)
       rules.push({
         selector: prelude,
         body: source.slice(open + 1, close),
-        line: source.slice(0, cursor).split("\n").length,
+        line: lineOf(cursor),
         context,
       });
     cursor = close + 1;
@@ -229,28 +254,28 @@ function revealDeclarations(body: string): Set<string> {
 }
 
 function cssRules(source: string): Rule[] {
-  return parseRules(withoutComments(source));
+  const cleaned = withoutComments(source);
+  return parseRules(cleaned, createLineLookup(cleaned));
 }
 
 /** Returns every hover reveal that has no matching popup-open reveal. */
 export function findHoverRevealViolations(source: string, file = ""): HoverRevealViolation[] {
+  // withoutComments replaces comments with spaces, so a stylesheet without ":hover" cannot contain a hover reveal.
+  if (!source.includes(":hover")) return [];
   const rules = cssRules(source);
-  const all = rules.flatMap((rule) =>
-    splitSelectorList(rule.selector).map((selector) => `${rule.context}|${normalized(selector)}`),
-  );
   const revealed = new Map<string, Set<string>>();
+  const activeRules: { rule: Rule; declarations: Set<string>; selectors: string[] }[] = [];
   for (const rule of rules) {
     const declarations = revealDeclarations(rule.body);
     if (declarations.size === 0) continue;
-    for (const selector of splitSelectorList(rule.selector))
-      revealed.set(`${rule.context}|${normalized(selector)}`, declarations);
+    const selectors = splitSelectorList(rule.selector);
+    activeRules.push({ rule, declarations, selectors });
+    for (const selector of selectors) revealed.set(`${rule.context}|${normalized(selector)}`, declarations);
   }
 
   const violations: HoverRevealViolation[] = [];
-  for (const rule of rules) {
-    const declarations = revealDeclarations(rule.body);
-    if (declarations.size === 0) continue;
-    for (const selector of splitSelectorList(rule.selector)) {
+  for (const { rule, declarations, selectors } of activeRules) {
+    for (const selector of selectors) {
       // A reveal is a :hover with a descendant or sibling somewhere after it. The search is not
       // anchored, so a nested :is(:hover, :focus-within) .actions counts too (its test covers it).
       const hoverIndex = selector.indexOf(":hover");
@@ -261,11 +286,7 @@ export function findHoverRevealViolations(source: string, file = ""): HoverRevea
       const within = normalized(selector.replace(/:hover\b/g, "[data-popup-within]"));
       const kept = [expected, within].some((candidate) => {
         const popupDeclarations = revealed.get(`${rule.context}|${candidate}`);
-        return (
-          all.includes(`${rule.context}|${candidate}`) &&
-          !!popupDeclarations &&
-          [...declarations].every((declaration) => popupDeclarations.has(declaration))
-        );
+        return !!popupDeclarations && [...declarations].every((declaration) => popupDeclarations.has(declaration));
       });
       if (!kept) violations.push({ line: rule.line, selector: normalizedSelector, expected, file });
     }

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest"
 import type { Env } from "../src/env.ts"
-import { group, runInDurableObject, sha, signIn, testEnv, urlFor, worker, type Who } from "./home-attachments-support.ts"
+import { group, patternBytes, runInDurableObject, sha, signIn, testEnv, urlFor, worker, type Who } from "./home-attachments-support.ts"
 
 const MiB = 1024 * 1024
 /** A zone whose request limit (1 MB) is below the 32 MiB part: every part goes direct. */
@@ -30,15 +30,16 @@ const counted = (calls: Array<string>) => {
 
 const ask = async (who: Who, conversation: string, body: Uint8Array, over: Record<string, unknown> = {}) => {
   const { handleAttachmentIntent } = await import("../src/home-attachments.ts")
+  const hash = typeof over.sha256 === "string" ? over.sha256 : sha(body)
   const res = await handleAttachmentIntent(
     new Request("https://api.test/v1/home/attachments/intent", {
       method: "POST",
       headers: { authorization: `Bearer ${who.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ conversation, sha256: sha(body), byte_count: body.byteLength, mime_type: "application/octet-stream", name: "big.bin", multipart: true, ...over })
+      body: JSON.stringify({ conversation, sha256: hash, byte_count: body.byteLength, mime_type: "application/octet-stream", name: "big.bin", multipart: true, ...over })
     }),
     small
   )
-  return { status: res.status, json: (await res.json()) as any }
+  return { status: res.status, json: (await res.json()) as any, hash }
 }
 
 /** Asks the Worker for each part's URL, then lands the bytes as the client's PUT would (on the bucket binding: tests have no S3 endpoint). */
@@ -79,7 +80,7 @@ describe("Home attachments: parts over the Worker's request limit go straight to
   it("each part gets a presigned UploadPart URL; the completion hashes the object back in steps of the same bounded R2 calls, then stores it", async () => {
     const alice = await signIn("att-direct-alice")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * MiB + 17).map((_, i) => i % 251)
+    const body = patternBytes(32 * MiB + 17, 251)
     const r = await ask(alice, id, body)
     expect(r.status).toBe(200)
     expect(r.json.value).toMatchObject({ state: "upload", mode: "multipart", transport: "direct", part_size: 32 * MiB, part_count: 2 })
@@ -105,8 +106,8 @@ describe("Home attachments: parts over the Worker's request limit go straight to
     // The first call joins the parts (one R2 call), then every call reads one bounded range.
     expect(steps[0]).toBe("bucket.resumeMultipartUpload,upload.complete,bucket.get")
     expect(new Set(steps.slice(1))).toEqual(new Set(["bucket.get"]))
-    const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, sha(body))).json.value.url)).arrayBuffer())
-    expect([downloaded.byteLength, sha(downloaded)]).toEqual([body.byteLength, sha(body)])
+    const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, r.hash)).json.value.url)).arrayBuffer())
+    expect([downloaded.byteLength, sha(downloaded)]).toEqual([body.byteLength, r.hash])
     expect((await complete(alice, id, r.json.value.slot, parts)).status).toBe(403)
   })
 
@@ -165,21 +166,21 @@ describe("Home attachments: a direct completion recovers from lost answers and t
   it("the last step's owner commit took effect and lost its answer: the file is stored, and a retry is refused (the slot is used) without touching it", async () => {
     const alice = await signIn("att-direct-commit-lost")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * MiB + 9).map((_, i) => (i * 3) % 241)
+    const body = patternBytes(32 * MiB + 9, 241, 3)
     const r = await ask(alice, id, body)
     const parts = await sendParts(id, r.json.value, body)
     const lost = ownerWith(small, { commitAttachment: async (stub, ...args) => { await stub.commitAttachment(...args); throw new Error("Network connection lost.") } })
     await expect(run(alice, id, r.json.value.slot, parts, lost)).rejects.toThrow("Network connection lost.")
     const again = await run(alice, id, r.json.value.slot, parts)
     expect([again.status, again.json.error?.code]).toEqual([403, "attachment.slot_invalid"])
-    const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, sha(body))).json.value.url)).arrayBuffer())
-    expect(sha(downloaded)).toBe(sha(body))
+    const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, r.hash)).json.value.url)).arrayBuffer())
+    expect(sha(downloaded)).toBe(r.hash)
   })
 
   it("the owner commit failed before it took effect: completing again commits the verified object", async () => {
     const alice = await signIn("att-direct-commit-failed")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * MiB + 11).map((_, i) => (i * 7) % 233)
+    const body = patternBytes(32 * MiB + 11, 233, 7)
     const r = await ask(alice, id, body)
     const parts = await sendParts(id, r.json.value, body)
     const failed = ownerWith(small, { commitAttachment: async () => { throw new Error("owner unreachable") } })
@@ -191,7 +192,7 @@ describe("Home attachments: a direct completion recovers from lost answers and t
   it("R2's join fails transiently with no object yet: 503 retryable, the upload stays, and completing again stores the file", async () => {
     const alice = await signIn("att-direct-join-transient")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * MiB + 13).map((_, i) => (i * 11) % 229)
+    const body = patternBytes(32 * MiB + 13, 229, 11)
     const r = await ask(alice, id, body)
     const parts = await sendParts(id, r.json.value, body)
     const flaky = bucketWith(small, {
@@ -211,7 +212,7 @@ describe("Home attachments: a direct completion recovers from lost answers and t
   it("a part whose presigned PUT finished after the slot's expiry: within the upload grace the next part's URL is granted and completing stores the file", async () => {
     const alice = await signIn("att-direct-past-expiry")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * MiB + 19).map((_, i) => (i * 17) % 223)
+    const body = patternBytes(32 * MiB + 19, 223, 17)
     const r = await ask(alice, id, body)
     const parts = await sendParts(id, r.json.value, body)
     // A part's URL was signed before the expiry and R2 took its slow PUT after it: the slot is past its time, inside the grace.
@@ -226,14 +227,14 @@ describe("Home attachments: a direct completion recovers from lost answers and t
     expect(lateJson.value.expires_at).toBeGreaterThan(Date.now())
     const done = await run(alice, id, r.json.value.slot, parts)
     expect([done.status, done.json.value?.state, done.json.error?.code]).toEqual([200, "stored", undefined])
-    const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, sha(body))).json.value.url)).arrayBuffer())
-    expect(sha(downloaded)).toBe(sha(body))
+    const downloaded = new Uint8Array(await (await worker.fetch((await urlFor(alice, id, r.hash)).json.value.url)).arrayBuffer())
+    expect(sha(downloaded)).toBe(r.hash)
   })
 
   it("a read-back step whose R2 get fails or whose body stream errors answers 503 retryable, and completing again stores the file", async () => {
     const alice = await signIn("att-direct-readback-transient")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * MiB + 15).map((_, i) => (i * 13) % 227)
+    const body = patternBytes(32 * MiB + 15, 227, 13)
     const r = await ask(alice, id, body)
     const parts = await sendParts(id, r.json.value, body)
     const throwing = bucketWith(small, { get: async () => { throw new Error("get: We encountered an internal error. Please try again. (10001)") } })

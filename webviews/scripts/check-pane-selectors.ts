@@ -8,17 +8,9 @@
 // A lookup inside a function Playwright runs in the page (page.evaluate, waitForFunction,
 // addInitScript) cannot see an import: pass the constant in as the function's argument.
 import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import type * as ts from "typescript";
-
-const require = createRequire(import.meta.url);
-let tsModule: typeof import("typescript") | undefined;
-function getTs(): typeof import("typescript") {
-  tsModule ??= require("typescript") as typeof import("typescript");
-  return tsModule;
-}
+import { lineNumberAt, parseOxc, stringLikeText, walkOxc, type OxcNode } from "./oxcAst";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -83,23 +75,57 @@ function escapeRegex(value: string): string {
 }
 
 /**
- * Sound raw-source pre-filter derived from `owned`: normalizeSelector() never alters characters inside
- * contiguous `[\w-]+` tokens, so any string matching a selector in `owned` must contain that selector's
- * longest `[\w-]+` token verbatim (unless decoded from a character/line-continuation escape).
+ * Sound raw-source pattern for a normalized selector `key`: matches every raw JS/TS string or
+ * template body (without character/line-continuation escapes) that `normalizeSelector()` can turn
+ * into `key`. Accounts for optional/escaped quotes in `[k="v"]` (`[k=v]`, `[k='v']`, `[k=\"v\"]`),
+ * flexible spacing around combinators (`>`, `+`, `~`), and collapsed whitespace. Strictly linear
+ * (no nested quantifiers).
  */
-function buildSelectorHint(owned: Map<string, OwnedSelector>): RegExp | null {
-  const anchors = new Set<string>();
-  for (const key of owned.keys()) {
-    const tokens = key.match(/[\w-]+/g);
-    if (!tokens || tokens.length === 0) return null;
-    let longest = tokens[0]!;
-    for (const token of tokens) {
-      if (token.length > longest.length) longest = token;
+function selectorRawPattern(key: string): string {
+  let out = "";
+  let i = 0;
+  while (i < key.length) {
+    // Normalized combinator: " > ", " + ", " ~ " -> \s*[>+~]\s*
+    if (
+      key[i] === " " &&
+      i + 2 < key.length &&
+      (key[i + 1] === ">" || key[i + 1] === "+" || key[i + 1] === "~") &&
+      key[i + 2] === " "
+    ) {
+      out += `(?:\\s|\\\\[tnrfv])*${escapeRegex(key[i + 1]!)}(?:\\s|\\\\[tnrfv])*`;
+      i += 3;
+      continue;
     }
-    anchors.add(escapeRegex(longest));
+    // Normalized attribute selector: [name="value"] -> \[name=\\?["']?<value>\\?["']?\]
+    if (key[i] === "[") {
+      const attrMatch = /^\[([\w-]+)="([^\]"]*)"\]/.exec(key.slice(i));
+      if (attrMatch) {
+        const attrName = escapeRegex(attrMatch[1]!);
+        const attrValue = selectorRawPattern(attrMatch[2]!);
+        out += `\\[${attrName}=\\\\?["']?${attrValue}\\\\?["']?\\]`;
+        i += attrMatch[0].length;
+        continue;
+      }
+    }
+    if (key[i] === " ") {
+      out += "(?:\\s|\\\\[tnrfv])+";
+      i += 1;
+      continue;
+    }
+    out += escapeRegex(key[i]!);
+    i += 1;
   }
-  if (anchors.size === 0) return null;
-  return new RegExp(`(?:${[...anchors].join("|")})|${ASCII_CHAR_ESCAPE.source}`);
+  return out;
+}
+
+function buildSelectorHint(owned: Map<string, OwnedSelector>): RegExp | null {
+  if (owned.size === 0) return null;
+  const patterns: string[] = [];
+  for (const key of owned.keys()) {
+    if (!key) return null;
+    patterns.push(selectorRawPattern(key));
+  }
+  return new RegExp(`(?:${patterns.join("|")})|${ASCII_CHAR_ESCAPE.source}`);
 }
 
 function rawSelectorsWithHint(
@@ -110,20 +136,18 @@ function rawSelectorsWithHint(
 ): RawSelector[] {
   if (owned.size === 0) return [];
   if (hint !== null && !hint.test(text)) return [];
-  const tsRuntime = getTs();
-  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, tsRuntime.ScriptKind.TSX);
+  const source = parseOxc(file, text, "tsx");
   const found: RawSelector[] = [];
-  const visit = (node: ts.Node) => {
-    if (tsRuntime.isStringLiteral(node) || tsRuntime.isNoSubstitutionTemplateLiteral(node)) {
-      const owner = owned.get(normalizeSelector(node.text));
+  walkOxc(source.program as unknown as OxcNode, (node) => {
+    const literal = stringLikeText(node);
+    if (literal !== undefined) {
+      const owner = owned.get(normalizeSelector(literal));
       if (owner) {
-        const start = node.getStart(source);
-        found.push({ file, line: source.getLineAndCharacterOfPosition(start).line + 1, start, end: node.end, owner });
+        const start = node.start;
+        found.push({ file, line: lineNumberAt(source, start), start, end: node.end, owner });
       }
     }
-    tsRuntime.forEachChild(node, visit);
-  };
-  visit(source);
+  });
   return found;
 }
 

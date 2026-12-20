@@ -7,7 +7,13 @@
 //! recompiled acpmux, about half of a daemon edit's build. cmux-tui-core
 //! re-exports the three modules, so its paths are unchanged.
 
+#[cfg(feature = "snapshot")]
+pub mod color_overrides;
+#[cfg(feature = "snapshot")]
+pub mod colors_wire;
 pub mod net_keepalive;
+#[cfg(feature = "snapshot")]
+pub mod snapshot_wire;
 pub mod terminal_host;
 pub mod terminal_host_protocol;
 

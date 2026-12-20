@@ -72,6 +72,7 @@ dependencies = [
  "cmux-presence",
  "cmux-process",
  "cmux-pty",
+ "cmux-redact",
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
@@ -3149,8 +3150,14 @@ dependencies = [
 name = "cmux-redact"
 version = "0.1.0"
 dependencies = [
- "acpmux",
+ "aho-corasick",
+ "base64 0.22.1",
+ "cmux-embed",
+ "memchr",
+ "regex",
+ "serde",
  "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -3667,7 +3674,8 @@ dependencies = [
  "cmux-json",
  "cmux-remote",
  "cmux-remote-protocol",
- "cmux-tui-core",
+ "cmux-terminal-host-protocol",
+ "cmux-tui-util",
  "cmux-wg",
  "getrandom 0.3.4",
  "ghostty-vt",
@@ -3696,6 +3704,7 @@ dependencies = [
  "anyhow",
  "cmux-pty",
  "getrandom 0.3.4",
+ "ghostty-vt",
  "serde",
  "socket2",
 ]

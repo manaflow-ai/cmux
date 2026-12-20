@@ -77,29 +77,38 @@ def main(argv: list[str]) -> int:
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     findings = []
     pkgs = packages(root)
+    root_str = str(root)
+    root_prefix = root_str.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
     for package in pkgs:
         if not package.is_dir():
             continue
-        swift_paths: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(package):
-            dirnames[:] = [d for d in dirnames if d != ".build"]
+        swift_paths: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(str(package)):
+            dirnames[:] = [
+                d for d in dirnames
+                if d != ".build" and not d.endswith(".xcstrings.d")
+            ]
             for fname in filenames:
                 if fname.endswith(".swift"):
-                    swift_paths.append(Path(dirpath) / fname)
-        for path in sorted(swift_paths):
-            raw = path.read_bytes()
+                    swift_paths.append(os.path.join(dirpath, fname))
+        swift_paths.sort()
+        for full in swift_paths:
+            with open(full, "rb") as handle:
+                raw = handle.read()
             if b"#if" not in raw or b"import" not in raw or (b"Testing" not in raw and b"XCTest" not in raw):
                 continue
             text = raw.decode("utf-8", errors="replace")
             if "\r" in text:
                 text = text.replace("\r\n", "\n").replace("\r", "\n")
+            rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root_str)
             seen = set()
             for number, module in scan(text):
                 if module in seen:
                     continue
                 seen.add(module)
                 findings.append(
-                    f"{path.relative_to(root)}:{number}: uses {module} outside every #if, but imports it only "
+                    f"{rel}:{number}: uses {module} outside every #if, but imports it only "
                     f"inside one: Linux builds this package ({LIST}) and fails there; import {module} outside the #if"
                 )
     for finding in findings:

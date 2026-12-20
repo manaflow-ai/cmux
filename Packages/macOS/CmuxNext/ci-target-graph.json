@@ -1838,7 +1838,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextActions",
-        "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextSettings",
@@ -2197,7 +2196,6 @@
         "CCmuxAppFFI",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextMobile",
         "CmuxNextSettings"
       ],
@@ -2613,7 +2611,6 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextHistory"
       ],
       "packages": []

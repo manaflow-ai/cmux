@@ -330,6 +330,8 @@ cmux-tui/crates/cmux-rd-link/Cargo.toml
 cmux-tui/crates/cmux-rd-link/src/**
 cmux-tui/crates/cmux-rd-proto/Cargo.toml
 cmux-tui/crates/cmux-rd-proto/src/**
+cmux-tui/crates/cmux-redact/Cargo.toml
+cmux-tui/crates/cmux-redact/src/**
 cmux-tui/crates/cmux-relay-snapshot/Cargo.toml
 cmux-tui/crates/cmux-relay-snapshot/src/**
 cmux-tui/crates/cmux-relay/Cargo.toml

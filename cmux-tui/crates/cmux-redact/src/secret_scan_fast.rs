@@ -28,6 +28,7 @@ impl BitSet {
     }
 
     #[inline]
+    #[allow(clippy::indexing_slicing, reason = "len is bounded by BITSET_STACK_WORDS")]
     fn words(&self) -> &[u64] {
         match self {
             Self::Stack { words, len } => &words[..*len],
@@ -36,6 +37,7 @@ impl BitSet {
     }
 
     #[inline]
+    #[allow(clippy::indexing_slicing, reason = "len is bounded by BITSET_STACK_WORDS")]
     fn words_mut(&mut self) -> &mut [u64] {
         match self {
             Self::Stack { words, len } => &mut words[..*len],
@@ -152,6 +154,7 @@ pub(super) fn compile_set(patterns: &[String], translate: fn(&str) -> String) ->
 }
 
 /// Lookup table for `LABEL_RUN` (`[A-Za-z0-9_+/=-]`).
+#[allow(clippy::indexing_slicing, reason = "const loop b < 256 indexes [bool; 256]")]
 pub(super) const LABEL_RUN_CHAR: [bool; 256] = {
     let mut t = [false; 256];
     let mut b = 0usize;
@@ -164,6 +167,7 @@ pub(super) const LABEL_RUN_CHAR: [bool; 256] = {
 };
 
 /// Lookup table for `LABEL_RUN` boundary check (`[A-Za-z0-9_/.:@+=-]`).
+#[allow(clippy::indexing_slicing, reason = "const loop b < 256 indexes [bool; 256]")]
 pub(super) const LABEL_EDGE_CHAR: [bool; 256] = {
     let mut t = [false; 256];
     let mut b = 0usize;
@@ -178,6 +182,7 @@ pub(super) const LABEL_EDGE_CHAR: [bool; 256] = {
 
 /// Byte class lookup table for `[A-Za-z0-9+_-]{32,}=*` (high-entropy fallback).
 /// 0 = not in core class, 1 = upper, 2 = lower, 3 = digit, 4 = `+`/`_`/`-`.
+#[allow(clippy::indexing_slicing, reason = "const loop b < 256 indexes [u8; 256]")]
 pub(super) const ENTROPY_CLASS: [u8; 256] = {
     let mut t = [0u8; 256];
     let mut b = 0usize;
@@ -201,6 +206,7 @@ pub(super) const ENTROPY_CLASS: [u8; 256] = {
 
 /// Merges closed intervals `[start, end]` into sorted disjoint closed intervals so
 /// `point_in_merged(p)` matches `spans.iter().any(|s| s.start <= p && p <= s.end)` in O(log S).
+#[allow(clippy::indexing_slicing, reason = "windows(2) always yields length-2 slices")]
 pub(super) fn merge_closed_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     if spans.len() <= 1 {
         return spans;
@@ -224,12 +230,14 @@ pub(super) fn merge_closed_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usiz
 }
 
 #[inline]
+#[allow(clippy::indexing_slicing, reason = "guarded by idx > 0 where idx <= merged.len()")]
 pub(super) fn point_in_merged(merged: &[Range<usize>], point: usize) -> bool {
     let idx = merged.partition_point(|s| s.start <= point);
     idx > 0 && point <= merged[idx - 1].end
 }
 
 #[inline]
+#[allow(clippy::indexing_slicing, reason = "guarded by idx > 0 where idx <= data.len()")]
 pub(super) fn inside_data(data: &[Range<usize>], r: &Range<usize>) -> bool {
     if data.is_empty() {
         return false;
@@ -270,6 +278,7 @@ pub(super) fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
 /// Merged line windows around every match of `ac`. Each triggered line is expanded by 1 byte on
 /// each side (to keep adjacent `\n` boundaries intact for `(?:^|[^\w-])` and `(?:[^\w-]|$)`),
 /// and overlapping/touching windows are merged so consecutive triggered lines stay in one slice.
+#[allow(clippy::indexing_slicing, reason = "pos/abs_start/abs_end are bounded by bytes.len()")]
 pub(super) fn line_windows(ac: &AhoCorasick, bytes: &[u8]) -> Vec<Range<usize>> {
     let mut windows: Vec<Range<usize>> = Vec::new();
     let mut pos = 0usize;
@@ -296,6 +305,10 @@ pub(super) fn line_windows(ac: &AhoCorasick, bytes: &[u8]) -> Vec<Range<usize>> 
 
 /// Stride-32 scan for `[A-Za-z0-9+_-]{32,}=*` runs that hold at least one uppercase letter, one
 /// lowercase letter, and three digits, invoking `on_candidate` for each qualifying byte range.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "pos + 31 < len and start/end/full_end are bounded by len; ENTROPY_CLASS has 256 entries"
+)]
 pub(super) fn scan_entropy_candidates(bytes: &[u8], mut on_candidate: impl FnMut(Range<usize>)) {
     let len = bytes.len();
     let mut pos = 0usize;

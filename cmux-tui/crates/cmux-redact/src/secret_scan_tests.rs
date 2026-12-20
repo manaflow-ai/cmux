@@ -307,7 +307,7 @@ struct CorpusRule {
 #[test]
 fn nosey_parker_examples_are_caught_and_its_negatives_left_alone() {
     let corpus: Corpus =
-        serde_json::from_str(include_str!("../rules/secrets/noseyparker-examples.json"))
+        serde_json::from_str(include_str!("../../acpmux/rules/secrets/noseyparker-examples.json"))
             .expect("noseyparker-examples.json parses");
     let decode = |s: &str| {
         let bytes = base64::engine::general_purpose::STANDARD.decode(s).expect("base64");

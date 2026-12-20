@@ -115,7 +115,7 @@ enum SettingsSearchIndex {
         add("appearance", appearance, [.appearance], Self.appearance, ["light", "dark", "system", "mode", "theme", "look"])
         add("appearance.accent", String(localized: "Accent color"), in: appearance, [.appearance, .accentColor], Self.appearance,
             ["tint", "colour", "color"])
-        add("appearance.appIcon", String(localized: "App Icon"), in: appearance, [.appearance, .appIcon], Self.appearance,
+        add("appearance.appIcon", String(localized: "App Icon"), in: appearance, [.appearance], Self.appearance,
             ["home screen", "alternate", "logo", "tinted", "clear", "mono"])
         if available.matchMacTheme {
             add("appearance.matchMac", String(localized: "Match Mac theme"), in: appearance, [.appearance], Self.appearance, ["theme", "mac"])

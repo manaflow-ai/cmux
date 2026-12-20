@@ -28,6 +28,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 TABLE = ROOT / ".github" / "checkout-lean.json"
@@ -43,7 +49,7 @@ def table() -> dict:
 def blob_none_checkouts():
     """(workflow, job, step index, with) for every actions/checkout step with filter blob:none."""
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for job_id, job in (doc.get("jobs") or {}).items():
             for i, step in enumerate((job or {}).get("steps") or []):
                 uses = str((step or {}).get("uses") or "")
@@ -128,7 +134,7 @@ class CheckoutLeanTest(unittest.TestCase):
     def test_ci_web_validation_jobs_keep_sparse_blob_none_checkouts(self):
         """ci-web.yml validation jobs avoid full-tree checkouts while keeping every
         shared Bun cache lockfile and required external input in their sparse patterns."""
-        doc = yaml.safe_load((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
         shared_locks = (
             "/web/bun.lock",
             "/webviews/bun.lock",
@@ -145,20 +151,45 @@ class CheckoutLeanTest(unittest.TestCase):
                 "/web/",
                 "/config/iroh/managed-relay-catalog.json",
                 "/workers/presence/src/generated/managedRelayCatalog.ts",
+                "/workers/presence/src/routePrivacy.ts",
+                "/workers/cmux-vm/src/egress-allowlist.ts",
+                "/images/cmux-vm/auto-roll.ts",
                 *shared_locks[1:],
             ),
             "webviews-typecheck": (
+                "/.gitignore",
                 "/.gitmodules",
                 "/.github/actions/",
                 "/.node-version",
                 "/scripts/ci/",
+                "/scripts/web_lint_prepush.py",
                 "/webviews/",
                 "/schemas/",
+                "/config/vite-plus/",
+                "/clients/ts/cloud/src/generated.ts",
+                "/Resources/markdown-viewer/",
+                "/web/data/model-catalog/",
+                "/web/services/upstreamError.ts",
+                "/examples/gallery/gallery.json",
+                "/examples/setups/",
                 "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
+                "/Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/",
+                "/first-party-apps/widget-calendar/preview/scenes.json",
+                "/first-party-apps/widget-projects/preview/scenes.json",
+                "/first-party-apps/widget-weather/preview/scenes.json",
+                "/design/icons/neko-candidates/",
                 "/release-notes/next/highlights/",
                 "/cmux-tui/rust-toolchain.toml",
+                "/cmux-tui/spec/page-router.json",
                 "/cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+                "/cmux-tui/crates/acpmux/src/agent_text_cases.json",
+                "/cmux-tui/crates/acpmux/src/tool_mention_cases.json",
+                "/cmux-tui/crates/acpmux-book/src/translate/fixtures/",
+                "/cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
                 "/cmux-tui/crates/cmux-github-refs/",
+                "/cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json",
+                "/cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json",
                 shared_locks[0],
                 *shared_locks[2:],
             ),
@@ -217,7 +248,70 @@ class CheckoutLeanTest(unittest.TestCase):
         wt_entries = patterns(wt_opts) or []
         self.assertIn("!/cmux-next-ios/", wt_entries)
         self.assertIn("!/webviews/", wt_entries)
-        self.assertIn("/webviews/bun.lock", wt_entries)
+        for required in (
+            "/webviews/bun.lock",
+            "/webviews/src/pages/certificate/styles.css",
+            "/cmux-next-ios/.gitignore",
+            "/docs/assets/main-first-image.png",
+            "/docs/configuration.md",
+            "/docs/chief-setup-prompts.md",
+            "/docs/cmux-next/guide/",
+            "/docs/cmux-next/start.md",
+            "/plans/cmux-next/action-surfaces.json",
+            "/plans/cmux-next/docs-DESIGN.md",
+        ):
+            self.assertIn(required, wt_entries)
+
+    def test_sparse_checkout_jobs_calling_fast_gate_webviews_checks_include_web_lint_prepush(self):
+        """Any sparse-checkout job running fast_gate_webviews_checks.py must check out
+        /scripts/web_lint_prepush.py, which fast_gate_webviews_checks.py imports."""
+        checked = 0
+        for wf_path in sorted(WORKFLOWS.glob("*.y*ml")):
+            raw = wf_path.read_text(encoding="utf-8")
+            if "fast_gate_webviews_checks.py" not in raw:
+                continue
+            doc = _safe_load_yaml(raw) or {}
+            for job_id, job in (doc.get("jobs") or {}).items():
+                steps = (job or {}).get("steps") or []
+                if not any("fast_gate_webviews_checks.py" in str((s or {}).get("run") or "") for s in steps):
+                    continue
+                for step in steps:
+                    if not isinstance(step, dict):
+                        continue
+                    if not str(step.get("uses", "")).startswith("actions/checkout@"):
+                        continue
+                    opts = step.get("with") or {}
+                    if opts.get("repository") or opts.get("path"):
+                        continue
+                    entries = patterns(opts)
+                    if entries is None:
+                        continue
+                    checked += 1
+                    with self.subTest(workflow=wf_path.name, job=job_id):
+                        if is_allow_list(opts):
+                            covered = any(
+                                p in ("/scripts/web_lint_prepush.py", "scripts/web_lint_prepush.py", "/scripts/", "scripts/")
+                                for p in entries
+                            )
+                            self.assertTrue(
+                                covered,
+                                f"{wf_path.name} :: {job_id} invokes fast_gate_webviews_checks.py "
+                                f"with allow-list sparse-checkout missing /scripts/web_lint_prepush.py: {entries!r}",
+                            )
+                        else:
+                            excluded = any(
+                                p in ("!/scripts/", "!/scripts/web_lint_prepush.py")
+                                for p in entries
+                            )
+                            reincluded = any(
+                                p in ("/scripts/web_lint_prepush.py", "/scripts/")
+                                for p in entries
+                            )
+                            self.assertFalse(
+                                excluded and not reincluded,
+                                f"{wf_path.name} :: {job_id} excludes scripts/web_lint_prepush.py: {entries!r}",
+                            )
+        self.assertGreaterEqual(checked, 1, "expected at least ci-web.yml :: webviews-typecheck to be checked")
 
     def test_backend_relay_and_web_validation_jobs_keep_sparse_allow_lists(self):
         """High-frequency backend, relay, and web-validation jobs avoid full-tree checkouts
@@ -266,7 +360,7 @@ class CheckoutLeanTest(unittest.TestCase):
             },
         }
         for wf_name, jobs in checks.items():
-            doc = yaml.safe_load((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
+            doc = _safe_load_yaml((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
             for job_id, must_include in jobs.items():
                 with self.subTest(workflow=wf_name, job=job_id):
                     checkout = next(
@@ -351,7 +445,7 @@ class CheckoutLeanTest(unittest.TestCase):
             },
         }
         for wf_name, jobs in checks.items():
-            doc = yaml.safe_load((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
+            doc = _safe_load_yaml((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
             for job_id, must_include in jobs.items():
                 with self.subTest(workflow=wf_name, job=job_id):
                     checkout = next(
@@ -369,6 +463,276 @@ class CheckoutLeanTest(unittest.TestCase):
                     for pattern in must_include:
                         self.assertIn(pattern, entries)
 
+    def test_web_typecheck_sparse_checkout_covers_cross_dir_ts_imports(self):
+        """Every relative cross-directory module imported by web/ (and its transitive
+        relative imports) must be covered by ci-web.yml :: web-typecheck's sparse-checkout."""
+        import os
+
+        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        checkout = next(
+            step
+            for step in doc["jobs"]["web-typecheck"]["steps"]
+            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+        entries = patterns(checkout.get("with") or {}) or []
+        norm_entries = [p if p.startswith("/") else f"/{p}" for p in entries]
+
+        def covered(repo_rel: str) -> bool:
+            target = f"/{repo_rel}"
+            return any(
+                p == target or (p.endswith("/") and target.startswith(p))
+                for p in norm_entries
+            )
+
+        import_re = re.compile(
+            r"""(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\)|import\s+["']([^"']+)["'])"""
+        )
+        resolve_exts = (
+            "", ".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json",
+            "/index.ts", "/index.tsx", "/index.d.ts", "/index.js",
+        )
+        source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+        skip_dirs = {"node_modules", ".next", ".vercel", "dist", "build"}
+        web_root = (ROOT / "web").resolve()
+
+        def resolve_import(src_file: Path, spec: str) -> Path | None:
+            base = (src_file.parent / spec).resolve()
+            for ext in resolve_exts:
+                cand = Path(str(base) + ext)
+                if cand.is_file():
+                    try:
+                        cand.relative_to(ROOT)
+                    except ValueError:
+                        return None
+                    return cand
+            return None
+
+        external_refs: dict[str, list[str]] = {}
+        queue: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(web_root):
+            dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+            for filename in sorted(filenames):
+                if not filename.endswith(source_exts):
+                    continue
+                path = Path(dirpath) / filename
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for match in import_re.finditer(text):
+                    spec = next(g for g in match.groups() if g is not None)
+                    if not spec.startswith("."):
+                        continue
+                    target = resolve_import(path, spec)
+                    if target is None:
+                        continue
+                    try:
+                        target.relative_to(web_root)
+                        continue
+                    except ValueError:
+                        pass
+                    rel = target.relative_to(ROOT).as_posix()
+                    external_refs.setdefault(rel, []).append(
+                        f"{path.relative_to(ROOT).as_posix()} ({spec})"
+                    )
+                    queue.append(target)
+
+        # Follow transitive relative imports from resolved external modules too.
+        visited = set(external_refs)
+        while queue:
+            ext_file = queue.pop(0)
+            if ext_file.suffix not in source_exts:
+                continue
+            text = ext_file.read_text(encoding="utf-8", errors="ignore")
+            for match in import_re.finditer(text):
+                spec = next(g for g in match.groups() if g is not None)
+                if not spec.startswith("."):
+                    continue
+                target = resolve_import(ext_file, spec)
+                if target is None:
+                    continue
+                try:
+                    target.relative_to(web_root)
+                    continue
+                except ValueError:
+                    pass
+                rel = target.relative_to(ROOT).as_posix()
+                external_refs.setdefault(rel, []).append(
+                    f"{ext_file.relative_to(ROOT).as_posix()} ({spec})"
+                )
+                if rel not in visited:
+                    visited.add(rel)
+                    queue.append(target)
+
+        self.assertGreaterEqual(
+            len(external_refs),
+            4,
+            "expected web/ cross-directory TS imports to be discovered",
+        )
+        missing = [
+            f"/{rel} (imported by {', '.join(sorted(set(srcs)))})"
+            for rel, srcs in sorted(external_refs.items())
+            if not covered(rel)
+        ]
+        self.assertEqual(
+            missing,
+            [],
+            "ci-web.yml :: web-typecheck sparse-checkout is missing cross-directory "
+            "modules imported by web/:\n" + "\n".join(missing),
+        )
+
+    def test_webviews_typecheck_sparse_checkout_covers_cross_dir_imports(self):
+        """Every relative cross-directory module imported by webviews/ (and its transitive
+        relative imports) plus /.gitignore must be covered by ci-web.yml :: webviews-typecheck."""
+        import os
+
+        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        checkout = next(
+            step
+            for step in doc["jobs"]["webviews-typecheck"]["steps"]
+            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+        entries = patterns(checkout.get("with") or {}) or []
+        norm_entries = [p if p.startswith("/") else f"/{p}" for p in entries]
+        self.assertIn(
+            "/.gitignore",
+            norm_entries,
+            "ci-web.yml :: webviews-typecheck must check out /.gitignore so vp/oxlint skips node_modules/",
+        )
+
+        def covered(repo_rel: str) -> bool:
+            target = f"/{repo_rel}"
+            return any(
+                p == target or (p.endswith("/") and target.startswith(p))
+                for p in norm_entries
+            )
+
+        import_re = re.compile(
+            r"""(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\)|import\s+["']([^"']+)["'])"""
+        )
+        resolve_exts = (
+            "", ".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json",
+            "/index.ts", "/index.tsx", "/index.d.ts", "/index.js",
+        )
+        source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+        skip_dirs = {"node_modules", "dist", "build", ".vite"}
+        wv_root = (ROOT / "webviews").resolve()
+
+        def resolve_import(src_file: Path, spec: str) -> Path | None:
+            clean = spec.split("?", 1)[0].split("#", 1)[0]
+            base = (src_file.parent / clean).resolve()
+            for ext in resolve_exts:
+                cand = Path(str(base) + ext)
+                if cand.is_file():
+                    try:
+                        cand.relative_to(ROOT)
+                    except ValueError:
+                        return None
+                    return cand
+            return None
+
+        external_refs: dict[str, list[str]] = {}
+        queue: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(wv_root):
+            dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+            for filename in sorted(filenames):
+                if not filename.endswith(source_exts):
+                    continue
+                path = Path(dirpath) / filename
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for match in import_re.finditer(text):
+                    spec = next(g for g in match.groups() if g is not None)
+                    if not spec.startswith("."):
+                        continue
+                    target = resolve_import(path, spec)
+                    if target is None:
+                        continue
+                    try:
+                        target.relative_to(wv_root)
+                        continue
+                    except ValueError:
+                        pass
+                    rel = target.relative_to(ROOT).as_posix()
+                    external_refs.setdefault(rel, []).append(
+                        f"{path.relative_to(ROOT).as_posix()} ({spec})"
+                    )
+                    queue.append(target)
+
+        visited = set(external_refs)
+        while queue:
+            ext_file = queue.pop(0)
+            if ext_file.suffix not in source_exts:
+                continue
+            text = ext_file.read_text(encoding="utf-8", errors="ignore")
+            for match in import_re.finditer(text):
+                spec = next(g for g in match.groups() if g is not None)
+                if not spec.startswith("."):
+                    continue
+                target = resolve_import(ext_file, spec)
+                if target is None:
+                    continue
+                try:
+                    target.relative_to(wv_root)
+                    continue
+                except ValueError:
+                    pass
+                rel = target.relative_to(ROOT).as_posix()
+                external_refs.setdefault(rel, []).append(
+                    f"{ext_file.relative_to(ROOT).as_posix()} ({spec})"
+                )
+                if rel not in visited:
+                    visited.add(rel)
+                    queue.append(target)
+
+        self.assertGreaterEqual(
+            len(external_refs),
+            50,
+            "expected webviews/ cross-directory imports to be discovered",
+        )
+        missing = [
+            f"/{rel} (imported by {', '.join(sorted(set(srcs)))})"
+            for rel, srcs in sorted(external_refs.items())
+            if not covered(rel)
+        ]
+        self.assertEqual(
+            missing,
+            [],
+            "ci-web.yml :: webviews-typecheck sparse-checkout is missing cross-directory "
+            "modules imported by webviews/:\n" + "\n".join(missing),
+        )
+
+    def test_web_tests_sparse_checkout_covers_cited_next_docs_paths(self):
+        """Every repository file/folder cited in web/data/next-docs/pages.ts (verified by
+        web/tests/next-docs.test.ts) must remain present in ci-web.yml :: web-tests."""
+        pages_src = (ROOT / "web" / "data" / "next-docs" / "pages.ts").read_text(encoding="utf-8")
+        cited = re.findall(r'path:\s*"([^"]+)",\s*kind:\s*"(file|folder)"', pages_src)
+        self.assertGreaterEqual(len(cited), 20, "expected cited paths in web/data/next-docs/pages.ts")
+
+        own = wanted(self.table, "ci-web.yml", "web-tests")
+        drops = [p[1:] for p in own[1:] if p.startswith("!/")]
+        reincludes = [p for p in own[1:] if not p.startswith("!")]
+
+        missing = []
+        for rel, kind in cited:
+            target = f"/{rel}"
+            dropped = any(target.startswith(d) or f"{target}/" == d for d in drops)
+            if not dropped:
+                continue
+            if kind == "folder":
+                kept = any(
+                    r == target or r == f"{target}/" or r.startswith(f"{target}/")
+                    for r in reincludes
+                )
+            else:
+                kept = any(
+                    r == target or (r.endswith("/") and target.startswith(r))
+                    for r in reincludes
+                )
+            if not kept:
+                missing.append(f"{rel} ({kind})")
+        self.assertEqual(
+            missing,
+            [],
+            "ci-web.yml :: web-tests sparse-checkout drops paths verified by web/tests/next-docs.test.ts:\n"
+            + "\n".join(missing),
+        )
 
 def write() -> int:
     """Insert the table's patterns after `filter: blob:none` in each lean step that lacks them."""

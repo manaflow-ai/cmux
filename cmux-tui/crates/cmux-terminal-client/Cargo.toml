@@ -20,8 +20,9 @@ base64.workspace = true
 bytes.workspace = true
 cmux-remote = { workspace = true, default-features = false, features = ["iroh-transport"] }
 cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
+cmux-terminal-host-protocol = { path = "../cmux-terminal-host-protocol", default-features = false, features = ["snapshot"] }
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false, features = ["user-settings"] }
 cmux-wg.workspace = true
-cmux-tui-core.workspace = true
 getrandom.workspace = true
 ghostty-vt.workspace = true
 serde.workspace = true
@@ -31,4 +32,5 @@ url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+cmux-remote = { path = "../cmux-remote", default-features = false, features = ["direct-ws-server", "iroh-transport"] }
 tempfile = "3"

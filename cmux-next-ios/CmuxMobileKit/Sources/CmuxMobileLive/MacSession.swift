@@ -130,6 +130,7 @@ final class MacSession {
         workspaces = WorkspaceSync(deviceID: deviceID, deviceName: deviceName)
         feed = LiveFeed(store: feedStore, hub: nil, place: { _ in nil })
         feed.macID = macID.isEmpty ? nil : macID
+        feed.macName = name
         feed.cardsOverride = feedOverride
         terminalFeed = TerminalFeed(store: feedStore)
         needsYou = MacNeedsYouFeed(store: feedStore)

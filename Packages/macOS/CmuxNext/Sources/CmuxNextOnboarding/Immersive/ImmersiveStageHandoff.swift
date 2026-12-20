@@ -198,6 +198,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     /// in front and key, while the stage waits behind it.
     private func showAppWindow() {
         guard let controller, let app = controller.featuredAppWindow else { return }
+        controller.theater.prepareAppWindowForHandoff(app)
         controller.opticalScaler.setTreeAlpha(1, window: app)
         app.ignoresMouseEvents = false
         app.level = controller.savedAppWindowLevel ?? .normal
@@ -238,7 +239,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         guard saved.isCurrent(stage: controller.state.stage, screenFrame: controller.resolveLockedStageScreen()?.frame) else { return false }
         controller.syncPresentationOptions(for: controller.state.stage)
         controller.syncOnboardingActionLock(active: true)
-        saved.restore()
+        controller.theater.restackChildren(controller: controller)
         controller.restoreCardStageKeyFocusIfNeeded()
         return true
     }
@@ -255,6 +256,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         return screenDisconnected
             || previousFrame == nil
             || resolved?.frame != previousFrame
+            || resolved?.visibleFrame != controller.theater.layoutVisibleFrame
             || resolved?.backingScaleFactor != previousScale
     }
 
@@ -360,8 +362,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private func followDisplay(_ target: NSScreen, reason: OnboardingHandoffReason) {
         guard let controller, !reason.showsAppWindow else { return state.placed(.otherDisplay) }
         if home == nil { home = controller.resolveLockedStageScreen() }
-        controller.lockedStageScreen = target
-        controller.lockedStageScreenFrame = target.frame
+        controller.theater.customOrigin = nil; controller.lockedStageScreen = target; controller.lockedStageScreenFrame = target.frame
         snapshot = nil
         controller.applyWindowLayout(stage: controller.state.stage, beat: controller.state.tourBeat)
         state.placed(.followed)
@@ -372,8 +373,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         guard let home, let controller else { return }
         self.home = nil
         guard NSScreen.screens.contains(where: { $0 === home }) else { return }
-        controller.lockedStageScreen = home
-        controller.lockedStageScreenFrame = home.frame
+        controller.theater.customOrigin = nil; controller.lockedStageScreen = home; controller.lockedStageScreenFrame = home.frame
         snapshot = nil
         needsLayout = true
     }

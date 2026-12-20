@@ -3,6 +3,7 @@ import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -11,16 +12,16 @@ import SwiftUI
 public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     let sidebarItem: SidebarItem
     let reconnect: @MainActor () async -> Void
-    @State private var store = FeedStore.shared
+    @State fileprivate var store = FeedStore.shared
     @Binding private var path: [AgentChatDestination]
     /// The list's scroll commands, whether it shows its top, and the events that arrived above the reader.
-    @State private var list = FeedListControl()
-    @State private var swipe = FeedSwipeCoordinator()
+    @State fileprivate var list = FeedListControl()
+    @State fileprivate var swipe = FeedSwipeCoordinator()
     /// Why Clear All Notifications failed, shown once.
     @State private var clearFailure: String?
     /// Why Mark All Notifications as Read failed on a Mac, shown once.
     @State private var markFailure: String?
-    @State private var rowContext = FeedRowContext(store: FeedStore.shared)
+    @State fileprivate var rowContext = FeedRowContext(store: FeedStore.shared)
     @Environment(AppStore.self) private var appStore
     @Environment(\.openURL) private var openURL
     #if DEBUG
@@ -40,18 +41,14 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         NavigationStack(path: $path) {
             // Keep the SwiftUI overlay coordinate space inside the safe area while the
             // UIKit collection itself extends under the navigation and tab bars.
+            // The events and the pill over them read the Feed's items in views of their own
+            // (`FeedListLayer`, `FeedNewPillLayer`): this body declares the bar's items, and SwiftUI
+            // re-hosts them on each run of the view that declares them, so a body that read the
+            // items rebuilt the Filter menu with each new event, open or not (`MenuSnapshot`).
             Color.clear
-                .background {
-                    // UIKit rows (FeedRowCell), laid out off the main thread (verify/feed-perf-20261022.md).
-                    FeedCollection(
-                        items: store.visibleItems, context: rowContext, swipe: swipe, control: list,
-                        header: AnyView(header), headerSignature: AnyHashable(headerSignature),
-                        headerContent: AnyHashable(store.needsYouCount)
-                    )
-                    .ignoresSafeArea(.container, edges: .vertical)
-                }
+                .background { FeedListLayer(screen: self) }
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
-            .overlay(alignment: .top) { newPill }
+            .overlay(alignment: .top) { FeedNewPillLayer(screen: self) }
             #if DEBUG
             .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
             #endif
@@ -133,12 +130,12 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
 
     /// What can change the list header's height: it is measured again only when this changes (a
     /// chip's count or the selected chip redraw in place; the header cell re-reads its view).
-    private var headerSignature: [String] {
+    fileprivate var headerSignature: [String] {
         [store.refreshError ?? "", "\(store.visibleItems.isEmpty)", "\(store.syncState)", "\(store.needsYouCount > 0)", store.filter.rawValue]
     }
 
     /// The filter chips, a refresh error and an empty or connecting state, above the events.
-    private var header: some View {
+    fileprivate var header: some View {
         VStack(spacing: 0) {
             chips
             if let refreshError = store.refreshError {
@@ -224,7 +221,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     }
 
     @ViewBuilder
-    private var newPill: some View {
+    fileprivate var newPill: some View {
         let count = list.newAbove + store.unseenNewIDs.count
         // The pill stays through its jump: had it gone at the tap, a second tap on the same spot
         // reached the row moving under it mid-jump. Its count clears (and it goes) once the top holds.
@@ -303,22 +300,56 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     }
     #endif
 }
+/// The Feed's events (UIKit rows, FeedRowCell, laid out off the main thread:
+/// verify/feed-perf-20261022.md), reading the items in a view of their own (`FeedScreen.body`).
+private struct FeedListLayer<SidebarItem: ToolbarContent>: View {
+    let screen: FeedScreen<SidebarItem>
+
+    var body: some View {
+        FeedCollection(
+            items: screen.store.visibleItems, context: screen.rowContext, swipe: screen.swipe, control: screen.list,
+            header: AnyView(screen.header), headerSignature: AnyHashable(screen.headerSignature),
+            headerContent: AnyHashable(screen.store.needsYouCount)
+        )
+        .ignoresSafeArea(.container, edges: .vertical)
+    }
+}
+
+/// The new-events pill, reading the unseen count in a view of its own (`FeedScreen.body`).
+private struct FeedNewPillLayer<SidebarItem: ToolbarContent>: View {
+    let screen: FeedScreen<SidebarItem>
+
+    var body: some View { screen.newPill }
+}
+
 /// The Filter menu. It reads neither the Feed's items nor the workspaces itself: the
-/// sections that do are their own views, built when the menu shows them, so a busy Mac's
-/// tree updates (titles, status, several a second) and new Feed items never rebuild the
-/// navigation bar's menu, or a toggle per workspace, while the Feed scrolls.
+/// sections that do are their own views, so new Feed items never rebuild the navigation bar's
+/// menu while the Feed scrolls. Its workspace toggles come through a `MenuSnapshot` of the
+/// workspaces' names: a busy Mac's tree updates (activity, status, several a second) changed the
+/// workspaces they were read from and rebuilt the open menu's toggles under the finger.
 struct FeedFilterMenu: View {
     @Bindable var store: FeedStore
     /// Why Clear All Notifications failed (the screen's alert).
     @Binding var clearFailure: String?
     /// Why Mark All Notifications as Read failed (the screen's alert).
     @Binding var markFailure: String?
+    @Environment(AppStore.self) private var appStore
 
     var body: some View {
+        let appStore = appStore
+        MenuSnapshotHost(read: { FeedWorkspaceToggles.entries(appStore) }) { workspaces, _ in
+            menu(workspaces)
+        }
+    }
+
+    private func menu(_ workspaces: [FeedWorkspaceToggles.Entry]) -> some View {
         #if DEBUG
         let _ = FeedMenuProbe.shared.menuBodies += 1
         #endif
-        Menu {
+        return Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("feed.filter")
+            #endif
             Picker("Show", selection: $store.filter) {
                 ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue) }
             }
@@ -338,7 +369,7 @@ struct FeedFilterMenu: View {
                 }
             }
             Section("Workspaces") {
-                FeedWorkspaceToggles(store: store)
+                FeedWorkspaceToggles(store: store, workspaces: workspaces)
             }
         } label: {
             Label("Filter", systemImage: "line.3.horizontal.decrease")
@@ -392,14 +423,28 @@ struct FeedMarkAllReadButton: View {
     }
 }
 
-/// One toggle per workspace (mute its events): its own view, so only the open menu reads
-/// the workspaces, which change on every Mac tree update.
-private struct FeedWorkspaceToggles: View {
+/// One toggle per workspace (mute its events), from the Filter menu's snapshot of the
+/// workspaces' names (`FeedFilterMenu`): the workspaces themselves change on every Mac tree update.
+struct FeedWorkspaceToggles: View {
+    /// What a toggle shows of its workspace.
+    struct Entry: Equatable, Identifiable {
+        var id: String
+        var title: String
+    }
+
     let store: FeedStore
-    @Environment(AppStore.self) private var appStore
+    let workspaces: [Entry]
+
+    /// Every workspace's toggle, in the store's order.
+    @MainActor static func entries(_ appStore: AppStore) -> [Entry] {
+        appStore.workspaces.map { Entry(id: $0.id, title: $0.title) }
+    }
 
     var body: some View {
-        ForEach(appStore.workspaces) { workspace in
+        #if DEBUG
+        let _ = MenuBuildProbe.built("feed.filter.workspaces")
+        #endif
+        ForEach(workspaces) { workspace in
             Toggle(workspace.title, isOn: Binding(
                 get: { !store.mutedWorkspaces.contains(workspace.id) },
                 set: { on in

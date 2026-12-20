@@ -16,6 +16,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 NEED_SECRET = re.compile(r"(?<![\w-])cmux-need-secret(?![\w-])")
@@ -26,7 +32,7 @@ SCRIPT = re.compile(r"\bscripts/[\w./-]+\.(?:sh|py)\b")
 def docker_users() -> list[str]:
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for name, job in (document.get("jobs") or {}).items():
             if not isinstance(job, dict) or not NEED_SECRET.search(yaml.safe_dump(job.get("runs-on", ""))):
                 continue

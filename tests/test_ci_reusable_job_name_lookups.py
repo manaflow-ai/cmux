@@ -13,6 +13,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -57,7 +63,7 @@ def reusable_job_names() -> dict[str, str]:
     """Job display names defined by workflows that are called by another one."""
     names: dict[str, str] = {}
     for path in sorted(WORKFLOWS.glob("*.yml")) + sorted(WORKFLOWS.glob("*.yaml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(path.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
             continue
         # PyYAML resolves the unquoted "on:" key to True.
