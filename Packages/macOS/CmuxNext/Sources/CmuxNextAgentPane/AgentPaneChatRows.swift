@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextWakeups
 public import CmuxNextPages
 public import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// The pane's acpmux v2 chat-rows client host, wired by the app to ``AcpmuxChatRowsHost``.
 public protocol AgentPaneChatRowsHosting: Sendable {
