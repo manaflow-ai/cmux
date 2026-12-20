@@ -24,6 +24,7 @@ pub fn valid_runtime_scope(scope: &str) -> bool {
 }
 
 /// The `cmux-tui-<uid>` directory name, with `-<scope>` for a scoped owner.
+#[cfg(any(unix, feature = "full"))]
 pub(crate) fn runtime_component(scope: Option<&str>) -> String {
     match scope.filter(|scope| valid_runtime_scope(scope)) {
         Some(scope) => format!("{}-{scope}", user_id_component()),
@@ -52,7 +53,7 @@ pub(crate) fn user_id_component() -> String {
     unsafe { libc::getuid() }.to_string()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "full"))]
 pub(crate) fn user_id_component() -> String {
     std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string())
 }
