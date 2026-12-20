@@ -267,9 +267,14 @@ final class TranscriptRenderer {
                 let id = document.items[Int(document.blocks[block.index].item)].id
                 if let texture = imageTextures[id] {
                     let laid = block.block
+                    // On whole pixels, as a browser places an image: a fractional edge would lose a column
+                    // (verifier on 215a408: the 34 pt chip drew 33 px wide).
+                    let left = (Float(frame.minX) * scale).rounded(), right = (Float(frame.maxX) * scale).rounded()
+                    let upper = ((top + Float(frame.minY)) * scale).rounded()
+                    let lower = ((top + Float(frame.maxY)) * scale).rounded()
                     imageQuads.append((QuadInstance(
-                        origin: SIMD2(Float(frame.minX) * scale, (top + Float(frame.minY)) * scale),
-                        size: SIMD2(Float(frame.width) * scale, Float(frame.height) * scale),
+                        origin: SIMD2(left, upper),
+                        size: SIMD2(right - left, lower - upper),
                         uv: laid.imageFills ? Self.coverCrop(texture: texture, frame: frame) : .zero,
                         color: SIMD4(1, 1, 1, 1), radius: Float(laid.imageRadius) * scale, corners: 15, kind: 3), texture))
                 }
