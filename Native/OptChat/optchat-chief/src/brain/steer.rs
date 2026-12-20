@@ -74,6 +74,19 @@ fn uncertain(reason: &str) -> bool {
         || reason.contains("acpmux connection closed")
 }
 
+/// Count whole inputs, including the blank lines between texts.
+fn steer_prefix(sizes: impl Iterator<Item = (usize, usize)>, limits: (usize, usize)) -> usize {
+    let (mut bytes, mut images) = (0usize, 0usize);
+    sizes
+        .enumerate()
+        .take_while(|(index, (text, pics))| {
+            bytes += text + if *index == 0 { 0 } else { 2 };
+            images += pics;
+            bytes <= limits.0 && images <= limits.1
+        })
+        .count()
+}
+
 /// A relay waiting for an ask-policy turn must not block an owner
 /// correction. Leave reports together and respect other conversations,
 /// owner actions and resumes. The read cursor stays behind this gap.
@@ -139,27 +152,45 @@ impl Brain {
         limits: Option<(usize, usize)>,
     ) -> Vec<Queued> {
         let mut items = Vec::new();
-        let (mut bytes, mut images) = (0usize, 0usize);
         loop {
             let (skip, inputs) = self.live_inputs(side);
             let take = inputs.count();
             if take == 0 {
-                return items;
+                break;
             }
-            for item in self.queue.drain(skip..skip + take) {
-                bytes += item.text.len() + if items.is_empty() { 0 } else { 2 };
-                images += item.images.len();
-                items.push(item);
-            }
-            if limits
-                .is_some_and(|(max_bytes, max_images)| bytes > max_bytes || images > max_images)
-            {
-                for item in items {
-                    self.restore_input(item);
-                }
-                return Vec::new();
-            }
+            items.extend(self.queue.drain(skip..skip + take));
         }
+        let Some(limits) = limits else { return items };
+        let sizes = |q: &Queued| (q.text.len(), q.images.len());
+        let prefix = steer_prefix(items.iter().map(sizes), limits);
+        if items[prefix..].iter().any(Queued::is_owner_message) {
+            // An ordinary note or child report must not crowd out a
+            // correction. Keep urgent notes and action barriers in place.
+            let can_wait = |q: &Queued| {
+                q.arrival != 0
+                    && matches!(
+                        q.source,
+                        Source::Note | Source::Child { .. } | Source::Spawn(_)
+                    )
+            };
+            let needed = items.iter().filter(|q| !can_wait(q));
+            if steer_prefix(needed.clone().map(sizes), limits) == needed.count() {
+                let (now, later): (Vec<_>, Vec<_>) = items.into_iter().partition(|q| !can_wait(q));
+                for q in later {
+                    self.restore_input(q);
+                }
+                return now;
+            }
+            // Do not deliver a superseded edit without its correction.
+            for q in items {
+                self.restore_input(q);
+            }
+            return Vec::new();
+        }
+        for q in items.drain(prefix..) {
+            self.restore_input(q);
+        }
+        items
     }
 
     /// How long a person's steered message may stay unread before the turn
@@ -843,4 +874,22 @@ fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action(
     assert_eq!(priority_start(&queue, None), 1);
     queue[0] = message(1, false);
     assert_eq!(priority_start(&queue, None), 0);
+}
+
+#[test]
+fn owner_priority_fits_images_and_text_without_splitting_a_message() {
+    let budget = (optchat_core::VIEW, STEER_IMAGES);
+    assert_eq!(
+        steer_prefix([(1, 19), (1, 1), (0, 1)].into_iter(), budget),
+        2
+    );
+    assert_eq!(steer_prefix([(0, 21)].into_iter(), budget), 0);
+    assert_eq!(
+        steer_prefix([(budget.0 - 3, 0), (1, 0)].into_iter(), budget),
+        2
+    );
+    assert_eq!(
+        steer_prefix([(budget.0 - 2, 0), (1, 0)].into_iter(), budget),
+        1
+    );
 }

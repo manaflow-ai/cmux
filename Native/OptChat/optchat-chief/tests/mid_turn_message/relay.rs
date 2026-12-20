@@ -355,3 +355,60 @@ fn the_next_bounded_acp_write_includes_corrections_on_both_sides_of_a_relay() {
         assert_eq!(inner.specs.last().unwrap().policy, "ask");
     }
 }
+
+#[test]
+fn a_routine_note_cannot_push_two_fitting_owner_edits_over_the_steer_limit() {
+    use optchat_chief::brain::Input;
+    for before in [false, true] {
+        let (mut h, _) = codex_waiting_for_receipt(false);
+        let note = || Input::SpawnStartNote {
+            text: "queued-routine-116".into(),
+        };
+        if before {
+            h.brain.step(note());
+        }
+        let n = optchat_core::VIEW / 2 - 1;
+        let a = "g".repeat(n);
+        let b = "c".repeat(n);
+        h.say("user_local", &a);
+        h.say("user_local", &b);
+        if !before {
+            h.brain.step(note());
+        }
+        h.brain.step(Input::Steered {
+            id: 1,
+            result: Ok(()),
+        });
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.steers.len(), 2);
+        let write = serde_json::to_value(&inner.steers[1]).unwrap();
+        let body = write[1][0]["text"].as_str().unwrap();
+        assert_eq!(body.len(), optchat_core::VIEW);
+        assert!(body.starts_with(&a) && body.ends_with(&b));
+        drop(inner);
+        // The receipt opens another write for the note. Acknowledge it
+        // before releasing the held adapter, which only has one turn.
+        h.brain.step(Input::Steered {
+            id: 2,
+            result: Ok(()),
+        });
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.steers.len(), 3);
+        let trailing = serde_json::to_value(&inner.steers[2]).unwrap();
+        assert_eq!(trailing[1][0]["text"], "queued-routine-116");
+        drop(inner);
+        h.brain.step(Input::Steered {
+            id: 3,
+            result: Ok(()),
+        });
+        h.agents.hold(false);
+        h.settle_posts();
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(_, text)| text.contains("queued-routine-116"))
+                .count(),
+            1
+        );
+    }
+}
