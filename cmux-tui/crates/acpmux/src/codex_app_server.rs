@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use crate::codex_auth_file::{self, AccessFile};
 use cmux_json::JsonSet as _;
 
+mod auto_review;
 mod background;
 pub(crate) mod broker_cache;
 mod catalog;
@@ -54,6 +55,7 @@ pub struct Translator {
     catalog: Mutex<catalog::Catalog>,
     message_phases: Mutex<message_phases::MessagePhases>,
     provider: Mutex<provider::ProviderPin>,
+    auto_review: Mutex<auto_review::AutoReview>,
     #[cfg(unix)]
     auth: Mutex<AuthGate>,
 }
@@ -254,6 +256,10 @@ impl Translator {
         self.provider.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn auto_review(&self) -> std::sync::MutexGuard<'_, auto_review::AutoReview> {
+        self.auto_review.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn outgoing(&self, mut out: Vec<Out>) -> Vec<Out> {
         if let Some(root) = &self.broker_cache {
             for item in &mut out {
@@ -262,7 +268,9 @@ impl Translator {
                 }
             }
         }
-        self.provider().outgoing(out)
+        let mut out = self.provider().outgoing(out);
+        self.auto_review().rewrite_outgoing(&mut out);
+        out
     }
 
     /// One message from the hub.
@@ -338,7 +346,8 @@ impl Translator {
         if catalog.hold_pick(msg) {
             return Vec::new();
         }
-        self.inner.from_client(msg)
+        let mapped = self.auto_review().on_client(msg);
+        self.inner.from_client(mapped.as_ref().unwrap_or(msg))
     }
 
     /// One line from the app-server.
@@ -479,7 +488,8 @@ impl Translator {
         let mut out = self.inner.from_server(msg);
         catalog.start(&mut out);
         for pick in picks {
-            out.extend(self.inner.from_client(&pick));
+            let mapped = self.auto_review().on_client(&pick);
+            out.extend(self.inner.from_client(mapped.as_ref().unwrap_or(&pick)));
         }
         self.message_phases.lock().unwrap_or_else(|e| e.into_inner()).enrich(raw, &mut out);
         out
@@ -608,6 +618,7 @@ pub(crate) fn translator_with_broker_cache(
         catalog: Mutex::default(),
         message_phases: Mutex::default(),
         provider: Mutex::default(),
+        auto_review: Mutex::default(),
         #[cfg(unix)]
         auth: Mutex::new(AuthGate::new()),
     })

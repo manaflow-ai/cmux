@@ -3548,7 +3548,7 @@ export default agentPaneEntry({
       },
     },
     "access-menu": {
-      note: "A Claude chat's mode menu is Claude Code's own: Mode, then Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with their descriptions and keys 1 to 5, tight rows, the accent check on the chosen one. The button is the mode's symbol and its name, no pill at rest. Manual is hovered with a neutral wash; Bypass keeps only its check.",
+      note: "A Claude chat's mode menu in Claude's native order: Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with progressive icons, ultra-short subtitles and keys 1 to 5. Manual is hovered; Bypass keeps its check.",
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-access",
@@ -3583,7 +3583,7 @@ export default agentPaneEntry({
       },
     },
     "access-menu-codex": {
-      note: "A Codex chat's mode menu is Codex's own: How should actions be approved?, then Ask for approval (hand), Approve for me (terminal shield) and Full access (shield with !) with their descriptions. The button is the shield and Full access.",
+      note: "A Codex chat's native approval menu: Ask for approval (hand), Approve for me (terminal shield, wired to approvalsReviewer: auto_review), and Full access (amber shield) with crisp single-line copy.",
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-access-codex",
@@ -3612,11 +3612,68 @@ export default agentPaneEntry({
                 name: "Agent",
                 description: "Edits and runs commands in the workspace; asks to go outside it",
               },
-              { id: "auto-review", name: "Auto review" },
+              {
+                id: "auto-review",
+                name: "Approve for me",
+                description: "Ask only if risky",
+              },
               {
                 id: "agent-full-access",
                 name: "Agent (full access)",
                 description: "Edits and runs anything without asking",
+              },
+            ],
+          },
+        },
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: '[aria-label="Mode"]' });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitemradio"]'));
+      },
+    },
+    "access-menu-antigravity": {
+      note: "An Antigravity chat's mode menu: Default (lock), Accept edits (file-edit), Auto (shield-check), and Full access (amber shield) with minimal single-line copy.",
+      snapshot: chat(finished, {
+        summary: {
+          sessionId: "gallery-access-antigravity",
+          harness: "antigravity",
+          family: "antigravity",
+          model: "gemini-4-neon",
+          cwd: CWD,
+          host: "This Mac",
+          hostKind: "local",
+          branch: "main",
+          turnCount: 1,
+          usage: { used: 48_000, size: 200_000 },
+          promptCapabilities: { image: true },
+          modes: {
+            currentModeId: "full-access",
+            // As agy acp + acpmux augment_standin_modes report it.
+            availableModes: [
+              {
+                id: "default",
+                name: "Default",
+                description: "Ask before edits and commands, per your permission settings.",
+              },
+              {
+                id: "accept-edits",
+                name: "Accept edits",
+                description: "Approve file edits in the workspace without asking.",
+              },
+              {
+                id: "auto",
+                name: "Auto",
+                description: "Approve edits and safe commands; ask before irreversible actions.",
+              },
+              {
+                id: "plan",
+                name: "Plan",
+                description: "Plan carefully before executing a task.",
+              },
+              {
+                id: "full-access",
+                name: "Full access",
+                description: "Run actions without asking.",
               },
             ],
           },
