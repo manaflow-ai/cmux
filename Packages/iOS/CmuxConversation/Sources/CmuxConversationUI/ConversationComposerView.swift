@@ -518,6 +518,21 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         if bounds.height != height { layoutRow() }
     }
 
+    /// The sides along iPhone Duo's vertical bar: where the system puts that bar here (the trait is
+    /// unspecified on every other iPhone) and the host's safe area is inset on that side (the bar
+    /// is up). The composer sits inside the safe area, so its host's insets say where the bar is.
+    private var barSides: ComposerBarGeometry.BarSides {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *), traitCollection.verticalBarEdge != .unspecified, let host = superview {
+            var sides: ComposerBarGeometry.BarSides = []
+            if host.safeAreaInsets.left > 0 { sides.insert(.left) }
+            if host.safeAreaInsets.right > 0 { sides.insert(.right) }
+            return sides
+        }
+        #endif
+        return []
+    }
+
     /// The "+", the field and everything in it, for the current bounds,
     /// field height and keyboard progress. Returns the resting row's field
     /// width (the audio stage may draw the field wider).
@@ -527,7 +542,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let sideInset = ComposerBarGeometry.sideInset(keyboardProgress: keyboardProgress, restInset: self.sideInset, keyboardInset: keyboardSideInset)
         let row = ComposerBarGeometry.layout(
             width: bounds.width, fieldBottom: bounds.height - 4, fieldHeight: fieldHeight,
-            oneLineHeight: t.composerMinHeight, sideInset: sideInset, scale: traitCollection.displayScale
+            oneLineHeight: t.composerMinHeight, sideInset: sideInset, barSides: barSides, scale: traitCollection.displayScale
         )
         // Bounds and center: the audio stage scales the "+" (a frame under a transform is undefined).
         plusGlass.bounds = CGRect(origin: .zero, size: row.plus.size)
@@ -587,7 +602,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         if audioStage == nil {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
-        layoutAudioStage(resting: row, sideInset: sideInset)
+        layoutAudioStage(resting: row, sideInset: ComposerBarGeometry.trailingInset(sideInset, barSides: barSides))
         // A draft that grew past the height the glass keeps one look at, or came back under it.
         fieldIsPastSteadyGlass = !ConversationComposerBacking.glassKeepsOneLook(fieldHeight: fieldGlass.frame.height)
         // The drawn surface follows the field in this same pass, so the keyboard's or the audio
