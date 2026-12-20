@@ -42,6 +42,7 @@ export const COMPOSER_LABELS = {
   attachFiles: "composer.menu.attachFiles",
   insertMention: "composer.menu.insertMention",
   scrollToBottomOnSend: "composer.menu.scrollToBottomOnSend",
+  queueFollowUpsOnReturn: "composer.menu.queueFollowUpsOnReturn",
   attachmentsInline: "composer.menu.attachmentsInline",
   attachmentsTop: "composer.menu.attachmentsTop",
   tableAddRowAbove: "composer.menu.table.addRowAbove",

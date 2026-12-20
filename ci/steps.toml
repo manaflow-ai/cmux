@@ -3485,6 +3485,8 @@ tier = "push"
 # A cold gate-profile build of acpmux, then three Callgrind runs of a few seconds each.
 alone = true
 timeout = 2400
+# reads_diff = false: it builds and runs acpmux's Callgrind icount bench against icount_baseline.json on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "acpmux instruction counts (Callgrind)"
 about = "each acpmux hot-path case's Callgrind instruction count is within its tolerance of benches/icount_baseline.json"
 needs = ["rust", "valgrind"]

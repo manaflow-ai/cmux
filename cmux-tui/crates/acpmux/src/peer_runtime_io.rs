@@ -359,7 +359,7 @@ impl Peer {
                 me.refresh_health();
             };
             if after_ready {
-                let (listed, ()) = futures::join!(list, steps);
+                let (listed, ()) = futures::future::join(list, steps).await;
                 listed?;
             } else {
                 steps.await;

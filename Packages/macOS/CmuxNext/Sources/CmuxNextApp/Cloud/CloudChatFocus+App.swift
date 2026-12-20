@@ -179,7 +179,7 @@ extension CmuxNextCloud.CloudChatFocus {
 
     static func applyBrowserBadge(for tab: TabModel, daemon: DaemonService, workspace: String?, engine: BrowserEngineKind, to item: inout TabItem, services: AppServices) {
         let resolved = services.cache.existingBrowser(tab.id)?.tab.engineKind ?? engine
-        switch services.remoteLocalhost.tabStripBadge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: resolved, known: (daemon, workspace), isCloudMachine: { _ in false }) {
+        switch services.remoteLocalhost.tabStripBadge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: resolved, known: (daemon as any RemoteLocalhostDaemon, workspace), isCloudMachine: { _ in false }) {
         case .cloud(let id, let help): item.setCloudChatBadge(name: services.machines.machineName(id)); item.machineBadgeHelp = help
         case .text(let text, let help): item.setBrowserMachineBadge(text, help: help, name: services.machines.tabColorName(daemon.machineID, badge: text), thisMac: RemoteLocalhostService.badgeIsThisMac(text))
         case .none: (item.machineBadge, item.machineBadgeHelp, item.machineName) = (nil, nil, services.machines.tabColorName(daemon.machineID, badge: nil))
