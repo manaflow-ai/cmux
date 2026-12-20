@@ -238,7 +238,7 @@ extension AppOnboardingServices {
 
         // Announce the run before the first workspace finishes. Without this initial tick, a
         // launch with a slow first workspace looks idle until restoration is already underway.
-        progress?(ClassicImportProgress(fraction: 0, handled: 0, total: plan.workspaces.count))
+        progress?(ClassicImportProgress(fraction: 0, handled: 0, total: run.totalHandled))
 
         // One window after another: creating windows side by side was five
         // times slower on the fleet (0.6 against 3 workspaces a second at 512).

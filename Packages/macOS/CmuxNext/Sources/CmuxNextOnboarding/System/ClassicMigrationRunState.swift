@@ -114,7 +114,7 @@ public final class ClassicMigrationRunState {
     /// The window each classic window's workspaces go to, by index.
     public let targets: [String]
     /// Every item the run handles, including per-window Docks.
-    private let totalHandled: Int
+    public let totalHandled: Int
     public var unreachable = Set<String>()
     public var lastError: (any Error)?
     public var reveal: String?
