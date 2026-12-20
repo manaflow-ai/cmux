@@ -73,6 +73,11 @@ pub trait Workspaces: Send + Sync {
     fn locate(&self, _key: &str) -> Option<WorkspaceRef> {
         None
     }
+    /// The public id (`tab_…`) of the first tab in workspace `key`, when this
+    /// place can name it.
+    fn locate_tab(&self, _key: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A subagent workspace as the cmux CLI and MCP address it.
@@ -128,10 +133,14 @@ fn first_line(task: &str) -> &str {
 /// A short title (at most 32 characters) for a task (Lawrence 2026-10-19:
 /// "when you make a new workspace you do name it better"): its `Title:`
 /// line, else its first line without the "User (u2455)," style preamble,
-/// cut at its first clause. Never starts with "User".
+/// cut at its first clause. Never starts with "User" or an `aN` subagent id.
 pub fn title(task: &str) -> String {
     if let Some(t) = header(task, "title") {
-        return clip(&t);
+        let cleaned = strip_leading_agent_id(&t);
+        let clipped = clip(cleaned);
+        if !clipped.is_empty() && !is_id(&clipped.to_lowercase()) {
+            return clipped;
+        }
     }
     let mut s = first_line(task).to_owned();
     loop {
@@ -142,18 +151,81 @@ pub fn title(task: &str) -> String {
         s = next;
     }
     let t = clip(&cut_clause(&s));
-    if t.is_empty() || t.to_lowercase().starts_with("user") {
+    if t.is_empty() || t.to_lowercase().starts_with("user") || is_id(&t.to_lowercase()) {
         return "Task".to_owned();
     }
     t
 }
 
+/// Unwraps a leading balanced `(...)` group if present (e.g. `(Fix auth (OAuth)): ...`).
+fn unwrap_leading_parens(s: &str) -> Option<&str> {
+    if !s.starts_with('(') {
+        return None;
+    }
+    let end = crate::reply_links::markdown::group_end(s, '(', ')')?;
+    let inside = s[1..end - 1].trim();
+    (!inside.is_empty()).then_some(inside)
+}
+
+/// Strips a leading `a123`, `[a123]`, `[a123](cmux://...)`, or `a123 (Title)`
+/// subagent id and separator (`:`, `·`, `-`, `—`) so a workspace title never
+/// starts with an internal agent number.
+fn strip_leading_agent_id(s: &str) -> &str {
+    let mut rest = s.trim().trim_start_matches('✓').trim();
+    if rest.starts_with('[') {
+        if let Some(link_len) = crate::reply_links::markdown::link_end(rest)
+            && let Some(label_end) = crate::reply_links::markdown::group_end(rest, '[', ']')
+            && is_id(&rest[1..label_end - 1].trim().to_lowercase())
+        {
+            let after = rest[link_len..]
+                .trim_start_matches([':', '·', '-', '—', '–', ' '])
+                .trim();
+            if let Some(inside) = unwrap_leading_parens(after) {
+                return inside;
+            }
+            return after;
+        }
+        if let Some(label_end) = crate::reply_links::markdown::group_end(rest, '[', ']')
+            && is_id(&rest[1..label_end - 1].trim().to_lowercase())
+        {
+            rest = rest[label_end..]
+                .trim_start_matches([':', '·', '-', '—', '–', ' '])
+                .trim();
+            if let Some(inside) = unwrap_leading_parens(rest) {
+                return inside;
+            }
+            return rest;
+        }
+    }
+    let word_len = rest
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .count();
+    if word_len >= 2 && is_id(&rest[..word_len].to_lowercase()) {
+        let after = &rest[word_len..];
+        let trimmed = after
+            .trim_start_matches([':', '·', '-', '—', '–', ' '])
+            .trim();
+        if !trimmed.is_empty() && (after.len() != trimmed.len()) {
+            if let Some(inside) = unwrap_leading_parens(trimmed) {
+                return inside;
+            }
+            return trimmed;
+        }
+    }
+    rest
+}
+
 /// `s` without one leading preamble: "User (u2455):", "The user said
-/// about X:", "cmux-next (repo …, branch …).", "Context:", quotes.
+/// about X:", "cmux-next (repo …, branch …).", "Context:", "Task:", quotes, or `aN ·`.
 fn strip_preamble(s: &str) -> String {
     let s = s
         .trim()
-        .trim_start_matches(['"', '\'', '“', '`', '-', '*', ' ']);
+        .trim_start_matches(['"', '\'', '“', '`', '-', '*', '#', '_', '✓', ' ']);
+    let without_id = strip_leading_agent_id(s);
+    if without_id != s {
+        return without_id.to_owned();
+    }
     let lower = s.to_lowercase();
     let preamble = ["the user", "user", "redo of", "follow-up to", "context"]
         .iter()
@@ -165,7 +237,21 @@ fn strip_preamble(s: &str) -> String {
                     .is_none_or(|c| !c.is_alphanumeric())
         });
     if preamble {
-        return after_mark(s, &[':', ',', '.']).to_owned();
+        let after = after_mark(s, &[':', ',', '.']);
+        if !after.is_empty() {
+            return after.to_owned();
+        }
+    }
+    for label in ["task", "goal", "request"] {
+        if let Some(rest) = lower.strip_prefix(label)
+            && rest.trim_start().starts_with(':')
+            && let Some((_, after)) = s.split_once(':')
+        {
+            let after = after.trim();
+            if !after.is_empty() {
+                return after.to_owned();
+            }
+        }
     }
     for product in ["cmux-next", "cmux next"] {
         if lower.starts_with(product) {
@@ -410,6 +496,208 @@ pub fn placement(
         Some(install) => Placement::Cloud(owner.into(), install.to_owned()),
         None => Placement::OwnDaemon(owner.into()),
     }
+}
+
+/// Where a subagent lives for user-facing links: its plain workspace/tab title
+/// and its workspace or tab public id (never its internal `aN` id).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubagentTarget {
+    pub title: String,
+    pub ws_id: Option<String>,
+    pub tab_id: Option<String>,
+    pub session_id: Option<String>,
+}
+
+/// Escapes Markdown link text characters so a workspace title stays one link.
+pub fn escape_link_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\n' | '\r') {
+            out.push(' ');
+            continue;
+        }
+        if matches!(c, '[' | ']' | '`' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The user-facing Markdown link for a subagent: `[title](cmux://workspace/ws_…)`
+/// (or `[title](cmux://tab/tab_…)`), falling back to its plain workspace title
+/// when no workspace or tab id is known yet. Never emits `cmux://chief/…` links
+/// or `aN` ids.
+pub fn subagent_display_link(_parent: &str, target: &SubagentTarget) -> Option<String> {
+    let raw_title = target.title.trim();
+    let usable_title = (!raw_title.is_empty() && !is_id(&raw_title.to_lowercase()))
+        .then_some(raw_title);
+    if let Some(ws) = target
+        .ws_id
+        .as_deref()
+        .filter(|w| w.starts_with("ws_") && w.len() > 3)
+    {
+        let label = escape_link_text(usable_title.unwrap_or("workspace"));
+        return Some(format!("[{label}](cmux://workspace/{ws})"));
+    }
+    if let Some(tab) = target
+        .tab_id
+        .as_deref()
+        .filter(|t| t.starts_with("tab_") && t.len() > 4)
+    {
+        let label = escape_link_text(usable_title.unwrap_or("tab"));
+        return Some(format!("[{label}](cmux://tab/{tab})"));
+    }
+    usable_title.map(str::to_owned)
+}
+
+/// If `rest` begins with ` (<title>)` matching `title` (case-insensitive, with
+/// balanced nested parentheses), returns the byte length to skip so
+/// `a12 (New Tab layout shift)` collapses cleanly to
+/// `[New Tab layout shift](cmux://workspace/ws_…)`.
+fn redundant_title_suffix(rest: &str, title: &str) -> usize {
+    let title = title.trim();
+    if title.is_empty() {
+        return 0;
+    }
+    let after_space = rest.strip_prefix(' ').unwrap_or(rest);
+    let space_len = rest.len() - after_space.len();
+    if !after_space.starts_with('(') {
+        return 0;
+    }
+    let Some(group_len) = crate::reply_links::markdown::group_end(after_space, '(', ')') else {
+        return 0;
+    };
+    let inside = after_space[1..group_len - 1].trim();
+    if inside.eq_ignore_ascii_case(title) {
+        space_len + group_len
+    } else {
+        0
+    }
+}
+
+/// `text` with every mention of a known subagent (`a1`, `[a1]`,
+/// `[a1](cmux://chief/…)`, `[a1](cmux://workspace/…)`, `[a1](cmux://tab/…)`)
+/// replaced by its workspace/tab title link (`[title](cmux://workspace/ws_…)`
+/// or `[title](cmux://tab/tab_…)`), so nothing user-facing names a subagent by
+/// its `aN` id.
+pub fn link_subagents_named(
+    text: &str,
+    parent: &str,
+    target_of: impl Fn(&str) -> Option<SubagentTarget>,
+) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut copied) = (0, 0);
+    let mut fence = false;
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    while i < b.len() {
+        let line_start = i == 0 || b[i - 1] == b'\n';
+        if line_start && text[i..].starts_with("```") {
+            fence = !fence;
+            i += 3;
+            continue;
+        }
+        if fence {
+            i += 1;
+            continue;
+        }
+        match b[i] {
+            b'`' => {
+                let end = text[i + 1..]
+                    .find(['`', '\n'])
+                    .map_or(b.len(), |e| i + 1 + e);
+                i = if end < b.len() && b[end] == b'`' {
+                    end + 1
+                } else {
+                    i + 1
+                };
+            }
+            b'[' => {
+                if let Some(rel_link_end) = crate::reply_links::markdown::link_end(&text[i..])
+                    && let Some(rel_label_end) =
+                        crate::reply_links::markdown::group_end(&text[i..], '[', ']')
+                {
+                    let link_end = i + rel_link_end;
+                    let label = &text[i + 1..i + rel_label_end - 1];
+                    let dest = &text[i + rel_label_end + 1..link_end - 1];
+                    let is_cmux_link = dest.starts_with("cmux://chief/")
+                        || dest.starts_with("cmux://workspace/")
+                        || dest.starts_with("cmux://tab/");
+                    if is_id(label)
+                        && is_cmux_link
+                        && let Some(target) = target_of(label)
+                    {
+                        let replacement = if dest.starts_with("cmux://workspace/")
+                            || dest.starts_with("cmux://tab/")
+                        {
+                            let raw_title = target.title.trim();
+                            let usable = (!raw_title.is_empty()
+                                && !is_id(&raw_title.to_lowercase()))
+                            .then_some(raw_title);
+                            usable.map(|t| format!("[{}]({dest})", escape_link_text(t)))
+                        } else {
+                            subagent_display_link(parent, &target)
+                        };
+                        if let Some(link) = replacement {
+                            let skip = redundant_title_suffix(&text[link_end..], &target.title);
+                            out.push_str(&text[copied..i]);
+                            out.push_str(&link);
+                            copied = link_end + skip;
+                            i = copied;
+                            continue;
+                        }
+                    }
+                    // Any other well-formed Markdown link: skip it whole so we never corrupt nested links.
+                    i = link_end;
+                } else if let Some(rel_label_end) =
+                    crate::reply_links::markdown::group_end(&text[i..], '[', ']')
+                    && is_id(&text[i + 1..i + rel_label_end - 1])
+                    && let Some(target) = target_of(&text[i + 1..i + rel_label_end - 1])
+                    && let Some(link) = subagent_display_link(parent, &target)
+                {
+                    let end = i + rel_label_end;
+                    let skip = redundant_title_suffix(&text[end..], &target.title);
+                    out.push_str(&text[copied..i]);
+                    out.push_str(&link);
+                    copied = end + skip;
+                    i = copied;
+                } else {
+                    // Not a link and not a bare `[aN]` token: advance by 1 so `[status: a12 done]` still rewrites `a12`.
+                    i += 1;
+                }
+            }
+            b'a' if i == 0
+                || emphasis_before(b, i)
+                || !(word(b[i - 1])
+                    || matches!(b[i - 1], b'/' | b'.' | b'-' | b':' | b'#' | b'@')) =>
+            {
+                let end = i + 1 + b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+                let id = &text[i..end];
+                let bounded = end > i + 1
+                    && (emphasis_after(b, end)
+                        || !(end < b.len()
+                            && (word(b[end])
+                                || (b[end] == b'.' && b.get(end + 1).is_some_and(|c| word(*c))))));
+                if bounded
+                    && is_id(id)
+                    && let Some(target) = target_of(id)
+                    && let Some(link) = subagent_display_link(parent, &target)
+                {
+                    let skip = redundant_title_suffix(&text[end..], &target.title);
+                    out.push_str(&text[copied..i]);
+                    out.push_str(&link);
+                    copied = end + skip;
+                    i = copied;
+                } else {
+                    i = end;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
 }
 
 /// The Markdown link that names subagent `id` (`[a1](cmux://chief/<home id>/session/<session>)`):
@@ -1100,6 +1388,11 @@ impl Workspaces for DaemonWorkspaces {
         self.holders().find_map(|daemon| locate_by_key(daemon, key))
     }
 
+    fn locate_tab(&self, key: &str) -> Option<String> {
+        self.holders()
+            .find_map(|daemon| locate_tab_by_key(daemon, key))
+    }
+
     fn move_to(&self, key: &str, into_chief_group: bool) -> Result<(), String> {
         match self.target() {
             (daemon, true) => move_personal(daemon, key, into_chief_group),
@@ -1160,6 +1453,26 @@ fn locate_by_key(daemon: &Path, key: &str) -> Option<WorkspaceRef> {
         .to_owned();
     let session = session.filter(|s| !s.is_empty())?;
     Some(WorkspaceRef { id, session })
+}
+
+/// The public id (`tab_…`) of the first tab of workspace `key` on `daemon`.
+fn locate_tab_by_key(daemon: &Path, key: &str) -> Option<String> {
+    use cmux::raw::{Client, ClientConfig};
+    let mut client = Client::connect(ClientConfig::from_socket_path(daemon)).ok()?;
+    let mut request = serde_json::Map::new();
+    request.insert("cmd".into(), json!("list-workspaces"));
+    let tree = client.request_raw(request).ok();
+    client.close();
+    let tree = tree?;
+    let ws = tree["data"]["workspaces"]
+        .as_array()?
+        .iter()
+        .find(|w| w["key"].as_str() == Some(key))?;
+    tree_tabs(ws)
+        .iter()
+        .find_map(|tab| tab["tab_resource_id"].as_str())
+        .filter(|id| id.starts_with("tab_"))
+        .map(str::to_owned)
 }
 
 /// `rename-workspace` by key on the session daemon at `daemon`.

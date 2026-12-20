@@ -82,14 +82,14 @@ impl Brain {
             .turn_landed
             .iter()
             .filter(|(id, landed)| !landed.told_by(&self.turn_posts, id))
-            .map(|(id, landed)| format!("{id} ({})", landed.range))
+            .map(|(id, landed)| format!("{} ({})", self.sub_display_label(id), landed.range))
             .collect();
         if untold.is_empty() {
             return Ok(());
         }
         self.landed_refused = true;
         Err(format!(
-            "{tool}: refused once, this turn saw landed work it has not told: {}. Tell the person in one line each (send), with the range; then {tool}. A second {tool} goes through.",
+            "{tool}: refused once, this turn saw landed work it has not told: {}. Tell the person in one line each (send), naming each task by its workspace or tab title link, with the range; then {tool}. A second {tool} goes through.",
             untold.join(", ")
         ))
     }

@@ -45,3 +45,87 @@ fn unknown_ids_code_and_existing_links_stay_as_written() {
     );
     assert_eq!(link(A81), A81);
 }
+
+#[test]
+fn link_subagents_named_prefers_workspace_and_tab_title_links() {
+    use optchat_chief::workspaces::{SubagentTarget, link_subagents_named};
+
+    let linked = link_subagents_named(
+        "a1544 (New Tab layout shift) fixed it; also [a12](cmux://chief/0123abcd/session/s-12) and a9.",
+        PARENT,
+        |id| match id {
+            "a1544" => Some(SubagentTarget {
+                title: "New Tab layout shift".into(),
+                ws_id: Some("ws_42".into()),
+                tab_id: None,
+                session_id: Some("s-1544".into()),
+            }),
+            "a12" => Some(SubagentTarget {
+                title: "Sidebar badge polish".into(),
+                ws_id: None,
+                tab_id: Some("tab_7".into()),
+                session_id: Some("s-12".into()),
+            }),
+            "a9" => Some(SubagentTarget {
+                title: "Auth refresh".into(),
+                ws_id: None,
+                tab_id: None,
+                session_id: Some("s-9".into()),
+            }),
+            "a10" => Some(SubagentTarget {
+                title: "Fix auth (OAuth)".into(),
+                ws_id: Some("ws_10".into()),
+                tab_id: None,
+                session_id: Some("s-10".into()),
+            }),
+            _ => None,
+        },
+    );
+    assert_eq!(
+        linked,
+        "[New Tab layout shift](cmux://workspace/ws_42) fixed it; also [Sidebar badge polish](cmux://tab/tab_7) and Auth refresh."
+    );
+    assert!(!linked.contains("a1544"));
+    assert!(!linked.contains("a12"));
+    assert!(!linked.contains("cmux://chief/"));
+
+    // Edge cases: unclosed links must not panic; nested links stay intact;
+    // non-link brackets rewrite aN; [aN](cmux://workspace/...) replaces aN;
+    // nested parens collapse cleanly.
+    let target = |id: &str| match id {
+        "a12" => Some(SubagentTarget {
+            title: "Sidebar badge polish".into(),
+            ws_id: Some("ws_42".into()),
+            tab_id: None,
+            session_id: Some("s-12".into()),
+        }),
+        "a10" => Some(SubagentTarget {
+            title: "Fix auth (OAuth)".into(),
+            ws_id: Some("ws_10".into()),
+            tab_id: None,
+            session_id: Some("s-10".into()),
+        }),
+        _ => None,
+    };
+    assert_eq!(link_subagents_named("[foo](bar", PARENT, target), "[foo](bar");
+    assert_eq!(
+        link_subagents_named("[a12](", PARENT, target),
+        "[Sidebar badge polish](cmux://workspace/ws_42)("
+    );
+    assert_eq!(
+        link_subagents_named("[Fix [iOS] a12 crash](https://example.com)", PARENT, target),
+        "[Fix [iOS] a12 crash](https://example.com)"
+    );
+    assert_eq!(
+        link_subagents_named("[status: a12 done]", PARENT, target),
+        "[status: [Sidebar badge polish](cmux://workspace/ws_42) done]"
+    );
+    assert_eq!(
+        link_subagents_named("[a12](cmux://workspace/ws_42)", PARENT, target),
+        "[Sidebar badge polish](cmux://workspace/ws_42)"
+    );
+    assert_eq!(
+        link_subagents_named("a10 (Fix auth (OAuth)) is done", PARENT, target),
+        "[Fix auth (OAuth)](cmux://workspace/ws_10) is done"
+    );
+}

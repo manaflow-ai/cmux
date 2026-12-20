@@ -83,13 +83,14 @@ fn walk(ws: Option<Arc<dyn Workspaces>>) -> (String, bool, String) {
         h.brain.step(i);
     }
     let answer = worker.join().unwrap().unwrap();
-    let session = h
-        .brain
-        .state()
-        .sub("a1")
-        .and_then(|(_, s)| s.session_id.clone());
-    let reply = workspaces::link_subagents("a1 is on it.", "optchat-chief:0123abcd", |id| {
-        (id == "a1").then(|| session.clone()).flatten()
+    let sub = h.brain.state().sub("a1").map(|(_, s)| s.clone()).unwrap();
+    let reply = workspaces::link_subagents_named("a1 is on it.", "optchat-chief:0123abcd", |id| {
+        (id == "a1").then(|| workspaces::SubagentTarget {
+            title: sub.title.clone(),
+            ws_id: sub.ws_id.clone(),
+            tab_id: sub.tab_id.clone(),
+            session_id: sub.session_id.clone(),
+        })
     });
     let grant_spawns = Grant::all().allows("spawn") && Grant::all().allows("tell");
     (answer, grant_spawns, reply)
@@ -106,9 +107,10 @@ fn a_fresh_chief_with_a_workspace_host_answers_a_workspace_and_a_linked_reply() 
         "the real workspace id is in the answer: {answer}"
     );
     assert!(
-        reply.contains("](cmux://chief/"),
-        "the reply links a1: {reply}"
+        reply.contains("[First task](cmux://workspace/ws_"),
+        "the reply links the workspace by title, not a1: {reply}"
     );
+    assert!(!reply.contains("a1"), "no user-facing a1: {reply}");
 }
 
 #[test]
