@@ -19,11 +19,16 @@ struct Agent {
 
 impl Agent {
     fn start(server: &HeadlessServer) -> Self {
+        Self::start_with(server, &[])
+    }
+
+    fn start_with(server: &HeadlessServer, flags: &[&str]) -> Self {
         let mut command = Command::new(bin());
         command
             .arg("--socket")
             .arg(&server.socket)
             .args(["chief", "acp"])
+            .args(flags)
             .env("LC_ALL", "C")
             .env_remove("CMUX_TUI_SOCKET");
         for key in
@@ -388,4 +393,93 @@ fn chief_acp_exact_answer_precedes_a_delayed_cursor() {
         ),
         "for Basil"
     );
+}
+
+#[test]
+fn chief_acp_acknowledges_a_saved_fyi_before_the_brain_finishes() {
+    let server = HeadlessServer::start("chief-acp-saved-fyi");
+    let mut home = Conn::open(&server.socket);
+    let _conversation = chief_conversation(&mut home);
+    home.request("subscribe", json!({}));
+    let mut agent = Agent::start(&server);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp","mcpServers":[]}));
+    let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    for sender in [verified("fyi"), json!({"name":"AppleTester","class":"fyi"})] {
+        let id=agent.send("session/prompt",json!({"sessionId":session,"_meta":{"acpmux":{"sender":sender}},
+            "prompt":[{"type":"text","text":"[inbox] New messages from other agents in 1 thread.\n- Sample."}]}));
+        let row = home.person_message();
+        assert!(
+            row["client_msg_id"]
+                .as_str()
+                .is_some_and(|v| v.starts_with("agent~") && v.contains("~fyi~"))
+        );
+        // No fake reply or read cursor. The owner has the message, but
+        // the model is still occupied by an independent task.
+        let ack =
+            agent.lines.recv_timeout(Duration::from_secs(3)).expect("FYI waited for a model turn");
+        assert_eq!(ack["id"], id);
+        assert_eq!(ack["result"]["stopReason"], "end_turn");
+        assert_eq!(ack["result"]["_meta"]["acpmux"]["delivery"], "posted");
+    }
+    let id = agent.send(
+        "session/prompt",
+        json!({"sessionId":session,"prompt":[{"type":"text","text":"My own next turn."}]}),
+    );
+    let row = home.person_message();
+    assert!(row["client_msg_id"].as_str().is_some_and(|v| v.starts_with("cli-person-")));
+    writeln!(
+        agent.stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}})
+    )
+    .unwrap();
+    let (cancelled, _) = agent.answer(id);
+    assert_eq!(cancelled["result"]["stopReason"], "cancelled");
+}
+
+#[test]
+fn chief_acp_an_explicit_wait_on_an_fyi_still_waits_for_its_own_work() {
+    let (server, _home, conversation, token) = chief_daemon("chief-acp-wait-fyi");
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut agent = Agent::start_with(&server, &["--wait-agents"]);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp","mcpServers":[]}));
+    let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let id = agent.send(
+        "session/prompt",
+        json!({"sessionId":session,"_meta":{"acpmux":{"sender":verified("fyi")}},
+        "prompt":[{"type":"text","text":"For your information."}]}),
+    );
+    let row = brain.person_message();
+    let seq = row["seq"].as_u64().unwrap();
+    brain.request("conversation-op",json!({"conversation":conversation,"idempotency_key":format!("cursor:{seq}"),"op":{"kind":"read_cursor.set","seq":seq}}));
+    typing(&mut brain, &conversation, true);
+    reply(
+        &mut brain,
+        &conversation,
+        "turn:optchat:8",
+        text_parts("separate owner update"),
+        &[],
+        &[],
+    );
+    typing(&mut brain, &conversation, false);
+    // An unscoped post must not finish the explicit wait. Give the
+    // daemon time to deliver typing-off before requesting cancellation.
+    let mut before = Vec::new();
+    while let Ok(frame) = agent.lines.recv_timeout(Duration::from_millis(550)) {
+        assert_ne!(frame.get("id"), Some(&json!(id)), "unscoped post completed wait: {frame}");
+        before.push(frame);
+    }
+    assert_eq!(streamed(&before, &session), "");
+    // No receipt has arrived yet. The explicit wait remains cancellable.
+    writeln!(
+        agent.stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}})
+    )
+    .unwrap();
+    let (cancelled, notes) = agent.answer(id);
+    assert_eq!(cancelled["result"]["stopReason"], "cancelled");
+    assert_eq!(streamed(&notes, &session), "");
 }

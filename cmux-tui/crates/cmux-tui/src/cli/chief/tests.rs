@@ -926,3 +926,54 @@ fn runs_steps_updated_between_pages_keep_the_newest_copy_once() {
     assert_eq!(steps[0]["status"], "done");
     assert_eq!(steps[1]["rev"], 2);
 }
+
+#[test]
+fn an_overflow_receipt_links_only_a_person_to_the_correct_batch() {
+    let mut batch = message(11, "agent_mux", "our answer", "turn:optchat:10");
+    batch["answers"] =
+        json!((1..=cmux_conversation::MAX_ANSWERS).map(|i| format!("m{i}")).collect::<Vec<_>>());
+    let mut unrelated = batch.clone();
+    unrelated["client_msg_id"] = json!("turn:optchat:another");
+    unrelated["seq"] = json!(12);
+    unrelated["parts"][0]["text"] = json!("other batch");
+    let mut receipt = message(13, "agent_mux", "", "chief-receipt-af080daa7944b896-0");
+    receipt["parts"] =
+        json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]);
+    receipt["answers"] = json!(["m0"]);
+    receipt["answers_pending"] = json!(["m0"]);
+    for exact in [true, false] {
+        let mut watch = TurnWatch::new(10).answering("m0", true);
+        watch.exact_reply = exact;
+        watch.on(&cursor(10));
+        watch.on(&typing(true));
+        for msg in [&batch, &unrelated, &receipt, &receipt] {
+            watch.on(&UiEvent::Message(msg.clone()));
+        }
+        watch.on(&typing(false));
+        assert!(!watch.done);
+        assert_eq!(watch.replies.len(), 1);
+        assert_eq!(watch.replies[0], if exact { receipt.clone() } else { batch.clone() });
+        let mut final_answer = message(14, "agent_mux", "final", "turn:optchat:last");
+        final_answer["answers"] = json!(["m0"]);
+        watch.on(&UiEvent::Message(final_answer));
+        assert!(watch.done);
+    }
+}
+
+#[test]
+fn a_stale_overflow_receipt_cannot_claim_an_unrelated_reply() {
+    let mut watch = TurnWatch::new(10).answering("m0", true);
+    let mut other = message(11, "agent_mux", "foreign", "turn:optchat:10");
+    other["answers"] = json!(["m1"]);
+    let mut receipt = message(12, "agent_mux", "", "chief-receipt-af080daa7944b896-0");
+    receipt["parts"] =
+        json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]);
+    receipt["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Snapshot {
+        summary: json!({}),
+        messages: vec![other, receipt.clone()],
+        typing: vec![],
+    });
+    assert!(watch.done);
+    assert_eq!(watch.replies, vec![receipt]);
+}

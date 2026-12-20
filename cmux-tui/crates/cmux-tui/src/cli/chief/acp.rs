@@ -19,6 +19,10 @@
 //! leaves Home mid-turn. Replies the Chief posts later (its subagents'
 //! reports) show in Home; with `--wait-agents` a prompt waits for them too.
 //!
+//! An agent's explicit FYI needs only a delivery receipt by default.
+//! A posted receipt confirms Home saved the message, without claiming
+//! that a model read it. The explicit wait option still waits for work.
+//!
 //! Wire: newline-delimited JSON-RPC 2.0, ACP protocol version 1. The prompt
 //! runs on its own thread, so a cancel read on stdin reaches it.
 
@@ -335,14 +339,23 @@ fn forwarder(sender: &Value) -> Option<&'static str> {
 
 /// The chat this adapter serves: the default Chief's, or with `--chief` that
 /// Chief's own conversation.
-fn open_chief(global: &GlobalArgs, options: &Options) -> Result<Session, (i32, String)> {
+fn open_chief(
+    global: &GlobalArgs,
+    options: &Options,
+    post_only: bool,
+) -> Result<Session, (i32, String)> {
     let home = options.chief_home.as_deref();
-    let Some(chief) = options.chief.as_deref() else {
-        return Session::open(global, 0, home, &ChatTarget::default());
-    };
     let mut session = Session::connect(global, home, &ChatTarget::default())?;
-    let conversation = chief_conversation(&mut session, chief)?;
-    session.open_chat(Some(&conversation), 0)?;
+    let conversation = options
+        .chief
+        .as_deref()
+        .map(|chief| chief_conversation(&mut session, chief))
+        .transpose()?;
+    if post_only {
+        session.select(conversation.as_deref())?;
+    } else {
+        session.open_chat(conversation.as_deref(), 0)?;
+    }
     Ok(session)
 }
 
@@ -480,12 +493,14 @@ fn chief_thread(
     let m = messages();
     let mut chief: Option<Session> = None;
     for Job { id, session: session_id, text, generation, sender, sender_chief } in inbox {
+        let fyi = sender.as_ref().is_some_and(|s| s.class == "fyi");
+        let post_only = !options.wait_agents && fyi;
         if chief.is_none() {
             if cmux_tui_core::agent_launch::disabled() {
                 out.error(&id, CHIEF_ERROR, m.agents_disabled);
                 continue;
             }
-            match open_chief(global, options) {
+            match open_chief(global, options, post_only) {
                 Ok(session) => {
                     *cancel.wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(session.tx.clone());
@@ -508,12 +523,33 @@ fn chief_thread(
             Err(error) => {
                 out.error(&id, CHIEF_ERROR, &m.rejected.replace("{reason}", &error.to_string()));
                 // A lost connection opens the chat again at the next prompt.
-                if matches!(error, super::link::LinkError::Transport(_)) {
+                if post_only || matches!(error, super::link::LinkError::Transport(_)) {
                     chief = None;
                 }
                 continue;
             }
         };
+        if post_only {
+            // A busy model can still be working on a different owner's turn.
+            // Never attach the next caller to this notification's stream.
+            chief = None;
+            let _ =
+                cancel.running.compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst);
+            if seq == 0 || message_id.is_empty() {
+                out.error(&id, CHIEF_ERROR, m.lost);
+            } else {
+                let reason = if cancel.cancelled.load(Ordering::SeqCst) == generation {
+                    "cancelled"
+                } else {
+                    "end_turn"
+                };
+                out.result(
+                    &id,
+                    json!({"stopReason":reason,"_meta":{"acpmux":{"delivery":"posted"}}}),
+                );
+            }
+            continue;
+        }
         let audience = Audience::for_prompt(session.sender.as_ref(), &message_id);
         let watch = Follow {
             seq,
@@ -521,7 +557,7 @@ fn chief_thread(
             wait_agents: options.wait_agents,
             // Drafts do not name a recipient. A report can arrive mid-answer.
             stream: audience == Audience::Person,
-            exact_reply: matches!(audience, Audience::Agent(_)),
+            exact_reply: matches!(audience, Audience::Agent(_)) || fyi,
             timeout_secs: options.timeout_secs,
         };
         let mut sink = Updates::new(out.clone(), session_id, audience);

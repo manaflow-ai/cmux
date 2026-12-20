@@ -40,6 +40,9 @@ pub(super) struct TurnWatch {
     typing: bool,
     /// The Chief's messages after `seq`, in order.
     pub replies: Vec<Value>,
+    /// Recent full answer batches, pending an explicit overflow receipt.
+    /// Only the person can see a shared reply through that receipt.
+    batches: std::collections::VecDeque<(String, Value)>,
     /// The id of the message sent (E22): set, replies that name what they
     /// answer count only when they answer it.
     id: Option<String>,
@@ -190,6 +193,20 @@ impl TurnWatch {
             if !answers.contains(&id) {
                 // A reply to other messages: not ours, and its turn does
                 // not end the wait (a late one undoes the typing-off).
+                if !self.exact_reply
+                    && answers.len() == cmux_conversation::MAX_ANSWERS
+                    && let Some(key) = message.get("client_msg_id").and_then(Value::as_str)
+                    && message["parts"]
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().any(|p| p["type"] != "work"))
+                {
+                    let label = receipt_label(key);
+                    self.batches.retain(|(old, _)| *old != label);
+                    if self.batches.len() == 8 {
+                        self.batches.pop_front();
+                    }
+                    self.batches.push_back((label, message.clone()));
+                }
                 self.foreign = true;
                 if self.ended {
                     self.ended = false;
@@ -197,7 +214,20 @@ impl TurnWatch {
                 }
                 return None;
             }
-            self.replies.push(message.clone());
+            // An older ID may be acknowledged separately from a full
+            // visible post. Use its own pending bit, never the post's.
+            let linked = if self.exact_reply {
+                None
+            } else {
+                overflow_label(message)
+                    .and_then(|label| self.batches.iter().find(|(k, _)| k == label).map(|(_, m)| m))
+            };
+            let reply = linked.unwrap_or(message);
+            if linked.is_some() && self.replies.iter().any(|m| m.get("seq") == reply.get("seq")) {
+                return None;
+            }
+            let reply = reply.clone();
+            self.replies.push(reply.clone());
             self.answered = true;
             self.open = self.wait_agents && ids("answers_pending").contains(&id);
             if !self.typing {
@@ -205,7 +235,7 @@ impl TurnWatch {
                 // limit held it): that turn has ended.
                 self.answered_turn_ended();
             }
-            return Some(message.clone());
+            return Some(reply);
         }
         self.replies.push(message.clone());
         if self.ended {
@@ -213,4 +243,24 @@ impl TurnWatch {
         }
         Some(message.clone())
     }
+}
+
+// Matches optchat-chief's bounded_answers. The owner has already
+// authenticated the post and selected this Chief and conversation.
+fn receipt_label(key: &str) -> String {
+    let hash = key
+        .bytes()
+        .fold(0xcbf29ce484222325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+    format!("chief-receipt-{hash:016x}")
+}
+
+fn overflow_label(message: &Value) -> Option<&str> {
+    let [part] = message.get("parts")?.as_array()?.as_slice() else { return None };
+    if part["type"] != "work" || part["status"] != "done" || !part["preview"].is_null() {
+        return None;
+    }
+    let label = part.get("session")?.as_str()?;
+    let index = message.get("client_msg_id")?.as_str()?.strip_prefix(label)?.strip_prefix('-')?;
+    index.parse::<u64>().ok()?;
+    Some(label)
 }
