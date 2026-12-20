@@ -6,7 +6,7 @@ import Foundation
 /// A reply's table as the pane draws it (`conversation.css` `.cv-table-block`, `.cv-table`): as wide as its text,
 /// centered in the column, 12.25 px text on 23 px lines; header cells 600 weight, padding 11/22/1.75/0 over a 1 px
 /// strong rule; body cells padding 8.5/22/8.5/0 over a 1 px 9 % rule, the first column 600 weight; the last column
-/// has no right padding. Columns wider than the column share it by how much text each holds and wrap.
+/// keeps the corner actions' 56 px. Columns wider than the column share it by how much text each holds and wrap.
 struct MacAgentPaneTable {
     var regular: MarkdownTextStyle
     var bold: MarkdownTextStyle
@@ -31,7 +31,8 @@ struct MacAgentPaneTable {
                 natural[c] = max(natural[c], ceil(text.maxLineWidth))
             }
         }
-        let pad = (0..<columns).map { $0 == columns - 1 ? CGFloat(0) : 22 }
+        // The last column keeps the corner pill's room (Open, Copy: `--cv-table-tools-width`, 56 measured at 2x).
+        let pad = (0..<columns).map { $0 == columns - 1 ? CGFloat(56) : 22 }
         var widths = zip(natural, pad).map { $0 + $1 }
         let total = widths.reduce(0, +)
         if total > width {
