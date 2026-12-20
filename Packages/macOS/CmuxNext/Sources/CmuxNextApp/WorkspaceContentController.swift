@@ -143,13 +143,13 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     func didShow() {
         sendTopology()
         layoutView.syncWithModel()
-        repairIfEmpty() // a new empty workspace opens its composer once a window shows it
+        repairIfEmpty(); AfterFrameCommit().run { [weak self] in self?.isParked = false } // a new empty workspace opens its composer once a window shows it
     }
 
     /// `parked`: mounted beside the shown workspace (`sidebar.multiView`), so its first apply sends the window no topology.
     init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false, parentThemeScope: ThemeScope? = nil) {
         self.workspace = workspace
-        isParked = parked
+        isParked = true
         isGuestView = services.windows.registry.value.isGuest(workspace.id, in: state.id)
         self.daemon = daemon
         self.services = services
@@ -175,7 +175,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
             guard services.agentTabs.opensFirstPage(on: daemon) else { return try await fallbackCreate(key) }
             return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
         }
-        themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
+        themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; if parked { services.themes.contentDidShow(self) }
         contentView.backgroundMenu = { [weak services, weak self] in
             self.flatMap { services?.registry.makeContextMenu(for: .windowBackground, target: ActionTargetRef(kind: .workspace, id: $0.workspace.id)).themeRows(in: $0.themeScope.fullStrength) }
         }

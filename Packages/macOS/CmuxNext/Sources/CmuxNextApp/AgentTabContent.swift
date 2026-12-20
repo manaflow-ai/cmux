@@ -25,7 +25,7 @@ struct AgentTabContent {
         let services = pane.services
         let focused = pane.workspace?.focus.state.pane
         let chat = key, machine = pane.daemon.machineID
-        let deferred = (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
+        let deferred = deferColdVisiblePage(key, chat: chat, machine: machine, pane: pane) || (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
             chat, machine: machine, reveal: services.launchReveal, focusedPane: focused, pane: pane.paneKey,
             focusedDraws: focused.flatMap { key in pane.workspace?.panes.values.first { $0.paneKey == key } }?.showsLiveTerminal ?? false
         ) { [weak pane] in if let pane, pane.currentTabKey == key { pane.showSelected() } }
@@ -74,7 +74,7 @@ struct AgentTabContent {
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
     }
-
+    private func deferColdVisiblePage(_ key: String, chat: String, machine: String?, pane: PaneController) -> Bool { let tabs = pane.services.agentTabs, scoped = tabs.tabKey(chat, machine: machine); return DeferredVisiblePage.schedule(key: scoped, isEligible: { [weak pane] in guard let workspace = pane?.workspace else { return false }; return workspace.state.workspaceID == workspace.workspace.id && !workspace.state.isOnScreenBeside(workspace.workspace.id) && tabs.existingView(chat, machine: machine) == nil }, isVisible: { [weak pane] in guard let workspace = pane?.workspace else { return false }; return workspace.state.workspaceID == workspace.workspace.id && !workspace.isOffScreen && !workspace.state.isOnScreenBeside(workspace.workspace.id) && tabs.existingView(chat, machine: machine) == nil }, isParked: { [weak pane] in pane?.workspace?.isParked == true }, insert: { tabs.launchDeferred.insert($0).inserted }, remove: { tabs.launchDeferred.remove($0) }) { [weak pane] in if pane?.currentTabKey == key { pane?.showSelected() } } }
     /// The tab's page from the last quit, under the pane until `view`'s
     /// live page paints (`AgentPaneLaunchImages`): a relaunch never shows
     /// an empty agent pane. The image is the pane's first frame, so the
