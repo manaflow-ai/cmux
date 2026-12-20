@@ -17,10 +17,12 @@ back) in the same change; that row is then skipped. Adding a row: the pattern mu
 import argparse
 import io
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -79,7 +81,12 @@ def load(path):
 
 
 def tracked(root, paths):
-    out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", *paths], capture_output=True, check=True)
+    out = subprocess.run(
+        ["git", "-C", root, "ls-files", "-z", "--", *paths],
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
     return [p for p in out.stdout.decode().split("\0") if p and p.endswith(TEXT_EXT) and not SKIP.search(p)]
 
 
@@ -112,6 +119,40 @@ def hits(root, row):
             continue
         found.extend(_line_hits(rel, text, pat))
     return found
+
+
+_RU_SCAN_CTX = None
+
+
+def _scan_removed_ui_chunk(items):
+    root, active_rows, group_combined = _RU_SCAN_CTX
+    out = []
+    for rel, row_idxs in items:
+        try:
+            with open(os.path.join(root, rel), "rb") as f:
+                raw = f.read()
+        except FileNotFoundError:  # sparse checkout
+            continue
+        combined_b = group_combined[row_idxs]
+        if combined_b is not None and combined_b.search(raw) is None:
+            continue
+        text = None
+        for idx in row_idxs:
+            row = active_rows[idx]
+            pat_b = row.get("_re_b")
+            if pat_b is not None and pat_b.search(raw) is None:
+                continue
+            if text is None:
+                text = raw.decode("utf-8", errors="replace")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
+            pat_ml = row.get("_re_ml")
+            if pat_ml is not None and pat_ml.search(text) is None:
+                continue
+            row_id = row["id"]
+            for hit in _line_hits(rel, text, row["_re"]):
+                out.append((row_id, hit))
+    return out
 
 
 def _batch_hits(root, active_rows):
@@ -155,44 +196,58 @@ def _batch_hits(root, active_rows):
         for rel in rels:
             file_to_rows.setdefault(rel, []).append(idx)
 
-    # Combined bytes regex for rows with ASCII-safe bytes patterns (single C scan per file).
-    all_bytes_safe = all(row.get("_re_b") is not None for row in active_rows)
-    combined_b = None
-    if all_bytes_safe and len(active_rows) > 1:
-        try:
-            combined_b = re.compile(
-                b"|".join(b"(?:" + row["pattern"].encode("ascii") + b")" for row in active_rows),
-                re.M,
-            )
-            # Only use combined_b if all rows share the same ignorecase/flags (default 0).
-            if any(row["_re"].flags & ~re.U for row in active_rows):
-                combined_b = None
-        except re.error:
-            combined_b = None
+    # Build a combined bytes regex per unique row-index group whose rows all have ASCII-safe bytes patterns.
+    group_combined = {}
+    for row_idxs in file_to_rows.values():
+        key = tuple(row_idxs)
+        if key in group_combined:
+            continue
+        if (
+            len(key) > 1
+            and all(active_rows[i].get("_re_b") is not None for i in key)
+            and not any(active_rows[i]["_re"].flags & ~re.U for i in key)
+        ):
+            try:
+                group_combined[key] = re.compile(
+                    b"|".join(b"(?:" + active_rows[i]["pattern"].encode("ascii") + b")" for i in key),
+                    re.M,
+                )
+            except re.error:
+                group_combined[key] = None
+        else:
+            group_combined[key] = None
+
+    items = [(rel, tuple(row_idxs)) for rel, row_idxs in file_to_rows.items()]
+    global _RU_SCAN_CTX
+    prev_ctx = _RU_SCAN_CTX
+    _RU_SCAN_CTX = (root, active_rows, group_combined)
+    try:
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(items) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_removed_ui_chunk", None) is _scan_removed_ui_chunk
+        ):
+            step = (len(items) + workers - 1) // workers
+            chunks = [items[i:i + step] for i in range(0, len(items), step)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_removed_ui_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_removed_ui_chunk(items)]
+        else:
+            parts = [_scan_removed_ui_chunk(items)]
+    finally:
+        _RU_SCAN_CTX = prev_ctx
 
     results = {row["id"]: [] for row in active_rows}
-    for rel, row_idxs in file_to_rows.items():
-        try:
-            with open(os.path.join(root, rel), "rb") as f:
-                raw = f.read()
-        except FileNotFoundError:  # sparse checkout
-            continue
-        if combined_b is not None and combined_b.search(raw) is None:
-            continue
-        text = None
-        for idx in row_idxs:
-            row = active_rows[idx]
-            pat_b = row.get("_re_b")
-            if pat_b is not None and pat_b.search(raw) is None:
-                continue
-            if text is None:
-                text = raw.decode("utf-8", errors="replace")
-                if "\r" in text:
-                    text = text.replace("\r\n", "\n").replace("\r", "\n")
-            pat_ml = row.get("_re_ml")
-            if pat_ml is not None and pat_ml.search(text) is None:
-                continue
-            results[row["id"]].extend(_line_hits(rel, text, row["_re"]))
+    for part in parts:
+        for row_id, hit in part:
+            results[row_id].append(hit)
     return results
 
 

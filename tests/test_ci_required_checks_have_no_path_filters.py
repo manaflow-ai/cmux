@@ -30,7 +30,7 @@ files under .github/workflows/, for example a version from history.
 
 from __future__ import annotations
 
-import importlib.util
+from functools import lru_cache
 import sys
 import tempfile
 import unittest
@@ -38,7 +38,14 @@ from pathlib import Path
 
 import yaml
 
-from test_ci_required_checks_are_bounded import context_of, load
+from test_ci_required_checks_are_bounded import context_of
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def load(path: Path) -> dict:
+    parsed = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
+    return parsed if isinstance(parsed, dict) else {}
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -71,10 +78,15 @@ def events(workflow: dict) -> dict:
     return {}
 
 
+@lru_cache(maxsize=1)
+def _default_required_checks() -> tuple[str, ...]:
+    return job_lists_routing.required_checks()
+
+
 def violations(workflows: dict[Path, dict], required: tuple[str, ...] | None = None) -> list[str]:
     # The contexts that must match a job: this branch's ruleset's, plus a retired one a workflow reports again.
     if required is None:
-        required = job_lists_routing.required_checks()
+        required = _default_required_checks()
     # Path filters are refused for those and for every main context a job here reports.
     filtered = tuple(dict.fromkeys((*required, *REQUIRED_CHECKS)))
     owners: dict[str, set[Path]] = {}
@@ -113,11 +125,16 @@ def violations(workflows: dict[Path, dict], required: tuple[str, ...] | None = N
     return failures
 
 
+@lru_cache(maxsize=1)
+def _base_workflows() -> dict[Path, dict]:
+    return {WORKFLOWS / p.name: load(p) for p in sorted(WORKFLOWS.glob("*.y*ml"))}
+
+
 def workflow_set(overrides: list[Path]) -> dict[Path, dict]:
-    paths = {p.name: p for p in sorted(WORKFLOWS.glob("*.y*ml"))}
+    workflows = dict(_base_workflows())
     for override in overrides:
-        paths[override.name] = override
-    return {WORKFLOWS / name: load(path) for name, path in paths.items()}
+        workflows[WORKFLOWS / override.name] = load(override)
+    return workflows
 
 
 def main(argv: list[str]) -> int:
