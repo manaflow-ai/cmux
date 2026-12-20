@@ -16,7 +16,6 @@ else controls.
 
 from __future__ import annotations
 
-import concurrent.futures
 import contextlib
 import functools
 import multiprocessing
@@ -205,6 +204,12 @@ def _usable_cpus() -> int:
         return os.cpu_count() or 1
 
 
+class _SubTestFailures(Exception):
+    def __init__(self, failures: list[tuple[dict[str, str], str]]) -> None:
+        super().__init__(f"{len(failures)} subtest(s) failed")
+        self.failures = failures
+
+
 def _fork_case(fn):
     @functools.wraps(fn)
     def wrapper(self):
@@ -215,6 +220,11 @@ def _fork_case(fn):
             kind, detail = outcome
             if kind == "skip":
                 self.skipTest(detail)
+            if kind == "subfail":
+                for sub_labels, tb in detail:
+                    with self.subTest(**sub_labels):
+                        self.fail(tb)
+                return
             self.fail(detail)
 
     wrapper._is_fork_case = True
@@ -240,6 +250,8 @@ def _run_fork_case(name: str):
         return name, None
     except unittest.SkipTest as exc:
         return name, ("skip", str(exc))
+    except _SubTestFailures as exc:
+        return name, ("subfail", exc.failures)
     except BaseException:
         return name, ("fail", traceback.format_exc())
 
@@ -295,25 +307,23 @@ class CliShimPrivateDirectory(unittest.TestCase):
             os.umask(self.previous_umask)
 
     def _run_shell_scenarios(self, jobs: list[tuple[dict[str, str], tuple[str, list[str], Path, str], object]]) -> None:
-        def _worker(job: tuple[dict[str, str], tuple[str, list[str], Path, str], object]) -> BaseException | None:
-            _, shell, scenario = job
-            try:
+        if getattr(self, "_outcome", None) is None:
+            failures: list[tuple[dict[str, str], str]] = []
+            for sub_labels, shell, scenario in jobs:
+                try:
+                    with new_case("cmux-shim-private-") as case:
+                        scenario(shell, case)
+                except unittest.SkipTest:
+                    raise
+                except Exception:
+                    failures.append((sub_labels, traceback.format_exc()))
+            if failures:
+                raise _SubTestFailures(failures)
+            return
+        for sub_labels, shell, scenario in jobs:
+            with self.subTest(**sub_labels):
                 with new_case("cmux-shim-private-") as case:
                     scenario(shell, case)
-                return None
-            except BaseException as exc:
-                return exc
-
-        if len(jobs) > 1:
-            workers = min(len(jobs), os.cpu_count() or 4)
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                errors = list(pool.map(_worker, jobs))
-        else:
-            errors = [_worker(job) for job in jobs]
-        for (sub_labels, _, _), exc in zip(jobs, errors):
-            with self.subTest(**sub_labels):
-                if exc is not None:
-                    raise exc
 
     def for_each_shell(self, scenario, **labels) -> None:
         jobs = [({"shell": name, **labels}, shell, scenario) for name, shell in shells().items()]
@@ -478,27 +488,25 @@ class BashStateFilePrivateDirectory(unittest.TestCase):
 
     def for_each_bash(self, scenario) -> None:
         bash_items = [(name, shell) for name, shell in shells().items() if "bash" in Path(name).name]
-
-        def _worker(item: tuple[str, tuple[str, list[str], Path, str]]) -> BaseException | None:
-            _, shell = item
-            try:
+        if getattr(self, "_outcome", None) is None:
+            failures: list[tuple[dict[str, str], str]] = []
+            for name, shell in bash_items:
+                try:
+                    with new_case("cmux-bash-state-") as case:
+                        case.env["CMUX_SHELL_INTEGRATION_DIR"] = ""
+                        scenario(shell, case, case.tmp / f"cmux-bash-{os.geteuid()}")
+                except unittest.SkipTest:
+                    raise
+                except Exception:
+                    failures.append(({"shell": name}, traceback.format_exc()))
+            if failures:
+                raise _SubTestFailures(failures)
+            return
+        for name, shell in bash_items:
+            with self.subTest(shell=name):
                 with new_case("cmux-bash-state-") as case:
                     case.env["CMUX_SHELL_INTEGRATION_DIR"] = ""
                     scenario(shell, case, case.tmp / f"cmux-bash-{os.geteuid()}")
-                return None
-            except BaseException as exc:
-                return exc
-
-        if len(bash_items) > 1:
-            workers = min(len(bash_items), os.cpu_count() or 4)
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                errors = list(pool.map(_worker, bash_items))
-        else:
-            errors = [_worker(item) for item in bash_items]
-        for (name, _), exc in zip(bash_items, errors):
-            with self.subTest(shell=name):
-                if exc is not None:
-                    raise exc
 
     @_fork_case
     def test_state_files_live_in_private_directory(self) -> None:
