@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50614273136",
+  "recorded_at": "2026-12-20T10:44:32Z",
+  "reason": "cmux-tui bb5ce19544c4 changes the image's cmux-tui (pinned 674b8d4b6ed7)",
+  "dry_run": false,
+  "cmux_tui": "bb5ce19544c4c7de7b1898f2caf679065f99c8d1",
+  "fixes": [
+    {
+      "sha": "83041a79f877417d1098d8f6d3f0a5180267a307",
+      "mergedAt": "2026-12-20T02:14:46-08:00",
+      "subject": "build(cmux-config,cmux-tui-platform): add granular features for lean callers (#87230)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T10:44:32Z",
+    "snapshot_id": "sh-48f8463494b440a596b10fc64d317f6a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50614273136): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6c058f1f576b2f768110822d092ee9fd151966d8",
+    "image": "cloud-native-auto-bb5ce195-50614273136-1",
+    "revision": "ci-50614273136-1",
+    "at": "2026-12-20T10:44:32Z"
+  },
+  "rolled_back": false
+}
