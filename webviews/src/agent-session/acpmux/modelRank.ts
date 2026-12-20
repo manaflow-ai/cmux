@@ -305,30 +305,78 @@ export function newestFirstInPlaces<T>(
   const fixed = (row: T) => options.fixed?.(row) ?? false;
   const top = [...newestFirst(shown, nameOf, undefined, fixed)];
   let rest = [...newestFirst(more, nameOf, undefined, fixed)];
-  const detail = (row: T) => nameOf(row).split(" · ")[1] ?? "";
+  if (top.length === 0 || rest.length === 0) return { shown: top, more: rest };
+  const detailOf = (name: string) => {
+    const sep = name.indexOf(" · ");
+    if (sep < 0) return "";
+    const next = name.indexOf(" · ", sep + 3);
+    return next < 0 ? name.slice(sep + 3) : name.slice(sep + 3, next);
+  };
+
+  type RestEntry = { row: T; key: ReturnType<typeof versionKey>; removed: boolean };
+  const restEntries: RestEntry[] = [];
+  const buckets = new Map<string, number[]>();
+  for (let index = 0; index < rest.length; index += 1) {
+    const candidate = rest[index]!;
+    const name = nameOf(candidate);
+    const key = versionKey(name);
+    restEntries.push({ row: candidate, key, removed: false });
+    if (fixed(candidate) || key.version.length === 0) continue;
+    const bucketKey = `${key.line}\u0000${detailOf(name)}`;
+    const bucket = buckets.get(bucketKey);
+    if (bucket) bucket.push(index);
+    else buckets.set(bucketKey, [index]);
+  }
+
+  const outTop: T[] = [];
   let moved = false;
   for (let at = 0; at < top.length; at += 1) {
     const row = top[at]!;
-    const key = versionKey(nameOf(row));
-    if (fixed(row) || key.version.length === 0) continue;
+    const name = nameOf(row);
+    const key = versionKey(name);
+    if (fixed(row) || key.version.length === 0) {
+      outTop.push(row);
+      continue;
+    }
+    const bucket = buckets.get(`${key.line}\u0000${detailOf(name)}`);
     let best = -1;
-    rest.forEach((candidate, index) => {
-      const other = versionKey(nameOf(candidate));
-      if (fixed(candidate) || other.line !== key.line || detail(candidate) !== detail(row)) return;
-      if (!biggerVersion(other.version, key.version)) return;
-      if (best < 0 || compareVersions(other, versionKey(nameOf(rest[best]!))) < 0) best = index;
-    });
-    if (best < 0) continue;
-    top[at] = rest[best]!;
+    let bestKey: ReturnType<typeof versionKey> | undefined;
+    if (bucket) {
+      for (let i = 0; i < bucket.length; i += 1) {
+        const index = bucket[i]!;
+        const entry = restEntries[index]!;
+        if (entry.removed) continue;
+        if (!biggerVersion(entry.key.version, key.version)) continue;
+        if (best < 0 || compareVersions(entry.key, bestKey!) < 0) {
+          best = index;
+          bestKey = entry.key;
+        }
+      }
+    }
+    if (best < 0) {
+      outTop.push(row);
+      continue;
+    }
+    const chosen = restEntries[best]!;
+    outTop.push(chosen.row);
     moved = true;
     if (options.keep?.(row)) {
-      rest.splice(best, 1);
-      top.splice(at + 1, 0, row);
-      at += 1;
-    } else rest[best] = row;
+      chosen.removed = true;
+      outTop.push(row);
+    } else {
+      chosen.row = row;
+      chosen.key = key;
+    }
   }
-  if (moved) rest = [...newestFirst(rest, nameOf, undefined, fixed)];
-  return { shown: top, more: rest };
+  if (moved) {
+    const remaining: T[] = [];
+    for (let i = 0; i < restEntries.length; i += 1) {
+      const entry = restEntries[i]!;
+      if (!entry.removed) remaining.push(entry.row);
+    }
+    rest = [...newestFirst(remaining, nameOf, undefined, fixed)];
+  }
+  return { shown: outTop, more: rest };
 }
 
 /// Whether version `a` is strictly bigger than `b`, number by number (5.10 above 5.9, 5.1 above 5).
