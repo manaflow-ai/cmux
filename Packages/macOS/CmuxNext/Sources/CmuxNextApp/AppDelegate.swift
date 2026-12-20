@@ -224,7 +224,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.windows.onFirstWindow = { [weak services] _ in
             #if DEBUG || CMUX_BENCH_HOOKS
             if let services, services.environment.showcase { _ = DebugShowcase.seed(["focus": .bool(false)], services: services) }
-            AgentPaneMetalDebug.openFromEnvironment() // CMUX_METAL_TRANSCRIPT_FIXTURE / _BENCH: the Metal transcript's debug window
             #endif
             // An App Store request made while no window existed shows in this window (S22).
             if let apps = services?.apps, apps.isStoreWaiting { Task { @MainActor in apps.windowDidShowContent() } }

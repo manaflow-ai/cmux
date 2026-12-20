@@ -511,11 +511,9 @@ final class AppControl {
             }.withDeadline(.fixed(.seconds(30))),
             // React agent pane: synthetic transcript, fling and frame/typing
             // timing through the page's cmuxAcpmuxDebug, WebContent pid.
-            // The Metal transcript prototype: its debug window, bench and the switch beside the React pane.
-            .mainActor("debug.metal_transcript") { call in .value(AgentPaneMetalDebug.handle(call.params)) },
             .async("debug.agent_pane") { [weak services] call in
                 await DebugAgentPane.handle(call.params, services)
-            }.withDeadline(.fixed(DebugAgentPane.deadline)),
+            }.withDeadline(.fixed(DebugAgentPane.deadline)), AgentPaneMetalDebug.method(),
             // Instant new tab: spares, opening times, the field (new-tab.md 2.3); new terminal stages (cx-6so.58).
             .async("debug.new_tab") { [weak services] call in
                 await DebugNewTab.handle(call.params, services)
