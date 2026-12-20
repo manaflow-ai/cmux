@@ -3700,7 +3700,8 @@
           "values": [
             "flat",
             "shell",
-            "connected-tab-sheet"
+            "connected-tab-sheet",
+            "classic"
           ]
         },
         {

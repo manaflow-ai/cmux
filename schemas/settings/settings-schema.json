@@ -50090,7 +50090,8 @@
       "accepts" : [
         "flat",
         "shell",
-        "connected-tab-sheet"
+        "connected-tab-sheet",
+        "classic"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
@@ -50115,6 +50116,13 @@
             "text" : "Connected Tab Sheet"
           },
           "value" : "connected-tab-sheet"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.chromeStyle.classic",
+            "text" : "Classic"
+          },
+          "value" : "classic"
         }
       ],
       "consumers" : [
@@ -50136,6 +50144,7 @@
         "window",
         "style",
         "chrome",
+        "classic",
         "flat",
         "shell",
         "connected",
