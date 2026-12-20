@@ -48,6 +48,55 @@ impl Brain {
     }
 
     fn send_now(&mut self, call: SendCall) -> Result<String, String> {
+        // Resolve a requested line before retaining an overlength
+        // send. A guessed future line can acquire an unrelated owner
+        // before the turn ends and replays that send.
+        let mut placed = None;
+        let thread = match call.reply_to {
+            Some(view_id) if self.chat.logged_key(view_id).is_some() => {
+                let message = self.message_of_line("send", view_id)?;
+                let root = message
+                    .thread_root
+                    .clone()
+                    .unwrap_or_else(|| message.id.clone());
+                Some((message.conversation.clone(), message.id.clone(), root))
+            }
+            Some(view_id) => {
+                let thread = self.thread_behind_line(view_id)?;
+                placed = Some(match thread {
+                    Some(_) => format!(
+                        "line {view_id} is a report, not a message: sent in the thread of the message it answers"
+                    ),
+                    None => format!(
+                        "line {view_id} is not a message and no message is behind it: sent at the top level"
+                    ),
+                });
+                thread
+            }
+            // When answering a message that is itself inside a thread (user
+            // inline reply or group thread), a `send` without explicit
+            // `reply_to` stays in that thread instead of breaking to top-level.
+            None => self.state.turn.as_ref().and_then(|turn| {
+                let conversation = turn
+                    .conversation
+                    .as_deref()
+                    .or(self.state.conversation.as_deref())?;
+                let last = turn.answers.last()?;
+                let in_thread = self.state.conversation.as_deref() != Some(conversation)
+                    || self.state.root_of(last) != *last;
+                if !in_thread {
+                    return None;
+                }
+                let (root, parent) = self.reply_thread(conversation, &turn.answers)?;
+                Some((conversation.to_owned(), parent, root))
+            }),
+        };
+        let conversation = match &thread {
+            Some((c, _, _)) => c.clone(),
+            None => self
+                .unthreaded_destination(call.reply_to)
+                .ok_or("send: the conversation is not connected yet; try again")?,
+        };
         // The length gate: the first long send of a turn comes back for
         // Chief to cut; the next one posts (chief_kernel::replies). A send
         // marked `long` (a list the person asked for) posts the first time.
@@ -100,55 +149,6 @@ impl Brain {
                 image_syntax: None,
             });
         }
-        // A `reply_to` line that is no conversation message (a subagent's
-        // report): the thread of the person's message behind it, else the top
-        // level, said in the outcome.
-        let mut placed = None;
-        let thread = match call.reply_to {
-            Some(view_id) if self.chat.logged_key(view_id).is_some() => {
-                let message = self.message_of_line("send", view_id)?;
-                let root = message
-                    .thread_root
-                    .clone()
-                    .unwrap_or_else(|| message.id.clone());
-                Some((message.conversation.clone(), message.id.clone(), root))
-            }
-            Some(view_id) => {
-                let thread = self.thread_behind_line(view_id)?;
-                placed = Some(match thread {
-                    Some(_) => format!(
-                        "line {view_id} is a report, not a message: sent in the thread of the message it answers"
-                    ),
-                    None => format!(
-                        "line {view_id} is not a message and no message is behind it: sent at the top level"
-                    ),
-                });
-                thread
-            }
-            // When answering a message that is itself inside a thread (user
-            // inline reply or group thread), a `send` without explicit
-            // `reply_to` stays in that thread instead of breaking to top-level.
-            None => self.state.turn.as_ref().and_then(|turn| {
-                let conversation = turn
-                    .conversation
-                    .as_deref()
-                    .or(self.state.conversation.as_deref())?;
-                let last = turn.answers.last()?;
-                let in_thread = self.state.conversation.as_deref() != Some(conversation)
-                    || self.state.root_of(last) != *last;
-                if !in_thread {
-                    return None;
-                }
-                let (root, parent) = self.reply_thread(conversation, &turn.answers)?;
-                Some((conversation.to_owned(), parent, root))
-            }),
-        };
-        let conversation = match &thread {
-            Some((c, _, _)) => c.clone(),
-            None => self
-                .unthreaded_destination(call.reply_to)
-                .ok_or("send: the conversation is not connected yet; try again")?,
-        };
         let turn = self
             .state
             .turn

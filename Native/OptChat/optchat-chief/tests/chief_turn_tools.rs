@@ -156,6 +156,86 @@ fn send(text: &str) -> SendCall {
 }
 
 #[test]
+fn turn_tools_missing_reply_target_precedes_length_replay() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "Please reply here");
+    let sp = spawner(&h);
+    let call = SendCall {
+        reply_to: Some(9001),
+        ..send(&"old content ".repeat(260))
+    };
+    let error = run(&mut h, move || sp.send(call)).unwrap_err();
+    assert!(error.contains("line 9001"), "{error}");
+    assert!(sends(&h).is_empty());
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    assert!(
+        !sends(&h)
+            .iter()
+            .any(|s| texts(&s.1).contains("old content"))
+    );
+}
+
+#[test]
+fn turn_tools_missing_reply_target_in_side_conversation_never_redirects_to_home() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.say("user_local", "private Home plan");
+    h.settle_posts();
+    let n = h.agents.inner.lock().unwrap().prompts.len();
+    h.agents.hold(true);
+    h.add_side("conv_side", "user_side");
+    let question = h.post_side("conv_side", "user_side", "side question");
+    h.wake(&[("conv_side", question.seq)]);
+    h.step_to_prompts(n + 1);
+    let sp = spawner(&h);
+    let call = SendCall {
+        reply_to: Some(9001),
+        ..send("for side only")
+    };
+    let error = run(&mut h, move || sp.send(call)).unwrap_err();
+    assert!(error.contains("transcript"), "{error}");
+    let (reply, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::Transcript {
+        n: 20,
+        before: None,
+        reply,
+    });
+    let out = rx.recv_timeout(WAIT).unwrap().unwrap();
+    assert!(
+        out.contains("side question") && !out.contains("private Home plan"),
+        "{out}"
+    );
+    let line = h
+        .chat
+        .logged_id(&format!("conv_side#{}", question.seq))
+        .unwrap();
+    assert!(out.contains(&format!("--reply-to {line}")), "{out}");
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.send(SendCall {
+            reply_to: Some(line),
+            ..send("for side only")
+        })
+    })
+    .unwrap();
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    assert!(
+        h.side_sends("conv_side")
+            .iter()
+            .any(|(_, s)| s == "for side only")
+    );
+    assert!(
+        !sends(&h)
+            .iter()
+            .any(|s| texts(&s.1).contains("for side only"))
+    );
+}
+
+#[test]
 fn turn_tools_missing_reply_target_does_not_publish_or_clear_the_request() {
     let mut h = Harness::new(default_script());
     running(&mut h, "Send it threaded");

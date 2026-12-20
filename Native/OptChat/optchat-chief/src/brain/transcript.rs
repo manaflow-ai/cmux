@@ -315,10 +315,12 @@ impl Brain {
     /// stores them, oldest first.
     pub(super) fn transcript(&mut self, n: u32, before: Option<u64>) -> Result<String, String> {
         let n = n.clamp(1, TRANSCRIPT_MAX);
-        let conversation = self
-            .state
-            .conversation
+        // An agent correcting a reply needs the lines from the chat
+        // it is answering. The cached summary describes Home alone.
+        let side = self.turn_side();
+        let conversation = side
             .clone()
+            .or_else(|| self.state.conversation.clone())
             .ok_or("transcript: the conversation is not connected yet; try again")?;
         let daemon = self
             .daemon
@@ -326,7 +328,18 @@ impl Brain {
             .ok_or("transcript: the conversation daemon is not connected; try again")?;
         let (summary, messages) = match before {
             Some(before) => {
-                let summary = self.summary.clone();
+                let summary = if side.is_some() {
+                    Some(
+                        daemon
+                            .snapshot(&conversation, 1)
+                            .map_err(|e| {
+                                format!("transcript: reading the conversation failed: {e}")
+                            })?
+                            .0,
+                    )
+                } else {
+                    self.summary.clone()
+                };
                 let messages = daemon
                     .history(&conversation, before, n)
                     .map_err(|e| format!("transcript: reading the conversation failed: {e}"))?;

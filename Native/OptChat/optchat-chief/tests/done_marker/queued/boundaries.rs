@@ -265,7 +265,7 @@ fn answering_an_older_home_report_cannot_dismiss_a_newer_owner_watchdog() {
         .iter()
         .position(|(_, t)| t.starts_with("[a1] "))
         .expect("first report") as u64;
-    check_owner_still_owed(h, line);
+    check_owner_still_owed(h, line, true);
 }
 
 #[test]
@@ -276,10 +276,10 @@ fn answering_a_parentless_line_cannot_dismiss_a_newer_owner_watchdog() {
         .chat
         .append(optchat_core::Kind::Note, "Background notification")
         .unwrap();
-    check_owner_still_owed(h, line);
+    check_owner_still_owed(h, line, false);
 }
 
-fn check_owner_still_owed(mut h: Harness, line: u64) {
+fn check_owner_still_owed(mut h: Harness, line: u64, has_parent: bool) {
     let n = prompts(&h).len();
     h.agents.hold(true);
     let id = h.say("user_local", "Please answer this new question.").id;
@@ -297,7 +297,21 @@ fn check_owner_still_owed(mut h: Harness, line: u64) {
         },
         reply,
     });
-    rx.try_recv().unwrap().unwrap();
+    let result = rx.try_recv().unwrap();
+    if has_parent {
+        result.expect("the older report still has its original recipient");
+    } else {
+        let error = result.unwrap_err();
+        assert!(error.contains("Nothing was sent"), "{error}");
+        assert!(
+            !h.owner
+                .lock()
+                .unwrap()
+                .sends()
+                .iter()
+                .any(|(_, text)| text == "Earlier result only")
+        );
+    }
     while let Some(at) = h.brain.next_timer() {
         std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
         h.brain.on_timer();

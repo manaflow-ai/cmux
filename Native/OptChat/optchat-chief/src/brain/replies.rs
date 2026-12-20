@@ -451,7 +451,10 @@ impl Brain {
         }
         // Transcript sequence numbers and memory lines can differ.
         // A guessed number can be a tool record or even a future line.
-        if self.state.turn.is_none() && matches!(line, Some((optchat_core::Kind::Note, _))) {
+        if self.state.turn.is_none()
+            && self.background_live.is_none()
+            && matches!(line, Some((optchat_core::Kind::Note, _)))
+        {
             return Ok(None);
         }
         Err(format!(
