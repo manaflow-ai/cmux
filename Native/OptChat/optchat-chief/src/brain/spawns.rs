@@ -2437,6 +2437,14 @@ impl Brain {
             if steering {
                 continue;
             }
+            // Use the assignment's persisted route for delivery as well
+            // as display. A caller waiting on answers_pending observes
+            // only that conversation, even after a host restart.
+            let conversation = self
+                .state
+                .sub(&id)
+                .and_then(|(_, sub)| sub.report_run.as_ref())
+                .and_then(|(chat, _)| self.side_of(Some(chat)));
             let queued = self.queue.iter().position(|q| {
                 matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.subs.iter().any(|(s, _)| *s == id))
             });
@@ -2447,14 +2455,14 @@ impl Brain {
                 Some(k) if !quiet && !self.queue[k].wakes() => {
                     self.queue.remove(k);
                     (self.log)(&format!("subagent {id}: queued its report"));
-                    self.queue(text, source);
+                    self.queue_in(conversation, text, Vec::new(), source);
                 }
                 Some(k) => {
                     self.queue[k] = Queued {
                         text,
                         source,
                         images: Vec::new(),
-                        conversation: None,
+                        conversation,
                         logged: false,
                     }
                 }
@@ -2463,7 +2471,7 @@ impl Brain {
                         "subagent {id}: queued its report{}",
                         if quiet { " (quiet)" } else { "" }
                     ));
-                    self.queue(text, source);
+                    self.queue_in(conversation, text, Vec::new(), source);
                 }
             }
         }

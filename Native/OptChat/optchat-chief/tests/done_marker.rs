@@ -373,6 +373,15 @@ fn restart_between_two_receipts_completes_only_the_confirmed_reports() {
 
 #[test]
 fn restart_keeps_a_finished_assignment_and_silent_relay_in_the_originating_chat() {
+    restart_with_side_assignment(false);
+}
+
+#[test]
+fn restart_sends_the_last_pending_child_completion_back_to_the_side_chat() {
+    restart_with_side_assignment(true);
+}
+
+fn restart_with_side_assignment(announced: bool) {
     use optchat_chief::state::{Resume, SpawnRecord, SubRecord, SubStatus};
     let dir = tempfile::tempdir().unwrap();
     let side = "conv_side";
@@ -391,6 +400,13 @@ fn restart_keeps_a_finished_assignment_and_silent_relay_in_the_originating_chat(
         }],
         ..Default::default()
     };
+    if announced {
+        // The previous answer already announced this child as pending.
+        // Also cover upgrades that only have an assignment route.
+        saved.resumes.clear();
+        saved.relay_waiters.clear();
+        saved.open_answers.clone_from(&answers);
+    }
     saved.spawns.insert(
         "batch".into(),
         SpawnRecord {
@@ -433,5 +449,6 @@ fn restart_keeps_a_finished_assignment_and_silent_relay_in_the_originating_chat(
         })
         .count();
     assert_eq!(count, 1);
+    assert!(h.brain.state().open_answers.is_empty());
     assert!(h.brain.state().relay_waiters.is_empty());
 }

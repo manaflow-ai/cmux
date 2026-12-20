@@ -1969,11 +1969,11 @@ impl Brain {
         }
         let closes = completed
             .iter()
-            .any(|id| self.state.relay_waiters.contains_key(id.as_str()) || !pending.contains(id));
+            .any(|id| !pending.contains(id) || !self.state.open_answers.contains(id));
         if !superseded && !unstarted {
             self.state
                 .relay_waiters
-                .retain(|id, _| !answers.contains(id));
+                .retain(|id, _| !answers.contains(id) || pending.contains(id));
         }
         // An owner-stopped turn posts no done marker, so the work it would
         // close stays open for a later turn to close; so does a turn that
