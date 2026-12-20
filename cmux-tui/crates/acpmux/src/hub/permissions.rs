@@ -158,24 +158,11 @@ impl Hub {
         host_incarnation: Option<String>,
         asked_of: Option<Arc<ChildAgent>>,
     ) {
-        // Context was captured before spawning this request task, so cancel
-        // or a new turn cannot make a delayed request join the new ask.
-        let current = session.child.lock().await.clone();
-        // A request handled again is answered only to the agent that asked it, while it still
-        // has the session: a failover's agent starts its request ids over (review 88 of #23322).
-        let child = match (asked_of, current) {
-            (Some(asked), Some(now)) if Arc::ptr_eq(&asked, &now) => asked,
-            (None, Some(now)) => now,
-            _ => return,
-        };
-        if turn_id.as_deref().is_some_and(|turn| session.recovered_stop(turn)) {
-            // A request that arrived after a prompt-scoped Stop cannot
-            // mutate a file or display a new approval for that prompt.
-            let _ = child
-                .respond(id, Err(RpcError::new(-32000, "the requesting prompt was stopped")))
-                .await;
+        let Some(child) =
+            session.request_child(asked_of, turn_id.as_deref(), &id, &m, params.as_ref()).await
+        else {
             return;
-        }
+        };
         // Grok's x.ai extension requests: a question or a plan approval,
         // asked through the same permission path (xai.rs).
         let again = (m.clone(), params.clone(), epoch, turn_id.clone(), host_incarnation.clone());

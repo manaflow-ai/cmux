@@ -163,42 +163,7 @@ pub(super) fn forced_answer(restarted: bool) -> Value {
     json!({"stopReason": "cancelled", "_meta": {"acpmux": mux}})
 }
 
-/// An unread-steer receipt can arrive after an unrelated turn has
-/// started. Remember which turn each recent Stop fenced, including
-/// the gap before the corresponding journal record is written.
-#[derive(Default)]
-pub(super) struct CancelScopes {
-    epochs: std::sync::Mutex<std::collections::VecDeque<(u64, Option<String>)>>,
-    /// Keep the most recent exact Stop through turn end. Requests
-    /// already read may still be waiting for the child slot.
-    pub(super) recovered: std::sync::Mutex<Option<String>>,
-}
-
-impl Session {
-    pub(super) fn record_cancel(&self, turn: Option<&str>) {
-        let mut scope =
-            self.cancel_scopes.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let epoch = self.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        if scope.len() >= 64 {
-            scope.pop_front();
-        }
-        scope.push_back((epoch, turn.map(str::to_owned)));
-    }
-
-    pub(super) fn cancelled_since(&self, epoch: u64, turn: Option<&str>) -> bool {
-        let scope =
-            self.cancel_scopes.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut last = epoch;
-        for (n, target) in scope.iter().filter(|(n, _)| *n > epoch) {
-            if *n != last + 1 || target.is_none() || turn.is_none() || target.as_deref() == turn {
-                return true;
-            }
-            last = *n;
-        }
-        // Unknown or expired scope must never bring back stopped work.
-        last != self.cancels.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
+pub(super) use text::CancelScopes;
 
 /// Whether a Stop is ending turn `turn_id` (it reads `stopping`, or acpmux ended it already):
 /// another agent's message does not go into it (`steer_end.rs` `steer_turn`, `inbox.rs`).
@@ -454,7 +419,9 @@ impl Hub {
         // `CancelCascadeInvocation` a second time (agy refuses with "executor is already
         // canceling"), do not fall back to `session/cancel` (`ForceStopCascadeTree`, which
         // kills its subagents), and never restart its process. End only acpmux's turn.
-        if delivered.as_ref().is_some_and(|d| d.kind == CancelKind::MainOnly) {
+        if session.main_only_stop(&current.turn_id)
+            || delivered.as_ref().is_some_and(|d| d.kind == CancelKind::MainOnly)
+        {
             self.spare_stopped_agent(&session, &turn, &current, "main_only");
             return;
         }
@@ -946,8 +913,9 @@ impl Hub {
         // re-probe `cancel_main_only` or risk falling back to `session/cancel` (`ForceStopCascadeTree`).
         let already_main_only = !compacting
             && turn.as_ref().is_some_and(|turn| {
-                Self::cancel_delivered_for(session, turn)
-                    .is_some_and(|d| d.kind == CancelKind::MainOnly)
+                session.main_only_stop(&turn.turn_id)
+                    || Self::cancel_delivered_for(session, turn)
+                        .is_some_and(|d| d.kind == CancelKind::MainOnly)
             });
         let sent = if unwritten || already_main_only {
             Ok(())

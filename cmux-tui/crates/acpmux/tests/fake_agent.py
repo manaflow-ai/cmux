@@ -2533,11 +2533,15 @@ def handle_prompt(rid, params):
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "until-cancel" streams "running" and ends only on session/cancel (bounded at 30 s).
-    if text == "until-cancel" or (os.environ.get("FAKE_UNTIL_CANCEL_IN") or "\0") in text:
+    if text in ("until-cancel", "write-at-cancel") or (os.environ.get("FAKE_UNTIL_CANCEL_IN") or "\0") in text:
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
         for _ in range(600):
             if sid in cancelled:
                 cancelled.discard(sid)
+                if text == "write-at-cancel":
+                    update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "queued-final"}})
+                    send({"jsonrpc": "2.0", "method": "fs/write_text_file", "id": "last-write",
+                          "params": {"sessionId": sid, "path": os.path.abspath("late.txt"), "content": "late"}})
                 send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
             time.sleep(0.05)

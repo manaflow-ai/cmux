@@ -8,6 +8,44 @@ use super::*;
 /// refusal: past the retry's 5 s backoff a few times, under the client's 30 s limit.
 const BROKEN_ANSWER_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
 
+impl Session {
+    /// Check the incarnation and the exact Stop before dispatching
+    /// any request, including one held across a link handoff.
+    pub(super) async fn request_child(
+        &self,
+        asked_of: Option<Arc<ChildAgent>>,
+        turn_id: Option<&str>,
+        id: &Id,
+        method: &str,
+        params: Option<&Value>,
+    ) -> Option<Arc<ChildAgent>> {
+        // Context was captured before spawning this request task, so cancel
+        // or a new turn cannot make a delayed request join the new ask.
+        let current = self.child.lock().await.clone();
+        // A request handled again is answered only to the agent that asked it, while it still
+        // has the session: a failover's agent starts its request ids over (review 88 of #23322).
+        let child = match (asked_of, current) {
+            (Some(asked), Some(now)) if Arc::ptr_eq(&asked, &now) => asked,
+            (None, Some(now)) => now,
+            _ => return None,
+        };
+        if turn_id.is_some_and(|turn| self.recovered_stop(turn))
+            && !separate_claude_gate(method, params)
+        {
+            // A request that arrived after a prompt-scoped Stop cannot
+            // mutate a file or display a new approval for that prompt.
+            let _ = child
+                .respond(
+                    id.clone(),
+                    Err(RpcError::new(-32000, "the requesting prompt was stopped")),
+                )
+                .await;
+            return None;
+        }
+        Some(child)
+    }
+}
+
 impl Hub {
     // ------------------------------------------------------------- inbound
 
@@ -187,7 +225,7 @@ impl Hub {
                     // Stop either observes this request or fences its turn.
                     let busy = super::idle::AgentRequest::new(&session);
                     let epoch = session.permission_epoch.load(Ordering::SeqCst);
-                    let turn_id = session.turn().map(|t| t.turn_id);
+                    let turn_id = session.inbound_request_turn();
                     // Counted here, in the agent's order, as this loop
                     // reads it: a group's timer waits for every request
                     // read so far (`AskInFlight`). One this loop has not
@@ -625,4 +663,24 @@ impl Hub {
             settle_full_access_report(session);
         }
     }
+}
+
+/// Only the Claude policy hook identifies a separate agent here.
+/// This goes through the ordinary policy check, never auto-approval.
+fn separate_claude_gate(method: &str, params: Option<&Value>) -> bool {
+    method == crate::claude_stdio::TOOL_GATE
+        && params
+            .and_then(|p| p.pointer("/toolCall/_meta/claude/agentId"))
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty())
+}
+
+#[test]
+fn a_recovered_stop_still_checks_background_claude_policy() {
+    let params = |id| json!({"toolCall":{"_meta":{"claude":{"agentId":id}}}});
+    let gate = crate::claude_stdio::TOOL_GATE;
+    assert!(separate_claude_gate(gate, Some(&params("agent-a"))));
+    assert!(!separate_claude_gate(gate, Some(&params("  "))));
+    assert!(!separate_claude_gate(gate, None));
+    assert!(!separate_claude_gate("fs/write_text_file", Some(&params("agent-a"))));
 }

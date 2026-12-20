@@ -1016,7 +1016,7 @@ impl Hub {
                             accepted: true,
                             device: device.clone(),
                         });
-                        work.restore_interrupt(session, &turn_id);
+                        work.resume_interrupt(self, session, child, &turn_id);
                         if work.turn_trigger {
                             self.restore_trigger_background(session, &turn_id);
                         }
@@ -1071,15 +1071,11 @@ impl Hub {
                             }
                             continue;
                         }
-                        // After Antigravity's early end_turn the latest
-                        // unanswered handoff is the active prompt. Other
-                        // adapters still own the original prompt.
+                        let last =
+                            handoff && work.steers.last().is_some_and(|(last, _)| last == id);
                         let answer =
-                            if handoff && work.steers.last().is_some_and(|(last, _)| last == id) {
-                                child.await_prompt_response(id.clone()).await
-                            } else {
-                                child.await_response(id.clone()).await
-                            };
+                            self::turn_answer::await_steer(session, child, &turn_id, id, last)
+                                .await;
                         let answer =
                             self.unread_steer_runs_next(session, prompt, answer, codex, receipt);
                         if rx.is_some() {

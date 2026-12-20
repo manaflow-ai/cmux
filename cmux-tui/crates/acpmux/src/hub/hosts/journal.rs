@@ -405,22 +405,6 @@ fn always(request: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-impl OpenWork {
-    pub(super) fn restore_interrupt(&self, session: &Session, turn: &str) {
-        if self.yielded || self.stopped {
-            use super::super::stop_cause::{StopCause, note_installed};
-            let cause = if self.stop_requested {
-                StopCause::RestoredStop
-            } else if self.yielded {
-                StopCause::TextYield
-            } else {
-                StopCause::Requested
-            };
-            note_installed(session, turn, cause);
-        }
-    }
-}
-
 impl WorkFold {
     pub(super) fn new(inputs: &FoldInputs) -> Self {
         let mut fold = Self::default();
@@ -768,10 +752,7 @@ impl WorkFold {
                     }
                 }
             }
-            ("mux", "stopping" | "turn_stop_requested") => {
-                work.stop_requested |= work.stops_turn(&e);
-                work.stopped |= work.stop_requested;
-            }
+            ("mux", "stopping" | "turn_stop_requested") => work.note_stop(&e),
             ("out", kind)
                 if current
                     && work.turn.is_some()

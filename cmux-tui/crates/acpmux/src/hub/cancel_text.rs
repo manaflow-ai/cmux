@@ -20,10 +20,112 @@ fn changed_text() -> RpcError {
     )
 }
 
+/// An unread-steer receipt can arrive after an unrelated turn has
+/// started. Remember which turn each recent Stop fenced, including
+/// the gap before the corresponding journal record is written.
+#[derive(Default)]
+pub(in crate::hub) struct CancelScopes {
+    epochs: std::sync::Mutex<std::collections::VecDeque<(u64, Option<String>)>>,
+    /// Keep the most recent exact Stop through turn end. Requests
+    /// already read may still be waiting for the child slot.
+    recovered: std::sync::Mutex<Option<ExactStop>>,
+}
+
+impl Session {
+    pub(in crate::hub) fn record_cancel(&self, turn: Option<&str>) {
+        let mut scope =
+            self.cancel_scopes.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let epoch = self.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        if scope.len() >= 64 {
+            scope.pop_front();
+        }
+        scope.push_back((epoch, turn.map(str::to_owned)));
+    }
+
+    pub(in crate::hub) fn cancelled_since(&self, epoch: u64, turn: Option<&str>) -> bool {
+        let scope =
+            self.cancel_scopes.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut last = epoch;
+        for (n, target) in scope.iter().filter(|(n, _)| *n > epoch) {
+            if *n != last + 1 || target.is_none() || turn.is_none() || target.as_deref() == turn {
+                return true;
+            }
+            last = *n;
+        }
+        // Unknown or expired scope must never bring back stopped work.
+        last != self.cancels.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+struct ExactStop {
+    turn: String,
+    main_only: bool,
+    barrier: Option<tokio::sync::oneshot::Sender<()>>,
+    drained: tokio::sync::oneshot::Receiver<()>,
+}
+
+impl ExactStop {
+    fn new(turn: &str, main_only: bool) -> Self {
+        let (done, drained) = tokio::sync::oneshot::channel();
+        Self { turn: turn.to_owned(), main_only, barrier: Some(done), drained }
+    }
+}
+
 impl Session {
     pub(in crate::hub) fn recovered_stop(&self, turn: &str) -> bool {
-        self.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
-            == Some(turn)
+        self.cancel_scopes
+            .recovered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|stop| stop.turn == turn)
+    }
+
+    pub(super) fn main_only_stop(&self, turn: &str) -> bool {
+        self.cancel_scopes
+            .recovered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|stop| stop.turn == turn && stop.main_only)
+    }
+
+    /// The prompt response can pass requests still waiting for the
+    /// inbound loop. Retain their owner through the loop's FIFO barrier.
+    pub(in crate::hub) fn inbound_request_turn(&self) -> Option<String> {
+        let current = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stop = self.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stop) = stop.as_mut()
+            && matches!(
+                stop.drained.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            )
+        {
+            return Some(stop.turn.clone());
+        }
+        current.as_ref().map(|turn| turn.turn_id.clone())
+    }
+
+    /// A one-shot inside the same FIFO releases the fence at the
+    /// boundary even if finish_turn times out waiting for the loop.
+    pub(in crate::hub) fn fence_stop_requests(&self, turn: &str) {
+        let done = self
+            .cancel_scopes
+            .recovered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .filter(|stop| stop.turn == turn)
+            .and_then(|stop| stop.barrier.take());
+        let (Some(done), Some(channel)) = (done, self.inbound.get()) else { return };
+        if let Err(tokio::sync::mpsc::error::TrySendError::Full(barrier)) =
+            channel.tx.try_send(crate::agent::Inbound::Barrier(done))
+        {
+            let tx = channel.tx.clone();
+            tokio::spawn(async move {
+                let _ = tx.send(barrier).await;
+            });
+        }
     }
 
     pub(in crate::hub) fn marked_stopping(&self, turn: &str) -> bool {
@@ -111,6 +213,7 @@ impl Hub {
         {
             return Err(busy());
         }
+        let main_only = Self::may_stop_main_only(session);
         // Do not drain the whole session: it can include background
         // work. A pending card or an unscoped write needs to finish first.
         if session.status() == SessionStatus::Waiting || session.has_pending_permissions() {
@@ -131,7 +234,10 @@ impl Hub {
             let mut recovered = session.cancel_scopes.recovered.try_lock().map_err(|_| busy())?;
             if !now.waiting.is_empty()
                 || !now.sent.is_empty()
-                || now.adopted_steer.as_ref() == Some(&turn.turn_id)
+                || now
+                    .adopted_steer
+                    .as_ref()
+                    .is_some_and(|(t, ids)| t == &turn.turn_id && !ids.is_empty())
                 || now.successors.iter().any(|(from, _)| from == &turn.turn_id)
                 || session.agent_requests.load(std::sync::atomic::Ordering::SeqCst) > 0
                 || session.asks_in_flight.load(std::sync::atomic::Ordering::SeqCst) > 0
@@ -141,12 +247,14 @@ impl Hub {
             }
             // Reserve under the turn lock. New writers cannot pass
             // input_handoff. No retryable refusal after this point.
-            *recovered = Some(turn.turn_id.clone());
+            use crate::hub::stop_cause::{self, StopCause};
+            stop_cause::note_locked(session, &turn.turn_id, StopCause::Requested);
+            *recovered = Some(ExactStop::new(&turn.turn_id, main_only));
         }
-        if let Err(error) = self.stop_prompt_retry(session, prompt) {
+        if let Err(error) = self.persist_prompt_stop(session, &turn, main_only) {
             let mut recovered =
                 session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner());
-            if recovered.as_ref() == Some(&turn.turn_id) {
+            if recovered.as_ref().is_some_and(|stop| stop.turn == turn.turn_id) {
                 *recovered = None;
             }
             return Err(error);
@@ -166,10 +274,7 @@ impl Hub {
                 true
             })
         };
-        use crate::hub::stop_cause::{self, StopCause};
-        stop_cause::note_interrupt(session, &turn.turn_id, StopCause::Requested);
         session.start_retry_wake.notify_waiters();
-        self.append(session, "mux", "stopping", json!({"turnId":turn.turn_id,"promptId":prompt}));
         if unwritten {
             // A cancel delivered to an idle harness could be retained
             // and applied to the next prompt.
@@ -177,8 +282,9 @@ impl Hub {
         }
         // Main-only is bounded. Keep its acknowledgement both for a
         // repeated ordinary Stop and for our own escalation timer.
-        let main_only = self.cancel_main_only(session, &child, &sid).await;
-        if main_only {
+        // A refused or unavailable main-only endpoint is not authority
+        // to stop the whole Antigravity tree.
+        if main_only && self.cancel_main_only(session, &child, &sid).await {
             let current = session.turn.lock().unwrap_or_else(|e| e.into_inner());
             if current.as_ref().is_some_and(|t| t.turn_id == turn.turn_id) {
                 *session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -204,6 +310,59 @@ impl Hub {
             .await;
         }
         Ok(())
+    }
+
+    fn persist_prompt_stop(
+        &self,
+        session: &Session,
+        turn: &TurnInfo,
+        main_only: bool,
+    ) -> Result<(), RpcError> {
+        self.stop_prompt_retry(session, &turn.prompt_id)?;
+        {
+            // take_turn uses the same lock. An ordinary completion during
+            // the retry scan cannot leave a late stopping event behind it.
+            let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.catch_up_locked(session, false);
+            if session
+                .turn()
+                .is_none_or(|t| t.turn_id != turn.turn_id || t.prompt_id != turn.prompt_id)
+            {
+                return Ok(());
+            }
+            let receipt = json!({
+                "turnId":turn.turn_id, "promptId":turn.prompt_id,
+                "promptScoped":true, "mainOnly":main_only
+            });
+            if !self.append_at_locked(session, "mux", "stopping", receipt, None, None, true, true).1
+            {
+                return Err(RpcError::internal("cannot persist running prompt stop"));
+            }
+        }
+        self.store
+            .flush_session(&session.id)
+            .map_err(|e| RpcError::internal(format!("cannot flush running prompt stop: {e}")))
+    }
+
+    /// A second daemon can inherit the same unanswered prompt. Restore
+    /// both the write fence and its bounded escalation on the adopted host.
+    pub(in crate::hub) fn resume_prompt_stop(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        turn_id: &str,
+        main_only: bool,
+    ) {
+        let Some(turn) = session.turn().filter(|t| t.turn_id == turn_id) else { return };
+        let main_only = main_only || Self::may_stop_main_only(session);
+        *session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(ExactStop::new(turn_id, main_only));
+        tokio::spawn(self.clone().escalate_recovered_stop(
+            session.clone(),
+            child.clone(),
+            turn,
+            main_only,
+        ));
     }
 
     /// Even the second write to an unresponsive harness must be reserved
@@ -341,7 +500,7 @@ impl Hub {
                     .stopping
                     .try_lock()
                     .is_ok_and(|stop| stop.as_deref() != Some(&turn.turn_id))
-                || !session.cancel_scopes.recovered.try_lock().is_ok_and(|stop|stop.as_deref()!=Some(&turn.turn_id))
+                || !session.cancel_scopes.recovered.try_lock().is_ok_and(|stop|stop.as_ref().is_none_or(|s|s.turn!=turn.turn_id))
                 // Restoring the cause must not mark a restarted daemon
                 // as already running the old daemon's Stop escalation.
                 || !session.stop_cause.try_lock().is_ok_and(|cause| {

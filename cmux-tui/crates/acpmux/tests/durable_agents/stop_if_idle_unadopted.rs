@@ -764,3 +764,96 @@ async fn a_recovered_stop_cannot_accept_an_outstanding_file_write() {
     assert!(!daemon.home.join("held.txt").exists());
     control.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
+
+async fn stop_exact(daemon: &Daemon, session: &str) {
+    let mut control = daemon.rpc().await;
+    let stop = json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":"exact"}}});
+    let reply = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let reply = control.reply("session/cancel", stop.clone()).await;
+            if reply["error"]["code"] != -32030 {
+                break reply;
+            }
+            assert!(
+                !daemon
+                    .events(session)
+                    .iter()
+                    .any(|e| e["kind"] == "stopping" || e["kind"] == "prompt_stop_requested")
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the prompt remained busy");
+    assert_eq!(reply["result"]["accepted"], true, "{reply}");
+}
+
+#[tokio::test]
+async fn a_recovered_stop_still_ends_a_deaf_agent_after_a_second_restart() {
+    let mut daemon = Daemon::new("exact-deaf", "approve-all");
+    let session = new_session(&daemon).await;
+    let mut client = daemon.rpc().await;
+    client.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"silent-through-cancel"}],"_meta":{"acpmux":{"promptId":"exact"}}})).await;
+    daemon.wait_event(&session, "tool", |e| e["kind"] == "tool_call");
+    daemon.sigkill();
+    drop(client);
+    daemon.start();
+    daemon.wait_event(&session, "first adoption", |e| e["kind"] == "host_adopted");
+    stop_exact(&daemon, &session).await;
+    daemon.sigkill();
+    daemon.start();
+    let result =
+        daemon.wait_event(&session, "escalation after restart", |e| e["kind"] == "turn_result");
+    assert!(result.to_string().contains("cancelled"), "{result}");
+    assert_eq!(daemon.events(&session).iter().filter(|e| e["kind"] == "stopping").count(), 1);
+    daemon.rpc().await.call("_acpmux/kill", json!({"sessionId":session})).await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_after_a_receipted_claude_steer_is_available() {
+    let mut daemon = Daemon::claude_steering("exact-steer");
+    let session = new_session(&daemon).await;
+    let mut client = daemon.rpc().await;
+    client.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"until-cancel"}],"_meta":{"acpmux":{"promptId":"exact"}}})).await;
+    daemon.wait_event(&session, "running", |e| chunk(e, "running"));
+    let tell=daemon.rpc().await.call("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"a tell"}],"_meta":{"acpmux":{"steer":true}}})).await;
+    assert_eq!(tell["stopReason"], "steered", "{tell}");
+    daemon.sigterm();
+    drop(client);
+    daemon.start();
+    daemon.wait_event(&session, "adoption", |e| e["kind"] == "host_adopted");
+    stop_exact(&daemon, &session).await;
+    let result = daemon.wait_event(&session, "cancelled", |e| e["kind"] == "turn_result");
+    assert!(result.to_string().contains("cancelled"), "{result}");
+    daemon.rpc().await.call("_acpmux/kill", json!({"sessionId":session})).await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_denies_a_write_read_before_an_early_prompt_response() {
+    let daemon =
+        Daemon::with_env("exact-delay", "approve-all", &[("ACPMUX_TEST_UPDATE_DELAY_MS", "450")]);
+    let session = new_session(&daemon).await;
+    let mut client = daemon.rpc().await;
+    client.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"write-at-cancel"}],"_meta":{"acpmux":{"promptId":"exact"}}})).await;
+    daemon.wait_event(&session, "running", |e| chunk(e, "running"));
+    stop_exact(&daemon, &session).await;
+    let answer = daemon.wait_event(&session, "write answer", |e| {
+        e["dir"] == "out" && e["msg"]["id"] == "last-write"
+    });
+    assert!(!daemon.home.join("late.txt").exists(), "{answer}");
+    assert!(answer["msg"]["error"].is_object(), "{answer}");
+    let result = daemon.wait_event(&session, "cancelled", |e| e["kind"] == "turn_result");
+    assert!(result.to_string().contains("cancelled"), "{result}");
+    let next = daemon
+        .rpc()
+        .await
+        .call(
+            "session/prompt",
+            json!({"sessionId":session,"prompt":[{"type":"text","text":"fswrite: following.txt"}]}),
+        )
+        .await;
+    assert_eq!(next["stopReason"], "end_turn", "{next}");
+    assert_eq!(std::fs::read_to_string(daemon.home.join("following.txt")).unwrap(), "ok\n");
+    assert!(!daemon.home.join("late.txt").exists());
+    daemon.rpc().await.call("_acpmux/kill", json!({"sessionId":session})).await;
+}

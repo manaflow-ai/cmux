@@ -885,7 +885,7 @@ mod race_tests;
 pub(super) struct SteerNow {
     /// During adoption, response watchers replace the live waiting
     /// map. The opening prompt no longer proves sole host ownership.
-    pub(super) adopted_steer: Option<String>,
+    pub(super) adopted_steer: Option<(String, std::collections::HashSet<String>)>,
     /// Live queued corrections by turn, pruned on the next insertion.
     pub(super) recovered: std::collections::HashMap<String, u64>,
     /// Sent to the agent and not answered yet: it reads them when its current step ends. Each

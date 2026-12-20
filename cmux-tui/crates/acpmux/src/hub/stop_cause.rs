@@ -104,6 +104,11 @@ pub(super) fn note_installed(session: &Session, turn_id: &str, cause: StopCause)
     if turn.as_ref().is_none_or(|t| t.turn_id != turn_id) {
         return;
     }
+    note_locked(session, turn_id, cause);
+}
+
+/// The caller holds the turn lock and has matched this turn.
+pub(super) fn note_locked(session: &Session, turn_id: &str, cause: StopCause) {
     let mut slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
     // Publish the continuation note under the same fences as the cause.
     // A later Stop must be able to clear it permanently (cancel.rs).

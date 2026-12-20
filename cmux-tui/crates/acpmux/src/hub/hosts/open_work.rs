@@ -49,6 +49,9 @@ pub(in crate::hub) struct OpenWork {
     /// A bare outbound cancel can also belong to acpmux's retry logic.
     #[serde(default)]
     pub(super) stop_requested: bool,
+    /// An exact Stop must be rearmed on the same turn and prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exact_stop: Option<(String, String, bool)>,
     /// The `session/prompt` request id written to this host for that turn,
     /// and its answer when it is already logged.
     pub(super) prompt_request: Option<Value>,
@@ -335,6 +338,56 @@ impl Hub {
         {
             *session.floor.floor_cancelled_turn.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(turn_id.clone());
+        }
+    }
+}
+
+impl OpenWork {
+    pub(super) fn restore_interrupt(&self, session: &Session, turn: &str) {
+        if self.yielded || self.stopped {
+            use super::super::stop_cause::{StopCause, note_installed};
+            let cause = if self.stop_requested {
+                StopCause::RestoredStop
+            } else if self.yielded {
+                StopCause::TextYield
+            } else {
+                StopCause::Requested
+            };
+            note_installed(session, turn, cause);
+        }
+    }
+}
+
+impl OpenWork {
+    pub(super) fn note_stop(&mut self, e: &crate::store::EventRecord) {
+        if !self.stops_turn(e) {
+            return;
+        }
+        self.stop_requested = true;
+        self.stopped = true;
+        if e.kind == "stopping"
+            && e.msg["promptScoped"] == true
+            && let Some((_, turn, prompt, ..)) = &self.turn
+            && e.msg["promptId"].as_str() == Some(prompt.as_str())
+        {
+            self.exact_stop = Some((turn.clone(), prompt.clone(), e.msg["mainOnly"] == true));
+        }
+    }
+
+    pub(super) fn resume_interrupt(
+        &self,
+        hub: &Arc<Hub>,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        turn: &str,
+    ) {
+        self.restore_interrupt(session, turn);
+        if self.stop_requested
+            && let Some((owner, prompt, main_only)) = &self.exact_stop
+            && owner == turn
+            && session.turn().is_some_and(|t| t.turn_id == *owner && t.prompt_id == *prompt)
+        {
+            hub.resume_prompt_stop(session, child, turn, *main_only);
         }
     }
 }

@@ -250,23 +250,32 @@ fn agy_daemon(tag: &str) -> Daemon {
 }
 
 fn steering_daemon(tag: &str, mode: &str) -> Daemon {
+    configured_daemon(tag, mode, false)
+}
+
+fn configured_daemon(tag: &str, mode: &str, reachable: bool) -> Daemon {
     let mut daemon = Daemon::with_env(tag, "approve-all", &[]);
     daemon.sigterm();
     let record = daemon.home.join("agy-record");
-    let logs = daemon.home.join("agy-logs");
+    let logs = daemon.home.join(".gemini/antigravity-cli/log");
     let argv = vec![
         "/usr/bin/env".to_owned(),
         format!("FAKE_AGY_RECORD={}", record.display()),
         format!("FAKE_AGY_LOGS={}", logs.display()),
-        "FAKE_AGY_NO_LOG=1".to_owned(),
+        format!("FAKE_AGY_NO_LOG={}", if reachable { 0 } else { 1 }),
+        format!("FAKE_AGY_FAIL_SECOND_MAIN_ONLY={}", u8::from(reachable)),
         format!("FAKE_AGY_STEER={mode}"),
         "python3".to_owned(),
         fake_agy().to_owned(),
     ];
+    let mut profile = json!({"argv":argv});
+    if reachable {
+        profile["env"] = json!({"HOME":daemon.home});
+    }
     std::fs::write(
         daemon.home.join("config.json"),
         json!({
-            "harnesses": {"fakeagy": {"argv": argv}},
+            "harnesses": {"fakeagy": profile},
             "defaultHarness": "fakeagy",
             "permissionPolicy": "approve-all"
         })
@@ -657,4 +666,58 @@ async fn yield_after_handoff(restart: bool) {
     let ends = kind_events(&daemon, &session, "turn_end");
     assert_eq!(ends.len(), 1, "{ends:?}");
     assert!(ends[0].to_string().contains("cancelled"), "{ends:?}");
+}
+
+#[tokio::test]
+async fn a_recovered_stop_never_cascades_on_antigravity_after_crash() {
+    stop_across_crash(true).await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_never_cascades_when_main_only_is_unavailable() {
+    stop_across_crash(false).await;
+}
+
+async fn stop_across_crash(reachable: bool) {
+    let mut daemon =
+        configured_daemon(if reachable { "agy-main-crash" } else { "agy-no-main" }, "1", reachable);
+    let session = new_session(&daemon).await;
+    let mut base = daemon.rpc().await;
+    base.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"run"}],"_meta":{"acpmux":{"promptId":"p-exact"}}})).await;
+    daemon.wait_event(&session, "working", |e| work_tool(e, "work-1"));
+    let mut client = daemon.rpc().await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let reply = client
+            .reply(
+                "session/cancel",
+                json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":"p-exact"}}}),
+            )
+            .await;
+        if reply["result"]["accepted"] == true {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    daemon.sigkill();
+    drop((base, client));
+    daemon.start();
+    daemon.wait_event(&session, "adoption", |e| e["kind"] == "host_adopted");
+    until_turn_restored(&daemon, &session).await;
+    let mut control = daemon.rpc().await;
+    control.call("session/cancel", json!({"sessionId":session})).await;
+    let results = wait_turn_result(&daemon, &session);
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(results[0].to_string().contains("cancelled"), "{results:?}");
+    let record = daemon.home.join("agy-record");
+    let writes =
+        if record.exists() { std::fs::read_to_string(record).unwrap() } else { String::new() };
+    assert_eq!(writes.lines().count(), usize::from(reachable), "{writes}");
+    assert!(writes.lines().all(|line| line.starts_with("main_only ")), "{writes}");
+    assert!(
+        !daemon.events(&session).iter().any(|e| e["dir"] == "out" && e["kind"] == "session/cancel")
+    );
+    control.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
