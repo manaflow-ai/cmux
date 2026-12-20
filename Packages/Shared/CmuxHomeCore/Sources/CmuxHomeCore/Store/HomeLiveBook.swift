@@ -245,6 +245,7 @@ struct HomeLiveBook {
                 // different replacement needs a matching committed send
                 // at completion, no matter which of the three came first.
                 if sameStep, !confirmsCurrent, let frame = live.newerTalkFrame, let place = row.place,
+                   live.lastTalkRow?.id != row.step || (row.rowRevision ?? 0) > (live.lastTalkRow?.revision ?? 0),
                    frame.replacement == nil || (row.rowRevision ?? 0) > (frame.replacement?.revision ?? 0) {
                     let replacement = frame.text.hasPrefix(row.text) ? nil : row.text
                     live.newerTalkFrame?.replacement = .init(id: row.step, place: place, revision: row.rowRevision, text: replacement)
