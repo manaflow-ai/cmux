@@ -363,10 +363,8 @@ fn carried(request: &Value, target: &str) -> Result<Carried, RpcError> {
     // Nor a class (`prompt_class.rs`): the hub's message has no field for it, so a block, a
     // question or an FYI goes with its class as the first line of the text the receiver reads
     // (`[question]`), and the sender's row says so (`classInline`). Before, it was refused, and
-    // 0 of 9 sends of one batch went (cmuxterm-hq#17418). A result goes as `[result]` too: the
-    // receiving inbox files a message with no class as a result (`hub/inbox_admit.rs`
-    // `default_message_class`), with the result's 15-minute deadline. An explicit `--class fyi`
-    // still stays quiet, while an untyped send follows the documented action default.
+    // 0 of 9 sends of one batch went (cmuxterm-hq#17418).
+    // Keep the explicit result marker too, so older receivers with an FYI default honor it.
     let inline = crate::prompt_class::declared(request)?;
     if let Some(class) = inline {
         texts.insert(0, class_line(class));
