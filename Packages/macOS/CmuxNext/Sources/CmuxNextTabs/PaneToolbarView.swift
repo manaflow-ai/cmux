@@ -88,6 +88,7 @@ public final class PaneToolbarView: NSView {
     public private(set) var nativeButtons: [TitlebarBandButton] = []
     private var nativeGlass = false
     private var nativeGlassSurfaces: [NativeGlassSurfaceView] = []
+    private var fadingOutNativeViews: [NSView] = []
     /// Each tab's room at the row's trailing end, so its pane's strip ends in one place whichever tab is selected.
     public private(set) var trailingSlots = PaneTrailingSlots()
 #if DEBUG
@@ -208,10 +209,113 @@ public final class PaneToolbarView: NSView {
         return IconPack.bundled.drawing(for: icon) == nil ? nil : NSImage.icon(icon, size: side)
     }
 
+    private func clearFadingOutNativeViews() {
+        guard !fadingOutNativeViews.isEmpty else { return }
+        fadingOutNativeViews.forEach { $0.removeFromSuperview() }
+        fadingOutNativeViews = []
+    }
+
+    private func canReuseNativeButtons(for items: [PaneTabRowTool]) -> Bool {
+        guard items.count == nativeButtons.count, items.count == nativeItems.count else { return false }
+        for (old, new) in zip(nativeItems, items) {
+            if old.id != new.id || old.symbol != new.symbol || old.text != new.text || old.glass != new.glass {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func configureNativeButton(_ button: TitlebarBandButton, index: Int, item: PaneTabRowTool) {
+        button.tag = index
+        button.setAccessibilityLabel(item.label)
+        button.setAccessibilityIdentifier("cmux.pane.native-toolbar.\(item.id)")
+        button.themedToolTip = item.label
+        button.state = item.toggled ? .on : .off
+        button.isEnabled = item.enabled
+        button.badge = item.badge
+        button.target = self
+        button.action = #selector(pressNative(_:))
+        if item.menu.isEmpty {
+            button.pressMenu = nil
+        } else {
+            button.pressMenu = { [weak self, weak button] in self?.pressMenu(item, button) }
+#if DEBUG
+            let present = button.presentMenu
+            button.presentMenu = { [weak self] menu, source in
+                self?.nativeMenuPresentationObserver?(menu)
+                if let override = self?.nativeMenuPresenterOverride {
+                    override(menu, source)
+                } else {
+                    present(menu, source)
+                }
+            }
+#endif
+        }
+        if !item.contextMenu.isEmpty {
+            button.menuProvider = { [weak self] in self?.contextMenu(for: item) }
+        } else {
+            button.menuProvider = nil
+        }
+        if !item.menu.isEmpty || !item.contextMenu.isEmpty {
+            var menuHold: HoverReveal.Hold?
+            button.onMenuOpenChange = { [weak self] open in
+                guard let self else { return }
+                if open {
+                    menuHold = self.reveal.hold()
+                } else {
+                    menuHold?.release()
+                    menuHold = nil
+                }
+            }
+        } else {
+            button.onMenuOpenChange = nil
+        }
+    }
+
+    private var shouldAnimateNativeTransition: Bool {
+        guard window != nil else { return false }
+        let policy = Motion.tabs.policy(in: window)
+        return policy.animationsEnabled && !policy.reduceMotion
+    }
+
     private func setNativeButtons(_ items: [PaneTabRowTool]) {
         prunePagePopup(for: items)
-        nativeButtons.forEach { reveal.remove($0); $0.removeFromSuperview() }
-        nativeGlassSurfaces.forEach { $0.removeFromSuperview() }; nativeGlassSurfaces = []
+        clearFadingOutNativeViews()
+        // Fast path when switching between two GUI chats with the same tool slots: update buttons
+        // in-place with zero subview churn and zero flicker.
+        if canReuseNativeButtons(for: items) {
+            nativeItems = items
+            for (index, item) in items.enumerated() {
+                configureNativeButton(nativeButtons[index], index: index, item: item)
+            }
+            return
+        }
+        let wasEmpty = nativeButtons.isEmpty
+        let outgoingButtons = nativeButtons
+        let outgoingGlass = nativeGlassSurfaces
+        outgoingButtons.forEach { reveal.remove($0) }
+        if items.isEmpty && !wasEmpty && shouldAnimateNativeTransition {
+            let outgoing: [NSView] = outgoingGlass + outgoingButtons
+            for view in outgoing {
+                if let button = view as? NSControl { button.isEnabled = false }
+                view.wantsLayer = true
+            }
+            fadingOutNativeViews = outgoing
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.11
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                for view in outgoing { view.animator().alphaValue = 0 }
+            }, completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    for view in outgoing { view.removeFromSuperview() }
+                    self?.fadingOutNativeViews.removeAll { v in outgoing.contains { $0 === v } }
+                }
+            })
+        } else {
+            outgoingButtons.forEach { $0.removeFromSuperview() }
+            outgoingGlass.forEach { $0.removeFromSuperview() }
+        }
+        nativeGlassSurfaces = []
         // A chat's own menu ("chat-menu") is a tool like the others, last in the row.
         nativeItems = items
         nativeButtons = items.enumerated().map { index, item in
@@ -267,6 +371,17 @@ public final class PaneToolbarView: NSView {
             addSubview(button)
             reveal.add(button)
             return button
+        }
+        if wasEmpty && !nativeButtons.isEmpty && shouldAnimateNativeTransition {
+            for view in (nativeGlassSurfaces as [NSView]) + (nativeButtons as [NSView]) {
+                view.wantsLayer = true
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.0
+                fade.toValue = Float(view.alphaValue)
+                fade.duration = 0.13
+                fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                view.layer?.add(fade, forKey: "cmux.nativeToolsFadeIn")
+            }
         }
     }
 

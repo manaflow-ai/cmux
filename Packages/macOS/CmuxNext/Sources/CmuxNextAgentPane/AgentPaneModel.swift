@@ -202,6 +202,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public let hostGlass = AgentPaneHostGlass()
     /// Declarative native controls published by the page for the shared tab row.
     public private(set) var tabRowTools: [PaneTabRowTool] = []
+    /// Whether the current page load has published `pane.tabRowTools.set` yet.
+    public private(set) var hasPublishedTabRowTools = false
     @ObservationIgnored public var onTabRowToolInvoked: ((String, String?) -> Void)?
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
     @ObservationIgnored public let tabRowPopups = AgentPaneTabRowPopups()
@@ -982,7 +984,8 @@ public final class AgentPaneModel {
         onSessionChange?(id)
     }
 
-    func setTabRowTools(_ tools: [PaneTabRowTool]) {
+    func setTabRowTools(_ tools: [PaneTabRowTool], published: Bool = true) {
+        if hasPublishedTabRowTools != published { hasPublishedTabRowTools = published }
         guard tabRowTools != tools else { return }
         tabRowTools = tools
     }
