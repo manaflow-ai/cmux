@@ -814,6 +814,9 @@ pub struct SubRecord {
     /// When the tick last read a held subagent's background work.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub waiting_checked_ms: u64,
+    /// Pending inbox wakes recorded before this child's event cursor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_wakes: Vec<(String, u64)>,
     /// Its background work still pending at its last run end: acpmux
     /// process ids (`process_update` running) and daemon task ids
     /// (`bg-…` from `bg_start`, until their notice).
@@ -907,6 +910,7 @@ impl SubRecord {
         }
         self.stopped = false;
         self.continuation_result = None;
+        self.waiting_wakes.clear();
         self.answers = assignment.answers;
         self.report_run = Some(assignment.run);
     }

@@ -1446,10 +1446,26 @@ impl Brain {
         floor: u64,
         events: &[AcpmuxEvent],
     ) -> bool {
+        let waiting = self.state.sub(id).is_some_and(|(_, s)| s.waiting_ms != 0);
+        // A user can write directly to the child after it has answered.
+        // Never fold that independent prompt into the waiting chat's
+        // result, or let its words reappear in the next assignment.
+        let mut consumed = None;
+        let mut window = events;
+        if waiting
+            && let Some(cut) = events.iter().position(|e| {
+                super::children::has_task_prompt(std::slice::from_ref(e))
+                    && e.msg.get("steer").and_then(Value::as_bool) != Some(true)
+            })
+        {
+            window = &events[..cut];
+            consumed = events.last().map(|e| e.seq);
+        }
+        let events = window;
         let (mut replies, mut last_end, cancelled) = ended_replies(events);
         let goal = super::children::has_goal(events);
-        if goal
-            && let Some((seq, reply)) = super::children::last_background_reply(events)
+        if (goal || waiting)
+            && let Some((seq, reply)) = super::children::last_background_reply(events, goal)
             && last_end.is_none_or(|end| seq > end)
         {
             replies.push(reply);
@@ -1522,7 +1538,13 @@ impl Brain {
         // Chief quietly, with no turn and no outcome owed (Nov 12-18: 51% of
         // Chief turns had nothing else to wake them). Its next run reports.
         // An end its inbox holds (`mux` `inbox`) wakes it too, at that hold's deadline.
-        let pending = !background.is_empty() || super::children::held_wake_due(events).is_some();
+        let before = self
+            .state
+            .sub(id)
+            .filter(|_| waiting)
+            .map_or_else(Vec::new, |(_, s)| s.waiting_wakes.clone());
+        let wakes = super::children::held_wake_due(before, events);
+        let pending = !background.is_empty() || !wakes.is_empty();
         let waits = !cancelled && pending && crate::sub_watch::waits(&report);
         if waits {
             (self.log)(&format!(
@@ -1536,12 +1558,13 @@ impl Brain {
         }
         if let Some(sub) = self.state.sub_mut(id) {
             sub.background = background;
+            sub.waiting_wakes = if waits { wakes } else { Vec::new() };
         }
         self.finish_report(
             id,
             report,
             cancelled || waits,
-            Some(last_end),
+            consumed.or(Some(last_end)),
             Some(events),
             waits,
         );
@@ -1819,6 +1842,7 @@ impl Brain {
             sub.replace_report(Some(report.clone()));
             sub.stopped = stopped;
             if land_followup || proof_followup {
+                sub.continuation_result = Some(report.clone());
                 sub.land_followups += 1;
                 sub.inbox.insert(
                     0,
@@ -2928,7 +2952,19 @@ impl Brain {
                 "outcome: noop. {id} already has this message (key {key}); it was not sent again"
             ));
         }
-        let hold = sub.session_id.is_none()
+        let busy_elsewhere = from_chief
+            && (sub.at_work() || sub.continuing())
+            && sub.report_run.as_ref().is_some_and(|(chat, _)| {
+                self.state.turn.as_ref().is_some_and(|turn| {
+                    !turn.answers.is_empty()
+                        && turn
+                            .conversation
+                            .as_ref()
+                            .is_some_and(|other| other != chat)
+                })
+            });
+        let hold = busy_elsewhere
+            || sub.session_id.is_none()
             || sub.awaiting_task
             || sub.paused
             || (from_chief && sub.inbox.iter().any(|m| m.assignment.is_some()))
@@ -3018,6 +3054,8 @@ impl Brain {
             );
             let why = if paused {
                 "it is paused; it gets it on control resume".to_owned()
+            } else if busy_elsewhere {
+                "it will finish the current assignment before taking this one".to_owned()
             } else if status == SubStatus::Queued {
                 "it is queued; the message goes in with its task when it starts".to_owned()
             } else {

@@ -639,3 +639,43 @@ fn a_held_task_end_its_running_turn_already_took_is_not_pending() {
         h.log()
     );
 }
+
+#[test]
+fn a_hold_in_the_completed_run_survives_the_first_reconnect_and_a_wait_tick() {
+    let mut h = Harness::new(script(|| {
+        vec![
+            json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+            process("bwait1", "running"),
+            process("bwait1", "exited"),
+            held_end("bwait1", 1_800_000_000_000, 15 * MIN),
+            said("The steps are still running; I report when they end."),
+            json!({"dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}}),
+        ]
+    }));
+    h.connect();
+    let clock = Arc::new(Mutex::new(1_800_000_000_000u64));
+    let c = clock.clone();
+    h.brain.set_clock(Arc::new(move || *c.lock().unwrap()));
+    let sid = spawn(&mut h);
+    let before = chief_turns(&h, &sid);
+    changed(&mut h, &sid, "idle");
+    assert_eq!(chief_turns(&h, &sid), before);
+    let summary = serde_json::from_value(
+        json!({"sessionId":sid,"name":"a1","harness":"claude","status":"idle"}),
+    )
+    .unwrap();
+    h.brain.step(Input::from(AgentEvent::Up(vec![summary])));
+    *clock.lock().unwrap() += 11 * MIN;
+    h.brain.step(Input::SubTick);
+    drain(&mut h);
+    assert!(
+        h.brain.state().sub("a1").unwrap().1.waiting(),
+        "{:?}",
+        h.log()
+    );
+    assert_eq!(chief_turns(&h, &sid), before);
+    *clock.lock().unwrap() += 12 * MIN;
+    h.brain.step(Input::SubTick);
+    until_chief_turns(&mut h, &sid, before + 1);
+    assert_eq!(chief_turns(&h, &sid), before + 1);
+}

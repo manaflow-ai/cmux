@@ -864,12 +864,14 @@ pub(super) const HELD_WAKE_GRACE_MS: u64 = 2 * 60 * 1000;
 /// class's deadline (`prompt_class::due_at`), then starts a turn. Until then the end has not
 /// failed to wake the chat: it is on its way (a1193, 2026-11-28: the tick read the gap as "nothing
 /// woke it", the Chief told it to go on, and that tell cancelled the turn the inbox started).
-pub(super) fn held_wake_due(events: &[AcpmuxEvent]) -> Option<u64> {
+pub(super) fn held_wake_due(
+    mut held: Vec<(String, u64)>,
+    events: &[AcpmuxEvent],
+) -> Vec<(String, u64)> {
     /// `prompt_class::RESULT_DEADLINE_MS` / `FYI_DEADLINE_MS`.
     const RESULT_MS: u64 = 15 * 60 * 1000;
     const FYI_MS: u64 = 60 * 60 * 1000;
-    // Each held end's prompt id and when its wake is due.
-    let mut held: Vec<(String, u64)> = Vec::new();
+    // Continue the held ends that preceded the last turn end.
     for e in events.iter().filter(|e| e.dir == "mux") {
         match e.kind.as_str() {
             "inbox" => {
@@ -912,7 +914,7 @@ pub(super) fn held_wake_due(events: &[AcpmuxEvent]) -> Option<u64> {
             _ => {}
         }
     }
-    held.into_iter().map(|(_, due)| due).max()
+    held
 }
 
 pub(super) fn has_goal(events: &[AcpmuxEvent]) -> bool {
@@ -931,12 +933,17 @@ fn background_state(event: &AcpmuxEvent) -> Option<&str> {
 
 /// The seq and final words of the last background turn that ended in
 /// `events` (its words after its last own tool call), when it said any.
-pub(super) fn last_background_reply(events: &[AcpmuxEvent]) -> Option<(u64, String)> {
+pub(super) fn last_background_reply(events: &[AcpmuxEvent], goal: bool) -> Option<(u64, String)> {
     let mut text: Option<String> = None;
     let mut last = None;
     for event in events {
         match background_state(event) {
-            Some("started") => text = Some(String::new()),
+            Some("started") => {
+                text = (goal
+                    || event.msg.get("trigger").and_then(Value::as_str)
+                        == Some("task_notification"))
+                .then(String::new)
+            }
             Some("ended") => {
                 if let Some(t) = text.take()
                     && !t.trim().is_empty()

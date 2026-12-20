@@ -1308,8 +1308,13 @@ impl Brain {
         }
         let background = super::children::background_after(&before, &events);
         // An end acpmux holds in its inbox is a wake on its way, until its deadline.
-        let held = super::children::held_wake_due(&events)
-            .is_some_and(|due| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
+        let wakes = self
+            .state
+            .sub(id)
+            .map_or_else(Vec::new, |(_, s)| s.waiting_wakes.clone());
+        let held = super::children::held_wake_due(wakes, &events)
+            .iter()
+            .any(|(_, due)| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
         let ended = background.is_empty() && !held;
         let long = now.saturating_sub(since) >= WAIT_SURFACE_AFTER.as_millis() as u64;
         let Some(spawn) = self.state.sub(id).map(|(s, _)| s.clone()) else {
@@ -1345,6 +1350,7 @@ impl Brain {
         }
         sub.status = SubStatus::Done;
         if ended {
+            sub.waiting_wakes.clear();
             sub.waiting_ms = 0;
             sub.waiting_checked_ms = 0;
         }
