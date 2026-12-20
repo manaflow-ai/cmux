@@ -40,6 +40,7 @@ final class ConnectMacStepsUITests: UIStateCaptureCase {
             let cta = app.buttons["setup.pair-mac.cta"]
             XCTAssertTrue(cta.waitForExistence(timeout: 30))
             XCTAssertTrue(app.staticTexts["connect-mac.requirement"].label.contains("2.0.0"))
+            XCTAssertTrue(app.staticTexts["connect-mac.requirement"].isHittable)
             attachShot(group: "Pairing", id: "waiting", look: look, miss: nil)
             app.open(classicLink)
             let help = app.alerts.firstMatch
@@ -72,7 +73,7 @@ final class ConnectMacStepsUITests: UIStateCaptureCase {
     }
 
     @MainActor
-    func testVersionRequirementScrollsIntoViewAtAccessibilitySize() {
+    func testVersionRequirementIsReachableAtAccessibilitySize() {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",

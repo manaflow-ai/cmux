@@ -127,6 +127,17 @@ public struct ConnectMacSteps: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // A classic Mac's listener never appears in account discovery. Give the
+            // prerequisite under the heading, above the fold even on smaller phones.
+            if showsSteps && (approvals?.isEmpty ?? (onlineMac == nil)) {
+                Text(Self.requirement)
+                    .font(theme.type.rowSubtitle)
+                    .foregroundStyle(theme.colors.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("connect-mac.requirement")
+            }
             if showsSteps {
                 if onlineMac == nil, noMacsForAccount {
                     otherAccount
@@ -145,15 +156,6 @@ public struct ConnectMacSteps: View {
             } else {
                 status
                     .padding(.top, 6)
-            }
-            // A classic Mac's listener never appears in account discovery. Give the
-            // prerequisite here, before there is a Mac that can report a connection error.
-            if showsSteps && (approvals?.isEmpty ?? (onlineMac == nil)) {
-                Text(Self.requirement)
-                    .font(theme.type.rowSubtitle)
-                    .foregroundStyle(theme.colors.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("connect-mac.requirement")
             }
         }
         .frame(maxWidth: largeMarkers ? 580 : 340,
