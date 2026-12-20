@@ -629,17 +629,13 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/",
         "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
         "Packages/macOS/CmuxNext/app-ffi-pin.json",
-        "Resources/bin/",
         "Resources/cmux-themes/",
         "Resources/ghostty/themes/",
         "Resources/markdown-viewer/ondine.min.js",
         "Resources/sidebar-looks/",
         "Resources/theme-files/",
-        "cmux-tui/crates/cmux-layout-reducer/tests/data/shown_resize_corpus.txt",
-        "cmux-tui/crates/cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json",
         "cmux-tui/crates/cmux-tui/src/cli/app.rs",
         "cmux-tui/spec/",
         "design/cmux-icon-chevron.png",
@@ -648,7 +644,6 @@
         "schemas/agent-pane/wake-state.json",
         "schemas/keybindings/keybinding-vectors.json",
         "schemas/layout-motion/vectors.json",
-        "schemas/pane-focus-neighbor/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
         "schemas/theme/chrome-layer-colors.json",
         "scripts/cmux-next/bundle-ghostty-resources.sh",
@@ -1904,6 +1899,23 @@
       ],
       "packages": []
     },
+    "CmuxNextLayoutTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextLayoutTests",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
+        "CmuxNextLayout",
+        "CmuxNextTestSupport",
+        "CmuxNextWakeups"
+      ],
+      "packages": [],
+      "reads": [
+        "cmux-tui/crates/cmux-layout-reducer/tests/data/shown_resize_corpus.txt",
+        "schemas/pane-focus-neighbor/vectors.json"
+      ]
+    },
     "CmuxNextLinkOrder": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextLinkOrder",
@@ -2631,6 +2643,21 @@
         "CmuxAgentBrands"
       ]
     },
+    "CmuxNextTabsTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextTabsTests",
+      "targets": [
+        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
+        "CmuxNextIcons",
+        "CmuxNextResources",
+        "CmuxNextTabs",
+        "CmuxNextTestSupport",
+        "CmuxNextWakeupsTestSupport"
+      ],
+      "packages": [],
+      "reads": []
+    },
     "CmuxNextTaskManagerPage": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextTaskManagerPage",
@@ -2793,6 +2820,29 @@
       "packages": [
         "CmuxEgress",
         "CmuxUpdater"
+      ]
+    },
+    "CmuxNextUpdaterTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextUpdaterTests",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextPages",
+        "CmuxNextSettings",
+        "CmuxNextTestSupport",
+        "CmuxNextUpdater",
+        "CmuxNextWakeups",
+        "CmuxNextWakeupsTestSupport",
+        "CmuxNextWebUpdates"
+      ],
+      "packages": [
+        "CmuxUpdater"
+      ],
+      "reads": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/",
+        "Resources/bin/",
+        "cmux-tui/crates/cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json"
       ]
     },
     "CmuxNextVSCodeServer": {
