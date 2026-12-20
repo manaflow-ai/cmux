@@ -159,6 +159,14 @@ struct InlineTaskComposer: View {
         .task(id: expanded ? mac?.id : nil) {
             guard expanded, mac != nil else { return }
             await loadCatalog()
+            // A Mac that couldn't answer is asked again by itself while the composer is open, with
+            // the folder browser's jittered backoff; the chip says it can't load meanwhile.
+            var attempt = 0
+            while case .failed = phase, !Task.isCancelled {
+                attempt += 1
+                do { try await Task.sleep(for: MacFolderRetry.delay(attempt: attempt, jitter: .random(in: 0...1))) } catch { return }
+                await loadCatalog(quietly: true)
+            }
         }
         #if DEBUG
         .modifier(InlineComposerDemoHooks(creator: creator, focus: { focused = $0 }, send: send))
@@ -435,7 +443,6 @@ struct InlineTaskComposer: View {
         actions.files.run = { _ in choosingFiles = true }
         // task-owner: the pasted images' encodes.
         actions.paste.run = { _ in Task { await attaching.pastePhotos(loading: loading) } }
-        actions.retry.run = { _ in Task { await loadCatalog() } }
         actions.pick.run = { pick($0.harness, model: $0.model) }
         actions.effort.run = { level in if let harness = shownHarness { setEffort(level, harness) } }
         actions.chooseMac.run = { creator.taskDraft.chooseMac($0) }
@@ -518,10 +525,11 @@ struct InlineTaskComposer: View {
 
     // MARK: Actions
 
-    private func loadCatalog() async {
+    /// `quietly`: a retry after a failure, which keeps the failure on the chip until it answers.
+    private func loadCatalog(quietly: Bool = false) async {
         guard let mac else { return }
         if case .loaded(let id, _) = phase, id == mac.id { return }
-        phase = .loading
+        if !quietly { phase = .loading }
         do {
             let catalog = try await creator.agentCatalog(on: mac.id)
             guard !Task.isCancelled else { return }
@@ -555,7 +563,7 @@ struct InlineTaskComposer: View {
     private func finishSending() {
         defer { sending = false }
         guard let catalog else {
-            if case .failed(_, let message) = phase { fail(message) } else { fail("Couldn't load this Mac's agents. Try again.") }
+            if case .failed(_, let message) = phase { fail(message) } else { fail("Couldn't load this Mac's agents.") }
             return
         }
         var task = creator.taskDraft
@@ -579,7 +587,7 @@ struct InlineTaskComposer: View {
         let where_ = creator.taskMac(for: task).map { sameNames.displayName($0) }
         let made = creator.startTask(task)
         guard !made.isEmpty else {
-            fail(creator.taskBlocker(task)?.message ?? "Couldn't start the task. Try again.")
+            fail(creator.taskBlocker(task)?.message ?? "Couldn't start the task.")
             return
         }
         theme.haptics.impactLight()

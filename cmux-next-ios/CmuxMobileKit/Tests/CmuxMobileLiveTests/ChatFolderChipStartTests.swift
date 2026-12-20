@@ -65,7 +65,7 @@ import Testing
         let source = mac.source(choosesFolder: false)
         let store = AgentChatStore(source: source)
         source.send(.setFolder("/Users/me/web"))
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: nothing should happen; a slow run only makes the check weaker, never a failure
         #expect(store.newChatFolder == nil)
         #expect(!store.choosesFolder)
         #expect(source.chosenFolder == nil)

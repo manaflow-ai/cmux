@@ -23,7 +23,6 @@ private let theme = CmuxMobileTheme.standard
     let camera = MenuActions<Void>()
     let files = MenuActions<Void>()
     let paste = MenuActions<Void>()
-    let retry = MenuActions<Void>()
     /// An agent picked, with its model (nil: the agent's own start model).
     let pick = MenuActions<(harness: AgentHarnessChoice, model: String?)>()
     let effort = MenuActions<String>()
@@ -142,8 +141,8 @@ struct InlineComposerMenus: View, Equatable {
                     harnessMenuItem(harness)
                 }
             case .failed(let message):
+                // The composer asks the Mac again by itself (`InlineTaskComposer`'s retries).
                 Text(message)
-                Button("Try Again", systemImage: "arrow.clockwise") { actions.retry() }
             default:
                 Text("Loading agents…")
             }
