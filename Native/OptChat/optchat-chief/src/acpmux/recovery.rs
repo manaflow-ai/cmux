@@ -26,7 +26,26 @@ pub enum HistoryPass {
 }
 
 #[derive(Default)]
-pub(super) struct Reads(Mutex<HashMap<(String, HistoryPass), Read>>);
+pub(super) struct Reads {
+    pages: Mutex<HashMap<(String, HistoryPass), Read>>,
+    catalogs: Mutex<HashMap<String, PendingCatalog>>,
+}
+
+struct PendingCatalog {
+    harness: String,
+    link: Weak<RpcClient>,
+    id: u64,
+    result: mpsc::Receiver<Result<Value, RpcError>>,
+    sent: Instant,
+}
+
+impl Drop for PendingCatalog {
+    fn drop(&mut self) {
+        if let Some(client) = self.link.upgrade() {
+            client.forget(self.id);
+        }
+    }
+}
 
 struct Read {
     link: Weak<RpcClient>,
@@ -50,8 +69,55 @@ impl Drop for Read {
 }
 
 impl Reads {
+    fn pending_catalog(&self) -> std::sync::MutexGuard<'_, HashMap<String, PendingCatalog>> {
+        self.catalogs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Poll the same catalog RPC across dispatches. Keep the original
+    /// deadline and never carry a result across a link or profile change.
+    pub(super) fn catalog(
+        &self,
+        client: &Arc<RpcClient>,
+        session: &str,
+        harness: &str,
+    ) -> Result<Value, String> {
+        let link = Arc::downgrade(client);
+        let saved = {
+            let mut pending = self.pending_catalog();
+            pending.retain(|id, r| {
+                r.link.ptr_eq(&link) && (id == session || r.sent.elapsed() < CONTROL_DEADLINE)
+            });
+            pending.remove(session).filter(|r| r.harness == harness)
+        };
+        let read = saved.unwrap_or_else(|| {
+            let (id, result) = client.send("_acpmux/harnesses", json!({}));
+            PendingCatalog {
+                link,
+                id,
+                result,
+                harness: harness.to_owned(),
+                sent: Instant::now(),
+            }
+        });
+        let wait = SLICE.min(CONTROL_DEADLINE.saturating_sub(read.sent.elapsed()));
+        match read.result.recv_timeout(wait) {
+            Ok(result) if !client.is_closed() => result.map_err(|e| format!("harnesses: {e}")),
+            Err(mpsc::RecvTimeoutError::Timeout) if read.sent.elapsed() < CONTROL_DEADLINE => {
+                self.pending_catalog().insert(session.to_owned(), read);
+                Err(READING.to_owned())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err("harnesses: adoption lookup timed out".into())
+            }
+            _ => Err("harnesses: connection closed".into()),
+        }
+    }
+
     pub(super) fn remove(&self, session: &str) {
-        self.0
+        self.pending_catalog().remove(session);
+        self.pages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(id, _), _| id != session);
@@ -84,7 +150,7 @@ impl Reads {
         let key = (session.to_owned(), pass);
         let saved = {
             let mut reads = self
-                .0
+                .pages
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reads.retain(|(id, p), r| {
@@ -146,7 +212,7 @@ impl Reads {
                     if pass != HistoryPass::Probe {
                         read.progress = Some(Box::new(std::mem::take(progress)));
                     }
-                    self.0
+                    self.pages
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .insert(key, read);
@@ -196,7 +262,7 @@ mod tests {
         });
         let (id, result) = rpc.send("_acpmux/events", json!({}));
         let pass = HistoryPass::Check;
-        port.recovery.0.lock().unwrap().insert(
+        port.recovery.pages.lock().unwrap().insert(
             ("s".to_owned(), pass),
             Read {
                 link: Arc::downgrade(&rpc),

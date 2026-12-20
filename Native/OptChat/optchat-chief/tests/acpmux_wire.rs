@@ -229,7 +229,9 @@ fn serve_with_history(
                         }
                         "_acpmux/harnesses" if unknown.contains(&"slow-catalog") => {
                             std::thread::sleep(Duration::from_secs(4));
-                            send(reply(common::catalog()));
+                            send(reply(
+                                json!({"harnesses":{"pi":{"argv":["/usr/bin/pi"],"family":"pi","kind":"acp"}}}),
+                            ));
                         }
                         "_acpmux/info" if unknown.contains(&"broken-journal") => {
                             let status = if unknown.contains(&"waiting") {
@@ -3753,6 +3755,15 @@ fn an_unconfirmed_live_owner_stop_preserves_the_only_draft_until_retirement() {
 
 #[test]
 fn a_pi_warning_slow_catalog_does_not_block_the_brain_or_erase_the_staged_answer() {
+    slow_catalog(false)
+}
+
+#[test]
+fn a_pi_warning_slow_catalog_resumes_after_the_chief_moves() {
+    slow_catalog(true)
+}
+
+fn slow_catalog(placed: bool) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -3760,12 +3771,21 @@ fn a_pi_warning_slow_catalog_does_not_block_the_brain_or_erase_the_staged_answer
         UnixListener::bind(&socket).unwrap(),
         requests.clone(),
         false,
-        &["slow-catalog"],
+        &["slow-catalog", "guarded-close"],
         Vec::new(),
     );
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
     let chat = common::open_chat(&dir.path().join("chat"));
+    let port: Arc<dyn AgentPort> = if placed {
+        optchat_chief::placed_agents::PlacedPort::new(
+            port,
+            common::FakeAgents::new(Box::new(|_, _| Vec::new())),
+            std::collections::HashSet::from(["subagent".into()]),
+        )
+    } else {
+        port
+    };
     let key = "fold-pi-failure/s-1";
     chat.put_state(&[(key.into(), Some("answer:only copy".to_owned()))])
         .unwrap();
@@ -3791,4 +3811,21 @@ fn a_pi_warning_slow_catalog_does_not_block_the_brain_or_erase_the_staged_answer
         sent.contains("_acpmux/harnesses") && !sent.contains("_acpmux/kill"),
         "{sent}"
     );
+    // The idle probes run again on every pass. Wait for the slow
+    // daemon to answer before testing the next pass on the same link.
+    std::thread::sleep(Duration::from_millis(4100));
+    let result = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        chat.state(key).unwrap().as_deref(),
+        Some("answer:only copy")
+    );
+    let calls = requests.lock().unwrap();
+    for method in ["_acpmux/harnesses", "_acpmux/kill"] {
+        assert_eq!(
+            calls.iter().filter(|q| q["method"] == method).count(),
+            1,
+            "{method}: {calls:?}"
+        );
+    }
 }

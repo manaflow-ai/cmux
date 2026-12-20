@@ -318,7 +318,7 @@ fn verify_saved_answer(
     if summary.harness.is_empty() {
         return Ok(());
     }
-    let catalog = agents.recovery_catalog()?;
+    let catalog = agents.recovery_catalog(session, &summary.harness)?;
     if let Err(reason) = crate::harness_gate::admit_profile(&catalog, &summary.harness) {
         log(&format!("adopted turn {session}: {reason}"));
         let notice = crate::harness_gate::refusal(&reason);
