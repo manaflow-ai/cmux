@@ -61,7 +61,85 @@ pub(super) struct StartConfig<'a> {
     pub retry_effort: Option<&'a str>,
 }
 
+fn advertises(options: Option<&Value>, id: &str) -> bool {
+    super::super::model_options::model_config_option(options).is_some_and(|option| {
+        crate::model_catalog::choices(option).iter().any(|(key, _)| key == id)
+    })
+}
+
 impl Hub {
+    /// OpenCode can advertise a custom provider *after* session/new
+    /// and even just after refusing a model. Retry only the selector,
+    /// before the first prompt, on evidence from this same session.
+    async fn select_start_model(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        model: &str,
+        opencode: bool,
+    ) -> Result<(), RpcError> {
+        // Listen before sampling an incomplete catalog. A provider
+        // update can be on the wire before set_model returns its error.
+        let events = (opencode && model.contains('/'))
+            .then(|| self.subscribe())
+            .filter(|_| !session.read_meta(|m| advertises(m.config_options.as_deref(), model)));
+        let error = match self.set_model(session, model).await {
+            Ok(_) => return Ok(()),
+            Err(error) => error,
+        };
+        if error.code != -32602
+            || error.message != format!("Invalid params: model not found: {model}")
+            || error.data.as_ref().is_some_and(|data| {
+                data.get("modelId").and_then(Value::as_str) != Some(model)
+                    || data.get("providerId").and_then(Value::as_str) != model.split('/').next()
+            })
+        {
+            return Err(error);
+        }
+        let Some(mut events) = events else { return Err(error) };
+        let ready = async {
+            loop {
+                match events.recv().await {
+                    Ok(event) if event.session_id == session.id && event.remote.is_none() => {
+                        let msg = &event.record.msg;
+                        if event.record.dir == "in"
+                            && event.record.kind == "config_option_update"
+                            && msg.pointer("/params/update/sessionUpdate").and_then(Value::as_str)
+                                == Some("config_option_update")
+                            && msg.pointer("/params/sessionId").and_then(Value::as_str).is_some_and(
+                                |id| {
+                                    session.read_meta(|m| m.agent_session_id.as_deref() == Some(id))
+                                },
+                            )
+                            && advertises(msg.pointer("/params/update/configOptions"), model)
+                        {
+                            return true;
+                        }
+                        if matches!(event.record.kind.as_str(), "closed" | "exited") {
+                            return false;
+                        }
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return false,
+                }
+            }
+        };
+        // timeout: optional provider discovery must not hang the explicit
+        // selection. Keep the original refusal if discovery never arrives.
+        if !matches!(tokio::time::timeout(std::time::Duration::from_secs(3), ready).await, Ok(true))
+        {
+            return Err(error);
+        }
+        let selected = self.set_model(session, model).await?;
+        let confirmed =
+            super::super::model_options::model_config_option(selected.get("configOptions"))
+                .and_then(|option| option.get("currentValue"))
+                .and_then(Value::as_str);
+        if confirmed != Some(model) {
+            return Err(RpcError::invalid_params(format!("OpenCode did not select {model}")));
+        }
+        Ok(())
+    }
+
     /// Applies the requested start `model` and `effort` to a newly created session, skipping any
     /// RPC whose target value already matches what the harness reported at `session/new`.
     /// Returns whether the session confirmed a preference the catalog had ruled out.
@@ -102,7 +180,8 @@ impl Hub {
                 crate::lockdown::check_model(&m)?;
                 super::super::start_defaults::model_applied(session, &m);
             } else {
-                match self.set_model(session, &m).await {
+                let opencode = super::super::policy_mode::is_opencode(&session.meta(), cfg.profile);
+                match self.select_start_model(session, &m, opencode).await {
                     Ok(_) => model_changed = true,
                     Err(e) => {
                         // A start value the harness refuses (start_defaults.rs): the
@@ -121,7 +200,7 @@ impl Hub {
                                 cfg.agent
                             )));
                         } else {
-                            let hint = if catalog.is_empty() {
+                            let hint = if opencode || catalog.is_empty() {
                                 String::new()
                             } else {
                                 format!("; models: {}", catalog.join(", "))

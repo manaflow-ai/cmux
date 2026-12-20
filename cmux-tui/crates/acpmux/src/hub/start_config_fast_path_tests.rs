@@ -214,3 +214,65 @@ async fn matching_model_with_mismatched_effort_only_sets_effort() {
     assert_eq!(applied.model.as_deref(), Some("gpt-6.2-sol"));
     assert_eq!(applied.effort.as_deref(), Some("medium"));
 }
+
+const LATE: &str = "morph-ultra/morph-kimik31";
+
+async fn delayed_catalog(
+    harness: &str,
+    case: &str,
+) -> (Result<String, String>, Vec<(String, String)>) {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {(harness): {"argv":["python3",concat!(env!("CARGO_MANIFEST_DIR"),"/tests/late_model_agent.py"),case,calls,LATE]}},
+        "defaultHarness":harness,"permissionPolicy":"approve-all","pool":{"enabled":false}
+    })).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let req = NewRequest {
+        harness: Some(harness.into()),
+        cwd: Some(dir.path().into()),
+        model: Some(LATE.into()),
+        ..NewRequest::default()
+    };
+    let answer = hub
+        .new_session(req)
+        .await
+        .map(|s| current_model(&s.meta()).unwrap_or_default())
+        .map_err(|e| e.message);
+    (answer, read_calls(&calls))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_late_catalog_retries_only_the_newly_advertised_model() {
+    for case in ["before", "after"] {
+        let (answer, calls) = delayed_catalog("opencode", case).await;
+        assert_eq!(answer, Ok(LATE.into()), "{case}: {calls:?}");
+        assert_eq!(calls, vec![("model".to_owned(), LATE.to_owned()); 2]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_late_catalog_never_guesses_another_model_or_replays_other_errors() {
+    for (harness, case, tries) in [
+        ("opencode", "different", 1),
+        ("opencode", "wrong", 2),
+        ("opencode", "empty", 2),
+        ("opencode", "foreign", 1),
+        ("opencode", "mismatch", 1),
+        ("opencode", "denied", 1),
+        ("other", "after", 1),
+        ("opencode", "twice", 2),
+    ] {
+        let (answer, calls) = delayed_catalog(harness, case).await;
+        assert!(answer.is_err(), "{case}: {answer:?}");
+        if harness == "opencode" {
+            assert!(
+                !answer.unwrap_err().contains("; models:"),
+                "a stale catalog is not a recovery instruction"
+            );
+        }
+        assert_eq!(calls, vec![("model".to_owned(), LATE.to_owned()); tries], "{case}");
+    }
+}

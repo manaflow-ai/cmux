@@ -156,6 +156,15 @@ impl Hub {
             method::SESSION_SET_CONFIG_OPTION => {
                 let mut writes = Vec::new();
                 if let Some(opts) = res.get("configOptions") {
+                    // OpenCode sends provider discovery updates immediately before
+                    // its model acknowledgement. Apply those in wire order so a
+                    // stale currentValue cannot replace the accepted selection.
+                    if asked_option.as_ref().and_then(|a| a["id"].as_str()) == Some("model")
+                        && session.read_meta(|meta| crate::web_modes::family_of(meta) == "opencode")
+                        && !Self::drain_inbound(session).await
+                    {
+                        return Err(RpcError::internal("OpenCode model updates did not settle"));
+                    }
                     writes.push(ModeWrite::ConfigOptions(opts.clone()));
                 }
                 // A bare answer took the value asked (`record_option_answer`).
