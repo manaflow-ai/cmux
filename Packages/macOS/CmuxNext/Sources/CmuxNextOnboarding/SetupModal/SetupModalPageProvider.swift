@@ -24,6 +24,7 @@ final class SetupModalPageProvider: PageProvider {
         let canSwitchToClassic: Bool
         let switchingToClassic: Bool
         let classicMessage: String?
+        let classicRestoreProgress: ClassicImportProgressWire?
         let safariHelperAvailable: Bool
         let step: String
         let completedSteps: [String]
@@ -67,6 +68,18 @@ final class SetupModalPageProvider: PageProvider {
         }
     }
 
+    private struct ClassicImportProgressWire: Encodable, Equatable {
+        let fraction: Double
+        let handled: Int
+        let total: Int
+
+        init(_ progress: ClassicImportProgress) {
+            fraction = progress.fraction
+            handled = progress.handled
+            total = progress.total
+        }
+    }
+
     private func makePayload() -> Payload {
         let model = state.model
         return Payload(
@@ -74,6 +87,7 @@ final class SetupModalPageProvider: PageProvider {
             canSwitchToClassic: state.upgradingClassic && state.onSwitchToClassic != nil,
             switchingToClassic: state.switchingToClassic,
             classicMessage: state.classicMessage,
+            classicRestoreProgress: state.classicRestoreProgress.map(ClassicImportProgressWire.init),
             safariHelperAvailable: model.services.safariImportHelperURL != nil,
             step: state.step.rawValue,
             completedSteps: SetupModalStep.allCases.filter(state.isStepCompleted).map(\.rawValue),

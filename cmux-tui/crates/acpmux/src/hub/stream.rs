@@ -48,6 +48,10 @@ pub(super) struct StreamState {
     /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
     pub(super) agent_worked: bool,
     pub(super) reply_chars: usize,
+    /// Deferred `steer_read` announcements (`(turn_id, prompt_id)`) for an Antigravity mid-turn
+    /// steer handoff (`handoff.rs`) that arrived while `reply_segment` was actively streaming.
+    /// Flushed once `cuts_reply` naturally ends the streaming reply instead of splitting it mid-word.
+    pub(super) deferred_handoff_steer_reads: Vec<(String, String)>,
 }
 
 /// Largest trailing message text kept for the error comparison.
@@ -327,6 +331,7 @@ impl Hub {
         let mut superseded = None;
         let mut retrying = None;
         let mut segment = None;
+        let mut deferred_steer_reads = Vec::new();
         // Read before the stream lock: the turn's lock is never taken under it.
         let turn_id =
             (kind == "agent_message_chunk").then(|| session.turn().map(|t| t.turn_id)).flatten();
@@ -392,6 +397,7 @@ impl Hub {
                 _ => {
                     if cuts_reply(kind, update) {
                         st.reply_segment = None;
+                        deferred_steer_reads.append(&mut st.deferred_handoff_steer_reads);
                     }
                     if !NEUTRAL_UPDATES.contains(&kind) {
                         // A tool call or user chunk ends the message: a
@@ -422,6 +428,10 @@ impl Hub {
                 "message_superseded",
                 json!({"oldMessageId": old, "newMessageId": new, "reason": "harness_retry", "source": "codex", "notice": notice, "turnId": turn_id}),
             );
+        }
+        for (read_turn_id, prompt_id) in deferred_steer_reads {
+            let msg = json!({"promptId": prompt_id, "turnId": read_turn_id});
+            self.append(session, "mux", "steer_read", msg);
         }
         segment
     }
@@ -512,6 +522,22 @@ impl Hub {
     /// Forget per-turn stream state when a turn starts.
     pub(super) fn reset_stream(&self, session: &Session) {
         *session.stream.lock().unwrap_or_else(|e| e.into_inner()) = StreamState::default();
+    }
+
+    /// Whether an `answers_earlier_prompt_early` agent (`agy acp`) is currently streaming reply
+    /// text (`reply_segment` open): implicit mid-turn steers queue for after the turn instead of
+    /// triggering an immediate RPC handoff while Gemini is mid-sentence with no `messageId`.
+    pub(super) fn agy_reply_streaming_held(
+        session: &Session,
+        send_now: bool,
+        steer_only: bool,
+    ) -> bool {
+        !send_now
+            && !steer_only
+            && session.read_meta(|m| {
+                super::steer_end::answers_earlier_prompt_early(m.agent_info.as_ref())
+            })
+            && session.stream.lock().unwrap_or_else(|e| e.into_inner()).reply_segment.is_some()
     }
 
     /// Error fields for `turn_result`: the text and code of the failure, and

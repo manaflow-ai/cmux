@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import UIKit
 
 /// A composer's growing text view that follows a `ComposerReturnPolicy`:
@@ -16,7 +17,7 @@ import UIKit
 /// view is held at its top, so a stale offset from a frame that had not grown
 /// yet never shows. Nothing here toggles a property that changes the view's
 /// measured size, so measuring it never feeds back into another layout.
-open class ComposerReturnTextView: UITextView {
+open class ComposerReturnTextView: ComposerScrollingTextView {
     public var returnPolicy: ComposerReturnPolicy
     /// Called when Return should send the draft.
     public var onSend: (() -> Void)?
@@ -38,10 +39,9 @@ open class ComposerReturnTextView: UITextView {
         super.init(frame: .zero, textContainer: nil)
         isScrollEnabled = true
         alwaysBounceVertical = false
-        showsHorizontalScrollIndicator = false
-        // A long draft scrolls inside the field with no scroll bar: the
-        // field's rounded edge already shows where the text is cut.
-        showsVerticalScrollIndicator = false
+        // A long draft scrolls inside the field with no scroll bar
+        // (`ComposerScrollingTextView`): the field's rounded edge already
+        // shows where the text is cut.
         placeholderLabel.font = .preferredFont(forTextStyle: .body)
         placeholderLabel.adjustsFontForContentSizeCategory = true
         placeholderLabel.textColor = .tertiaryLabel
