@@ -199,6 +199,19 @@ import Testing
         #expect(!failed.working && failed.title == UpdaterStrings.revertFailed && failed.detail == "why")
     }
 
+    /// A switch to a newer build says Switching, never Going Back; an older target still goes back.
+    @Test func aSwitchToANewerBuildIsNotGoingBack() {
+        let forward = RevertNotice(RevertProgress(step: .downloading, target: "4865018259901", fraction: 0.2), forward: true)
+        #expect(forward.title == UpdaterStrings.revertSwitching("4865018259901"))
+        #expect(!forward.title.contains("Going Back"))
+        let back = RevertNotice(RevertProgress(step: .downloading, target: "4848082838301"))
+        #expect(back.title == UpdaterStrings.revertGoingBackPlain)
+        #expect(UpdaterService.isNewerBuild("4865018259901", than: "4848082838502"))
+        #expect(!UpdaterService.isNewerBuild("4848082838301", than: "4848082838502"))
+        #expect(!UpdaterService.isNewerBuild(nil, than: "4848082838502"))
+        #expect(!UpdaterService.isNewerBuild("abc", than: "4848082838502"))
+    }
+
     @Test func theTargetIsNamedByVersionAndDay() {
         let target = RevertTarget(build: "4288034619601", version: "1.0.0-nightly.4288034619601", date: "2026-11-10", kept: true)
         #expect(target.label.hasPrefix("nightly 4288034"))
