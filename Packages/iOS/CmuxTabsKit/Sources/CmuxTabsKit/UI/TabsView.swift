@@ -2031,7 +2031,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                        reserve: m.pageSwipeEdge) { return false }
         if let quick = quickSlideContext, quick.mode == .rail, quick.geometry.railFrame.contains(point) { return false }
         let onAccessory = paging.accessoryFrames[tab.viewID]?.contains(point) ?? false
-        let onBar = onAccessory || pageBar(of: tab)?.contains(point) == true
+        let onBar = onAccessory || onBottomBar(point)
         guard ContentPaging.surfaceAllows(surface ?? ContentPaging.Surface(switchValue: pagingSurfaceSwitch), onBar: onBar) else { return false }
         return source.allowsContentPaging(TabsKitPagingTouch(tab: tab, location: touch.location(in: touch.window), window: touch.window,
                                                              view: touch.view, isOnAccessory: onAccessory, isOnBottomBar: onBar))
@@ -2204,6 +2204,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
         source.bottomBarFrame(for: tab, in: paging.anchor?.window).map { paging.screenRect(fromWindow: $0) }
     }
 
+    /// `point` is on the active tab's bottom bar: from its top edge down to the screen's bottom, the
+    /// home indicator's inset under it included (a thumb on the bar lands there as often as on it;
+    /// Safari's bar takes it too).
+    private func onBottomBar(_ point: CGPoint) -> Bool {
+        guard let top = barNavigatorTop else { return false }
+        return point.y >= top
+    }
+
     /// Where the active tab's bottom bar starts: its row above the toolbar, or the bar its page draws.
     private var barNavigatorTop: CGFloat? {
         guard let tab = activeTab else { return nil }
@@ -2254,9 +2262,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A hold on the active tab's bottom bar may start a scrub (`BarNavigator.Style.scrub`): only
     /// on the bar, where a page swipe could start there too, and with the page at rest.
     private func barHoldAllows(_ point: CGPoint, _ touch: UITouch) -> Bool {
-        guard barNavigatorStyle == .scrub, barNavigatorShown, !chrome.swiping, let tab = activeTab else { return false }
-        let onBar = (paging.accessoryFrames[tab.viewID]?.contains(point) ?? false) || pageBar(of: tab)?.contains(point) == true
-        guard onBar, contentPagingAllows(point, touch, surface: .bar) else { return false }
+        guard barNavigatorStyle == .scrub, barNavigatorShown, !chrome.swiping, activeTab != nil else { return false }
+        guard onBottomBar(point), contentPagingAllows(point, touch, surface: .bar) else { return false }
         return true
     }
 
