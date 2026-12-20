@@ -178,6 +178,16 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         if route == "older_retraction" {
             state.awaiting.clear();
             state.open_answers.push("msg_1".into());
+        } else if route == "own_final" {
+            let id = &state.turn.as_ref().unwrap().key;
+            let op = json!({"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":"Published ticket 216"}],"answers":["msg_1"],"answers_pending":["msg_1"]});
+            state.outbox.push(
+                serde_json::from_value(json!({
+                    "conversation":state.conversation, "idempotency_key":id,"op":op,
+                    "coverage":{"seen":[]}
+                }))
+                .unwrap(),
+            );
         } else if matches!(route, "queued" | "unrelated" | "reopened")
             || route.starts_with("threaded")
         {
@@ -313,4 +323,12 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
 fn a_pi_child_answer_respects_a_retraction_before_the_newest_page() {
     let h = pi_post_send(true, "older_retraction");
     assert!(h.owner.lock().unwrap().sends().is_empty());
+}
+
+#[test]
+fn a_pi_live_final_pending_child_does_not_receive_the_same_final_again() {
+    let h = pi_post_send(true, "own_final");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].1, "Published ticket 216");
 }

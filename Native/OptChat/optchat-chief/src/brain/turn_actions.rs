@@ -149,6 +149,14 @@ impl Brain {
     /// An old entry can still post after Retry/Continue, including
     /// through a restart or a new transport key on a thread fallback.
     fn reopen_answers(&mut self, ids: &[String]) {
+        // A late journal can still supply the old result after the
+        // owner has explicitly opened a new attempt for the same ID.
+        for (session, pending) in &mut self.state.orphan_replies {
+            if self.state.orphan_conversations.get(session) == self.state.conversation.as_ref() {
+                pending.answers.retain(|id| !ids.contains(id));
+                pending.sent_progress.retain(|id, _| !ids.contains(id));
+            }
+        }
         for entry in &mut self.state.outbox {
             if self.state.conversation.as_ref() == Some(&entry.conversation)
                 && matches!(entry.op, cmux_conversation::Op::MessageSend { .. })

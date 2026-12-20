@@ -314,10 +314,7 @@ impl Brain {
                     return true;
                 }
                 if let Some(origin) = a.notice_key.as_deref()
-                    && !matches!(
-                        crate::pacing::delivery_origin(key).strip_prefix(origin),
-                        Some("" | ":text" | ":top" | ":text:top" | ":top:text")
-                    )
+                    && !same_delivery(key, origin)
                     && (source.is_some()
                         || coverage.is_some()
                         || (answers_pending.contains(&a.id) && crate::pacing::pi_result(origin)))
@@ -864,6 +861,16 @@ mod tests {
         assert!(t.contains("\"deploy it\""), "{t}");
         assert!(t.contains("4 times"), "{t}");
     }
+}
+
+/// The owner can reject the original thread, the preview, or both.
+/// Accepted fallbacks still belong to that exact final answer.
+pub(super) fn same_delivery(key: &str, origin: &str) -> bool {
+    !origin.is_empty()
+        && matches!(
+            crate::pacing::delivery_origin(key).strip_prefix(origin),
+            Some("" | ":text" | ":top" | ":text:top" | ":top:text")
+        )
 }
 
 /// A send token embeds its originating turn and ends with a fingerprint.

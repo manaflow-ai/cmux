@@ -1874,6 +1874,9 @@ impl Brain {
             .error
             .as_deref()
             .filter(|_| retain_result)
+            // The connection warning is safe to repeat. Keep the
+            // actual reply with it when the first post was refused.
+            .filter(|error| *error != crate::acpmux::UNCONFIRMED)
             .map(crate::turn::recovery_notice);
         let notice = self.setup_notice(
             key,

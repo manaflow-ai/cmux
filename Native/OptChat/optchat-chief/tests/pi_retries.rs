@@ -505,3 +505,78 @@ fn a_pi_sealed_live_final_is_not_duplicated_by_recovery() {
     );
     assert!(h.brain.awaiting_replies().is_empty());
 }
+
+#[test]
+fn a_pi_sealed_live_final_survives_a_refusal_then_a_watchdog_retry() {
+    let mut h = ready("pi-acp", "pi-acp", vec![chunk("Completed IX")]);
+    h.agents.inner.lock().unwrap().answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_budget".into()));
+    h.say("user_local", "Run IX");
+    h.step_to_prompts(1);
+    h.settle_posts();
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let record = h.owner.lock().unwrap();
+    let accepted = serde_json::to_string(&record.messages).unwrap();
+    assert_eq!(accepted.matches("Completed IX").count(), 1, "{accepted}");
+    assert_eq!(record.messages.len(), 2);
+    assert!(accepted.contains(optchat_chief::acpmux::UNCONFIRMED));
+    assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn a_pi_retry_detaches_its_old_orphan_before_the_history_arrives() {
+    use optchat_chief::acpmux::AgentEvent;
+    use optchat_chief::brain::Input;
+    let mut h = ready("pi-acp", "pi-acp", vec![chunk("Completed XII")]);
+    h.agents.inner.lock().unwrap().events_error =
+        Some("events: waiting for an adoption page".into());
+    h.say("user_local", "Run XII");
+    h.step_to_prompts(1);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while (h.brain.state().orphan_replies.is_empty() || !h.brain.is_idle())
+        && std::time::Instant::now() < end
+    {
+        h.poll_step();
+        h.brain.on_timer();
+    }
+    assert!(
+        h.brain
+            .state()
+            .orphan_replies
+            .values()
+            .any(|a| a.answers.contains(&"msg_1".into()))
+    );
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Retry {
+        message: "msg_1".into(),
+        reply,
+    });
+    assert_eq!(answer.try_recv().unwrap()["retried"], true);
+    assert!(h.brain.state().carry_answers.contains(&"msg_1".into()));
+    assert!(
+        !h.brain
+            .state()
+            .orphan_replies
+            .values()
+            .any(|a| a.answers.contains(&"msg_1".into()))
+    );
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    h.step_to_prompts(2);
+    h.settle_posts();
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(
+        posts
+            .iter()
+            .filter(|p| p.1.contains("Completed XII"))
+            .count(),
+        1,
+        "{posts:?}"
+    );
+    assert!(h.brain.awaiting_replies().is_empty());
+}

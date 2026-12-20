@@ -917,3 +917,19 @@ fn a_pending_preview_cannot_consume_the_next_post_or_be_consumed_by_it() {
         assert_eq!(posts.len(), 2);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn a_pair_of_pending_finals_keep_both_turn_keys() {
+    let mut a = super::reply_entry("home".into(), "turn:optchat:first", "First result");
+    let mut b = super::reply_entry("home".into(), "turn:optchat:second", "Second result");
+    for post in [&mut a, &mut b] {
+        post.coverage = Some(crate::state::PostCoverage {
+            progress_turn: None,
+            seen: Vec::new(),
+        });
+    }
+    let mut entries = vec![a, b];
+    assert!(crate::pacing::coalesce(&mut entries).is_empty());
+    assert_eq!(entries.len(), 2);
+}

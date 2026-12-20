@@ -104,9 +104,11 @@ impl Brain {
             {
                 // A delayed progress post explicitly leaves the child
                 // open. It cannot stand in for the final result.
+                let same_final =
+                    super::reply_ledger::same_delivery(&entry.idempotency_key, &source);
                 answers.retain(|id| {
                     entry.reopened.contains(id)
-                        || answers_pending.contains(id)
+                        || (!same_final && answers_pending.contains(id))
                         || (!covered.contains(id)
                             && !reply_to.as_ref().is_some_and(|p| p.message_id == *id))
                 });

@@ -36,7 +36,13 @@ pub(crate) fn delivery_origin(key: &str) -> &str {
 
 fn needs_own_delivery(entry: &OutboxEntry) -> bool {
     let key = &entry.idempotency_key;
-    key.starts_with(BACKGROUND_REPLY) || key.starts_with(SCHEDULED_NOTICE) || pi_result(key)
+    entry
+        .coverage
+        .as_ref()
+        .is_some_and(|post| post.progress_turn.is_none())
+        || key.starts_with(BACKGROUND_REPLY)
+        || key.starts_with(SCHEDULED_NOTICE)
+        || pi_result(key)
 }
 
 /// The longest wait between two tries of one refused message.
