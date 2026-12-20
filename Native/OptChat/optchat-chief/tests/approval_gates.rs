@@ -1159,6 +1159,38 @@ fn deliver_from_agent(h: &mut Harness, sender: &str, text: &str) {
 }
 
 #[test]
+fn a_refused_policy_notice_is_delivered_without_restarting_the_prompt() {
+    for reason in [
+        "cannot ask before tools, so a chat on it runs only under permission policy approve-all",
+        "keeps permission policy ask only in its mode ask, but is in full. Start with --policy approve-all",
+    ] {
+        let mut h = shared(default_script());
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_errors_once
+            .push_back(format!("session/new: Harness pi {reason}"));
+        h.owner
+            .lock()
+            .unwrap()
+            .rejects
+            .push_back(Some("agent_budget".into()));
+        deliver_mention(&mut h, TEAMMATE, "@Chief A restricted message");
+        h.settle_posts();
+        let sends = h.owner.lock().unwrap().sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        assert!(sends[0].1.contains("tool approval"), "{sends:?}");
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        let delivered = h.owner.lock().unwrap().sends();
+        assert_eq!(delivered.len(), 2, "{delivered:?}");
+        assert_eq!(sends[0].1, delivered[1].1);
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+    }
+}
+
+#[test]
 fn unsupported_restricted_turns_explain_the_policy_and_leave_the_next_person_in_control() {
     let mut h = harness(None, false, default_script());
     h.agents.inner.lock().unwrap().session_errors_once.push_back(

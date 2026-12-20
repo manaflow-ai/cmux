@@ -1740,6 +1740,10 @@ pub struct Awaiting {
     /// activity. A rejected notice cannot become a new prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notice_retried: bool,
+    /// Next retained delivery, advanced with its durable outbox entry.
+    /// A transport retry reuses that entry, never this next number.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub notice_generation: u32,
     /// Absent on older ledgers. A retry may never assume permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_requires_approval: Option<bool>,

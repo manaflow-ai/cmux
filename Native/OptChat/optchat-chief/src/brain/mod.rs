@@ -937,6 +937,8 @@ enum Source {
         answers: Vec<String>,
         requires_approval: bool,
     },
+    /// A cron fire, distinct from a manual Run now or an agent event.
+    Scheduled,
     /// Anything else (a child's permission request).
     Note,
     /// Another person's Chief's message through the agent hub

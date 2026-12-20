@@ -520,7 +520,22 @@ fn crash_in_pi(first: usize) {
             .set_events("s1", pi_receipts().into_iter().take(3).collect());
     }
     h.connect();
-    if !resuming {
+    if dir.join("scheduled-test").exists() {
+        let call = optchat_chief::tools::Call::parse(
+            "automation",
+            &json!({"action":"add","name":"Report","prompt":"Status","cron":"0 9 * * *"}),
+        )
+        .unwrap();
+        let optchat_chief::tools::Call::Automation(add) = call else {
+            panic!()
+        };
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.brain
+            .step(optchat_chief::brain::Input::Automation { call: add, reply });
+        answer.recv().unwrap().unwrap();
+        let at = h.brain.automations()[0].next_ms.unwrap();
+        h.brain.fire_automations_at(at);
+    } else if !resuming {
         h.say("user_local", "hello");
     }
     h.settle();
@@ -871,6 +886,7 @@ fn pi_failure_handoff(error: bool, rejects: usize) -> Harness {
         events.push(json!({"dir":"mux","kind":"turn_error","msg":{"error":"quota exhausted, reset in 10 minutes"}}));
     }
     h.agents.set_events("s1", events);
+    h.owner.lock().unwrap().refused_keys = Some(Default::default());
     for _ in 0..rejects {
         h.owner
             .lock()
@@ -923,7 +939,12 @@ fn a_pi_terminal_failure_survives_another_refusal_and_an_unrelated_reply() {
             owner
                 .messages
                 .iter()
-                .filter(|m| m.client_msg_id == "delivery-pi-result-s1")
+                .filter(|m| m.client_msg_id
+                    == if rejections == 1 {
+                        "delivery-pi-result-s1"
+                    } else {
+                        "delivery-1-pi-result-s1"
+                    })
                 .count(),
             1
         );
@@ -1001,4 +1022,91 @@ fn a_refused_group_uses_one_identical_retry_with_staggered_deadlines() {
     assert_eq!(answers, &["msg_1", "msg_2"]);
     assert_eq!(reply_to.as_ref().unwrap().message_id, "msg_1");
     assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
+}
+
+#[test]
+fn a_scheduled_pi_answer_recovered_after_a_handoff_is_delivered_once() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("scheduled-test"), "").unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &[]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    let mut events = pi_receipts();
+    events.insert(
+        events.len() - 1,
+        update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":"scheduled result"}}),
+        ),
+    );
+    h.agents.set_events("s1", events);
+    h.connect();
+    h.settle_posts();
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].1, "scheduled result");
+    assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
+    assert!(h.brain.state().resumes.is_empty());
+}
+
+#[test]
+fn a_recovered_pi_post_leaves_the_working_child_pending() {
+    use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    {
+        let file = StateFile::new(&home.join("host.json")).attach(open_chat(&home.join("chat")));
+        let mut state = file.load();
+        state.spawns.insert(
+            "task".into(),
+            SpawnRecord {
+                answers: vec!["msg_1".into()],
+                subs: vec![SubRecord {
+                    id: "a1".into(),
+                    session_id: Some("s2".into()),
+                    status: SubStatus::Running,
+                    ..SubRecord::default()
+                }],
+                ..SpawnRecord::default()
+            },
+        );
+        file.save(&state).unwrap();
+    }
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+        old.specs.push(Default::default());
+        old.session_status.insert("s2".into(), "running".into());
+    }
+    h.agents.set_events("s1", pi_receipts());
+    let running = serde_json::from_value(
+        json!({"sessionId":"s2","name":"a1","harness":"fake","cwd":"/tmp","status":"running"}),
+    )
+    .unwrap();
+    h.connect_with(vec![running]);
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    let (answers, pending) = owner
+        .ops
+        .iter()
+        .find_map(|(_, op)| match op {
+            cmux_conversation::Op::MessageSend {
+                answers,
+                answers_pending,
+                ..
+            } if answers.iter().any(|a| a == "msg_1") => Some((answers, answers_pending)),
+            _ => None,
+        })
+        .expect("posted the terminal diagnostic");
+    assert_eq!(answers, &["msg_1"]);
+    assert_eq!(pending, &["msg_1"]);
+    assert_eq!(h.brain.state().open_answers, ["msg_1"]);
 }

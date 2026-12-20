@@ -395,7 +395,7 @@ impl Brain {
         self.queue.extend(rest);
         self.turn_from_automation = items.iter().any(super::automations::is_automation_note);
         self.scheduled_only =
-            self.turn_from_automation && items.iter().all(super::automations::is_automation_note);
+            self.turn_from_automation && items.iter().all(|item| item.source == Source::Scheduled);
         // The messages, their bookkeeping (floors, children) and the pending
         // turn commit together: a crash leaves all of it or none of it, so a
         // restart never logs a message twice and never loses one.
@@ -1119,7 +1119,7 @@ impl Brain {
     /// Stop preserves these inputs for Continue without starting image work.
     pub(super) fn record_turn_input(&mut self, items: &[Queued]) -> bool {
         self.taint_approval(items);
-        self.scheduled_only &= items.iter().all(super::automations::is_automation_note);
+        self.scheduled_only &= items.iter().all(|item| item.source == Source::Scheduled);
         if items.iter().any(super::automations::is_automation_note) {
             self.turn_from_automation = true;
         }
@@ -1880,6 +1880,9 @@ impl Brain {
             &outcome,
             quiet || tool_stopped || ran_before || stalled,
         );
+        let setup_final = notice.is_some() && !self.scheduled_only && self.turn_side().is_none();
+        // A setup diagnostic does not answer a person's unrelated message.
+        let scheduled_notice = notice.is_some() && self.scheduled_only;
         let text = if let Some(notice) = notice {
             notice
         } else if ((stalled && !held) || hung_after_run) && !(quiet || tool_stopped) {
@@ -2057,10 +2060,17 @@ impl Brain {
             Some(conversation) if !text.is_empty() => {
                 // Every mention of a subagent is its link (Lawrence 2026-10-10).
                 let text = self.link_subagents(&text);
-                if retain_result {
+                if retain_result || setup_final {
                     self.retain_notice(&answers, terminal_notice.as_deref().unwrap_or(&text), key);
                 }
-                let mut entry = answer_entry(conversation, key, &text, answers, pending);
+                let scheduled_key = scheduled_notice.then(|| format!("scheduled-{key}"));
+                let mut entry = answer_entry(
+                    conversation,
+                    scheduled_key.as_deref().unwrap_or(key),
+                    &text,
+                    answers,
+                    pending,
+                );
                 in_thread(&mut entry, thread);
                 let entry = self.reply_with_previews(entry);
                 self.state.outbox.push(entry);
@@ -2549,7 +2559,7 @@ fn source_name(source: &Source) -> &'static str {
         Source::Message { .. } => "human",
         Source::Child { .. } => "child",
         Source::Spawn(_) => "subagents",
-        Source::Note | Source::ReplyCheck { .. } => "note",
+        Source::Scheduled | Source::Note | Source::ReplyCheck { .. } => "note",
         Source::Peer { .. } => "peer_chief",
         Source::OwnerAction { .. } => "owner_action",
         Source::Resume { .. } => "resume",
@@ -2619,7 +2629,7 @@ pub(super) fn item(queued: &Queued) -> Item {
             requires_approval: *requires_approval,
             ..Item::default()
         },
-        Source::Note => Item {
+        Source::Scheduled | Source::Note => Item {
             images,
             note: true,
             ..Item::default()

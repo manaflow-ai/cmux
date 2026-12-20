@@ -487,3 +487,79 @@ fn repeated_routing_failures_post_one_background_notice_but_never_hide_a_persons
         sends(&h)
     );
 }
+
+fn routing_error() -> Script {
+    Box::new(|_, _| {
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            json!({"dir":"mux","kind":"turn_error","msg":{"error":"workspace routing discovery failed"}}),
+        ]
+    })
+}
+
+#[test]
+fn a_manual_or_event_run_is_never_muted_by_a_scheduled_failure() {
+    let mut h = Harness::new(routing_error());
+    h.connect();
+    automation(
+        &mut h,
+        json!({"action":"add","name":"Reports","prompt":"Review PRs","cron":"0 9 * * *"}),
+    )
+    .unwrap();
+    let at = h.brain.automations()[0].next_ms.unwrap();
+    h.brain.fire_automations_at(at);
+    h.settle_posts();
+    for action in ["pause", "run"] {
+        let response = h.brain.automations_control(AutomationsRequest::Update {
+            id: "au1".into(),
+            action: action.into(),
+        });
+        assert_eq!(response["outcome"], "done");
+        h.settle_posts();
+    }
+    automation(
+        &mut h,
+        json!({"action":"add","name":"Events","prompt":"Review events","event":"agent_done"}),
+    )
+    .unwrap();
+    h.brain.automation_event(Event::AgentDone {
+        id: "a1".into(),
+        title: "fix".into(),
+        run_ms: 5000,
+        report: "done".into(),
+    });
+    h.settle_posts();
+    let sends = h.owner.lock().unwrap().sends();
+    assert_eq!(prompts(&h).len(), 3);
+    assert_eq!(sends.len(), 3, "{sends:?}");
+    for (_, text) in &sends[1..] {
+        assert!(
+            text.contains("workspace routing discovery failed") && !text.contains("next scheduled"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_routing_notice_is_shown_when_the_owner_can_receive_it() {
+    let mut h = Harness::new(routing_error());
+    h.connect();
+    automation(
+        &mut h,
+        json!({"action":"add","name":"Reports","prompt":"Review PRs","cron":"0 9 * * *"}),
+    )
+    .unwrap();
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_budget".into()));
+    for _ in 0..3 {
+        let at = h.brain.automations()[0].next_ms.unwrap();
+        h.brain.fire_automations_at(at);
+        h.settle_posts();
+    }
+    let owner = h.owner.lock().unwrap();
+    assert_eq!(owner.sends().len(), 2);
+    assert_eq!(owner.messages.len(), 1);
+}

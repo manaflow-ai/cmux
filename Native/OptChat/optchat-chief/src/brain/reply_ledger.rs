@@ -58,6 +58,8 @@ impl Brain {
         for a in &mut self.state.awaiting {
             if a.notice_retried {
                 a.notice_retried = false;
+                // Hosts predating notice_generation spent generation zero.
+                a.notice_generation = a.notice_generation.max(1);
                 a.due_ms = Some(
                     now_ms().saturating_add(
                         self.reply_waits
@@ -87,6 +89,21 @@ impl Brain {
                 && !q.logged
                 && matches!(&q.source, Source::Message { id: m, .. } if m == id)
         })
+    }
+
+    /// A recovered post must not close the CLI's wait while a child is
+    /// still working on the original request. The last child can close it.
+    pub(super) fn recovered_pending(&mut self, answers: &[String]) -> Vec<String> {
+        let pending: Vec<_> = answers
+            .iter()
+            .filter(|id| self.state.spawns.values().any(|s| s.working_for(id)))
+            .cloned()
+            .collect();
+        self.state
+            .open_answers
+            .retain(|id| !answers.contains(id) || pending.contains(id));
+        super::turns::add_answers(&mut self.state.open_answers, pending.clone());
+        pending
     }
 
     /// Record a terminal diagnostic separately from execution retries.
@@ -428,10 +445,35 @@ impl Brain {
             a.id, a.tries
         ));
         let key = match &a.notice_key {
-            Some(origin) => format!("delivery-{origin}"),
+            Some(origin) => {
+                // The cloud owner remembers definitive rejections. Allocate
+                // the next generation with the group, never per transport try.
+                let generation = self
+                    .state
+                    .awaiting
+                    .iter()
+                    .filter(|b| answers.contains(&b.id))
+                    .map(|b| b.notice_generation)
+                    .max()
+                    .unwrap_or_default();
+                for b in self
+                    .state
+                    .awaiting
+                    .iter_mut()
+                    .filter(|b| answers.contains(&b.id))
+                {
+                    b.notice_generation = generation.saturating_add(1);
+                }
+                if generation == 0 {
+                    format!("delivery-{origin}")
+                } else {
+                    format!("delivery-{generation}-{origin}")
+                }
+            }
             None => format!("no-reply-{}", a.id),
         };
-        let mut entry = super::answer_entry(conversation, &key, &text, answers, Vec::new());
+        let pending = self.recovered_pending(&answers);
+        let mut entry = super::answer_entry(conversation, &key, &text, answers, pending);
         if let Op::MessageSend { reply_to, .. } = &mut entry.op {
             *reply_to = Some(cmux_conversation::PartRef {
                 message_id: a.id.clone(),

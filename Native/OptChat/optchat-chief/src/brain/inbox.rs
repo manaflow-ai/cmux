@@ -61,6 +61,7 @@ impl Brain {
                         self.guard_rows.clear();
                         self.state.budget_hold = false;
                     }
+                    self.state.automation_routing_failures = 0;
                     self.state.conversation = Some(conversation.id.clone());
                     self.save();
                 }

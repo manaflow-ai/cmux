@@ -142,7 +142,13 @@ impl Brain {
                 ("done", format!("deleted {} \"{}\"", gone.id, gone.name))
             }
             "run" => {
-                self.fire(index, now, None, "now, because it was asked to run now");
+                self.fire(
+                    index,
+                    now,
+                    None,
+                    "now, because it was asked to run now",
+                    Source::Note,
+                );
                 ("done", format!("{id} runs now"))
             }
             other => return Err(format!("automation: no action {other}")),
@@ -225,7 +231,7 @@ impl Brain {
             } else {
                 format!("at {}", crate::automations::local_time(at))
             };
-            self.fire(index, now_ms, None, &why);
+            self.fire(index, now_ms, None, &why, Source::Scheduled);
             schedule(&mut self.state.automations[index], now_ms);
             fired = true;
         }
@@ -251,13 +257,13 @@ impl Brain {
         let key = event.key();
         let why = event.why();
         for index in firing {
-            self.fire(index, now, Some(&key), &why);
+            self.fire(index, now, Some(&key), &why, Source::Note);
         }
         self.save();
     }
 
     /// Records a fire of automation `index` and queues its note.
-    fn fire(&mut self, index: usize, now: u64, key: Option<&str>, why: &str) {
+    fn fire(&mut self, index: usize, now: u64, key: Option<&str>, why: &str, source: Source) {
         let automation = &mut self.state.automations[index];
         automation.record_fire(now, key);
         let note = automation.note(why);
@@ -265,7 +271,7 @@ impl Brain {
         (self.log)(&format!("automation {id} fires {why}"));
         self.trace
             .emit("automation.fire", json!({"id": id, "key": key}));
-        self.queue(note, Source::Note);
+        self.queue(note, source);
     }
 }
 
@@ -283,7 +289,8 @@ fn schedule(automation: &mut Automation, now: u64) {
 /// Whether a queued item is an automation's note (the brain's own, never a
 /// person's message that only looks like one).
 pub(super) fn is_automation_note(item: &super::Queued) -> bool {
-    item.source == Source::Note && item.text.starts_with("[automation au")
+    item.source == Source::Scheduled
+        || (item.source == Source::Note && item.text.starts_with("[automation au"))
 }
 
 impl Brain {
@@ -320,9 +327,10 @@ impl Brain {
         // A policy mismatch is final. Do not propose granting an agent
         // owner permissions or retrying its request through a new session.
         if self.turn_ask
-            && let Some((harness, _)) = error
-                .strip_prefix("session/new: Harness ")
-                .and_then(|s| s.split_once(" cannot ask before tools,"))
+            && let Some((harness, _)) = error.strip_prefix("session/new: Harness ").and_then(|s| {
+                s.split_once(" cannot ask before tools,")
+                    .or_else(|| s.split_once(" keeps permission policy ask only in its mode "))
+            })
             && !harness.is_empty()
             && harness.len() <= 64
             && harness
@@ -337,8 +345,6 @@ impl Brain {
             || turn.conversation.is_none()
             || turn.conversation != self.state.conversation
             || !turn.answers.is_empty()
-            || !self.state.awaiting.is_empty()
-            || !self.queue.is_empty()
         {
             return None;
         }

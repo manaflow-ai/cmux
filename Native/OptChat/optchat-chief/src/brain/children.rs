@@ -814,6 +814,11 @@ impl Brain {
             });
         }
         let failed = self.state.orphan_replies.remove(session);
+        // A note-only automation has no person ids. Only deliver it while
+        // its own resume is outstanding. Already answered people stay closed.
+        let note_only = resume
+            .as_ref()
+            .is_some_and(|r| r.from_session.as_deref() == Some(session) && r.answers.is_empty());
         let (conversation, mut answers) = match resume {
             Some(cut) if cut.conversation.is_some() => {
                 self.state
@@ -824,9 +829,10 @@ impl Brain {
             _ => {
                 let Some(failed) = failed else { return false };
                 let mut answers = failed.answers;
+                let deliver_note = note_only && answers.is_empty();
                 self.state.carry_answers.retain(|id| !answers.contains(id));
                 answers.retain(|id| self.state.awaiting.iter().any(|a| a.id == *id));
-                if answers.is_empty() {
+                if answers.is_empty() && !deliver_note {
                     return false;
                 }
                 // Keep a delivery obligation through owner refusal. A
@@ -857,12 +863,13 @@ impl Brain {
         if had_ids && answers.is_empty() {
             return false;
         }
+        let pending = self.recovered_pending(&answers);
         self.state.outbox.push(super::answer_entry(
             conversation,
             &result_key,
             notice,
             answers,
-            Vec::new(),
+            pending,
         ));
         true
     }

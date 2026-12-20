@@ -142,6 +142,8 @@ pub struct Owner {
     /// a reused key with the same text replays (posts nothing), with other
     /// text it is refused with `idempotency_conflict`.
     pub ledger: Option<BTreeMap<String, String>>,
+    /// A cloud owner can journal definitive key refusals too.
+    pub refused_keys: Option<BTreeMap<String, String>>,
     /// Rejections for the next `read_cursor.set` ops, in order (None: accept).
     pub cursor_rejects: VecDeque<Option<String>>,
     /// Attachment bytes (base64) by (hash, variant), and every read: (hash, variant, bytes).
@@ -462,7 +464,13 @@ impl ConversationPort for FakeDaemon {
                     key, client_msg_id,
                     "owner would reject invalid_client_msg_id"
                 );
+                if let Some(reason) = owner.refused_keys.as_ref().and_then(|r| r.get(key)) {
+                    return Err(OpError::Rejected(reason.clone()));
+                }
                 if let Some(Some(reason)) = owner.rejects.pop_front() {
+                    if let Some(journal) = owner.refused_keys.as_mut() {
+                        journal.insert(key.to_owned(), reason.clone());
+                    }
                     return Err(OpError::Rejected(reason));
                 }
                 let text = match &parts[0] {
@@ -1663,7 +1671,11 @@ impl Harness {
 
     /// Both owners connected.
     pub fn connect(&mut self) {
-        self.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        self.connect_with(Vec::new());
+    }
+
+    pub fn connect_with(&mut self, sessions: Vec<cmux_chief::acp::SessionSummary>) {
+        self.brain.step(Input::from(AgentEvent::Up(sessions)));
         let owner = self.owner.clone();
         let summary = owner.lock().unwrap().summary.clone().unwrap();
         let reconnects = owner.clone();
