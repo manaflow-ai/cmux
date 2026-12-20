@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50666080379",
+  "recorded_at": "2026-12-20T19:04:55Z",
+  "reason": "cmux-tui 0a9ee8339c7b changes the image's cmux-tui (pinned 526cda447c29)",
+  "dry_run": false,
+  "cmux_tui": "0a9ee8339c7baca1fc88dd043468eb5603a56e9a",
+  "fixes": [
+    {
+      "sha": "0a9ee8339c7baca1fc88dd043468eb5603a56e9a",
+      "mergedAt": "2026-12-20T18:36:40Z",
+      "subject": "perf(rust): wave 32 — trim cmux-sidebar ratatui/crossterm, layer cmux-vault-e2e crypto, trim chrono & futures-util (#87391)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T19:04:55Z",
+    "snapshot_id": "sh-75bf1f45f87d47c28d96d9cd7aa67389",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50666080379): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "185770205a16e6bf8913ff111bd5ad659df8e190",
+    "image": "cloud-native-auto-0a9ee833-50666080379-1",
+    "revision": "ci-50666080379-1",
+    "at": "2026-12-20T19:04:55Z"
+  },
+  "rolled_back": false
+}
