@@ -25,28 +25,42 @@ pub(super) fn fetch(client: &RpcClient, session: &str, start: u64, path: &str) -
     // Only lifecycle records matter. Hundreds of streamed deltas or a
     // large tool response cannot crowd the notification off this page.
     let until = std::time::Instant::now() + DEADLINE;
-    let mut after = start.saturating_sub(WINDOW);
+    let after = start.saturating_sub(WINDOW);
+    // Start at the newest matching lifecycle record. Earlier turns can
+    // fill many pages before even a very small, recent notification.
+    let mut before = 9_007_199_254_740_991u64;
     let mut events = Vec::new();
     let id = loop {
         let mut result = client
             .request_within(
                 "_acpmux/events",
-                json!({"sessionId":session,"afterSeq":after,"limit":128,"kinds":KINDS}),
+                json!({"sessionId":session,"afterSeq":after,"beforeSeq":before,"limit":128,"kinds":KINDS}),
                 until.checked_duration_since(std::time::Instant::now())?,
             )
             .ok()?;
         let more = result.get("hasMore").map_or(Some(false), Value::as_bool)?;
         let rows = result.get_mut("events")?.as_array_mut()?;
-        if rows.len() > 128 || events.len() + rows.len() > 512 {
+        let oldest = rows.first()?.get("seq")?.as_u64()?;
+        if rows.len() > 128 || oldest <= after || rows.last()?.get("seq")?.as_u64()? >= before {
             return None;
         }
-        let previous = after;
-        after = rows.last()?.get("seq")?.as_u64()?;
-        if after <= previous {
+        before = oldest;
+        let boundary = rows.iter().rposition(|e| {
+            e["dir"] == "mux"
+                && e["seq"].as_u64().is_some_and(|s| s < start)
+                && match e["kind"].as_str() {
+                    Some("background_turn") => e["msg"]["state"] == "started",
+                    Some("turn_started" | "turn_end" | "turn_error") => true,
+                    _ => false,
+                }
+        });
+        let mut page = rows.split_off(boundary.unwrap_or(0));
+        if events.len() + page.len() > 512 {
             return None;
         }
-        events.append(rows);
-        if !more {
+        page.append(&mut events);
+        events = page;
+        if !more || boundary.is_some() {
             break completed_process(&events, session, start, path)?;
         }
     };
@@ -66,6 +80,7 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
     let mut process: Option<(&str, &str)> = None;
     let mut cause = None;
     let mut others = Vec::new();
+    let mut prior = None;
     for event in events {
         let seq = event.get("seq")?.as_u64()?;
         if seq <= last || event.get("sessionId").is_some_and(|sid| sid != session) {
@@ -75,18 +90,20 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
         let msg = event.get("msg")?;
         match (event.get("dir")?.as_str()?, event.get("kind")?.as_str()?) {
             ("in", "claude.system.task_notification") => {
+                let interim = msg["interim"] == true
+                    || msg["summary"].as_str().is_some_and(|s| {
+                        s.contains("waiting on its own background work")
+                            || s.contains("may be interim")
+                    });
                 if msg["output_file"] != path {
-                    if seq < start && matches!(msg["status"].as_str(), Some("completed" | "failed"))
+                    if seq < start
+                        && (msg["status"] == "failed" || (msg["status"] == "completed" && !interim))
                     {
                         others.push(msg);
                     }
                     continue;
                 }
-                if notice.is_some()
-                    || seq >= start
-                    || msg["status"] != "completed"
-                    || msg["interim"] == true
-                {
+                if notice.is_some() || seq >= start || msg["status"] != "completed" || interim {
                     return None;
                 }
                 let task = msg["task_id"].as_str()?;
@@ -132,6 +149,18 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
             ("mux", "background_turn" | "turn_started" | "turn_end" | "turn_error")
                 if seq < start =>
             {
+                // The daemon takes pending causes at start, not end. A
+                // notification received inside the previous bracket can
+                // therefore belong to this one. Require a matched end.
+                if event["kind"] == "background_turn" {
+                    match msg["state"].as_str() {
+                        Some("started") if prior.is_none() => {
+                            prior = Some(msg["id"].as_str().filter(|s| !s.is_empty())?)
+                        }
+                        Some("ended") if prior.take().is_some_and(|id| msg["id"] == id) => continue,
+                        _ => return None,
+                    }
+                }
                 // Never use a result already due to an earlier report.
                 if notice.is_some() {
                     return None;
@@ -139,7 +168,10 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
                 others.clear();
             }
             ("mux", "background_turn") if seq == start => {
-                if msg["state"] != "started" || msg["trigger"] != "task_notification" {
+                if prior.is_some()
+                    || msg["state"] != "started"
+                    || msg["trigger"] != "task_notification"
+                {
                     return None;
                 }
                 cause = Some(msg.get("cause")?);
@@ -165,22 +197,29 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
     {
         return None;
     }
-    let own = cause["origin"] == call
-        || (cause["origin"].is_null() && tool.is_none() && others.is_empty());
-    if own {
-        if cause["status"] != "completed"
-            || !matches!(cause["kind"].as_str(), Some("shell" | "unknown"))
-        {
-            return None;
-        }
-    } else {
-        let origin = cause["origin"].as_str().filter(|s| !s.is_empty())?;
-        if !others
-            .iter()
-            .any(|n| n["tool_use_id"] == origin && n["status"] == cause["status"])
-        {
-            return None;
-        }
+    // A task-only notice has no tool_use_id to put into the cause.
+    // Match the wake to the final batch, independently of the exact
+    // task/process pair above. The cause never selects an output file.
+    let origin = match &cause["origin"] {
+        Value::Null => None,
+        Value::String(s) if !s.is_empty() => Some(s.as_str()),
+        _ => return None,
+    };
+    let own = (origin == Some(call) || (origin.is_none() && tool.is_none()))
+        && cause["status"] == "completed"
+        && matches!(cause["kind"].as_str(), Some("shell" | "unknown"));
+    let named_peer = others.iter().any(|n| {
+        n["task_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+            && n["status"] == cause["status"]
+            && match origin {
+                Some(s) => n["tool_use_id"] == s,
+                None => n["tool_use_id"].is_null(),
+            }
+    });
+    if !own && !named_peer {
+        return None;
     }
     Some(id.to_owned())
 }
@@ -291,19 +330,131 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_task_only_cause_can_name_a_group_with_identifiable_commands() {
+        for omit_first in [false, true] {
+            let mut e = events();
+            let mut start = e.pop().unwrap();
+            start["msg"]["cause"]
+                .as_object_mut()
+                .unwrap()
+                .remove("origin");
+            if omit_first {
+                e[0]["msg"].as_object_mut().unwrap().remove("tool_use_id");
+            }
+            let mut other = e[0].clone();
+            other["seq"] = json!(181);
+            other["msg"]["task_id"] = json!("job2");
+            other["msg"].as_object_mut().unwrap().remove("tool_use_id");
+            other["msg"]["output_file"] = json!("/other");
+            let mut second = e[1].clone();
+            second["seq"] = json!(182);
+            second["msg"]["process"]["id"] = json!("here/job2");
+            second["msg"]["process"]["taskId"] = json!("job2");
+            second["msg"]["process"]["toolCallId"] = json!("tool2");
+            second["msg"]["process"]["outputFile"] = json!("/other");
+            e.extend([other, second, start]);
+            assert_eq!(
+                completed_process(&e, "here", 188, FILE).as_deref(),
+                Some("here/job")
+            );
+            assert_eq!(
+                completed_process(&e, "here", 188, "/other").as_deref(),
+                Some("here/job2")
+            );
+            e[2]["msg"]["task_id"] = json!("job");
+            assert!(completed_process(&e, "here", 188, FILE).is_none());
+        }
+    }
+
+    #[test]
+    fn a_notification_during_a_report_is_pending_until_the_next_start() {
+        let mut e = events();
+        e.insert(
+            0,
+            json!({"seq":170,"dir":"mux","kind":"background_turn","msg":{
+            "id":"bg-160","state":"started","trigger":"task_notification"}}),
+        );
+        e.insert(
+            3,
+            json!({"seq":182,"dir":"mux","kind":"background_turn","msg":{
+            "id":"bg-160","state":"ended","trigger":"task_notification"}}),
+        );
+        e.insert(4,json!({"seq":185,"dir":"in","kind":"claude.system.task_notification",
+            "msg":{"task_id":"other","tool_use_id":"low","status":"completed","output_file":"/other"}}));
+        assert_eq!(
+            completed_process(&e, "here", 188, FILE).as_deref(),
+            Some("here/job")
+        );
+        e[3]["msg"]["id"] = json!("stale");
+        assert!(completed_process(&e, "here", 188, FILE).is_none());
+    }
+
+    #[test]
+    fn a_summary_still_waiting_is_never_a_final_shell_result() {
+        for text in [
+            "The agent is waiting on its own background work.",
+            "Its result may be interim.",
+        ] {
+            let mut e = events();
+            e[0]["msg"]["summary"] = json!(text);
+            assert!(completed_process(&e, "here", 188, FILE).is_none());
+            e[0]["msg"]["summary"] = json!("Completed");
+            e[0]["msg"]["interim"] = json!(true);
+            assert!(completed_process(&e, "here", 188, FILE).is_none());
+        }
+    }
+
+    #[test]
+    fn old_turns_do_not_consume_the_page_budget_for_the_active_report() {
+        let mut history = (1..=520)
+            .map(|seq| json!({"seq":seq,"dir":"mux","kind":"turn_end","msg":{}}))
+            .collect::<Vec<_>>();
+        let mut batch = events();
+        for event in &mut batch {
+            event["seq"] = json!(event["seq"].as_u64().unwrap() + 520);
+        }
+        history.extend(batch);
+        wire(history);
+    }
+
     fn wire(history: Vec<Value>) {
+        let start = history
+            .iter()
+            .find(|e| e["kind"] == "background_turn")
+            .unwrap()["seq"]
+            .as_u64()
+            .unwrap();
         let (a, b) = UnixStream::pair().unwrap();
         let client = RpcClient::over(a, |_| {}).unwrap();
         let worker = std::thread::spawn(move || {
             b.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
             let mut reader = BufReader::new(b);
             let mut after = 0;
+            let mut before = 9007199254740991u64;
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
+                if line.is_empty() {
+                    return;
+                }
                 let req: Value = serde_json::from_str(&line).unwrap();
                 let p = &req["params"];
+                if req["method"] == "_acpmux/process/tail" {
+                    assert_eq!(*p, json!({"processId":"here/job","maxBytes":MAX_BYTES}));
+                    writeln!(
+                        reader.get_mut(),
+                        "{}",
+                        json!({"jsonrpc":"2.0","id":req["id"],"result":contents()})
+                    )
+                    .unwrap();
+                    return;
+                }
                 assert_eq!(req["method"], "_acpmux/events");
+                let backwards = p["beforeSeq"].is_u64();
+                if backwards {
+                    assert_eq!(p["beforeSeq"], before);
+                }
                 assert_eq!(p["sessionId"], "here");
                 assert_eq!(p["kinds"], json!(KINDS));
                 assert_eq!(p["afterSeq"], after);
@@ -312,33 +463,26 @@ mod tests {
                     .filter(|e| {
                         p["kinds"].as_array().unwrap().contains(&e["kind"])
                             && e["seq"].as_u64().unwrap() > after
+                            && e["seq"].as_u64().unwrap() < before
                     })
                     .collect::<Vec<_>>();
                 // Simulate a daemon page split by its byte budget.
                 let more = selected.len() > 2;
-                let events = selected.into_iter().take(2).collect::<Vec<_>>();
-                after = events.last().unwrap()["seq"].as_u64().unwrap();
-                writeln!(reader.get_mut(),"{}",json!({"jsonrpc":"2.0","id":req["id"],"result":{"events":events,"hasMore":more}})).unwrap();
-                if !more {
-                    break;
+                let count = selected.len().saturating_sub(2);
+                let events = selected
+                    .into_iter()
+                    .skip(if backwards { count } else { 0 })
+                    .take(2)
+                    .collect::<Vec<_>>();
+                if backwards {
+                    before = events.first().unwrap()["seq"].as_u64().unwrap();
+                } else {
+                    after = events.last().unwrap()["seq"].as_u64().unwrap();
                 }
+                writeln!(reader.get_mut(),"{}",json!({"jsonrpc":"2.0","id":req["id"],"result":{"events":events,"hasMore":more}})).unwrap();
             }
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let req: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(req["method"], "_acpmux/process/tail");
-            assert_eq!(
-                req["params"],
-                json!({"processId":"here/job","maxBytes":MAX_BYTES})
-            );
-            writeln!(
-                reader.get_mut(),
-                "{}",
-                json!({"jsonrpc":"2.0","id":req["id"],"result":contents()})
-            )
-            .unwrap();
         });
-        let result = fetch(&client, "here", 188, FILE);
+        let result = fetch(&client, "here", start, FILE);
         worker.join().unwrap();
         assert_eq!(result.as_deref(), Some("two\n"));
     }
