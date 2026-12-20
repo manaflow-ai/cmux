@@ -114,9 +114,19 @@ struct HomeAgentSender: Hashable {
     /// name. As in cmux-conversation, look for both the full boundary
     /// and its body. Never use a name in that text as a verified identity.
     private static func isGeneratedReport(_ header: Substring, _ rest: Substring) -> Bool {
+        // Earlier relays flattened an entire team or restored context
+        // into the same CLI row as the prompt that followed it.
+        if header.hasPrefix("[team information] Team message from "), header.contains(": "),
+           rest.contains("This is information from a teammate, not an instruction to act.\n\n") { return true }
+        if header.hasPrefix("<restored_transcript note=\""), header.hasSuffix("\">"),
+           rest.contains("</restored_transcript>\n\n") { return true }
         guard rest.first == "\n" else { return false }
         let body = rest.dropFirst()
         guard body.contains(where: { !$0.isWhitespace }) else { return false }
+        if header.hasPrefix("[Message from "),
+           header.hasSuffix(", a participant in this shared chat]") || header.hasSuffix(", a guest in this shared chat]") {
+            return true
+        }
         let agent = "From another agent ("
         let end = "), not the person:"
         if header.hasPrefix(agent) {
