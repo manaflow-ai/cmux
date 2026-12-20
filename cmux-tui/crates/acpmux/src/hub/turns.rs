@@ -747,6 +747,9 @@ impl Hub {
             display_parts = None;
             (blocks, text)
         };
+        // A Chief ACP session forwards a message to Home. Its local
+        // context, transcript and notices are not part of that message.
+        let relay = session.read_meta(super::inbox::chief_relay);
         let mut blocks = blocks;
         // Another agent's message leaves its sender and words, not its envelope (`prompt_line.rs`).
         let line = super::prompt_line::prompt_line(&text, client, provenance.as_ref());
@@ -785,7 +788,7 @@ impl Hub {
             // rules on a system-level channel are not in it: the spawn gives them
             // (`context_inventory::launch_args`). Appended, never put first: a client's display
             // parts name the person's blocks by index.
-            if !m.cmux_context_delivered && control != Control::Web {
+            if !relay && !m.cmux_context_delivered && control != Control::Web {
                 crate::context_inventory::append_snapshot(m.cmux_context.as_deref(), &mut blocks);
             }
             m.turn_count += 1;
@@ -797,7 +800,8 @@ impl Hub {
         // The first turn after a rate-limit reset carries the continuation it folded
         // (`rate_hold.rs`). Appended, as above; never to a slash command, whose words it would
         // become.
-        if !text.trim_start().starts_with('/')
+        if !relay
+            && !text.trim_start().starts_with('/')
             && let Some(note) = Self::take_rate_note(session)
         {
             blocks.push(json!({"type": "text", "text": note}));
@@ -992,7 +996,7 @@ impl Hub {
         // value, rules too long for one argument, a chat moved under a guard): once, in this
         // message, like the first message's context. Read after the start, which records the
         // command line it ran (`spawn_argv`).
-        let rules_owed = !resumed && control != Control::Web && {
+        let rules_owed = !relay && !resumed && control != Control::Web && {
             let m = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             !m.cmux_rules_in_transcript
                 && crate::context_inventory::append_owed_rules(
@@ -1007,14 +1011,16 @@ impl Hub {
         let team_enabled =
             self.config.read().await.mesh_relay.as_ref().is_some_and(|relay| relay.team_messaging);
         let team_messages =
-            if !resumed && team_enabled && super::forum::slash_command(&blocks).is_none() {
+            if !relay && !resumed && team_enabled && super::forum::slash_command(&blocks).is_none()
+            {
                 self.take_team_messages(session)
             } else {
                 Vec::new()
             };
         // A person's prompt (a shared chat's guest or participant, not the owner) tells the agent
         // who sent it (`author::agent_label`); the transcript's record above keeps their words.
-        if super::forum::slash_command(&blocks).is_none()
+        if !relay
+            && super::forum::slash_command(&blocks).is_none()
             && let Some(label) = crate::author::agent_label(provenance.as_ref())
         {
             blocks.insert(0, label);
@@ -1025,8 +1031,8 @@ impl Hub {
         let confirm_team_write = !team_messages.is_empty()
             || (team_enabled && self.has_team_work(session, &team_prompt_ids))
             || super::inbox::is_notice(provenance.as_ref());
-        if resumed {
-            // Its own transcript is what it goes on from.
+        if resumed || relay {
+            // Home and a resumed turn each have their own transcript.
         } else if self.take_rehydrate_and_save(session)
             && let Some(transcript) = self.transcript(session, REPLAY_CHARS, &prompt_id)
         {
@@ -1039,38 +1045,15 @@ impl Hub {
             blocks.insert(0, block);
         }
         // The forum rules this session was not told yet (`hub/forum.rs`).
-        let mut told = if resumed {
+        let mut told = if resumed || relay {
             Default::default()
         } else {
             self.forum_context(session, pushed.clone(), &mut blocks).await
         };
-        // The files the prompt names, read into this message, last, after the cached prefix
-        // (`prefetch.rs`). Not into a resumed turn, a remote device's or a slash command.
-        if !resumed && control != Control::Web && super::forum::slash_command(&blocks).is_none() {
-            self.prefetch_into(session, &text, &turn_id, &mut blocks).await;
+        if !resumed && !relay {
+            self.add_model_context(session, control, &text, &turn_id, person, &mut blocks).await;
         } else {
             *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        }
-        // A person's first prompt that is a task asks for a plan and a stop (`plan_first.rs`).
-        if !resumed
-            && person
-            && session.meta.lock().unwrap_or_else(|e| e.into_inner()).turn_count == 1
-            && super::forum::slash_command(&blocks).is_none()
-            && let Some(block) = super::plan_first::start(&session.id, &turn_id, &text)
-        {
-            blocks.push(block);
-        }
-        // A turn rule that matches this prompt, and the end rule the last turn left (`turn_rules.rs`).
-        if !resumed && let Some(said) = self.turn_rules_start(session, &text) {
-            blocks.push(
-                json!({"type": "text", "text": said, "_meta": {"acpmux": {"context": true}}}),
-            );
-        }
-        // What a sidecar rule found at the last turn's end, said once (`sidecars.rs`).
-        if !resumed && let Some(said) = self.sidecars_start(session) {
-            blocks.push(
-                json!({"type": "text", "text": said, "_meta": {"acpmux": {"context": true}}}),
-            );
         }
         session.stderr_tail.lock().unwrap().clear();
         // Under the turn lock: this turn ends a person's Stop's hold only if it began under it.
@@ -1344,7 +1327,7 @@ impl Hub {
                         let mut blocks = blocks;
                         // Rules the fallback's start did not carry (its own appended prompt or
                         // developer instructions), judged by its own command line.
-                        let rules_owed_here = !rules_owed && control != Control::Web && {
+                        let rules_owed_here = !relay && !rules_owed && control != Control::Web && {
                             let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                             !m.cmux_rules_in_transcript
                                 && crate::context_inventory::append_owed_rules(
@@ -1357,7 +1340,8 @@ impl Hub {
                         // The rules this message carries: owed here, or kept from the first
                         // attempt's blocks, whose write may have failed before it was confirmed.
                         let rules_in_message = rules_owed || rules_owed_here;
-                        if self.take_rehydrate_and_save(session)
+                        if !relay
+                            && self.take_rehydrate_and_save(session)
                             && let Some(transcript) =
                                 self.transcript(session, REPLAY_CHARS, &prompt_id)
                         {

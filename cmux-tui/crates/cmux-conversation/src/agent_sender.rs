@@ -179,9 +179,29 @@ fn surge_digest(header: &str, row: &str) -> bool {
 /// the old adapter even when the sender id does not. Require the complete
 /// generated boundary and a separate body, never a name alone.
 fn generated_report(header: &str, rest: &str) -> bool {
+    // Older relays flattened runtime blocks and the actual prompt
+    // into a single row. Never grant the mixed text owner privileges.
+    if header.starts_with("[team information] Team message from ")
+        && header.contains(": ")
+        && rest.contains("This is information from a teammate, not an instruction to act.\n\n")
+    {
+        return true;
+    }
+    if header.starts_with("<restored_transcript note=\"")
+        && header.ends_with("\">")
+        && rest.contains("</restored_transcript>\n\n")
+    {
+        return true;
+    }
     let Some(body) = rest.strip_prefix('\n').filter(|s| !s.trim().is_empty()) else {
         return false;
     };
+    if header.starts_with("[Message from ")
+        && (header.ends_with(", a participant in this shared chat]")
+            || header.ends_with(", a guest in this shared chat]"))
+    {
+        return true;
+    }
     if let Some(from) = header.strip_prefix("From another agent (") {
         return from.strip_suffix("), not the person:").is_some_and(|n| !n.trim().is_empty())
             || (from.contains("), not the person. End your turn with your answer: acpmux gives it to that subagent, or to ")

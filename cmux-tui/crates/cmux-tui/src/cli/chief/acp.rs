@@ -438,6 +438,9 @@ fn prompt_text(prompt: Option<&Value>) -> String {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter(|block| {
+            block.pointer("/_meta/acpmux/context").and_then(Value::as_bool) != Some(true)
+        })
         .filter_map(|block| match block.get("type").and_then(Value::as_str) {
             Some("text") => str_of(block, "text"),
             Some("resource") => block.get("resource").and_then(|r| str_of(r, "text")),
