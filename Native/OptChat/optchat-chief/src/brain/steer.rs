@@ -97,7 +97,10 @@ fn priority_start(queue: &std::collections::VecDeque<Queued>, side: Option<&str>
         }
         restricted |= q.requires_approval();
     }
-    0
+    // Do not send just the eligible prefix of a blocked group. A
+    // pending owner steer can still be refused and must return behind
+    // the entire group. The next ask-policy turn takes them together.
+    if restricted { queue.len() } else { 0 }
 }
 
 impl Brain {
@@ -791,13 +794,24 @@ fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action(
         message(3, false),
     ]);
     assert_eq!(priority_start(&queue, None), 2);
+    // An adapter may accept multiple writes before it replies. While
+    // the owner steer waits, another relay must not cause a second
+    // write for the report the owner passed. Refusal requeues in
+    // write order, which would put this older report after the owner.
+    let mut waiting = queue.clone();
+    waiting.swap(0, 1);
+    waiting.remove(2);
+    waiting.push_back(message(4, true));
+    assert_eq!(priority_start(&waiting, None), waiting.len());
+    waiting.push_back(message(5, false));
+    assert_eq!(priority_start(&waiting, None), 3);
     queue[1].conversation = Some("team".into());
-    assert_eq!(priority_start(&queue, None), 0);
+    assert_eq!(priority_start(&queue, None), queue.len());
     queue[1].conversation = None;
     queue[1].source = Source::OwnerAction {
         requires_approval: true,
     };
-    assert_eq!(priority_start(&queue, None), 0);
+    assert_eq!(priority_start(&queue, None), queue.len());
     queue[1] = message(2, false);
     assert_eq!(priority_start(&queue, None), 1);
     queue[0] = message(1, false);
