@@ -40,7 +40,7 @@ final class AgentPaneMetalSide {
     /// one place, then another 6 s later; blank frames on chat switches). Uncovered once: at the kept row, at the
     /// anchor's record, at the bottom when there is no kept place, or at the bottom when the row never came
     /// (``placeWait``).
-    private let cover = NSView()
+    private let cover: AgentPaneMetalCover
     /// The chat whose items the view holds is not the seeded one yet (its reset is pending): no place is looked up in
     /// the last chat's rows, whose ids (`u12`) another chat reuses.
     private var awaitingReset = false
@@ -60,14 +60,12 @@ final class AgentPaneMetalSide {
         guard let view = MetalTranscriptNSView(presenter: presenter) else { return nil }
         self.view = view
         self.presenter = presenter
+        cover = AgentPaneMetalCover { [presenter] dark in presenter.palette(dark: dark).background }
         feed = AgentPaneMetalFeed { [weak self] change, newest in
             MainDelivery().run { self?.apply(change, newest: newest) }
         }
         // Never white before the first frame: the layer clears to the presenter's page (dark in dark).
         view.layer?.backgroundColor = view.surface.palette.background.cgColor
-        cover.wantsLayer = true
-        cover.layer?.backgroundColor = view.surface.palette.background.cgColor
-        cover.isHidden = true
         let accessibility = view.surface.onFrame
         view.surface.onFrame = { [weak self] in
             accessibility?()
@@ -100,7 +98,13 @@ final class AgentPaneMetalSide {
         if let side = objc_getAssociatedObject(pane, &key) as? AgentPaneMetalSide { return side }
         guard create, let side = AgentPaneMetalSide() else { return nil }
         side.view.onOpenLink = { [weak pane] url in pane?.openURL(url, []) }
-        side.view.willUpdatePalette = { [weak pane, weak side] in if let pane { side?.matchSelection(pane) } }
+        side.view.willUpdatePalette = { [weak pane, weak side] in
+            guard let pane, let side else { return }
+            side.matchSelection(pane)
+            // What shows before the view's first frame: the page in the view's appearance now, not its first one.
+            let page = side.presenter.palette(dark: AgentPaneMetalCover.isDark(side.view)).background
+            side.view.layer?.backgroundColor = page.cgColor
+        }
         side.view.onControl = { [weak pane, weak side] item, action in
             guard let pane, let side else { return }
             AgentPaneMetalControls(pane: pane, view: side.view, feed: side.feed).run(action, item: item)
@@ -280,7 +284,7 @@ final class AgentPaneMetalSide {
     /// the bottom, once.
     private func hold(_ session: String) {
         awaitingReset = true
-        cover.layer?.backgroundColor = view.surface.palette.background.cgColor
+        cover.match()
         cover.isHidden = false
         placeDeadline.schedule(after: Self.placeWait) { @MainActor [weak self] in
             guard let self, self.seeded == session, !self.cover.isHidden else { return }
