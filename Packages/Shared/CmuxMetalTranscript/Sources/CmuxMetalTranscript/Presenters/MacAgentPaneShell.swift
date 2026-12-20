@@ -8,10 +8,11 @@ import Foundation
 /// "Shell" label 13/20 muted with Copy at its end; the command 12/18 mono 39 under the card's top, its `$` muted, its
 /// program blue and flags purple (ShellCommand); a 1 px rule 9 under the command; the output 8 under the rule, 12/18
 /// muted, 12 above the card's bottom. The row's header block draws the card down to the output; each output line is
-/// one slice of it (``shellOutputLine``).
+/// one slice of it (``shellOutputLine``). Wrap lines (`WrapButton kind="output"`) sits left of Copy, as on a code
+/// card: the output wraps unless it is a table (blockWrap.ts `outputWraps`), and the button flips that.
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
-    func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, col: Column, context: BlockLayoutContext)
+    func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, wraps: Bool, col: Column, context: BlockLayoutContext)
         -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
         let cardTop = rowBottom + 8, left = col.left + 12, width = col.right - col.left - 24
         var header = DisplayBuilder()
@@ -28,9 +29,14 @@ extension MacAgentPanePresenter {
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         // Copy takes the output (`CopyButton text={raw.text}`), drawn only when there is some.
         if hasOutput {
-            let copy = CGRect(x: col.right - 27, y: cardTop + 14, width: 16, height: 16)
+            let copy = CGRect(x: col.right - 27, y: cardTop + 14, width: 16, height: 16), wrap = copy.offsetBy(dx: -34, dy: 0)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
             controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+            // On: the glyph at full ink (`aria-pressed`), as the code card's.
+            icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"),
+                                    color: wraps ? MacColor.text.index : MacColor.codeActions.index))
+            controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
         }
         let ruleY = commandLine.bottom + 9
@@ -49,6 +55,37 @@ extension MacAgentPanePresenter {
         let bottom = text.bottom + (last ? 12 : 0)
         let rects = shellSlice(CGRect(x: col.left, y: 0, width: col.right - col.left, height: bottom), top: false, bottom: last)
         return finish(text, height: bottom + (last ? 8 : 0), rects: rects)
+    }
+
+    /// Whether a Shell card's output wraps before the reader flips it (blockWrap.ts `outputWraps`): everything but
+    /// a table, which is at least two of its first 200 printed rows with a column gap (two spaces or a tab between
+    /// printed characters, or box drawing), and at least half of them.
+    static func outputWraps(_ text: [UInt8]) -> Bool {
+        var rows = 0, gapped = 0, end = 0, lines = 0
+        while end < text.count, lines < 200 {
+            if text[end] == UInt8(ascii: "\n") { lines += 1 }
+            end += 1
+        }
+        for line in String(decoding: text[..<end], as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
+            guard line.contains(where: { !$0.isWhitespace }) else { continue }
+            rows += 1
+            if hasColumnGap(line) { gapped += 1 }
+        }
+        return !(gapped >= 2 && gapped * 2 >= rows)
+    }
+
+    private static func hasColumnGap(_ line: Substring) -> Bool {
+        var printed = false, spaces = 0, tabs = 0
+        for scalar in line.unicodeScalars {
+            if (0x2500...0x257F).contains(scalar.value) { return true }
+            if scalar == " " { spaces += 1; continue }
+            if scalar == "\t" { tabs += 1; continue }
+            if printed, spaces >= 2 || tabs > 0 { return true }
+            printed = !CharacterSet.whitespaces.contains(scalar)
+            spaces = 0
+            tabs = 0
+        }
+        return false
     }
 
     /// A slice of the card: `.cv-shell`'s 1 px inset ring (`--cv-look-card-ring`) around the card fill, radius 12.

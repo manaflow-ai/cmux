@@ -430,8 +430,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var imageFrame: CGRect?
         var glyphs: [PlacedGlyph] = []
         if let shell, opened(item) {
-            let card = shellCard(command: shell.command, rowBottom: height, hasOutput: context.itemLength > 0, col: col,
-                                 context: context)
+            let card = shellCard(command: shell.command, rowBottom: height, hasOutput: context.itemLength > 0,
+                                 wraps: Self.outputWraps(item.text) != shell.flipped, col: col, context: context)
             height = card.height
             glyphs = card.glyphs
             rects += card.rects
@@ -442,11 +442,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             imageFrame = CGRect(x: col.proseLeft, y: height + 4, width: width, height: width * item.imageSize.height / item.imageSize.width)
             height = (imageFrame?.maxY ?? height) + 8
         } else if picture {
-            // `.cv-thumb`'s 1 px ring (`--cv-media-outline`) around the picture, which sits inside it.
+            // `.cv-tool-visual`: the picture covers the whole 34 x 24 chip at radius 4 (`object-fit: cover`), not
+            // inset by its ring (verify 9fd0e4ac chip-zoom: Metal drew 32 x 22); the ring (`--cv-media-outline`)
+            // holds the chip's shape until the picture loads.
             let chip = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
             rects.append(PlacedRect(rect: chip, color: TranscriptPalette.clear, radius: 4, strokeWidth: 1,
                                     strokeColor: MacColor.imageOutline.index))
-            imageFrame = chip.insetBy(dx: 1, dy: 1)
+            imageFrame = chip
         }
         if context.itemLength > 0 || picture || shell != nil, detail == .normal {
             let open = MacAgentPaneMarks.isOpen(item)
@@ -457,12 +459,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                           action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
         }
-        // The chip crops to cover at radius 4 (`.cv-tool-visual`), 3 inside its ring; the opened picture keeps its
-        // shape at `.cv-thumb`'s 10.
+        // The chip crops to cover at radius 4 (`.cv-tool-visual`); the opened picture keeps its shape at `.cv-thumb`'s 10.
         let chip = picture && !opened(item)
         text.glyphs += glyphs
         return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
-                      imageRadius: chip ? 3 : 10, imageFills: chip)
+                      imageRadius: chip ? 4 : 10, imageFills: chip)
     }
 
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the
@@ -565,9 +566,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             }
         }
         let last = block.flags.contains(.lastInItem)
-        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
-                                           width: col.right - col.left - 24, lineHeight: .fixed(18))
-        if MacAgentPaneMarks.shell(item) != nil { return shellOutputLine(text, last: last, col: col) }
+        let shell = MacAgentPaneMarks.shell(item)
+        let wraps = shell.map { Self.outputWraps(item.text) != $0.flipped } ?? true
+        var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
+                                           width: col.right - col.left - 24, lineHeight: .fixed(18), wrap: wraps)
+        // Unwrapped, a long line stops at the card's padding (React scrolls it sideways).
+        if !wraps { text.glyphs.removeAll { CGFloat($0.x) > col.right - 20 } }
+        if shell != nil { return shellOutputLine(text, last: last, col: col) }
         let slice = card(CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + (last ? 8 : 0)),
                          top: false, bottom: last)
         return finish(text, height: text.bottom + (last ? 16 : 0), rects: slice)

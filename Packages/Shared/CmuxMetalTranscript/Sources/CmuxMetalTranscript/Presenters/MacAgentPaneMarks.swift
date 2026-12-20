@@ -10,7 +10,8 @@ import CmuxMetalTranscriptCore
 ///   `field`-separated;
 /// - a fold row whose title ends in `field` stands alone (its turn has no reply): closed, it draws no rule;
 /// - a prompt's title starting with `date` is the timestamp line over it ("Yesterday 5:04 PM");
-/// - a shell call's title is "Run", the command in backticks, `field`, then the row's words ("Ran tests with cargo").
+/// - a shell call's title is "Run", the command in backticks, `field`, then the row's words ("Ran tests with cargo"),
+///   then `field` and `w` when the reader flipped its output's Wrap lines (``shellTitle(_:flipped:)``).
 ///
 /// Icons are the cmux icon pack's, as the pane draws them (`conversation/icons.tsx`), not SF Symbols: the host
 /// registers each pack drawing under `icon(name)` (``packIcons``).
@@ -55,12 +56,22 @@ public enum MacAgentPaneMarks {
     /// A fold row of a turn with no reply (TurnRows.tsx `data-alone`).
     static func isAlone(_ item: TranscriptItem) -> Bool { plainTitle(item.title).hasSuffix(field) }
 
-    /// A shell call's command and the row's words, from its title.
-    static func shell(_ item: TranscriptItem) -> (command: String, label: String)? {
+    /// A shell call's command, the row's words, and whether the reader flipped its output's Wrap lines.
+    static func shell(_ item: TranscriptItem) -> (command: String, label: String, flipped: Bool)? {
         let title = self.title(item)
         guard title.hasPrefix("Run `"), let split = title.firstIndex(of: Character(field)) else { return nil }
         let command = title[title.index(title.startIndex, offsetBy: 5)..<split].dropLast()
-        return (String(command), String(title[title.index(after: split)...]))
+        let rest = title[title.index(after: split)...].split(separator: Character(field), omittingEmptySubsequences: false)
+        return (String(command), String(rest.first ?? ""), rest.count > 1 && rest[1] == "w")
+    }
+
+    /// A shell call's title with its Wrap lines flipped or not, its open mark kept; any other title as it is.
+    public static func shellTitle(_ title: String, flipped: Bool) -> String {
+        let plain = plainTitle(title)
+        guard plain.hasPrefix("Run `") else { return title }
+        var parts = plain.split(separator: Character(field), omittingEmptySubsequences: false).prefix(2).map(String.init)
+        if flipped { parts.append("w") }
+        return parts.joined(separator: field) + (isOpenTitle(title) ? open : "")
     }
 
     /// A card's fields: its kind first.
