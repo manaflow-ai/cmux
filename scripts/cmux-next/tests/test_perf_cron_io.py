@@ -434,7 +434,7 @@ class TokenWalkTests(unittest.TestCase):
         cron.SPENT_TOKENS.clear()
         self.addCleanup(cron.SPENT_TOKENS.clear)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LimitHandler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.shutdown)
         env = {"GH_TOKEN": "job", "PERF_CRON_POOL_TOKENS": "pool1 pool2",
                "GITHUB_API_URL": f"http://127.0.0.1:{self.server.server_port}"}
@@ -522,7 +522,7 @@ class FetchStateTests(unittest.TestCase):
     def setUp(self):
         _Handler.seen = []
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.shutdown)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
 

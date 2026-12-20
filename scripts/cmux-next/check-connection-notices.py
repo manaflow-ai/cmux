@@ -359,7 +359,7 @@ def connection_keys(tree: Tree, files: list[str]) -> set[str]:
             if fast_tree and path not in tree._text_cache:
                 with open(os.path.join(root_str, path), "rb") as handle:
                     raw_b = handle.read()
-                if b"\\u" not in raw_b and raw_b.isascii():
+                if b"\\u" not in raw_b:
                     low_b = raw_b.lower()
                     if not any(s in low_b for s in _WORD_STEMS_B):
                         continue
@@ -535,14 +535,29 @@ def scan(tree: Tree) -> list[Unit]:
     presenter_imports: dict[str, list[tuple[str, str, str]]] = {}
     opaque_modules: set[str] = set()
     unresolved_exports: set[str] = set()
-    # Group string-table keys by a short anchor around their last `.` or `-` so clean files avoid
-    # extracting millions of dotted tokens via `_DOTTED_KEY_TOKEN.findall(source)`.
-    key_anchor_map: dict[str, list[str]] = {}
-    for k in sorted(keys):
-        sep = max(k.rfind("."), k.rfind("-"))
-        anchor = k[max(0, sep - 2):sep + 4] if sep >= 0 else k[:6]
-        key_anchor_map.setdefault(anchor, []).append(k)
-    key_anchors = tuple((anchor, tuple(group)) for anchor, group in key_anchor_map.items())
+    # Compile string-table keys into a single bounded prefix-trie regex so each source file is scanned once
+    # in C instead of iterating ~150 anchors per file in Python.
+    token_keys = sorted(k for k in keys if KEY_TOKEN.fullmatch(k))
+    other_keys = tuple(sorted(k for k in keys if not KEY_TOKEN.fullmatch(k)))
+    key_re: re.Pattern[str] | None = None
+    if token_keys:
+        trie: dict[str, dict] = {}
+        for k in token_keys:
+            node = trie
+            for ch in k:
+                node = node.setdefault(ch, {})
+            node[""] = {}
+
+        def _emit_trie(node: dict[str, dict]) -> str:
+            if "" in node and len(node) == 1:
+                return ""
+            parts = [re.escape(ch) + _emit_trie(sub) for ch, sub in sorted((c, s) for c, s in node.items() if c != "")]
+            body = parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+            if "" in node:
+                return f"(?:{body})?" if len(parts) == 1 and len(body) > 2 else f"{body}?"
+            return body
+
+        key_re = re.compile(r"(?<![A-Za-z0-9_.\-])" + _emit_trie(trie) + r"(?![A-Za-z0-9_.\-])")
 
     file_sources: dict[str, str] = {}
     is_base_tree = type(tree) is Tree
@@ -562,10 +577,12 @@ def scan(tree: Tree) -> list[Unit]:
         hit_set: set[int] = set()
         if may_say_words(source):
             hit_set.update(_match_line_indices(source, CONNECTION_WORDS))
-        if key_anchors and ("." in source or "-" in source):
-            matched_keys = {k for anchor, group in key_anchors if anchor in source for k in group if k in source}
-            if matched_keys:
-                hit_set.update(_key_line_indices(source, matched_keys))
+        if key_re is not None and ("." in source or "-" in source):
+            hit_set.update(_match_line_indices(source, key_re))
+        if other_keys:
+            matched_other = {k for k in other_keys if k in source}
+            if matched_other:
+                hit_set.update(_key_line_indices(source, matched_other))
         if hit_set:
             hit_lines = sorted(hit_set)
         is_tsx = path.endswith(".tsx")
@@ -895,6 +912,11 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
     swift_by_module: dict[str, list[Unit]] = {}
     for u in swift_units:
         swift_by_module.setdefault(module_of(u.path), []).append(u)
+    swift_file_sources = (
+        tuple((p, src) for p, src in _file_sources.items() if p.endswith(".swift"))
+        if _file_sources is not None
+        else None
+    )
     texts: dict[int, str] = _texts if _texts is not None else {}  # a unit's joined lines; propagate only adds hits, so they hold for every round
 
     def text_of(u: Unit) -> str:
@@ -939,7 +961,16 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
                     and use.search(text_of(u))
                     for u in pool
                 ):
-                    pool = [u for u in swift_units if u is not unit]
+                    if swift_file_sources is not None:
+                        pool = [
+                            u
+                            for p, src in swift_file_sources
+                            if unit.name in src
+                            for u in by_file.get(p, ())
+                            if u is not unit
+                        ]
+                    else:
+                        pool = [u for u in swift_units if u is not unit]
             else:
                 stem = re.sub(r"\.(tsx?)$", "", unit.path)
                 pool = [u for u in by_file.get(unit.path, []) if u is not unit]
