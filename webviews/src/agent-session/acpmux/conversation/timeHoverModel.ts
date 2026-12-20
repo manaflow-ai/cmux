@@ -428,8 +428,10 @@ function encodeToken(token: TimeToken): string {
   return `${TOKEN_START}${encodeURIComponent(token.source)}|${token.at}${message}${TOKEN_END}`;
 }
 
+const TIME_TOKEN_EXACT_RE = new RegExp(`^${TOKEN_START}([^|]+)\\|(-?\\d+)(?:\\|(-?\\d+))?${TOKEN_END}$`);
+
 function decodeToken(value: string): TimeToken | undefined {
-  const match = value.match(new RegExp(`^${TOKEN_START}([^|]+)\\|(-?\\d+)(?:\\|(-?\\d+))?${TOKEN_END}$`));
+  const match = TIME_TOKEN_EXACT_RE.exec(value);
   if (!match) return undefined;
   try {
     const source = decodeURIComponent(match[1]!);

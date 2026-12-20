@@ -175,6 +175,10 @@ export function agentLine(agent: WorkflowAgent): string | undefined {
 
 /// The string fields a result names its prose by, in the order they are preferred.
 const PROSE = ["summary", "result", "output", "answer", "report", "text", "message", "content"];
+const PROSE_FIELD_PATTERNS: readonly RegExp[] = PROSE.map(
+  (key) => new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)("|\\\\?$)`),
+);
+const SCALAR_FIELD_RE = /"([^"\\]+)"\s*:\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?![\d.])|true|false)/g;
 
 /// A JSON string literal's body, read leniently: a preview cut mid-escape keeps what it has.
 const unquote = (body: string): string => {
@@ -199,15 +203,20 @@ export function outputMarkdown(agent: WorkflowAgent): string | undefined {
     value = JSON.parse(raw);
   } catch {
     // A cut preview: the first prose field present, up to where the preview ends.
-    for (const key of PROSE) {
-      const match = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)("|\\\\?$)`).exec(raw);
+    for (let i = 0; i < PROSE_FIELD_PATTERNS.length; i += 1) {
+      const match = PROSE_FIELD_PATTERNS[i]!.exec(raw);
       // Cut inside the field: its whole blocks, never a cut span (conversation/markdownCut.ts).
       if (match) return match[2] === '"' ? unquote(match[1]!) : shownOfCut(unquote(match[1]!));
     }
     // No prose field before the cut: the scalar fields it has, as lines.
-    const fields = [...raw.matchAll(/"([^"\\]+)"\s*:\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?![\d.])|true|false)/g)].map(
-      ([, key, field]) => `- **${key}**: ${field!.startsWith('"') ? unquote(field!.slice(1, -1)) : field}`,
-    );
+    const fields: string[] = [];
+    SCALAR_FIELD_RE.lastIndex = 0;
+    let fieldMatch: RegExpExecArray | null;
+    while ((fieldMatch = SCALAR_FIELD_RE.exec(raw)) !== null) {
+      const key = fieldMatch[1]!;
+      const field = fieldMatch[2]!;
+      fields.push(`- **${key}**: ${field.charCodeAt(0) === 34 ? unquote(field.slice(1, -1)) : field}`);
+    }
     if (fields.length > 0) return `${fields.join("\n")}\n- …`;
     return "```json\n" + raw + "\n```";
   }
