@@ -205,6 +205,10 @@ class GapSyncHolder {
     return changed;
   }
 
+  deleteKey(key: VirtualItem["key"]): void {
+    this.bakedGaps.delete(key);
+  }
+
   prune(live: ReadonlySet<VirtualItem["key"]>): void {
     for (const key of this.bakedGaps.keys()) {
       if (!live.has(key)) this.bakedGaps.delete(key);
@@ -498,15 +502,37 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   }, [gapHolder, virtualizer]);
 
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
-  // accumulate unbounded dead string keys in the JS heap.
+  // accumulate unbounded dead string keys in the JS heap, and evict keys removed within the same
+  // session (e.g. collapsing "Working for" / "Worked for" whose inner disclosures were forgotten)
+  // while keeping other sessions' entries intact for warm session switches.
+  const prevKeysRef = useRef<Set<VirtualItem["key"]> | undefined>(undefined);
   useLayoutEffect(() => {
     const cache = virtualizer.itemSizeCache;
-    const limit = Math.max(options.count * 2, 1024);
-    if (cache.size <= limit) return;
+    const prev = prevKeysRef.current;
     const live = new Set<VirtualItem["key"]>();
     for (let i = 0; i < options.count; i += 1) {
       live.add(getItemKey(i));
     }
+    if (prev && prev.size > 0 && live.size > 0) {
+      let shared = false;
+      for (const key of live) {
+        if (prev.has(key)) {
+          shared = true;
+          break;
+        }
+      }
+      if (shared) {
+        for (const key of prev) {
+          if (!live.has(key)) {
+            cache.delete(key);
+            gapHolder.deleteKey(key);
+          }
+        }
+      }
+    }
+    prevKeysRef.current = live;
+    const limit = Math.max(options.count * 2, 1024);
+    if (cache.size <= limit) return;
     for (const key of cache.keys()) {
       if (!live.has(key)) cache.delete(key);
     }
