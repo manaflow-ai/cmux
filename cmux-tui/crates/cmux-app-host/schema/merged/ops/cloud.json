@@ -317,7 +317,7 @@
       "owner": "app:cmux/cloud",
       "class": "read",
       "risk": "read",
-      "digest": "542f71ea8ec5900b"
+      "digest": "ed0b3ddd784658ff"
     },
     "cloud.migration.start": {
       "source": "cloud",
