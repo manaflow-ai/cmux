@@ -33,8 +33,8 @@ impl Hub {
         let ready = || child.can_interrupt();
         if !ready()
             || !matches!(
-                // timeout: Never pin adoption for more than half a second
-                // on a stalled link. A slow check leaves the turn running.
+                // timeout: Bound the initial readiness check on a stalled
+                // link. A slow check leaves the turn running.
                 tokio::time::timeout(std::time::Duration::from_millis(500), async {
                     child.is_alive().await
                         && Self::drain_inbound(session).await
@@ -118,6 +118,8 @@ impl Hub {
             session.delivery_gate(&target).try_write_owned().map_err(|_| changed_text())?;
         // Unlike Stop, yielding must never advance the session's cancel
         // epoch. A newer concurrent steer still belongs to its sender.
+        // timeout: The host gets a separate budget to confirm this exact
+        // turn. An unanswered request is never evidence of a yield.
         let accepted = child
             .interrupt_text(sid, target.clone(), logged, std::time::Duration::from_millis(500))
             .await

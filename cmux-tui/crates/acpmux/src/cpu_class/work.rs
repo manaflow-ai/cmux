@@ -74,3 +74,79 @@ impl HarnessState {
             || self.processes != earlier.processes
     }
 }
+
+/// What a start's deadline error can say about its harness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HarnessSeen {
+    /// The start had not spawned it yet.
+    NotStarted,
+    /// It ended.
+    Ended,
+    /// It runs, and its state cannot be read (the platform lacks accounting, or the kernel refused).
+    Unread,
+    Running(HarnessState),
+}
+
+impl HarnessSeen {
+    /// Running at background class.
+    pub fn background(&self) -> Option<&HarnessState> {
+        match self {
+            Self::Running(state) if state.background => Some(state),
+            _ => None,
+        }
+    }
+
+    /// The clause a start's deadline error ends with (`agent_start`, the pool's start): what its
+    /// harness was doing. Empty when that is not known.
+    pub fn detail(&self) -> String {
+        match self {
+            Self::NotStarted => "; its agent process had not started".to_owned(),
+            Self::Ended => "; its agent process is not running".to_owned(),
+            Self::Unread => String::new(),
+            Self::Running(state) => format!("; {state}"),
+        }
+    }
+}
+
+impl HarnessState {
+    /// The class's name for people: "background" or "normal".
+    pub fn class(&self) -> &'static str {
+        if self.background { "background" } else { "normal" }
+    }
+}
+
+impl std::fmt::Display for HarnessState {
+    /// One clause for an error a person reads (no vendor names).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let named = if self.name.is_empty() { String::new() } else { format!(", {}", self.name) };
+        write!(
+            f,
+            "its agent process (pid {}{named}, {} process{} in all) is alive at {} CPU class (priority {}), ran {} s, used {:.1} s of CPU, {} of {} threads running, {} page-ins",
+            self.pid,
+            self.processes,
+            if self.processes == 1 { "" } else { "es" },
+            self.class(),
+            self.priority,
+            self.ran_secs,
+            self.cpu_ms as f64 / 1000.0,
+            self.threads_running,
+            self.threads,
+            self.pageins,
+        )?;
+        // Only when it was read: an empty name means the platform names no process.
+        if self.name.is_empty() {
+            return Ok(());
+        }
+        match &self.first_child {
+            Some(child) => write!(
+                f,
+                "; the first process it started is {} (pid {}), which used {:.1} s of CPU and {} page-ins",
+                child.name,
+                child.pid,
+                child.cpu_ms as f64 / 1000.0,
+                child.pageins,
+            ),
+            None => write!(f, "; it has started no process"),
+        }
+    }
+}
