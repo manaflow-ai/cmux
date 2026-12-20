@@ -4,11 +4,14 @@ import Foundation
 
 /// A tool call's item and an edit card's flags, apart from the record mapping (``AgentPaneMetalRecords``).
 nonisolated extension AgentPaneMetalRecords {
-    /// An `Edited <file>` card's title (`Edited <file>`, `+N`, `-M`, unit-separated) with the reader's flags for it
-    /// as a fourth field (``MacAgentPaneDiff``): `f` the file folded to its row, `w` its lines wrapping.
-    func editTitle(_ base: String, id: String) -> String {
-        let flags = (opened.contains("file:" + id) ? "f" : "") + (opened.contains("wrapdiff:" + id) ? "w" : "")
-        return flags.isEmpty ? base : base + MacAgentPaneMarks.field + flags
+    /// An `Edited <file>` card's title from its fields (`Edited <file>`, `+N`, `-M`, flags, first hunk header, path;
+    /// unit-separated, ``MacAgentPaneDiff``) with the reader's flags as the fourth: `f` the file folded to its row,
+    /// `w` its lines wrapping. Empty trailing fields are dropped (a title never ends in a separator).
+    func editTitle(_ fields: [String], id: String) -> String {
+        var fields = fields + Array(repeating: "", count: max(0, 4 - fields.count))
+        fields[3] = (opened.contains("file:" + id) ? "f" : "") + (opened.contains("wrapdiff:" + id) ? "w" : "")
+        while fields.count > 3, fields.last?.isEmpty == true { fields.removeLast() }
+        return fields.joined(separator: MacAgentPaneMarks.field)
     }
 
     static func toolItem(_ call: [String: Any], id: String) -> TranscriptItem {

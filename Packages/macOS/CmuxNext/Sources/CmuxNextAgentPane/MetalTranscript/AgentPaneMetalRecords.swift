@@ -178,7 +178,10 @@ nonisolated struct AgentPaneMetalRecords {
             let added = lines.filter { $0.hasPrefix("+") }.count, removed = lines.filter { $0.hasPrefix("-") }.count
             var card = edit
             card.id = "edit-\(edit.id)"
-            card.title = editTitle("Edited \((path as NSString).lastPathComponent)\u{1F}+\(added)\u{1F}-\(removed)", id: card.id)
+            // A line block sees only its own line: the file's path and first hunk header ride in the title too.
+            let hunk = lines.first { $0.hasPrefix("@@") }.map(String.init) ?? ""
+            card.title = editTitle(["Edited \((path as NSString).lastPathComponent)", "+\(added)", "-\(removed)", "", hunk, path],
+                                   id: card.id)
             items.append(mark(card))
         }
         // The reply's footer (Copy, Fork, Read aloud, More): only the chat's last reply shows it at rest, an older
@@ -310,9 +313,9 @@ nonisolated struct AgentPaneMetalRecords {
         let cardID = String(id.split(separator: ":", maxSplits: 1).last ?? "")
         guard let index = items.firstIndex(where: { $0.id == cardID }) else { return [] }
         let open = MacAgentPaneMarks.isOpenTitle(items[index].title)
-        let base = MacAgentPaneMarks.plainTitle(items[index].title).split(separator: Character(MacAgentPaneMarks.field),
-                                                                          omittingEmptySubsequences: false).prefix(3)
-        items[index].title = editTitle(base.joined(separator: MacAgentPaneMarks.field), id: cardID) + (open ? MacAgentPaneMarks.open : "")
+        let fields = MacAgentPaneMarks.plainTitle(items[index].title).split(separator: Character(MacAgentPaneMarks.field),
+                                                                            omittingEmptySubsequences: false).map(String.init)
+        items[index].title = editTitle(fields, id: cardID) + (open ? MacAgentPaneMarks.open : "")
         return [.replace(index, items[index])]
     }
 

@@ -31,10 +31,10 @@ struct AgentPaneMetalEditCardTests {
     }
 
     /// A turn that edited `src/layout.rs` and replied, with the card opened when `opened` holds its id.
-    static func editedTurn(opened: Set<String> = []) -> AgentPaneMetalRecords {
+    static func editedTurn(opened: Set<String> = [], added: String = "if lines.is_empty() {") -> AgentPaneMetalRecords {
         let diff: [String: Any] = [
             "type": "diff", "path": "src/layout.rs",
-            "oldText": "use a;\nstruct Atlas;\nend", "newText": "use a;\nif lines.is_empty() {\n}\nend",
+            "oldText": "use a;\nstruct Atlas;\nend", "newText": "use a;\n\(added)\n}\nend",
         ]
         func update(_ update: [String: Any]) -> [String: Any] { ["params": ["update": update] as [String: Any]] }
         var records = AgentPaneMetalRecords(opened: opened)
@@ -90,11 +90,32 @@ struct AgentPaneMetalEditCardTests {
         let text = blocks.map(\.text).joined(separator: "\n")
         #expect(!text.contains("--- a/") && !text.contains("+++ b/") && !text.contains("@@"))
         #expect(text.contains("if lines.is_empty() {") && text.contains("struct Atlas;"))
+        // Each block is laid out with only its own line (verify on 1bcf4153: no path on the row, the first `@@`
+        // drawn, no syntax colours): the path and first hunk come from the card's title.
         let actions = Set(blocks.flatMap { $0.controls.map(\.action) })
         #expect(actions.isSuperset(of: ["toggle-file", "wrap-diff", "copy-diff", "open-changes:src/layout.rs"]))
+        #expect(blocks.contains { $0.controls.contains { $0.action == "toggle-file" && $0.label == "src/layout.rs" } })
+        let added = try #require(blocks.first { $0.text.contains("if lines.is_empty() {") })
+        #expect(Set(added.glyphs.map(\.color)).count > 1)
         _ = records.toggle("file:edit-cedit-1")
         let folded = laid(try #require(records.items.first { $0.id == "edit-cedit-1" }))
         #expect(folded.dropFirst().allSatisfy { $0.glyphs.isEmpty && $0.text.isEmpty })
+    }
+
+    /// Unwrapped, a line longer than the card stops at its edge, as React's card scrolls it inside; Wrap lines wraps it.
+    @Test func aLongLineStopsAtTheCardsEdge() throws {
+        let long = "let label = " + String(repeating: "format!(lines.len()); ", count: 30)
+        var records = Self.editedTurn(opened: ["edit-cedit-1"], added: long)
+        func line() throws -> LaidBlock {
+            let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
+            document.setItems([try #require(records.items.first { $0.id == "edit-cedit-1" })])
+            let blocks = (0..<document.blockCount).map { document.laidBlock($0).block }
+            return try #require(blocks.first { $0.text.hasPrefix("let label") })
+        }
+        let clipped = try line()
+        #expect(clipped.glyphs.count < long.count && clipped.glyphs.allSatisfy { $0.x < 700 })
+        _ = records.toggle("wrapdiff:edit-cedit-1")
+        #expect(try line().lines.count > 1)
     }
 
     #if DEBUG
