@@ -122,6 +122,10 @@ pub struct HostState {
     /// answers it too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carry_answers: Vec<String>,
+    /// Origin of each carried answer. Older Home corrections can be
+    /// waiting when another conversation receives its saved reports.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub carry_conversations: BTreeMap<String, String>,
     /// The Chief conversation's person messages that no posted reply has
     /// answered yet (brain/reply_ledger.rs, user 2026-10-21: "the Chief never
     /// forgets to respond"). Kept across restarts; a message leaves only when
@@ -1017,6 +1021,27 @@ pub struct SpawnRef {
 }
 
 impl HostState {
+    pub(crate) fn carried_in(&self, conversation: Option<&str>) -> Vec<String> {
+        self.carry_answers
+            .iter()
+            .filter(|id| {
+                let origin = self
+                    .carry_conversations
+                    .get(*id)
+                    .or_else(|| self.relay_waiters.get(*id))
+                    .or_else(|| {
+                        self.side
+                            .iter()
+                            .find(|(_, floor)| floor.ids.contains(*id))
+                            .map(|(chat, _)| chat)
+                    })
+                    .or(self.conversation.as_ref());
+                origin.map(String::as_str) == conversation
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Marks the subagents of a logged report reported.
     pub fn spawn_logged(&mut self, r: &SpawnRef) {
         if let Some(record) = self.spawns.get_mut(&r.spawn) {
@@ -1024,6 +1049,10 @@ impl HostState {
             for (id, floor) in &r.subs {
                 if let Some(sub) = record.subs.iter_mut().find(|s| &s.id == id)
                     && sub.status == SubStatus::Done
+                    // An older steer receipt or replay of an interrupted
+                    // turn cannot consume the child's newer completion.
+                    && sub.floor == *floor
+                    && sub.stopped == r.quiet
                 {
                     sub.status = SubStatus::Reported;
                     sub.report = None;

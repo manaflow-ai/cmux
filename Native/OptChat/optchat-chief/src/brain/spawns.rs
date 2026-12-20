@@ -2431,7 +2431,7 @@ impl Brain {
             // logged when the harness reads it, never queued twice.
             let steering = self.steering.iter().any(|st| {
                 st.items.iter().any(|q| {
-                    matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.subs.iter().any(|(s, _)| *s == id))
+                    matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.quiet == quiet && r.subs.iter().any(|(s, f)| *s == id && *f == floor))
                 })
             });
             if steering {

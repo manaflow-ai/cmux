@@ -439,18 +439,7 @@ impl Brain {
             .filter(|_| self.prewarm_ours != Some(false));
         // A saved result for a different conversation can run before
         // the replacement turn. Leave its outstanding relay IDs intact.
-        let mut answers: Vec<_> = self
-            .state
-            .carry_answers
-            .iter()
-            .filter(|id| {
-                self.state
-                    .relay_waiters
-                    .get(*id)
-                    .is_none_or(|chat| Some(chat) == conversation.as_ref())
-            })
-            .cloned()
-            .collect();
+        let mut answers = self.state.carried_in(conversation.as_deref());
         add_answers(&mut answers, self.answers_of(&items));
         // With mixed receipts, an older refused steer can run after a
         // newer one was read. Keep the reply anchored to the newest input
@@ -469,6 +458,8 @@ impl Brain {
         let held_news = self.end_budget_hold(side.as_deref(), &items);
         let Some(done) = self.log_items(&items, move |next, done| {
             next.carry_answers.retain(|id| !answers.contains(id));
+            next.carry_conversations
+                .retain(|id, _| next.carry_answers.contains(id));
             let first = done.ids.first().copied().unwrap_or(first_id);
             let stamp = done.stamps.first().map(String::as_str).unwrap_or("");
             next.turn = Some(PendingTurn {
@@ -1951,6 +1942,13 @@ impl Brain {
         // A turn that never started carries its messages to the turn that
         // answers them, as a superseded one does.
         if superseded || unstarted {
+            if let Some(chat) = &conversation {
+                for id in &answers {
+                    self.state
+                        .carry_conversations
+                        .insert(id.clone(), chat.clone());
+                }
+            }
             add_answers(&mut self.state.carry_answers, answers.clone());
         } else if !answers.is_empty() {
             self.state.last_answers = answers.clone();

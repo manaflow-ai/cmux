@@ -373,25 +373,46 @@ fn restart_between_two_receipts_completes_only_the_confirmed_reports() {
 
 #[test]
 fn restart_keeps_a_finished_assignment_and_silent_relay_in_the_originating_chat() {
-    restart_with_side_assignment(false, false, false);
+    side_restart(RestartCase::PendingResume);
 }
 
 #[test]
 fn restart_sends_the_last_pending_child_completion_back_to_the_side_chat() {
-    restart_with_side_assignment(true, false, false);
+    side_restart(RestartCase::AlreadyAnnounced);
 }
 
 #[test]
 fn a_logged_wait_update_cannot_change_the_final_childs_conversation() {
-    restart_with_side_assignment(true, true, false);
+    side_restart(RestartCase::WaitLogged);
 }
 
 #[test]
 fn a_saved_side_report_cannot_consume_home_corrections_owed_after_restart() {
-    restart_with_side_assignment(true, false, true);
+    side_restart(RestartCase::HomeRelayOwed);
 }
 
-fn restart_with_side_assignment(announced: bool, waiting_update: bool, carried: bool) {
+#[test]
+fn a_saved_side_report_cannot_close_an_unrelated_legacy_home_answer() {
+    side_restart(RestartCase::HomeOwnerOwed);
+}
+
+#[test]
+fn replaying_a_saved_wait_cannot_consume_a_later_done_report() {
+    side_restart(RestartCase::StaleWait);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestartCase {
+    PendingResume,
+    AlreadyAnnounced,
+    WaitLogged,
+    HomeRelayOwed,
+    HomeOwnerOwed,
+    StaleWait,
+}
+
+fn side_restart(case: RestartCase) {
+    use RestartCase::*;
     use optchat_chief::state::{Resume, SpawnRecord, SubRecord, SubStatus};
     let dir = tempfile::tempdir().unwrap();
     let side = "conv_side";
@@ -410,7 +431,7 @@ fn restart_with_side_assignment(announced: bool, waiting_update: bool, carried: 
         }],
         ..Default::default()
     };
-    if announced {
+    if case != PendingResume {
         // The previous answer already announced this child as pending.
         // Also cover upgrades that only have an assignment route.
         saved.resumes.clear();
@@ -434,9 +455,10 @@ fn restart_with_side_assignment(announced: bool, waiting_update: bool, carried: 
             ..Default::default()
         },
     );
-    if waiting_update {
+    if matches!(case, WaitLogged | StaleWait) {
         let sub = saved.sub_mut("a1").unwrap();
         sub.waiting_ms = 20;
+        sub.floor = 42;
         sub.stopped = true;
         sub.report = Some("still waiting".into());
         // A side-chat turn logs the quiet report while work continues.
@@ -454,10 +476,31 @@ fn restart_with_side_assignment(announced: bool, waiting_update: bool, carried: 
         sub.waiting_ms = 0;
         sub.report = Some("completed side assignment".into());
         sub.floor = 48;
+        if case == StaleWait {
+            saved.turn = Some(optchat_chief::state::PendingTurn {
+                key: "turn:optchat:wait".into(),
+                conversation: Some(side.to_owned()),
+                items: vec![optchat_chief::state::Item {
+                    spawn: Some(optchat_chief::state::SpawnRef {
+                        spawn: "batch".into(),
+                        subs: vec![("a1".into(), 42)],
+                        requires_approval: true,
+                        quiet: true,
+                    }),
+                    ..Default::default()
+                }],
+                answers: answers.clone(),
+                ..Default::default()
+            });
+        }
     }
-    if carried {
+    if matches!(case, HomeRelayOwed | HomeOwnerOwed) {
         saved.carry_answers.push("home_owed".into());
-        saved.relay_waiters.insert("home_owed".into(), CONV.into());
+        if case == HomeOwnerOwed {
+            saved.open_answers.push("home_owed".into());
+        } else {
+            saved.relay_waiters.insert("home_owed".into(), CONV.into());
+        }
     }
     StateFile::new(&dir.path().join("host.json"))
         .save(&saved)
@@ -474,7 +517,14 @@ fn restart_with_side_assignment(announced: bool, waiting_update: bool, carried: 
         markers(&h).is_empty(),
         "a side report cannot acknowledge Home"
     );
-    if carried {
+    if case == StaleWait {
+        let prompts = serde_json::to_string(&h.agents.inner.lock().unwrap().prompts).unwrap();
+        assert!(
+            prompts.contains("completed side assignment"),
+            "the actual final report must reach the model"
+        );
+    }
+    if matches!(case, HomeRelayOwed | HomeOwnerOwed) {
         assert_eq!(h.brain.state().carry_answers, ["home_owed"]);
         let second = report(&mut h, "agent~Basil~result~~more");
         h.settle_posts();
