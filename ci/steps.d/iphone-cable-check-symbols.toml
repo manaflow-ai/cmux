@@ -11,6 +11,7 @@ about = "Native/IPhoneCoreDevice/build.sh then check-symbols.sh: the shim's Core
 inputs = [
   "ci/steps.d/iphone-cable-check-symbols.toml",
   "Native/IPhoneCoreDevice/**",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Cable/CablePacing.swift",
   "scripts/cmux-next/bundle-iphone-cable-helper.sh",
 ]
 # It builds into the checkout so `cmux-ci run --step iphone-cable-check-symbols --artifact

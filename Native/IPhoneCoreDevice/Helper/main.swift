@@ -17,7 +17,10 @@
 //   {"id":3,"op":"open","udid":U} -> {"id":3,"ok":true,"reused":false,"ms":..}
 //   {"id":4,"op":"run","udid":U,"steps":[{"touch":{"x":0.5,"y":1,"phase":"down","edge":"bottom"},"after_ms":16},
 //            {"key":{"usage":11,"down":true},"after_ms":8},{"button":{"page":12,"usage":64,"down":true},"after_ms":80}]}
-//        -> {"id":4,"ok":true,"sent":3,"ms":..,"first_ms":..}  (failed: "step" index, "error")
+//        -> {"id":4,"ok":true,"sent":3,"ms":..,"first_ms":..,"plan_ms":..,"events_ms":..}  (failed: "step" index, "error")
+//        Steps are paced to the plan (CmuxNextPhone's CablePacing.swift): step i is due at the sum of the earlier
+//        steps' after_ms. A touch move sends no barrier unless the plan holds after it or ends the run;
+//        "barriers":"every" sends one after every event.
 //   {"id":5,"op":"screenshot","udid":U,"path":P,"display":D?} -> {"id":5,"ok":true,"ms":..,"capture_ms":..,"width":..,
 //        "height":..}  (a PNG at P, through the open session; the app falls back to devicectl when this fails)
 //   {"id":6,"op":"close","udid":U}
@@ -28,7 +31,7 @@ import Foundation
 /// The protocol this helper speaks (cmux-phone-core cable.rs `HELPER_PROTOCOL`).
 let helperProtocol = 1
 /// The shim ABI this helper calls (the shim's `iu_cd_abi_version`).
-let expectedShimABI: Int32 = 3
+let expectedShimABI: Int32 = 4
 
 let coreDevicePath = "/Library/Developer/PrivateFrameworks/CoreDevice.framework"
 let frameworks = [
@@ -38,7 +41,7 @@ let frameworks = [
 
 typealias StringFn = @convention(c) () -> UnsafeMutablePointer<CChar>?
 typealias OpenFn = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
-typealias TouchFn = @convention(c) (Int32, Double, Double, Int32, Int32) -> UnsafeMutablePointer<CChar>?
+typealias TouchFn = @convention(c) (Int32, Double, Double, Int32, Int32, Int32) -> UnsafeMutablePointer<CChar>?
 typealias ButtonFn = @convention(c) (Int32, Int32, Int32, Int32) -> UnsafeMutablePointer<CChar>?
 typealias KeyFn = @convention(c) (Int32, Int32, Int32) -> UnsafeMutablePointer<CChar>?
 typealias ScreenshotFn = @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
@@ -141,7 +144,7 @@ final class Helper {
             guard let udid = request["udid"] as? String, let steps = request["steps"] as? [[String: Any]] else {
                 return ["ok": false, "error": "bad_request"]
             }
-            return run(shim, udid, steps)
+            return run(shim, udid, steps, everyBarrier: request["barriers"] as? String == "every")
         case "screenshot":
             guard let udid = request["udid"] as? String, let path = request["path"] as? String else {
                 return ["ok": false, "error": "bad_request"]
@@ -165,11 +168,11 @@ final class Helper {
         return answer
     }
 
-    func run(_ shim: Shim, _ udid: String, _ steps: [[String: Any]]) -> [String: Any] {
-        let first = send(shim, udid, steps)
+    func run(_ shim: Shim, _ udid: String, _ steps: [[String: Any]], everyBarrier: Bool) -> [String: Any] {
+        let first = send(shim, udid, steps, everyBarrier: everyBarrier)
         // A session that went stale (the phone slept, its tunnel dropped) fails its first event: open again once.
         guard first["ok"] as? Bool != true, first["step"] as? Int == 0, first["reused"] as? Bool == true else { return first }
-        return send(shim, udid, steps)
+        return send(shim, udid, steps, everyBarrier: everyBarrier)
     }
 
     func screenshot(_ shim: Shim, _ udid: String, _ path: String, _ display: String?) -> [String: Any] {
@@ -191,31 +194,40 @@ final class Helper {
         return answer
     }
 
-    func send(_ shim: Shim, _ udid: String, _ steps: [[String: Any]]) -> [String: Any] {
+    func send(_ shim: Shim, _ udid: String, _ steps: [[String: Any]], everyBarrier: Bool) -> [String: Any] {
         let reused = sessions[udid] != nil
         let opened = open(shim, udid)
         guard opened["ok"] as? Bool == true, let session = sessions[udid] else { return opened }
         let start = now()
         var firstMs: Double?
+        var eventsMs = 0.0
+        var pacing = CablePacing()
         var lastTouch: (x: Double, y: Double, edge: Int32)?
         for (index, step) in steps.enumerated() {
-            let answer = event(shim, session, step, &lastTouch)
+            // A gesture's own timing, from the plan, capped as before.
+            let wait = Double(min(max(step["after_ms"] as? Int ?? 0, 0), 30_000))
+            let eventStart = now()
+            let answer = event(shim, session, step, &lastTouch) { phase in
+                everyBarrier || CablePacing.barrier(phase: phase, isLast: index == steps.count - 1, waitMs: wait)
+            }
+            eventsMs += now() - eventStart
             firstMs = firstMs ?? answer["ms"] as? Double
             guard answer["ok"] as? Bool == true else {
                 // Never leave a finger down on the phone.
-                if let touch = lastTouch { shim.free(shim.touch(session, touch.x, touch.y, 2, touch.edge)) }
+                if let touch = lastTouch { shim.free(shim.touch(session, touch.x, touch.y, 2, touch.edge, 1)) }
                 sessions.removeValue(forKey: udid)
                 shim.close(session)
                 return ["ok": false, "step": index, "reused": reused, "error": answer["error"] ?? "failed"]
             }
-            let wait = min(max(step["after_ms"] as? Int ?? 0, 0), 30_000)
-            if wait > 0 { usleep(useconds_t(wait) * 1000) }  // a gesture's own timing, from the plan
+            let sleep = pacing.sleepMs(after: wait, elapsedMs: now() - start)
+            if sleep > 0 { usleep(useconds_t(sleep * 1000)) }
         }
-        return ["ok": true, "sent": steps.count, "ms": now() - start, "first_ms": firstMs ?? 0, "reused": reused]
+        return ["ok": true, "sent": steps.count, "ms": now() - start, "first_ms": firstMs ?? 0, "reused": reused,
+                "plan_ms": pacing.dueMs, "events_ms": eventsMs]
     }
 
     func event(_ shim: Shim, _ session: Int32, _ step: [String: Any],
-               _ lastTouch: inout (x: Double, y: Double, edge: Int32)?) -> [String: Any] {
+               _ lastTouch: inout (x: Double, y: Double, edge: Int32)?, barrier: (Int32) -> Bool) -> [String: Any] {
         if let touch = step["touch"] as? [String: Any] {
             let (x, y) = (touch["x"] as? Double ?? -1, touch["y"] as? Double ?? -1)
             guard (0...1).contains(x), (0...1).contains(y) else { return ["ok": false, "error": "touch outside the unit square"] }
@@ -223,7 +235,7 @@ final class Helper {
             let edges = ["none": Int32(0), "top": 1, "bottom": 2, "left": 3, "right": 4]
             guard let phase = phases[touch["phase"] as? String ?? ""] else { return ["ok": false, "error": "bad touch phase"] }
             let edge = edges[touch["edge"] as? String ?? "none"] ?? 0
-            let answer = shim.answer(shim.touch(session, x, y, phase, edge))
+            let answer = shim.answer(shim.touch(session, x, y, phase, edge, barrier(phase) ? 1 : 0))
             lastTouch = phase == 2 ? nil : (x, y, edge)
             return answer
         }
