@@ -14,6 +14,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -60,9 +66,9 @@ def main() -> int:
     self_test()
     failures: list[str] = []
     for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
-        failures += bad_steps(yaml.safe_load(path.read_text()), path.relative_to(ROOT).as_posix())
+        failures += bad_steps(_safe_load_yaml(path.read_text()), path.relative_to(ROOT).as_posix())
     for path in sorted((ROOT / ".github" / "actions").glob("*/action.y*ml")):
-        failures += bad_steps(yaml.safe_load(path.read_text()), path.relative_to(ROOT).as_posix())
+        failures += bad_steps(_safe_load_yaml(path.read_text()), path.relative_to(ROOT).as_posix())
     for failure in failures:
         print(f"cone-mode sparse checkout lists a pattern (git refuses it): {failure}")
     return 1 if failures else 0

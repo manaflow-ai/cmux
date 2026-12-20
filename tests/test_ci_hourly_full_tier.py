@@ -13,6 +13,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import hourly_full_tier as hft  # noqa: E402
@@ -40,7 +46,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("ci.yml", manifest)
         for name, paths in manifest.items():
             with self.subTest(workflow=name):
-                workflow = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())
+                workflow = _safe_load_yaml((ROOT / ".github" / "workflows" / name).read_text())
                 on = workflow.get("on", workflow.get(True))
                 dispatch = on.get("workflow_dispatch") or {}
                 required = [k for k, v in (dispatch.get("inputs") or {}).items() if (v or {}).get("required")]
@@ -53,7 +59,7 @@ class ManifestTests(unittest.TestCase):
         for name in hft.load_manifest(MANIFEST):
             with self.subTest(workflow=name):
                 self.assertNotIn(name, batch)
-                workflow = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())
+                workflow = _safe_load_yaml((ROOT / ".github" / "workflows" / name).read_text())
                 push = workflow.get("on", workflow.get(True)).get("push")
                 self.assertFalse(push and "feat-cmux-next" in ((push or {}).get("branches") or []))
 
@@ -200,7 +206,7 @@ class DispatchTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_the_workflow_is_dispatched_registered_by_its_own_push_switchable_and_reverts_nothing(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = _safe_load_yaml(WORKFLOW.read_text())
         on = workflow.get("on", workflow.get(True))
         self.assertEqual(sorted(on), ["push", "workflow_dispatch"])
         self.assertEqual(on["push"], {"branches": ["feat-cmux-next"],

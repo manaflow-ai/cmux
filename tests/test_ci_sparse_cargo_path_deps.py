@@ -37,6 +37,12 @@ import unittest
 import yaml
 # scripts/cmux-next/sparse_cargo_paths.py, loaded by path: the workflows call it, so the test and they share one closure.
 import importlib.util as _gen_importlib  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _gen_spec = _gen_importlib.spec_from_file_location(
     "sparse_cargo_paths", Path(__file__).resolve().parents[1] / "scripts/cmux-next/sparse_cargo_paths.py")
 sparse_cargo_paths = _gen_importlib.module_from_spec(_gen_spec)
@@ -98,7 +104,7 @@ def checkouts() -> list[tuple[str, str, list[str], bool, bool]]:
     found = []
     docs = sorted(ROOT.glob(".github/workflows/*.yml")) + sorted(ROOT.glob(".github/actions/*/action.yml"))
     for doc in docs:
-        data = yaml.safe_load(doc.read_text()) or {}
+        data = _safe_load_yaml(doc.read_text()) or {}
         jobs = dict(data.get("jobs") or {})
         if isinstance(data.get("runs"), dict):
             jobs["(composite)"] = data["runs"]

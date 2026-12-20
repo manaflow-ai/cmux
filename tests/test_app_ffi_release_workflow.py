@@ -38,6 +38,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/app-ffi-release.yml"
 REPIN_WORKFLOW = ROOT / ".github/workflows/app-ffi-repin.yml"
@@ -136,7 +142,7 @@ def condition(expression: str | None, context: dict, failed: bool, cancelled: bo
 class PublishJob(unittest.TestCase):
     def run_publish(self, *, workflow_changed: bool, create: str = "ok", existing: bool = False,
                     read_fails: str = "", curl_fails: str = "") -> tuple[bool, str]:
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         job = document["jobs"]["publish"]
         with tempfile.TemporaryDirectory() as temp:
             temp_path = Path(temp)
@@ -262,7 +268,7 @@ class PublishToken(unittest.TestCase):
     """Only the release create holds write access, through the release App."""
 
     def setUp(self):
-        self.job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]
+        self.job = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]
         self.steps = {step.get("id") or step.get("name"): step for step in self.job["steps"]}
 
     def test_the_job_runs_in_the_ffi_release_environment_with_a_read_only_github_token(self):
@@ -372,7 +378,7 @@ class RePin(unittest.TestCase):
                           and not line.startswith("manifest=")], [])
 
     def test_repin_job_opens_or_updates_a_pull_request(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         job = workflow["jobs"]["repin"]
         self.assertEqual(job["needs"], ["build", "publish"])
         mint = next(step for step in job["steps"] if step.get("id") == "app-token")
@@ -664,7 +670,7 @@ class RePinPublication(unittest.TestCase):
                   rate_limits=(), wait_bound=None, pr_read="ok", fleet_verdict=None, fast_tier_verdict=None, head_runs=(),
                   head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None,
                   pr_labels=(), pr_token="pr-token"):
-        step = pin_step(yaml.safe_load(workflow.read_text())["jobs"]["repin"])
+        step = pin_step(_safe_load_yaml(workflow.read_text())["jobs"]["repin"])
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             scripts = work / "scripts/cmux-next"
@@ -1226,14 +1232,14 @@ class RePinPublication(unittest.TestCase):
     def test_the_pin_landing_re_pins_with_no_ffi_build(self):
         # The releases published while a head was held: its merge changes
         # Package.swift, and app-ffi-repin.yml re-pins them at once.
-        workflow = yaml.safe_load(REPIN_WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(REPIN_WORKFLOW.read_text(encoding="utf-8"))
         push = workflow[True]["push"]
         self.assertEqual(push["branches"], ["feat-cmux-next"])
         self.assertIn("Packages/macOS/CmuxNext/Package.swift", push["paths"])
         # A schedule would run from main, where the job and its environment refuse it.
         self.assertNotIn("schedule", workflow[True])
         job = workflow["jobs"]["repin"]
-        release = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
+        release = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
         self.assertNotIn("needs", job)
         self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ffi-release"})
         self.assertEqual(job["concurrency"], {"group": "app-ffi-repin-v2", "cancel-in-progress": False})
@@ -1308,7 +1314,7 @@ class RePinPublication(unittest.TestCase):
 
     def test_a_failed_or_cancelled_release_run_still_re_pins(self):
         # The newer run that held the re-pin must re-pin itself when it ends without a release, or nothing does.
-        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
+        job = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
         feat = {"ref": "refs/heads/feat-cmux-next", "event_name": "push"}
         for result in ("success", "failure", "cancelled", "skipped"):
             with self.subTest(result):
@@ -1610,7 +1616,7 @@ class RePinPublication(unittest.TestCase):
     def test_a_failed_re_pin_starts_the_re_pin_workflow_once(self):
         for path, event, starts in ((WORKFLOW, "push", True), (WORKFLOW, "workflow_dispatch", True),
                                     (REPIN_WORKFLOW, "push", True), (REPIN_WORKFLOW, "workflow_dispatch", False)):
-            job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["repin"]
+            job = _safe_load_yaml(path.read_text(encoding="utf-8"))["jobs"]["repin"]
             step = dispatch_step(job)
             context = {"github": {"ref": "refs/heads/feat-cmux-next", "event_name": event}}
             with self.subTest(path.name, event=event):
@@ -1881,7 +1887,7 @@ class NewestPublishedRelease(unittest.TestCase):
             os.chdir(cwd)
 
     def test_repin_checkout_has_the_history_to_walk(self):
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]["steps"]
         checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["fetch-depth"], 0)
         self.assertEqual(checkout["with"]["filter"], "tree:0")
@@ -1903,7 +1909,7 @@ class BuildSpeedAndSupersede(unittest.TestCase):
 
     def setUp(self):
         # yaml reads the `on:` key as True; only jobs and concurrency matter here.
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.jobs = self.workflow["jobs"]
 
     def test_no_run_level_group_queues_a_newer_push(self):
@@ -1967,7 +1973,7 @@ class WaitingBuildIsReplacedByTheNewestRun(unittest.TestCase):
     BRANCH = "feat-cmux-next"
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.module = load_module("ffi_build_supersede", ROOT / "scripts/ci/ffi_build_supersede.py")
 
     def play(self, runs: list[dict], jobs: dict[int, list[dict]]) -> tuple[list[int], list[tuple[str, str]]]:
@@ -2042,7 +2048,7 @@ class WaitingBuildIsReplacedByTheNewestRun(unittest.TestCase):
 
 class PortableUnitTests(unittest.TestCase):
     def test_native_build_requires_linux_tests_even_when_placement_fails(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         self.assertIn("portable-tests", jobs["build"]["needs"])
         for result in ("success", "failure", "skipped", "cancelled", ""):
             with self.subTest(result=result):
@@ -2053,7 +2059,7 @@ class PortableUnitTests(unittest.TestCase):
                 self.assertFalse(condition(jobs["build"]["if"], context, failed=True, cancelled=True))
 
     def test_same_locked_suites_run_on_linux_and_leave_the_mac(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         job = jobs["portable-tests"]
         for attempt in (1, 3):
             runner = evaluate(job["runs-on"], {"github": {"repository_owner": "manaflow-ai",
@@ -2089,7 +2095,7 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
         """The build's runs-on. vars.CI_RELEASE_PIN_SLOT and vars.CI_NEXT_PROMOTE_POOL are unset on the repository
         and the workflow no longer reads them (the routing variables set nowhere were folded out, as cmux#75070 did
         for cmux-next.yml): `slot` and `promote` are passed to show that nothing they say moves the build."""
-        build = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]
+        build = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]
         return evaluate(workflow_jobs.single_runs_on(build), {
             "github": {"repository_owner": owner, "event_name": event, "run_attempt": attempt,
                        "triggering_actor": actor},
@@ -2140,7 +2146,7 @@ class BuildRescueToBlacksmith(unittest.TestCase):
     MINUTE = 60.0
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
 
     def runner(self, rescue: str, twelve: bool = False, switch: str = "pr-rescue", six: bool = True,
@@ -2348,7 +2354,7 @@ class BuildRescueNeverToAnOffOrDeadBlacksmith(unittest.TestCase):
     BLACKSMITH = re.compile(r"blacksmith-\d+vcpu-macos-")
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
 
     def runner(self, rescue: str, pool: str, switch: str, twelve: bool = False, six: bool = False) -> str:
@@ -2452,7 +2458,7 @@ class BuildRescueAgainToAnUntriedPool(unittest.TestCase):
     PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
 
     def watch(self, switch: str, stuck_on: str, tried: str) -> tuple[str, list]:
@@ -2544,7 +2550,7 @@ def run_jobs(results: dict[str, str], event: str = "push") -> dict[str, str]:
     """Which jobs of the workflow run, given the result of the jobs named in `results`, by GitHub's job-gate rule:
     an `if` with no status function is `success() && (if)`, and success() asks that every ancestor, not only the
     named needs, succeeded; failure() asks that one failed. A job that runs and is not in `results` succeeds."""
-    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     needs = {name: ([job["needs"]] if isinstance(job.get("needs"), str) else list(job.get("needs") or ()))
              for name, job in jobs.items()}
     outcome: dict[str, str] = {}

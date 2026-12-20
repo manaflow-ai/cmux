@@ -18,6 +18,12 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
@@ -688,7 +694,7 @@ class PullRequestTiers(unittest.TestCase):
         """A path the router acts on but the pull_request paths filter misses never runs."""
         import fnmatch
         import yaml
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
         patterns = workflow[True]["pull_request"]["paths"]
         import cmux_next_route as route_module
         inputs = list(route_module.FULL_INPUTS) + list(route_module.DAEMON_PATHS) + list(route_module.SWIFT_JOB_INPUTS)
@@ -714,7 +720,7 @@ class PullRequestTiers(unittest.TestCase):
         (and this map) names how it runs."""
         import yaml
         jobs = yaml.load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"),
-                         Loader=yaml.BaseLoader)["jobs"]
+                         Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
         clause = ("needs.path_route.outputs.macos == 'true' && (github.event_name != 'pull_request'"
                   " || github.event.pull_request.base.ref != 'feat-cmux-next'"
                   " || (contains(github.event.pull_request.labels.*.name, 'full-ci')"
@@ -903,7 +909,7 @@ class PullRequestTiers(unittest.TestCase):
         self.assertEqual(misrouted, [], "add these to NATIVE_SCRIPT_INPUTS in scripts/ci/cmux_next_route.py")
         import yaml
         import workflow_paths_cover_inputs as path_filters
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
         filters = path_filters.filtered_events(workflow)
         self.assertEqual(set(filters), {"push", "pull_request"})
         for path in route_module.NATIVE_SCRIPT_INPUTS:
@@ -1462,7 +1468,7 @@ class FastTierRoute(unittest.TestCase):
         """Why a bundle input alone skips it. A fast tier that builds or fetches the bundles reads their
         sources: route BUNDLE_INPUTS to it again before adding such a step."""
         import yaml
-        workflow = yaml.load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        workflow = yaml.load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
         job = json.dumps(workflow["jobs"]["fast-tier"])
         runner = (ROOT / "scripts/cmux-next/fast-tier.py").read_text(encoding="utf-8")
         for text in (job, runner):
@@ -1725,7 +1731,7 @@ class WorkflowRoute(unittest.TestCase):
 
 def yaml_jobs(text: str) -> dict:
     import yaml
-    return yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
+    return yaml.load(text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
 
 
 class RunnerAndScriptRoutes(unittest.TestCase):
@@ -2095,7 +2101,7 @@ class RouteLabels(unittest.TestCase):
         import subprocess
         import tempfile
         import yaml
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
         step = next(s for s in workflow["jobs"]["path_route"]["steps"] if s.get("id") == "route")
         with tempfile.TemporaryDirectory() as tmp:
             repo, bin_dir = Path(tmp) / "repo", Path(tmp) / "bin"
@@ -2167,7 +2173,7 @@ class DevDailySuperseded(unittest.TestCase):
         import subprocess
         import tempfile
         import yaml
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
         step = next(s for s in workflow["jobs"]["path_route"]["steps"] if s.get("id") == "route")
         with tempfile.TemporaryDirectory() as tmp:
             out, summary = Path(tmp) / "out", Path(tmp) / "summary"
@@ -2456,7 +2462,7 @@ class HotOnlyRoute(unittest.TestCase):
 
 def workflow_step(workflow: str, job: str, step: str) -> dict:
     import yaml
-    document = yaml.safe_load((ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8"))
+    document = _safe_load_yaml((ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8"))
     return next(s for s in document["jobs"][job]["steps"] if s.get("name") == step)
 
 
@@ -2499,7 +2505,7 @@ class HotAwareWorkflows(unittest.TestCase):
 
     def test_tooling_tests_uses_linux_for_internal_and_fork_pull_requests(self):
         import yaml
-        guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
+        guards = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
         self.assertNotIn("hot-route", guards["jobs"])
         # The job's eligibility and coalescing are covered in test_ci_tooling_steps.
         # A fork runs on hosted Linux. An internal change runs on the owned Linux pool (or the overflow label the repository variable names).
