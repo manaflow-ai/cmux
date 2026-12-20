@@ -34,6 +34,12 @@ extension CloudHandlers {
             return AgentPeerUploads.target(tab: tab, services: services) == nil
                 && services.agentTabs.gitLink?(tab)?.isLocal == true
         }
+        CloudMoveActions.bind(into: registry, cli: services.bundledCLI,
+                              tabKey: { invocation in context.daemonTab(invocation).map { services.agentTabs.tabKey(of: $0.tab).key } },
+                              environment: {
+                                  guard let acpmux = QuitAgents.environment(services) else { return nil }
+                                  return CloudMachineIO.childEnvironment().merging(acpmux.childEnvironment) { _, value in value }
+                              }, noMachine: CloudStrings.noMachine, unavailable: SSHChatMoveStrings.failed)
         bindSSHMove(into: registry, context: context)
     }
 

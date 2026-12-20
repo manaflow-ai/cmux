@@ -153,7 +153,7 @@ public struct CloudMachineIO: Sendable {
 
     /// Child environment with standard Homebrew / user tool directories appended to `PATH` when a
     /// Finder/Dock-launched macOS app lacks them (so `cmux carrier secrets` finds `gh`).
-    static func childEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    public static func childEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         var env = base
         let home = env["HOME"] ?? NSHomeDirectory()
         let existing = (env["PATH"] ?? "").split(separator: ":").map(String.init)
