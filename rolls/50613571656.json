@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50613571656",
+  "recorded_at": "2026-12-20T10:34:22Z",
+  "reason": "cmux-tui 83041a79f877 changes the image's cmux-tui (pinned 674b8d4b6ed7)",
+  "dry_run": false,
+  "cmux_tui": "83041a79f877417d1098d8f6d3f0a5180267a307",
+  "fixes": [
+    {
+      "sha": "83041a79f877417d1098d8f6d3f0a5180267a307",
+      "mergedAt": "2026-12-20T02:14:46-08:00",
+      "subject": "build(cmux-config,cmux-tui-platform): add granular features for lean callers (#87230)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-20T10:34:22Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/50613571656#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
