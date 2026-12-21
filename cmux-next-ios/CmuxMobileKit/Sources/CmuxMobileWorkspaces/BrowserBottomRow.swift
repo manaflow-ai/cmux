@@ -106,6 +106,10 @@ struct BrowserBottomRow: View {
         return insets
     }
 
+    /// The address capsule's widest at the top: Safari's on iPhone Duo's inner display turned
+    /// sideways (about 360 pt of 951; 240 pt of 669 upright, where the row's own room is the limit).
+    static let topAddressMaxWidth: CGFloat = 360
+
     /// A browser page's insets under the row at the top (`atTop`): the page starts 8 pt under
     /// the row, as it starts 8 pt under the bar.
     static func topPageInsets(_ insets: EdgeInsets, metrics m: TabsKitTheme.Metrics) -> EdgeInsets {
@@ -125,15 +129,36 @@ struct BrowserBottomRow: View {
         let showsHistory = tab.features.contains(.history)
         // At the top the row is nowhere near the keyboard's key bar: it stays.
         let typing = !atTop && streamed?.keyboard == true
-        HStack(spacing: m.gap) {
-            if showsHistory {
-                history(m)
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
-            }
-            address(m)
-            // Kept while typing (the row fades as a whole), so the address never changes width.
-            if let streamed {
-                keyboard(streamed, m)
+        Group {
+            if atTop {
+                // Safari's toolbar on a wide window: ‹ › at the leading end, the address centered and
+                // no wider than Safari's (`topAddressMaxWidth`), the Keyboard toggle at the trailing end.
+                ZStack {
+                    HStack(spacing: m.gap) {
+                        if showsHistory {
+                            history(m)
+                                .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+                        }
+                        Spacer(minLength: 0)
+                        if let streamed { keyboard(streamed, m) }
+                    }
+                    address(m)
+                        .frame(maxWidth: Self.topAddressMaxWidth)
+                        // Clear of ‹ › on both sides, so it stays centered and never changes width.
+                        .padding(.horizontal, m.historyWidth + m.gap)
+                }
+            } else {
+                HStack(spacing: m.gap) {
+                    if showsHistory {
+                        history(m)
+                            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+                    }
+                    address(m)
+                    // Kept while typing (the row fades as a whole), so the address never changes width.
+                    if let streamed {
+                        keyboard(streamed, m)
+                    }
+                }
             }
         }
         .padding(.horizontal, m.side)
