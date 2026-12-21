@@ -81,3 +81,12 @@ unsafe_code = "deny"
 [lints.clippy]
 all = "warn"
 pedantic = "warn"
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+
+[profile.dev.package."*"]
+codegen-units = 16
