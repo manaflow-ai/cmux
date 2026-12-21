@@ -36,7 +36,9 @@ export function CompactsAtLine({
   const line = t("context.compactsAt", { size: tokens.format(size), window: tokens.format(modelWindow) });
   return (
     <div className={className} data-compacts-at="">
-      {source ? `${line} · ${t("context.compactSetBy", { setting: COMPACT_SETTING[source] })}` : line}
+      <div>{line}</div>
+      {/* Its own line: a setting name never breaks off mid-sentence at a narrow card's edge. */}
+      {source && <div>{t("context.compactSetBy", { setting: COMPACT_SETTING[source] })}</div>}
     </div>
   );
 }

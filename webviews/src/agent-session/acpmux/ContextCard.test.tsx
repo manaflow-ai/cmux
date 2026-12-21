@@ -125,7 +125,7 @@ test("a chat that compacts below its model's window names both windows and the s
   const line = card()!.querySelector(".acpmux-context-card-line")!.textContent!;
   expect(line).toBe(translate("context.cardLine", { percent: 85, used: "339.9K", size: "400K" }));
   expect(card()!.querySelector(".acpmux-context-card-compacts-at")!.textContent).toBe(
-    `${translate("context.compactsAt", { size: "400K", window: "1M" })} · ${translate("context.compactSetBy", { setting: "autoCompactWindow" })}`,
+    `${translate("context.compactsAt", { size: "400K", window: "1M" })}${translate("context.compactSetBy", { setting: "autoCompactWindow" })}`,
   );
 });
 

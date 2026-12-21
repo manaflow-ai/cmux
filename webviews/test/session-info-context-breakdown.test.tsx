@@ -180,7 +180,7 @@ test("Session Info's Context names the model's window and the setting under a lo
   );
   expect(container.querySelector(".acpmux-session-info-context__tokens")!.textContent).toBe("171.5K / 400K");
   expect(container.querySelector(".acpmux-session-info-context__compacts-at")!.textContent).toBe(
-    `${translate("context.compactsAt", { size: "400K", window: "1M" })} · ${translate("context.compactSetBy", { setting: "CLAUDE_CODE_AUTO_COMPACT_WINDOW" })}`,
+    `${translate("context.compactsAt", { size: "400K", window: "1M" })}${translate("context.compactSetBy", { setting: "CLAUDE_CODE_AUTO_COMPACT_WINDOW" })}`,
   );
 });
 
