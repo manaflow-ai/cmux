@@ -1,7 +1,7 @@
 //! The optional Chief coordinator contact is persisted and validated without
 //! changing the default prompt or allowing ambiguous acpmux session ids.
 
-mod common;
+use crate::common;
 
 use optchat_chief::chief_settings::{CONTACT, ChiefSettings, parse_contact};
 use serde_json::Value;
