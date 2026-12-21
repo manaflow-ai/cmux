@@ -248,15 +248,16 @@ impl Launch {
         if checked && path.is_none() {
             return Prepared::default();
         }
-        if let (Some(mut words), Some(path)) = (words, path) {
-            if interactive_shell(&words) {
-                env.insert("SHELL".into(), path.clone());
-                words[0] = path;
-                return Prepared { argv: Some(words), shell: true };
-            }
-            if matches!(command, Command::Direct(_)) {
-                words[0] = path;
-                return Prepared { argv: Some(words), shell: false };
+        if let (Some(words), Some(path)) = (words, path)
+            && let Some((_, arguments)) = words.split_first()
+        {
+            let shell = interactive_shell(&words);
+            if shell || matches!(command, Command::Direct(_)) {
+                if shell {
+                    env.insert("SHELL".into(), path.clone());
+                }
+                let argv = std::iter::once(path).chain(arguments.iter().cloned()).collect();
+                return Prepared { argv: Some(argv), shell };
             }
         }
         Prepared { argv: Some(command.argv()), shell: false }
@@ -265,12 +266,15 @@ impl Launch {
     /// Step two, after the integration and the bundled `cmux` layer: the
     /// argv ([`ARGV_KEY`]), with the integration's arguments for a shell.
     pub fn finish(&self, env: &mut Env, prepared: &Prepared) {
-        let Some(argv) = &prepared.argv else { return };
-        let mut full = vec![argv[0].clone()];
+        let Some((program, arguments)) = prepared.argv.as_deref().and_then(<[String]>::split_first)
+        else {
+            return;
+        };
+        let mut full = vec![program.clone()];
         if prepared.shell {
             full.extend(shell_arguments(env).unwrap_or_default());
         }
-        full.extend(argv[1..].iter().cloned());
+        full.extend(arguments.iter().cloned());
         if let Ok(json) = serde_json::to_string(&full) {
             env.insert(ARGV_KEY.into(), json);
         }
