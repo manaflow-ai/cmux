@@ -23,7 +23,7 @@ private let theme = CmuxMobileTheme.standard
 ///   first fixture's open mounts the list cold).
 /// - `CMUX_LIST_BENCH_RENDERER=old|metal`: which view draws it (`ListBenchSurfaces`; `metal` needs the Metal list
 ///   on, `CMUX_METAL_LIST=1`, to register itself).
-/// - `CMUX_LIST_BENCH_APPEARANCE=light|dark` (the window's style), `CMUX_LIST_BENCH_OUT=/path.jsonl` (default
+/// - `CMUX_LIST_BENCH_APPEARANCE=light|dark|system` (the window's style; `system` leaves the simulator's), `CMUX_LIST_BENCH_OUT=/path.jsonl` (default
 ///   Documents/list-bench.jsonl), `CMUX_LIST_BENCH_FLING_SPEED` (pt/s, 6000), `CMUX_LIST_BENCH_FLING_MAX_S`
 ///   (seconds each way, 60), `CMUX_LIST_BENCH_EXIT_WHEN_DONE=1`, `CMUX_LIST_BENCH_HOST` / `_HOST_LOAD` (the runner's
 ///   note of the fleet Mac and its load).
@@ -563,6 +563,13 @@ final class WorkspacesListBench: NSObject {
     }
 
     private func applyAppearance() {
+        let windows = UIApplication.shared.connectedScenes.flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
+        // `system`: the simulator's own appearance (a `shots` step shoots each scene in dark and in light), recorded
+        // as the windows show it.
+        if settings.appearance == "system" {
+            settings.appearance = windows.first?.traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
+            return
+        }
         let style: UIUserInterfaceStyle = settings.appearance == "light" ? .light : .dark
         for scene in UIApplication.shared.connectedScenes {
             for window in (scene as? UIWindowScene)?.windows ?? [] { window.overrideUserInterfaceStyle = style }
