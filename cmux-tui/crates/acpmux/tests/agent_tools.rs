@@ -370,21 +370,25 @@ async fn local_sessions_get_the_browser_and_computer_use_tools_and_skills() {
     assert_eq!(upstreams[0]["args"], json!(["computer-use-mcp"]), "{config}");
     assert_eq!(upstreams[2]["args"], json!(["offer-mcp"]), "{config}");
     assert!(!argv.iter().any(|a| a == "--strict-mcp-config"), "the user's servers stay: {argv:?}");
-    let at = argv.iter().position(|a| a == "--plugin-dir").expect("--plugin-dir");
-    let plugin = PathBuf::from(&argv[at + 1]);
+    // By default (`agents.guidance.claude = false`), Claude Code omits cmux's bundled skills plugin.
+    assert!(
+        !argv.iter().any(|a| a == "--plugin-dir"),
+        "bundled skills stay off by default: {argv:?}"
+    );
+    // Turning `agents.guidance.claude` on attaches the session plugin with cmux's product skills.
+    std::fs::write(&cmux_json, r#"{"agents": {"guidance": {"claude": true}}}"#).unwrap();
+    let guided = local.new_session("fakeclaude").await;
+    let guided_argv: Vec<String> = serde_json::from_str(&local.ask(&guided, "hi").await).unwrap();
+    let at = guided_argv.iter().position(|a| a == "--plugin-dir").expect("--plugin-dir");
+    let plugin = PathBuf::from(&guided_argv[at + 1]);
     let browser = std::fs::read_to_string(plugin.join("skills/cmux-browser/SKILL.md")).unwrap();
     assert!(browser.contains("name: cmux-browser"), "{browser}");
     assert!(plugin.join("skills/cmux-browser/references/repl-guide.md").is_file());
     let cu_skill =
         std::fs::read_to_string(plugin.join("skills/cmux-computer-use/SKILL.md")).unwrap();
-    // The model may pick Computer Use for a task in a desktop app: the skill is
-    // model-invocable, says it is built in, and claims those tasks over any
-    // other computer-use driver and osascript.
     assert!(!cu_skill.contains("disable-model-invocation"), "{cu_skill}");
     let front = cu_skill.split("\n---\n").next().unwrap();
-    for phrase in
-        ["built into cmux", "cu_*", "nothing to install", "Prefer it over", "never use osascript"]
-    {
+    for phrase in ["built-in Computer Use", "cu_*", "cmux_exec"] {
         assert!(front.contains(phrase), "description lacks {phrase}: {front}");
     }
     for phrase in

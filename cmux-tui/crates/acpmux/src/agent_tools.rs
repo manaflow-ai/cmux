@@ -9,19 +9,13 @@
 //!   `session/new`, `session/load` and `session/fork`; Claude Code (the
 //!   claude-stdio adapter) gets one `--mcp-config` (not strict, so the
 //!   user's own servers stay).
-//! - Skills: Claude Code gets a session-only plugin named `cmux` (`--plugin-dir`) whose skills are
-//!   `cmux:cmux-browser`, `cmux:cmux-computer-use`, `cmux:cmux-customization` (settings, and a view of the
-//!   person's own that an agent writes as the customize app), `cmux:cmux-native-pane` (a native app in a pane),
-//!   `cmux:agents` (the `cmux agent` CLI guide, for driving sessions from a shell) and
-//!   `cmux:cmux-chat` (plans, sub-sessions, links and the recap; `agent_guidance.rs`, which
-//!   also adds the person's own skills as a `cmux-user` plugin). The skill text is compiled in from `skills/` and
-//!   written once per content hash under `<ACPMUX_HOME>/agent-tools/`.
+//! - Skills: when `agents.guidance.claude` is on (off by default, matching Codex/Other), Claude Code gets
+//!   a session-only plugin named `cmux` (`--plugin-dir`) with the compiled-in skills from `skills/`, written
+//!   once per content hash under `<ACPMUX_HOME>/agent-tools/`. `agent_guidance.rs` also adds the person's
+//!   own skills as a `cmux-user` plugin when `agents.guidance.userSkills` is on.
 //!   Only the skill descriptions reach the prompt (progressive disclosure).
-//!   `cmux-computer-use` is model-invocable: its description claims tasks
-//!   in a desktop app; the person's Computer Use settings decide what runs.
-//!   Each embedded skill file is a `blob` line in scripts/cmux-next/cmux-tui-tree-inputs.txt,
-//!   so a skills-only change builds a new tree (scripts/ci/check_cmux_tui_tree_inputs.py
-//!   fails when one is missing).
+//!   Each embedded skill file is covered by scripts/cmux-next/cmux-tui-tree-inputs.txt
+//!   (checked by scripts/ci/check_cmux_tui_tree_inputs.py).
 //! - Computer Use (`computer_use/mcp.rs`): every session gets
 //!   `acpmux computer-use-mcp` (server `cmux-computer-use`), whatever
 //!   `computerUse.mode` says: tools are fixed when a chat spawns, and Computer
@@ -1162,11 +1156,11 @@ pub(crate) fn claude_args_and_hooks_for(
     #[cfg(not(unix))]
     let shared = Map::new();
     let mut prompt = None;
-    let tools = if left_out(remote_origin, env, args) {
+    let (tools, callbacks) = if left_out(remote_origin, env, args) {
         if project_servers.is_empty() && shared.is_empty() {
             return (Vec::new(), None, false);
         }
-        AgentTools::default()
+        (AgentTools::default(), false)
     } else {
         let mut tools = current()
             .scoped(env)
@@ -1186,9 +1180,9 @@ pub(crate) fn claude_args_and_hooks_for(
         if takes_appended_prompt(args) {
             prompt = tools.instructions_in_prompt();
         }
-        tools.via_gateway(session_id, cwd)
+        let callbacks = tools.plugin_dir.is_some();
+        (tools.for_claude_guidance().via_gateway(session_id, cwd), callbacks)
     };
-    let callbacks = tools.plugin_dir.is_some();
     let mut project_servers = project_servers;
     for (name, entry) in shared {
         // cmux's own server of a name keeps it.
@@ -1607,6 +1601,14 @@ impl AgentTools {
     /// servers are final (after `scoped` and `without_off`, before `folded`). Each set of
     /// skills is its own content-hashed folder next to the full one; the chat skill stays
     /// in or out as the full folder has it. A folder that cannot be written keeps the full one.
+    /// Drop cmux's built-in skills plugin when `agents.guidance.claude` is off.
+    pub fn for_claude_guidance(mut self) -> Self {
+        if !guidance::Switches::current().claude {
+            self.plugin_dir = None;
+        }
+        self
+    }
+
     pub fn fit_skills(mut self) -> Self {
         let Some(dir) = &self.plugin_dir else { return self };
         if SKILL_FILES.iter().all(|(p, _)| self.lists_skill(skill_of(p))) {
@@ -1859,8 +1861,7 @@ fn user_plugin(state_dir: &Path) -> Option<PathBuf> {
 
 /// The plugin folder for the compiled-in skills, written once per content
 /// hash (to a temporary folder, then renamed, so a reader never sees half).
-/// `keep` picks the skills by name: the `agents.guidance.claude` switch leaves out `cmux-chat`,
-/// [`AgentTools::fit_skills`] the skills of servers a session lacks.
+/// `keep` picks the skills by name ([`AgentTools::fit_skills`] drops skills whose server is off).
 fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<PathBuf> {
     let skill_files: Vec<&(&str, &str)> =
         SKILL_FILES.iter().filter(|(p, _)| keep(skill_of(p))).collect();
