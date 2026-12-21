@@ -97,8 +97,16 @@ def inputs_text(revision: str) -> str:
         if listed and (len(listed) < 3 or listed[1] != "blob"):
             raise RuntimeError(f"{revision}'s {INPUTS_PATH} is not a blob")
         if listed[1:2] == ["blob"]:
-            # One blob from the promisor remote, fetched by its id (a blob has no history to pull, unlike a lazy
-            # fetch, which runs the noop negotiator): the list this revision is keyed by.
+            # Fetch only this one inputs-list blob: `git fetch <remote> <blob>` fails against GitHub
+            # (`fatal: bad revision <blob_oid>`), while `git cat-file blob <oid>` with lazy fetch allowed
+            # for this single bounded read fetches just that one blob via git's promisor protocol.
+            try:
+                lazy_env = {k: v for k, v in GIT_ENV.items() if k != "GIT_NO_LAZY_FETCH"}
+                return run_bounded(["git", "-C", str(ROOT), "cat-file", "blob", listed[2]], text=True,
+                                   stderr=subprocess.DEVNULL, env=lazy_env,
+                                   timeout=GIT_TIMEOUT_SECONDS, stdout=subprocess.PIPE, check=True).stdout
+            except subprocess.SubprocessError:
+                pass
             try:
                 run_bounded(["git", "-C", str(ROOT), "fetch", "-q", "--no-tags", "--no-write-fetch-head",
                                 "--recurse-submodules=no", "--filter=blob:none", promisor_remote(), listed[2]],
