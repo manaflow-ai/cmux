@@ -335,9 +335,11 @@ final class TabZoomStressUITests: XCTestCase {
                 measure("T3", kind.lowercased(), rep, toOverview: false) { tap(card.point) }
             }
         }
-        // T7: New Terminal from the grid's (+), then Tabs back to the grid.
+        // T7: New Terminal from the grid's (+), then Tabs back to the grid. M's 6 tabs cannot give
+        // T6 its 2 x 10 inactive cards to close: there T7 runs until the grid has them.
         measure("T1", "tabs-before-new", 0, toOverview: true) { tap(tabsPoint) }
-        for rep in 0..<Self.reps {
+        let newTabs = fixture == .easy ? 2 * Self.reps : Self.reps
+        for rep in 0..<newTabs {
             tap(plusPoint)
             let item = app.buttons.matching(NSPredicate(format: "label == 'New Terminal'")).firstMatch
             guard item.waitForExistence(timeout: 8) else {
