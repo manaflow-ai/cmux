@@ -105,7 +105,6 @@ final class WorkspacesListBench: NSObject {
         }
         stopFrames()
         mark("LISTBENCH-DONE")
-        print("LISTBENCH-DONE")
         if settings.exitsWhenDone { exit(0) }
     }
 
@@ -144,8 +143,7 @@ final class WorkspacesListBench: NSObject {
             case "insert-remove": await insertRemove()
             case "drag":
                 // No drag to reorder on the iPhone list: rows move only as the Mac's order moves them.
-                print("LISTBENCH-SKIP drag: the iPhone Workspaces list has no drag to reorder")
-                log.notice("LISTBENCH-SKIP drag")
+                mark("LISTBENCH-SKIP drag: the iPhone Workspaces list has no drag to reorder")
             default:
                 mark("LISTBENCH-ERROR unknown phase \(phase)")
             }
@@ -341,7 +339,6 @@ final class WorkspacesListBench: NSObject {
         }
         try? await Task.sleep(for: .seconds(1.5))
         mark("LISTBENCH-STILL \(state)")
-        print("LISTBENCH-STILL \(state)")
     }
 
     // MARK: Moving the list
@@ -459,7 +456,6 @@ final class WorkspacesListBench: NSObject {
 
     private func fail(_ phase: String, _ why: String) {
         mark("LISTBENCH-ERROR \(phase): \(why)")
-        print("LISTBENCH-ERROR \(phase): \(why)")
     }
 
     private func startFrames() {
@@ -533,18 +529,27 @@ final class WorkspacesListBench: NSObject {
         let line = record.line
         print(line)
         log.notice("\(line, privacy: .public)")
-        let json = Data((String(line.dropFirst("LISTBENCH ".count)) + "\n").utf8)
-        if let handle = try? FileHandle(forWritingTo: settings.out) {
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: json)
-            try? handle.close()
-        } else {
-            try? json.write(to: settings.out)
-        }
+        Self.append(String(line.dropFirst("LISTBENCH ".count)) + "\n", to: settings.out)
+        Self.append(line + "\n", to: settings.out.deletingPathExtension().appendingPathExtension("log"))
     }
 
+    /// A line for the runner: the log, stdout, and Documents/list-bench.log beside the results (a slot's app has
+    /// no stdout the runner can read).
     private func mark(_ text: String) {
         log.notice("\(text, privacy: .public)")
+        print(text)
+        Self.append(text + "\n", to: settings.out.deletingPathExtension().appendingPathExtension("log"))
+    }
+
+    private static func append(_ text: String, to url: URL) {
+        let data = Data(text.utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            try? handle.close()
+        } else {
+            try? data.write(to: url)
+        }
     }
 
     private func applyAppearance() {
