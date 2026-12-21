@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+@testable import CmuxNextApps
 @testable import CmuxNextDaemon
 import CmuxNextPages
 import Testing
@@ -14,7 +15,8 @@ struct AppOpenPaneTests {
         func makeView(for key: String, in window: WindowController?) -> NSView { NSView() }
     }
 
-    @Test func aHiddenRepeatRefusesWithoutMovingSelectionOrDuplicatingTheTab() async throws {
+    /// A window showing one workspace with one terminal pane.
+    private func windowWithPane() async throws -> (AppServices, WindowController, PaneController) {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
@@ -32,9 +34,13 @@ struct AppOpenPaneTests {
         tree.personal = PersonalState(workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: key, index: 0)])
         store.apply(snapshot: tree)
         let window = try #require(services.windows.openWindow(workspaces: [key.rawValue]))
-        defer { window.teardown(); window.window?.close() }
         try await PasswordManagerRouteTests.until { window.content?.panes.count == 1 }
-        let pane = try #require(window.content?.panes.values.first)
+        return (services, window, try #require(window.content?.panes.values.first))
+    }
+
+    @Test func aHiddenRepeatRefusesWithoutMovingSelectionOrDuplicatingTheTab() async throws {
+        let (services, window, pane) = try await windowWithPane()
+        defer { window.teardown(); window.window?.close() }
         let provider = Page()
         services.pages.register(provider)
         let page = provider.page
@@ -75,5 +81,45 @@ struct AppOpenPaneTests {
                 }
             }
         }
+    }
+
+    /// Every app tab (restored, moved, titled, top page) gets its page through `pageProvider`: an app
+    /// the person turned off or removed has none, so its tab never mounts the page again.
+    @Test func aTurnedOffOrRemovedAppHasNoPageProvider() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        func record(_ id: String, installed: Bool, enabled: Bool) throws -> AppRecord {
+            try #require(AppRecord(json: [
+                "id": .string(id), "installed": .bool(installed), "enabled": .bool(enabled),
+                "manifest": ["id": .string(id), "manifestVersion": 2, "version": "1.0.0", "name": "Fixture",
+                             "implements": ["cmux.pane/1": ["export": "renderPane"]]],
+            ]))
+        }
+        services.apps.client.applyListed([
+            try record("local/on", installed: true, enabled: true),
+            try record("local/off", installed: true, enabled: false),
+            try record("local/removed", installed: false, enabled: true),
+        ])
+        #expect(services.apps.pageProvider(appID: "local/on") != nil)
+        #expect(services.apps.pageProvider(appID: "local/off") == nil)
+        #expect(services.apps.pageProvider(appID: "local/removed") == nil)
+    }
+
+    /// A web app opens through `openBrowser`, which places the tab in the focused pane. With a top page
+    /// covering the workspace (no pane is focused), that open refuses with a reason the caller
+    /// reports, as it did before this change, rather than reporting success with nothing shown.
+    @Test func aWebAppOpenWithNoFocusedPaneRefusesInsteadOfSucceedingSilently() async throws {
+        let (services, window, pane) = try await windowWithPane()
+        defer { window.teardown(); window.window?.close() }
+        let tabs = pane.pane.tabs.count
+        window.parkContentForPage()
+        #expect(services.windows.active?.focusedPane == nil)
+        var ran = false
+        let refusal = services.registry.capturingRefusal {
+            ran = services.registry.perform("openBrowser", invocation: ActionInvocation(
+                arguments: ["url": .string("https://example.com/")], origin: .cli, focusRequested: false))
+        }
+        #expect(!ran || refusal != nil, "a web app open with no pane must not report success")
+        #expect(pane.pane.tabs.count == tabs)
     }
 }

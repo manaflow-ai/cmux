@@ -83,8 +83,14 @@ final class AppsService {
         }
     }
 
-    /// User runs show the store on top, automation opens a background tab. If no window can
-    /// hold the listing or store tab yet, wait for one as Settings does (S22).
+    /// Opens the App Store (palette "App Store", `appStore.show`): a user
+    /// run shows it as the active window's App Store top page
+    /// (TOP-SECTION-ITEMS-ARE-PAGES); automation, which never changes the
+    /// view, opens it as a background tab (internal page `app-store`, one
+    /// per window). `appID` opens that listing, `tab` a store tab (Discover,
+    /// Installed). With no main window that can hold it, the request waits for
+    /// one (a closed window comes back, or a new one opens), as Settings
+    /// does: S22, the App Store never opens a window of its own. Nothing while it is hidden (`showsAppStore`).
     func showStore(appID: String? = nil, tab: AppStoreTab? = nil, focus: Bool = true) {
         guard services.settings?.snapshot.showsAppStore == true else { return }
         pendingRoute = AppStoreTab.route(appID: appID, tab: tab)
@@ -103,14 +109,18 @@ final class AppsService {
         if case let windows = services.windows, windows.restored, windows.controllers.isEmpty { windows.reopenOrCreateWindow() }
     }
 
-    /// Retry when a window opens or mounts a pane for a background tab.
+    /// The first window opened or a window mounted a pane: a request that
+    /// waited runs again (a user run shows the top page as soon as a window
+    /// exists; an automation run still waits until a pane can hold its tab).
     func windowDidShowContent() {
         guard let request = waitingStore else { return }
         showStore(appID: request.appID, tab: request.tab, focus: request.focus)
     }
 
-    /// Open the app's page, browser tab or widget, then run the optional palette command.
-    /// Automation preserves the selection unless it requests focus.
+    /// Opens an app (``AppOpenTarget``): its scene page as a tab of the active window (one per window), its web
+    /// app as a browser tab in the active workspace, or a widget app's New Tab page, then runs `command` (one of
+    /// the app's palette ops, by name or its last segment, for example an app's connectAccount) in it when
+    /// given. User runs select and focus the tab; automation opens it without moving focus. Returns the command's run, whose failure the caller reports.
     @discardableResult
     func openApp(_ appID: String, command: String? = nil, focus: Bool = true, origin: ActionOrigin = .user) throws(AppsServiceError) -> ActionWork? {
         if let reason = client.unavailableReason { throw .unavailable(reason) }
@@ -118,28 +128,33 @@ final class AppsService {
         guard app.enabled else { throw .disabled }
         switch AppOpenTarget(app) {
         case .scenePane:
-            guard let provider = pageProvider(appID: appID) else { throw .noPage }
+            guard AppPanePage.opens(app), let provider = pageProvider(appID: appID) else { throw .noPage }
             try openPane(provider.page, in: services.windows.active, focus: focus, runningCommand: command != nil)
         case .web(let url):
-            guard let window = services.windows.active else { throw .noWindow }
-            guard window.focusedPane != nil else { throw .noPane }
+            // A web app is a browser tab in the active workspace, through the one browser-open path
+            // (`openBrowser`), so the browser's policy, engine and placement rules apply as for any tab.
+            guard services.windows.active != nil else { throw .noWindow }
             let opened = services.registry.perform("openBrowser", invocation: ActionInvocation(
                 arguments: ["url": .string(url.absoluteString)], origin: origin, focusRequested: focus))
             guard opened else { throw .noPage }
             return nil
         case .notDeployed: throw .notDeployed
-        case .widget: // Its tile's New Tab page: a person's Cmd-T or the focused pane's scripted new-tab action.
+        case .widget: // Its tile's New Tab page: a person's Cmd-T (`newTab`, needs no pane: the store has none), else the focused pane's.
             guard let window = services.windows.active else { throw .noWindow }
             guard origin == .user || window.focusedPane != nil, services.registry.perform(origin == .user ? "newTab" : NewTabPage.action, invocation: ActionInvocation(origin: origin, focusRequested: focus)) else { throw .noPage }
         case .none: guard let show = SidebarBridgeRules().nativePaneShowAction(appID), services.registry.perform(
             ActionID(rawValue: show), invocation: ActionInvocation(arguments: [:], origin: origin, focusRequested: focus)) else { throw .noPage }
         }
         guard let command else { return nil }
-        guard let found = app.commands.first(where: { $0.matches(command) }) else { throw .unknownCommand }
+        guard let found = app.commands.first(where: { AppCommandPalette.Entry(app: app, command: $0).matches(command) }) else {
+            throw .unknownCommand
+        }
         return AppCommandPalette.run(AppCommandPalette.Entry(app: app, command: found), services: services, origin: origin)
     }
 
-    /// Creating a background tab is useful. Reusing a hidden tab without running a command is a no-op.
+    /// Shows app page `page` in `window`. A background open (no focus, no command) that would leave the page
+    /// hidden, a repeat whose tab already exists unselected or under a top page, refuses with `.needsFocus`
+    /// instead of reporting success: the first background open still creates the tab.
     func openPane(_ page: InternalPageID, in window: WindowController?, focus: Bool, runningCommand: Bool) throws(AppsServiceError) {
         guard let window else { throw .noWindow }
         let pages = services.pages
@@ -156,12 +171,15 @@ final class AppsService {
         guard pages.show(page, in: window, focus: focus) != nil else { throw .noPane }
     }
 
+    /// The page provider of app `appID` (registered on first use): the app's own
+    /// pane page; nil when the app has no page.
     func pageProvider(appID: String) -> (any InternalPageProvider)? {
-        guard let app = client.app(appID), AppPanePage.opens(app) else { return nil }
-        if let provider = appPages[appID] { return provider }
-        let provider = AppPanePage(appID: appID, apps: self)
-        appPages[appID] = provider
-        services.pages.register(provider)
+        guard let app = client.app(appID), app.isActive, AppPanePage.opens(app) else { return nil }
+        let provider = appPages[appID] ?? AppPanePage(appID: appID, apps: self)
+        if appPages[appID] == nil {
+            appPages[appID] = provider
+            services.pages.register(provider)
+        }
         return provider
     }
 }

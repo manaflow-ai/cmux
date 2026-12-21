@@ -40,18 +40,20 @@ enum AppStoreHandlers {
                 })
             })
         }
-        // `app.open` (sidebar item, palette, CLI `app open --app <id> [--command <id>]`); without an app, a palette page lists them.
+        // `app.open` (sidebar item, palette, CLI `app open <id> [--command <id>]`); without an app, a palette page lists them.
         registry.bind("app.open", run: { invocation in
             let appID = invocation["app"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
             guard !appID.isEmpty else {
                 return services.palette.show(page: AppCommandPalette.page(services), relativeTo: context.activeWindow?.window)
             }
             let command = invocation["command"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            let work: ActionWork?
             do throws(AppsServiceError) {
-                if let work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin) {
-                    registry.track(work)
-                }
-            } catch { throw Self.failure(error) }
+                work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin)
+            } catch {
+                throw Self.failure(error)
+            }
+            if let work { registry.track(work) }
         })
         // The root palette lists "Open <App>" and the commands of visible apps.
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "apps", showsItemsForEmptyQuery: false) { [weak services] in
