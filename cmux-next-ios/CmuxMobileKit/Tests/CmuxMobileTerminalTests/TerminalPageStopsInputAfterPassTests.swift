@@ -51,6 +51,28 @@ import UIKit
         #expect(!field.isFirstResponder)
     }
 
+    /// The tabs button, and a tap on the page right behind it: the zoom to the grid took the page
+    /// (`TerminalTabHost.prepareCard` turned its taps off) while the finger was still on it, and
+    /// the tap ended after. It gave the terminal the keyboard over the grid, where it covered the
+    /// grid's Done until the app was left (the tab zoom bench, 2026-12-21: "reset to page: still
+    /// on overview", every Done after the first such tap).
+    @Test func aTapThatEndsAfterThePageStoppedTakingInputLeavesTheKeyboardDown() async throws {
+        let page = try await TerminalTUIAreaTests.open(.embedded)
+        defer { page.close() }
+        try #require(!page.screen.surface.isFirstResponder)
+
+        TerminalTabHost.expose(page.screen.view, false)
+        page.screen.debugTapTerminal()
+        try await TerminalPredictionInputTests.waitUntil(0.5) { page.screen.surface.isFirstResponder }
+        #expect(!page.screen.surface.isFirstResponder, "a tap the page no longer takes gave the terminal the keyboard")
+
+        // The page given back: the same tap takes the keyboard.
+        TerminalTabHost.expose(page.screen.view, true)
+        page.screen.debugTapTerminal()
+        try await TerminalPredictionInputTests.waitUntil(2) { page.screen.surface.isFirstResponder }
+        #expect(page.screen.surface.isFirstResponder, "a tap on a page that takes input left the keyboard down")
+    }
+
     @Test func aPageHoldingNoKeyboardLeavesHitTestingInThePassAndComesBackAfterIt() async throws {
         let page = try await TerminalTUIAreaTests.open(.embedded)
         defer { page.close() }
