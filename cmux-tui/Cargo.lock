@@ -3206,7 +3206,6 @@ dependencies = [
  "cmux-braid-carrier",
  "cmux-braid-path",
  "cmux-braid-session",
- "cmux-build-identity",
  "cmux-deadline",
  "cmux-fault",
  "cmux-json",
