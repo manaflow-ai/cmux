@@ -85,6 +85,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             List {
               if searchText.isEmpty {
                 accountSection.id("top")
+                // Registered rows with a section of their own under the account (cmux Wrapped).
+                if SettingsFeatureRows.catalog.contains(where: { $0.placement == .top }) {
+                    Section { SettingsFeatureRowList(placement: .top, context: rowContext) }
+                }
                 // Plan: the current plan and the App Store plans screen; nothing
                 // when the root injected no billing model (billing off in v1,
                 // BillingGate; mock, DEBUG, staging).
@@ -272,6 +276,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
         }
         .cmuxMobileNeutralControlTint()
+        // cmux Wrapped, full screen over Settings (its row only asks for it).
+        .modifier(WrappedCoverHost())
     }
 
     /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
