@@ -45,8 +45,10 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import contextlib
+import hashlib
 import json
 import os
+import platform
 from collections import Counter
 import re
 import signal
@@ -55,6 +57,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
@@ -542,14 +549,162 @@ def generate_strings(webviews: Path) -> None:
         subprocess.run(["bun", "scripts/pages/gen-strings.mjs", "--best-effort"], cwd=webviews, capture_output=True)
 
 
-def bun_install(cwd: Path) -> int:
-    """bun install --frozen-lockfile in CWD. bun unpacks into a temporary directory ($BUN_TMPDIR, else the system
-    one) and answers `error: EACCES accessing temporary directory. set $BUN_TMPDIR or $BUN_INSTALL` when it cannot
-    write there: cmux-next fast gates run 46038329362 (a Linux host, 2026-11-27 17:01Z) and run 46050092532
-    (another Linux host, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
-    first failure is asked again once with BUN_TMPDIR in a directory this process makes under the runner's own
-    temp ($RUNNER_TEMP), which it owns."""
-    code = subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=cwd).returncode
+BUN_INSTALL_STAMP = ".cmux-bun-install-ok"
+BUN_INSTALL_ENV_DEFAULTS = {
+    "BUN_CONFIG_HTTP_IDLE_TIMEOUT": "30",
+    "BUN_CONFIG_HTTP_RETRY_COUNT": "5",
+}
+_BUN_VERSION_CACHE: str | None = None
+
+# Single-process (<200 ms) probe verifying that optional native bindings (napi-rs addons such as @rolldown/binding-*,
+# @tailwindcss/oxide-*, oxc-transform-react) actually load from CWD/node_modules. Runs under node when available
+# (matching vp check's Node N-API loader), falling back to bun.
+NATIVE_BINDING_PROBE_JS = """
+import path from "node:path";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+
+const cwd = process.cwd();
+const rootReq = createRequire(path.join(cwd, "package.json"));
+const targets = JSON.parse(process.env.CMUX_NATIVE_PROBE_TARGETS || "[]");
+const pick = (v) => (typeof v === "string" ? v : v && (v.import || v.default || v.node || v.require));
+for (const { pkg, via } of targets) {
+  let req = rootReq;
+  if (via) {
+    try {
+      req = createRequire(rootReq.resolve(via + "/package.json"));
+    } catch {}
+  }
+  let entry;
+  try {
+    entry = req.resolve(pkg);
+  } catch {
+    const pkgJson = req.resolve(pkg + "/package.json");
+    const meta = req(pkgJson);
+    const exp = meta.exports && (meta.exports["."] || meta.exports);
+    const rel = pick(exp) || meta.module || meta.main || "index.js";
+    entry = path.resolve(path.dirname(pkgJson), pick(rel) || "index.js");
+  }
+  await import(pathToFileURL(entry).href);
+}
+""".strip()
+
+
+def bun_install_lock_path(cwd: Path) -> Path:
+    """Use the job's shared $CI_TOOLS/bun-install.lock when present (matching ci/steps.toml's flock),
+    else a lock file inside CWD so parallel invocations in the same checkout never race."""
+    ci_tools = os.environ.get("CI_TOOLS", "").strip()
+    if ci_tools:
+        return Path(ci_tools) / "bun-install.lock"
+    return cwd / ".bun-install.lock"
+
+
+@contextlib.contextmanager
+def bun_install_lock(cwd: Path):
+    """Serialize bun install across parallel steps (e.g. webviews-typecheck and webviews-checks)."""
+    lock_path = bun_install_lock_path(cwd)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+", encoding="utf-8") as handle:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield lock_path
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _bun_version() -> str:
+    global _BUN_VERSION_CACHE
+    if _BUN_VERSION_CACHE is not None:
+        return _BUN_VERSION_CACHE
+    bun = shutil.which("bun")
+    if not bun:
+        return "unknown"
+    try:
+        res = subprocess.run([bun, "--version"], capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and res.stdout.strip():
+            _BUN_VERSION_CACHE = res.stdout.strip()
+            return _BUN_VERSION_CACHE
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unknown"
+
+
+def bun_install_fingerprint(cwd: Path) -> str:
+    """Content + host ABI fingerprint for CWD's installed node_modules."""
+    h = hashlib.sha256()
+    h.update(f"platform={sys.platform}\nmachine={platform.machine()}\nbun={_bun_version()}\n".encode("utf-8"))
+    for name in ("package.json", "bun.lock", "bun.lockb"):
+        file_path = cwd / name
+        if file_path.is_file():
+            h.update(name.encode("utf-8") + b"\0")
+            h.update(file_path.read_bytes())
+            h.update(b"\0")
+    return h.hexdigest()
+
+
+def native_binding_targets(cwd: Path) -> list[dict[str, str]]:
+    """Return the native-binding packages that must load cleanly from CWD/node_modules."""
+    deps: dict[str, str] = {}
+    pkg_json = cwd / "package.json"
+    if pkg_json.is_file():
+        try:
+            meta = json.loads(pkg_json.read_text(encoding="utf-8"))
+            for section in ("dependencies", "devDependencies", "optionalDependencies"):
+                block = meta.get(section)
+                if isinstance(block, dict):
+                    deps.update({str(k): str(v) for k, v in block.items()})
+        except (OSError, ValueError):
+            pass
+    modules = cwd / "node_modules"
+    targets: list[dict[str, str]] = []
+    if (
+        "vite-plus" in deps
+        or "rolldown" in deps
+        or "vite-plus" in deps.get("vite", "")
+        or (modules / "rolldown").is_dir()
+    ):
+        targets.append({"pkg": "rolldown", "via": "vite"})
+    if "@tailwindcss/vite" in deps or "@tailwindcss/oxide" in deps or (modules / "@tailwindcss" / "oxide").is_dir():
+        targets.append({"pkg": "@tailwindcss/oxide", "via": ""})
+    if "oxc-transform-react" in deps or (modules / "oxc-transform-react").is_dir():
+        targets.append({"pkg": "oxc-transform-react", "via": ""})
+    return targets
+
+
+def verify_native_bindings(cwd: Path) -> tuple[bool, str]:
+    """Fast (<200 ms) health check verifying optional native bindings load cleanly from CWD/node_modules."""
+    targets = native_binding_targets(cwd)
+    if not targets:
+        return True, ""
+    if not (cwd / "node_modules").is_dir():
+        return False, "node_modules directory is missing"
+    node = shutil.which("node")
+    bun = shutil.which("bun")
+    if node:
+        argv = [node, "--input-type=module", "-e", NATIVE_BINDING_PROBE_JS]
+    elif bun:
+        argv = [bun, "-e", NATIVE_BINDING_PROBE_JS]
+    else:
+        return True, ""
+    env = {**os.environ, "CMUX_NATIVE_PROBE_TARGETS": json.dumps(targets)}
+    try:
+        res = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    if res.returncode == 0:
+        return True, ""
+    detail = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+    return False, (detail[:500] if detail else f"native binding probe exited {res.returncode}")
+
+
+def _run_bun_install(cwd: Path, *, force: bool = False) -> int:
+    cmd = ["bun", "install", "--frozen-lockfile"]
+    if force:
+        cmd.append("--force")
+    env = {**BUN_INSTALL_ENV_DEFAULTS, **os.environ}
+    code = subprocess.run(cmd, cwd=cwd, env=env).returncode
     if code == 0 or os.environ.get("BUN_TMPDIR"):
         return code
     try:
@@ -557,11 +712,73 @@ def bun_install(cwd: Path) -> int:
     except OSError:
         return code
     try:
-        print(f"webviews checks: bun install failed ({code}); asking again with BUN_TMPDIR={tmp}", flush=True)
-        return subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=cwd,
-                              env={**os.environ, "BUN_TMPDIR": tmp}).returncode
+        safe_print(f"webviews checks: bun install failed ({code}); asking again with BUN_TMPDIR={tmp}", flush=True)
+        return subprocess.run(cmd, cwd=cwd, env={**env, "BUN_TMPDIR": tmp}).returncode
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _write_install_stamp(cwd: Path, fingerprint: str) -> None:
+    stamp = cwd / "node_modules" / BUN_INSTALL_STAMP
+    if not stamp.parent.is_dir():
+        return
+    tmp = stamp.parent / f"{BUN_INSTALL_STAMP}.{os.getpid()}.tmp"
+    try:
+        tmp.write_text(fingerprint + "\n", encoding="utf-8")
+        os.replace(tmp, stamp)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
+def bun_install(cwd: Path) -> int:
+    """Serialized, verified `bun install --frozen-lockfile` in CWD.
+
+    1. Holds the shared $CI_TOOLS/bun-install.lock (matching ci/steps.toml) so parallel steps
+       (webviews-typecheck and webviews-checks; PR #87464 job 156474101875) never mutate webviews/node_modules
+       simultaneously and corrupt optional native bindings (@rolldown/binding-*, @tailwindcss/oxide-*, etc.).
+    2. Skips re-running bun install when node_modules/.cmux-bun-install-ok matches package.json + bun.lock + host ABI
+       AND verify_native_bindings(cwd) passes, preventing a second step from mutating node_modules mid-read.
+    3. Verifies native bindings after install (<200 ms) and auto-repairs once via rm -rf node_modules + clean
+       `bun install --frozen-lockfile --force` if any native binding is missing or corrupted.
+    4. Preserves the BUN_TMPDIR retry on EACCES (cmux#60053)."""
+    with bun_install_lock(cwd):
+        fingerprint = bun_install_fingerprint(cwd)
+        stamp = cwd / "node_modules" / BUN_INSTALL_STAMP
+        try:
+            stamped = stamp.read_text(encoding="utf-8").strip()
+        except OSError:
+            stamped = ""
+        if stamped == fingerprint:
+            ok, detail = verify_native_bindings(cwd)
+            if ok:
+                return 0
+            safe_print(
+                f"webviews checks: cached node_modules failed native binding check ({detail}); repairing",
+                flush=True,
+            )
+        code = _run_bun_install(cwd)
+        if code != 0:
+            return code
+        ok, detail = verify_native_bindings(cwd)
+        if not ok:
+            safe_print(
+                f"webviews checks: native binding health check failed ({detail}); "
+                "removing node_modules and retrying clean bun install",
+                flush=True,
+            )
+            shutil.rmtree(cwd / "node_modules", ignore_errors=True)
+            code = _run_bun_install(cwd, force=True)
+            if code != 0:
+                return code
+            ok, detail = verify_native_bindings(cwd)
+            if not ok:
+                safe_print(
+                    f"::error title=webviews native binding::native binding check still failed after clean bun install: {detail}",
+                    flush=True,
+                )
+                return 1
+        _write_install_stamp(cwd, fingerprint)
+        return 0
 
 
 # The base worktree's holder in the temp folder, ~1.1 GB (webviews and its node_modules). A run killed by a timeout,
@@ -665,6 +882,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="", help="the base sha (or ref) to compare with; none charges every red")
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--no-install", action="store_true", help="webviews' node_modules is already installed")
+    parser.add_argument("--install-only", action="store_true",
+                        help="install and verify webviews' node_modules under the shared lock, then exit")
     parser.add_argument("--only", action="append", default=[], metavar="CHECK", help="run only this check (repeat)")
     parser.add_argument("--skip", action="append", default=[], metavar="CHECK", help="leave this check out (repeat)")
     parser.add_argument("--advisory-out", type=Path, default=None,
@@ -685,6 +904,11 @@ def main(argv: list[str] | None = None) -> int:
         checks = [c for c in checks if CHECK_CLASSES[c][0] != "lint" or c in args.only]
     repo = args.repo.resolve()
     webviews = repo / "webviews"
+    if args.install_only:
+        if bun_install(webviews) != 0:
+            safe_print("webviews checks: bun install --frozen-lockfile failed", flush=True)
+            return 1
+        return 0
     if not args.no_install and bun_install(webviews) != 0:
         safe_print("webviews checks: bun install --frozen-lockfile failed", flush=True)
         return 1

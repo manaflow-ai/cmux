@@ -14,6 +14,10 @@ from __future__ import annotations
 
 import sys
 import unittest
+import unittest.mock
+import tempfile
+import subprocess
+import shutil
 import contextlib
 import io
 import os
@@ -135,6 +139,129 @@ class ParallelBaseReruns(unittest.TestCase):
         self.assertGreaterEqual(conc_parallel, 2, "failing base checks must execute concurrently")
         self.assertLess(dt_parallel, dt_serial * 0.7,
                         f"expected parallel ({dt_parallel:.3f}s) faster than serial ({dt_serial:.3f}s)")
+
+class WebviewsBunInstallLockAndNativeBindingTests(unittest.TestCase):
+    """PR #87464 (job 156474101875, runner w44): webviews-checks ran bun install without $CI_TOOLS/bun-install.lock
+    while webviews-typecheck installed into the same webviews/node_modules, leaving vite/rolldown missing its native
+    binding. bun_install() must hold the shared lock, skip redundant installs when stamped + healthy, and auto-repair
+    missing/corrupted native bindings."""
+
+    def test_uses_ci_tools_bun_install_lock_and_falls_back_to_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "webviews"
+            tools = Path(tmp) / "tools"
+            cwd.mkdir()
+            with unittest.mock.patch.dict(os.environ, {"CI_TOOLS": str(tools)}):
+                self.assertEqual(checks.bun_install_lock_path(cwd), tools / "bun-install.lock")
+                with checks.bun_install_lock(cwd) as locked:
+                    self.assertEqual(locked, tools / "bun-install.lock")
+                    self.assertTrue(locked.is_file())
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CI_TOOLS", None)
+                self.assertEqual(checks.bun_install_lock_path(cwd), cwd / ".bun-install.lock")
+
+    def test_stamp_hit_with_healthy_bindings_skips_redundant_bun_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "webviews"
+            (cwd / "node_modules").mkdir(parents=True)
+            (cwd / "package.json").write_text('{"dependencies":{"vite":"npm:@voidzero-dev/vite-plus-core@1.3.0"}}')
+            (cwd / "bun.lock").write_text("{}")
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                (cwd / "node_modules").mkdir(exist_ok=True)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with unittest.mock.patch.dict(os.environ, {"CI_TOOLS": tmp}), \
+                    unittest.mock.patch.object(checks, "_bun_version", return_value="1.4.4"), \
+                    unittest.mock.patch.object(checks, "verify_native_bindings", return_value=(True, "")), \
+                    unittest.mock.patch.object(checks.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(checks.bun_install(cwd), 0)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0], ["bun", "install", "--frozen-lockfile"])
+                self.assertEqual(checks.bun_install(cwd), 0)
+                self.assertEqual(len(calls), 1)
+
+    def test_corrupted_native_binding_triggers_clean_reinstall_auto_repair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "webviews"
+            stale = cwd / "node_modules" / "stale-marker"
+            stale.parent.mkdir(parents=True)
+            stale.write_text("corrupt")
+            (cwd / "package.json").write_text('{"devDependencies":{"vite-plus":"1.3.0"}}')
+            calls = []
+            removed_before_force = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                if "--force" in cmd:
+                    removed_before_force.append(not stale.exists())
+                (cwd / "node_modules").mkdir(exist_ok=True)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            probe_results = iter([
+                (False, "Cannot find native binding. npm has a bug related to optional dependencies"),
+                (True, ""),
+            ])
+            with unittest.mock.patch.dict(os.environ, {"CI_TOOLS": tmp}), \
+                    unittest.mock.patch.object(checks, "_bun_version", return_value="1.4.4"), \
+                    unittest.mock.patch.object(checks, "verify_native_bindings", side_effect=lambda _: next(probe_results)), \
+                    unittest.mock.patch.object(checks.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(checks.bun_install(cwd), 0)
+            self.assertEqual(calls, [
+                ["bun", "install", "--frozen-lockfile"],
+                ["bun", "install", "--frozen-lockfile", "--force"],
+            ])
+            self.assertEqual(removed_before_force, [True])
+            self.assertTrue((cwd / "node_modules" / checks.BUN_INSTALL_STAMP).is_file())
+
+    def test_persistent_missing_native_binding_fails_without_writing_stamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "webviews"
+            cwd.mkdir()
+            (cwd / "package.json").write_text('{"devDependencies":{"vite-plus":"1.3.0"}}')
+
+            def fake_run(cmd, **kwargs):
+                (cwd / "node_modules").mkdir(exist_ok=True)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with unittest.mock.patch.dict(os.environ, {"CI_TOOLS": tmp}), \
+                    unittest.mock.patch.object(checks, "_bun_version", return_value="1.4.4"), \
+                    unittest.mock.patch.object(checks, "verify_native_bindings", return_value=(False, "Cannot find native binding")), \
+                    unittest.mock.patch.object(checks.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(checks.bun_install(cwd), 1)
+            self.assertFalse((cwd / "node_modules" / checks.BUN_INSTALL_STAMP).exists())
+
+    def test_verify_native_bindings_detects_broken_and_healthy_module_with_real_runtime(self):
+        if not (shutil.which("node") or shutil.which("bun")):
+            self.skipTest("no node or bun on PATH")
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "webviews"
+            pkg_dir = cwd / "node_modules" / "oxc-transform-react"
+            pkg_dir.mkdir(parents=True)
+            (cwd / "package.json").write_text('{"devDependencies":{"oxc-transform-react":"0.145.0"}}')
+            (pkg_dir / "package.json").write_text('{"name":"oxc-transform-react","main":"index.js"}')
+            (pkg_dir / "index.js").write_text(
+                'throw new Error("Cannot find native binding. npm has a bug related to optional dependencies");\n'
+            )
+            ok, detail = checks.verify_native_bindings(cwd)
+            self.assertFalse(ok)
+            self.assertIn("Cannot find native binding", detail)
+
+            (pkg_dir / "index.js").write_text("module.exports = { transform: () => ({}) };\n")
+            ok, detail = checks.verify_native_bindings(cwd)
+            self.assertTrue(ok, detail)
+
+    def test_install_only_flag_runs_locked_install_and_exits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "webviews").mkdir()
+            with unittest.mock.patch.object(checks, "bun_install", return_value=0) as inst, \
+                    unittest.mock.patch.object(checks, "run_check", side_effect=AssertionError("should not run checks")):
+                self.assertEqual(checks.main(["--repo", str(repo), "--install-only"]), 0)
+            inst.assert_called_once_with((repo / "webviews").resolve())
+
 
 if __name__ == "__main__":
     unittest.main()
