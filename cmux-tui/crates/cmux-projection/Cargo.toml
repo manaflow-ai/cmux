@@ -10,8 +10,20 @@ description = "Projected folders (RFD 0007): a Mac folder on a Cloud machine, or
 [lints]
 workspace = true
 
+[features]
+# Default includes the localhost NFSv3 server (`nfs`, used by `cmux-projection` on macOS).
+# Callers that only need manifests, overlays, git/S3/peer fetches, or Linux FUSE mounts
+# can opt out of `nfs` to avoid pulling `nfsserve`, `async-trait`, and `tokio` directly.
+default = ["nfs"]
+nfs = ["dep:async-trait", "dep:nfsserve", "dep:tokio"]
+
+[[bin]]
+name = "cmux-projection"
+path = "src/bin/cmux-projection.rs"
+required-features = ["nfs"]
+
 [dependencies]
-cmux-egress = { workspace = true, features = ["blocking"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["blocking"] }
 anyhow.workspace = true
 cmux-process.workspace = true
 bincode = "1.3.3"
@@ -39,9 +51,9 @@ cmux-file-lock.workspace = true
 [target.'cfg(unix)'.dependencies]
 # The overlay served over NFSv3 (nfs.rs), which a Mac mounts from localhost with its own mount_nfs:
 # no kernel or app extension, no prompt.
-async-trait.workspace = true
-nfsserve = "0.11"
-tokio.workspace = true
+async-trait = { workspace = true, optional = true }
+nfsserve = { version = "0.11", optional = true }
+tokio = { version = "1", default-features = false, features = ["macros", "process", "rt-multi-thread", "signal", "sync"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # abi-7-31 (a superset of 7.12): big writes (128 KiB a request, not 4 KiB), the notifier that drops
@@ -49,5 +61,13 @@ tokio.workspace = true
 fuser = { version = "=0.14.0", default-features = false, features = ["abi-7-31"] }
 
 [dev-dependencies]
-cmux-egress = { workspace = true, features = ["blocking", "capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["blocking", "capture"] }
 tempfile = "3"
+
+[[test]]
+name = "git_mount_restart"
+required-features = ["nfs"]
+
+[[test]]
+name = "s3_push"
+required-features = ["nfs"]

@@ -84,9 +84,10 @@ extension WorkspacesList {
         return UIMenu(children: children)
     }
 
-    /// Pin Workspace, Mark Workspace as Read / Unread, Archive Workspace; Appearance (Set Workspace
+    /// Pin Workspace, Mark Workspace as Read / Unread, Archive Workspace; Move to Group…, Remove from
+    /// Group; Appearance (Set Workspace
     /// Color…, Reset Workspace Color, Set Icon…, Remove Icon, Remove All Workspace Colors); Options
-    /// (Clear Workspace Name); Group; Move (Move Workspace Up / Down, to Top /
+    /// (Clear Workspace Name); Move (Move Workspace Up / Down, to Top /
     /// Bottom, Sort Workspaces).
     private func arrangeMenu(_ ws: Workspace, inbox: WorkspaceInbox) -> UIMenu {
         let order = inbox.macOrder(of: ws)
@@ -115,6 +116,10 @@ extension WorkspacesList {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setArchived(ws, !ws.isArchived) }
             })
         }
+        // Move to Group… ▸ and Remove from Group, right after them: the tab grid's More rows
+        // (`WorkspaceGridMenu.groupRows`), in the Mac's row menu where its group rows sit, just
+        // under its everyday actions (`ContextMenuCatalog+Essentials`, `.workspaceRow`).
+        items += groupRows(ws)
         let colors = WorkspaceColor.allCases.map { color in
             WorkspaceColor(stored: ws.colorHex) == color
                 ? action(color.title, "checkmark") { creator.setColor(ws, color) }
@@ -132,7 +137,6 @@ extension WorkspacesList {
                 action("Clear Workspace Name", "textformat") { creator.clearName(ws) },
             ]))
         }
-        if let group = groupFolder(ws) { items.append(group) }
         let container = creator.container(of: ws)
         let sortable = creator.containers(on: ws.macID).contains { $0.count > 1 }
         var move: [UIMenuElement] = []
@@ -206,25 +210,29 @@ extension WorkspacesList {
         return UIMenu(title: "New", image: UIImage(systemName: "plus.square"), children: items)
     }
 
-    /// Group: Move Workspace to Group… (its groups, then Move Workspace to New
-    /// Group) and Remove Workspace from Group.
-    private func groupFolder(_ ws: Workspace) -> UIMenu? {
-        guard creator.canGroup(ws) else { return nil }
-        let choices = creator.groupChoices(for: ws)
-        var move: [UIMenuElement] = choices.map { group in
-            UIAction(title: group.displayName, image: WorkspaceColor(stored: group.color).map(WorkspaceSwatch.uiImage)) { _ in
-                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: group) }
-            }
+    /// Move to Group… (its groups, then Move Workspace to New Group) and Remove from Group: the
+    /// tab grid's More rows, the same words, symbols and steps (`WorkspaceCreator.runGroupRow`).
+    private func groupRows(_ ws: Workspace) -> [UIMenuElement] {
+        guard creator.canGroup(ws) else { return [] }
+        let choices = creator.groupChoices(for: ws).map(WorkspaceGridMenu.Facts.Group.init)
+        return WorkspaceGridMenu.groupRows(choices: choices, isGrouped: ws.group != nil).map { row in
+            menuElement(row) { creator.runGroupRow($0, on: ws) { startNewGroup(ws) } }
         }
-        let newGroup = action(WorkspaceActionCopy.moveToNewGroupTitle, WorkspaceActionCopy.moveToNewGroupSymbol) { startNewGroup(ws) }
-        move.append(choices.isEmpty ? newGroup : UIMenu(options: .displayInline, children: [newGroup]))
-        var items: [UIMenuElement] = [UIMenu(title: WorkspaceActionCopy.moveToGroupTitle, image: UIImage(systemName: WorkspaceActionCopy.moveToGroupSymbol), children: move)]
-        if ws.group != nil {
-            items.append(action(WorkspaceActionCopy.removeFromGroupTitle, WorkspaceActionCopy.removeFromGroupSymbol) {
-                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: nil) }
-            })
+    }
+
+    /// A `WorkspaceGridMenu` row as a UIKit menu row: its action, or its submenu with each later
+    /// section set off inline. VoiceOver reads the row's full words (`Row.spoken`).
+    private func menuElement(_ row: WorkspaceGridMenu.Row, _ run: @escaping (WorkspaceGridMenu.Action) -> Void) -> UIMenuElement {
+        let element: UIMenuElement
+        if let chosen = row.action {
+            element = action(row.title, row.systemImage, destructive: row.isDestructive) { run(chosen) }
+        } else {
+            let sections = row.children.map { $0.map { menuElement($0, run) } }
+            let children: [UIMenuElement] = (sections.first ?? []) + sections.dropFirst().map { UIMenu(options: .displayInline, children: $0) as UIMenuElement }
+            element = UIMenu(title: row.title, image: CmuxSymbol.image(row.systemImage), children: children)
         }
-        return UIMenu(title: "Group", image: UIImage(systemName: "folder"), children: items)
+        if let spoken = row.spoken { element.accessibilityLabel = spoken }
+        return element
     }
 
     /// Close Other Workspaces / Above / Below, over the Mac's sidebar order of

@@ -8,6 +8,8 @@
 job = "linux"
 timeout = 300
 pr_scope = false
+# reads_diff = false: affected_jobs.py check and test_cargo_test_verdict.py inspect the tree, never the diff.
+reads_diff = false
 title = "cmux-tui routed paths and test suites are whole"
 about = "affected_jobs.py check: every file a routed Rust job's crates read is in its workflow's paths; test_cargo_test_verdict.py: the acpmux tests run every acpmux crate"
 inputs = [

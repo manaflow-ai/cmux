@@ -1664,7 +1664,7 @@ where
     let (bulk_tx, bulk_rx) = mpsc::channel(MAX_BUFFERED_MUX_MESSAGES_PER_LANE);
 
     let tracker = Arc::new(crate::mux_lanes::MuxLaneTracker::with_snapshot_resume(
-        crate::client::snapshot_resume_from_env(),
+        crate::mux_resume_order::snapshot_resume_from_env(),
     ));
     let upload = {
         let remote = remote.clone();

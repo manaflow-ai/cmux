@@ -170,8 +170,10 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | another session, `--no-wait --class question` or `block` | a question in its inbox | yes | it answers with `inbox_reply` or the `send` tool; its turn's text stays in its own chat |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
-- `--class question` or `block` always wakes the receiver; `result` (an
-  action, the `--no-wait` default) only from its starter; `fyi` never.
+- Plain agent sends and the MCP `send` tool default to `result` (action).
+  A host pressure warning leaves the class and deadline unchanged. An unrelated
+  idle chat can show `held` until its next turn or the deadline. Use `--class fyi`
+  for a 60-minute deadline or `question` (the `--wait` default) or `block` to wake it now.
 - A `--wait` send that would not wake an idle receiver (`--class result` from
   a session that did not start it) fails at once with exit 1,
   `send.not_woken`: nothing was delivered. `send --status` says `held in its

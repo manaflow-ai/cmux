@@ -16,6 +16,8 @@ impl Hub {
     /// probe problems, and a profile file's display, capability, auth and
     /// sessions data; plus the profile sources' diagnostics.
     pub async fn harnesses_view(&self) -> Value {
+        #[cfg(unix)]
+        self.retry_chief_model().await;
         // Before the config lock: the table reads it with `try_read`.
         let web_modes = self.web_modes();
         let cfg = self.config.read().await;
@@ -97,11 +99,154 @@ impl Hub {
         // The agent and model the person's app picked last for a new chat
         // (`_acpmux/new_chat_picks_set`): a remote device's New Agent Chat
         // starts there, as the app's does.
-        if let Some(picks) = self.person.new_chat_picks() {
+        let picks = self.person.new_chat_picks();
+        let last_agent = picks.as_ref().and_then(|p| p.get("lastAgent")).and_then(Value::as_str);
+        // The person's most used agents, most first, and the logos every New Agent Chat button draws.
+        let top = top_harnesses(&cfg, &chats);
+        let trio = new_chat_trio(&cfg, &top, last_agent);
+        *self.harness_watch.last_trio.lock_or_recover() = Some(trio.clone());
+        view.set("newChatTrio", json!(trio));
+        view.set("topHarnesses", Value::Array(top));
+        if let Some(picks) = picks {
             view.set("lastPicks", picks);
         }
         view
     }
+}
+
+/// The agents a person who has not used three fills the trio from, in this order, after their
+/// last pick and their default: the agents most people start first.
+pub(super) const TRIO_DEFAULTS: &[&str] =
+    &["claude", "codex", "gemini", "cursor", "opencode", "amp", "copilot", "grok", "qwen"];
+
+/// Whether the picker can start `name` now: configured, not a terminal harness, not unavailable.
+fn startable(cfg: &Config, name: &str) -> bool {
+    cfg.harnesses.get(name).is_some_and(|p| p.kind != crate::config::HarnessKind::Terminal)
+        && !cfg.unavailable.contains_key(name)
+}
+
+/// `newChatTrio`: the up to three harness ids whose logos a New Agent Chat button draws, most
+/// first. The person's most used (`top`), then their last pick and the configured default, then
+/// [`TRIO_DEFAULTS`] (by profile id, else the first profile of that family), each only when the
+/// picker can start it, and one per logo: two profiles drawing one brand (Codex, ChatGPT) take
+/// one slot. A person with one agent installed gets one id; none, an empty list.
+pub(super) fn new_chat_trio(cfg: &Config, top: &[Value], last_agent: Option<&str>) -> Vec<String> {
+    // A profile's logo: its family's brand, else its own id's, else its family (an unbranded family's
+    // profiles draw one icon or monogram: one slot).
+    let brand = |name: &str| -> String {
+        let family = cfg.harnesses.get(name).map(|p| crate::config::derive_family(name, p));
+        family
+            .as_deref()
+            .and_then(crate::chats::brand::brand_for)
+            .or_else(|| crate::chats::brand::brand_for(name))
+            .map(str::to_owned)
+            .or(family)
+            .unwrap_or_else(|| name.to_owned())
+    };
+    let by_family = |family: &str| -> Option<String> {
+        if startable(cfg, family) {
+            return Some(family.to_owned());
+        }
+        cfg.harnesses
+            .iter()
+            .find(|(name, p)| {
+                crate::config::derive_family(name, p) == family && startable(cfg, name)
+            })
+            .map(|(name, _)| name.clone())
+    };
+    let used = top.iter().filter_map(|r| r["harness"].as_str().map(str::to_owned));
+    let picked =
+        [last_agent, cfg.default_harness.as_deref()].into_iter().flatten().map(str::to_owned);
+    let defaults = TRIO_DEFAULTS.iter().filter_map(|f| by_family(f));
+    let mut trio: Vec<String> = Vec::new();
+    let mut brands: Vec<String> = Vec::new();
+    for name in used.chain(picked).chain(defaults) {
+        if trio.len() == TOP_HARNESSES {
+            break;
+        }
+        if !startable(cfg, &name) || trio.contains(&name) {
+            continue;
+        }
+        let b = brand(&name);
+        if !brands.contains(&b) {
+            brands.push(b);
+            trio.push(name);
+        }
+    }
+    trio
+}
+
+/// At most this many `topHarnesses` rows: the New Agent Chat buttons draw three logos.
+pub(super) const TOP_HARNESSES: usize = 3;
+
+/// `topHarnesses`: the person's most used agents, most first, from the chats this daemon keeps
+/// (nothing leaves the device but the counts, as `lastPicks` does). Counts only the person's own
+/// chats: the app made it, or an agent opened it for them (`host_level::starts_as_persons`); a
+/// sub-session, a Chief's own session (`wait_start`), a compactor node (`throwaway`) or a script's
+/// chat is not a pick. Profiles of one family count as one, under the family's most used profile,
+/// so two Claude profiles never draw the same logo twice. Only a harness the picker can start now
+/// (configured, not terminal, not unavailable). Ties go to the newest chat, then the id.
+/// Each row: `{harness, family, chats, lastUsedMs}`; empty for a new person.
+pub(super) fn top_harnesses(
+    cfg: &Config,
+    chats: &HashMap<String, Vec<Arc<Session>>>,
+) -> Vec<Value> {
+    struct Family {
+        family: String,
+        chats: usize,
+        last: u64,
+        best: (usize, u64, String),
+    }
+    let mut families: HashMap<String, Family> = HashMap::new();
+    for (name, sessions) in chats {
+        let Some(profile) = cfg.harnesses.get(name) else { continue };
+        if profile.kind == crate::config::HarnessKind::Terminal
+            || cfg.unavailable.contains_key(name)
+        {
+            continue;
+        }
+        let (mut count, mut last) = (0usize, 0u64);
+        for s in sessions {
+            let m = s.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let persons = super::host_level::starts_as_persons(
+                m.created_by.as_ref(),
+                true,
+                m.opened_for_person,
+            );
+            if persons && m.subsession.is_none() && !m.wait_start && !m.throwaway {
+                count += 1;
+                last = last.max(m.updated_at);
+            }
+        }
+        if count == 0 {
+            continue;
+        }
+        let family = crate::config::derive_family(name, profile);
+        let entry = families.entry(family.clone()).or_insert_with(|| Family {
+            family,
+            chats: 0,
+            last: 0,
+            best: (0, 0, String::new()),
+        });
+        entry.chats += count;
+        entry.last = entry.last.max(last);
+        // The family's most used profile names it; ties to the newest, then the first id.
+        let (best_count, best_last, best_name) = &entry.best;
+        let better =
+            (count, last).cmp(&(*best_count, *best_last)).then_with(|| best_name.cmp(name));
+        if best_name.is_empty() || better.is_gt() {
+            entry.best = (count, last, name.clone());
+        }
+    }
+    let mut ranked: Vec<Family> = families.into_values().collect();
+    ranked.sort_by(|a, b| {
+        b.chats.cmp(&a.chats).then(b.last.cmp(&a.last)).then_with(|| a.best.2.cmp(&b.best.2))
+    });
+    ranked
+        .into_iter()
+        .take(TOP_HARNESSES)
+        .map(|f| json!({"harness": f.best.2, "family": f.family, "chats": f.chats, "lastUsedMs": f.last}))
+        .collect()
 }
 
 impl Hub {

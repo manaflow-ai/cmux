@@ -9,22 +9,8 @@ extension AgentPaneView {
     /// Keeps this view's page clear until its next frame; `drawn` runs then, in the transaction that shows it.
     /// A page whose frame is never reported (a hung web process) shows after `limit` all the same.
     /// `overPicture`: the page's picture stands in under this view until then, so the chat's ground stays out too.
-    public func hideMovedPage(limit: Duration = .seconds(3), overPicture: Bool = false, until drawn: @escaping () -> Void) {
-        pageContent.alphaValue = 0
-        if overPicture { ground.isHidden = true }
-        let deadline = DemandTimer(owner: "newTab.moveCover.deadline")
-        deadline.schedule(after: limit) { @MainActor [weak self] in
-            withExtendedLifetime(deadline) {}
-            self?.revealMovedPage()
-        }
-        redraw.afterNextFrame { [weak self] in
-            deadline.cancel()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            self?.revealMovedPage()
-            drawn()
-            CATransaction.commit()
-        }
+    public func hideMovedPage(limit: Duration = .seconds(3), overPicture: Bool = false, requiringFrame: Bool = false, until drawn: @escaping () -> Void) {
+        AgentPaneNewTabOwedFrame.hideMovedPage(on: self, limit: limit, overPicture: overPicture, requiringFrame: requiringFrame, until: drawn)
     }
 
     /// Holds any unpainted Chromium page outside the window over `launchImageView` until painted so see-through text never overlaps the saved picture.

@@ -28,9 +28,11 @@ Rules:
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 MANIFEST = "schemas/surface-materials/surface-materials.json"
@@ -255,6 +257,28 @@ def native_materials(text: str) -> set[str]:
     return found
 
 
+_SM_SWIFT_PATHS: list[tuple[str, str]] | None = None
+
+
+def _scan_native_materials_slice(args: tuple[int, int]) -> list[tuple[int, str, set[str]]]:
+    assert _SM_SWIFT_PATHS is not None
+    start, stride = args
+    swift_paths = _SM_SWIFT_PATHS
+    out: list[tuple[int, str, set[str]]] = []
+    for pos in range(start, len(swift_paths), stride):
+        rel, full = swift_paths[pos]
+        with open(full, "rb") as fh:
+            raw = fh.read()
+        if (b"Glass" not in raw and b".glassEffect(" not in raw and b"CardSurfaceView(" not in raw
+                and b"NSVisualEffectView(" not in raw and b"FindPillView(" not in raw
+                and b"OverlaySurfaceView(" not in raw):
+            continue
+        materials = native_materials(raw.decode("utf-8", errors="replace"))
+        if materials:
+            out.append((pos, rel, materials))
+    return out
+
+
 def check(root: Path) -> list[str]:
     errors: list[str] = []
     manifest_path = root / MANIFEST
@@ -279,16 +303,34 @@ def check(root: Path) -> list[str]:
                     rel = os.path.relpath(full, sources_str).replace(os.sep, "/")
                     swift_paths.append((rel, full))
         swift_paths.sort()
-        for rel, full in swift_paths:
-            with open(full, "rb") as fh:
-                raw = fh.read()
-            if (b"Glass" not in raw and b".glassEffect(" not in raw and b"CardSurfaceView(" not in raw
-                    and b"NSVisualEffectView(" not in raw and b"FindPillView(" not in raw
-                    and b"OverlaySurfaceView(" not in raw):
-                continue
-            materials = native_materials(raw.decode("utf-8", errors="replace"))
-            if materials:
-                seen[rel] = materials
+        global _SM_SWIFT_PATHS
+        prev_paths = _SM_SWIFT_PATHS
+        _SM_SWIFT_PATHS = swift_paths
+        try:
+            workers = min(os.cpu_count() or 1, 8)
+            if (
+                len(swift_paths) >= 256
+                and workers >= 2
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_native_materials_slice", None) is _scan_native_materials_slice
+            ):
+                slices = [(w, workers) for w in range(workers)]
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        parts = pool.map(_scan_native_materials_slice, slices)
+                        pool.close()
+                        pool.join()
+                except (OSError, ValueError):
+                    parts = [_scan_native_materials_slice((0, 1))]
+            else:
+                parts = [_scan_native_materials_slice((0, 1))]
+        finally:
+            _SM_SWIFT_PATHS = prev_paths
+        ordered = [entry for part in parts for entry in part]
+        ordered.sort(key=lambda entry: entry[0])
+        for _, rel, materials in ordered:
+            seen[rel] = materials
 
     for rel, materials in seen.items():
         kind = native.get(rel)

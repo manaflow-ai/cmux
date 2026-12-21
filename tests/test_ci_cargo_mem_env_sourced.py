@@ -36,6 +36,9 @@ from typing import Any, Iterator, Mapping
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_CARGO_TOKEN = re.compile(r"""c["'\\\r\n]*a["'\\\r\n]*r["'\\\r\n]*g["'\\\r\n]*o""")
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import runs_on_labels  # noqa: E402
@@ -87,6 +90,8 @@ def cargo_subcommand(words: list[str]) -> str | None:
 
 def heavy_cargo(run: str) -> list[str]:
     """The heavy cargo subcommands `run` may run."""
+    if "cargo" not in run and _CARGO_TOKEN.search(run) is None:
+        return []
     found = []
     for invocation in shell_invocations.may_run(run):
         if invocation.words and invocation.words[0].rsplit("/", 1)[-1] == "cargo":
@@ -155,7 +160,7 @@ def _node(mapping: yaml.Node | None, key: str) -> yaml.Node | None:
 
 def run_lines(text: str, steps_path: tuple[str, ...]) -> dict[tuple[str, int], int]:
     """(job id or '', step index) -> the 1-based file line of that step's `run:` text's first line."""
-    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    root = yaml.compose(text, Loader=_YAML_SAFE_LOADER)
     out: dict[tuple[str, int], int] = {}
 
     def steps_of(owner: yaml.Node | None, key: str) -> None:
@@ -250,27 +255,37 @@ def sparse_problems(job: Mapping[str, Any], sourced: list[tuple[int, str]], wher
 def problems(root: Path = ROOT) -> list[str]:
     workflow_dir = root / ".github" / "workflows"
     paths = sorted(workflow_dir.glob("*.y*ml"))
+    path_by_name = {p.name: p for p in paths}
     documents = {p.name: workflow_jobs.document(p) for p in paths}
-    texts = {p.name: p.read_text(encoding="utf-8") for p in paths}
     workflows = workflow_jobs.Workflows(documents)
     out: list[str] = []
     actions: dict[str, list[str]] = {}
     action_sources: dict[str, list[str]] = {}
+    action_runs: dict[str, tuple[str, Path, Mapping[str, Any]]] = {}
 
-    def sourced_by_action(action: str) -> list[str]:
-        if action not in action_sources:
-            found: list[str] = []
+    def _load_action(action: str) -> tuple[str, Path, Mapping[str, Any]] | None:
+        if action not in action_runs:
             for file_name in ("action.yml", "action.yaml"):
                 path = root / action / file_name
                 if path.is_file():
-                    runs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("runs") or {}
-                    found = [m for _, step in _steps(runs) for m in SOURCED_PATH.findall(step["run"])]
+                    text = path.read_text(encoding="utf-8")
+                    runs = (yaml.load(text, Loader=_YAML_SAFE_LOADER) or {}).get("runs") or {}
+                    action_runs[action] = (file_name, path, runs)
                     break
-            action_sources[action] = found
+        return action_runs.get(action)
+
+    def sourced_by_action(action: str) -> list[str]:
+        if action not in action_sources:
+            loaded = _load_action(action)
+            if loaded is not None:
+                _, _, runs = loaded
+                action_sources[action] = [m for _, step in _steps(runs) for m in SOURCED_PATH.findall(step["run"])]
+            else:
+                action_sources[action] = []
         return action_sources[action]
 
     for name, document in documents.items():
-        lines = run_lines(texts[name], ("jobs",))
+        lines: dict[tuple[str, int], int] | None = None
         for job_id, job in (document.get("jobs") or {}).items():
             if not isinstance(job, Mapping):
                 continue
@@ -292,6 +307,8 @@ def problems(root: Path = ROOT) -> list[str]:
                     why = capped_labels(job, name, workflows, root)
                 if not why:
                     break
+                if lines is None:
+                    lines = run_lines(path_by_name[name].read_text(encoding="utf-8"), ("jobs",))
                 line = lines.get((str(job_id), index), 0) + (first_cargo_line(step["run"]) or 0)
                 out.append(
                     f".github/workflows/{name}:{line}: job {job_id}, step {step_label(step, index)!r} {problem}; its "
@@ -303,19 +320,17 @@ def problems(root: Path = ROOT) -> list[str]:
                     for action in locals_:
                         actions.setdefault(action.rstrip("/"), []).append(f"{name} job {job_id}")
     for action, users in sorted(actions.items()):
-        for file_name in ("action.yml", "action.yaml"):
-            path = root / action / file_name
-            if path.is_file():
-                break
-        else:
+        loaded = _load_action(action)
+        if loaded is None:
             continue
-        text = path.read_text(encoding="utf-8")
-        runs = (yaml.safe_load(text) or {}).get("runs") or {}
-        lines = run_lines(text, ("runs",))
+        file_name, path, runs = loaded
+        lines = None
         for index, step in _steps(runs):
             problem = step_problem(step["run"])
             if problem is None:
                 continue
+            if lines is None:
+                lines = run_lines(path.read_text(encoding="utf-8"), ("runs",))
             out.append(
                 f"{action}/{file_name}:{lines.get(('', index), 0) + (first_cargo_line(step['run']) or 0)}: step {step_label(step, index)!r} {problem}; it is "
                 f"used by {users[0]} (+{len(users) - 1} more), whose runs-on can be memory-capped. Fix: add `{FIX}` "

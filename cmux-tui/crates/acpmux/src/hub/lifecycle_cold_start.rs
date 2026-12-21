@@ -485,8 +485,7 @@ impl Hub {
         let supports_resume = init
             .pointer("/agentCapabilities/sessionCapabilities/resume")
             .is_some_and(|v| !v.is_null());
-        let steering = super::steer_end::init_supports_steering(&init);
-        session.steering.store(steering, Ordering::SeqCst);
+        let steering = super::steer_end::record_init_steering(session, &init);
         {
             let mut m = session.meta.lock().unwrap();
             m.agent_info = init.get("agentInfo").cloned();

@@ -1,10 +1,12 @@
 //! A memory node has no tools, files or agent history. For a plain Morph
 //! Ultra route, submit its two messages to the same OpenCode or Pi provider over
-//! pooled HTTPS. Only CompactModel calls come here. Descriptions, judges,
-//! reviews and turns continue to use their own harnesses.
+//! pooled HTTPS. A Pi memory review may use its own verified account
+//! through the same budget. It never borrows a picked summary route.
 
 mod budget;
 mod provider;
+mod review;
+pub use review::ReviewAccount;
 #[cfg(test)]
 mod tests;
 
@@ -89,7 +91,14 @@ impl AcpmuxCompactor {
     }
 }
 
-type Resolve = dyn Fn(&AcpmuxCompactor, &str) -> Result<Option<Provider>, ModelError> + Send + Sync;
+#[derive(Clone, Copy)]
+enum Purpose {
+    Summary,
+    PiReview,
+}
+
+type Resolve =
+    dyn Fn(&AcpmuxCompactor, &str, Purpose) -> Result<Option<Provider>, ModelError> + Send + Sync;
 
 pub(super) struct Morph {
     model: String,
@@ -121,7 +130,7 @@ struct Stats {
 impl Morph {
     fn configured(
         owner: &AcpmuxCompactor,
-        load: impl Fn(&AcpmuxCompactor, &str) -> Result<Option<Provider>, ModelError>
+        load: impl Fn(&AcpmuxCompactor, &str, Purpose) -> Result<Option<Provider>, ModelError>
         + Send
         + Sync
         + 'static,
@@ -135,7 +144,10 @@ impl Morph {
         {
             return None;
         }
-        let model = spec.model.as_deref()?;
+        Self::for_model(owner, spec.model.as_deref()?, Box::new(load))
+    }
+
+    fn for_model(owner: &AcpmuxCompactor, model: &str, resolve: Box<Resolve>) -> Option<Self> {
         let id = model
             .strip_prefix("direct:")
             .unwrap_or(model)
@@ -146,10 +158,10 @@ impl Morph {
             .for_model(id, owner.slots.lock().max_active)?;
         Some(Self {
             model: model.to_owned(),
-            resolve: Box::new(load),
+            resolve,
             agent: ureq::AgentBuilder::new()
                 .redirects(0)
-                .timeout(spec.timeout)
+                .timeout(owner.spec.timeout)
                 .build(),
             budget,
             generation: AtomicU64::new(0),
@@ -209,7 +221,23 @@ impl Morph {
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
-        let profile = (self.resolve)(owner, &self.model);
+        let mut profile = (self.resolve)(owner, &self.model, Purpose::Summary);
+        // A single inconclusive read (e.g. a busy OpenCode account DB)
+        // would park the node as a setup error. For an explicit API pick
+        // verify the whole profile again before pausing. Don't carry a
+        // decision or credentials across checks, or retry an HTTP attempt.
+        if self.model.starts_with("direct:") {
+            for delay in [50, 150] {
+                if !matches!(profile, Ok(None)) || !current() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(delay));
+                if !current() {
+                    return changed();
+                }
+                profile = (self.resolve)(owner, &self.model, Purpose::Summary);
+            }
+        }
         if !current() {
             return changed();
         }
@@ -227,7 +255,7 @@ impl Morph {
                 Ok(mut permit) => {
                     let body = messages(&self.model, request, followups);
                     sent = true;
-                    self.send(provider, body, &mut permit, &mut charge, &mut served_model)
+                    self.send(&provider, body, &mut permit, &mut charge, &mut served_model)
                 }
             },
         };
@@ -278,7 +306,7 @@ impl Morph {
 
     fn send(
         &self,
-        provider: Provider,
+        provider: &Provider,
         body: Value,
         permit: &mut budget::Permit<'_>,
         charge: &mut Option<Charge>,

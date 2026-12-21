@@ -281,7 +281,9 @@ export function AddAccountPanel({
         : way === "token"
           ? t("picker.addName.token")
           : t("picker.addName.key", { brand });
-  const id = accountIdFor(name.trim(), defaultName, existing);
+  const showLabelField = way === "key" || way === "token";
+  const effectiveName = showLabelField ? name.trim() : "";
+  const id = accountIdFor(effectiveName, defaultName, existing);
   const folder = `~/.cmux/accounts/${id}`;
   const choices: { way: Way; title: string; detail: string }[] = ways.map((value) =>
     value === "new"
@@ -344,7 +346,7 @@ export function AddAccountPanel({
       session.start(
         family as InPlaceFamily,
         null,
-        name.trim() || defaultName,
+        defaultName,
         () => addRoute(),
         family === "codex" ? "browser" : undefined,
       );
@@ -357,7 +359,7 @@ export function AddAccountPanel({
       id,
       kind: way === "key" ? "direct-api-key" : way === "token" ? CLAUDE_TOKEN_KIND : "direct-subscription",
       family,
-      name: name.trim() || defaultName,
+      name: effectiveName || defaultName,
     };
     if (way === "new") account.accountHome = folder;
     // A second ChatGPT login shares the CLI's conversations, so routing can move a chat onto it.
@@ -576,7 +578,7 @@ export function AddAccountPanel({
             </span>
           </div>
         )}
-        {way !== "login" && (
+        {showLabelField && (
           <div className="acpmux-add-account-fields">
             <label className="acpmux-add-account-field">
               <span className="acpmux-add-account-field-head">

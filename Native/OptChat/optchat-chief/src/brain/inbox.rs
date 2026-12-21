@@ -27,7 +27,9 @@ impl Brain {
             } => {
                 self.daemon = Some(port);
                 self.reconnect = Some(reconnect);
-                if self.state.conversation.as_deref() != Some(conversation.id.as_str()) {
+                let same_conversation =
+                    self.state.conversation.as_deref() == Some(conversation.id.as_str());
+                if !same_conversation {
                     if let Some(old) = self.state.conversation.take() {
                         // A new conversation (the owner's store was made
                         // again): its seqs start over, so the old counters
@@ -65,6 +67,10 @@ impl Brain {
                     self.save();
                 }
                 self.summary = Some(conversation);
+                self.resolve_inbox_owner(same_conversation);
+                if self.daemon.is_none() {
+                    return;
+                }
                 self.reconcile_home_approvals();
                 self.prune_floors();
                 self.post_notices();
@@ -76,8 +82,12 @@ impl Brain {
                 if self.state.turn.is_some() && self.turn_side().is_none() {
                     self.set_typing(true);
                 }
+                let resumed = self.clear_usage_limit_hold_if_engine_changed();
                 self.catch_up();
                 self.describe_pending();
+                if resumed {
+                    self.maybe_start_turn();
+                }
                 // After the catch-up: a waiting message has started its turn.
                 self.prewarm_next_turn();
             }
@@ -507,13 +517,13 @@ impl Brain {
                 .filter(|id| *id != cmux_chief::rules::USER_LOCAL);
             // `from`, `images`, `files`, `remote`: content-free flags for
             // product analytics (analytics/catalog.rs).
-            let from = message_from(summary, &message);
+            let sender = self.settings.membership.agent_sender(summary, &message);
+            let from = message_from(summary, &message, sender.is_some());
             self.trace.emit(
                 "usage.message",
                 serde_json::json!({"id": message.id, "person": person, "from": from,
                     "images": has_images, "files": has_files, "remote": remote.is_some(), "side": false}),
             );
-            let sender = self.settings.membership.agent_sender(summary, &message);
             let relay = sender
                 .as_ref()
                 .filter(|s| self.chief.trusts_agent(&s.name))
@@ -561,7 +571,11 @@ impl Brain {
                 .insert(message.id.clone(), message.created_at.clone());
             // A synchronous refusal or waiter-start failure can close the
             // obligation inside queue_with_images. Register it first.
-            self.await_reply(&message, &text);
+            // A relay can intentionally end silently. The person's
+            // watchdog must never turn a report into an owner request.
+            if sender.is_none() {
+                self.await_reply(&message, &text, !owner_msg && !lifts_floor);
+            }
             self.queue_with_images(
                 logged,
                 images,
@@ -571,6 +585,7 @@ impl Brain {
                     remote,
                     // An approver's word counts as the owner's (rights.rs).
                     requires_approval: !owner_msg && !lifts_floor,
+                    report: sender.is_some(),
                     relay,
                 },
             );
@@ -722,7 +737,11 @@ impl Brain {
 pub(super) fn message_from(
     summary: &cmux_conversation::Summary,
     message: &cmux_conversation::Message,
+    agent: bool,
 ) -> &'static str {
+    if agent {
+        return "agent";
+    }
     match summary
         .participants
         .iter()

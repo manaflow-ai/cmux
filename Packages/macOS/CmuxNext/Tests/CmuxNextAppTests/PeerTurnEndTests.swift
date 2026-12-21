@@ -154,7 +154,7 @@ struct PeerTurnEndTests {
         await settings.reload()
         let keepAwake = KeepAwakeService()
         Self.kept.append(keepAwake) // its power-source monitor has an unretained context: never freed in this process
-        keepAwake.start(settings: settings, store: DaemonStore())
+        keepAwake.start(settings: settings, store: DaemonStore(), hasWorkingChat: { turns.hasWorkingSession })
         await LargeSessionFixture.drainMain()
 
         // Thirty machines' agents work; this Mac's are idle (one shares a session id with a peer's row).

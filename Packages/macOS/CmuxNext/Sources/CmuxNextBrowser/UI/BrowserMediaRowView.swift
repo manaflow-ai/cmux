@@ -134,7 +134,7 @@ public final class BrowserMediaRowView: NSView {
     private func update() {
         playPause.setIcon(media.isPlaying ? .browserTabPause : .browserTabPlay, label: media.isPlaying ? Strings.mediaPause : Strings.mediaPlay)
         mute.setIcon(media.isMuted ? .browserTabMuted : .browserTabAudio, label: media.isMuted ? Strings.mediaUnmute : Strings.mediaMute)
-        pictureInPicture.isHidden = !media.isVideo || !offersPictureInPicture()
+        pictureInPicture.isHidden = !media.canPictureInPicture || !offersPictureInPicture()
         pictureInPicture.setIcon(Self.pictureInPictureIcon,
                                  label: media.isPictureInPicture ? Strings.mediaExitPictureInPicture : Strings.mediaPictureInPicture)
     }

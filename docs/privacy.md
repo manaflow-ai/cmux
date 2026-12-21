@@ -545,6 +545,9 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `get.docker.com` | identifier | the Docker installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks Docker, the app never fetches it |
 | `mise.run` | identifier | the mise installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks mise, the app never fetches it |
 | `install.determinate.systems` | identifier | the Nix installer URL written into a migrated Nix project's Cloud machine setup line; the machine runs it when it lacks Nix, the app never fetches it |
+| `app.primeintellect.ai` | identifier | the Prime Agent installer URL written into the Harnesses Install terminal command (`app.primeintellect.ai/prime-agent/install.sh`); your shell runs it when you click Install, the app itself never fetches it |
+| `nodejs.org` | identifier | the Node.js LTS archive URL written into the Harnesses Install terminal command (`nodejs.org/dist/...`) when npm is missing; your shell fetches and checksum-verifies it when you click Install, the app itself never fetches it |
+| `omp.sh` | identifier | the Oh My Pi (`omp`) installer URL written into the Harnesses Install terminal command (`omp.sh/install`); your shell runs it when you click Install, the app itself never fetches it |
 | `get.jetify.com` | identifier | the devbox installer URL written into a migrated devbox project's Cloud machine setup line; the app never fetches it |
 | `dot.net` | identifier | the .NET installer URL written into a Cloud machine setup line when a migrated devcontainer names the dotnet feature; the app never fetches it |
 | `aka.ms` | identifier | the Azure CLI installer URL written into a Cloud machine setup line when a migrated devcontainer names the azure-cli feature; the app never fetches it |

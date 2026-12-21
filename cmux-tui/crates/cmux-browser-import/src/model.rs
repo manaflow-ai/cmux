@@ -167,7 +167,7 @@ impl Extension {
     }
 
     /// Decodes the shape [`Extension::to_json`] writes (the app sends imported ones back for
-    /// [`crate::extension_plan::install_plan`]).
+    /// `crate::extension_plan::install_plan`).
     pub fn from_json(value: &Value) -> Option<Extension> {
         let object = value.as_object()?;
         let text = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);

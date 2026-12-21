@@ -28,6 +28,8 @@ public final class Workspace implements WireValue {
     private final Field<String> key;
     /** What the workspace is. */
     private final Field<WorkspaceKind> kind;
+    /** workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only. */
+    private final Field<String> label;
     /** The person marked the workspace unread. */
     private final Field<Boolean> markedUnread;
     private final String name;
@@ -61,6 +63,7 @@ public final class Workspace implements WireValue {
         this.keepAwake = builder.keepAwake;
         this.key = builder.key;
         this.kind = builder.kind;
+        this.label = builder.label;
         this.markedUnread = builder.markedUnread;
         if (!builder.nameSet) throw new IllegalArgumentException("name is required");
         this.name = Wire.nonNull(builder.name, "name");
@@ -89,6 +92,7 @@ public final class Workspace implements WireValue {
     public Field<Boolean> keepAwake() { return keepAwake; }
     public Field<String> key() { return key; }
     public Field<WorkspaceKind> kind() { return kind; }
+    public Field<String> label() { return label; }
     public Field<Boolean> markedUnread() { return markedUnread; }
     public String name() { return name; }
     public Field<String> nameRevision() { return nameRevision; }
@@ -140,6 +144,10 @@ public final class Workspace implements WireValue {
         Object rawKind = Wire.optional(object, "kind");
         if (!Wire.isMissing(rawKind)) {
             builder.kind(WorkspaceKind.fromWire(rawKind));
+        }
+        Object rawLabel = Wire.optional(object, "label");
+        if (!Wire.isMissing(rawLabel)) {
+            builder.label(rawLabel == null ? null : Wire.string(rawLabel, "Workspace.label"));
         }
         Object rawMarkedUnread = Wire.optional(object, "marked_unread");
         if (!Wire.isMissing(rawMarkedUnread)) {
@@ -201,6 +209,7 @@ public final class Workspace implements WireValue {
         Wire.put(object, "keep_awake", keepAwake);
         Wire.put(object, "key", key);
         Wire.put(object, "kind", kind);
+        Wire.put(object, "label", label);
         Wire.put(object, "marked_unread", markedUnread);
         Wire.put(object, "name", name);
         Wire.put(object, "name_revision", nameRevision);
@@ -219,11 +228,11 @@ public final class Workspace implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Workspace that)) return false;
-        return Objects.equals(active, that.active) && Objects.equals(app, that.app) && Objects.equals(color, that.color) && Objects.equals(group, that.group) && Objects.equals(h, that.h) && Objects.equals(icon, that.icon) && Objects.equals(id, that.id) && Objects.equals(keepAwake, that.keepAwake) && Objects.equals(key, that.key) && Objects.equals(kind, that.kind) && Objects.equals(markedUnread, that.markedUnread) && Objects.equals(name, that.name) && Objects.equals(nameRevision, that.nameRevision) && Objects.equals(nameSource, that.nameSource) && Objects.equals(pinned, that.pinned) && Objects.equals(recovered, that.recovered) && Objects.equals(resourceId, that.resourceId) && Objects.equals(screenGroups, that.screenGroups) && Objects.equals(screens, that.screens) && Objects.equals(shortId, that.shortId) && Objects.equals(title, that.title) && Objects.equals(unreadCount, that.unreadCount);
+        return Objects.equals(active, that.active) && Objects.equals(app, that.app) && Objects.equals(color, that.color) && Objects.equals(group, that.group) && Objects.equals(h, that.h) && Objects.equals(icon, that.icon) && Objects.equals(id, that.id) && Objects.equals(keepAwake, that.keepAwake) && Objects.equals(key, that.key) && Objects.equals(kind, that.kind) && Objects.equals(label, that.label) && Objects.equals(markedUnread, that.markedUnread) && Objects.equals(name, that.name) && Objects.equals(nameRevision, that.nameRevision) && Objects.equals(nameSource, that.nameSource) && Objects.equals(pinned, that.pinned) && Objects.equals(recovered, that.recovered) && Objects.equals(resourceId, that.resourceId) && Objects.equals(screenGroups, that.screenGroups) && Objects.equals(screens, that.screens) && Objects.equals(shortId, that.shortId) && Objects.equals(title, that.title) && Objects.equals(unreadCount, that.unreadCount);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(active, app, color, group, h, icon, id, keepAwake, key, kind, markedUnread, name, nameRevision, nameSource, pinned, recovered, resourceId, screenGroups, screens, shortId, title, unreadCount); }
+    public int hashCode() { return Objects.hash(active, app, color, group, h, icon, id, keepAwake, key, kind, label, markedUnread, name, nameRevision, nameSource, pinned, recovered, resourceId, screenGroups, screens, shortId, title, unreadCount); }
 
     @Override
     public String toString() { return "Workspace" + toWire(); }
@@ -241,6 +250,7 @@ public final class Workspace implements WireValue {
         private Field<Boolean> keepAwake = Field.omitted();
         private Field<String> key = Field.omitted();
         private Field<WorkspaceKind> kind = Field.omitted();
+        private Field<String> label = Field.omitted();
         private Field<Boolean> markedUnread = Field.omitted();
         private String name;
         private boolean nameSet;
@@ -296,6 +306,10 @@ public final class Workspace implements WireValue {
         }
         public Builder kind(WorkspaceKind value) {
             this.kind = Field.of(value);
+            return this;
+        }
+        public Builder label(String value) {
+            this.label = Field.ofNullable(value);
             return this;
         }
         public Builder markedUnread(Boolean value) {

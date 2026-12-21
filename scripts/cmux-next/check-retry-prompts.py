@@ -31,7 +31,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
+import threading
 import re
 import subprocess
 import sys
@@ -145,17 +147,29 @@ def tracked(root: Path) -> list[str]:
     if not names:  # not a git tree (an exported copy): walk it
         names = [p.relative_to(root).as_posix() for pre in SURFACES if (root / pre).is_dir()
                  for p in (root / pre).rglob("*") if p.is_file()]
-    return sorted(n for n in names if (root / n).is_file())
+    root_str = str(root)
+    return sorted(n for n in names if os.path.isfile(os.path.join(root_str, n)))
+
+
+_RETRY_STEMS_B = (b"again", b"retry", b"re-try", b"reload", b"reconnect")
+_KEY_TOKEN_B = re.compile(rb"[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+")
 
 
 def retry_keys(root: Path, files: list[str]) -> set[str]:
     """Every string-table key whose English value asks for a retry."""
     keys: set[str] = set()
+    root_str = str(root)
     for path in files:
         if not path.endswith(STRING_TABLE):
             continue
         try:
-            strings = json.loads((root / path).read_text(encoding="utf-8")).get("strings", {})
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
+            if b"\\u" not in raw_b:
+                low_b = raw_b.lower()
+                if not any(stem in low_b for stem in _RETRY_STEMS_B):
+                    continue
+            strings = json.loads(raw_b.decode("utf-8")).get("strings", {})
         except (OSError, ValueError, AttributeError):
             continue
         for key, entry in strings.items():
@@ -175,7 +189,8 @@ def strip_comments(source: str) -> str:
     if "/*" in source:
         source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
     if "//" in source:
-        source = LINE_COMMENT_ML.sub(r"\1", source)
+        sub = LINE_COMMENT_ML.sub
+        source = "\n".join(sub(r"\1", line) if "//" in line else line for line in source.split("\n"))
     return source
 
 
@@ -365,7 +380,7 @@ def has_default_value_after(lines: list[str], i: int) -> bool:
 
 _RETRY_STEMS = ("again", "retry", "re-try", "reload", "reconnect")
 # A dotted/hyphenated key can only match a string literal (quotes) or JSX text (>...<).
-_KEY_TOKEN = re.compile(r"""(?:["'`]|>\s*)([A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+)(?:["'`]|\s*<)""")
+_KEY_TOKEN = re.compile(r"[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+")
 
 
 def _scan_lines(path: str, raw_text: str, keys: set[str], has_words: bool, has_keys: bool) -> tuple[list[Site], int]:
@@ -382,7 +397,7 @@ def _scan_lines(path: str, raw_text: str, keys: set[str], has_words: bool, has_k
         if has_words:
             low = line.lower()
             line_hit = any(stem in low for stem in _RETRY_STEMS)
-        if not line_hit and has_keys and "." in line:
+        if not line_hit and has_keys and ("." in line or "-" in line):
             line_hit = not keys.isdisjoint(_KEY_TOKEN.findall(line))
         if not line_hit:
             continue
@@ -412,7 +427,7 @@ def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
     """The unmarked prompts in one file, and how many marked ones it has."""
     low = raw.lower()
     has_words = any(stem in low for stem in _RETRY_STEMS)
-    has_keys = bool(keys) and "." in raw and not keys.isdisjoint(_KEY_TOKEN.findall(raw))
+    has_keys = bool(keys) and ("." in raw or "-" in raw) and not keys.isdisjoint(_KEY_TOKEN.findall(raw))
     if not has_words and not has_keys:
         return [], 0
     if path.endswith(".rs") and "cfg(" in raw and "test" in raw:
@@ -426,15 +441,64 @@ def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
     return _scan_lines(path, raw, keys, has_words, has_keys)
 
 
+_SCAN_CTX: tuple[str, set[str], frozenset[bytes]] | None = None
+
+
+def _scan_one_retry(path: str) -> tuple[str, list[Site], int]:
+    assert _SCAN_CTX is not None
+    root_str, keys, keys_b = _SCAN_CTX
+    with open(os.path.join(root_str, path), "rb") as handle:
+        raw_b = handle.read()
+    low_b = raw_b.lower()
+    has_word_b = any(stem in low_b for stem in _RETRY_STEMS_B)
+    has_key_b = (
+        not has_word_b
+        and bool(keys_b)
+        and (b"." in raw_b or b"-" in raw_b)
+        and not keys_b.isdisjoint(_KEY_TOKEN_B.findall(raw_b))
+    )
+    if not has_word_b and not has_key_b:
+        return path, [], 0
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    found, kept = sites_in(path, text, keys)
+    return path, found, kept
+
+
 def scan(root: Path) -> tuple[dict[str, list[Site]], int]:
+    global _SCAN_CTX
     files = tracked(root)
     keys = retry_keys(root, files)
+    keys_b = frozenset(k.encode("utf-8") for k in keys)
+    work = [path for path in files if path.endswith(SOURCE_SUFFIXES) and not SKIP.search(path)]
+    prev_ctx = _SCAN_CTX
+    _SCAN_CTX = (str(root), keys, keys_b)
+    try:
+        results: list[tuple[str, list[Site], int]]
+        if (
+            len(work) >= 256
+            and sys.modules.get(__name__) is not None
+            and len(threading.enumerate()) == 1
+        ):
+            workers = min(os.cpu_count() or 1, 8)
+            if workers > 1:
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    chunk = max(32, min(128, len(work) // (workers * 4)))
+                    with ctx.Pool(processes=workers) as pool:
+                        results = pool.map(_scan_one_retry, work, chunksize=chunk)
+                except Exception:
+                    results = [_scan_one_retry(p) for p in work]
+            else:
+                results = [_scan_one_retry(p) for p in work]
+        else:
+            results = [_scan_one_retry(p) for p in work]
+    finally:
+        _SCAN_CTX = prev_ctx
     by_file: dict[str, list[Site]] = {}
     marked = 0
-    for path in files:
-        if not path.endswith(SOURCE_SUFFIXES) or SKIP.search(path):
-            continue
-        found, kept = sites_in(path, (root / path).read_text(encoding="utf-8", errors="replace"), keys)
+    for path, found, kept in results:
         marked += kept
         if found:
             by_file[path] = found

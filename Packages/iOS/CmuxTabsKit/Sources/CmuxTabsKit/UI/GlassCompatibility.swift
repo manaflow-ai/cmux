@@ -62,7 +62,7 @@ extension View {
     }
 }
 
-@ViewBuilder
+@MainActor @ViewBuilder
 func cmuxTabsGlassContainer<Content: View>(spacing: CGFloat, @ViewBuilder content: () -> Content) -> some View {
     if #available(iOS 26, *) {
         let renderedContent = AnyView(content())
