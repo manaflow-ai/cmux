@@ -306,3 +306,83 @@ CMUX_TEST_RELEASE_JSON="$TMP_DIR/sized.json" run_tool --release-tag rc --name-pr
 grep -q "skipping previous universal build 490:" "$TMP_DIR/sized.out" || fail "skipped base was not logged"
 [ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "expected 2 downloads after skipping small base"
 echo "PASS: previous nightly builds are fetched per track by asset id, verified, newest first, size-checked, and optional"
+
+
+# Transient GitHub API failures on both `gh release view` and `gh api` asset
+# downloads retry with bounded backoff and recover without losing Sparkle deltas.
+python3 - "$TOOL" "$TMP_DIR" <<'RETRY_PY'
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+tool = Path(sys.argv[1])
+root = Path(sys.argv[2]) / "retry-unit"
+root.mkdir(parents=True, exist_ok=True)
+spec = importlib.util.spec_from_file_location("fetch_previous_nightly_dmgs_retry", tool)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# 1. list_release_assets retries transient failure once and succeeds on attempt 2.
+list_calls = 0
+def fake_list_run(cmd, **kwargs):
+    global list_calls
+    list_calls += 1
+    assert kwargs.get("timeout") is not None, "gh release view must pass explicit timeout"
+    if list_calls == 1:
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="HTTP 502 Bad Gateway")
+    return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"assets": [{"name": "ok.dmg"}]}), stderr="")
+
+with patch.object(mod.subprocess, "run", side_effect=fake_list_run), patch.object(mod, "_sleep", lambda _: None):
+    got = mod.list_release_assets("manaflow-ai/cmux", "nightly", attempts=3, retry_delay_s=0.01)
+assert got == [{"name": "ok.dmg"}], got
+assert list_calls == 2, list_calls
+
+# 2. download_asset retries transient non-zero exit once and succeeds with verified digest.
+payload = b"recovered-dmg-bytes"
+digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+dl_calls = 0
+def fake_dl_run(cmd, **kwargs):
+    global dl_calls
+    dl_calls += 1
+    if dl_calls == 1:
+        return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"connection reset by peer")
+    kwargs["stdout"].write(payload)
+    return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+dest = root / "recovered.dmg"
+with patch.object(mod.subprocess, "run", side_effect=fake_dl_run), patch.object(mod, "_sleep", lambda _: None):
+    ok = mod.download_asset(
+        {"name": "recovered.dmg", "apiUrl": "https://api.example.invalid/assets/99", "digest": digest},
+        dest,
+        attempts=3,
+        retry_delay_s=0.01,
+    )
+assert ok is True
+assert dl_calls == 2, dl_calls
+assert dest.read_bytes() == payload
+
+# 3. Permanent digest mismatch fails closed on attempt 1 (no wasted retry).
+bad_calls = 0
+def fake_bad_digest_run(cmd, **kwargs):
+    global bad_calls
+    bad_calls += 1
+    kwargs["stdout"].write(b"wrong-bytes")
+    return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+bad_dest = root / "bad.dmg"
+with patch.object(mod.subprocess, "run", side_effect=fake_bad_digest_run), patch.object(mod, "_sleep", lambda _: None):
+    ok_bad = mod.download_asset(
+        {"name": "bad.dmg", "apiUrl": "https://api.example.invalid/assets/100", "digest": digest},
+        bad_dest,
+        attempts=3,
+        retry_delay_s=0.01,
+    )
+assert ok_bad is False
+assert bad_calls == 1, bad_calls
+assert not bad_dest.exists()
+print("PASS: bounded retry recovers transient release-list and asset-download blips while failing closed on bad digests")
+RETRY_PY

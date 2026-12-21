@@ -1009,6 +1009,7 @@ def main(argv: list[str]) -> int:
     br = sub.add_parser("base-red-files")
     br.add_argument("base_reds")
     br.add_argument("--names", required=True)
+    br.add_argument("--flaky", help="optional newline-separated base-flaky test/file names that also skip head retries")
     ef = sub.add_parser("early-files")
     ef.add_argument("base_reds")
     ef.add_argument("--shard", type=int, required=True)
@@ -1143,14 +1144,23 @@ def main(argv: list[str]) -> int:
         print(f"webview test history: {len(reds)} names red on the base's push {run['sha'][:12]} (inputs {run['inputs']})")
         return 0
     if args.command == "base-red-files":
-        try:
-            data = json.loads(Path(args.base_reds).read_text(encoding="utf-8"))
-            reds = data["red"] if isinstance(data, dict) and isinstance(data.get("inputs"), str) and data["inputs"] else None
-        except (OSError, ValueError, KeyError):
-            reds = None
-        if not isinstance(reds, list):
+        skip: set[str] = set()
+        if args.base_reds:
+            try:
+                data = json.loads(Path(args.base_reds).read_text(encoding="utf-8"))
+                reds = data["red"] if isinstance(data, dict) and isinstance(data.get("inputs"), str) and data["inputs"] else None
+            except (OSError, ValueError, KeyError):
+                reds = None
+            if isinstance(reds, list):
+                skip.update(str(name) for name in reds)
+        if args.flaky:
+            try:
+                skip.update(line.strip() for line in Path(args.flaky).read_text(encoding="utf-8").splitlines() if line.strip())
+            except OSError:
+                pass
+        if not skip:
             return 0
-        for file in base_red_files({str(name) for name in reds}, results([args.names])):
+        for file in base_red_files(skip, results([args.names])):
             print(file)
         return 0
     if args.command == "early-files":

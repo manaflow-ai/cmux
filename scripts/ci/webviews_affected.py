@@ -51,6 +51,8 @@ Docs (.md) no test imports and files no webviews source names select nothing.
 from __future__ import annotations
 
 import argparse
+import bisect
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -117,6 +119,107 @@ UNTRACKED_OUTSIDE_SRC = re.compile(r"readFile|readdir|createServer\(|requireBrow
 TEMPLATE_IMPORT = re.compile(r"import\(\s*`(\.{1,2}/[^`$?]+)")
 # An asset imported with a query (`./fixture.md?raw`, `./clip.webp?url`): an edge to the asset itself.
 QUERY_IMPORT = re.compile(r"""(?:from\s+|import\(\s*)["'](\.{1,2}/[^"'?]+)\?[\w&=-]+["']""")
+_DEFAULT_UNTRACKED = UNTRACKED
+_DEFAULT_UNTRACKED_OUTSIDE_SRC = UNTRACKED_OUTSIDE_SRC
+
+# Possessive JS_GAP + literal-leading prefilters for the default UNTRACKED pattern.
+# Every branch matches the exact same strings as UNTRACKED (verified on the full webviews corpus),
+# while letting CPython's regex engine use C Boyer-Moore prefix search instead of testing 10
+# unanchored alternations at every byte.
+_JS_GAP_FAST = r"(?:\s++|/\*[\s\S]*?\*/|//[^\n]*\n)*+" if sys.version_info >= (3, 11) else JS_GAP
+_WS_PLUS = r"\s++" if sys.version_info >= (3, 11) else r"\s+"
+_WS_STAR = r"\s*+" if sys.version_info >= (3, 11) else r"\s*"
+
+_PRE_MOD_QUOTE = re.compile(r"""["'](?:(?:node:)?fs(?:/promises)?|vite|playwright|(?:node:)?child_process)["']""")
+_B_MOD_SPEC = re.compile(
+    rf"(?:\bfrom{_JS_GAP_FAST}|\bimport{_JS_GAP_FAST}(?:\({_JS_GAP_FAST})?|\brequire{_JS_GAP_FAST}\({_JS_GAP_FAST})[\"']"
+    r"(?:(?:node:)?fs(?:/promises)?|vite|playwright|(?:node:)?child_process)[\"']")
+_B_LITERALS = re.compile(r"Bun\.Glob|new Glob|import\.meta\.glob|globSync|Bun\.file\(|Bun\.spawn")
+_B_CMUX = re.compile(rf"(?:from{_WS_PLUS}|(?<![\w$.])import\({_WS_STAR})[\"']cmux:")
+_PRE_REQUIRE = re.compile(rf"require{_JS_GAP_FAST}\(")
+_B_REQUIRE = re.compile(
+    rf"\brequire(?=\s|/){_JS_GAP_FAST}\("
+    r"|\brequire\((?!\s*[\"'])\s*(?=[\w$({\[/`])")
+_PRE_DYN_IMPORT = re.compile(rf"import{_JS_GAP_FAST}\(")
+_PRE_FROM_COMMENT = re.compile(rf"from{_WS_STAR}(?:/\*|//)")
+_PRE_IMP_COMMENT = re.compile(rf"import{_WS_STAR}(?:/\*|//)")
+_B_COMMENT_IMP = re.compile(
+    rf"\bfrom{_WS_STAR}{JS_COMMENT}{_JS_GAP_FAST}[\"']"
+    rf"|\bimport{_WS_STAR}{JS_COMMENT}{_JS_GAP_FAST}(?=[({{*\"'`])")
+
+_DYN_ARG_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$({[/")
+_IDENT_OR_DOT = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$.")
+_WS_CHARS = frozenset(" \t\r\n\f\v")
+
+# Content-addressed per-file scan cache: (sha256 -> [specs, u_narrow_app, u_narrow_nonapp, u_wide, u_outside_src]).
+# All fields are pure functions of the file text. Disabled with CMUX_WEBVIEWS_AFFECTED_CACHE=0.
+SCAN_CACHE_VERSION = "v1"
+SCAN_CACHE_MAX_ENTRIES = 32_000
+SCAN_CACHE = (
+    Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    / "cmux-webviews-affected"
+    / f"scan-{SCAN_CACHE_VERSION}.json"
+)
+_READ_WORKERS = 8
+
+
+def _load_scan_cache() -> dict[str, list]:
+    if os.environ.get("CMUX_WEBVIEWS_AFFECTED_CACHE") == "0":
+        return {}
+    try:
+        raw = json.loads(SCAN_CACHE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and raw.get("v") == SCAN_CACHE_VERSION and isinstance(raw.get("entries"), dict):
+            return raw["entries"]
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+
+def _save_scan_cache(entries: dict[str, list]) -> None:
+    if os.environ.get("CMUX_WEBVIEWS_AFFECTED_CACHE") == "0":
+        return
+    try:
+        if len(entries) > SCAN_CACHE_MAX_ENTRIES:
+            keys = list(entries.keys())[-SCAN_CACHE_MAX_ENTRIES:]
+            entries = {k: entries[k] for k in keys}
+        SCAN_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        partial = SCAN_CACHE.with_suffix(f".{os.getpid()}.tmp")
+        partial.write_text(
+            json.dumps({"v": SCAN_CACHE_VERSION, "entries": entries}, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        partial.replace(SCAN_CACHE)
+    except OSError:
+        pass
+
+
+def _read_web_chunk(root_s: str, chunk: list[str], compute_sha: bool) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+    join = os.path.join
+    sha256 = hashlib.sha256
+    for f in chunk:
+        with open(join(root_s, f), "rb") as fh:
+            raw = fh.read()
+        digest = sha256(raw).hexdigest() if compute_sha else ""
+        if b"\r" in raw:
+            text = raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+        else:
+            text = raw.decode("utf-8", "replace")
+        out.append((f, text, digest))
+    return out
+
+
+def _extract_specs(text: str, is_code: bool) -> list[str]:
+    if "./" not in text:
+        return []
+    specs = ft.SPECIFIER.findall(text) if is_code else []
+    if "`" in text and "import" in text:
+        specs = specs + TEMPLATE_IMPORT.findall(text)
+    if "?" in text and ("from" in text or "import" in text):
+        specs = specs + QUERY_IMPORT.findall(text)
+    return specs
+
+
 PRELOAD = WEB + "test/preload.ts"
 NAME_MIN = 10
 # Undo: the repository variable CI_WEBVIEWS_NARROW_SELECTION=0 (ci-web.yml hands it to every job) turns off
@@ -374,29 +477,168 @@ def renew_pins(root: Path) -> tuple[dict, list[str]]:
     return doc, sorted(set(changed))
 
 
+_MISSING = object()
+
+
 class Selector:
     def __init__(self, root: Path):
         self.root = root
-        self.graph = ft.WebTests(root)
-        self.text = {f: (root / f).read_text(encoding="utf-8", errors="replace") for f in self.graph.known
-                     if f.endswith(ft.EXTENSIONS) or f.endswith(".json")}
-        for source, text in self.text.items():
-            for spec in TEMPLATE_IMPORT.findall(text) + QUERY_IMPORT.findall(text):
-                target = self.graph.resolve(source, spec)
-                if target:
-                    self.graph.importers.setdefault(target, set()).add(source)
-        self.imports: dict[str, set[str]] = {}
-        for target, importers in self.graph.importers.items():
-            for source in importers:
-                self.imports.setdefault(source, set()).add(target)
         self._closures: dict[str, set[str]] = {}
-        untracked = {f for f, text in self.text.items() if outside_doc(UNTRACKED, text, f.startswith(WEB + "src/"))
-                     or (not f.startswith(WEB + "src/") or f in self.graph.tests) and UNTRACKED_OUTSIDE_SRC.search(text)}
+        self._reaching_cache: dict[str, set[str]] = {}
+        self._corpus_index: tuple[bytes, list[int], list[str]] | None = None
+        self._select_corpus_index: tuple[bytes, list[int], list[str]] | None = None
+
+        use_default_patterns = (
+            UNTRACKED is _DEFAULT_UNTRACKED and UNTRACKED_OUTSIDE_SRC is _DEFAULT_UNTRACKED_OUTSIDE_SRC
+        )
+        use_cache = use_default_patterns and os.environ.get("CMUX_WEBVIEWS_AFFECTED_CACHE") != "0"
+
+        files = [f for f in ft.tracked(root, WEB) if "/node_modules/" not in f]
+        known = set(files)
+        importers: dict[str, set[str]] = {}
+        tests: set[str] = set()
+        target_files: list[str] = []
+        for f in files:
+            if f.endswith(ft.EXTENSIONS):
+                if ft.WEB_TEST.search(f):
+                    tests.add(f)
+                target_files.append(f)
+            elif f.endswith(".json"):
+                target_files.append(f)
+
+        root_s = str(root)
+        self.text: dict[str, str] = {}
+        digests: dict[str, str] = {}
+        if len(target_files) > 64:
+            chunks = [target_files[i::_READ_WORKERS] for i in range(_READ_WORKERS)]
+            with ThreadPoolExecutor(max_workers=_READ_WORKERS) as pool:
+                for part in pool.map(lambda c: _read_web_chunk(root_s, c, use_cache), chunks):
+                    for f, text, digest in part:
+                        self.text[f] = text
+                        if digest:
+                            digests[f] = digest
+        else:
+            for f, text, digest in _read_web_chunk(root_s, target_files, use_cache):
+                self.text[f] = text
+                if digest:
+                    digests[f] = digest
+
+        graph = ft.WebTests.__new__(ft.WebTests)
+        graph.root = root
+        graph.known = known
+        graph.importers = importers
+        graph.tests = tests
+        self.graph = graph
+
+        resolve_cache: dict[tuple[str, str], str | None] = {}
+        exts = ft.EXTENSIONS
+
+        def resolve_cached(source: str, spec: str) -> str | None:
+            d = os.path.dirname(source)
+            k = (d, spec)
+            got = resolve_cache.get(k, _MISSING)
+            if got is not _MISSING:
+                return got  # type: ignore[return-value]
+            base = os.path.normpath(os.path.join(d, spec))
+            found: str | None = None
+            if base in known:
+                found = base
+            else:
+                for e in exts:
+                    cand = base + e
+                    if cand in known:
+                        found = cand
+                        break
+                if found is None:
+                    prefix = base + "/index"
+                    for e in exts:
+                        cand = prefix + e
+                        if cand in known:
+                            found = cand
+                            break
+            resolve_cache[k] = found
+            return found
+
+        disk_entries = _load_scan_cache() if use_cache else {}
+        cache_dirty = False
+        untracked: set[str] = set()
+        src_prefix = WEB + "src/"
+
+        for source, text in self.text.items():
+            is_code = source.endswith(exts)
+            app = source.startswith(src_prefix)
+            need_outside = (not app) or (source in tests)
+            digest = digests.get(source, "")
+            ckey = (digest + ("c" if is_code else "j")) if digest else ""
+            entry = disk_entries.get(ckey) if ckey else None
+            valid_entry = (
+                isinstance(entry, list)
+                and len(entry) == 5
+                and isinstance(entry[0], list)
+            )
+            if valid_entry:
+                specs = entry[0]
+            else:
+                specs = _extract_specs(text, is_code)
+                if ckey:
+                    entry = [specs, None, None, None, None]
+                    disk_entries[ckey] = entry
+                    cache_dirty = True
+
+            for spec in specs:
+                target = resolve_cached(source, spec)
+                if target:
+                    importers.setdefault(target, set()).add(source)
+
+            if use_default_patterns:
+                slot = (1 if app else 2) if NARROW else 3
+                u_val = entry[slot] if entry is not None else None
+                if u_val is None:
+                    u_val = 1 if _default_untracked_outside_doc(text, app) else 0
+                    if entry is not None:
+                        entry[slot] = u_val
+                        cache_dirty = True
+                is_untracked = bool(u_val)
+                if not is_untracked and need_outside:
+                    o_val = entry[4] if entry is not None else None
+                    if o_val is None:
+                        o_val = 1 if UNTRACKED_OUTSIDE_SRC.search(text) else 0
+                        if entry is not None:
+                            entry[4] = o_val
+                            cache_dirty = True
+                    is_untracked = bool(o_val)
+            else:
+                is_untracked = bool(
+                    outside_doc(UNTRACKED, text, app)
+                    or (need_outside and UNTRACKED_OUTSIDE_SRC.search(text))
+                )
+            if is_untracked:
+                untracked.add(source)
+
+        if cache_dirty:
+            _save_scan_cache(disk_entries)
+
+        self.imports: dict[str, set[str]] = {}
+        for target, srcs in importers.items():
+            for source in srcs:
+                self.imports.setdefault(source, set()).add(target)
+
         self.harness_pins, self.sweep_pins, self.runtime_pins, self.pins_from = tree_pins(root)
         reviewed = {f for f, digest in self.runtime_pins.items() if NARROW and f in self.text
                     and pin_matches(root, f, digest)}
         self._untracked = untracked
-        self.always = {t for t in self.graph.tests if self.closure(t) & (untracked - reviewed)}
+        bad = untracked - reviewed
+        # Reverse BFS from `bad` along `importers` finds the exact set of tests whose forward closure intersects `bad`,
+        # in one linear graph traversal instead of one forward BFS per test file.
+        reached_bad: set[str] = set(bad)
+        stack = list(bad)
+        while stack:
+            cur = stack.pop()
+            for imp in importers.get(cur, ()):
+                if imp not in reached_bad:
+                    reached_bad.add(imp)
+                    stack.append(imp)
+        self.always = reached_bad & tests
         self.preload = self.closure(PRELOAD)
         # Why a route edge layer is off or partly off (route_status): a stale pin or a module the graph cannot follow
         # turned it off, and its tests stay always-run (on a pull request: only the post-merge batch runs them).
@@ -404,14 +646,15 @@ class Selector:
             "off by CI_WEBVIEWS_GALLERY_EDGES=0 or CI_WEBVIEWS_NARROW_SELECTION=0"]
         self.route_notes: list[str] = []  # what to tidy that turns nothing off
         self._route_hits: set[str] = set()  # the files a sweep or page layer turned off for
-        self.gallery: dict[str, set[str]] = self.gallery_stages(untracked - reviewed) if GALLERY_EDGES else {}
+        self.gallery: dict[str, set[str]] = self.gallery_stages(bad) if GALLERY_EDGES else {}
         self.always -= set(self.gallery)
         for test, entries in self.gallery.items():
             for target in (*GALLERY_ROOTS, *entries):
                 self.imports.setdefault(test, set()).add(target)
-                self.graph.importers.setdefault(target, set()).add(test)
+                importers.setdefault(target, set()).add(test)
         if self.gallery:
             self._closures.clear()
+            self._reaching_cache.clear()
         self.css_texts: dict[str, str] | None = None
         self.gallery_outside = [root.rstrip("/") + "/" for root in self.fixture_roots()]
 
@@ -659,12 +902,75 @@ class Selector:
         return seen
 
     def reaching(self, path: str) -> set[str]:
-        return {t for _, t in self.graph.for_file(path)}
+        cached = self._reaching_cache.get(path)
+        if cached is not None:
+            return cached
+        if type(self.graph) is ft.WebTests:
+            importers = self.graph.importers
+            tests = self.graph.tests
+            seen = {path}
+            stack = [path]
+            found: set[str] = set()
+            while stack:
+                cur = stack.pop()
+                if cur in tests:
+                    found.add(cur)
+                for imp in importers.get(cur, ()):
+                    if imp not in seen:
+                        seen.add(imp)
+                        stack.append(imp)
+            self._reaching_cache[path] = found
+            return found
+        found = {t for _, t in self.graph.for_file(path)}
+        self._reaching_cache[path] = found
+        return found
 
-    def named_by(self, path: str) -> set[str] | None:
+    def _build_corpus_index(self, seed_tests: set[str]) -> tuple[bytes, list[int], list[str]]:
+        # Only non-code files (which may steer module resolution) and code files reachable from
+        # `seed_tests` can ever change the result; unreachable code files have empty `reaching()`.
+        reached = set(seed_tests)
+        stack = list(seed_tests)
+        imports = self.imports
+        while stack:
+            cur = stack.pop()
+            for dep in imports.get(cur, ()):
+                if dep not in reached:
+                    reached.add(dep)
+                    stack.append(dep)
+        exts = ft.EXTENSIONS
+        sources: list[str] = []
+        parts: list[bytes] = []
+        offsets: list[int] = [0]
+        pos = 0
+        for source, text in self.text.items():
+            if source.endswith(exts) and source not in reached:
+                continue
+            raw = text.encode("utf-8")
+            sources.append(source)
+            parts.append(raw)
+            pos += len(raw) + 1
+            offsets.append(pos)
+        return (b"\0".join(parts), offsets, sources)
+
+    def _named_by_in_index(self, path: str, index: tuple[bytes, list[int], list[str]]) -> set[str] | None:
         name = Path(path).name
-        keys = [path, path.removeprefix(WEB)] + ([name] if len(name) >= NAME_MIN else [])
+        rel = path.removeprefix(WEB)
+        keys = [path, rel] + ([name] if len(name) >= NAME_MIN else [])
+        needle = name if len(name) >= NAME_MIN else rel
         out: set[str] = set()
+        if needle and "\0" not in needle and all(needle in k for k in keys):
+            blob, offsets, sources = index
+            needle_b = needle.encode("utf-8")
+            pos = blob.find(needle_b)
+            while pos != -1:
+                idx = bisect.bisect_right(offsets, pos) - 1
+                source = sources[idx]
+                if source != path:
+                    if not source.endswith(ft.EXTENSIONS) and self.resolves(source, self.text[source], keys):
+                        return None
+                    out |= self.reaching(source)
+                pos = blob.find(needle_b, offsets[idx + 1])
+            return out
         for source, text in self.text.items():
             if source == path or not any(k in text for k in keys):
                 continue
@@ -672,6 +978,11 @@ class Selector:
                 return None
             out |= self.reaching(source)
         return out
+
+    def named_by(self, path: str) -> set[str] | None:
+        if self._corpus_index is None:
+            self._corpus_index = self._build_corpus_index(self.graph.tests)
+        return self._named_by_in_index(path, self._corpus_index)
 
     @staticmethod
     def resolves(source: str, text: str, keys: list[str]) -> bool:
@@ -713,7 +1024,7 @@ class Selector:
         pattern = re.compile(SPECIFIER.format(re.escape(name)))
         out: set[str] = set()
         for source, text in self.text.items():
-            if pattern.search(text):
+            if name in text and pattern.search(text):
                 if not source.endswith(ft.EXTENSIONS):
                     return None
                 out.add(source)
@@ -747,7 +1058,12 @@ class Selector:
                     continue  # source, or an asset a module imports, that no test reaches
             if f.endswith(".md"):
                 continue  # a doc no test imports; a name in prose (README.md, AGENTS.md) is no read
-            named = self.named_by(f)
+            if NARROW or not f.startswith(WEB) or f.endswith(ft.EXTENSIONS):
+                if self._select_corpus_index is None:
+                    self._select_corpus_index = self._build_corpus_index(self.graph.tests - self.always)
+                named = self._named_by_in_index(f, self._select_corpus_index)
+            else:
+                named = self.named_by(f)
             if named is None:
                 return None, f"{f} is named by a webviews resolution config ({RESOLUTION.pattern})"
             if f.startswith(WEB) and not named and not f.endswith(ft.EXTENSIONS) and not NARROW:
@@ -765,20 +1081,144 @@ DOC_COMMENT = re.compile(r"^[ \t]*/\*\*[\s\S]*?\*/", re.M)
 LINE_COMMENT = re.compile(r"^[ \t]*//[^\n]*", re.M)
 
 
+def _make_ignorer(text: str, app: bool):
+    doc_starts: list[int] | None = None
+    doc_ends: list[int] | None = None
+    has_line = "//" in text
+    has_doc = "/**" in text
+    n = len(text)
+
+    def is_ignored(pos: int) -> bool:
+        nonlocal doc_starts, doc_ends
+        if has_line:
+            i = text.rfind("\n", 0, pos) + 1
+            while i < pos and text[i] in " \t":
+                i += 1
+            if i + 1 < n and text[i] == "/" and text[i + 1] == "/":
+                return True
+        if has_doc:
+            if doc_starts is None:
+                doc_starts = []
+                doc_ends = []
+                for dm in DOC_COMMENT.finditer(text):
+                    doc_starts.append(dm.start())
+                    doc_ends.append(dm.end())
+            if doc_starts:
+                idx = bisect.bisect_right(doc_starts, pos) - 1
+                if idx >= 0 and pos < doc_ends[idx]:
+                    return True
+        if app and in_template_text(text, pos):
+            return True
+        return False
+
+    return is_ignored
+
+
+def _pattern_outside_doc(pattern: re.Pattern[str], text: str, app: bool = False, ignorer=None) -> bool:
+    if not NARROW:
+        return bool(pattern.search(text))
+    m0 = pattern.search(text)
+    if m0 is None:
+        return False
+    if ignorer is None:
+        ignorer = _make_ignorer(text, app)
+    if not ignorer(m0.start()):
+        return True
+    for m in pattern.finditer(text, m0.end()):
+        if not ignorer(m.start()):
+            return True
+    return False
+
+
+def _has_dyn_import_outside_doc(text: str, app: bool, ignorer) -> bool:
+    n = len(text)
+    for m in _PRE_DYN_IMPORT.finditer(text):
+        pos = m.start()
+        if pos > 0:
+            ch = text[pos - 1]
+            if ch in _IDENT_OR_DOT or ch.isalnum():
+                continue
+        j = m.end()
+        k = j
+        while k < n and text[k] in _WS_CHARS:
+            k += 1
+        matched = False
+        if k < n:
+            c = text[k]
+            if c not in "\"'`" and (c in _DYN_ARG_START or c.isalnum()):
+                matched = True
+            else:
+                g = j
+                while g < n:
+                    if text[g] in _WS_CHARS:
+                        g += 1
+                    elif text.startswith("/*", g):
+                        end = text.find("*/", g + 2)
+                        if end == -1:
+                            break
+                        g = end + 2
+                    elif text.startswith("//", g):
+                        end = text.find("\n", g + 2)
+                        if end == -1:
+                            break
+                        g = end + 1
+                    else:
+                        break
+                if g < n and text[g] == "`":
+                    close = text.find("`", g + 1)
+                    interp = text.find("${", g + 1)
+                    if interp != -1 and (close == -1 or interp < close):
+                        matched = True
+        if matched:
+            if not NARROW:
+                return True
+            if ignorer is None:
+                ignorer = _make_ignorer(text, app)
+            if not ignorer(pos):
+                return True
+    return False
+
+
+def _default_untracked_outside_doc(text: str, app: bool = False) -> bool:
+    ignorer = None
+    # 1. Quoted fs/vite/playwright/child_process (covers ~96% of real untracked hits -> short-circuits first)
+    if (
+        '"fs"' in text or "'fs'" in text or ":fs" in text or "fs/promises" in text
+        or "vite" in text or "playwright" in text or "child_process" in text
+    ):
+        if _PRE_MOD_QUOTE.search(text) is not None and _pattern_outside_doc(_B_MOD_SPEC, text, app):
+            return True
+    # 2. Pure literals
+    if ("Bun." in text or "Glob" in text or "glob" in text) and _pattern_outside_doc(_B_LITERALS, text, app):
+        return True
+    # 3. cmux: specifier
+    if "cmux:" in text and _pattern_outside_doc(_B_CMUX, text, app):
+        return True
+    # 4. require(...)
+    if "require" in text and "(" in text and _PRE_REQUIRE.search(text) is not None:
+        if _pattern_outside_doc(_B_REQUIRE, text, app):
+            return True
+    # 5. Dynamic import(...)
+    if "import" in text and "(" in text and _has_dyn_import_outside_doc(text, app, ignorer):
+        return True
+    # 6. Comment immediately after `from` or `import`
+    if "/*" in text or "//" in text:
+        if ("from" in text and _PRE_FROM_COMMENT.search(text) is not None) or (
+            "import" in text and _PRE_IMP_COMMENT.search(text) is not None
+        ):
+            if _pattern_outside_doc(_B_COMMENT_IMP, text, app):
+                return True
+    return False
+
+
 def outside_doc(pattern: re.Pattern[str], text: str, app: bool = False) -> bool:
     """Whether pattern matches text somewhere other than inside a line-opening doc or line comment (always, unless
     narrow). In app code (APP: a file under webviews/src/) a match inside a template literal's text on its line is
     data too: harnessRows.ts builds a shell command whose `node -e "... require(process.argv[1]) ..."` no module
     runs."""
-    if not NARROW:
-        return bool(pattern.search(text))
-    matches = list(pattern.finditer(text))
-    if not matches:
-        return False
-    docs = [m.span() for m in DOC_COMMENT.finditer(text)] if "/**" in text else []
-    docs += [m.span() for m in LINE_COMMENT.finditer(text)] if "//" in text else []
-    return any(not any(a <= m.start() < b for a, b in docs) and not (app and in_template_text(text, m.start()))
-               for m in matches)
+    if pattern is _DEFAULT_UNTRACKED:
+        return _default_untracked_outside_doc(text, app)
+    return _pattern_outside_doc(pattern, text, app)
 
 
 def in_template_text(text: str, at: int) -> bool:

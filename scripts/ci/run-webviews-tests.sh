@@ -1343,10 +1343,14 @@ timeout_retry_spent=0
 # its log holds only the first run, so webviews_test_results.py must not read that run's tally as the retry's (#34017).
 : > "$results/retry-skipped"
 : > "$results/base-red"
-if [ "$retries" -ne 0 ] && [ -n "${CMUX_WEB_TEST_BASE_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_BASE_REDS" ] && grep -qv '^PASS ' "$first"; then
+if [ "$retries" -ne 0 ] && { { [ -n "${CMUX_WEB_TEST_BASE_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_BASE_REDS" ]; } || { [ -n "${CMUX_WEB_TEST_BASE_FLAKY:-}" ] && [ -s "$CMUX_WEB_TEST_BASE_FLAKY" ]; }; } && grep -qv '^PASS ' "$first"; then
   history_py="$(dirname "$self")/webviews_test_history.py"
+  flaky_args=()
+  if [ -n "${CMUX_WEB_TEST_BASE_FLAKY:-}" ] && [ -s "$CMUX_WEB_TEST_BASE_FLAKY" ]; then
+    flaky_args=(--flaky "$CMUX_WEB_TEST_BASE_FLAKY")
+  fi
   { python3 "$(dirname "$self")/webviews_test_results.py" "$first" "$results/first.json" &&
-    python3 "$history_py" base-red-files "$CMUX_WEB_TEST_BASE_REDS" --names "$results/first.json" > "$results/base-red"; } ||
+    python3 "$history_py" base-red-files "${CMUX_WEB_TEST_BASE_REDS:-}" --names "$results/first.json" ${flaky_args[@]+"${flaky_args[@]}"} > "$results/base-red"; } ||
     : > "$results/base-red"
 fi
 base_red_skipped=0

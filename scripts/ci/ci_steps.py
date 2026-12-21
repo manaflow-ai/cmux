@@ -128,6 +128,7 @@ wrong_pass stays 0 over a window. Off: CI_STEP_SHADOW=off.
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import os
@@ -192,7 +193,9 @@ EVENT_VARS = (
     "GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "SERVER", "FEED_URL", "GITHUB_SHA", "GITHUB_RUN_ID",
 )
 MACHINE_VARS = ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "DEVELOPER_DIR")
-PIPELINE_PATHS = ("ci/steps.toml", "ci/run", "scripts/ci/ci_steps.py", ".github/workflows/pr-pipeline.yml")
+STEPS_TOML_PATH = "ci/steps.toml"
+PIPELINE_PATHS = (STEPS_TOML_PATH, "ci/run", "scripts/ci/ci_steps.py", ".github/workflows/pr-pipeline.yml")
+NON_TABLE_PIPELINE_PATHS = tuple(p for p in PIPELINE_PATHS if p != STEPS_TOML_PATH)
 ADVISORY_JOB = "advisory"
 # The OS (platform.system()) a job's steps run on, for `step`; a job not listed runs on Linux. `verdict` has no
 # machine, so `step` refuses its steps.
@@ -270,6 +273,31 @@ class Table:
     steps: dict[str, Step]
     setup: dict[str, str]
     tools: dict[str, str] = field(default_factory=dict)
+    source: Path | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class StepsTomlDiff:
+    """Sections of ci/steps.toml that changed between base and head.
+
+    Fails open (`all_steps=True`) on parse/git errors, non-merge commits, synthetic tables,
+    or `[jobs]` / unknown top-level table changes.
+    """
+    all_steps: bool = False
+    jobs: frozenset[str] = frozenset()
+    tools: frozenset[str] = frozenset()
+    steps: frozenset[str] = frozenset()
+
+    def matches(self, step: Step, narrow: bool = False) -> bool:
+        if self.all_steps:
+            return not narrow
+        if step.name in self.steps:
+            return True
+        if any(tool in self.tools for tool in step.needs):
+            return True
+        if not narrow and step.job in self.jobs:
+            return True
+        return False
 
 
 @lru_cache(maxsize=4096)
@@ -375,25 +403,20 @@ def _built_inputs_content_matcher(name: str) -> Callable[[str], bool]:
     return input_matcher(globs)
 
 
-def _tree_key(root: Path, name: str) -> str | None:
-    """A digest of the tree's contents as the builders read them, or None without git."""
+def _git_tree_snapshot(root: Path) -> tuple[list[tuple[bytes, bytes, str]], list[tuple[bytes, str]]] | None:
+    """Read git index entries and dirty/untracked builder paths once per checkout snapshot."""
     def git(*args: str) -> bytes:
         return run_bounded(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
 
-    content_matches = _built_inputs_content_matcher(name)
     try:
-        digest = hashlib.sha256(f"v2\0{name}\0".encode())
+        index_entries: list[tuple[bytes, bytes, str]] = []
         for entry in git("ls-files", "-s", "-z").split(b"\0"):
             if not entry:
                 continue
             meta, sep, path_bytes = entry.partition(b"\t")
             if not sep:
                 continue
-            path = path_bytes.decode("utf-8", "replace")
-            if content_matches(path):
-                digest.update(b"M\0" + meta + b"\t" + path_bytes + b"\0")
-            else:
-                digest.update(b"P\0" + path_bytes + b"\0")
+            index_entries.append((meta, path_bytes, path_bytes.decode("utf-8", "replace")))
         status_entries = git("status", "--porcelain", "-z", "--untracked-files=no").split(b"\0")
         changed: list[bytes] = []
         i = 0
@@ -414,8 +437,25 @@ def _tree_key(root: Path, name: str) -> str | None:
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    for path_bytes in sorted({c for c in changed if c}):
-        path = path_bytes.decode("utf-8", "replace")
+    dirty_paths = [(pb, pb.decode("utf-8", "replace")) for pb in sorted({c for c in changed if c})]
+    return index_entries, dirty_paths
+
+
+def _tree_key(root: Path, name: str,
+              _snapshot: tuple[list[tuple[bytes, bytes, str]], list[tuple[bytes, str]]] | None = None) -> str | None:
+    """A digest of the tree's contents as the builders read them, or None without git."""
+    snap = _git_tree_snapshot(root) if _snapshot is None else _snapshot
+    if snap is None:
+        return None
+    index_entries, dirty_paths = snap
+    content_matches = _built_inputs_content_matcher(name)
+    digest = hashlib.sha256(f"v2\0{name}\0".encode())
+    for meta, path_bytes, path in index_entries:
+        if content_matches(path):
+            digest.update(b"M\0" + meta + b"\t" + path_bytes + b"\0")
+        else:
+            digest.update(b"P\0" + path_bytes + b"\0")
+    for path_bytes, path in dirty_paths:
         if not content_matches(path):
             continue
         digest.update(b"\0D\0" + path_bytes + b"\0")
@@ -426,12 +466,18 @@ def _tree_key(root: Path, name: str) -> str | None:
     return digest.hexdigest()
 
 
-def built_inputs(name: str, root: Path = ROOT) -> tuple[str, ...]:
+def built_inputs(name: str, root: Path = ROOT,
+                 _snapshot_box: list | None = None) -> tuple[str, ...]:
     """The globs BUILT_INPUTS[name] derives from the tree at ROOT, once a process and once a tree (BUILT_INPUTS_CACHE).
     The tree's own builder runs (a base table is built by the base's script)."""
     key = (str(root), name)
     if key not in _built_inputs:
-        tree = _tree_key(root, name)
+        if _snapshot_box is not None:
+            if not _snapshot_box:
+                _snapshot_box.append(_git_tree_snapshot(root))
+            tree = _tree_key(root, name, _snapshot=_snapshot_box[0])
+        else:
+            tree = _tree_key(root, name)
         cached = BUILT_INPUTS_CACHE / f"{tree}.txt" if tree else None
         try:
             if cached and cached.is_file():
@@ -484,6 +530,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"[tools] {tool}: a command")
     steps: dict[str, Step] = {}
     known = set(Step.__dataclass_fields__) - {"name", "klass"} | {"class"}
+    tree_snapshot_box: list = []
+    static_inputs_cache: dict[str, tuple[str, ...]] = {}
     for name, raw in (doc.get("step") or {}).items():
         unknown = set(raw) - known
         if unknown:
@@ -526,14 +574,19 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
         if not isinstance(step.reads_diff, bool) or (step.key == "diff" and not step.reads_diff):
             raise TableError(f"step {name}: `reads_diff` is true or false, and a key = \"diff\" step reads the diff")
         if step.inputs_from in BUILT_INPUTS:
-            step = replace(step, inputs=step.inputs + built_inputs(step.inputs_from, root))
+            step = replace(step, inputs=step.inputs + built_inputs(step.inputs_from, root,
+                                                                   _snapshot_box=tree_snapshot_box))
         elif step.inputs_from:
-            listed = root / step.inputs_from
-            if not listed.is_file():
-                raise TableError(f"step {name}: `inputs_from` {step.inputs_from} is not a file")
-            step = replace(step, inputs=step.inputs + tuple(
-                line.strip() for line in listed.read_text(encoding="utf-8").splitlines()
-                if line.strip() and not line.startswith("#")))
+            cached_lines = static_inputs_cache.get(step.inputs_from)
+            if cached_lines is None:
+                listed = root / step.inputs_from
+                if not listed.is_file():
+                    raise TableError(f"step {name}: `inputs_from` {step.inputs_from} is not a file")
+                cached_lines = tuple(
+                    line.strip() for line in listed.read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.startswith("#"))
+                static_inputs_cache[step.inputs_from] = cached_lines
+            step = replace(step, inputs=step.inputs + cached_lines)
         if step.workflow and (not isinstance(step.workflow, str) or not re.fullmatch(
                 r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", step.workflow)):
             raise TableError(f"step {name}: `workflow` names the .github/workflows/ file that runs it")
@@ -633,8 +686,11 @@ def table_texts(path: Path = TABLE) -> list[str]:
 
 
 def load(path: Path = TABLE) -> Table:
-    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)),
-                 root=path.resolve().parent.parent)
+    resolved = Path(path).resolve()
+    table = parse(merge_entries(tomllib.loads(resolved.read_text(encoding="utf-8")), entry_texts(resolved)),
+                  root=resolved.parent.parent)
+    table.source = resolved
+    return table
 
 
 def own_inputs(name: str, path: Path = TABLE) -> list[str]:
@@ -664,14 +720,85 @@ def input_lines_to_add(inputs: list[str] | tuple[str, ...], files: list[str]) ->
     return [f'  "{d}",' for d in dirs]
 
 
-def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
+def diff_steps_toml(base_text: str, head_text: str) -> StepsTomlDiff:
+    """Compare two ci/steps.toml texts section by section; fail open on parse error or [jobs] change."""
+    try:
+        base_doc = tomllib.loads(base_text)
+        head_doc = tomllib.loads(head_text)
+    except Exception:  # noqa: BLE001
+        return StepsTomlDiff(all_steps=True)
+    known = {"jobs", "setup", "tools", "step"}
+    for key in (set(base_doc) | set(head_doc)) - known:
+        if base_doc.get(key) != head_doc.get(key):
+            return StepsTomlDiff(all_steps=True)
+    if base_doc.get("jobs") != head_doc.get("jobs"):
+        return StepsTomlDiff(all_steps=True)
+    base_setup = base_doc.get("setup") or {}
+    head_setup = head_doc.get("setup") or {}
+    base_tools = base_doc.get("tools") or {}
+    head_tools = head_doc.get("tools") or {}
+    base_steps = base_doc.get("step") or {}
+    head_steps = head_doc.get("step") or {}
+    if not all(isinstance(d, dict) for d in (base_setup, head_setup, base_tools, head_tools, base_steps, head_steps)):
+        return StepsTomlDiff(all_steps=True)
+    changed_jobs = frozenset(j for j in (set(base_setup) | set(head_setup)) if base_setup.get(j) != head_setup.get(j))
+    changed_tools = frozenset(t for t in (set(base_tools) | set(head_tools)) if base_tools.get(t) != head_tools.get(t))
+    changed_steps = frozenset(s for s in (set(base_steps) | set(head_steps)) if base_steps.get(s) != head_steps.get(s))
+    return StepsTomlDiff(all_steps=False, jobs=changed_jobs, tools=changed_tools, steps=changed_steps)
+
+
+def steps_toml_diff_from_git(root: Path | None, rel: str = STEPS_TOML_PATH,
+                             base_ref: str | None = None, head_ref: str | None = None) -> StepsTomlDiff:
+    """Section-level diff of ci/steps.toml in git at ROOT.
+
+    Without explicit refs, reads HEAD^1..HEAD only on a two-parent PR merge commit (HEAD^2 exists),
+    so multi-commit push ranges never under-route. Any git/read error or identical bytes fails open.
+    """
+    if root is None:
+        return StepsTomlDiff(all_steps=True)
+    try:
+        if base_ref is None and head_ref is None:
+            merge = subprocess.run(["git", "-C", str(root), "rev-parse", "-q", "--verify", "HEAD^2"],
+                                   capture_output=True, timeout=10)
+            if merge.returncode != 0:
+                return StepsTomlDiff(all_steps=True)
+            base_ref, head_ref = "HEAD^1", "HEAD"
+        elif base_ref is None or head_ref is None:
+            return StepsTomlDiff(all_steps=True)
+        base = subprocess.run(["git", "-C", str(root), "show", f"{base_ref}:{rel}"],
+                              capture_output=True, text=True, timeout=10)
+        head = subprocess.run(["git", "-C", str(root), "show", f"{head_ref}:{rel}"],
+                              capture_output=True, text=True, timeout=10)
+        if base.returncode != 0 or head.returncode != 0 or base.stdout == head.stdout:
+            return StepsTomlDiff(all_steps=True)
+        return diff_steps_toml(base.stdout, head.stdout)
+    except Exception:  # noqa: BLE001
+        return StepsTomlDiff(all_steps=True)
+
+
+def _resolve_steps_toml_diff(table: Table, paths: list[str] | None,
+                             steps_toml_diff: StepsTomlDiff | None = None) -> StepsTomlDiff | None:
+    if steps_toml_diff is not None or not paths or STEPS_TOML_PATH not in paths:
+        return steps_toml_diff
+    root = table.source.parent.parent if table.source is not None else None
+    return steps_toml_diff_from_git(root)
+
+
+def routed(step: Step, paths: list[str] | None, pr_scope: bool = False,
+           steps_toml_diff: StepsTomlDiff | None = None) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
     if step.tier == "manual":
         return False
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
-    if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
+    if not step.inputs or paths is None:
         return True
+    if not narrow and any(p in NON_TABLE_PIPELINE_PATHS for p in paths):
+        return True
+    if STEPS_TOML_PATH in paths:
+        diff = steps_toml_diff if steps_toml_diff is not None else StepsTomlDiff(all_steps=True)
+        if diff.matches(step, narrow=narrow):
+            return True
     # A step's own file routes that step, and only it: a change to one step reruns that step, not the table.
     if any(step_file(p) == step.name for p in paths):
         return True
@@ -691,11 +818,14 @@ def ignore_filter(step: Step):
     return kept
 
 
-def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = ()) -> list[str]:
+def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = (),
+                       steps_toml_diff: StepsTomlDiff | None = None) -> list[str]:
     """The steps with a `nightly` counterpart or `land_gate` a diff of PATHS routes (every input kept), in JOBS when
     given."""
+    diff = _resolve_steps_toml_diff(table, paths, steps_toml_diff)
     return [step.name for step in table.steps.values()
-            if not step.workflow and (step.nightly or step.land_gate) and (not jobs or step.job in jobs) and routed(step, paths, pr_scope=True)]
+            if not step.workflow and (step.nightly or step.land_gate) and (not jobs or step.job in jobs)
+            and routed(step, paths, pr_scope=True, steps_toml_diff=diff)]
 
 
 def controller_land_gates(table: Table, paths: list[str] | None) -> list[str]:
@@ -712,7 +842,8 @@ def controller_land_gates(table: Table, paths: list[str] | None) -> list[str]:
 
 
 def route(table: Table, paths: list[str] | None, label: str | None = None,
-          pr_scope: bool = False, tier: str = "full") -> dict[str, list[str]]:
+          pr_scope: bool = False, tier: str = "full",
+          steps_toml_diff: StepsTomlDiff | None = None) -> dict[str, list[str]]:
     """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "full"
     keeps every step.
 
@@ -720,6 +851,7 @@ def route(table: Table, paths: list[str] | None, label: str | None = None,
     unreadable on the router's sparse checkout, ran the whole linux route with no --only list at `--tier pr`, and so
     never ran webviews-checks (push tier, land_gate); it merged 15 unused string keys onto feat-cmux-next
     (tests/test_ci_step_table.py LandGateStepsInThePrTierTest)."""
+    diff = _resolve_steps_toml_diff(table, paths, steps_toml_diff)
     jobs: dict[str, list[str]] = {}
     for step in table.steps.values():
         if step.workflow:
@@ -728,7 +860,7 @@ def route(table: Table, paths: list[str] | None, label: str | None = None,
             continue
         if label is not None and label not in step.labels:
             continue
-        if routed(step, paths, pr_scope):
+        if routed(step, paths, pr_scope, steps_toml_diff=diff):
             jobs.setdefault(step.job, []).append(step.name)
     return jobs
 
@@ -937,10 +1069,350 @@ def _deadline_http():
     return module
 
 
-def pipeline_files(files: list[tuple[str, str, str]], job: str, blocks: Mapping[str, str] | None) -> dict[str, str]:
+_PIPELINE_KEY_PATHS = tuple(p for p in PIPELINE_PATHS if p != "ci/steps.toml")
+_PIPELINE_KEY_PATH_SET = frozenset(_PIPELINE_KEY_PATHS)
+
+
+def _prefix_upper_bound(prefix: str) -> str | None:
+    """Smallest string strictly greater than every string starting with PREFIX, or None if unrepresentable."""
+    code = ord(prefix[-1])
+    if code >= 0x10FFFF:
+        return None
+    return prefix[:-1] + chr(code + 1)
+
+
+def _glob_literal_prefix(glob: str) -> str:
+    """Leading literal path prefix before the first `*` or `?` wildcard in GLOB."""
+    star = glob.find("*")
+    qmark = glob.find("?")
+    if star == -1:
+        cut = qmark
+    elif qmark == -1:
+        cut = star
+    else:
+        cut = min(star, qmark)
+    return glob if cut == -1 else glob[:cut]
+
+
+def _classify_unanchored_glob(glob: str) -> tuple[str, str] | None:
+    """Classify common unanchored globs for O(1) index lookup (when paths have no newlines):
+    - `**/<literal>` (no `*`, `?`, `/` in literal) -> `("basename", literal)`
+    - `**/*<suffix>` (no `*`, `?`, `/` in suffix, starting with `.`) -> `("ext", suffix)`
+    Returns None for any other pattern (handled by full regex fallback)."""
+    if not glob.startswith("**/"):
+        return None
+    tail = glob[3:]
+    if not tail or "/" in tail:
+        return None
+    if "*" not in tail and "?" not in tail:
+        return ("basename", tail)
+    if tail.startswith("*.") and "*" not in tail[1:] and "?" not in tail[1:]:
+        return ("ext", tail[1:])
+    return None
+
+
+def _digest_with_files_json(doc_without_files: dict, files_json_bytes: bytes) -> str:
+    """Compute the exact same SHA-256 as `result_key.digest({**doc_without_files, 'files': matched})`
+    without re-serializing `matched` through `json.dumps`."""
+    sentinel = f"__CMUX_FILES_JSON_SLOT_{id(doc_without_files)}__"
+    doc_stub = dict(doc_without_files)
+    doc_stub["files"] = sentinel
+    raw = json.dumps(doc_stub, sort_keys=True, separators=(",", ":"), default=list)
+    quoted = f'"{sentinel}"'
+    first = raw.find(quoted)
+    if first == -1 or raw.find(quoted, first + len(quoted)) != -1:
+        # Impossible in practice, fail-safe to standard digest via decoded JSON.
+        doc_stub["files"] = json.loads(files_json_bytes.decode("utf-8"))
+        return _result_key().digest(doc_stub)
+    h = hashlib.sha256()
+    h.update(raw[:first].encode("utf-8", "surrogateescape"))
+    h.update(files_json_bytes)
+    h.update(raw[first + len(quoted):].encode("utf-8", "surrogateescape"))
+    return h.hexdigest()
+
+
+class TrackedFilesIndex:
+    """Single-pass in-memory index over `tracked_files(root)` for O(1) literal/basename/ext/pipeline
+    lookups, O(log N + K) prefix-bisect glob matching, and memoized `(inputs, ignore)` JSON payloads
+    across `step_key()` and `shadow_keys()`. Guaranteed bit-exact with linear scans over `files`."""
+
+    __slots__ = (
+        "files",
+        "by_path",
+        "sorted_paths",
+        "sorted_indices",
+        "has_newline",
+        "has_duplicates",
+        "_pipeline_oids",
+        "_by_basename",
+        "_by_ext",
+        "_match_cache",
+        "_match_json_cache",
+        "_lock",
+    )
+
+    def __init__(self, files: list[tuple[str, str, str]]) -> None:
+        self.files = files
+        by_path: dict[str, tuple[int, str, str]] = {}
+        has_newline = False
+        has_duplicates = False
+        pipeline_oids: dict[str, str] = {}
+        wanted = _PIPELINE_KEY_PATH_SET
+
+        for idx, (path, mode, oid) in enumerate(files):
+            if "\n" in path:
+                has_newline = True
+            if path in by_path:
+                has_duplicates = True
+            by_path[path] = (idx, mode, oid)
+            if path in wanted:
+                pipeline_oids[path] = oid
+
+        order = sorted(range(len(files)), key=lambda i: files[i][0])
+        self.by_path = by_path
+        self.sorted_indices = order
+        self.sorted_paths = [files[i][0] for i in order]
+        self.has_newline = has_newline
+        self.has_duplicates = has_duplicates
+        self._pipeline_oids = pipeline_oids
+        self._by_basename: dict[str, list[int]] | None = None
+        self._by_ext: dict[str, list[int]] | None = None
+        self._match_cache: dict[tuple[tuple[str, ...], tuple[str, ...]], list[list[str]]] = {}
+        self._match_json_cache: dict[tuple[tuple[str, ...], tuple[str, ...]], bytes] = {}
+        self._lock = threading.Lock()
+
+    def _ensure_tail_indexes(self) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+        by_base = self._by_basename
+        by_ext = self._by_ext
+        if by_base is not None and by_ext is not None:
+            return by_base, by_ext
+        by_base = {}
+        by_ext = {}
+        for idx, (path, _mode, _oid) in enumerate(self.files):
+            slash = path.rfind("/")
+            base = path if slash == -1 else path[slash + 1:]
+            by_base.setdefault(base, []).append(idx)
+            dot = base.rfind(".")
+            if dot != -1:
+                by_ext.setdefault(base[dot:], []).append(idx)
+        with self._lock:
+            if self._by_basename is None:
+                self._by_basename = by_base
+                self._by_ext = by_ext
+            return self._by_basename, self._by_ext
+
+    def pipeline_files(self, job: str, blocks: Mapping[str, str] | None) -> dict[str, str]:
+        pipeline = {p: self._pipeline_oids.get(p, "") for p in _PIPELINE_KEY_PATHS}
+        if blocks and job in blocks:
+            pipeline[WORKFLOW_PATH] = f"job:{blocks[job]}"
+        return pipeline
+
+    def head_state(self, path: str) -> str:
+        entry = self.by_path.get(path)
+        return f"{entry[1]} {entry[2]}" if entry is not None else ""
+
+    def match(self, inputs: Iterable[str], ignore: Iterable[str] = ()) -> list[list[str]]:
+        inputs = tuple(inputs)
+        ignore = tuple(ignore)
+        cache_key = (inputs, ignore)
+        with self._lock:
+            cached = self._match_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        files = self.files
+        if not inputs:
+            result: list[list[str]] = []
+        else:
+            literals: list[str] = []
+            pure_prefixes: list[str] = []
+            prefix_suffixes: dict[str, list[str]] = {}
+            prefix_wildcards: dict[str, list[str]] = {}
+            basename_globs: list[str] = []
+            ext_globs: list[str] = []
+            unanchored_wildcards: list[str] = []
+            match_all = False
+
+            for glob in inputs:
+                if "*" not in glob and "?" not in glob:
+                    literals.append(glob)
+                elif glob == "**" and not self.has_newline:
+                    match_all = True
+                    break
+                else:
+                    prefix = _glob_literal_prefix(glob)
+                    if (
+                        not self.has_newline
+                        and prefix
+                        and glob == prefix + "**"
+                        and _prefix_upper_bound(prefix) is not None
+                    ):
+                        pure_prefixes.append(prefix)
+                    elif (
+                        not self.has_newline
+                        and prefix
+                        and prefix.endswith("/")
+                        and glob.startswith(prefix + "**/*.")
+                        and "*" not in glob[len(prefix) + 4:]
+                        and "?" not in glob[len(prefix) + 4:]
+                        and "/" not in glob[len(prefix) + 4:]
+                        and _prefix_upper_bound(prefix) is not None
+                    ):
+                        prefix_suffixes.setdefault(prefix, []).append(glob[len(prefix) + 4:])
+                    elif prefix and _prefix_upper_bound(prefix) is not None:
+                        prefix_wildcards.setdefault(prefix, []).append(glob_pattern(glob).pattern)
+                    else:
+                        classified = None if self.has_newline else _classify_unanchored_glob(glob)
+                        if classified is not None:
+                            kind, val = classified
+                            if kind == "basename":
+                                basename_globs.append(val)
+                            else:
+                                ext_globs.append(val)
+                        else:
+                            unanchored_wildcards.append(glob_pattern(glob).pattern)
+
+            if match_all:
+                if ignore:
+                    ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+                    result = [
+                        [path, mode, oid]
+                        for path, mode, oid in files
+                        if next((back for back, pat in ignored if pat.match(path)), True)
+                    ]
+                else:
+                    result = [[path, mode, oid] for path, mode, oid in files]
+            elif unanchored_wildcards or self.has_duplicates:
+                matches = input_matcher(inputs)
+                if ignore:
+                    ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+                    result = [
+                        [path, mode, oid]
+                        for path, mode, oid in files
+                        if matches(path) and next((back for back, pat in ignored if pat.match(path)), True)
+                    ]
+                else:
+                    result = [[path, mode, oid] for path, mode, oid in files if matches(path)]
+            else:
+                matched_indices: set[int] = set()
+                by_path = self.by_path
+                for lit in literals:
+                    hit = by_path.get(lit)
+                    if hit is not None:
+                        matched_indices.add(hit[0])
+
+                if basename_globs or ext_globs:
+                    by_base, by_ext = self._ensure_tail_indexes()
+                    for name in basename_globs:
+                        hits = by_base.get(name)
+                        if hits:
+                            matched_indices.update(hits)
+                    for ext in ext_globs:
+                        if ext.count(".") == 1:
+                            hits = by_ext.get(ext)
+                            if hits:
+                                matched_indices.update(hits)
+                        else:
+                            last_ext = ext[ext.rfind("."):]
+                            hits = by_ext.get(last_ext)
+                            if hits:
+                                for idx in hits:
+                                    path = files[idx][0]
+                                    slash = path.rfind("/")
+                                    base = path if slash == -1 else path[slash + 1:]
+                                    if base.endswith(ext):
+                                        matched_indices.add(idx)
+
+                sorted_paths = self.sorted_paths
+                sorted_indices = self.sorted_indices
+
+                # Prune redundant pure prefixes (e.g. "a/b/" when "a/" is already present).
+                if len(pure_prefixes) > 1:
+                    pure_prefixes.sort()
+                    pruned: list[str] = []
+                    for pref in pure_prefixes:
+                        if not pruned or not pref.startswith(pruned[-1]):
+                            pruned.append(pref)
+                    pure_prefixes = pruned
+
+                for pref in pure_prefixes:
+                    lo = bisect.bisect_left(sorted_paths, pref)
+                    hi_key = _prefix_upper_bound(pref)
+                    hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+                    if lo < hi:
+                        matched_indices.update(sorted_indices[lo:hi])
+
+                for pref, suffixes in prefix_suffixes.items():
+                    lo = bisect.bisect_left(sorted_paths, pref)
+                    hi_key = _prefix_upper_bound(pref)
+                    hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+                    if lo >= hi:
+                        continue
+                    suf_tuple = tuple(suffixes)
+                    for pos in range(lo, hi):
+                        if sorted_paths[pos].endswith(suf_tuple):
+                            matched_indices.add(sorted_indices[pos])
+
+                for pref, pats in prefix_wildcards.items():
+                    lo = bisect.bisect_left(sorted_paths, pref)
+                    hi_key = _prefix_upper_bound(pref)
+                    hi = bisect.bisect_left(sorted_paths, hi_key) if hi_key is not None else len(sorted_paths)
+                    if lo >= hi:
+                        continue
+                    rx = re.compile("|".join(f"(?:{pat})" for pat in pats)).match
+                    for pos in range(lo, hi):
+                        if rx(sorted_paths[pos]) is not None:
+                            matched_indices.add(sorted_indices[pos])
+
+                ordered = sorted(matched_indices)
+                if ignore:
+                    ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(ignore)]
+                    result = []
+                    for idx in ordered:
+                        path, mode, oid = files[idx]
+                        if next((back for back, pat in ignored if pat.match(path)), True):
+                            result.append([path, mode, oid])
+                else:
+                    result = [[files[idx][0], files[idx][1], files[idx][2]] for idx in ordered]
+
+        with self._lock:
+            self._match_cache[cache_key] = result
+        return result
+
+    def match_json_bytes(self, inputs: Iterable[str], ignore: Iterable[str] = ()) -> bytes:
+        """Cached UTF-8 JSON array bytes for `self.match(inputs, ignore)`."""
+        inputs = tuple(inputs)
+        ignore = tuple(ignore)
+        # Normalize match-all without ignore to a single shared cache key `("**",)` so every
+        # `**`-input step shares ONE serialized 90k-file JSON payload!
+        norm_key = (("**",), ignore) if (not self.has_newline and "**" in inputs) else (inputs, ignore)
+        with self._lock:
+            cached = self._match_json_cache.get(norm_key)
+        if cached is not None:
+            return cached
+        matched = self.match(norm_key[0], norm_key[1])
+        encoded = json.dumps(matched, separators=(",", ":")).encode("utf-8", "surrogateescape")
+        with self._lock:
+            self._match_json_cache[norm_key] = encoded
+        return encoded
+
+
+def build_files_index(files: list[tuple[str, str, str]]) -> TrackedFilesIndex:
+    """Build a reusable [`TrackedFilesIndex`] over `tracked_files(root)`."""
+    return TrackedFilesIndex(files)
+
+
+def pipeline_files(files: list[tuple[str, str, str]], job: str, blocks: Mapping[str, str] | None,
+                   _index: TrackedFilesIndex | None = None) -> dict[str, str]:
     """The pipeline's own files every key holds (their blob ids; pr-pipeline.yml by its job block with BLOCKS)."""
-    oids = {path: oid for path, _mode, oid in files}
-    pipeline = {p: oids.get(p, "") for p in PIPELINE_PATHS if p != "ci/steps.toml"}
+    if _index is not None:
+        return _index.pipeline_files(job, blocks)
+    oids: dict[str, str] = {}
+    wanted = _PIPELINE_KEY_PATH_SET
+    for path, _mode, oid in files:
+        if path in wanted:
+            oids[path] = oid
+    pipeline = {p: oids.get(p, "") for p in _PIPELINE_KEY_PATHS}
     if blocks and job in blocks:
         pipeline[WORKFLOW_PATH] = f"job:{blocks[job]}"
     return pipeline
@@ -1090,16 +1562,28 @@ def _built_inputs_digest(step: Step, root: Path) -> list[list[str]] | None:
 def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
              env: Mapping[str, str], blocks: Mapping[str, str] | None = None,
              covered: list[str] | None = None,
-             built_hashes: list[list[str]] | None = None) -> str:
+             built_hashes: list[list[str]] | None = None,
+             _index: TrackedFilesIndex | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
     result_key = _result_key()
-    pipeline = pipeline_files(files, step.job, blocks)
+    pipeline = pipeline_files(files, step.job, blocks, _index=_index)
+    files_json_bytes: bytes | None = None
     if step.inputs:
-        matches = input_matcher(step.inputs)
-        kept = ignore_filter(step)
-        matched: list | str = [[path, mode, oid] for path, mode, oid in files if matches(path) and kept(path)]
-        changed = None if paths is None else sorted(p for p in paths if matches(p) and kept(p))
+        if _index is not None:
+            files_json_bytes = _index.match_json_bytes(step.inputs, step.ignore)
+            matched: list | str = ""
+            if paths is None:
+                changed = None
+            else:
+                matches = input_matcher(step.inputs)
+                kept = ignore_filter(step) if step.ignore else None
+                changed = sorted(p for p in paths if matches(p) and (kept is None or kept(p)))
+        else:
+            matches = input_matcher(step.inputs)
+            kept = ignore_filter(step)
+            matched = [[path, mode, oid] for path, mode, oid in files if matches(path) and kept(path)]
+            changed = None if paths is None else sorted(p for p in paths if matches(p) and kept(p))
     else:
         matched = tree
         changed = None if paths is None else sorted(paths)
@@ -1117,6 +1601,8 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         doc["covered"] = covered
     if built_hashes:
         doc["built_inputs"] = built_hashes
+    if files_json_bytes is not None:
+        return _digest_with_files_json(doc, files_json_bytes)
     return result_key.digest(doc)
 
 
@@ -1145,34 +1631,52 @@ def diff_base_states(root: Path, base: str, paths: list[str]) -> dict[str, str] 
 
 def shadow_keys(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
                 env: Mapping[str, str], blocks: Mapping[str, str] | None,
-                base_states: Mapping[str, str] | None) -> dict[str, str]:
+                base_states: Mapping[str, str] | None,
+                *, skip_nodiff: bool = False, skip_clean: bool = False,
+                _index: TrackedFilesIndex | None = None) -> dict[str, str]:
     """The step's shadow keys (the module's "Shadow keys"): `nodiff` and `diff`, each only where it applies; a kind
     whose key cannot be had is absent. BASE_STATES: `mode oid` at the diff's base of the changed paths."""
     real = dict(env)
     out: dict[str, str] = {}
     if not step.reads_diff:
-        # The real key's document with no changed list: steps keyed on an unknown diff (None) already have none.
-        out["nodiff"] = hash_doc({"shadow": "nodiff", "of": step_key(step, table, files, tree, None, real, blocks)})
+        if not skip_nodiff:
+            # The real key's document with no changed list: steps keyed on an unknown diff (None) already have none.
+            out["nodiff"] = hash_doc(
+                {"shadow": "nodiff", "of": step_key(step, table, files, tree, None, real, blocks, _index=_index)}
+            )
     elif step.key != "diff" and _clean_head_tree_candidate(step):
-        # A new_red_only.sh step whose head passes cleanly (not excused by HEAD^1) is a function of the head tree
-        # alone; measure its diff-free hit rate and wrong_pass under `@shadow-clean` before promoting to reads_diff=false.
-        out["clean"] = hash_doc({"shadow": "clean", "of": step_key(step, table, files, tree, None, real, blocks)})
+        if not skip_clean:
+            # A new_red_only.sh step whose head passes cleanly (not excused by HEAD^1) is a function of the head tree
+            # alone; measure its diff-free hit rate and wrong_pass under `@shadow-clean` before promoting to reads_diff=false.
+            out["clean"] = hash_doc(
+                {"shadow": "clean", "of": step_key(step, table, files, tree, None, real, blocks, _index=_index)}
+            )
     if step.key == "diff" and paths is not None and base_states is not None:
         matches = input_matcher(step.inputs) if step.inputs else None
-        head = {path: f"{mode} {oid}" for path, mode, oid in files}
         changed = sorted(p for p in paths if matches is None or matches(p))
-        diff = [[p, base_states.get(p, ""), head.get(p, "")] for p in changed]
+        if _index is not None:
+            diff = [[p, base_states.get(p, ""), _index.head_state(p)] for p in changed]
+        else:
+            changed_set = set(changed)
+            head = {path: f"{mode} {oid}" for path, mode, oid in files if path in changed_set}
+            diff = [[p, base_states.get(p, ""), head.get(p, "")] for p in changed]
         # A path the diff names that is the same at both ends: the base is not the diff's, so the key would lie.
         if all(b != h for _p, b, h in diff):
             own = step.key_inputs or tuple(g for g in step.inputs if "**" not in g)
-            keep = input_matcher(own) if own else None
+            if not own:
+                own_files: list[list[str]] = []
+            elif _index is not None:
+                own_files = _index.match(own)
+            else:
+                keep = input_matcher(own)
+                own_files = [[p, m, o] for p, m, o in files if keep(p)]
             doc = {"shadow": "diff", "v": STEP_KEY_VERSION,
                    "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about")},
                    "setup": table.setup.get(step.job, ""),
                    "tools": {t: table.tools[t] for t in sorted(step.needs)},
-                   "pipeline": pipeline_files(files, step.job, blocks),
+                   "pipeline": pipeline_files(files, step.job, blocks, _index=_index),
                    "machine": {v: env.get(v, "") for v in MACHINE_VARS},
-                   "own": [] if keep is None else [[p, m, o] for p, m, o in files if keep(p)],
+                   "own": own_files,
                    "diff": diff}
             out["diff"] = hash_doc(doc)
     return out
@@ -2102,20 +2606,19 @@ def parse_only(text: str | None) -> list[str]:
 def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None, store: StepResults,
                    env: dict[str, str], root: Path, files: list[tuple[str, str, str]], tree: str,
                    blocks: Mapping[str, str], keys: Mapping[str, str], found: Mapping[str, dict | None],
-                   *, skip_nodiff: bool = False, skip_clean: bool = False) -> dict:
+                   *, skip_nodiff: bool = False, skip_clean: bool = False,
+                   _index: TrackedFilesIndex | None = None) -> dict:
     """Each candidate's shadow keys and whether the store has a pass under each (the module's "Shadow keys"):
     {step: {"key": real key, "hit": bool, "shadow": {kind: key}, "would": {kind: bool}}}. Nothing is skipped."""
     base_states = None
     if paths is not None and any(s.key == "diff" for s in candidates):
         base = env.get("CI_DIFF_BASE") or "HEAD^1"
         base_states = diff_base_states(root, base, sorted(set(paths)))
+    index = _index if _index is not None else (TrackedFilesIndex(files) if len(candidates) > 1 else None)
     records = {}
     for s in candidates:
-        kinds = shadow_keys(s, table, files, tree, paths, env, blocks, base_states)
-        if skip_nodiff:
-            kinds.pop("nodiff", None)
-        if skip_clean:
-            kinds.pop("clean", None)
+        kinds = shadow_keys(s, table, files, tree, paths, env, blocks, base_states,
+                            skip_nodiff=skip_nodiff, skip_clean=skip_clean, _index=index)
         if kinds:
             records[s.name] = {"key": keys[s.name], "hit": bool(found.get(s.name)), "shadow": kinds, "would": {}}
     asks = [(name, kind, key) for name, r in records.items() for kind, key in r["shadow"].items()]
@@ -2196,7 +2699,8 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
 
 def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store: StepResults,
                  env: dict[str, str], root: Path, out=sys.stdout,
-                 shadow: dict | None = None) -> tuple[list[Result], dict[str, str], set[str]]:
+                 shadow: dict | None = None,
+                 tree_cache: dict[str, object] | None = None) -> tuple[list[Result], dict[str, str], set[str]]:
     """Ask the store for each reusable step's key: the reused results, every step's key, the audited names. SHADOW,
     a dict, is filled with shadow_lookups' records when the store does shadow keys."""
     candidates = [s for s in steps if reusable(s)]
@@ -2222,6 +2726,12 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
                   file=out)
         return [], {}, set()
     blocks = job_blocks(root, env, (s.job for s in ready_candidates))
+    index = TrackedFilesIndex(files)
+    if tree_cache is not None:
+        tree_cache["files"] = files
+        tree_cache["tree"] = tree
+        tree_cache["blocks"] = blocks
+        tree_cache["index"] = index
     covered = (
         sorted(covered_python_tests(steps, root))
         if env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0"
@@ -2239,6 +2749,7 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
             env, blocks,
             covered=covered if s.name.startswith("python-tests-reading-changes") else None,
             built_hashes=ready_built_hashes.get(s.name),
+            _index=index,
         )
         for s in ready_candidates
     }
@@ -2263,7 +2774,7 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
     if shadow is not None and getattr(store, "shadow", False):
         try:
             shadow.update(shadow_lookups(table, ready_candidates, paths, store, env, root, files, tree, blocks, keys,
-                                         found, skip_nodiff=use_nodiff, skip_clean=use_clean))
+                                         found, skip_nodiff=use_nodiff, skip_clean=use_clean, _index=index))
         except Exception as err:  # a shadow is a measurement: it never fails the job
             print(f"::warning title=Step results::shadow keys not computed: {err}", file=out)
     reused, audit = [], set()
@@ -2330,8 +2841,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     keys: dict[str, str] = {}
     audit: set[str] = set()
     shadow: dict = {}
+    shared_tree_cache: dict[str, object] = {}
     if store is not None:
-        reused, keys, audit = reuse_passes(table, steps, paths, store, dict(os.environ), root, out, shadow)
+        reused, keys, audit = reuse_passes(table, steps, paths, store, dict(os.environ), root, out, shadow,
+                                           tree_cache=shared_tree_cache)
         for r in reused:
             print_log(r, out)
         results += reused
@@ -2431,7 +2944,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             with ThreadPoolExecutor(max_workers=max(limit, 1)) as pool:
 
                 deferred_lock = threading.Lock()
-                deferred_tree_cache: dict[str, object] = {}
+                deferred_tree_cache: dict[str, object] = shared_tree_cache
 
                 def check_deferred_reuse(step: Step) -> Result | None:
                     if store is None or not _step_built_inputs(step) or not reusable(step):
@@ -2451,9 +2964,15 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                             deferred_tree_cache["blocks"] = (
                                 job_blocks(root, env, (step.job,)) if deferred_tree_cache["files"] is not None else {}
                             )
+                            deferred_tree_cache["index"] = (
+                                TrackedFilesIndex(deferred_tree_cache["files"])
+                                if deferred_tree_cache["files"] is not None
+                                else None
+                            )
                         d_files = deferred_tree_cache["files"]
                         d_tree = deferred_tree_cache["tree"]
                         d_blocks = deferred_tree_cache["blocks"]
+                        d_index = deferred_tree_cache.get("index")
                     if d_files is None or d_tree is None:
                         return None
                     use_nodiff = bool(getattr(store, "nodiff_reuse", False))
@@ -2465,6 +2984,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         else paths,
                         env, d_blocks,
                         built_hashes=bh,
+                        _index=d_index,
                     )
                     is_audit = audited(k, env)
                     with deferred_lock:

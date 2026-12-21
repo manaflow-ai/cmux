@@ -40,7 +40,81 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+DEFAULT_FETCH_ATTEMPTS = 3
+DEFAULT_FETCH_RETRY_DELAY_S = 2.0
+RELEASE_VIEW_TIMEOUT_S = 120
+_sleep = time.sleep
+
+
+def fetch_attempts() -> int:
+    raw = os.environ.get("NIGHTLY_DELTA_FETCH_ATTEMPTS", "").strip()
+    if not raw:
+        return DEFAULT_FETCH_ATTEMPTS
+    try:
+        return max(1, min(5, int(raw)))
+    except ValueError:
+        return DEFAULT_FETCH_ATTEMPTS
+
+
+def fetch_retry_delay_s() -> float:
+    raw = os.environ.get("NIGHTLY_DELTA_FETCH_RETRY_DELAY_S", "").strip()
+    if not raw:
+        return DEFAULT_FETCH_RETRY_DELAY_S
+    try:
+        return max(0.0, min(30.0, float(raw)))
+    except ValueError:
+        return DEFAULT_FETCH_RETRY_DELAY_S
+
+
+def list_release_assets(
+    repo: str,
+    release_tag: str,
+    *,
+    attempts: int | None = None,
+    retry_delay_s: float | None = None,
+    timeout_s: float = RELEASE_VIEW_TIMEOUT_S,
+) -> list[dict] | None:
+    """List release assets via gh release view with bounded timeout and retry on transient failures."""
+    max_tries = fetch_attempts() if attempts is None else max(1, attempts)
+    delay = fetch_retry_delay_s() if retry_delay_s is None else max(0.0, retry_delay_s)
+    last_detail = ""
+    for attempt in range(1, max_tries + 1):
+        try:
+            proc = subprocess.run(
+                ["gh", "release", "view", release_tag, "--repo", repo, "--json", "assets"],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            last_detail = str(error)
+        else:
+            if proc.returncode == 0:
+                try:
+                    parsed = json.loads(proc.stdout or "{}")
+                    assets = parsed.get("assets", []) if isinstance(parsed, dict) else None
+                except ValueError as error:
+                    last_detail = f"invalid JSON: {error}"
+                else:
+                    if isinstance(assets, list):
+                        return assets
+                    last_detail = "assets field is not a list"
+            else:
+                last_detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        if attempt < max_tries:
+            wait_s = delay * (2 ** (attempt - 1))
+            print(
+                f"warning: could not list release assets (attempt {attempt}/{max_tries}): "
+                f"{last_detail}; retrying in {wait_s:g}s",
+                file=sys.stderr,
+            )
+            if wait_s > 0:
+                _sleep(wait_s)
+    print(f"warning: could not list release assets: {last_detail}", file=sys.stderr)
+    return None
 
 
 def main() -> int:
@@ -72,16 +146,11 @@ def main() -> int:
     pattern = re.compile(
         rf"^{re.escape(args.name_prefix)}{re.escape(args.variant)}-(?P<build>\d+)\.dmg$"
     )
-    proc = subprocess.run(
-        ["gh", "release", "view", args.release_tag, "--repo", args.repo, "--json", "assets"],
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        print(f"warning: could not list release assets: {proc.stderr.strip()}", file=sys.stderr)
+    assets = list_release_assets(args.repo, args.release_tag)
+    if assets is None:
         return 0
     candidates: list[tuple[int, dict]] = []
-    for asset in json.loads(proc.stdout or "{}").get("assets", []):
+    for asset in assets:
         match = pattern.match(asset["name"])
         if not match or asset.get("state", "uploaded") != "uploaded":
             continue
@@ -420,37 +489,70 @@ def fetch_missing(missing: list[tuple[dict, Path]], workers: int) -> dict[Path, 
         return dict(pool.map(get, unique.items()))
 
 
-def download_asset(asset: dict, destination: Path) -> bool:
-    """Download one listed asset by its API URL; keep it only if the digest matches."""
+def download_asset(
+    asset: dict,
+    destination: Path,
+    *,
+    attempts: int | None = None,
+    retry_delay_s: float | None = None,
+) -> bool:
+    """Download one listed asset by its API URL; retry transient transfer failures and verify digest."""
     name = asset["name"]
     api_url = asset.get("apiUrl")
     if not api_url:
         print(f"warning: skipping {name}: the listing has no asset API URL", file=sys.stderr)
         return False
+    max_tries = fetch_attempts() if attempts is None else max(1, attempts)
+    delay = fetch_retry_delay_s() if retry_delay_s is None else max(0.0, retry_delay_s)
     partial = destination.with_name(f".{destination.name}.partial")
-    try:
-        with partial.open("wb") as stream:
-            proc = subprocess.run(
-                ["gh", "api", "-H", "Accept: application/octet-stream", api_url],
-                stdout=stream,
-                stderr=subprocess.PIPE,
-                text=False,
-                timeout=900,
-            )
-        if proc.returncode != 0:
-            detail = proc.stderr.decode("utf-8", errors="replace").strip()
-            print(f"warning: skipping {name}: download failed: {detail}", file=sys.stderr)
-            return False
-        expected = asset.get("digest") or ""
-        if expected.startswith("sha256:"):
-            actual = digest_of(partial)
-            if actual != expected:
-                print(f"warning: skipping {name}: digest {actual} does not match listed {expected}", file=sys.stderr)
+    for attempt in range(1, max_tries + 1):
+        try:
+            with partial.open("wb") as stream:
+                proc = subprocess.run(
+                    ["gh", "api", "-H", "Accept: application/octet-stream", api_url],
+                    stdout=stream,
+                    stderr=subprocess.PIPE,
+                    text=False,
+                    timeout=900,
+                )
+            if proc.returncode != 0:
+                detail = proc.stderr.decode("utf-8", errors="replace").strip()
+                if attempt < max_tries:
+                    wait_s = delay * (2 ** (attempt - 1))
+                    print(
+                        f"warning: {name}: download attempt {attempt}/{max_tries} failed ({detail}); "
+                        f"retrying in {wait_s:g}s",
+                        file=sys.stderr,
+                    )
+                    if wait_s > 0:
+                        _sleep(wait_s)
+                    continue
+                print(f"warning: skipping {name}: download failed: {detail}", file=sys.stderr)
                 return False
-        partial.replace(destination)
-        return True
-    finally:
-        partial.unlink(missing_ok=True)
+            expected = asset.get("digest") or ""
+            if expected.startswith("sha256:"):
+                actual = digest_of(partial)
+                if actual != expected:
+                    print(f"warning: skipping {name}: digest {actual} does not match listed {expected}", file=sys.stderr)
+                    return False
+            partial.replace(destination)
+            return True
+        except (OSError, subprocess.SubprocessError) as error:
+            if attempt < max_tries:
+                wait_s = delay * (2 ** (attempt - 1))
+                print(
+                    f"warning: {name}: download attempt {attempt}/{max_tries} failed ({error}); "
+                    f"retrying in {wait_s:g}s",
+                    file=sys.stderr,
+                )
+                if wait_s > 0:
+                    _sleep(wait_s)
+                continue
+            print(f"warning: skipping {name}: download failed: {error}", file=sys.stderr)
+            return False
+        finally:
+            partial.unlink(missing_ok=True)
+    return False
 
 
 if __name__ == "__main__":

@@ -278,6 +278,8 @@ UNWIRED: set[str] = {
     "tests/test_ci_router_lints_every_workflow_change.py",
     "tests/test_ci_sparse_checkout_own_path.py",
     "tests/test_ci_stable_overlay_steps.py",
+    "tests/test_ci_steps_index.py",
+    "tests/test_ci_steps_toml_section_diff.py",
     "tests/test_ci_windows_computer_use_route.py",
     "tests/test_ci_workflow_growth_headroom.py",
     "tests/test_cmux_machine_channel_pr_head.py",

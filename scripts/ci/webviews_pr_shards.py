@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import re
@@ -303,6 +304,67 @@ def with_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[s
 # one-file second job took, 891 of them a day) to run a handful of files. More than this keep their own job, so shard 1
 # does not become the long pole. Leo, 2026-11-24: "de facto, im asking for 99% fewer minutes of ci time, period."
 FOLD_MAX = 40
+# When CMUX_WEB_TEST_DURATIONS is present, also avoid piling >4 min of slow browser/dev-server tests into one job:
+# PR #87524 put 80 touched tests (including 8 dev-server/browser files, 760 s) into shard 2 while shard 1 ran in 12 s.
+FOLD_MAX_SECONDS = 240.0
+DIRECT_SHARD_TARGET_SECONDS = 180.0
+DIRECT_DEFAULT_SECONDS = 4.0
+MAX_DIRECT_EXTRA_SHARDS = 4
+
+
+def load_durations() -> dict[str, float]:
+    path = os.environ.get("CMUX_WEB_TEST_DURATIONS", "").strip()
+    if not path:
+        return {}
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(k): float(v)
+        for k, v in raw.items()
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 86400
+    }
+
+
+def split_outside(
+    outside: list[str],
+    hits: dict[int, set[str]],
+    count: int,
+    durations: dict[str, float] | None = None,
+) -> tuple[list[int], dict[int, list[str]]]:
+    """Pack OUTSIDE (webviews-relative touched tests outside shard 1) across 1..MAX_DIRECT_EXTRA_SHARDS shards
+    using longest-processing-time-first duration balancing."""
+    dur = load_durations() if durations is None else durations
+    by_files = max(1, math.ceil(len(outside) / max(FOLD_MAX, 40)))
+    has_measured = any(f in dur for f in outside)
+    total_s = sum(dur.get(f, DIRECT_DEFAULT_SECONDS) for f in outside)
+    by_dur = max(1, math.ceil(total_s / DIRECT_SHARD_TARGET_SECONDS)) if has_measured else 1
+    extra_count = min(MAX_DIRECT_EXTRA_SHARDS, max(1, count - 1), len(outside), max(by_files, by_dur))
+    chosen = sorted(hits)[:extra_count]
+    if len(chosen) < extra_count:
+        extra = [s for s in range(2, count + 1) if s not in chosen][: extra_count - len(chosen)]
+        chosen = sorted([*chosen, *extra])
+    if len(chosen) == 1:
+        return chosen, {chosen[0]: sorted(outside)}
+    loads = {s: 0.0 for s in chosen}
+    buckets: dict[int, list[str]] = {s: [] for s in chosen}
+    for f in sorted(outside, key=lambda x: (-dur.get(x, DIRECT_DEFAULT_SECONDS), x)):
+        target = min(chosen, key=lambda s: (loads[s], len(buckets[s]), s))
+        buckets[target].append(f)
+        loads[target] += dur.get(f, DIRECT_DEFAULT_SECONDS)
+    return chosen, {s: sorted(files) for s, files in buckets.items()}
+
+
+def should_fold(outside: list[str], durations: dict[str, float] | None = None) -> bool:
+    if len(outside) > FOLD_MAX:
+        return False
+    dur = load_durations() if durations is None else durations
+    if not any(f in dur for f in outside):
+        return True
+    return sum(dur.get(f, DIRECT_DEFAULT_SECONDS) for f in outside) <= FOLD_MAX_SECONDS
 
 
 def fold_into_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[str],
@@ -403,13 +465,16 @@ def pick(repo: Path, base: str, head: str, count: int,
         return [1], f"{len(direct)} touched tests, all in shard 1", with_shard1(repo, count, selected, direct, {}, split=split)
     # One job carries every touched test outside shard 1: a dozen files do not need a runner each, and each shard
     # job pays its own checkout, install and engines before its first test. It takes the lowest picked number.
-    first = min(hits)
-    own = {first: sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)}
-    if len(own[first]) <= FOLD_MAX:
-        return ([1], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 folded into shard 1's job",
-                fold_into_shard1(repo, count, selected, direct, own, split=split))
-    return ([1, first], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 in one job",
-            {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
+    outside = sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)
+    if should_fold(outside):
+        return ([1], f"{len(direct)} touched tests, {len(outside)} outside shard 1 folded into shard 1's job",
+                fold_into_shard1(repo, count, selected, direct, {min(hits): outside}, split=split))
+    chosen, own = split_outside(outside, hits, count)
+    if len(chosen) == 1:
+        why = f"{len(direct)} touched tests, {len(outside)} outside shard 1 in one job"
+    else:
+        why = f"{len(direct)} touched tests, {len(outside)} outside shard 1 balanced across {len(chosen)} jobs"
+    return ([1, *chosen], why, {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
 
 
 def classes_on() -> bool:
@@ -618,13 +683,16 @@ def classify(repo: Path, base: str, head: str, count: int,
     if not hits:
         return ("sampled", [1], f"{len(direct)} touched tests, all in shard 1",
                 with_shard1(repo, count, selected, direct, {}, split=split))
-    first = min(hits)
-    own = {first: sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)}
-    if len(own[first]) <= FOLD_MAX:
-        return ("sampled", [1], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 folded into shard 1's job",
-                fold_into_shard1(repo, count, selected, direct, own, split=split))
-    return ("sampled", [1, first], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 in one job",
-            {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
+    outside = sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)
+    if should_fold(outside):
+        return ("sampled", [1], f"{len(direct)} touched tests, {len(outside)} outside shard 1 folded into shard 1's job",
+                fold_into_shard1(repo, count, selected, direct, {min(hits): outside}, split=split))
+    chosen, own = split_outside(outside, hits, count)
+    if len(chosen) == 1:
+        why = f"{len(direct)} touched tests, {len(outside)} outside shard 1 in one job"
+    else:
+        why = f"{len(direct)} touched tests, {len(outside)} outside shard 1 balanced across {len(chosen)} jobs"
+    return ("sampled", [1, *chosen], why, {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
 
 
 HOW_FULL = ("To run every shard, add the `full-ci` label and re-run (into feat-cmux-next the post-merge batch runs "

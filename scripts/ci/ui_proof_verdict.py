@@ -28,6 +28,9 @@ The state, for a head:
            nightly's publish waited on a look that could not happen
   success  the body says `Visual: none (WHY)`: a refactor or logging change under a visual path with no output
            change. Counted as a bypass by `report`
+  success  a trusted `math-proof` record (or a passing visual record carrying a valid `math_proof` payload) at this
+           head where every invariant passed, on an existing surface (or `Visible-UI: none`): passes without a
+           display-Mac `video.mp4` or NIGHTLY diff. Brand-new visible UI still requires 3+ gallery captures and video
   pending  a fix with no look (above) and no video in its body: every visual change carries a video (NO_VIDEO)
   failure  a passing record at this head with no video.mp4, and no video in the body (NO_VIDEO). Leo, 2026-12-14,
            on cmux#83132 reaching him with stills only: "83132 doesn't have any vids/gifs! also, id like to have
@@ -100,6 +103,7 @@ from ci_process_tree import run_bounded  # noqa: E402
 STATUS_CONTEXT = "cmux/ui-proof"
 GATE_JOB = "ui proof status"
 MIN_GALLERY = 3
+MATH_PROOF_SUITE = "math-proof"
 
 # What a desktop user sees. iOS (cmux-next-ios, Packages/iOS) is cmux/ios-fast's.
 WEB_VISUAL = ("webviews/src/", "webviews/index.html", "webviews/*-page.html")
@@ -229,7 +233,7 @@ STALE_HOURS = 6
 # "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
 # have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
 # that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
-RULES_AT = "2026-12-21T06:00:00Z"  # moved Swift views & auto Visible-UI: complete with 3+ captures + video
+RULES_AT = "2026-12-21T10:00:00Z"  # mathematical/invariant math-proof records
 REJUDGE_MAX = 25
 
 
@@ -715,7 +719,8 @@ def affects(paths, read=None, modules: SwiftModules | None = None) -> str:
 
 
 def suites_for(need: str) -> tuple[str, ...]:
-    return {"web": ("web-flows", "gui-flows", "mac-flows"), "app": ("gui-flows", "mac-flows")}.get(need, ())
+    return {"web": ("web-flows", "gui-flows", "mac-flows", MATH_PROOF_SUITE),
+            "app": ("gui-flows", "mac-flows", MATH_PROOF_SUITE)}.get(need, ())
 
 
 # A top-level export of a .tsx file, and a definition of that name in the base text of the files a PR changes.
@@ -830,6 +835,149 @@ def frame_failures(captures: list[dict], before: dict) -> list[str]:
     return failures
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _format_math_value(value: object, unit: str = "") -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return value
+    return f"{value}{unit}"
+
+
+def _format_failed_assertion(assertion: dict) -> str:
+    name = str(assertion.get("name") or "").strip()
+    unit = str(assertion.get("unit") or "").strip()
+    has_actual = "actual" in assertion and assertion["actual"] is not None
+    has_expected = "expected" in assertion and assertion["expected"] is not None
+    op = str(assertion.get("op") or "").strip()
+    if has_actual and has_expected and op:
+        actual = _format_math_value(assertion["actual"], unit)
+        expected = _format_math_value(assertion["expected"], unit)
+        return f"{name} ({actual}, expected {op} {expected})"
+    if has_actual:
+        return f"{name} ({_format_math_value(assertion['actual'], unit)})"
+    return f"{name} failed"
+
+
+def _valid_math_renders(record: dict) -> list[dict]:
+    mp = record.get("math_proof") if isinstance(record, dict) else None
+    renders = mp.get("renders") if isinstance(mp, dict) else None
+    if not isinstance(renders, list):
+        return []
+    out = []
+    for r in renders:
+        if not isinstance(r, dict):
+            continue
+        name, path = r.get("name"), r.get("path")
+        if not (isinstance(name, str) and name.strip() and isinstance(path, str) and path.strip()):
+            continue
+        w, h = r.get("width"), r.get("height")
+        if (w is not None and (not _is_int(w) or w <= 0)) or (h is not None and (not _is_int(h) or h <= 0)):
+            continue
+        out.append(r)
+    return out
+
+
+def has_math_proof(record: object) -> bool:
+    return isinstance(record, dict) and (record.get("suite") == MATH_PROOF_SUITE or record.get("math_proof") is not None)
+
+
+def math_proof_failures(record: dict) -> list[str]:
+    """Strict validation of RECORD's `math_proof` payload (empty when every mathematical invariant passed cleanly).
+    Rejects missing, empty, malformed, inconsistent, or partially-failing `math_proof` payloads, as well as failed
+    frame/load checks when captures or run notes are also present."""
+    if not isinstance(record, dict):
+        return ["math_proof record is not an object"]
+    mp = record.get("math_proof")
+    if not isinstance(mp, dict):
+        return ["math_proof missing or not an object"]
+    failures: list[str] = []
+    if "schema_version" in mp and (not _is_int(mp["schema_version"]) or mp["schema_version"] != 1):
+        failures.append("math_proof schema_version is not 1")
+    checked = mp.get("checked")
+    failed = mp.get("failed")
+    assertions = mp.get("assertions")
+    failed_assertions: list[str] = []
+    if not isinstance(assertions, list) or not assertions:
+        failures.append("math_proof has no assertions")
+    else:
+        for i, a in enumerate(assertions):
+            if not isinstance(a, dict):
+                failures.append(f"math_proof assertions[{i}] is not an object")
+                continue
+            name = a.get("name")
+            if not isinstance(name, str) or not name.strip():
+                failures.append(f"math_proof assertions[{i}] missing name")
+                continue
+            passed = a.get("passed")
+            if passed is False:
+                failed_assertions.append(_format_failed_assertion(a))
+            elif passed is not True:
+                failures.append(f"math_proof assertion {name.strip()} missing boolean passed")
+    failures.extend(failed_assertions)
+    if not _is_int(checked) or checked < 1:
+        failures.append("math_proof checked must be >= 1")
+    elif isinstance(assertions, list) and len(assertions) != checked:
+        failures.append(f"math_proof checked ({checked}) != assertions count ({len(assertions)})")
+    if not _is_int(failed) or failed < 0:
+        failures.append("math_proof failed must be a non-negative integer")
+    elif failed != len(failed_assertions):
+        if failed > 0 and not failed_assertions:
+            failures.append(f"math_proof reports {failed} failed assertion(s)")
+        else:
+            failures.append(f"math_proof failed ({failed}) != failing assertions ({len(failed_assertions)})")
+    if mp.get("passed") is not True and not failures:
+        failures.append("math_proof passed is not true")
+    captures = record.get("captures") or []
+    if isinstance(captures, list) and captures:
+        failures.extend(frame_failures(captures, (record.get("baseline") or {}).get("themes") or {}))
+    for run in record.get("runs") or []:
+        if not isinstance(run, dict):
+            continue
+        note = run.get("note")
+        if isinstance(note, str) and note:
+            hit = load_failure_of(note.splitlines())
+            if hit:
+                failures.append(f"load failure ({hit[0]}): {hit[1]}")
+    return failures
+
+
+def _math_success_desc(record: dict) -> str:
+    """Crisp <=140-char commit-status description for a passing math_proof record."""
+    suite = record.get("suite") or MATH_PROOF_SUITE
+    mp = record["math_proof"]
+    assertions = mp["assertions"]
+    checked = mp["checked"]
+    passed = sum(1 for a in assertions if isinstance(a, dict) and a.get("passed") is True)
+    took = (record.get("timing") or {}).get("push_to_proof_s")
+    tail = f", {int(took)}s push to proof" if took else ""
+    head = f"{suite} at this head: {passed}/{checked} invariants passed"
+    items = []
+    for a in assertions:
+        name = str(a["name"]).strip()
+        if "actual" in a and a["actual"] is not None:
+            unit = str(a.get("unit") or "").strip()
+            items.append(f"{name}={_format_math_value(a['actual'], unit)}")
+        else:
+            items.append(name)
+    budget = 140 - len(head) - len(tail) - 3
+    shown: list[str] = []
+    for i, item in enumerate(items):
+        more = i + 1 < len(items)
+        cand = ", ".join([*shown, item])
+        if len(cand) + (len(", ...") if more else 0) <= budget:
+            shown.append(item)
+        else:
+            break
+    if shown:
+        detail = ", ".join(shown) + (", ..." if len(shown) < len(items) else "")
+        return f"{head} ({detail}){tail}"[:140]
+    return f"{head}{tail}"[:140]
+
+
 def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: list[str], pr: str | int = "N",
             off: bool = False, title: str = "") -> tuple[str, str]:
     """The (state, description) for a head. RECORDS: suite -> the newest trusted record at the head (proof_record.find)."""
@@ -844,8 +992,14 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
     preview = PREVIEW.format(pr=pr)
     got = [r for s in suites_for(need) if (r := records.get(s))]
     # A rerun can read a pass posted by an older engine. Check the evidence it actually recorded.
-    checked = [(r, frame_failures(r.get("captures") or [], (r.get("baseline") or {}).get("themes") or {}))
-               for r in got]
+    checked = []
+    for r in got:
+        failures = list(frame_failures(r.get("captures") or [], (r.get("baseline") or {}).get("themes") or {}))
+        if r.get("math_proof") is not None or (r.get("suite") == MATH_PROOF_SUITE and r.get("verdict") == "pass"):
+            for f in math_proof_failures(r):
+                if f not in failures:
+                    failures.append(f)
+        checked.append((r, failures))
     passing = [r for r, failures in checked if r.get("verdict") == "pass" and not failures]
     if got and not passing:
         for _, failures in checked:
@@ -856,7 +1010,30 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         failed = [x["name"] for x in got[0].get("runs", []) if x.get("result") in ("fail", "error")]
         return "failure", f"UI proof at this head failed: {', '.join(failed) or 'see the record'}"[:140]
     diffed = [r for r in passing if (r.get("visual") or {}).get("diffed")]
-    video = body_video(body) or any((r.get("visual") or {}).get("video") for r in passing)
+    math_passing = [r for r in passing if has_math_proof(r)]
+    video = body_video(body) or any((r.get("visual") or {}).get("video") or r.get("video") for r in passing)
+    new_visible = bool(added_ui and not DECLARED_NOT_NEW.search(body or ""))
+    if math_passing and not new_visible:
+        best_math = max(math_passing, key=lambda r: (r["math_proof"]["checked"], len(r.get("captures") or [])))
+        return "success", _math_success_desc(best_math)
+    if not diffed and math_passing and new_visible:
+        best_math = max(math_passing,
+                        key=lambda r: (max(len(r.get("captures") or []), len(_valid_math_renders(r))),
+                                       r["math_proof"]["checked"]))
+        visual_shots = max(len(best_math.get("captures") or []), len(_valid_math_renders(best_math)))
+        if visual_shots < MIN_GALLERY:
+            return "pending", f"New visible UI needs {MIN_GALLERY}+ gallery captures at this head; {preview}"[:140]
+        if not video:
+            return "failure", (f"{NO_VIDEO}: the look at this head recorded none and the body has none; "
+                               f"{LOOK_CMD.format(pr=pr)} --video, or put one in the body")[:140]
+        return "success", _math_success_desc(best_math)
+    if not diffed:
+        for r, failures in checked:
+            if has_math_proof(r) and (r.get("verdict") != "pass" or failures) and not record_infra([r]):
+                if failures:
+                    return "failure", f"UI proof failed: {'; '.join(failures)}"[:140]
+                failed = [x["name"] for x in r.get("runs", []) if x.get("result") in ("fail", "error")]
+                return "failure", f"UI proof at this head failed: {', '.join(failed) or 'see the record'}"[:140]
     if not diffed and not added_ui and FIX_TITLE.search(title or ""):
         if video:
             return "success", FIX_NO_LOOK
@@ -867,7 +1044,7 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         what = "no screens diffed against NIGHTLY" if passing else "no look at this head"
         return "pending", f"Visual change, {what}: {LOOK_CMD.format(pr=pr)}; {preview}"[:140]
     best = max(diffed, key=lambda r: len(r.get("captures") or []))
-    if added_ui and not DECLARED_NOT_NEW.search(body or ""):
+    if new_visible:
         # A passing diffed look with MIN_GALLERY+ captures and a video proves completeness automatically: no manual
         # `Visible-UI: complete` line is required (DECLARED_COMPLETE stays recognized for backwards compatibility,
         # and `Visible-UI: none (WHY)` remains the escape hatch when an added file is not new visible UI).
@@ -1141,18 +1318,25 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         elif before is not None:
             cap["verdict"] = "new"
         captures.append(cap)
+    math_path = out / "math-proof.json"
+    math_proof = read_json(math_path) if math_path.is_file() else receipt.get("math_proof")
+    math_only = suite == MATH_PROOF_SUITE or (suite is None and isinstance(math_proof, dict) and not shots)
     errors = list(receipt.get("errors") or [])
     # Every error the look reported is a fleet fault: the look did not run, which is no verdict on the change.
     labels = [infra_reason(str(e)) for e in errors if not INFRA_FOLLOWS.search(str(e))]
     infra = labels[0] if labels and all(labels) else ""
     step_pairs = any(c["name"].startswith("steps/") and c["verdict"] in ("same", "changed") for c in captures)
-    if not (out / "after" / "light.png").is_file() and not step_pairs:
+    if not math_only and not (out / "after" / "light.png").is_file() and not step_pairs:
         # Name the file and the layout the gate reads: a fail with no note sends the reader into the CI log.
         found = ", ".join(sorted(p.name for p in (out / "after").glob("*.png"))) or "none"
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
     broken, unverified = load_check(out)
     broken.extend(frame_failures(captures, themes))
+    if math_proof is not None or math_only:
+        for mf in math_proof_failures({"math_proof": math_proof, "captures": captures, "baseline": {"themes": themes}}):
+            if mf not in broken:
+                broken.append(mf)
     stuck = chief_only(receipt)
     if stuck:
         broken.append(stuck)
@@ -1160,13 +1344,14 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     if unseen:
         broken.insert(0, unseen)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
-    looked = bool(shots) and not errors
+    looked = (True if math_only else bool(shots)) and not errors
     # With no shot taken, a load failure read off the look's own screen recording is the desktop the fleet fault
     # left (no page was ever served), not the change's page: cmux#85321's recording read "This site can't be reached"
     # after the engine never started the web overlay.
     knock_on = not shots and all(b.startswith(".recording-") for b in broken)
     infra = "" if looked or (broken and not knock_on) else infra
-    runs = [{"name": "look", "result": "pass" if looked else "error" if infra else "fail",
+    run_name = MATH_PROOF_SUITE if math_only else "look"
+    runs = [{"name": run_name, "result": "pass" if looked else "error" if infra else "fail",
              "mode": ",".join(plan.get("layers") or []), "seconds": (receipt.get("phases") or {}).get("total"),
              **({"reason": INFRA_REASON + infra} if infra else {}),
              **({"note": "; ".join(errors)[:300]} if errors else
@@ -1192,7 +1377,8 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         timing["pushed_at"] = dt.datetime.fromtimestamp(pushed_at, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         timing["push_to_proof_s"] = round(now - pushed_at, 1)
     record = {
-        "kind": proof_record.KIND, "version": proof_record.VERSION, "suite": suite or suite_of(plan), "repo": repo,
+        "kind": proof_record.KIND, "version": proof_record.VERSION,
+        "suite": suite or (MATH_PROOF_SUITE if math_only else suite_of(plan)), "repo": repo,
         "pr": int(pr), "head_sha": head, "base_sha": base_sha or plan.get("base") or "", "merged_base": False,
         "selection": {"flows": [c["name"] for c in captures], "layers": plan.get("layers") or []},
         "runs": runs, "captures": captures,
@@ -1204,6 +1390,8 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         "verdict": "pass" if all(r["result"] == "pass" for r in runs) else "fail",
         "timing": timing, "tool": "scripts/cmux-next/hot-verify.py look --record",
     }
+    if math_proof is not None:
+        record["math_proof"] = math_proof
     cov = _proof_coverage(receipt, captures, runs)
     if cov is not None:
         record["coverage"] = cov
@@ -1253,12 +1441,61 @@ def _coverage_line(record: dict) -> str:
     return f"\n\n{line}"
 
 
+def _md_cell(value: object) -> str:
+    return " ".join(str(value).replace("|", "\\|").split())
+
+
+def _math_table(mp: dict) -> str:
+    assertions = mp.get("assertions")
+    if not isinstance(assertions, list) or not assertions:
+        return ""
+    rows = []
+    for a in assertions:
+        if not isinstance(a, dict):
+            continue
+        name = _md_cell(a.get("name") or "")
+        unit = str(a.get("unit") or "").strip()
+        actual = _md_cell(_format_math_value(a["actual"], unit)) if "actual" in a and a["actual"] is not None else ""
+        op = str(a.get("op") or "").strip()
+        if "expected" in a and a["expected"] is not None:
+            expected = _md_cell(f"{op} {_format_math_value(a['expected'], unit)}".strip())
+        else:
+            expected = _md_cell(op)
+        res = "pass" if a.get("passed") is True else "fail" if a.get("passed") is False else "unknown"
+        rows.append(f"| `{name}` | `{actual}` | `{expected}` | {res} |")
+    if not rows:
+        return ""
+    return "| invariant | actual | expected | result |\n|---|---|---|---|\n" + "\n".join(rows)
+
+
 def summary(record: dict) -> str:
-    v = record["visual"]
+    mp = record.get("math_proof") if isinstance(record.get("math_proof"), dict) else None
+    captures = record.get("captures") or []
+    notes = "; ".join(str(r["note"]) for r in record.get("runs") or [] if r.get("note") and r.get("result") != "pass")
+    if mp is not None and not captures:
+        assertions = mp.get("assertions") if isinstance(mp.get("assertions"), list) else []
+        checked = mp.get("checked", len(assertions))
+        failed = mp.get("failed", 0)
+        passed = sum(1 for a in assertions if isinstance(a, dict) and a.get("passed") is True)
+        runner = str(mp.get("runner") or "").strip()
+        runner_note = f" (runner: `{runner}`)" if runner else ""
+        failures = math_proof_failures(record)
+        if label := record_infra([record]):
+            head = f"did not run ({INFRA_REASON}{label}, not the change): {notes}; rerun `{LOOK_CMD.format(pr=record['pr'])}`"
+        elif record.get("verdict") != "pass" or failures:
+            head = f"fail: {'; '.join(failures) or notes or 'a run failed'}"
+        else:
+            head = "pass"
+        counts = f"{passed}/{checked} invariants passed" + (f", {failed} failed" if failed else "") + runner_note
+        table = _math_table(mp)
+        body = f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {head}\n\n{counts}."
+        if table:
+            body += f"\n\n{table}"
+        return f"{body}{_coverage_line(record)}"
+    v = record.get("visual") or {"screens": len(captures), "baselined": 0, "changed": 0, "video": False}
     rows = "\n".join(f"| `{c['name']}` | {c['verdict']} | {'' if c.get('diff_ratio') is None else c['diff_ratio']} |"
-                     for c in record["captures"])
-    notes = "; ".join(str(r["note"]) for r in record["runs"] if r.get("note") and r.get("result") != "pass")
-    unverified = next((str(r["note"]) for r in record["runs"] if str(r.get("note", "")).startswith("unverified")), "")
+                     for c in captures)
+    unverified = next((str(r["note"]) for r in record.get("runs") or [] if str(r.get("note", "")).startswith("unverified")), "")
     if label := record_infra([record]):
         # The fleet could not look: say so first, so no reader takes it for the change's failure.
         head = f"did not run ({INFRA_REASON}{label}, not the change): {notes}; rerun `{LOOK_CMD.format(pr=record['pr'])}`"
@@ -1271,9 +1508,10 @@ def summary(record: dict) -> str:
         head = "pass"
         counts = (f"{v['screens']} screens, {v['baselined']} diffed against NIGHTLY "
                   f"{(record.get('baseline') or {}).get('sha', '')[:12]}, {v['changed']} changed")
+    math_section = f"\n\n{table}" if mp is not None and (table := _math_table(mp)) else ""
     return (f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {head}\n\n{counts}"
             f"{', video' if v['video'] else ''}.{' (' + unverified + ')' if unverified else ''}\n\n"
-            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}{_coverage_line(record)}")
+            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}{math_section}{_coverage_line(record)}")
 
 
 # --- GitHub ---------------------------------------------------------------------------------------------------------

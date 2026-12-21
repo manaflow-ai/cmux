@@ -109,7 +109,22 @@ class Record(unittest.TestCase):
     def test_schema_names_every_required_field(self):
         schema = json.loads((ROOT / "ci/proof-record/schema.json").read_text())
         self.assertEqual(set(schema["required"]), set(pr.REQUIRED))
-        self.assertEqual(schema["properties"]["suite"]["enum"], list(pr.SUITES))
+        schema_suites = schema["properties"]["suite"]["enum"]
+        # cmux's schema.json may trail adding math-proof until its schema PR lands.
+        self.assertTrue(set(schema_suites).issubset(set(pr.SUITES)))
+        self.assertLessEqual(set(pr.SUITES) - set(schema_suites), {"math-proof"})
+
+    def test_math_proof_suite_round_trip(self):
+        rec = dict(RECORD, suite="math-proof", captures=[], math_proof={
+            "schema_version": 1, "runner": "warm-web-daemon", "passed": True, "checked": 1, "failed": 0,
+            "assertions": [{"name": "hover_shift", "op": "<=", "actual": 0.0, "expected": 0.0, "unit": "pt",
+                            "passed": True}],
+        })
+        self.assertEqual(pr.problems(rec), [])
+        body = pr.render(rec, "math summary")
+        self.assertTrue(body.startswith(f"<!-- cmux-proof-record math-proof {HEAD} -->"))
+        self.assertEqual(pr.parse(body), rec)
+        self.assertEqual(pr.find([comment(body)], "math-proof", HEAD)["math_proof"]["checked"], 1)
 
 
 class Gate(unittest.TestCase):

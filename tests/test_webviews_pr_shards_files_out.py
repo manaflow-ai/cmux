@@ -270,5 +270,43 @@ class WebviewsPrShardsFilesOutTests(unittest.TestCase):
                 self.assertLessEqual(len(own2[s]), wps.FOLD_MAX)
 
 
+    def test_large_or_slow_touched_sets_balance_across_multiple_shards_by_duration(self) -> None:
+        outside = [f"test/unit-{i:02d}.test.tsx" for i in range(76)] + [
+            "test/slow-browser-a.test.ts",
+            "test/slow-browser-b.test.ts",
+            "test/slow-browser-c.test.ts",
+            "test/slow-browser-d.test.ts",
+        ]
+        durations = {f: 1.5 for f in outside}
+        durations["test/slow-browser-a.test.ts"] = 276.0
+        durations["test/slow-browser-b.test.ts"] = 120.0
+        durations["test/slow-browser-c.test.ts"] = 54.0
+        durations["test/slow-browser-d.test.ts"] = 39.0
+        hits = {2: {"webviews/test/slow-browser-a.test.ts"}, 5: {"webviews/test/slow-browser-b.test.ts"},
+                9: {"webviews/test/slow-browser-c.test.ts"}}
+        self.assertFalse(wps.should_fold(outside, durations))
+        chosen, packed = wps.split_outside(outside, hits, count=24, durations=durations)
+        self.assertEqual(len(chosen), 4)
+        self.assertEqual(sorted(f for files in packed.values() for f in files), sorted(outside))
+        owner = {f: s for s, files in packed.items() for f in files}
+        self.assertNotEqual(owner["test/slow-browser-a.test.ts"], owner["test/slow-browser-b.test.ts"])
+        self.assertFalse(wps.should_fold(["test/slow-browser-a.test.ts", "test/slow-browser-b.test.ts"], durations))
+        self.assertTrue(wps.should_fold(["test/unit-00.test.tsx", "test/unit-01.test.tsx"], durations))
+
+    def test_base_red_files_skips_base_flaky_files(self) -> None:
+        import json, subprocess, sys
+        script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "webviews_test_history.py"
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            head = td_path / "head.json"
+            head.write_text(json.dumps({"test/a.test.ts > flaky": False, "test/new.test.ts > x": False}))
+            flaky = td_path / "base-flaky"
+            flaky.write_text("test/a.test.ts > flaky\n")
+            done = subprocess.run(
+                [sys.executable, str(script), "base-red-files", "", "--names", str(head), "--flaky", str(flaky)],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertEqual(done.stdout, "test/a.test.ts\n")
+
 if __name__ == "__main__":
     unittest.main()

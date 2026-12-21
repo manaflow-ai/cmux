@@ -315,7 +315,7 @@ def derive(root: Path, workflow: str, decider: str, files: set[str] | None = Non
 
 def load_map(root: Path) -> dict:
     data = json.loads((root / MAP).read_text(encoding="utf-8"))
-    for name in ("derived", "every_pr", "deleting"):
+    for name in ("derived", "every_pr", "deleting", "scoping"):
         data.setdefault(name, {})
     return data
 
@@ -343,7 +343,9 @@ def detect(root: Path) -> list[str]:
                 f"{workflow} starts a run on every pull request ({', '.join(open_events)} has no `paths:`): give it "
                 f"the `paths:` its jobs decide by (a decider in scripts/ci/pr_trigger_paths.py, listed under "
                 f"\"derived\" in {MAP}), or list it under \"every_pr\" with the reason it must start on every head")
-        if not open_events and workflow in every:
+        # "scoping": workflow -> the pull request adding `paths:` to it. The map is overlaid on that pull
+        # request, so its every_pr entry has to hold on the base (unfiltered) and on the PR (filtered) until it lands.
+        if not open_events and workflow in every and workflow not in data["scoping"]:
             problems.append(f"{MAP}: {workflow} is under every_pr but filters every pull request event by `paths:`; "
                             "drop the entry")
     for workflow, reason in every.items():

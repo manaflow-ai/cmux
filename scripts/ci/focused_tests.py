@@ -59,11 +59,16 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextvars
+import hashlib
+import inspect
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 try:
@@ -199,8 +204,13 @@ PY_IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+([\w, \t(
 def python_imports(text: str) -> set[str]:
     """Every module name a Python source imports: `import a.b, c` gives a, b, c; `from a import b`
     gives a and b (b may be a module of package a)."""
+    if "import" not in text:
+        return set()
+    filtered = "\n".join(line for line in text.split("\n") if "import" in line)
+    if not filtered:
+        return set()
     names = set()
-    for source, items, plain in PY_IMPORT.findall(text):
+    for source, items, plain in PY_IMPORT.findall(filtered):
         for dotted in ([source] + items.replace("(", " ").replace(")", " ").split(",")) if source else plain.split(","):
             words = dotted.split()
             if words:
@@ -211,6 +221,13 @@ def python_imports(text: str) -> set[str]:
 PY_MODULE_DIRS = ("scripts/", "tests/")  # where tests import modules from (scripts/ci, tests/ helpers)
 
 
+def _read_text_if_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def python_modules(root: Path, *, inventory: list[str] | None = None) -> dict[str, list[str]]:
     """Module stem -> the tracked scripts/ and tests/ .py paths of that stem, from git's listing alone (no file read):
     what test_reads() needs to find a test's helpers, so a sparse checkout without scripts/ derives the same reads."""
@@ -219,8 +236,16 @@ def python_modules(root: Path, *, inventory: list[str] | None = None) -> dict[st
              else (path for path in inventory if path.startswith(PY_MODULE_DIRS)))
     for path in paths:
         if path.endswith(".py") and "/node_modules/" not in path:
-            modules.setdefault(Path(path).stem, []).append(path)
+            slash = path.rfind("/")
+            base = path if slash == -1 else path[slash + 1:]
+            stem = base[:-3]
+            modules.setdefault(stem, []).append(path)
     return modules
+
+
+_PLAN_PREFETCH: contextvars.ContextVar[tuple[Path, list[str] | None, dict[str, str]] | None] = (
+    contextvars.ContextVar("_PLAN_PREFETCH", default=None)
+)
 
 
 class PythonImports:
@@ -230,17 +255,45 @@ class PythonImports:
     import it (a replay of merged PRs found reds the naming scan skipped). Matching is by module
     name; two scripts with the same stem both count, which only runs more."""
 
-    def __init__(self, root: Path):
-        modules = python_modules(root)
+    def __init__(self, root: Path, *, inventory: list[str] | None = None,
+                 corpus: dict[str, str] | None = None):
+        if inventory is None and corpus is None:
+            prefetch = _PLAN_PREFETCH.get()
+            if prefetch is not None and prefetch[0] == root:
+                _, inventory, corpus = prefetch
+        modules = python_modules(root, inventory=inventory)
         self.modules = modules
         self.importers: dict[str, set[str]] = {}
+        self.imports_by_path: dict[str, set[str]] = {}
+
+        corpus_map = corpus or {}
+        to_read: list[tuple[str, str]] = []
+        in_mem: list[tuple[str, str, str]] = []
         for stem, paths in modules.items():
             for path in paths:
-                file = root / path
-                text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
-                for name in python_imports(text):
-                    if name in modules and name != stem:
-                        self.importers.setdefault(name, set()).add(stem)
+                if path in corpus_map:
+                    in_mem.append((stem, path, corpus_map[path]))
+                else:
+                    to_read.append((stem, path))
+
+        if len(to_read) > 32:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                disk_texts = list(pool.map(lambda item: _read_text_if_file(root / item[1]), to_read))
+        else:
+            disk_texts = [_read_text_if_file(root / path) for _stem, path in to_read]
+
+        for stem, path, text in in_mem:
+            imported = python_imports(text)
+            self.imports_by_path[path] = imported
+            for name in imported:
+                if name in modules and name != stem:
+                    self.importers.setdefault(name, set()).add(stem)
+        for (stem, path), text in zip(to_read, disk_texts):
+            imported = python_imports(text)
+            self.imports_by_path[path] = imported
+            for name in imported:
+                if name in modules and name != stem:
+                    self.importers.setdefault(name, set()).add(stem)
 
     def reach(self, path: str) -> set[str]:
         """The module names whose import reaches the script at `path` (itself included)."""
@@ -340,8 +393,16 @@ def cmux_next_tests(root: Path, files: list[str]) -> tuple[list[str] | None, set
 
 
 def python_tests(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): p.read_text(encoding="utf-8", errors="replace")
-            for directory in PYTHON_TEST_DIRS for p in sorted((root / directory).glob("test_*.py"))}
+    entries = [
+        (str(p.relative_to(root)), p)
+        for directory in PYTHON_TEST_DIRS
+        for p in sorted((root / directory).glob("test_*.py"))
+    ]
+    if len(entries) > 32:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            texts = list(pool.map(lambda item: item[1].read_text(encoding="utf-8", errors="replace"), entries))
+        return {rel: txt for (rel, _p), txt in zip(entries, texts)}
+    return {rel: p.read_text(encoding="utf-8", errors="replace") for rel, p in entries}
 
 
 # A folder a test enumerates counts only when it is small: one that lists cmux-tui/crates to find the crates reads
@@ -394,34 +455,130 @@ def _call_arguments(call: ast.Call) -> list[ast.AST]:
     return [*call.args, *(keyword.value for keyword in call.keywords)]
 
 
+_LEAF_AST_TYPES = (
+    ast.Constant,
+    ast.Name,
+    ast.Load,
+    ast.Store,
+    ast.Del,
+    ast.Div,
+    ast.Add,
+    ast.Sub,
+    ast.Mult,
+    ast.Eq,
+    ast.NotEq,
+    ast.In,
+    ast.NotIn,
+    ast.Is,
+    ast.IsNot,
+    ast.And,
+    ast.Or,
+    ast.Not,
+    ast.Pass,
+    ast.Break,
+    ast.Continue,
+)
+_LOOP_COMP_TYPES = (ast.For, ast.AsyncFor, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+
+
 class _Index:
-    """One parse of a source, walked once: its nodes in ast.walk order, each node's parent and children.
-    declared_reads() and asserted_only() share it, and used() reads a subtree's names from a memo, so a source costs
-    one parse and a linear walk, not one walk per loop it holds (python_tests_reading_changes' derived inputs took
-    26 s cold on a lane host and past 60 s on the overflow runner, where `ci/run route` built them: #79289)."""
+    """One parse of a source, walked once: its nodes in ast.walk order, each node's parent and children,
+    plus pre-bucketed AST node subsets so declared_reads(), asserted_only(), and _git_listed() skip
+    leaf/unrelated nodes completely."""
+
+    __slots__ = (
+        "tree",
+        "nodes",
+        "parent",
+        "children",
+        "assigns",
+        "seq_literals",
+        "loops_and_comps",
+        "calls",
+        "str_or_div",
+        "div_nodes",
+    )
 
     def __init__(self, tree: ast.AST):
         self.tree = tree
-        self.nodes: list[ast.AST] = []
-        self.parent: dict[ast.AST, ast.AST] = {}
-        self.children: dict[ast.AST, list[ast.AST]] = {}
-        todo = [tree]
+        nodes: list[ast.AST] = []
+        parent: dict[ast.AST, ast.AST] = {}
+        children: dict[ast.AST, list[ast.AST]] = {}
+        assigns: list[ast.Assign] = []
+        seq_literals: list[ast.AST] = []
+        loops_and_comps: list[ast.AST] = []
+        calls: list[ast.Call] = []
+        str_or_div: list[ast.AST] = []
+        div_nodes: list[ast.BinOp] = []
+
+        ast_base = ast.AST
+        const_t = ast.Constant
+        binop_t = ast.BinOp
+        div_t = ast.Div
+        call_t = ast.Call
+        assign_t = ast.Assign
+        seq_t = (ast.List, ast.Tuple)
+        leaf_t = _LEAF_AST_TYPES
+        loop_comp_t = _LOOP_COMP_TYPES
+
+        todo: list[ast.AST] = [tree]
         while todo:  # breadth-first, as ast.walk
             batch, todo = todo, []
             for node in batch:
-                self.nodes.append(node)
-                kids = list(ast.iter_child_nodes(node))
-                self.children[node] = kids
-                for child in kids:
-                    self.parent[child] = node
-                todo.extend(kids)
+                nodes.append(node)
+                t = type(node)
+                if t is const_t:
+                    if isinstance(node.value, str):
+                        str_or_div.append(node)
+                    continue
+                if t in leaf_t:
+                    continue
+                if t is binop_t and type(node.op) is div_t:
+                    str_or_div.append(node)
+                    div_nodes.append(node)
+                elif t is call_t:
+                    calls.append(node)
+                elif t is assign_t:
+                    assigns.append(node)
+                elif t in seq_t:
+                    seq_literals.append(node)
+                elif t in loop_comp_t:
+                    loops_and_comps.append(node)
+
+                kids: list[ast.AST] = []
+                for field in node._fields:
+                    val = getattr(node, field, None)
+                    if isinstance(val, ast_base):
+                        kids.append(val)
+                        parent[val] = node
+                    elif type(val) is list:
+                        for item in val:
+                            if isinstance(item, ast_base):
+                                kids.append(item)
+                                parent[item] = node
+                if kids:
+                    children[node] = kids
+                    todo.extend(kids)
+
+        self.nodes = nodes
+        self.parent = parent
+        self.children = children
+        self.assigns = assigns
+        self.seq_literals = seq_literals
+        self.loops_and_comps = loops_and_comps
+        self.calls = calls
+        self.str_or_div = str_or_div
+        self.div_nodes = div_nodes
 
     def walk(self, top: ast.AST) -> list[ast.AST]:
         out, todo = [], [top]
+        children = self.children
         while todo:
             node = todo.pop()
             out.append(node)
-            todo.extend(self.children.get(node, ()))
+            kids = children.get(node)
+            if kids:
+                todo.extend(kids)
         return out
 
 
@@ -441,7 +598,7 @@ def declared_reads(text: str, index: _Index | None = None) -> set[str]:
     - a Path-division chain (`ROOT / "docs" / "privacy.md"`), or its constant head when it ends in a name
       (`ROOT / "backend/catalog" / name` reads under backend/catalog);
     - a string an opener is given, by position or keyword (`open("x/y")`, `load_toml(path="x/y.toml")`);
-    - a string a name holds, alone or in a tuple, list or set, when the source joins that name onto a path (not to
+    - a string (or a collection of them) assigned to a name the module later joins onto a path (not to
       write it) or opens it, or iterates it into a name it joins or opens (`LOCK = "cmux-tui/Cargo.lock"` then
       `ROOT / LOCK`; `FILES = ("ci/steps.toml",)` then `for f in FILES: ROOT / f`);
     - a string in a literal a loop or comprehension iterates into a name it joins or opens.
@@ -454,7 +611,7 @@ def declared_reads(text: str, index: _Index | None = None) -> set[str]:
     index = index or _index(text)
     if index is None:
         return set()
-    tree, parent, children = index.tree, index.parent, index.children
+    tree, parent = index.tree, index.parent
 
     def written(node: ast.AST) -> bool:
         """NODE is part of a chain a write method is called on."""
@@ -463,43 +620,68 @@ def declared_reads(text: str, index: _Index | None = None) -> set[str]:
         up = parent.get(node)
         return isinstance(up, ast.Attribute) and up.attr in WRITES
 
-    def own(n: ast.AST) -> frozenset[str]:
-        """The names node N itself joins onto a path (not to write it) or hands to an opener."""
-        if _div(n) and isinstance(n.right, ast.Name) and not written(n):
-            return frozenset((n.right.id,))
-        if isinstance(n, ast.Call) and _opener(n):
-            return frozenset(a.id for a in [*n.args, *(k.value for k in n.keywords)] if isinstance(a, ast.Name))
-        return _NO_NAMES
+    # Sparse upward propagation: only nodes that actually join/open a Name populate `below`,
+    # avoiding O(|all AST nodes|) frozenset allocations on leaf/unrelated nodes.
+    below: dict[ast.AST, set[str]] = {}
 
-    below: dict[ast.AST, frozenset[str]] = {}
-    for n in reversed(index.nodes):  # children before parents: each subtree's names, once
-        names = own(n)
-        for child in children[n]:
-            if below[child]:
-                names = names | below[child]
-        below[n] = names
+    def _propagate(start: ast.AST, names: list[str]) -> None:
+        cur: ast.AST | None = start
+        while cur is not None:
+            bucket = below.get(cur)
+            if bucket is None:
+                below[cur] = set(names)
+            else:
+                before = len(bucket)
+                bucket.update(names)
+                if len(bucket) == before:
+                    break
+            cur = parent.get(cur)
+
+    for n in index.div_nodes:
+        if isinstance(n.right, ast.Name) and not written(n):
+            _propagate(n, [n.right.id])
+
+    for c in index.calls:
+        if _opener(c):
+            call_names = [a.id for a in c.args if isinstance(a, ast.Name)]
+            for kw in c.keywords:
+                if isinstance(kw.value, ast.Name):
+                    call_names.append(kw.value.id)
+            if call_names:
+                _propagate(c, call_names)
 
     def used(scope) -> set[str]:
         """The names SCOPE joins onto a path (not to write it) or hands to an opener."""
-        return set().union(*(below[top] if top in below else _NO_NAMES for top in scope))
+        out_names: set[str] = set()
+        for top in scope:
+            b = below.get(top)
+            if b:
+                out_names.update(b)
+        return out_names
 
     def targets(target: ast.AST) -> set[str]:
+        if isinstance(target, ast.Name):
+            return {target.id}
         return {n.id for n in index.walk(target) if isinstance(n, ast.Name)}
 
-    joined = used([tree])
+    joined: set[str] = below.get(tree) or set()
     # A name bound to a collection is read when a loop or comprehension iterates it into a name it joins or opens.
     iterated: set[str] = set()
-    for n in index.nodes:
-        if isinstance(n, (ast.For, ast.AsyncFor)) and isinstance(n.iter, ast.Name) and targets(n.target) & used(n.body):
-            iterated.add(n.iter.id)
-        elif isinstance(n, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-            body = [n.elt] if not isinstance(n, ast.DictComp) else [n.key, n.value]
-            for gen in n.generators:
-                if isinstance(gen.iter, ast.Name) and targets(gen.target) & used([*body, *gen.ifs]):
-                    iterated.add(gen.iter.id)
+    if joined:
+        for n in index.loops_and_comps:
+            if isinstance(n, (ast.For, ast.AsyncFor)):
+                if isinstance(n.iter, ast.Name) and targets(n.target) & used(n.body):
+                    iterated.add(n.iter.id)
+            else:
+                body = [n.elt] if not isinstance(n, ast.DictComp) else [n.key, n.value]
+                for gen in n.generators:
+                    if isinstance(gen.iter, ast.Name) and targets(gen.target) & used([*body, *gen.ifs]):
+                        iterated.add(gen.iter.id)
 
     def loop_reads(literal: ast.AST) -> bool:
         """LITERAL is what a loop or comprehension iterates into a name it joins or opens."""
+        if not joined:
+            return False
         up = parent.get(literal)
         if isinstance(up, (ast.For, ast.AsyncFor)) and up.iter is literal:
             return bool(targets(up.target) & used(up.body))
@@ -510,15 +692,17 @@ def declared_reads(text: str, index: _Index | None = None) -> set[str]:
         return False
 
     def bound_reads(assign: ast.AST) -> bool:
+        if not joined and not iterated:
+            return False
         names = assign.targets if isinstance(assign, ast.Assign) else [assign.target]
         return any(isinstance(n, ast.Name) and (n.id in joined or n.id in iterated) for n in names)
 
     def reads(node: ast.AST) -> bool:
         if written(node):
             return False
-        if _div(node) or _div(parent.get(node)):
-            return True  # ROOT / "docs" / "privacy.md", ROOT / "docs/privacy.md"
         up = parent.get(node)
+        if _div(node) or _div(up):
+            return True  # ROOT / "docs" / "privacy.md", ROOT / "docs/privacy.md"
         if isinstance(up, ast.keyword):
             up = parent.get(up)
             return isinstance(up, ast.Call) and _opener(up)
@@ -532,10 +716,9 @@ def declared_reads(text: str, index: _Index | None = None) -> set[str]:
         return False
 
     found: set[str] = set(_git_listed(index))
-    for node in index.nodes:
-        if not isinstance(node, (ast.Constant, ast.BinOp)):
-            continue
-        if _div(parent.get(node)) and _chain(parent[node]) is not None:
+    for node in index.str_or_div:
+        up = parent.get(node)
+        if _div(up) and _chain(up) is not None:
             continue  # part of a longer chain that resolves: read whole, from its top
         value = _chain(node)
         if value and len(value) < 200 and "\n" not in value and " " not in value and reads(node):
@@ -564,7 +747,7 @@ def asserted_only(text: str, index: _Index | None = None, candidates: set[str] |
     if index is None:
         return set()
     tree = index.tree
-    expected = [arg for node in index.nodes if _is_assertion(node) for arg in _call_arguments(node)
+    expected = [arg for node in index.calls if _is_assertion(node) for arg in _call_arguments(node)
                 if isinstance(arg, ast.Constant)]
     remaining = _spelled(tree, expected)
     if candidates is not None:
@@ -574,7 +757,7 @@ def asserted_only(text: str, index: _Index | None = None, candidates: set[str] |
     held = {id(arg) for arg in expected}
     # Only assertion candidates can survive the difference. Stop once every
     # candidate also occurs elsewhere; unrelated spellings need no set entries.
-    for value in _spellings(node for node in index.nodes if id(node) not in held):
+    for value in _spellings(node for node in index.str_or_div if id(node) not in held):
         remaining.discard(value)
         if not remaining:
             break
@@ -592,15 +775,13 @@ def _git_listed(index: _Index) -> set[str]:
     A whole-tree scan guard lists its tree this way, which no Path chain or opener spells
     (tests/test_ci_noclobber_sweep.py, cmux#80932)."""
     bound: dict[str, list[str]] = {}
-    for node in index.nodes:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+    for node in index.assigns:
+        if (len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                 and isinstance(node.value, (ast.Tuple, ast.List)) and node.value.elts
                 and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.value.elts)):
             bound[node.targets[0].id] = [e.value for e in node.value.elts]
     out: set[str] = set()
-    for node in index.nodes:
-        if not isinstance(node, (ast.List, ast.Tuple)):
-            continue
+    for node in index.seq_literals:
         words = [e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None for e in node.elts]
         if "git" not in words or not GIT_LISTERS & set(words) or "--" not in words:
             continue
@@ -625,27 +806,105 @@ def _raw_reads(text: str) -> tuple[set[str], set[str], bool]:
     return declared, expected, enumerates
 
 
-# Parsing is most of test_reads()' cost (the whole tests/ corpus is 12 s of ast.parse on one core), so it runs on
-# up to this many processes; the answer is the same as one process's.
+# Parsing is most of test_reads()' cost, so uncached sources spread over up to READ_JOBS processes
+# and results are cached per content SHA-256 across shards/runs (a pure function of text).
 READ_JOBS = 8
+RAW_READS_CACHE_VERSION = "v1"
+RAW_READS_CACHE_MAX_ENTRIES = 16_000
+RAW_READS_CACHE = (
+    Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    / "cmux-ci-raw-reads"
+    / f"raw-reads-{RAW_READS_CACHE_VERSION}.json"
+)
+
+
+def _text_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def _load_raw_reads_cache() -> dict[str, list]:
+    if os.environ.get("CMUX_FOCUSED_TESTS_CACHE") == "0":
+        return {}
+    try:
+        raw = json.loads(RAW_READS_CACHE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and raw.get("v") == RAW_READS_CACHE_VERSION and isinstance(raw.get("entries"), dict):
+            return raw["entries"]
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+
+def _save_raw_reads_cache(entries: dict[str, list]) -> None:
+    if os.environ.get("CMUX_FOCUSED_TESTS_CACHE") == "0":
+        return
+    try:
+        if len(entries) > RAW_READS_CACHE_MAX_ENTRIES:
+            # Keep the most recently inserted entries within the bounded cap.
+            keys = list(entries.keys())[-RAW_READS_CACHE_MAX_ENTRIES:]
+            entries = {k: entries[k] for k in keys}
+        RAW_READS_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        partial = RAW_READS_CACHE.with_suffix(f".{os.getpid()}.tmp")
+        partial.write_text(
+            json.dumps({"v": RAW_READS_CACHE_VERSION, "entries": entries}, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        partial.replace(RAW_READS_CACHE)
+    except OSError:
+        pass
 
 
 def _raw_reads_of(texts: list[str]) -> dict[str, tuple[set[str], set[str], bool]]:
-    try:
-        from ci_process_tree import usable_cpus  # the slot's CPUs, not the host's
-        cpus = usable_cpus()
-    except ImportError:  # a sparse checkout without it
-        cpus = os.cpu_count() or 1
-    jobs = min(READ_JOBS, cpus)
-    if jobs > 1 and len(texts) > 64:
-        from concurrent.futures import ProcessPoolExecutor
+    disk_entries = _load_raw_reads_cache()
+    out: dict[str, tuple[set[str], set[str], bool]] = {}
+    missed_texts: list[str] = []
+    missed_digests: list[str] = []
 
+    for text in texts:
+        digest = _text_sha256(text)
+        hit = disk_entries.get(digest)
+        if (
+            isinstance(hit, list)
+            and len(hit) == 3
+            and isinstance(hit[0], list)
+            and isinstance(hit[1], list)
+            and isinstance(hit[2], bool)
+        ):
+            out[text] = (set(hit[0]), set(hit[1]), hit[2])
+        else:
+            missed_texts.append(text)
+            missed_digests.append(digest)
+
+    if missed_texts:
         try:
-            with ProcessPoolExecutor(jobs) as pool:
-                return dict(zip(texts, pool.map(_raw_reads, texts, chunksize=8)))
-        except (OSError, RuntimeError):  # no processes here (a sandbox, a broken pool): one process reads them
-            pass
-    return {text: _raw_reads(text) for text in texts}
+            from ci_process_tree import usable_cpus  # the slot's CPUs, not the host's
+            cpus = usable_cpus()
+        except ImportError:  # a sparse checkout without it
+            cpus = os.cpu_count() or 1
+        jobs = min(READ_JOBS, cpus)
+        # On `spawn` start methods (e.g. macOS), spawning worker interpreters has ~1s fixed overhead,
+        # so only fan out across processes when there are enough uncached sources to pay it back.
+        start_method = multiprocessing.get_start_method(allow_none=True) or (
+            "fork" if sys.platform.startswith("linux") else "spawn"
+        )
+        min_parallel = 64 if start_method == "fork" else 256
+        computed: list[tuple[set[str], set[str], bool]] | None = None
+        if jobs > 1 and len(missed_texts) > min_parallel:
+            from concurrent.futures import ProcessPoolExecutor
+
+            try:
+                with ProcessPoolExecutor(jobs) as pool:
+                    computed = list(pool.map(_raw_reads, missed_texts, chunksize=16))
+            except (OSError, RuntimeError):  # no processes here (a sandbox, a broken pool): one process reads them
+                computed = None
+        if computed is None:
+            computed = [_raw_reads(text) for text in missed_texts]
+
+        for text, digest, val in zip(missed_texts, missed_digests, computed):
+            out[text] = val
+            disk_entries[digest] = [sorted(val[0]), sorted(val[1]), val[2]]
+        _save_raw_reads_cache(disk_entries)
+
+    return out
 
 
 def tracked_folder_counts(files: set[str]) -> dict[str, int]:
@@ -654,14 +913,32 @@ def tracked_folder_counts(files: set[str]) -> dict[str, int]:
     Preserve pathlib's ancestor spelling and exclude the checkout root, just
     as the original folder-membership and descendant-count scans did.
     """
-    from collections import Counter
+    immediate: dict[str, int] = {}
+    special: list[str] = []
+    for f in files:
+        if "\\" in f or "//" in f or f.startswith(("./", "/")) or f.endswith("/"):
+            special.append(f)
+            continue
+        slash = f.rfind("/")
+        if slash > 0:
+            folder = f[:slash]
+            immediate[folder] = immediate.get(folder, 0) + 1
 
     counts: dict[str, int] = {}
-    # Use the spelling as the key, even on a case-insensitive pathlib flavour.
-    for folder, count in Counter(str(Path(f).parent) for f in files).items():
-        for name in (folder, *(str(parent) for parent in Path(folder).parents)):
-            if name != ".":
-                counts[name] = counts.get(name, 0) + count
+    for folder, count in immediate.items():
+        cur = folder
+        while cur:
+            counts[cur] = counts.get(cur, 0) + count
+            slash = cur.rfind("/")
+            cur = cur[:slash] if slash > 0 else ""
+
+    if special:
+        for f in special:
+            folder = str(Path(f).parent)
+            for name in (folder, *(str(parent) for parent in Path(folder).parents)):
+                if name != ".":
+                    counts[name] = counts.get(name, 0) + 1
+
     return counts
 
 
@@ -672,7 +949,8 @@ def tracked_inventory(root: Path) -> list[str] | None:
 
 
 def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]], *,
-               inventory: list[str] | None = None) -> dict[str, set[str]]:
+               inventory: list[str] | None = None,
+               imports_by_text: dict[str, set[str]] | None = None) -> dict[str, set[str]]:
     """Per test: the tracked files, and the directories it enumerates (a glob, rglob, iterdir, walk or listdir in
     its source), that it spells with two or more segments outside scripts/ and tests/ (the import graph covers
     those), itself and transitively through the tests/ helper modules it imports. A directory a source only names to open one
@@ -681,6 +959,15 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
     through test_ci_post_merge_checks.load_workflows (a glob); test_egress_gate.py spells ROOT / "docs" / "privacy.md"."""
     exists: dict[str, bool] = {}
     cache: dict[str, set[str]] = {}
+    imp_cache: dict[str, set[str]] = dict(imports_by_text) if imports_by_text else {}
+
+    def imports_of(text: str) -> set[str]:
+        got = imp_cache.get(text)
+        if got is None:
+            got = python_imports(text)
+            imp_cache[text] = got
+        return got
+
     # Only what git tracks: a path on disk alone (a `.build/` folder, `.git/HEAD` where `.git` is a folder, a file a
     # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so the derived read map
     # (python_tests_reading_changes.derived_inputs) drifted by the machine (cmux-next checks, Companion workflows,
@@ -701,7 +988,16 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
             return len(tracked(root, r))
         return under.get(r.rstrip("/"), 0)
 
-    raw = _raw_reads_of(list(dict.fromkeys(corpus.values())))
+    helper_texts: dict[str, str] = {}
+    for paths in modules.values():
+        for path in paths:
+            if path.startswith("tests/") and path not in corpus and path not in helper_texts:
+                target = root / path
+                if target.is_file():
+                    helper_texts[path] = target.read_text(encoding="utf-8", errors="replace")
+
+    all_texts = list(dict.fromkeys([*corpus.values(), *helper_texts.values()]))
+    raw = _raw_reads_of(all_texts)
 
     def reads_of(text: str) -> set[str]:
         if text in cache:
@@ -717,7 +1013,7 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
         # so the folders it lists route it whatever their size, one segment (scripts, .github) or code: its cost is
         # its delta run. Left out, cmux#80932 edited a line tests/test_ci_noclobber_sweep.py's allowance named, no
         # step ran the sweep, and cmux-next-guards went red on the push.
-        scan = SCAN_SCOPE in python_imports(text)
+        scan = SCAN_SCOPE in imports_of(text)
         out = set()
         for r in declared:
             if "*" in r or r.startswith(("/", "..")) or (not scan and ("/" not in r or r.startswith(CODE_DIRS))):
@@ -732,6 +1028,7 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
         return out
 
     helper: dict[str, tuple[set[str], set[str]]] = {}
+    module_keys = modules.keys()
 
     def helper_info(stem: str) -> tuple[set[str], set[str]]:
         if stem not in helper:
@@ -740,18 +1037,24 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
             for path in modules.get(stem, ()):
                 # Keep sparse-checkout parity: follow test helpers only,
                 # without opening scripts/ or any other source tree.
-                if not path.startswith("tests/") or not (root / path).is_file():
+                if not path.startswith("tests/"):
                     continue
-                text = corpus[path] if path in corpus else (root / path).read_text(
-                    encoding="utf-8", errors="replace")
+                if path in corpus:
+                    text = corpus[path]
+                elif path in helper_texts:
+                    text = helper_texts[path]
+                elif (root / path).is_file():
+                    text = (root / path).read_text(encoding="utf-8", errors="replace")
+                else:
+                    continue
                 reads.update(reads_of(text))
-                imports.update(python_imports(text) & modules.keys())
+                imports.update(imports_of(text) & module_keys)
             helper[stem] = reads, imports
         return helper[stem]
 
     def through_helpers(text: str) -> set[str]:
         reads = reads_of(text).copy()
-        pending = python_imports(text) & modules.keys()
+        pending = imports_of(text) & module_keys
         seen: set[str] = set()
         while pending:
             stem = pending.pop()
@@ -764,6 +1067,37 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
         return reads
 
     return {test: through_helpers(text) for test, text in corpus.items()}
+
+
+_DEFAULT_TEST_READS = test_reads
+
+
+def _call_test_reads(
+    root: Path,
+    corpus: dict[str, str],
+    modules: dict[str, list[str]],
+    *,
+    inventory: list[str] | None,
+    imports_by_text: dict[str, set[str]] | None,
+) -> dict[str, set[str]]:
+    """Call test_reads(), omitting optional kwargs for legacy 3-arg monkeypatches (e.g. test_invalidation_cases.py)."""
+    if test_reads is _DEFAULT_TEST_READS:
+        return test_reads(root, corpus, modules, inventory=inventory, imports_by_text=imports_by_text)
+    try:
+        params = inspect.signature(test_reads).parameters
+    except (TypeError, ValueError):
+        return test_reads(root, corpus, modules)
+    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    kwargs: dict[str, object] = {}
+    if has_var_kw or (
+        "inventory" in params and params["inventory"].kind is not inspect.Parameter.POSITIONAL_ONLY
+    ):
+        kwargs["inventory"] = inventory
+    if has_var_kw or (
+        "imports_by_text" in params and params["imports_by_text"].kind is not inspect.Parameter.POSITIONAL_ONLY
+    ):
+        kwargs["imports_by_text"] = imports_by_text
+    return test_reads(root, corpus, modules, **kwargs)
 
 
 def index_readers(reads: dict[str, set[str]]) -> dict[str, list[str]]:
@@ -817,8 +1151,31 @@ def plan(root: Path, files: list[str], names_data: bool = True, *, python_only: 
     unmapped = []
     reads = None  # indexed test_reads(), read on the first path
     corpus_web = None  # WebTests, read on the first webviews change
-    py_imports = PythonImports(root) if any(f.startswith(PY_MODULE_DIRS) and f.endswith(".py") for f in files) else None
-    test_imports = {test: python_imports(text) for test, text in corpus.items()} if py_imports else {}
+    inventory: list[str] | None = None
+    inventory_loaded = False
+
+    def shared_inventory() -> list[str] | None:
+        nonlocal inventory, inventory_loaded
+        if not inventory_loaded:
+            inventory = tracked_inventory(root)
+            inventory_loaded = True
+        return inventory
+
+    py_imports = None
+    if any(f.startswith(PY_MODULE_DIRS) and f.endswith(".py") for f in files):
+        token = _PLAN_PREFETCH.set((root, shared_inventory(), corpus))
+        try:
+            py_imports = PythonImports(root)
+        finally:
+            _PLAN_PREFETCH.reset(token)
+    if py_imports is not None:
+        by_path = getattr(py_imports, "imports_by_path", None)
+        test_imports = {
+            test: by_path[test] if (by_path is not None and test in by_path) else python_imports(text)
+            for test, text in corpus.items()
+        }
+    else:
+        test_imports = {}
     next_tests, next_files = ([], set()) if python_only else cmux_next_tests(root, files)
     next_package = "Packages/macOS/CmuxNext"
     swift_deferred = ""
@@ -882,8 +1239,10 @@ def plan(root: Path, files: list[str], names_data: bool = True, *, python_only: 
         if reads is None:
             # Data-only changes need the module inventory for helper reads, not
             # the reverse import graph (which reads every Python source).
-            modules = py_imports.modules if py_imports is not None else python_modules(root)
-            reads = index_readers(test_reads(root, corpus, modules))
+            inv = shared_inventory()
+            modules = py_imports.modules if py_imports is not None else python_modules(root, inventory=inv)
+            imp_by_text = {corpus[test]: imps for test, imps in test_imports.items()} if test_imports else None
+            reads = index_readers(_call_test_reads(root, corpus, modules, inventory=inv, imports_by_text=imp_by_text))
         for test, via in matching_readers(reads, path).items():
             if test != path and via:
                 python.setdefault(test, f"reads {via} (reaches {path})")

@@ -180,20 +180,35 @@ def prune(derived: Path) -> dict[str, object]:
     return {"save": "true", "bytes": str(size)}
 
 
+NEAREST_WAVE = 16
+SEED_HEAD_ATTEMPTS = 2
+SEED_HEAD_RETRY_DELAY_S = 0.25
+_sleep = time.sleep
+
+
 def lineage(revision: str) -> list[str]:
-    """REVISION, then its ancestors newest first. Only REVISION if unknown."""
+    """REVISION, then its ancestors newest first. Only REVISION if unknown.
+
+    Prefers local git when CMUX_SEED_GIT_DIR is set (0 GitHub API calls, ~5 ms,
+    immune to API rate-limit blips) and falls back to GitHub REST only when
+    CMUX_SEED_GIT_DIR is unset or too shallow (<= 1 commit).
+    """
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     git_dir = os.environ.get("CMUX_SEED_GIT_DIR", "")
-    if not repository and git_dir:
+    if git_dir:
         try:
             listed = run_bounded(
                 ["git", "-C", git_dir, "rev-list", "--first-parent", f"--max-count={ANCESTOR_LIMIT}", revision],
                 check=True, capture_output=True, text=True, timeout=60,
             ).stdout.split()
         except (OSError, subprocess.SubprocessError) as error:
-            print(f"seed: ancestors of {revision} unknown ({type(error).__name__}); trying it alone")
-            return [revision]
-        return [revision] + [sha for sha in listed if sha != revision]
+            if not repository:
+                print(f"seed: ancestors of {revision} unknown ({type(error).__name__}); trying it alone")
+                return [revision]
+            listed = []
+        chain = [revision] + [sha for sha in listed if sha != revision]
+        if len(chain) > 1 or not repository:
+            return chain
     if not repository:
         return [revision]
     try:
@@ -205,6 +220,12 @@ def lineage(revision: str) -> list[str]:
         print(f"seed: ancestors of {revision} unknown ({type(error).__name__}); trying it alone")
         return [revision]
     return [revision] + [sha for sha in listed if sha != revision]
+
+
+def _is_transient_head_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500 or error.code == 429
+    return isinstance(error, (urllib.error.URLError, TimeoutError, OSError))
 
 
 def seed_exists(key: str) -> bool:
@@ -219,24 +240,51 @@ def seed_exists(key: str) -> bool:
         request = urllib.request.Request(
             f"{base}/{namespace}/objects/{key}.{extension}", method="HEAD", headers={"User-Agent": USER_AGENT},
         )
-        try:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                if response.status == 200:
-                    return True
-        except Exception:  # noqa: BLE001 - any failure is a miss for this key
-            continue
+        for attempt in range(1, SEED_HEAD_ATTEMPTS + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    if response.status == 200:
+                        return True
+                break
+            except Exception as error:  # noqa: BLE001 - any final failure is a miss for this key
+                if attempt < SEED_HEAD_ATTEMPTS and _is_transient_head_error(error):
+                    _sleep(SEED_HEAD_RETRY_DELAY_S * attempt)
+                    continue
+                break
     return False
 
 
 def nearest(prefix: str, revisions: list[str], exists=None) -> tuple[str, int] | None:
-    """The key of the first revision with a seed, and how far down the list it was."""
+    """The key of the first revision with a seed, and how far down the list it was.
+
+    Checks the Mac's local APFS seed cache first (when exists is default) so a
+    distance-0 local hit makes 0 HTTP calls and a distance-d local hit bounds
+    remote probing to strictly closer revisions [0..d). Remote probes run in
+    waves of NEAREST_WAVE so early hits avoid issuing all 50+ HEAD requests.
+    """
     keys = [prefix + revision for revision in revisions]
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        found = list(pool.map(exists or seed_exists, keys))
-    for distance, (key, hit) in enumerate(zip(keys, found)):
-        if hit:
-            return key, distance
-    return None
+    if not keys:
+        return None
+    local_hit: tuple[str, int] | None = None
+    probe_limit = len(keys)
+    if exists is None and local_cache() is not None:
+        for distance, key in enumerate(keys):
+            if cached(key) is not None:
+                if distance == 0:
+                    return key, 0
+                local_hit = (key, distance)
+                probe_limit = distance
+                break
+    probe = exists or seed_exists
+    wave_size = max(1, NEAREST_WAVE)
+    with ThreadPoolExecutor(max_workers=min(wave_size, max(1, probe_limit))) as pool:
+        for start_idx in range(0, probe_limit, wave_size):
+            batch = keys[start_idx : min(probe_limit, start_idx + wave_size)]
+            found = list(pool.map(probe, batch))
+            for offset, (key, hit) in enumerate(zip(batch, found)):
+                if hit:
+                    return key, start_idx + offset
+    return local_hit
 
 
 def swift_jobs() -> int:

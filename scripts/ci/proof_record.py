@@ -7,7 +7,7 @@ README.md describes it and ci/proof-record/schema.json is its JSON Schema; this 
 
 A record is a JSON object (version 1):
 
-  kind "cmux-proof-record", version 1, suite (ios-flows | mac-flows | web-flows | gui-flows), repo, pr, head_sha
+  kind "cmux-proof-record", version 1, suite (ios-flows | mac-flows | web-flows | gui-flows | math-proof), repo, pr, head_sha
   (the commit the runs built, the PR's head when it was posted), base_ref, base_sha (the base commit under the head),
   selection (the suite's selector output: flows and the tests behind them), runs ([{name, step, args, result,
   seconds}]; no worker: PR text names no fleet host), captures ([{name, sha256, verdict, diff_ratio}] against baseline), baseline ({source, sha,
@@ -47,7 +47,7 @@ import gh_http  # noqa: E402
 
 KIND = "cmux-proof-record"
 VERSION = 1
-SUITES = ("ios-flows", "mac-flows", "web-flows", "gui-flows")
+SUITES = ("ios-flows", "mac-flows", "web-flows", "gui-flows", "math-proof")
 VERDICTS = ("pass", "fail")
 RUN_RESULTS = ("pass", "fail", "error", "skipped")
 CAPTURE_VERDICTS = ("same", "changed", "new", "missing", "unbaselined")
