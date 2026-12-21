@@ -138,10 +138,7 @@ fn cmux_next_flooding_terminal_sends_scroll_events_per_frame_not_per_chunk() {
     let mut writer = stream.try_clone().unwrap();
     writer.set_write_timeout(Some(timeout)).unwrap();
     writeln!(writer, "{}", serde_json::json!({"id": 1, "cmd": "subscribe"})).unwrap();
-    let mut events = BufReader::new(DeadlineStream {
-        stream,
-        deadline: Instant::now() + timeout,
-    });
+    let mut events = BufReader::new(DeadlineStream { stream, deadline: Instant::now() + timeout });
     let mut line = String::new();
     events.read_line(&mut line).unwrap();
     assert!(line.contains("\"ok\":true"), "subscribe failed: {line}");
