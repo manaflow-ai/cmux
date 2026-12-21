@@ -1048,7 +1048,8 @@ test("Classic welcome shows restore progress in a divider band and keeps it visi
     });
     expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Classic workspaces restored");
     expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("4 of 4 (100%)");
-    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Your workspaces are ready.");
+    expect(host.querySelector(".sm-classic-restore-note")).toBeNull();
+    expect(host.textContent).not.toContain("Your workspaces are ready.");
   } finally {
     await close();
   }

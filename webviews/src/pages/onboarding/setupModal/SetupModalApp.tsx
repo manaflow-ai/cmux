@@ -176,9 +176,9 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
             <div className="sm-classic-restore-track" aria-hidden="true">
               <div className="sm-classic-restore-fill" style={{ width: `${restorePercent}%` }} />
             </div>
-            <p className="sm-classic-restore-note">
-              {restoreDone ? "Your workspaces are ready." : "You can dismiss this welcome while the restore continues."}
-            </p>
+            {!restoreDone && (
+              <p className="sm-classic-restore-note">You can dismiss this welcome while the restore continues.</p>
+            )}
           </div>
         )}
         {classicMessage && <p role="status">{classicMessage}</p>}
