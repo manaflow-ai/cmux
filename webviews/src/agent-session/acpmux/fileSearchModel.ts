@@ -45,22 +45,86 @@ export function readFileSearch(value: unknown): FileSearchResult | undefined {
   return { root: reply.root, ...searchRoot, results, truncated: reply.truncated === true };
 }
 
+function runsFromSorted(path: string, from: number, to: number, matches: readonly number[]): Run[] {
+  if (from >= to) return [];
+  const out: Run[] = [];
+  let cursor = from;
+  let i = 0;
+  while (i < matches.length && matches[i]! < from) i += 1;
+  while (i < matches.length) {
+    const start = matches[i]!;
+    if (start >= to) break;
+    if (start > cursor) out.push({ text: path.slice(cursor, start), matched: false });
+    let end = start + 1;
+    i += 1;
+    while (i < matches.length) {
+      const next = matches[i]!;
+      if (next >= to || next > end) break;
+      if (next === end) end += 1;
+      i += 1;
+    }
+    out.push({ text: path.slice(start, end), matched: true });
+    cursor = end;
+  }
+  if (cursor < to) out.push({ text: path.slice(cursor, to), matched: false });
+  return out;
+}
+
+function runsFromUnsorted(
+  path: string,
+  from: number,
+  to: number,
+  matches: readonly number[],
+  hit?: ReadonlySet<number>,
+): Run[] {
+  if (from >= to) return [];
+  const has = (index: number): boolean => (hit ? hit.has(index) : matches.includes(index));
+  const out: Run[] = [];
+  let runStart = from;
+  let runMatched = has(from);
+  for (let index = from + 1; index < to; index += 1) {
+    const matched = has(index);
+    if (matched !== runMatched) {
+      out.push({ text: path.slice(runStart, index), matched: runMatched });
+      runStart = index;
+      runMatched = matched;
+    }
+  }
+  out.push({ text: path.slice(runStart, to), matched: runMatched });
+  return out;
+}
+
 /// A path split for display: its folder (no trailing slash), then its name, each as runs marked matched or not.
 export function matchRuns(path: string, matches: number[] = []): { dir: Run[]; name: Run[] } {
-  const hit = new Set(matches);
   const slash = path.lastIndexOf("/");
-  const runs = (from: number, to: number) => {
-    const out: Run[] = [];
-    for (let index = from; index < to; index++) {
-      const matched = hit.has(index);
-      const last = out[out.length - 1];
-      if (last && last.matched === matched) last.text += path[index];
-      else out.push({ text: path[index]!, matched });
+  const dirEnd = slash > 0 ? slash : 0;
+  const nameStart = slash + 1;
+  if (matches.length === 0) {
+    return {
+      dir: dirEnd > 0 ? [{ text: path.slice(0, dirEnd), matched: false }] : [],
+      name: nameStart < path.length ? [{ text: path.slice(nameStart), matched: false }] : [],
+    };
+  }
+  let sorted = true;
+  for (let i = 0; i < matches.length; i += 1) {
+    const m = matches[i]!;
+    if (!Number.isInteger(m) || (i > 0 && m < matches[i - 1]!)) {
+      sorted = false;
+      break;
     }
-    return out;
+  }
+  if (sorted) {
+    // The folder shows without its trailing slash; the name sits beside it.
+    return {
+      dir: runsFromSorted(path, 0, dirEnd, matches),
+      name: runsFromSorted(path, nameStart, path.length, matches),
+    };
+  }
+  const hit = matches.length > 8 ? new Set(matches) : undefined;
+  return {
+    dir: runsFromUnsorted(path, 0, dirEnd, matches, hit),
+    name: runsFromUnsorted(path, nameStart, path.length, matches, hit),
   };
-  // The folder shows without its trailing slash; the name sits beside it.
-  return { dir: runs(0, Math.max(slash, 0)), name: runs(slash + 1, path.length) };
 }
 
 export type Run = { text: string; matched: boolean };
