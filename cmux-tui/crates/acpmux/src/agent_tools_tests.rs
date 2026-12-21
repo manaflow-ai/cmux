@@ -398,17 +398,17 @@ mod chief;
 fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
-    let off = super::materialize(state.path(), |skill| skill != "cmux-quota").unwrap();
+    let off = super::materialize(state.path(), |skill| skill != "cmux-rich-output").unwrap();
     assert_ne!(on, off, "each set of skills gets its own folder");
-    assert!(on.join("skills/cmux-quota/SKILL.md").is_file());
-    assert!(!on.join("skills/cmux-chat").exists(), "cmux-chat behavioral skill removed");
-    assert!(!off.join("skills/cmux-quota").exists());
+    assert!(on.join("skills/cmux-rich-output/SKILL.md").is_file());
+    let gone = ["cmux-chat", "cmux-live", "cmux-ui-preview", "cmux-quota"];
+    assert!(gone.iter().all(|k| !on.join("skills").join(k).exists()));
+    assert!(!off.join("skills/cmux-rich-output").exists());
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
-/// A chat without computer use or the secrets server is not told about their skills: the
-/// fitted plugin leaves out `cmux-computer-use` and `cmux-sudo`, keeps the rest (the chat skill
-/// as the full plugin had it), and the tool rows and context sources say the same.
+/// A chat without computer use or the secrets server omits `cmux-computer-use` and `cmux-sudo`
+/// from the fitted plugin, tool rows, and context sources while keeping the remaining skills.
 #[cfg(acpmux_tests_rest)]
 #[test]
 fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
@@ -437,7 +437,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "agents", "cmux-live"] {
+    for kept in ["cmux-browser", "agents", "cmux-rich-output"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
     assert!(!fit.join("skills/cmux-chat").exists());

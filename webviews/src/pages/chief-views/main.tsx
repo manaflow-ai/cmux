@@ -5,6 +5,7 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import { ChiefViewsPage } from "./ChiefViewsPage";
@@ -15,13 +16,18 @@ import "../shared/pageBase.css";
 import "../../ui/ui.css";
 import "./styles.css";
 
-export function mountChiefViewsPage(root: HTMLElement, client: PageClient | null = defaultClient()): ChiefViewsStore {
+export function mountChiefViewsPage(
+  root: HTMLElement,
+  client: PageClient | null = defaultClient(),
+  options?: { holdPaint?: boolean },
+): ChiefViewsStore {
   const store = new ChiefViewsStore(client, CHIEF_VIEWS);
   const strings = createStrings(table);
   document.documentElement.lang = strings.language;
   document.title = strings.t("chiefViews.page.title");
   createRoot(root).render(<ChiefViewsPage store={store} strings={strings} />);
-  void store.start();
+  const started = store.start();
+  if (options?.holdPaint) void holdFirstPaint(started);
   return store;
 }
 
@@ -31,4 +37,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "chief-views") mountChiefViewsPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "chief-views") {
+  mountChiefViewsPage(root, defaultClient(), { holdPaint: true });
+}

@@ -61,8 +61,8 @@ await requireBrowserLane("composer-turn-cycle.test.ts", async () => {
     footer: ".acpmux-composer-context",
     plus: PLUS_PICKER,
     model: MODEL_PICKER,
-    // The model button's own effort label (Leo 2026-10-20: one button, no effort chip).
-    effort: ".acpmux-model .acpmux-model-detail",
+    // The level: its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers), else the model button's detail.
+    effort: ".acpmux-effort .acpmux-picker-button > span, .acpmux-model .acpmux-model-detail",
     access: ".acpmux-access-trigger",
     mic: ".acpmux-mic",
     // Stop while the turn runs; an idle row with an empty draft has none (no Send until there is a draft).
@@ -125,7 +125,7 @@ await requireBrowserLane("composer-turn-cycle.test.ts", async () => {
     await page.addInitScript(() => localStorage.setItem("cmux.composer.look", "claude"));
     await page.goto(stageURL(variant));
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-    await page.locator(".acpmux-model .acpmux-model-detail:visible").first().waitFor();
+    await page.locator(".acpmux-model .acpmux-model-detail:visible, .acpmux-effort .acpmux-picker-button:visible").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     return page;
   };

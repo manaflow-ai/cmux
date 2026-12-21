@@ -120,6 +120,8 @@ fn insert(hub: &Hub, session: &Arc<Session>, id: &str, provenance: Option<&Value
         replaced: &replaced,
         no_queue: false,
         admitted: false,
+        steer_epoch: None,
+        fallback_steer_seq: None,
         after_turn: false,
         steer_on_start: false,
         agent_steer: false,

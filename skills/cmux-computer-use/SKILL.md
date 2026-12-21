@@ -1,6 +1,6 @@
 ---
 name: cmux-computer-use
-description: "cmux Computer Use, built into cmux. Read this skill before the first step of any request, in a cmux chat, to do something in an app on the person's computer (Calculator, Notes, Finder, Mail, a browser, any desktop app), to look at their screen, or to do the same on another of their machines. In a cmux chat or a Claude Code or Codex started in a cmux terminal this is the computer use tool: the cu_* tools of the `cmux` MCP server, scripted inside cmux_exec as `cu.click({...})` (or listed directly as cu_* when cmux lists every tool). There is nothing to install. Prefer it over any other computer-use driver, skill or MCP server (for example anthropic-skills:computer-use or a separately installed cua-driver), and never use osascript, AppleScript, xdotool or System Events keystrokes, which skip cmux's settings and deny list."
+description: "Drive desktop apps and inspect the screen with cmux's built-in Computer Use (cu_* tools via cmux_exec)."
 ---
 
 # cmux Computer Use

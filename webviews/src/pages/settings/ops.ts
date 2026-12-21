@@ -1916,6 +1916,22 @@ export type ArchivedState = {
   rows?: ArchivedEntryWire[];
 };
 export type ArchivedAction = "open" | "restore" | "delete";
+/** Settings > Extensions > Helper Apps (`cmux.settings.helpers.list`): the helpers a person opens in a pane, the sample helper cmux carries first, then each one they added. */
+export type HelperAppWire = {
+  /** `cmux.sample` for the sample; an added helper's id (`TEAM.identifier`, or `local:` and its path). */
+  id: string;
+  name: string;
+  path: string;
+  /** The sample, which comes with cmux: Open only, no Remove. */
+  bundled: boolean;
+};
+export type HelperAppsState = {
+  /** False when the app's control router is not up; the card says so. */
+  available: boolean;
+  helpers?: HelperAppWire[];
+};
+export type HelperAppsAction = "open" | "remove";
+export type HelperAppsRun = { action: HelperAppsAction; id: string };
 export type ArchivedRun = { action: ArchivedAction; kind: ArchivedEntryWire["kind"]; id: string };
 
 /** Settings > Keys (`cmux.settings.keys.list`): `cmux keys ls --json` output (cmux-tui cli/key_broker.rs) plus pending `cmux keys request`s. Never carries a value. Times are RFC 3339 UTC. Older records may lack newer fields, so each is optional and read defensively (keys.ts). */
@@ -3099,6 +3115,10 @@ export type SettingsOps = {
   "cmux.settings.archived.list": [Record<string, never>, ArchivedState];
   /** Native: open, restore (unarchive) or delete (close) a listed row; `error` is a refusal. */
   "cmux.settings.archived.run": [ArchivedRun, { error?: string }];
+  /** Native: the helpers a person opens in a pane (Settings > Extensions > Helper Apps). */
+  "cmux.settings.helpers.list": [Record<string, never>, HelperAppsState];
+  /** Native: open one in a new tab of the focused pane (`remoteLayer.open {helper}`) or remove an added one; `error` is a refusal. */
+  "cmux.settings.helpers.run": [HelperAppsRun, { error?: string }];
   /** Native: one `cmux customize library` verb via the bundled CLI (Appearance > Customization
    * Library). Changes run only on the person's click or key. */
   "cmux.settings.customize.library": [LibraryRun, LibraryAnswer];

@@ -24,7 +24,8 @@ test-support = []
 aho-corasick = "1"
 cmux-embed.workspace = true
 memchr.workspace = true
-regex = "1"
+# Every pattern uses `regex::bytes` with `.unicode(false)`; skip the seven Unicode tables.
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 serde.workspace = true
 toml.workspace = true
 

@@ -50,7 +50,7 @@ struct WorkspaceComposeButton: View, Equatable {
     /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
     var unavailable: () -> Void = {}
     /// The panel opened (true) or closed (false): the list's `MenuSnapshot` keeps the model still
-    /// while it is open (`WorkspaceComposeHost`).
+    /// while it is open (`WorkspaceComposeHost`), and the inline task composer beside it steps aside.
     var presented: (Bool) -> Void = { _ in }
     let create: (NewWorkspaceStart, String?) -> Void
 
@@ -1030,11 +1030,26 @@ public enum WorkspaceComposeDemo: Sendable {
 /// longer take a workspace still reaches an open panel (it closes).
 struct WorkspaceComposeHost: View {
     let host: WorkspacesList
+    /// The compose button's panel is open: the inline composer steps aside.
+    @State private var composeOpen = false
+    /// The inline composer is open: the compose button steps aside.
+    @State private var composing = false
 
     var body: some View {
         let host = host
-        MenuSnapshotHost(passesWhileOpen: { $0.target != $1.target }, read: { host.composeModel() }) { model, snapshot in
-            host.composeButton(model) { snapshot.setPresented($0) }
+        ZStack {
+            host.inlineComposer(composeOpen: composeOpen, expanded: $composing)
+            MenuSnapshotHost(passesWhileOpen: { $0.target != $1.target }, read: { host.composeModel() }) { model, snapshot in
+                host.composeButton(model) { open in
+                    snapshot.setPresented(open)
+                    composeOpen = open
+                }
+            }
+            .opacity(composing ? 0 : 1)
+            .scaleEffect(composing ? 0.6 : 1, anchor: .bottomTrailing)
+            .allowsHitTesting(!composing)
+            .accessibilityHidden(composing)
+            .animation(InlineTaskComposer.morph, value: composing)
         }
     }
 }
