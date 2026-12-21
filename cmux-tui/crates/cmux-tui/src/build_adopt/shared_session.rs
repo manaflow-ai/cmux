@@ -275,7 +275,8 @@ fn copy_locked(
 }
 
 /// Holds the daemon lock of `source` when no daemon runs there and writes its event journal into its chat folders
-/// (the replay its own daemon makes at start). A running source is read as it is.
+/// (the replay its own daemon makes at start). A running source is read as it is; a home no daemon ever ran in
+/// (no `daemon.lock`) is not written at all.
 fn catch_up_if_idle(source: &Path, steps: &mut Steps) -> Option<File> {
     let lock = source.join("daemon.lock");
     if super::held(&lock) {
@@ -285,7 +286,11 @@ fn catch_up_if_idle(source: &Path, steps: &mut Steps) -> Option<File> {
         ));
         return None;
     }
-    let file = super::try_lock(&lock).ok().flatten()?;
+    // No lock file: no daemon ever ran there, so it has no journal to write (and nothing is created in it).
+    let file = std::fs::OpenOptions::new().write(true).open(&lock).ok()?;
+    if file.try_lock().is_err() {
+        return None;
+    }
     if let Err(error) =
         acpmux::store::catch_up_journal(&acpmux::config::StoreConfig::default(), source)
     {
