@@ -22,7 +22,10 @@ LIMITS = {"T1": 34.0, "T2": 34.0, "T4": 34.0, "T5": 34.0, "T3": 67.0, "T6": 67.0
 
 
 def texts(source: Path):
-    """Every text file in the evidence (zip members, or files under a folder), as (name, text)."""
+    """Every text file in the evidence (zip members, files under a folder, or one log), as (name, text)."""
+    if source.is_file() and not zipfile.is_zipfile(source):
+        yield str(source), source.read_text(errors="replace")
+        return
     if source.is_dir():
         for path in sorted(source.rglob("*")):
             if path.is_file() and path.suffix in (".log", ".txt", ".md", ".jsonl", ""):
@@ -63,8 +66,8 @@ def summary(all_rows: list[dict]) -> tuple[list[str], int, int]:
     for r in sorted(all_rows, key=lambda r: (r.get("fixture", ""), r.get("shape", ""), r.get("t", ""), r.get("variant", ""))):
         groups.setdefault((r.get("fixture"), r.get("shape"), r.get("t"), r.get("variant")), []).append(r)
     out = [
-        "| fixture | shape | T | variant | reps | missed frames (reps) | start worst ms | start median ms | limit | over 8.3 ms | long turns (worst ms) | fps | bar 1 | bar 2 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| fixture | shape | T | variant | reps | missed frames (reps) | start worst ms | start median ms | limit | over 8.3 ms | long turns (worst ms) | fps | host load (cores) | bar 1 | bar 2 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     bar1_fail = bar2_fail = 0
     for (fixture, shape, t, variant), group in groups.items():
@@ -77,10 +80,14 @@ def summary(all_rows: list[dict]) -> tuple[list[str], int, int]:
         bar2_fail += sum(1 for r in group if not judge(r)[1])
         turns = sum(int(r.get("longTurns", 0)) for r in group)
         worst_turn = max(float(r.get("longTurnWorstMs", 0)) for r in group)
+        # The simulator's Mac's 1-minute load at each row's end (rows from before the app logged it say "?").
+        loads = sorted(float(r["hostLoad"]) for r in group if "hostLoad" in r)
+        cores = max((int(r.get("hostCores", 0)) for r in group), default=0)
+        load = f"{loads[len(loads) // 2]:.0f} median, {loads[-1]:.0f} max ({cores})" if loads else "?"
         out.append(
             f"| {fixture} | {shape} | {t} | {variant} | {len(group)} | {missed} ({missed_reps}) | {starts[-1]:.1f} | "
             f"{starts[len(starts) // 2]:.1f} | {LIMITS.get(t, 67):.0f} | {sum(int(r.get('motionOver8ms', 0)) for r in group)} | "
-            f"{turns} ({worst_turn:.0f}) | {max(int(r.get('maxFPS', 0)) for r in group)} | {'pass' if b1 else 'FAIL'} | {'pass' if b2 else 'FAIL'} |"
+            f"{turns} ({worst_turn:.0f}) | {max(int(r.get('maxFPS', 0)) for r in group)} | {load} | {'pass' if b1 else 'FAIL'} | {'pass' if b2 else 'FAIL'} |"
         )
     return out, bar1_fail, bar2_fail
 
