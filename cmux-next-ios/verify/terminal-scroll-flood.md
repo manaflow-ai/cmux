@@ -292,7 +292,8 @@ grid, 136 columns): after quick repeated flicks up, the page was background from
 bottom for 1.33 s (80 frames with no pixel changed), then the rows slid back in. The same
 on a smaller scale at 16 s and 64 s of the recording.
 
-It is UIKit's bounce, not a rebuild. Measured with the flight recorder
+It is the scroll view's bounce past the first row, where there are no rows to draw, not a
+rebuild and not a missing frame. Measured with the flight recorder
 (`-CmuxMobileTerminalLiveProbe rows`, below) on a simulator phone paired with a Mac app, a
 real Codex session streaming in its terminal, flicks sent as touches:
 
@@ -302,24 +303,39 @@ real Codex session streaming in its terminal, flicks sent as touches:
 | 6,700 to 7,000 pt/s | 330 to 342 pt | 54 to 56% |
 | 8,800 to 11,200 pt/s | 298 to 459 pt | 49 to 76% |
 
-The bounce lasts 0.38 to 0.45 s whatever the speed. The recording's flicks peak over
-19,000 pt/s (the limit of what its frames can show), so its bounce passed the whole band,
-and a finger that lands during a bounce holds the page where it is: that is the 1.33 s.
+The bounce lasts 0.38 to 0.45 s whatever the speed, and its size does not follow the speed
+alone: of two flicks a second apart the second went further (388 to 459 pt against 298 to
+326 pt). Every frame of every bounce held the right rows.
+
+Not reproduced: the recording's whole page. Its flicks peak over 19,000 pt/s (the limit of
+what its frames can show), its first row leaves the page, and the page then stands still for
+1.33 s, which a bounce alone does not do. A finger that lands during a bounce holds the page
+where it is; the touches sent here landed after the bounce had ended, so that is read from
+UIKit's behaviour, not seen.
 
 `TerminalTopBounce` bounds how far the rows are drawn from the edge. UIKit keeps the offset,
 the bounce and its timing; past a quarter of the band everything in the scroll view is drawn
 closer to the edge than UIKit has it, approaching 45% of the band and never reaching it. The
-same flicks after it: UIKit's bounce 309 to 459 pt, rows drawn 221 to 239 pt (36 to 39%).
-`TerminalTopBounceUITests` flicks a 400-row session into its first row and fails when the rows
-are drawn past 45% (before: as far as UIKit's bounce).
+same flicks after it: UIKit's bounce 309 to 459 pt, rows drawn 221 to 239 pt (36 to 39%),
+whatever the offset and whoever holds it. `TerminalTopBounceUITests` flicks a 400-row session
+into its first row and fails when the rows are drawn past 45% (before: as far as UIKit's
+bounce).
+
+What goes with the rows: a touch on the lifted page (a long press, a link) is read where the
+rows are drawn, the Mac grid's note follows them, and older rows that come under a lifted page
+take the offset that draws every row where it was (the offset alone would drop them by the
+lift in one frame). The scroll indicator is in the scroll view and is lifted with the rows
+for the bounce's 0.2 s. The bounce past the last row is as it was.
 
 ### The flight recorder for a real session
 
 `-CmuxMobileTerminalLiveProbe rows` (DEBUG) turns `TerminalScrollProbe` on for the terminal on
-screen, whatever it is attached to, and appends one line of JSON per display frame, stall of
+screen, whatever it is attached to, and writes one line of JSON per display frame, stall of
 the main queue (12 ms and over, with the timed steps that ran in it), timed step (2 ms and
-over), note and rebuild to `Documents/live-probe.ndjson`. `frames` instead of `rows` leaves the
-frame's pixels unread. With it, 120 s of flicks at up to 22,000 pt/s through a streaming Codex
+over on the main thread, 6 ms off it), note and rebuild to `Documents/live-probe.ndjson`, a
+new file at each launch, at most 256 MiB. `frames` leaves the frame's pixels unread; any other
+value reads them. It keeps geometry and timings, no terminal text. The lines' `legTop` and
+`surfY` are UIKit's page; `lift` is how much closer to the edge the rows were drawn. With it, 120 s of flicks at up to 22,000 pt/s through a streaming Codex
 session: 0 display frames missed while a finger or a fling moved the page, at the phone's
 grid (53 columns) and at the Mac's (108); the main thread 15% busy (a third of it the
 recorder's own pixel read), Ghostty's renderer thread 0.5%.

@@ -307,23 +307,39 @@ public final class TerminalScrollProbe {
     public init() {}
 
     /// A flight recorder for a real session (`-CmuxMobileTerminalLiveProbe`): every display frame, stall,
-    /// timed step, note and rebuild as one line of JSON, in order, appended off the main thread.
+    /// timed step, note and rebuild as one line of JSON, in order, written off the main thread to a
+    /// file that starts empty at each launch. It stops at `limit` bytes (an hour or more of frames)
+    /// and at the first write that fails.
     public final class LiveLog: @unchecked Sendable {
+        public static let limit = 256 << 20
         private let queue = DispatchQueue(label: "cmuxMobile.terminal.scroll-probe.live", qos: .utility)
         private let handle: FileHandle?
+        /// Bytes written, or `limit` once a write failed (the queue's alone).
+        private var written = 0
         public init(url: URL) {
             FileManager.default.createFile(atPath: url.path, contents: nil)
             handle = try? FileHandle(forWritingTo: url)
         }
         public func line(_ text: String) {
-            queue.async { [handle] in handle?.write(Data((text + "\n").utf8)) }
+            queue.async { [self] in
+                guard let handle, written < Self.limit else { return }
+                let data = Data((text + "\n").utf8)
+                do {
+                    try handle.write(contentsOf: data)
+                    written += data.count
+                } catch {
+                    written = Self.limit
+                }
+            }
         }
     }
     public var live: LiveLog?
     private var liveCountersAt: CFTimeInterval = 0
     private func liveQuoted(_ text: String) -> String {
-        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: " ") + "\""
+        // (A control character would end the line's JSON.)
+        var clean = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars { clean.append(scalar.value < 0x20 || scalar.value == 0x7f ? " " : scalar) }
+        return "\"" + String(clean).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
     public func start() {

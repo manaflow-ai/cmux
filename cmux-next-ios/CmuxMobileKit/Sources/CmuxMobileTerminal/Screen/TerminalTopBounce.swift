@@ -2,11 +2,11 @@ import CoreGraphics
 
 /// How far below the top of the page the oldest row is drawn while UIKit has the page bounced past it.
 ///
-/// UIKit's bounce after a fling grows with the speed the page arrives at the edge. Measured on this
-/// screen: about 330 pt at 6,700 pt/s and 450 pt at 11,000 pt/s, so more than the page itself at the
-/// 19,000 pt/s and over of quick repeated flicks. The page was then background from top to bottom
-/// until the bounce came back, and for as long as a finger that landed during it held it there
-/// (Aziz, 2026-12-17: 1.3 s of an empty page above a session's first row).
+/// After a fling UIKit carries the page past the edge and brings it back, and above the oldest row
+/// there is nothing to draw. Measured on this screen, flings arriving at 4,600 to 11,200 pt/s: the
+/// oldest row 298 to 459 pt below the top of a 608 pt band, for 0.4 s. In a recording of a phone
+/// (Aziz, 2026-12-17) it left the page altogether after quick repeated flicks, and the page was
+/// background from top to bottom for 1.3 s.
 ///
 /// The bounce stays UIKit's: its timing, its curve and a finger's rubber band. Only how far the
 /// rows are drawn from the edge is bounded. Up to `free` of the band the rows are where UIKit has
@@ -31,5 +31,15 @@ public enum TerminalTopBounce {
     /// How far up the rows are drawn from where UIKit has them.
     public static func lift(_ overshoot: CGFloat, band: CGFloat) -> CGFloat {
         max(0, overshoot - shown(overshoot, band: band))
+    }
+
+    /// The overshoot that draws the oldest row `shown` points below the band's top: `shown`'s inverse
+    /// (negative where that row is above the top).
+    public static func overshoot(shown: CGFloat, band: CGFloat) -> CGFloat {
+        let free = band * Self.free
+        guard band > 0, shown > free else { return shown }
+        let room = band * (Self.limit - Self.free)
+        let past = min(shown - free, room * 0.999)
+        return free + room * past / (room - past)
     }
 }

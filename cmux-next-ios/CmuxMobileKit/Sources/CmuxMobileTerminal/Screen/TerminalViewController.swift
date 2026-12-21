@@ -369,7 +369,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     #if DEBUG
     /// `-CmuxMobileTerminalLiveProbe rows|frames`: the scroll probe on a real session, every frame and
-    /// stall to `Documents/live-probe.ndjson` (`frames`: no pixel read per frame). The screen shown last is the one measured.
+    /// stall to `Documents/live-probe.ndjson`, a new file at each launch (`frames`: no pixel read per
+    /// frame; anything else reads them). The screen shown last is the one measured. Geometry and
+    /// timings only: no terminal text.
     private func startLiveProbeIfAsked() {
         guard let mode = UserDefaults.standard.string(forKey: "CmuxMobileTerminalLiveProbe"), !mode.isEmpty else { return }
         let readRows = mode != "frames"
@@ -413,6 +415,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var probeTopRow: String {
         guard !model.isTUI, cell.height > 0, document != nil else { return "-" }
         let row = originRow + Int(ceil(max(0, scrollView.contentOffset.y + scrollView.contentInset.top) / cell.height))
+        // A real session's recorder keeps no terminal text: the row's number only.
+        guard TerminalScrollProbe.shared?.live == nil else { return "top row \(row)" }
         let text = probeRows(near: row)(row) ?? "?"
         return "top row \(row) '\(text.trimmingCharacters(in: .whitespaces).prefix(24))'"
     }
@@ -2671,7 +2675,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if scroll.isInteracting {
             // From the offset before the measure: a shorter document clamps it first.
             settingOffset = true
-            scrollView.moveContent(by: offsetBefore + moved - scrollView.contentOffset.y)
+            scrollView.moveContent(by: offsetKeepingTopBounce(from: offsetBefore, moved: moved) - scrollView.contentOffset.y)
             settingOffset = false
             fling?.contentMoved(maxY: maxOffsetY)
         }
@@ -4201,14 +4205,38 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// the scroll view moves up by the rest. UIKit keeps the offset and its bounce.
     private func applyTopBounce() {
         let overshoot = -(scrollView.contentOffset.y + scrollView.contentInset.top)
-        let band = min(scrollView.bounds.height, bottomStack.frame.minY) - scrollView.contentInset.top
-        let lift = model.isTUI ? 0 : TerminalTopBounce.lift(overshoot, band: band)
-        guard abs(lift - topBounceLift) > 0.01 else { return }
+        let lift = model.isTUI ? 0 : TerminalTopBounce.lift(overshoot, band: topBounceBand)
+        // (The way back to none is never skipped: a rest is drawn where UIKit has the page.)
+        guard lift != topBounceLift, abs(lift - topBounceLift) > 0.01 || lift == 0 else { return }
         topBounceLift = lift
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         scrollView.layer.sublayerTransform = lift > 0 ? CATransform3DMakeTranslation(0, -lift, 0) : CATransform3DIdentity
         CATransaction.commit()
+        // The grid's note is not in the scroll view: it goes where the rows are drawn.
+        positionHostGridNote()
+    }
+
+    /// The band a person reads, for `TerminalTopBounce`: from under the bar to the dock.
+    private var topBounceBand: CGFloat {
+        min(scrollView.bounds.height, bottomStack.frame.minY) - scrollView.contentInset.top
+    }
+
+    /// The offset for a document whose rows moved down by `moved` under a page at `offset`, every
+    /// row drawn where it was. With the page bounced past the oldest row and drawn short of UIKit's
+    /// offset (`applyTopBounce`), the rows that came are counted from where the page was drawn: the
+    /// offset alone would let go of the lift in one frame, and every row would drop by it.
+    private func offsetKeepingTopBounce(from offset: CGFloat, moved: CGFloat) -> CGFloat {
+        let top = scrollView.contentInset.top
+        let overshoot = -(offset + top)
+        guard topBounceLift > 0, overshoot > 0 else { return offset + moved }
+        let shown = TerminalTopBounce.shown(overshoot, band: topBounceBand) - moved
+        return -top - TerminalTopBounce.overshoot(shown: shown, band: topBounceBand)
+    }
+
+    /// A point of the scroll view (a touch) as the point of its content drawn there.
+    private func drawnPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x, y: point.y + topBounceLift)
     }
 
     /// The rows a frame holds beyond the page, on each side.
@@ -4748,7 +4776,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// this iPhone, a dev server on the Mac); anywhere else the terminal takes the keyboard.
     @objc private func shellTapped(_ tap: UITapGestureRecognizer) {
         if !tapStoppedScroll, selection.selection == nil, tuiSelection.selection == nil, !model.isTUI,
-           let url = shellLink(at: tap.location(in: scrollView)) {
+           let url = shellLink(at: drawnPoint(tap.location(in: scrollView))) {
             model.session.noteInteraction()
             model.openLink(url)
             return
@@ -5158,6 +5186,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         selection.linkAt = { [weak self] cell in self?.shellTextLink(at: cell) }
         selection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         selection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
+        selection.drawnOffset = { [weak self] in self?.topBounceLift ?? 0 }
         selection.install(in: scrollView)
         if let press = selection.longPress {
             press.addTarget(self, action: #selector(selectionPressChanged(_:)))
@@ -5786,7 +5815,7 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
             } else if let document, cell.height > 0, scrollbar.total > 0 {
                 // The Mac's screen is the mirror's last rows: its bottom is
                 // the scrollback's end, wherever the document was last measured.
-                gridBottom = scrollView.frame.minY + document.contentY(ofRow: scrollbar.total, cellHeight: cell.height) - scrollView.contentOffset.y
+                gridBottom = scrollView.frame.minY + document.contentY(ofRow: scrollbar.total, cellHeight: cell.height) - scrollView.contentOffset.y - topBounceLift
             } else {
                 gridBottom = nil
             }

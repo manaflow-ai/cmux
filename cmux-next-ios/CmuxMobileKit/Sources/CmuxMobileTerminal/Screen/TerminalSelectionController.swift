@@ -66,6 +66,9 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     /// The view the selection lives in: the scroll view (shell), or the TUI
     /// host (alternate screen: no scrollback, so no edge autoscroll).
     private weak var host: UIView?
+    /// How far above its place in the host the content is drawn (a bounce drawn short of UIKit's
+    /// offset, `TerminalTopBounce`): a touch is on the content that far below it.
+    var drawnOffset: () -> CGFloat = { 0 }
     private var scrollView: UIScrollView? { host as? UIScrollView }
     private let highlight = SelectionHighlightView()
     private let startHandle = SelectionHandleView(isStart: true)
@@ -166,7 +169,8 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
 
     @objc private func longPressed(_ press: UILongPressGestureRecognizer) {
         guard let host, isEnabled() else { return }
-        let point = press.location(in: host)
+        var point = press.location(in: host)
+        point.y += drawnOffset()
         switch press.state {
         case .began:
             guard let cell = cellAt(point) else { return }
@@ -202,7 +206,7 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         if [.began, .changed, .ended].contains(pan.state), let handle = dragging {
             // The finger sits on the handle's knob: aim at the row beside it.
             var point = pan.location(in: host)
-            point.y += handle == .start ? 10 : -10
+            point.y += (handle == .start ? 10 : -10) + drawnOffset()
             if let cell = cellAt(point) {
                 current.move(handle, to: cell)
                 dragging = current.headHandle
