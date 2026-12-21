@@ -357,6 +357,7 @@ public final class RemoteLayerPaneSession {
     private func channelClosed(_ reason: RemoteLayerChannel.CloseReason) {
         cancelHangCheck()
         channel = nil
+        setBadge(0)  // the badge is the running helper's: it goes with its connection
         pictures.failAll()
         resizing.end()
         switch reason {
@@ -380,6 +381,7 @@ public final class RemoteLayerPaneSession {
     private func helperEnded(_ exit: RemoteLayerHelperExit) {
         channel?.close()
         channel = nil
+        setBadge(0)
         pictures.failAll()
         resizing.end()
         pid = 0
