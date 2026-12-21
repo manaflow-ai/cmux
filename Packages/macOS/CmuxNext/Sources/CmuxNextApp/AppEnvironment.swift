@@ -180,9 +180,8 @@ struct AppEnvironment: Sendable {
     /// The per-terminal `env` provider every local spawn path uses (daemon
     /// connection, new workspaces, the compat CLI): the filtered login
     /// environment, ``terminalEnvironment``, then Ghostty's shell integration
-    /// from the config applied at spawn time, and its `command` and `env`
-    /// (``TerminalEnvironment/shared(base:overrides:login:integration:cli:ghosttyConfigFiles:prefersGhosttyTerm:)``),
-    /// so `reload-config` affects the next terminal. `prefersGhosttyTerm` reads `terminal.term` per terminal.
+    /// from the config applied at spawn time, so `reload-config` affects
+    /// the next terminal. `prefersGhosttyTerm` reads `terminal.term` per terminal.
     func terminalEnvironmentProvider(prefersGhosttyTerm: @escaping @MainActor @Sendable () -> Bool) -> @Sendable () async -> [String: String] {
         let resources = ghosttyResources
         let binary = ghosttyBinary
@@ -190,8 +189,7 @@ struct AppEnvironment: Sendable {
             await MainActor.run {
                 Self.shellIntegration(GhosttyRuntime.shared.shellIntegrationSettings, resources: resources, binary: binary)
             }
-        }, cli: Self.bundledCLI(appResources: Bundle.main.resourceURL?.path, resolvesShellIntegration: resolvesShellIntegration),
-            ghosttyConfigFiles: { GhosttyRuntime.shared.loadedConfigFiles }, prefersGhosttyTerm: prefersGhosttyTerm)
+        }, cli: Self.bundledCLI(appResources: Bundle.main.resourceURL?.path, resolvesShellIntegration: resolvesShellIntegration), prefersGhosttyTerm: prefersGhosttyTerm)
     }
 
     /// The bundled `cmux` for this app's terminals: `<Resources>/bin`, and
