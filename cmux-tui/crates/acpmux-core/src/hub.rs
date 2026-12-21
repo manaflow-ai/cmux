@@ -551,8 +551,6 @@ pub struct Hub {
     origin_slots_freed: Arc<AtomicU64>,
     /// Moves when the writer refuses an origin past [`MAX_ORIGINS`] (`admit_origin`).
     origins_refused: Arc<AtomicU64>,
-    /// Wakes the v2 list tee when `rebuild_count`, `origins_refused`, or `origin_slots_freed` moves.
-    tee_notify: Arc<Notify>,
     mirror: Arc<mirror::Counters>,
 }
 
@@ -622,7 +620,6 @@ pub struct HubWriter {
     rebuild_count: Arc<AtomicU64>,
     origin_slots_freed: Arc<AtomicU64>,
     origins_refused: Arc<AtomicU64>,
-    tee_notify: Arc<Notify>,
     mirror: mirror::WriterMirror,
 }
 
@@ -850,7 +847,6 @@ impl Hub {
         let rebuild_fenced = Arc::new(AtomicU64::new(0));
         let origin_slots_freed = Arc::new(AtomicU64::new(0));
         let origins_refused = Arc::new(AtomicU64::new(0));
-        let tee_notify = Arc::new(Notify::new());
         let has_disk = index.disk().is_some();
         let published = Arc::new(ArcSwap::from_pointee(index));
         let updates = Arc::new(UpdateQueue::new());
@@ -881,7 +877,6 @@ impl Hub {
             rebuild_fenced,
             origin_slots_freed: origin_slots_freed.clone(),
             origins_refused: origins_refused.clone(),
-            tee_notify: tee_notify.clone(),
             mirror: mirror.clone(),
         };
         let mut writer = HubWriter {
@@ -920,7 +915,6 @@ impl Hub {
             rebuild_count,
             origin_slots_freed,
             origins_refused,
-            tee_notify,
             mirror: mirror::WriterMirror::new(mirror),
         };
         if has_disk {
@@ -964,11 +958,6 @@ impl Hub {
     /// the index it reads learns here of one it could not see.
     pub fn origins_refused(&self) -> u64 {
         self.origins_refused.load(Ordering::Acquire)
-    }
-
-    /// Notified whenever `rebuild_count`, `origins_refused`, or `origin_slots_freed` advances.
-    pub fn tee_notify(&self) -> &Notify {
-        &self.tee_notify
     }
 
     /// The origins the writer counts toward [`MAX_ORIGINS`] that a reader can see: every record,
