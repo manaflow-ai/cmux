@@ -54,6 +54,55 @@ final class ReplyThreadUITests: XCTestCase {
         attach(app, "sent")
     }
 
+    /// Lawrence, 2026-12-20, a recording on an iPhone Duo: he swiped Chief's second message, itself
+    /// a reply in a thread, typed and sent, and the thread never showed what he sent. The mock's
+    /// history has the same shape: Chief's "Started Claude…" answers my request inline, and here I
+    /// answer that answer, twice.
+    @MainActor
+    func testAReplyToAReplyShowsInTheOpenThread() throws {
+        for dark in [false, true] {
+            let look = dark ? "dark" : "light"
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
+                                    "-cmuxMobile.settings.appearance", look]
+            app.launch()
+            let field = app.textViews["conversation.composer.text"]
+            XCTAssertTrue(field.waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
+            let answer = app.cells["conversation.message.msg_local_5"]
+            reveal(answer, above: field, in: app)
+            let start = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 150, dy: 0)),
+                        withVelocity: .default, thenHoldForDuration: 0.1)
+            let thread = app.otherElements["conversation.replyThread"]
+            XCTAssertTrue(thread.waitForExistence(timeout: 5), "the reply thread opens\n\(app.debugDescription)")
+            for text in ["Nested reply one", "Nested reply two"] {
+                if !field.hasKeyboardFocus { field.tap() }
+                field.typeText(text)
+                app.buttons["conversation.composer.send"].tap()
+                let sent = thread.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+                let shown = sent.waitForExistence(timeout: 5)
+                attach(app, "nested-\(look)-\(text.hasSuffix("one") ? "first" : "second")")
+                XCTAssertTrue(shown, "\(text) joins the open thread\n\(thread.debugDescription)")
+                XCTAssertTrue(sent.isHittable, "\(text) is not under the header, the composer or the keyboard")
+                XCTAssertLessThanOrEqual(sent.frame.maxY, field.frame.minY, "\(text) sits above the field")
+            }
+            app.terminate()
+        }
+    }
+
+    /// Scrolls the transcript back until `cell` is on screen above the composer.
+    @MainActor
+    private func reveal(_ cell: XCUIElement, above field: XCUIElement, in app: XCUIApplication) {
+        let transcript = app.collectionViews.firstMatch
+        for _ in 0..<12 {
+            if cell.exists, cell.isHittable, cell.frame.midY > 120, cell.frame.maxY < field.frame.minY { return }
+            transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                .press(forDuration: 0.01, thenDragTo: transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        }
+        XCTAssertTrue(cell.exists && cell.isHittable, "\(cell.identifier) on screen\n\(app.debugDescription)")
+    }
+
     @MainActor
     private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
