@@ -301,27 +301,32 @@ export class HomeChannelsStore {
   private async begin(client: PageClient): Promise<void> {
     const life = this.life;
     const live = () => life === this.life;
-    // Teardown during a pending subscribe: stop runs now and the start goes no further.
-    const keep = (stop: () => void): boolean => {
-      if (live()) this.stops.push(stop);
-      else stop();
-      return live();
-    };
     this.running = true;
     void this.attachments?.support().then((fileSupport) => this.set({ fileSupport }));
     try {
-      const streams = await subscribePageStreams(client, {
-        onConnection: (connected) => {
-          if (!connected) {
-            // The daemon ends a lost connection's viewing; a new one says it again.
-            this.viewingSent = undefined;
-            this.set({ connection: "offline" });
-          } else if (this.snapshot.connection === "offline") void this.reloadInbox();
-        },
-      });
-      if (!keep(streams)) return;
-      const events = await client.subscribe<HomeEventBatch>(HomeOps.events, (batch) => this.apply(batch));
-      if (!keep(events)) return;
+      const [streamsResult, eventsResult] = await Promise.allSettled([
+        subscribePageStreams(client, {
+          onConnection: (connected) => {
+            if (!connected) {
+              // The daemon ends a lost connection's viewing; a new one says it again.
+              this.viewingSent = undefined;
+              this.set({ connection: "offline" });
+            } else if (this.snapshot.connection === "offline") void this.reloadInbox();
+          },
+        }),
+        client.subscribe<HomeEventBatch>(HomeOps.events, (batch) => this.apply(batch)),
+      ]);
+      const streams = streamsResult.status === "fulfilled" ? streamsResult.value : undefined;
+      const events = eventsResult.status === "fulfilled" ? eventsResult.value : undefined;
+      if (!live()) {
+        streams?.();
+        events?.();
+        return;
+      }
+      if (streams) this.stops.push(streams);
+      if (events) this.stops.push(events);
+      if (streamsResult.status === "rejected") throw streamsResult.reason;
+      if (eventsResult.status === "rejected") throw eventsResult.reason;
       // New and Edit Chief pages cover the conversation: not viewed while open.
       let covered = this.chiefPageOpen();
       const sheetChanged = () => {

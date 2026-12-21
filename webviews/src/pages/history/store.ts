@@ -183,8 +183,7 @@ export class HistoryStore {
       }
       // The entries do not wait on the change stream: the list is the app's read model (its own log,
       // every machine's commands), which can answer while the local daemon's stream is down.
-      if (alive()) await this.followChanges(alive);
-      if (alive()) await this.reload();
+      if (alive()) await Promise.all([this.followChanges(alive), this.reload()]);
     } finally {
       if (alive()) this.starting = false;
     }
