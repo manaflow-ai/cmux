@@ -80,6 +80,7 @@ actor AgentPaneMetalFeed {
             answered = false
         }
         loginsChanged = false
+        let before = newest
         var rebuild = switching
         // The chat's harness as the page names it (`summary.harness`), for a failure card's words.
         if let harness { model.harness = harness }
@@ -113,7 +114,10 @@ actor AgentPaneMetalFeed {
             guard !(switching && model.items.isEmpty && !answered) else { return }
             switching = false
             apply(.reset(model.items, images: images), newest)
-        } else if !ops.isEmpty {
+        } else if !ops.isEmpty || newest != before {
+            // A record that draws nothing (a usage or mode update) still moves the newest seq: an injected record
+            // goes after it, not onto its seq, which the page and this feed both skip (verify on 558bb23 r-tool:
+            // the table turn's prompt and start were dropped, so "Ran ps -e" hung 179 under the last footer).
             apply(.ops(ops), newest)
         }
     }

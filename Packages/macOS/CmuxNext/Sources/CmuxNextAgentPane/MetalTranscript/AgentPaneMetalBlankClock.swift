@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 #if DEBUG || CMUX_BENCH_HOOKS
 
 /// How long the Metal half showed nothing a reader could see (`debug.metal_transcript` `blank_frame_ms`): its cover,
@@ -46,5 +46,24 @@ struct AgentPaneMetalBlankClock {
 
     /// Whole ms from `start` to `stop`, rounded: a `Date` carries seconds as a Double, so 0.3 s reads 299.99 ms.
     private static func ms(_ start: Date, _ stop: Date) -> Int { Int((stop.timeIntervalSince(start) * 1000).rounded()) }
+}
+/// Whether a reader sees the Metal half `view` of `pane` with its chat drawn on the React half (the clock's `seen`):
+/// a chat's pane, in a window in sight, neither hidden nor parked off screen (a chat switched away, one kept for
+/// Reopen, the New Tab spare: in a window, not hidden, so they read as seen), with room on screen, once the page drew
+/// or a relaunch's picture of it stands in. Verify on 558bb23: sides reading "0 of 0, 0 items" logged 18-253 s after a
+/// new workspace or a split while the half on screen had its rows.
+extension AgentPaneMetalBlankClock {
+    @MainActor
+    static func readerSees(_ view: NSView, pane: AgentPaneView?) -> Bool {
+        guard let pane else { return false }
+        return seen(chat: pane.model.sessionId != nil, inSight: view.window?.isVisible == true,
+                    parked: AgentPaneFramePacer.nobodySees(view) || AgentPaneFramePacer.parkedAway(pane),
+                    room: view.visibleRect.size, drawn: pane.model.hasPainted || pane.ground.standsOverPicture)
+    }
+
+    static func seen(chat: Bool, inSight: Bool, parked: Bool, room: CGSize, drawn: Bool) -> Bool {
+        chat && inSight && !parked && drawn
+            && room.width >= AgentPaneMetalResize.minimum && room.height >= AgentPaneMetalResize.minimum
+    }
 }
 #endif

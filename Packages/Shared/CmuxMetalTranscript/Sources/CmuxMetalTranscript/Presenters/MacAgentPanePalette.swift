@@ -25,6 +25,8 @@ enum MacColor: UInt8, CaseIterable {
     case messageRing, messageCopy
     /// A Shell card's muted output ink over the card at 1/16, 3/16, ... 15/16: an unwrapped line's fading end.
     case fade0, fade1, fade2, fade3, fade4, fade5, fade6, fade7
+    /// A picture chip's outline over the picture (`.cv-thumb--sized .cv-thumb__img`: the text at 12%, translucent).
+    case mediaOutline
 
     var index: ColorIndex { rawValue }
 
@@ -84,6 +86,7 @@ enum MacAgentPanePalette {
                                                                cardFill.g + (muted.g - cardFill.g) * a,
                                                                cardFill.b + (muted.b - cardFill.b) * a)
         }
+        colors[Int(MacColor.mediaOutline.rawValue)] = dark ? RGBA(1, 1, 1, 0.12) : RGBA(0, 0, 0, 0.12)
         // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
         let surfaces: [MacAgentPaneSelection.RGB] = [table[.bubble], table[.card]].map { MacAgentPaneSelection.rgb($0 ?? 0) }
         let pageRGB = MacAgentPaneSelection.RGB(r: Double(page.r), g: Double(page.g), b: Double(page.b))

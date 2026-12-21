@@ -282,6 +282,13 @@ final class TranscriptRenderer {
                         size: SIMD2(right - left, lower - upper),
                         uv: laid.imageFills ? Self.coverCrop(texture: texture, frame: frame) : .zero,
                         color: SIMD4(1, 1, 1, 1), radius: Float(laid.imageRadius) * scale, corners: 15, kind: 3), texture))
+                    // Its outline goes over it, on the same pixels (a browser paints an outline above the image).
+                    if laid.imageOutline != TranscriptPalette.clear {
+                        imageQuads.append((QuadInstance(
+                            origin: SIMD2(left, upper), size: SIMD2(right - left, lower - upper), uv: .zero,
+                            color: color(TranscriptPalette.clear), radius: Float(laid.imageRadius) * scale, corners: 15,
+                            kind: 2, stroke: scale, strokeColor: color(laid.imageOutline)), emptyTexture))
+                    }
                 }
             }
         }

@@ -240,7 +240,7 @@ final class AgentPaneMetalSide {
         pane.model.whenPainted { [weak self] in self?.step("page"); self?.noteBlank() }
         if let tail = AgentPaneTailCache.shared.tail(for: session) {
             step("tail memory")
-            take(tail, session: session)
+            if let batch = Self.batch(tail) { take(batch, session: session) }
             return
         }
         let file = AgentPaneTailCache.shared.disk?.url(for: session)
@@ -248,7 +248,7 @@ final class AgentPaneMetalSide {
             let kept = await Self.keptTail(session, file: file)
             guard let self, seeded == session else { return }
             step(kept.how)
-            if let tail = kept.tail { take(tail, session: session) }
+            if let batch = kept.batch { take(batch, session: session) }
         }
     }
 
@@ -282,10 +282,7 @@ final class AgentPaneMetalSide {
     /// once the React half shows the chat (its page drew, or a relaunch's picture of it stands in).
     private func noteBlank() {
         let drew = view.surface.lastVisible.contains { !$0.block.glyphs.isEmpty || !$0.block.rects.isEmpty }
-        let seen = view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor
-            && view.bounds.width >= AgentPaneMetalResize.minimum
-            && (pane?.model.hasPainted == true || pane?.ground.standsOverPicture == true)
-        blank.note(blank: !cover.isHidden || !drew, seen: seen, why: {
+        blank.note(blank: !cover.isHidden || !drew, seen: AgentPaneMetalBlankClock.readerSees(view, pane: pane), why: {
             if !self.cover.isHidden { return "covered: " + self.steps.joined(separator: ", ") }
             let size = self.view.bounds.size, viewport = self.view.surface.viewport
             return "\(Int(size.width))x\(Int(size.height)) at \(Int(viewport.offset)) of "

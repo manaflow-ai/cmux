@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 @testable import CmuxNextAgentPane
+import CmuxNextPages
 import Testing
 
 #if DEBUG || CMUX_BENCH_HOOKS
@@ -39,6 +40,26 @@ struct AgentPaneMetalBlankClockTests {
         clock.note(blank: false, seen: true, why: "", now: at(0))
         clock.note(blank: false, seen: true, why: "", now: at(50))
         #expect(clock.value == nil)
+    }
+
+    /// Only the side a reader sees counts: not a pane parked off screen in its window (a chat switched away, the New
+    /// Tab spare) nor a pane with no chat (verify on 558bb23: "329x891 at 0 of 0, 0 items" logged 38783 ms after a
+    /// link opened a split, while the half on screen had its rows).
+    @MainActor @Test func onlyTheSideAReaderSeesCounts() {
+        let room = CGSize(width: 329, height: 891)
+        #expect(AgentPaneMetalBlankClock.seen(chat: true, inSight: true, parked: false, room: room, drawn: true))
+        #expect(!AgentPaneMetalBlankClock.seen(chat: true, inSight: true, parked: true, room: room, drawn: true))
+        #expect(!AgentPaneMetalBlankClock.seen(chat: false, inSight: true, parked: false, room: room, drawn: true))
+        #expect(!AgentPaneMetalBlankClock.seen(chat: true, inSight: false, parked: false, room: room, drawn: true))
+        #expect(!AgentPaneMetalBlankClock.seen(chat: true, inSight: true, parked: false, room: .zero, drawn: true))
+        #expect(!AgentPaneMetalBlankClock.seen(chat: true, inSight: true, parked: false, room: room, drawn: false))
+        // A Metal half inside a pane that waits in the window's parking reads as parked, and no pane is not seen.
+        let parking = PageOffscreenParking(frame: NSRect(x: 0, y: 0, width: 800, height: 900))
+        let pane = NSView(frame: parking.bounds), half = NSView(frame: NSRect(x: 400, y: 0, width: 329, height: 891))
+        parking.addSubview(pane)
+        pane.addSubview(half)
+        #expect(AgentPaneFramePacer.parkedAway(half))
+        #expect(!AgentPaneMetalBlankClock.readerSees(half, pane: nil))
     }
 }
 #endif

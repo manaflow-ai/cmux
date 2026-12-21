@@ -209,10 +209,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
 
     func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
                 imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
-                imageFills: Bool = false) -> LaidBlock {
+                imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear) -> LaidBlock {
         LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text), icons: icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
-                  imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills)
+                  imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills,
+                  imageOutline: imageOutline)
     }
 
     /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.
@@ -466,11 +467,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         } else if picture {
             // `.cv-tool-visual`: the picture covers the whole 34 x 24 chip (`object-fit: cover`), not inset by its ring
             // (verify 9fd0e4ac chip-zoom); its corners are the loaded picture's own `--cv-media-radius` 8, inside the
-            // chip's 4 (chips.css `.cv-thumb--sized .cv-thumb__img`; verify 7ca739aa chip-image-zoom: Metal drew 4).
-            let chip = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
-            rects.append(PlacedRect(rect: chip, color: TranscriptPalette.clear, radius: 8, strokeWidth: 1,
-                                    strokeColor: MacColor.imageOutline.index))
-            imageFrame = chip
+            // chip's 4 (chips.css `.cv-thumb--sized .cv-thumb__img`; verify 7ca739aa chip-image-zoom: Metal drew 4),
+            // its 1 px outline over it (`mediaOutline`), 6 under the row's top (verify on 558bb23: Metal sat 2 px
+            // higher, and its ring under the picture drew it a pixel larger and rounder, unlined).
+            imageFrame = CGRect(x: col.right - 34, y: rowTop + 6, width: 34, height: 24)
         }
         if context.itemLength > 0 || picture || shell != nil, detail == .normal {
             let open = MacAgentPaneMarks.isOpen(item)
@@ -485,7 +485,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let chip = picture && !opened(item)
         text.glyphs += glyphs
         return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
-                      imageRadius: chip ? 8 : 10, imageFills: chip)
+                      imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear)
     }
 
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the

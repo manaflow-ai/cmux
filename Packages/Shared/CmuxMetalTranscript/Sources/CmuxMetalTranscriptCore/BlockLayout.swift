@@ -92,14 +92,17 @@ public final class LaidBlock {
     /// Whether the image fills its frame, cropped to keep its aspect (a thumbnail chip, CSS `object-fit: cover`),
     /// rather than being stretched to it.
     public let imageFills: Bool
+    /// A 1 px line drawn over the image's edge, inside it, at its radius (CSS `outline-offset: -1px`); clear for none.
+    public let imageOutline: ColorIndex
     /// Buttons and disclosures the reader can press (TranscriptControls.swift).
     public let controls: [PlacedControl]
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
-                controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false) {
+                controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
+                imageOutline: ColorIndex = TranscriptPalette.clear) {
         self.controls = controls
-        self.imageRadius = imageRadius; self.imageFills = imageFills
+        self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
         self.text = text
         self.links = links; self.linkRanges = linkRanges; self.imageFrame = imageFrame
