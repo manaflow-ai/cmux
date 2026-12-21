@@ -60,7 +60,7 @@ rustls-native-certs = { version = "0.8", optional = true }
 
 [dev-dependencies]
 rcgen = "0.14"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
 
 [lints]
 workspace = true

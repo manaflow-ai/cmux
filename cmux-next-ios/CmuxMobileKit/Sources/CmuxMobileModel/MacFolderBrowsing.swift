@@ -279,6 +279,9 @@ public final class MacFolderBrowsing {
     public struct Ask: Identifiable, Equatable {
         public var macID: String
         public var macName: String
+        /// Choosing a folder for a task (the inline composer's folder chip): the browser's one
+        /// button uses the folder on screen instead of starting a workspace there.
+        public var choosing = false
         public var id: String { macID }
     }
 
@@ -286,7 +289,16 @@ public final class MacFolderBrowsing {
     public struct Session: Identifiable, Equatable {
         public var macID: String
         public var macName: String
+        /// Choosing a folder for a task (the inline composer's folder chip): the browser's one
+        /// button uses the folder on screen instead of starting a workspace there.
+        public var choosing = false
         public var id: String { macID }
+
+        public init(macID: String, macName: String, choosing: Bool = false) {
+            self.macID = macID
+            self.macName = macName
+            self.choosing = choosing
+        }
     }
 
     public let access: MacFolderAccess
@@ -338,10 +350,10 @@ public final class MacFolderBrowsing {
     }
 
     /// The person chose Browse Folders… on a Mac: the first-use note the first time, else the browser.
-    public func browse(macID: String, macName: String) {
+    public func browse(macID: String, macName: String, choosing: Bool = false) {
         switch access.choice(for: macID) {
-        case .ask: asking = Ask(macID: macID, macName: macName)
-        case .allow: browsing = Session(macID: macID, macName: macName)
+        case .ask: asking = Ask(macID: macID, macName: macName, choosing: choosing)
+        case .allow: browsing = Session(macID: macID, macName: macName, choosing: choosing)
         case .deny: break
         }
     }
@@ -353,7 +365,7 @@ public final class MacFolderBrowsing {
         guard let ask = presented ?? asking else { return }
         if asking?.macID == ask.macID { asking = nil }
         access.setChoice(.allow, for: ask.macID)
-        browsing = Session(macID: ask.macID, macName: ask.macName)
+        browsing = Session(macID: ask.macID, macName: ask.macName, choosing: ask.choosing)
     }
 
     /// The trigger a grant for this Mac carries: its own Allow, or the person's Allow for every Mac.

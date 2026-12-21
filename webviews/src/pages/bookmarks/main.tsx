@@ -6,6 +6,7 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { focusSearchField } from "../shared/searchField";
@@ -67,4 +68,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "bookmarks") mountBookmarksPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "bookmarks") {
+  void holdFirstPaint(mountBookmarksPage(root).start());
+}

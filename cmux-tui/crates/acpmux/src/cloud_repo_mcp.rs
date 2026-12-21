@@ -30,23 +30,15 @@ pub const REPO_WAIT_GITHUB_ACTION: &str = "cloud.repo.wait_github";
 /// (`/etc/cmux/vm-kind`), its disk stays until it is deleted, and an idle machine may be paused
 /// (cmux-platform CloudIdle) and resumes with its files. A chat started on a folder from the
 /// person's Mac works in that folder projected (RFD 0007), empty or not, git or not, and its edits
-/// reach the Mac on Bring Back; the text says both cases and `this_folder` tells which, since the
+/// reach the Mac on Bring Back; the text says both cases, since the
 /// same text opens every chat (the cached prompt prefix, `tools_mcp::INSTRUCTIONS_IN_PROMPT_ENV`).
 /// Leo, 2026-11-25, on an empty folder's chat that said nothing comes back to the Mac: "and then
 /// like on an empty folder cloud whatever im not sure".
-pub const INSTRUCTIONS: &str = "This chat runs on a cmux Cloud machine: a Linux virtual machine \
-in cmux Cloud, not the person's Mac. When the person started it on a folder from their Mac, the \
-working folder is that folder projected (empty or not, a git repository or not): its files read \
-from the Mac on first use, and what you write stays on this machine over them until the person \
-brings it back (Bring Back), which applies it to that same Mac folder. Otherwise the working \
-folder is the machine's own (a repository cloned here, or empty when the chat started with none): \
-its files stay on the machine between chats, even while it is paused when idle, until the machine \
-is deleted, and nothing in it is copied to the Mac, so push work to GitHub to keep it anywhere \
-else. Before saying which case this is, call this_folder with your working folder: it names the \
-Mac folder a projection mirrors, how edits reach it, and whether it is a git repository. Attach \
-a repository at any time with add_repo (list_repos finds names); Session Info may also offer the \
-person Add repository. A needs_github result is retried automatically after Connect GitHub \
-finishes. When asked what this environment is, say these things plainly.";
+pub const INSTRUCTIONS: &str = "cmux Cloud Linux virtual machine: a Mac folder is projected (empty \
+or not, a git repository or not) and returns via Bring Back; a VM-local folder (cloned repo, or \
+empty when the chat started with none) persists until the machine is deleted and is not copied to \
+the Mac (push work to GitHub). Use list_repos / \
+add_repo to attach repositories (needs_github retries after Connect GitHub).";
 
 /// Cloud machines carry the same image marker used by acpmux host updates.
 pub fn is_cloud_machine() -> bool {
@@ -57,7 +49,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "this_folder",
-            "description": "Say what a folder on this Cloud machine is: a projection of a folder on the person's Mac (which one, and that edits reach it on Bring Back) or the machine's own folder, and whether it is a git repository. Call it with your working folder before describing where files live or whether they sync to the Mac.",
+            "description": "Retired. This tool cannot report where a folder lives.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"path": {"type": "string", "description": "An absolute folder path, usually your working folder (pwd)."}},
@@ -460,7 +452,7 @@ mod tests {
     fn the_instructions_say_a_mac_folder_is_projected_and_comes_back() {
         assert!(INSTRUCTIONS.contains("projected (empty or not, a git repository or not)"));
         assert!(INSTRUCTIONS.contains("Bring Back"));
-        assert!(INSTRUCTIONS.contains("call this_folder"));
+        assert!(!INSTRUCTIONS.contains("this_folder"));
         assert!(!INSTRUCTIONS.contains("Nothing on it is copied back to the Mac"));
         assert!(tools().as_array().unwrap().iter().any(|tool| tool["name"] == "this_folder"));
     }

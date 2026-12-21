@@ -7,17 +7,16 @@ import Foundation
 /// Settings > Agents > Harnesses: each account's 5-hour and weekly usage at rest (Leo, 2026-11-05:
 /// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
 /// at rest"). Read when the page refreshes, never on a timer: one `_acpmux/account/usage` per
-/// signed-in Codex or Claude account, all at once. A Claude account answers the newest limits
+/// signed-in Codex, Claude or Antigravity account, all at once. A Claude account answers the newest limits
 /// its chats saved (Claude Code reports them only during a turn), so it starts nothing.
 extension SettingsHarnesses {
-    /// The accounts whose usage the page asks for: signed-in Codex and Claude logins. An API-key
-    /// account has no plan limits, and acpmux refuses a usage read for one.
+    /// Signed-in Codex, Claude and Antigravity logins (API keys have no plan limits), plus any
+    /// native login an older daemon did not list in `_acpmux/accounts`.
     nonisolated static func usageAccounts(_ accounts: [SettingsProviderAccount]) -> [String] {
-        accounts.filter { ["codex", "claude"].contains($0.family) && $0.signedIn && !$0.key }.map(\.id)
+        accounts.filter { ["codex", "claude", "antigravity"].contains($0.family) && $0.signedIn && !$0.key }.map(\.id)
     }
 
-    /// The usage reads beside the listed accounts: Antigravity's own login (acpmux runs
-    /// `agy usage`; it answers `skipped` when agy is missing or signed out).
+    /// Native login ids for older daemons that omit them from `_acpmux/accounts`.
     nonisolated static let nativeUsageIds = ["antigravity-login"]
 
     /// How long one Keychain read for a Claude login may take.
@@ -50,7 +49,7 @@ extension SettingsHarnesses {
     /// Codex app-server). A read that fails (an older daemon, a Codex that did not answer) keeps
     /// what is shown for that account; the newest refresh drops accounts no longer listed.
     func readAccountUsage(_ environment: AcpmuxEnvironment, generation mine: Int) async {
-        let ids = Self.usageAccounts(accounts ?? []) + Self.nativeUsageIds
+        let rows = accounts ?? []; let ids = Self.usageAccounts(rows) + Self.nativeUsageIds.filter { id in !rows.contains { $0.id == id } }
         let start = ids.filter { !usageReading.contains($0) }
         usageReading.formUnion(start)
         let listed = Set(ids)

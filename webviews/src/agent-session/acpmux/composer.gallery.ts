@@ -182,10 +182,13 @@ const SEND_ARRIVES = {
   },
 };
 
-/// The one model button (Leo 2026-10-20: "Opus 5.5  Medium"): it names the model and its effort and
-/// opens the one menu, whose Effort row opens the levels beside it.
+/// The model button names the model and opens its menu; the level is its own chip after it (Aziz,
+/// 2026-12-15: match the iPhone composer's model and effort pickers; Leo 2026-10-20's one button read
+/// "Opus 5.5  Medium"). The model button still names a level where no chip draws one (a held pick, a
+/// start level the model lacks, a level known before its list), so the level is read from either.
 const MODEL_BUTTON = { selector: MODEL_PICKER };
-const MODEL_DETAIL = ".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)";
+const EFFORT_CHIP = ".acpmux-effort .acpmux-picker-button";
+const MODEL_DETAIL = `${EFFORT_CHIP}, .acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)`;
 
 /** A right-click on a queued row's text: the row's menu (Steer, Edit message, side chat, queueing, moves, Delete). */
 async function openQueuedRowMenu(ctx: PlayContext, id: string) {
@@ -214,7 +217,8 @@ async function openEffortMenu(ctx: PlayContext): Promise<HTMLElement> {
 
 /// With the model menu open, resolves with the current model's effort levels: its side dropdown
 /// beside the running row (#27948) when the row has one, else the Effort submenu, opened (pressing
-/// the model button again would close the menu).
+/// the model button again would close the menu). A menu with neither (the effort chip after the model
+/// holds the levels) closes, and the chip's own menu opens.
 async function openEffortSubmenu(ctx: PlayContext): Promise<HTMLElement> {
   const RUNNING = ".acpmux-quick-model-effort[data-running] .acpmux-quick-effort-trigger";
   const side = () => ctx.document.querySelector<HTMLElement>(RUNNING) ?? undefined;
@@ -222,7 +226,19 @@ async function openEffortSubmenu(ctx: PlayContext): Promise<HTMLElement> {
     [...ctx.document.querySelectorAll<HTMLElement>('.acpmux-quick-menu [role="menuitem"]')].find((item) =>
       item.textContent?.trim().startsWith("Effort"),
     );
-  await ctx.waitFor(() => side() ?? row());
+  const listed = () => ctx.document.querySelector('.acpmux-quick-menu [role="menuitemradio"]') !== null;
+  await ctx.waitFor(() => side() ?? row() ?? (listed() && ctx.document.querySelector(EFFORT_CHIP)));
+  if (!side() && !row()) {
+    await ctx.press("Escape");
+    await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-quick-menu"));
+    await ctx.click({ selector: EFFORT_CHIP });
+    let chipLevels: HTMLElement | undefined;
+    await ctx.waitFor(() => {
+      chipLevels = ctx.document.querySelector<HTMLElement>(".acpmux-effort-menu") ?? undefined;
+      return chipLevels;
+    });
+    return chipLevels!;
+  }
   if (side()) {
     await ctx.focus({ selector: RUNNING });
     await ctx.press("ArrowRight");
@@ -991,7 +1007,11 @@ export default agentPaneEntry({
       play: async (ctx) => {
         const text = (selector: string) => ctx.document.querySelector(selector)?.textContent?.trim() ?? "";
         await ctx.waitFor(() => text(".acpmux-composer-foot .acpmux-model .acpmux-picker-button").includes("Opus 5.5"));
-        await ctx.waitFor(() => text(`.acpmux-composer-foot ${MODEL_DETAIL}`) === "Medium");
+        await ctx.waitFor(
+          () =>
+            text(`.acpmux-composer-foot ${EFFORT_CHIP}, .acpmux-composer-foot .acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)`) ===
+            "Medium",
+        );
         await ctx.waitFor(() => !text(".acpmux-composer-foot").includes("claude-opus-5-5"));
         await ctx.waitFor(
           () =>
@@ -1055,7 +1075,7 @@ export default agentPaneEntry({
     },
     "quiet-chips": {
       composerLook: "claude",
-      note: "Every footer button at rest: +, the one model button (model and effort) and the mode, with Fast mode on and no bolt. None draws a pill until it is hovered, keyboard-focused, pressed or open.",
+      note: "Every footer button at rest: +, the model button, its effort chip and the mode, with Fast mode on and no bolt. None draws a pill until it is hovered, keyboard-focused, pressed or open.",
       snapshot: quietChips(),
     },
     // The composer's states, the New Tab page's beside them (agent-pane.new-tab composer-*):
@@ -3270,7 +3290,7 @@ export default agentPaneEntry({
       },
     },
     "reasoning-claude": {
-      note: "Play: the model button reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its effort levels (inline in the current row, or the Effort submenu) are the ones Opus 5.5 offers (Low, Medium, High, Max), with no Fast.",
+      note: "Play: the effort chip reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its effort levels (inline in the current row, or the Effort submenu) are the ones Opus 5.5 offers (Low, Medium, High, Max), with no Fast.",
       display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude reasoning" }), {
         configOptions: [
@@ -3323,7 +3343,7 @@ export default agentPaneEntry({
       },
     },
     "reasoning-claude-default": {
-      note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the model button names the level it resolves to, Medium; the Effort submenu checks Medium and lists no Ultrathink.",
+      note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the effort chip names the level it resolves to, Medium; its levels check Medium and lists no Ultrathink.",
       display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude default reasoning" }), {
         model: "claude-opus-5-5[1m]",
