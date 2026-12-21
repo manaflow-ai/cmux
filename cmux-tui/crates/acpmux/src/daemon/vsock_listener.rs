@@ -128,14 +128,29 @@ where
         }
         let _ = tokio::time::timeout(drain_t, wr.shutdown()).await;
     };
+    let mut reader = Some(Box::pin(reader));
     let server = crate::server::serve_connection(hub, in_rx, out_tx);
-    tokio::pin!(reader, server, writer);
-    let mut rd_done = false;
+    tokio::pin!(server, writer);
     loop {
         tokio::select! {
-            () = &mut reader, if !rd_done => rd_done = true,
-            () = &mut server => { let _ = tokio::time::timeout(drain_t, &mut writer).await; return; }
-            () = &mut writer => return,
+            () = async {
+                if let Some(r) = reader.as_mut() {
+                    r.await;
+                }
+            }, if reader.is_some() => {
+                reader = None;
+            }
+            () = &mut server => {
+                drop(reader.take());
+                let _ = tokio::time::timeout(drain_t, &mut writer).await;
+                return;
+            }
+            () = &mut writer => {
+                // Drop `reader` (closing `in_tx`) so `serve_connection` exits and runs cleanup.
+                drop(reader.take());
+                let _ = tokio::time::timeout(drain_t, &mut server).await;
+                return;
+            }
         }
     }
 }
