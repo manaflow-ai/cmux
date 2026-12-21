@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Behavioral tests for the pane-bound ssh-tmux agent launcher."""
 
+import base64
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -27,7 +29,7 @@ def codex_override_paths(argv):
 
 class RemoteTmuxAgentHelperTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(prefix="cmux tmux agent ")
         self.root = Path(self.temp.name)
         self.bin = self.root / "bin"
         self.bin.mkdir()
@@ -37,11 +39,15 @@ class RemoteTmuxAgentHelperTests(unittest.TestCase):
             self.bin / "tmux",
             """#!/usr/bin/env python3
 import json, os, sys
+from pathlib import Path
 log = os.environ['TMUX_LOG']
+owner = Path(os.environ['TMUX_OWNER_FILE'])
 args = sys.argv[1:]
 with open(log, 'a') as f: f.write(json.dumps(args) + '\\n')
-if 'show-options' in args and '@cmux_agent_owner' in args:
-    print(os.environ.get('TMUX_OWNER', 'owner'))
+if 'set-option' in args and '@cmux_agent_owner' in args:
+    owner.write_text(args[-1])
+elif 'show-options' in args and '@cmux_agent_owner' in args:
+    print(owner.read_text() if owner.exists() else os.environ['TMUX_OWNER'])
 elif 'show-options' in args and 'default-command' in args:
     print(os.environ.get('TMUX_DEFAULT_COMMAND', ''))
 elif 'show-options' in args and '@cmux_agent_default_command' in args:
@@ -63,11 +69,15 @@ import json, os, sys
 with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
 """,
         )
+        shutil.copy2(self.bin / "codex", self.bin / "claude")
         self._write_executable(
-            self.bin / "claude",
+            self.bin / "pi",
             """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
+if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
+    node = os.environ['PI_TEST_NODE']
+    os.execv(node, [node, '--input-type=module', '-e', os.environ['PI_TEST_DRIVER'], sys.argv[2]])
 """,
         )
 
@@ -78,7 +88,7 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
         path.write_text(source)
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def _run(self, *args, owner="owner", extra_env=None):
+    def _run(self, *args, owner="owner", extra_env=None, executable=None):
         env = os.environ.copy()
         env.update(
             PATH=str(self.bin) + os.pathsep + os.defpath,
@@ -86,6 +96,8 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
             TMUX_LOG=str(self.tmux_log),
             PROVIDER_LOG=str(self.provider_log),
             TMUX_OWNER=owner,
+            TMUX_OWNER_FILE=str(self.root / "owner"),
+            CMUX_PI_HOOKS_DISABLED="0",
             TMUX=f"{self.root}/server,123,0",
             TMUX_PANE="%7",
         )
@@ -93,7 +105,8 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
             env.update(extra_env)
         (self.root / "home").mkdir(exist_ok=True)
         return subprocess.run(
-            [sys.executable, str(HELPER), *args], env=env, capture_output=True, text=True
+            [executable or sys.executable, *([] if executable else [str(HELPER)]), *args],
+            env=env, capture_output=True, text=True, timeout=10,
         )
 
     def _tmux_calls(self):
@@ -131,11 +144,9 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
             "tmux": str(self.bin / "tmux"),
             "owner": "owner",
         }
-        import base64
-
         encoded = base64.b64encode(json.dumps(context).encode()).decode()
         env = os.environ.copy()
-        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER="owner")
+        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER="owner", TMUX_OWNER_FILE=str(self.root / "owner"))
         result = subprocess.run(
             [sys.executable, str(HELPER), "--hook", encoded, "working"],
             env=env,
@@ -157,11 +168,9 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
             "tmux": str(self.bin / "tmux"),
             "owner": "old",
         }
-        import base64
-
         encoded = base64.b64encode(json.dumps(context).encode()).decode()
         env = os.environ.copy()
-        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER="new")
+        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER="new", TMUX_OWNER_FILE=str(self.root / "owner"))
         result = subprocess.run(
             [sys.executable, str(HELPER), "--hook", encoded, "idle"],
             env=env,
@@ -172,8 +181,6 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
         self.assertFalse(any("set-option" in call for call in self._tmux_calls()))
 
     def test_install_uses_the_existing_tmux_server(self):
-        import base64
-
         payload = base64.b64encode(HELPER.read_bytes()).decode()
         result = self._run("--install", "$1", payload)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -188,8 +195,6 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
         self.assertTrue(any("send-keys" in call and "init.sh" in " ".join(call) for call in calls))
 
     def test_install_does_not_inject_into_busy_shell_input(self):
-        import base64
-
         payload = base64.b64encode(HELPER.read_bytes()).decode()
         result = self._run(
             "--install", "$1", payload,
@@ -199,8 +204,6 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
         self.assertFalse(any("send-keys" in call for call in self._tmux_calls()))
 
     def test_custom_default_command_still_sources_idle_shells(self):
-        import base64
-
         payload = base64.b64encode(HELPER.read_bytes()).decode()
         result = self._run(
             "--install", "$1", payload,
@@ -211,8 +214,6 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
                             for call in self._tmux_calls()))
 
     def test_install_does_not_inject_into_shell_continuation(self):
-        import base64
-
         payload = base64.b64encode(HELPER.read_bytes()).decode()
         result = self._run(
             "--install", "$1", payload,
@@ -222,8 +223,6 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
         self.assertFalse(any("send-keys" in call for call in self._tmux_calls()))
 
     def test_install_does_not_inject_into_an_unfinished_comment(self):
-        import base64
-
         payload = base64.b64encode(HELPER.read_bytes()).decode()
         result = self._run(
             "--install", "$1", payload,
@@ -231,6 +230,92 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any("send-keys" in call for call in self._tmux_calls()))
+
+    def _installed_pi(self):
+        payload = base64.b64encode(HELPER.read_bytes()).decode()
+        result = self._run("--install", "$1", payload)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.tmux_log.unlink()
+        agent_dir = self.root / "home/.local/share/cmux/tmux-agent"
+        return next(agent_dir.glob("*/bin")) / "pi"
+
+    def _run_pi(self, shim, *args, extra_env=None):
+        path = os.pathsep.join(map(str, [shim.parent, self.bin, os.defpath]))
+        return self._run(
+            "-c", 'exec pi "$@"', "sh", *args,
+            executable="/bin/sh", extra_env={"PATH": path, **(extra_env or {})},
+        )
+
+    def test_pi_installed_shim_preserves_user_extension_and_prompt_args(self):
+        shim = self._installed_pi()
+        args = ["--model", "list", "--extension", "user.ts", "--", "--no-extensions"]
+        result = self._run_pi(shim, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = json.loads(self.provider_log.read_text())
+        self.assertEqual(argv[0], "-e")
+        self.assertTrue(Path(argv[1]).is_file())
+        self.assertEqual(argv[2:], args)
+        # The fake CLI exits without starting a session, so no idle badge is shown.
+        self.assertEqual(self._pane_status_values(), [""])
+
+    def test_pi_management_and_opt_outs_pass_through_without_claiming_pane(self):
+        shim = self._installed_pi()
+        for args, env in [
+            *[((command,), {}) for command in ("install", "remove", "uninstall", "update", "list", "config", "auth", "mcp")],
+            (("--agent-dir", "config-path", "list"), {}),
+            (("-h",), {}), (("-v",), {}), (("--list-models", "sonnet"), {}),
+            (("--export", "session.jsonl"), {}),
+            (("--no-extensions", "-e", "user.ts"), {}), (("-ne",), {}),
+            (("prompt",), {"CMUX_PI_HOOKS_DISABLED": "1"}),
+            (("prompt",), {"TMUX_PANE": ""}), (("prompt",), {"TMUX": ""}),
+        ]:
+            with self.subTest(args=args, env=env):
+                result = self._run_pi(shim, *args, extra_env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(self.provider_log.read_text()), list(args))
+                self.assertEqual(self._tmux_calls(), [])
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
+    def test_pi_lifecycle_publishes_only_owned_status_without_event_data(self):
+        shim = self._installed_pi()
+        result = self._run_pi(shim, extra_env={
+            "PI_TEST_NODE": shutil.which("node"),
+            "PI_TEST_DRIVER": """
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+const source = readFileSync(process.argv[1], 'utf8');
+const { default: extension } = await import('data:text/javascript,' + encodeURIComponent(source));
+const handlers = new Map();
+extension({
+    on: (event, handler) => handlers.set(event, handler),
+    exec: async (command, args) => execFileSync(command, args, { stdio: 'ignore' }),
+});
+const payload = { prompt: 'private prompt', messages: ['private transcript'] };
+const emit = (event, idle = false) => handlers.get(event)?.(payload, { isIdle: () => idle });
+await emit('session_start');
+await emit('agent_start');
+await emit('agent_end'); // Pi may retry or continue; wait for agent_settled.
+await emit('agent_settled');
+await emit('agent_start');
+await emit('agent_end', true); // Older Pi versions only fire agent_end.
+await emit('session_shutdown');
+writeFileSync(process.env.TMUX_OWNER_FILE, 'replacement');
+await handlers.get('agent_start')();
+await handlers.get('session_shutdown')();
+""",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self._tmux_calls()
+        working, idle = ('{"agent":"pi","state":"working"}', '{"agent":"pi","state":"idle"}')
+        self.assertEqual(self._pane_status_values(), ["", idle, working, idle, working, idle, ""])
+        self.assertTrue(all(call[:2] == ["-S", str(self.root / "server")] for call in calls))
+        serialized_calls = json.dumps(calls)
+        self.assertNotIn("private prompt", serialized_calls)
+        self.assertNotIn("private transcript", serialized_calls)
+
+    def _pane_status_values(self):
+        return [call[7] for call in self._tmux_calls()
+                if call[2:7] == ["set-option", "-p", "-t", "%7", "@cmux_agent"]]
 
     def test_management_commands_pass_through(self):
         module_source = HELPER.read_text()

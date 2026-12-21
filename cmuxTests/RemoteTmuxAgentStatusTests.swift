@@ -17,6 +17,13 @@ import Testing
         #expect(status?.state.rawValue == state)
     }
 
+    @Test(arguments: ["working", "idle"])
+    func mapsPiToItsOwnSidebarSlot(state: String) throws {
+        let status = try #require(RemoteTmuxAgentStatus.parse("{\"agent\":\"pi\",\"state\":\"\(state)\"}"))
+        #expect(status.sidebarStatus.statusKey == "cmux.remote.agent:pi")
+        #expect(status.sidebarStatus.activity == (state == "working" ? .running : .idle))
+    }
+
     @Test(arguments: ["", "{}", "not json", "{\"agent\":\"codex\",\"state\":\"bogus\"}",
                       "{\"agent\":\"bogus\",\"state\":\"working\"}", String(repeating: "x", count: 1025)])
     func clearsMalformedOrAbsentStatus(raw: String) {

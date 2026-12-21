@@ -10,7 +10,7 @@ import Testing
 
 @MainActor
 @Suite struct RemoteTmuxAgentProjectionTests {
-    @Test(arguments: ["claude", "codex"])
+    @Test(arguments: ["claude", "codex", "pi"])
     func lifecycleReachesDedicatedAndSharedMirrors(agent: String) throws {
         for multiplexed in [false, true] {
             let manager = TabManager()
@@ -52,6 +52,7 @@ import Testing
             #expect(workspace.agentLifecycleStatesByPanelId.values.contains { $0[key] == .needsInput })
             connection.handle(.subscriptionChanged(name: "cmux_agent_7", value: ""))
             #expect(workspace.statusEntries[key] == nil)
+            #expect(!workspace.agentLifecycleStatesByPanelId.values.contains { $0[key] != nil })
         }
     }
 
