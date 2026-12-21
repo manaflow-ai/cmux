@@ -166,6 +166,36 @@ final class TabZoomStressUITests: XCTestCase {
         attachLogs()
     }
 
+    /// S's Tabs and Done from three open tabs in turn (the first terminal, the chat beside it, the
+    /// terminal again), 6 each: whether the zoom's cost follows the open tab or the time since
+    /// launch. The bench's S runs missed 8-14 frames a zoom from the first terminal's page in its
+    /// first minutes and 1-3 from the pages its card taps opened later (2026-12-21).
+    @MainActor func testStressOpenTab() {
+        fixture = .stress
+        shape = "safari"
+        launch(appearance: "light")
+        defer { app.terminate() }
+        guard openStrip() else { return }
+        calibrate()
+        let pair = neighbourCards()
+        let stages: [(String, CGPoint?)] = [("terminal1", nil), ("chat2", pair.1), ("terminal1-again", pair.0), ("chat2-again", pair.1)]
+        for (index, (name, card)) in stages.enumerated() {
+            if let card {
+                measure("T1", "tabs-to-open-\(name)", index, toOverview: true) { tap(tabsPoint) }
+                measure("T3", "open-\(name)", index, toOverview: false) { tap(card) }
+            }
+            for rep in 0..<6 {
+                measure("T1", "tabs-from-\(name)", rep, toOverview: true) { tap(tabsPoint) }
+                measure("T2", "done-to-\(name)", rep, toOverview: false) { tap(donePoint) }
+            }
+        }
+        let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
+        attachment.name = "tabzoom-open-tab"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        attachLogs()
+    }
+
     static let reps = 10
     static let coldWorkspaces = 12
 
@@ -528,6 +558,7 @@ final class TabZoomStressUITests: XCTestCase {
                                                      "why": String(why.prefix(300))])
         print(line)
         lines.append(line)
+        shot("undriven-\(t)-\(variant)")
         XCTFail("\(t) \(variant) rep \(rep): \(why)")
     }
 
@@ -710,7 +741,18 @@ final class TabZoomStressUITests: XCTestCase {
             }
             out.append(Card(label: title, point: point, close: CGPoint(x: c.frame.midX, y: c.frame.midY), active: active))
         }
-        print("TABZOOM_BENCH_CARDS " + out.map { "\($0.label)\($0.active ? "*" : "")@\(Int($0.point.x)),\(Int($0.point.y))" }.joined(separator: " "))
+        let line = "TABZOOM_BENCH_CARDS " + out.map { "\($0.label)\($0.active ? "*" : "")@\(Int($0.point.x)),\(Int($0.point.y))" }.joined(separator: " ")
+        print(line)
+        lines.append(line)
+        if !out.contains(where: { !$0.active }) {
+            // What the tree held when no card but the open one was read (the undriven T3 and T6 reps).
+            func rect(_ f: CGRect) -> String { "\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width))x\(Int(f.height))" }
+            let raw = "TABZOOM_BENCH_CARDS_RAW buttons=\(buttons.count) tabs=" + tabs.prefix(16).map { "\($0.title)@\(rect($0.frame))" }.joined(separator: "|")
+                + " closes=" + buttons.filter { $0.label == "Close" || $0.label.hasPrefix("Close ") }.prefix(16)
+                    .map { "\($0.label)#\($0.identifier)@\(rect($0.frame))" }.joined(separator: "|")
+            print(raw)
+            lines.append(raw)
+        }
         return out
     }
 
