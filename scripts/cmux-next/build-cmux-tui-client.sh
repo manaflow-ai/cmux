@@ -154,7 +154,7 @@ python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' \
 root_mark="$target_dir/.cmux-last-root"
 if [[ "$(cat "$root_mark" 2>/dev/null || true)" != "$repo_root" ]]; then
   # No mark but a used target: a build before this rule, from any checkout.
-  if [[ -f "$root_mark" || -d "$target_dir/release" || -d "$target_dir/aarch64-apple-darwin/release" || -d "$target_dir/x86_64-apple-darwin/release" ]]; then
+  if [[ -f "$root_mark" || -d "$target_dir/release" || -d "$target_dir/aarch64-apple-darwin/release" || -d "$target_dir/x86_64-apple-darwin/release" || -d "$target_dir/slice-x86_64-apple-darwin" || -d "$target_dir/companions" ]]; then
     say "==> $target_dir last built $(cat "$root_mark" 2>/dev/null || echo 'an unmarked checkout'): rebuilding this checkout's crates"
     (cd "$repo_root" && git ls-files -z -- "${rust_roots[@]}" | xargs -0 -r touch -c --)
   fi
@@ -164,6 +164,11 @@ fi
 # shellcheck source=scripts/lib/cargo-heal.sh
 source "$repo_root/scripts/lib/cargo-heal.sh"
 say "==> building cmux-tui for tree $key ($commit)"
+if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
 # CARGO_PROFILE_RELEASE_CODEGEN_UNITS (the pool's fast dev builds) does not reach the crates
 # cmux-tui/Cargo.toml holds at one unit by package, plus cmux-tui-lib (the large library): cargo reads no
 # environment variable for a [profile.release.package.NAME] entry. `--config` arguments do
@@ -174,18 +179,41 @@ if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
     giant_units_config+=(--config "profile.release.package.$giant.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
   done
 fi
-release_dir_for() {
-  if [[ -n "$1" ]]; then printf '%s/%s/release' "$target_dir" "$1"
-  else printf '%s/release' "$target_dir"; fi
+ws_target_dir_for() {
+  local idx="$1" t="$2"
+  if [[ "$idx" -eq 0 ]]; then
+    printf '%s' "$target_dir"
+  else
+    printf '%s/slice-%s' "$target_dir" "$t"
+  fi
+}
+ext_target_dir_for() {
+  local name="$1" t="$2"
+  if [[ -n "$t" ]]; then
+    printf '%s/companions/%s/%s' "$target_dir" "$name" "$t"
+  else
+    printf '%s/companions/%s' "$target_dir" "$name"
+  fi
+}
+release_dir_under() {
+  local base="$1" t="$2"
+  if [[ -n "$t" ]]; then printf '%s/%s/release' "$base" "$t"
+  else printf '%s/release' "$base"; fi
 }
 stage_built_binary() {
-  local bin="$1" staged="$2" t slices=() rel
+  local bin="$1" staged="$2" kind="$3" i t base slices=() rel
   if [[ "${#rust_targets[@]}" -eq 1 ]]; then
-    rel="$(release_dir_for "${rust_targets[0]}")"
+    t="${rust_targets[0]}"
+    if [[ "$kind" == ws ]]; then base="$(ws_target_dir_for 0 "$t")"
+    else base="$(ext_target_dir_for "$kind" "$t")"; fi
+    rel="$(release_dir_under "$base" "$t")"
     install -m 755 "$rel/$bin" "$stage/$staged"
   else
-    for t in "${rust_targets[@]}"; do
-      slices+=("$(release_dir_for "$t")/$bin")
+    for i in "${!rust_targets[@]}"; do
+      t="${rust_targets[$i]}"
+      if [[ "$kind" == ws ]]; then base="$(ws_target_dir_for "$i" "$t")"
+      else base="$(ext_target_dir_for "$kind" "$t")"; fi
+      slices+=("$(release_dir_under "$base" "$t")/$bin")
     done
     lipo -create "${slices[@]}" -output "$stage/$staged"
     chmod 755 "$stage/$staged"
@@ -193,28 +221,16 @@ stage_built_binary() {
   verify_arch_slices "$stage/$staged" || { echo "error: $stage/$staged does not satisfy --arch $arch" >&2; exit 1; }
 }
 
-# A kept target that lost a build script's output fails every later build the
-# same way; its release tree is wiped and built once more (scripts/lib/cargo-heal.sh).
-for t in "${rust_targets[@]}"; do
-  rel_dir="$(release_dir_for "$t")"
-  target_args=()
-  [[ -n "$t" ]] && target_args=(--target "$t")
-  [[ -z "$t" ]] || say "==> building cmux-tui ($t)"
-  (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$rel_dir" -- \
-    env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
-    CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
-    ${target_args[@]+"${target_args[@]}"} ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
-done
-stage_built_binary cmux-tui cmux-tui
-# The slim terminal host of the same build (one cargo invocation per target, one identity).
-stage_built_binary cmux-tui-host cmux-tui-host
-
 # The companions this source bundles beside cmux-tui: the ones its bundle
 # scripts name (the fleet recipe decides the same way).
 # The terminal holder and the login-time pre-read build on their own (std and
 # libc only): with cmux-tui their libc features would unify with the daemon's.
 # The app host and the browser host are not built here: cmux-tui runs both by
 # argv[0], and the bundle scripts link them to it (link-folded-hosts.sh).
+enabled_companions=()
+ws_companions=()
+ext_companions=()
+ext_count=0
 for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-preread; do
   named=0
   for script in scripts/cmux-next/bundle-cmux-tui.sh scripts/install-cmux-tui-client.sh; do
@@ -230,27 +246,95 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-prere
   # The pre-read reader lands in its own cmux-tui change: a tree without it bundles none.
   [[ "$name" == cmux-launch-preread && ! -f "$repo_root/$dir/Cargo.toml" ]] && continue
   [[ -f "$repo_root/$dir/Cargo.toml" ]] || { echo "error: this source bundles $name but has no $dir/Cargo.toml" >&2; exit 1; }
-  say "==> building $name beside cmux-tui"
-  for t in "${rust_targets[@]}"; do
-    rel_dir="$(release_dir_for "$t")"
-    target_args=()
-    [[ -n "$t" ]] && target_args=(--target "$t")
-    if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
-      (cd "$repo_root/$dir" && cargo_build_healing "$target_dir" "$rel_dir" -- \
-        env CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked \
-        ${target_args[@]+"${target_args[@]}"} >&2)
-    else
-      (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$rel_dir" -- \
-        env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
-        cargo build -p "$name" --bin "$name" --release --locked \
-        ${target_args[@]+"${target_args[@]}"} >&2)
-    fi
+  enabled_companions+=("$name")
+  if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
+    ext_companions+=("$name")
+    ext_count=$((ext_count + 1))
+  else
+    ws_companions+=("$name")
+  fi
+done
+
+# A kept target that lost a build script's output fails every later build the
+# same way; its release tree is wiped and built once more (scripts/lib/cargo-heal.sh).
+# Run multi-arch slices and separate-workspace companions concurrently in their
+# own persistent CARGO_TARGET_DIRs while keeping the primary cmux-tui target_dir
+# intact for incremental reuse.
+build_ws_lane() {
+  local idx="$1" t="$2" ws_tdir rel_dir target_args=() cname
+  ws_tdir="$(ws_target_dir_for "$idx" "$t")"
+  mkdir -p "$ws_tdir"
+  rel_dir="$(release_dir_under "$ws_tdir" "$t")"
+  [[ -n "$t" ]] && target_args=(--target "$t")
+  [[ -z "$t" ]] || say "==> building cmux-tui ($t)"
+  # Give each lane its own Zig local cache so concurrent universal slices never
+  # race on ghostty-next/.zig-cache when vt_cache misses (ghostty-vt-sys/build.rs).
+  local zig_cache="$ws_tdir/zig-cache"
+  (cd "$repo_root/cmux-tui" && cargo_build_healing "$ws_tdir" "$rel_dir" -- \
+    env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
+    CARGO_TARGET_DIR="$ws_tdir" ZIG_LOCAL_CACHE_DIR="$zig_cache" \
+    cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
+    ${target_args[@]+"${target_args[@]}"} ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
+  for cname in ${ws_companions[@]+"${ws_companions[@]}"}; do
+    say "==> building $cname beside cmux-tui${t:+ ($t)}"
+    (cd "$repo_root/cmux-tui" && cargo_build_healing "$ws_tdir" "$rel_dir" -- \
+      env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$ws_tdir" \
+      ZIG_LOCAL_CACHE_DIR="$zig_cache" \
+      cargo build -p "$cname" --bin "$cname" --release --locked \
+      ${target_args[@]+"${target_args[@]}"} >&2)
   done
+}
+
+build_ext_companion() {
+  local cname="$1" t="$2" cdir ext_tdir rel_dir target_args=()
+  case "$cname" in
+    cmux-cloud) cdir="first-party-apps/cloud/server" ;;
+    cmux-agent-screen-detection) cdir="cmux-tui/bindings/examples/rust-agent-screen-detection" ;;
+  esac
+  ext_tdir="$(ext_target_dir_for "$cname" "$t")"
+  mkdir -p "$ext_tdir"
+  rel_dir="$(release_dir_under "$ext_tdir" "$t")"
+  [[ -n "$t" ]] && target_args=(--target "$t")
+  say "==> building $cname beside cmux-tui${t:+ ($t)}"
+  (cd "$repo_root/$cdir" && cargo_build_healing "$ext_tdir" "$rel_dir" -- \
+    env CARGO_TARGET_DIR="$ext_tdir" cargo build --bin "$cname" --release --locked \
+    ${target_args[@]+"${target_args[@]}"} >&2)
+}
+
+if [[ "${#rust_targets[@]}" -eq 1 && "$ext_count" -eq 0 ]]; then
+  build_ws_lane 0 "${rust_targets[0]}"
+else
+  build_pids=()
+  for i in "${!rust_targets[@]}"; do
+    build_ws_lane "$i" "${rust_targets[$i]}" 9>&- &
+    build_pids+=("$!")
+  done
+  for name in ${ext_companions[@]+"${ext_companions[@]}"}; do
+    for t in "${rust_targets[@]}"; do
+      build_ext_companion "$name" "$t" 9>&- &
+      build_pids+=("$!")
+    done
+  done
+  build_status=0
+  for pid in "${build_pids[@]}"; do
+    wait "$pid" || build_status=1
+  done
+  (( build_status == 0 )) || exit 1
+fi
+
+stage_built_binary cmux-tui cmux-tui ws
+# The slim terminal host of the same build (one cargo invocation per target, one identity).
+stage_built_binary cmux-tui-host cmux-tui-host ws
+for name in ${enabled_companions[@]+"${enabled_companions[@]}"}; do
   # The Cloud server's Cargo binary is cmux-cloud; the bundle names it cmux-cloud-plugin
   # (cmux-cloud is the cmux Cloud CLI people type, CMUX-938).
   staged="$name"
   [[ "$name" == cmux-cloud ]] && staged=cmux-cloud-plugin
-  stage_built_binary "$name" "$staged"
+  if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
+    stage_built_binary "$name" "$staged" "$name"
+  else
+    stage_built_binary "$name" "$staged" ws
+  fi
 done
 
 rm -rf "$out"

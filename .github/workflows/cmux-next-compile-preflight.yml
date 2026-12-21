@@ -132,11 +132,47 @@ jobs:
       WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && (inputs.source_ref != github.sha || inputs.validate_live_base || !inputs.force_web) && format('{0}/web-source', github.workspace) || github.workspace }}
     steps:
       # The merge commit (pull_request's default ref) and its first parent, the base it merged onto.
+      # Blobless sparse checkout of web bundle inputs (~31% of repo files, skipping Swift/Rust/iOS/docs/vendor)
+      # cuts checkout from 55-71 s to ~15 s and speeds up the web-source worktree. A step below verifies
+      # web-bundle-key.py --inputs and expands the sparse set if a PR adds a new cross-directory import.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 6
         with:
           fetch-depth: 2
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &web-bundle-sparse |
+            /*
+            !/*/
+            /.github/actions/ci-infra-lay/
+            /.github/actions/cache-restore/
+            /.github/actions/r2-artifact/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/crates/acpmux/spec/
+            /cmux-tui/crates/cmux-pane-protocol/spec/
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/frontends/web/bun.lock
+            /webviews/
+            /scripts/
+            /schemas/
+            /web/data/
+            /web/services/
+            /web/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
+            /config/
+            /clients/
+            /examples/
+            /Resources/markdown-viewer/
+            /release-notes/
+            /Packages/Shared/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /first-party-apps/
+            /design/icons/neko-candidates/
+            /Native/OptChat/optchat-chief/inspector/
+            /tests/test_webviews_no_duplicate_import_names.py
 
       # The job-level web input skips changes whose paths cannot reach a bundle before allocating a runner.
       # The caller is independent of the general tier/carry route: unknown diffs and possible web inputs still
@@ -201,6 +237,9 @@ jobs:
           path: web-source
           fetch-depth: 2
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *web-bundle-sparse
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
@@ -270,6 +309,39 @@ jobs:
       - name: Fast fail - no webviews import names a binding twice
         if: steps.touched.outputs.web == 'true'
         run: python3 -I tests/test_webviews_no_duplicate_import_names.py
+
+      # Guarantee every web-bundle-key.py --inputs path is materialized even if a PR adds a new
+      # cross-directory import outside &web-bundle-sparse (mirrors cmux-next-web-bundle-publish.yml).
+      - name: Ensure all web bundle inputs are materialized
+        if: steps.touched.outputs.web == 'true'
+        run: |
+          set -euo pipefail
+          expand_tree() {
+            local dir="$1"
+            [ -d "$dir" ] || return 0
+            local before="" pass inputs missing now
+            for pass in 1 2 3 4; do
+              mapfile -t inputs < <(python3 "$dir/scripts/cmux-next/web-bundle-key.py" "$dir" --inputs 2>/dev/null)
+              [ "${#inputs[@]}" -gt 0 ] || return 0
+              missing="$(git -C "$dir" ls-files -t -- "${inputs[@]}" | grep -c '^S ' || true)"
+              now="$(printf '%s\n' "${inputs[@]}")"
+              if [ "$missing" = 0 ] && { [ "$pass" = 1 ] || [ "$now" = "$before" ]; }; then
+                return 0
+              fi
+              printf '%s\n' "${inputs[@]}" | python3 -c 'import sys
+          for line in sys.stdin:
+              p = line.strip().removeprefix(":(glob)")
+              if p:
+                  print("/" + p)
+                  if not any(c in p for c in "*?["):
+                      print("/" + p + ".*")' | git -C "$dir" sparse-checkout add --stdin
+              before="$now"
+            done
+          }
+          expand_tree "$WEB_SOURCE_ROOT"
+          if [ "$WEB_SOURCE_ROOT" != "$GITHUB_WORKSPACE" ]; then
+            expand_tree "$GITHUB_WORKSPACE"
+          fi
 
       - name: Source key of the web bundles
         id: web-bundle-key
@@ -387,6 +459,13 @@ jobs:
       # web-bundles job already run. A pool runner keeps its own Bun cache across jobs, and this job unpacked the
       # 1.1 GB archive over it anyway: 30 s median of a 205 s build job (27 builds sampled 11-27 05:30-11:36Z), about
       # 220 of the job's 2,041 runner-min in those 6 h. bun install fetches only what a warm cache lacks.
+      - name: Use the VM runner guest Bun cache
+        id: fsr-bun-cache
+        timeout-minutes: 2
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true') && startsWith(runner.name, 'fsr-')
+        working-directory: .
+        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
         timeout-minutes: 1
@@ -404,7 +483,7 @@ jobs:
       # Restore only: a pull request never writes the shared Bun cache (cmux-next.yml's web-bundles job saves it on
       # the base branches).
       - name: Restore the webviews Bun package cache
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true') && steps.bun-warm.outputs.warm != 'true'
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true') && steps.fsr-bun-cache.outputs.hit != 'true' && steps.bun-warm.outputs.warm != 'true'
         timeout-minutes: 3
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5

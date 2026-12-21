@@ -521,6 +521,7 @@ const PROMPT_KINDS: &[&str] = &[
     "turn_started",
     "turn_result",
     "prompt_refused",
+    "steer_withdrawn",
     "queue_declined",
     "queue_removed",
     "dequeued",
@@ -570,15 +571,14 @@ fn a_keyed_scan_parses_only_the_records_it_keeps_and_sees_what_was_appended() {
         parsed <= 60,
         "60 keyed scans of an unchanged log, one record each, parsed {parsed} lines"
     );
-    let mut seq = log.last().unwrap().seq;
-    for kind in ["queued", "tool_call_update", "user_message", "turn_result"] {
-        seq += 1;
-        let r = rec(seq, kind);
+    for kind in PROMPT_KINDS.iter().copied().chain(["tool_call_update"]) {
+        let r = rec(log.last().unwrap().seq + 1, kind);
         store.append("c", &r).unwrap();
         log.push(r);
     }
     store.flush().unwrap();
-    for prompt in ["p2", "p289", "p291", "p292"] {
+    for seq in std::iter::once(2).chain(289..=log.last().unwrap().seq) {
+        let prompt = &format!("p{seq}");
         assert_eq!(keyed(&store, prompt), naming(&log, prompt), "{prompt} after the appends");
     }
     let _ = std::fs::remove_dir_all(&root);

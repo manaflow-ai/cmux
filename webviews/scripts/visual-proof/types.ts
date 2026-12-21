@@ -93,6 +93,9 @@ export type FrameBudgetTelemetry = {
   framesOver16_67ms: number;
   forcedSyncLayouts: number;
   clsScore: number;
+  displayRefreshHz?: number;
+  vsyncPeriodMs?: number;
+  mainThreadWorkPerFrameMs?: number;
 };
 
 export type PixelDiffSummary = {

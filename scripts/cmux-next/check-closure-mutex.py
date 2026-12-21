@@ -20,9 +20,11 @@ comment line directly above. Exit 1 with one line per finding.
 
 Usage: check-closure-mutex.py [ROOT ...]
 """
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 LOCKS = r"(?:(?:\w+\.)?(?:Mutex|OSAllocatedUnfairLock))"
 ALLOW = re.compile(r"//\s*closure-mutex-allow:\s*\S")
@@ -190,6 +192,8 @@ def inferred_converts(init_text, aliases, qualified_aliases=frozenset(), local_a
 
 def file_typealiases(text):
     """List of `(enclosing_types_tuple, alias_name, rhs_text)` declared in `text`."""
+    if "typealias" not in text:
+        return []
     results = []
     lines = text.split("\n")
     brace_depth = 0
@@ -243,12 +247,12 @@ def file_typealiases(text):
     return results
 
 
-def resolve_aliases(texts):
+def resolve_aliases(texts, extra_nominal=frozenset()):
     """Returns `(shared_unqualified, qualified, per_file_local)` function typealias sets."""
-    per_file_decls = {path: file_typealiases(text) for path, text in texts.items()}
-    nominal = set()
+    per_file_decls = {path: (file_typealiases(text) if "typealias" in text else []) for path, text in texts.items()}
+    nominal = set(extra_nominal)
     for text in texts.values():
-        nominal |= set(NOMINAL.findall(text))
+        nominal.update(NOMINAL.findall(text))
     per_file_local = {path: set() for path in texts}
     qualified = set()
     unqualified_declared = set()
@@ -283,10 +287,15 @@ def resolve_aliases(texts):
     return unqualified_declared - nominal - non_function_aliases, qualified, per_file_local, per_file_non_function
 
 
+_LOCK_DECL = re.compile(r"\b(?:let|var)\s+(\w+)\s*(?::\s*" + LOCKS + r"\s*(?=<)|=\s*" + LOCKS + r"\s*(?=[<(]))")
+
+
 def closure_locks(text, aliases, qualified_aliases=frozenset(), local_aliases=frozenset()):
     """{property name: declaration line number} of the locks in `text` that hold a closure."""
+    if "Mutex" not in text and "OSAllocatedUnfairLock" not in text:
+        return {}
     found = {}
-    for match in re.finditer(r"\b(?:let|var)\s+(\w+)\s*(?::\s*" + LOCKS + r"\s*(?=<)|=\s*" + LOCKS + r"\s*(?=[<(]))", text):
+    for match in _LOCK_DECL.finditer(text):
         delim = text[match.end()]
         if delim == "<":
             argument = generic_argument(text, match.end())
@@ -310,21 +319,122 @@ def allowed(lines, index):
     return False
 
 
+_NOMINAL_B = re.compile(rb"\b(?:struct|class|enum|actor|protocol)\s+(\w+)")
+
+
+def _scan_closure_chunk(paths):
+    decls_map = {}
+    nominals = set()
+    lock_texts = {}
+    for path in paths:
+        with open(path, "rb") as handle:
+            raw_b = handle.read()
+        has_alias = b"typealias" in raw_b
+        has_lock = b"Mutex" in raw_b or b"OSAllocatedUnfairLock" in raw_b
+        if has_alias or has_lock:
+            text = raw_b.decode("utf-8")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            if has_alias:
+                decls_map[path] = file_typealiases(text)
+            nominals.update(NOMINAL.findall(text))
+            if has_lock:
+                lock_texts[path] = text
+        else:
+            if (
+                b"struct" in raw_b
+                or b"class" in raw_b
+                or b"enum" in raw_b
+                or b"actor" in raw_b
+                or b"protocol" in raw_b
+            ):
+                if raw_b.isascii():
+                    for m in _NOMINAL_B.findall(raw_b):
+                        nominals.add(m.decode("ascii"))
+                else:
+                    nominals.update(NOMINAL.findall(raw_b.decode("utf-8")))
+    return decls_map, nominals, lock_texts
+
+
+def _resolve_from_decls(per_file_decls, nominal, all_paths):
+    per_file_local = {path: set() for path in all_paths}
+    qualified = set()
+    unqualified_declared = set()
+    for _ in range(6):
+        changed = False
+        shared = unqualified_declared - nominal
+        for path, decls in per_file_decls.items():
+            local = per_file_local[path]
+            for enclosing, name, rhs in decls:
+                if converts(rhs, shared | local, qualified, local):
+                    if name not in local:
+                        local.add(name)
+                        changed = True
+                    if name not in unqualified_declared:
+                        unqualified_declared.add(name)
+                        changed = True
+                    for idx in range(len(enclosing)):
+                        qname = ".".join(enclosing[idx:] + (name,))
+                        if qname not in qualified:
+                            qualified.add(qname)
+                            changed = True
+        if not changed:
+            break
+    non_function_aliases = set()
+    per_file_non_function = {path: set() for path in all_paths}
+    for path, decls in per_file_decls.items():
+        local = per_file_local[path]
+        for _, name, _ in decls:
+            if name not in local:
+                non_function_aliases.add(name)
+                per_file_non_function[path].add(name)
+    return unqualified_declared - nominal - non_function_aliases, qualified, per_file_local, per_file_non_function
+
+
 def check(roots):
     paths = []
     for root in roots:
-        for dirpath, _, files in os.walk(root):
+        for dirpath, dirnames, files in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in (".build", ".git", "Tests", "UITests")]
             if os.sep + "Sources" + os.sep not in dirpath + os.sep or os.sep + ".build" in dirpath:
                 continue
             paths += [os.path.join(dirpath, name) for name in sorted(files) if name.endswith(".swift")]
-    texts = {}
-    for path in paths:
-        with open(path, encoding="utf-8") as handle:
-            texts[path] = handle.read()
-    shared_aliases, qualified_aliases, per_file_local, per_file_non_function = resolve_aliases(texts)
+    per_file_decls = {}
+    nominal = set()
+    lock_texts = {}
+    if (
+        len(paths) >= 256
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                batch = max(64, len(paths) // (workers * 4))
+                chunks = [paths[i:i + batch] for i in range(0, len(paths), batch)]
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_closure_chunk, chunks)
+                    pool.close()
+                    pool.join()
+                for d_map, noms, l_texts in parts:
+                    per_file_decls.update(d_map)
+                    nominal.update(noms)
+                    lock_texts.update(l_texts)
+            except (OSError, ValueError):
+                per_file_decls, nominal, lock_texts = _scan_closure_chunk(paths)
+        else:
+            per_file_decls, nominal, lock_texts = _scan_closure_chunk(paths)
+    else:
+        per_file_decls, nominal, lock_texts = _scan_closure_chunk(paths)
+    shared_aliases, qualified_aliases, per_file_local, per_file_non_function = _resolve_from_decls(
+        per_file_decls, nominal, lock_texts.keys() | per_file_decls.keys()
+    )
     findings = []
     for path in paths:
-        text = texts[path]
+        text = lock_texts.get(path)
+        if text is None:
+            continue
         local = per_file_local[path]
         aliases = (shared_aliases - set(NOMINAL.findall(text)) - per_file_non_function[path]) | local
         locks = closure_locks(text, aliases, qualified_aliases, local)

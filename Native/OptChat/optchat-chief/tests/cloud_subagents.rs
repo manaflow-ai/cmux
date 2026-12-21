@@ -2,7 +2,7 @@
 //! peer set, a subagent's session is created on that acpmux peer (a cloud
 //! VM), and the live cap counts local subagents only.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::sync::Arc;

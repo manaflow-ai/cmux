@@ -1,6 +1,6 @@
 //! The VM side: watches its folder, reports what changed (batched), serves the leader's fetches
 //! and applies its writes compare-and-swap. It decides nothing; the leader runs every round.
-//! One [`serve`] lasts one connection; the caller serves the next dial the same way, and each
+//! One [`Follower::serve`] lasts one connection; the caller serves the next dial the same way, and each
 //! connection starts with the whole manifest, so whatever changed while the link was down (a
 //! pause, a dropped network, a sleeping Mac) is caught up in the first round.
 

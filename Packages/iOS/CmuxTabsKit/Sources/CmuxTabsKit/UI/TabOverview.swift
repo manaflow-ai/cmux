@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -259,6 +260,10 @@ struct TabOverview<Source: TabsDataSource>: View {
     @State private var dragging: String?
     /// What Select Tabs has selected.
     @State private var selection = TabSelection()
+    /// What the grid's menus do ((+) New, Select Tabs' Close and More, More's Close All Tabs): kept
+    /// for the grid's life and set again on each run, so those menus are their own views with no
+    /// closure field, equal from one run of the grid to the next (`OverviewNewTabMenu`).
+    @State private var menuActions = MenuActions<OverviewMenuAction>()
     /// Which cards are in the tree (`CardResidency`).
     @State private var residency = CardResidency()
     /// The grid is on screen (opening, shown or closing).
@@ -274,7 +279,8 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     var body: some View {
         let tabs = source.tabs
-        ZStack(alignment: .topLeading) {
+        bindMenuActions()
+        return ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
             ScrollView(.vertical) {
@@ -350,9 +356,9 @@ struct TabOverview<Source: TabsDataSource>: View {
             // drawn band stopped at the top row and the bottom bar had none). The bars are the
             // bands the controls sit in, the top one holding only a stand-in element (`EdgeBand`): the
             // controls are drawn above the grid. At the top the system's soft scroll edge does it.
-            .safeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
-            .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom, element: false) }
-            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .cmuxTabsSafeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
+            .cmuxTabsSafeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom, element: false) }
+            .cmuxTabsScrollEdgeEffect(.soft, for: .vertical)
             .ignoresSafeArea()
             // At the bottom the grid fades into its own background under the controls
             // (`BottomEdgeFade`: iOS 27.2 draws no edge there).
@@ -667,47 +673,20 @@ struct TabOverview<Source: TabsDataSource>: View {
         let links = source.links(for: keys)
         let more = selection.more(pins: source.supportsPinning, links: links.count, anyLinks: !source.links(for: ids).isEmpty)
         return SelectBarRow(spacing: 8) {
+            // Each menu its own view of plain values: this runs again with every change of the
+            // grid's tabs (a title, a page's progress), and a menu built inline was built again
+            // with it, open or not, dropping the finger's row.
             HStack(spacing: 0) {
-                Menu {
-                    Button(selection.closeTitle, role: .destructive) {
-                        endSelecting()
-                        for k in keys { Task { _ = await onClose(k) } }
-                    }
-                } label: {
-                    Text(TabSelection.closeLabel).font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.7)
-                        .padding(.horizontal, 12).frame(height: d).contentShape(.rect)
-                        // Glass keeps a label's own colour when its control is disabled.
-                        .opacity(selection.isEmpty ? 0.35 : 1)
-                }
-                .disabled(selection.isEmpty)
-                .accessibilityIdentifier("tabs.select.close")
+                OverviewSelectCloseMenu(closeTitle: selection.closeTitle, keys: keys, side: d, actions: menuActions)
+                    .equatable()
                 if more.isOffered {
-                    Menu {
-                        if let title = more.pinTitle {
-                            Button(title, systemImage: "pin") {
-                                source.setPinned(keys, true)
-                                endSelecting()
-                            }
-                        }
-                        if let title = more.copyTitle {
-                            Button(title, systemImage: "link") {
-                                UIPasteboard.general.string = links.map(\.absoluteString).joined(separator: "\n")
-                                endSelecting()
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
-                            .frame(width: d, height: d).contentShape(.rect)
-                            .opacity(more.isEnabled ? 1 : 0.35)
-                    }
-                    .disabled(!more.isEnabled)
-                    .accessibilityLabel("More")
-                    .accessibilityIdentifier("tabs.select.more")
+                    OverviewSelectMoreMenu(more: more, keys: keys, links: links, side: d, glyph: theme.metrics.toolbarGlyph, actions: menuActions)
+                        .equatable()
                 }
             }
             .foregroundStyle(theme.colors.label)
             .padding(.horizontal, 6)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
 
             // The row's title: a navigation title's size, as the workspace's it stands in for.
             // On iPad the count is the bottom bar's label instead (`bottomBar`).
@@ -727,7 +706,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     .frame(width: d, height: d).contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
+            .cmuxTabsGlassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .accessibilityLabel("Done")
             .accessibilityIdentifier("tabs.select.done")
         }
@@ -742,21 +721,12 @@ struct TabOverview<Source: TabsDataSource>: View {
         let d = theme.metrics.overviewTopControl
         let y = topControlCenter
         return ZStack(alignment: .topLeading) {
-            Menu {
-                // The host's menu when it makes one (a workspace's: New Tab, Select Tabs, its own
-                // actions, Close All Tabs), else the kit's Close All Tabs.
-                OverviewHostMenu(source: source, onCloseAll: onCloseAll)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
-                    .foregroundStyle(theme.colors.label)
-                    .frame(width: d, height: d)
-                    .contentShape(.circle)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: layout.bandMaxX - 20 - d / 2, y: y)
-            .accessibilityLabel("More")
-            .accessibilityIdentifier("tabs.overview.more")
+            OverviewMoreMenu(source: source, side: d, glyph: theme.metrics.toolbarGlyph, actions: menuActions)
+                .equatable()
+                .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
+                .position(x: layout.bandMaxX - 20 - d / 2, y: y)
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("tabs.overview.more")
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -780,13 +750,13 @@ struct TabOverview<Source: TabsDataSource>: View {
         // One glass container for the bar: the controls share one backdrop
         // capture, re-rendered on every scroll frame (spacing 0: they never
         // blend into one shape).
-        return GlassEffectContainer(spacing: 0) {
+        return cmuxTabsGlassContainer(spacing: 0) {
         ZStack(alignment: .topLeading) {
             // Glass ignores inherited opacity: out of the hierarchy while selecting.
             if !selecting {
             // Several kinds: (+) asks which.
             newTabButton
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
                 .position(x: layout.bandMinX + 38 + 24, y: bar.midY)
                 .accessibilityIdentifier("tabs.overview.new")
             }
@@ -804,7 +774,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 22)
                 .frame(height: theme.metrics.overviewTopControl)
-                .glassEffect(.regular, in: .capsule)
+                .cmuxTabsGlassEffect(.regular, in: .capsule)
                 .position(x: layout.bandMidX, y: bar.midY)
                 // Safari swaps the count at once (no crossfade).
                 .contentTransition(.identity)
@@ -818,7 +788,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     .frame(width: theme.metrics.overviewTopControl, height: theme.metrics.overviewTopControl).contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
+            .cmuxTabsGlassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .position(x: layout.bandMaxX - 38 - 24, y: bar.midY)
             .accessibilityLabel("Done")
             .accessibilityIdentifier("tabs.overview.done")
@@ -829,37 +799,42 @@ struct TabOverview<Source: TabsDataSource>: View {
     }
 
     /// (+): one kind makes it at once; several make it a menu ("New", with a hint naming them).
-    @ViewBuilder private var newTabButton: some View {
-        let options = source.newTabOptions
-        Group {
-            if options.count > 1 {
-                Menu {
-                    ForEach(options) { option in
-                        // `Image(tabsSymbol:)`: the app's own symbols (the agent's mark, Claude's and
-                        // Codex's logos) too, which `systemImage:` does not load.
-                        Button { onNewTab(option) } label: {
-                            Label { Text(option.title) } icon: { Image(tabsSymbol: option.systemImage) }
-                        }
-                    }
-                } label: {
-                    plusGlyph
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-            } else {
-                // With no option, (+) stays and a tap says why (`TabsDataSource.newTabUnavailable`).
-                Button { if let first = options.first { onNewTab(first) } else { source.newTabUnavailable() } } label: { plusGlyph }
-                    .buttonStyle(.plain)
-            }
-        }
-        .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
-        .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
+    private var newTabButton: some View {
+        OverviewNewTabMenu(options: source.newTabOptions, side: theme.metrics.overviewTopControl, actions: menuActions)
+            .equatable()
     }
 
-    private var plusGlyph: some View {
-        Image(systemName: "plus").font(.system(size: 22, weight: .regular))
-            .foregroundStyle(theme.colors.label)
-            .frame(width: theme.metrics.overviewTopControl, height: theme.metrics.overviewTopControl).contentShape(.circle)
+    /// The grid's menus' rows run through `menuActions`, set here to this run's grid.
+    private func bindMenuActions() {
+        let source = source
+        let onClose = onClose
+        let onNewTab = onNewTab
+        let onCloseAll = onCloseAll
+        let selecting = $selecting
+        let selection = $selection
+        // `endSelecting()`, on the bindings this closure keeps.
+        let endSelecting = {
+            selection.wrappedValue = TabSelection()
+            guard selecting.wrappedValue else { return }
+            selecting.wrappedValue = false
+            source.overviewSelectingChanged(false)
+        }
+        menuActions.run = { action in
+            switch action {
+            case let .newTab(option): onNewTab(option)
+            case .newTabUnavailable: source.newTabUnavailable()
+            case let .close(keys):
+                endSelecting()
+                for k in keys { Task { _ = await onClose(k) } }
+            case let .pin(keys):
+                source.setPinned(keys, true)
+                endSelecting()
+            case let .copy(links):
+                UIPasteboard.general.string = links.map(\.absoluteString).joined(separator: "\n")
+                endSelecting()
+            case .closeAll: onCloseAll()
+            }
+        }
     }
 }
 

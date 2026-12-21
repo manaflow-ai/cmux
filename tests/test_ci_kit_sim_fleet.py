@@ -297,7 +297,7 @@ class Reach(unittest.TestCase):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Manifest)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
         self.addCleanup(server.shutdown)
         done, out = self.fake.run("reach", CONTROLLER=f"http://127.0.0.1:{server.server_port}")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -336,7 +336,7 @@ def capabilities_server(test, body, code=200):
             pass
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Caps)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
     test.addCleanup(server.shutdown)
     return f"http://127.0.0.1:{server.server_port}"
 
@@ -381,7 +381,8 @@ class Supply(unittest.TestCase):
 
     def test_the_kit_workflow_skips_pack_and_upload_on_a_no(self):
         import yaml
-        steps = {s.get("id"): s for s in yaml.safe_load((ROOT / ".github/workflows/cmux-next-ios-kit.yml").read_text())["jobs"]["kit-tests"]["steps"]}
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        steps = {s.get("id"): s for s in yaml.load((ROOT / ".github/workflows/cmux-next-ios-kit.yml").read_text(), Loader=loader)["jobs"]["kit-tests"]["steps"]}
         self.assertEqual(steps["sim-supply"]["run"], "bash scripts/ci/kit_sim_fleet.sh supply")
         self.assertIn("steps.sim-supply.outputs.live != 'no'", steps["sim-pack"]["if"])
         self.assertIn("steps.sim-pack.outcome == 'success'", steps["sim-upload"]["if"])

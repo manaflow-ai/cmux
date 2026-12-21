@@ -121,17 +121,43 @@ package final class BrowserPageFrames {
         }
     }
 
-    /// The quit: every write and removal posted before stops here; `images` (the pages on screen) are written and
-    /// awaited.
+    /// The quit: every write and removal posted before stops here; `images` (the pages on screen) are encoded
+    /// concurrently off the main thread and written within the folder's capacity.
     package func saveForQuit(_ images: [String: (image: CGImage, scale: Int)]) async {
         stopped.set()
         guard let directory, let work else { return }
+        let safe = images.filter { LaunchFrameFiles.isFileSafe($0.key) }
+        guard !safe.isEmpty else {
+            logger.notice("quit: 0 page pictures written")
+            return
+        }
         let capacity = capacity
-        for (key, picture) in images where LaunchFrameFiles.isFileSafe(key) {
-            let image = picture.image, scale = picture.scale
+        let encoded: [(key: String, scale: Int, data: Data)]
+        if safe.count == 1, let only = safe.first {
+            let image = only.value.image, scale = only.value.scale, key = only.key
+            let data = try? await work.run(.userBlocking, mayBlock: .cpu) { Self.encoded(image) }
+            encoded = data.map { [(key, scale, $0)] } ?? []
+        } else {
+            encoded = await withTaskGroup(of: (String, Int, Data)?.self) { group in
+                for (key, picture) in safe {
+                    let image = picture.image, scale = picture.scale
+                    group.addTask {
+                        guard let data = try? await work.run(.userBlocking, mayBlock: .cpu, { Self.encoded(image) }) else { return nil }
+                        return (key, scale, data)
+                    }
+                }
+                var ready: [(String, Int, Data)] = []
+                for await item in group {
+                    if let item { ready.append(item) }
+                }
+                return ready
+            }
+        }
+        if !encoded.isEmpty {
             _ = try? await work.run(.userBlocking, mayBlock: .files) {
-                guard let data = Self.encoded(image) else { return }
-                Self.write(data, key: key, scale: scale, to: directory, capacity: capacity)
+                for item in encoded {
+                    Self.write(item.data, key: item.key, scale: item.scale, to: directory, capacity: capacity)
+                }
             }
         }
         logger.notice("quit: \(images.count) page pictures written")

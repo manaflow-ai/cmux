@@ -28,6 +28,19 @@ use crate::fold::Usage;
 /// Characters of a text kept in the trace (its prefix).
 pub const PREFIX: usize = 40;
 
+/// The shared session pool also handles calls outside the memory tree.
+/// Keep old "describe" events under that label: they can be either an
+/// image description or a judge call, and cannot be disambiguated later.
+pub(crate) fn auxiliary(event: &Value) -> Option<&'static str> {
+    match event.get("node")?.as_str()? {
+        "probe" => Some("probe"),
+        "describe" => Some("describe"),
+        "reaction" => Some("reaction"),
+        "memory_review" => Some("memory_review"),
+        _ => None,
+    }
+}
+
 /// The trace sink. `Trace::off()` writes nothing; clones share one writer.
 #[derive(Clone, Default)]
 pub struct Trace {

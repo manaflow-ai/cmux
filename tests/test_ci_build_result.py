@@ -18,6 +18,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 SPEC = importlib.util.spec_from_file_location("build_result", ROOT / "scripts" / "ci" / "build_result.py")
@@ -92,7 +98,7 @@ class KeyTests(unittest.TestCase):
         # Every caller that ships a commit-identified binary (npm, PyPI, attestations, artifacts, release) stays off.
         callers = {}
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-            for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+            for name, job in (_safe_load_yaml(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
                 if str(job.get("uses", "")).endswith("cmux-tui-build-package.yml"):
                     callers[f"{path.name}:{name}"] = (job.get("with") or {}).get("reuse_by_tree", False)
         self.assertEqual({c for c, on in callers.items() if on},
@@ -230,7 +236,7 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.jobs = {name: dict(job, steps=[step for step in job["steps"]
                                           if step.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"])
-                     for name, job in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"].items()}
+                     for name, job in _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"].items()}
         # RFD 0284's lay step is not one of a job's own
         self.steps = self.jobs["build"]["steps"]
         self.names = [step.get("name") for step in self.steps]

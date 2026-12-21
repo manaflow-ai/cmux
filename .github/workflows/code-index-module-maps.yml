@@ -13,6 +13,11 @@ name: code-index module maps
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
   workflow_dispatch:
 
 permissions: {}

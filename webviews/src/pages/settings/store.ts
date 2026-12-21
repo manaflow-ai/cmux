@@ -38,6 +38,7 @@ import type { PageCommand } from "./keyboard";
 import {
   createSettingsQueryClient,
   optimistic,
+  optimisticAll,
   scopeData,
   shareScope,
   settingsKeys,
@@ -127,6 +128,8 @@ import {
   type Standup,
   type ArchivedRun,
   type ArchivedState,
+  type HelperAppsRun,
+  type HelperAppsState,
   type ConnectionsRun,
   type ConnectionsState,
   type TailnetVMReply,
@@ -902,6 +905,12 @@ export class SettingsStore {
     await this.request("cmux.settings.server.pair", {});
   }
 
+  /** Settings > Mobile: Allow (macOS's prompt) or Open System Settings for one grant the iPhone needs, then re-reads the lists. */
+  async grantPhoneAccess(kind: string): Promise<void> {
+    await this.request("cmux.settings.phone_access.grant", { kind });
+    await this.refreshHost();
+  }
+
   /** Settings > Mobile: this Mac was removed; allows iPhone connections again, then re-reads the lists. */
   async allowPhonesAgain(): Promise<void> {
     await this.request("cmux.settings.mobile.allow_again", {});
@@ -1475,6 +1484,20 @@ export class SettingsStore {
     return reply.value?.error ?? null;
   }
 
+  /** Settings > Extensions > Helper Apps: the helpers a person can open; null when the host has no list or
+   * the read failed. */
+  async helperApps(): Promise<HelperAppsState | null> {
+    const reply = await this.request("cmux.settings.helpers.list", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** Opens a helper in a pane, or removes an added one; the refusal's text, else null. */
+  async runHelperApp(run: HelperAppsRun): Promise<string | null> {
+    const reply = await this.request("cmux.settings.helpers.run", run);
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return reply.value?.error ?? null;
+  }
+
   /** Appearance > Customization Library: one `cmux customize library` verb. Answers the
    * library after it (null when the host has no CLI or did not answer) and the CLI's refusal in its
    * own words (a toggle while a preview is open), else null. */
@@ -1980,8 +2003,7 @@ export class SettingsStore {
     if (first !== null) {
       for (const was of kept) {
         const row = this.getSnapshot().rows.get(was.key);
-        if ((row?.customized ?? false) === was.customized && JSON.stringify(row?.value) === JSON.stringify(was.value))
-          continue;
+        if ((row?.customized ?? false) === was.customized && sameJsonValue(row?.value, was.value)) continue;
         await (was.customized ? this.set(was.key, was.value) : this.reset(was.key));
       }
       current = await this.refreshDurableHistory();
@@ -2251,7 +2273,13 @@ export class SettingsStore {
   private headRead: Promise<number | null> | null = null;
   /** The staged list as of `stagedVersion`, laid over which read (`overlaid`). */
   private stagedVersion = 0;
-  private overlay: { base: ScopeData | undefined; version: number; scope: ScopeData | undefined } | null = null;
+  private overlay: {
+    base: ScopeData | undefined;
+    version: number;
+    count: number;
+    lastSeq: number;
+    scope: ScopeData | undefined;
+  } | null = null;
   /** Per key ("*" for Reset All): the tail of its writes to the owner, which go one at a time in
    * the order they were made, so the owner never applies an older value last. */
   private readonly lanes = new Map<string, Promise<void>>();
@@ -2288,8 +2316,27 @@ export class SettingsStore {
   private overlaid(base: ScopeData | undefined): ScopeData | undefined {
     const last = this.overlay;
     if (last && last.base === base && last.version === this.stagedVersion) return last.scope;
-    const scope = base && this.staged.reduce((data, staged) => optimistic(data, staged.write), base);
-    this.overlay = { base, version: this.stagedVersion, scope };
+    const count = this.staged.length;
+    const lastSeq = count > 0 ? this.staged[count - 1]!.seq : 0;
+    let scope: ScopeData | undefined;
+    if (!base || count === 0) {
+      scope = base;
+    } else if (
+      last &&
+      last.base === base &&
+      last.scope &&
+      this.stagedVersion === last.version + 1 &&
+      count === last.count + 1 &&
+      (last.count === 0 || this.staged[last.count - 1]!.seq === last.lastSeq)
+    ) {
+      scope = optimistic(last.scope, this.staged[count - 1]!.write);
+    } else {
+      scope = optimisticAll(
+        base,
+        this.staged.map((staged) => staged.write),
+      );
+    }
+    this.overlay = { base, version: this.stagedVersion, count, lastSeq, scope };
     return scope;
   }
 
@@ -2551,4 +2598,95 @@ export function valueOfRows(rows: SettingsState["rows"], key: string): unknown {
 export function modelsRetryMs(misses: number, retry: ModelsRetry = MODELS_RETRY): number {
   const extra = Math.max(0, misses - retry.quietReads);
   return Math.min(retry.delayMs * 2 ** Math.min(extra, 10), Math.max(retry.delayMs, MODELS_RETRY_MAX_MS));
+}
+
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  if (value === null) return null;
+  const t = typeof value;
+  if (t !== "object" && t !== "bigint") return value;
+  let current = value;
+  const toJSON = (current as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === "function") current = toJSON.call(current, key);
+  if (typeof current === "object" && current !== null) {
+    if (current instanceof Number) return Number(current);
+    if (current instanceof String) return String(current);
+    if (current instanceof Boolean) return current.valueOf();
+  }
+  return current;
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
+    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
+  }
+  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
+  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
+  if (aNullish || bNullish) return aNullish && bNullish;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  const aIsArr = Array.isArray(a);
+  if (aIsArr !== Array.isArray(b)) return false;
+  if (aIsArr) {
+    const arrA = a as readonly unknown[];
+    const arrB = b as readonly unknown[];
+    if (arrA.length !== arrB.length) return false;
+    for (let i = 0; i < arrA.length; i += 1) {
+      const rawA = arrA[i];
+      const rawB = arrB[i];
+      if (rawA === rawB && (rawA === null || (typeof rawA !== "object" && typeof rawA !== "bigint"))) continue;
+      if (!sameNormalizedJsonValue(normalizeJsonValue(rawA, String(i)), normalizeJsonValue(rawB, String(i)), true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const key in objA) {
+    if (!Object.hasOwn(objA, key)) continue;
+    const rawA = objA[key];
+    const tA = typeof rawA;
+    if (rawA === null || tA === "string" || tA === "number" || tA === "boolean") {
+      aCount += 1;
+      if (!Object.hasOwn(objB, key)) return false;
+      const rawB = objB[key];
+      if (rawA === rawB) continue;
+      const vb = normalizeJsonValue(rawB, key);
+      if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(rawA, vb, false)) return false;
+      continue;
+    }
+    const va = normalizeJsonValue(rawA, key);
+    if (isOmittedJsonProp(va)) continue;
+    aCount += 1;
+    if (!Object.hasOwn(objB, key)) return false;
+    const vb = normalizeJsonValue(objB[key], key);
+    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
+  }
+  let bCount = 0;
+  for (const key in objB) {
+    if (!Object.hasOwn(objB, key)) continue;
+    const rawB = objB[key];
+    const tB = typeof rawB;
+    if (rawB === null || tB === "string" || tB === "number" || tB === "boolean") {
+      bCount += 1;
+    } else {
+      const vb = normalizeJsonValue(rawB, key);
+      if (typeof vb === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+      if (!isOmittedJsonProp(vb)) bCount += 1;
+    }
+  }
+  return aCount === bCount;
+}
+
+function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

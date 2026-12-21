@@ -247,7 +247,8 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
           ).length,
           plus: left(".acpmux-composer-plus"),
           model: left(".acpmux-model"),
-          effort: left(".acpmux-model .acpmux-model-detail"),
+          // The level's own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers), else the model button's detail.
+          effort: left(".acpmux-effort .acpmux-picker-button > span, .acpmux-model .acpmux-model-detail"),
           access: left(".acpmux-access"),
           // Claude desktop's box: no Send until there is a draft (Leo 2026-10-20); the mic is the
           // trailing control of this empty new chat.

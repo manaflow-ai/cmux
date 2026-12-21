@@ -83,6 +83,7 @@ import errno
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -325,6 +326,7 @@ def reservation_hold(holder: str | None = None) -> str | None:
 
 
 FAILURE_CHARS = 2000
+SWIFT_DIAGNOSTIC = re.compile(r"\.swift:[0-9]+:[0-9]+: error:")
 
 
 def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
@@ -336,12 +338,32 @@ def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
         return text
     lines = text.splitlines()
     head = [lines[0][:limit // 4]]
-    first = next((i for i, line in enumerate(lines) if i and re.match(r"\s*error(\[E\d+\])?:", line)), None)
+    first = next((i for i, line in enumerate(lines) if i and
+                  (re.search(r"(^|\s)error(\[E\d+\])?:", line) or SWIFT_DIAGNOSTIC.search(line))), None)
     if first is not None:
-        head += ["..."] + [line[:200] for line in lines[first:first + 12]]
+        diagnostic = lines[first]
+        if swift := SWIFT_DIAGNOSTIC.search(diagnostic):
+            # Long checkout paths must leave room for the location and error, not just the directory.
+            diagnostic = diagnostic[max(0, swift.start() - 40):]
+        head += ["...", diagnostic[:200]] + [line[:200] for line in lines[first + 1:first + 12]]
     head_s = "\n".join(head)[:limit // 2]
     room = limit - len(head_s) - 5
     return f"{head_s}\n...\n{text[-room:]}"
+
+
+def process_exit(code: int) -> str:
+    # Popen reports a direct signal as a negative return code. Keep the signal explicit
+    # even when the killed compiler left no diagnostic.
+    return f"exited {code}" + (f" (signal {-code})" if code < 0 else "")
+
+
+def app_build_error(prefix: str, res: subprocess.CompletedProcess, output: str | None = None) -> RuntimeError:
+    detail = process_exit(res.returncode) if res.returncode else "no built app reported"
+    # Bound once, including the stable category prefix: taking the last N lines first
+    # discards early compiler errors before the slot history can retain them.
+    if output is None:
+        output = f"{res.stderr or ''}\n{res.stdout or ''}"
+    return RuntimeError(failure_text(f"{prefix}: {detail}\n{output}"))
 
 
 def run(argv, check=True, capture=True, env=None, cwd=None, timeout=None) -> subprocess.CompletedProcess:
@@ -1454,32 +1476,71 @@ def host_capacity() -> dict:
             "startable": load_ratio < START_BELOW_RATIO,
         },
         "ram": {
-            "total_gb": gib(total_pages),
+            "total_gb": (ram_total := gib(total_pages)),
             "available_gb": gib(available_pages),
         },
-        "swap": swap_usage(),
+        "swap": swap_usage(ram_total_gb=ram_total),
     }
 
 
-# keep-warm builds nothing while swap in use is at least this share of its total (2026-12-16: a stale slot built the
-# tip past "host busy" with rustc at 4-12 GB each while swap was nearly full, starving everything else on the Mac). A
-# stale slot outranks a busy CPU, never a Mac out of memory: the lease that needs it builds its own gap.
+# keep-warm builds nothing while the kernel reports memory pressure (kern.memorystatus_vm_pressure_level >= 2: warn or
+# critical) or absolute swap in use reaches the cap (default min(12 GB, 50% of RAM, floor 4 GB)). Never gate on macOS
+# vm.swapusage `used / total`: macOS dynamic_pager grows swap in 1 GiB files with ~1 GiB headroom, so `used / total` is
+# >0.75 whenever a Mac holds >=3 GiB of cold swap even at pressure level 1 (normal) with 50-75% free RAM.
+# A stale slot outranks a busy CPU, never a Mac out of memory: the lease that needs it builds its own gap.
 KEEP_WARM_SWAP_STOP = float(os.environ.get("LOOP_KEEP_WARM_SWAP_STOP", "0.75"))
+KEEP_WARM_SWAP_STOP_GB = 12.0
 
 
-def swap_usage(run=None) -> dict:
-    """Swap in use and total in GB (sysctl vm.swapusage) and whether keep-warm must stand down. Unread or no swap:
-    not pressured."""
+def _swap_stop_gb(ram_total_gb: float | None = None) -> float:
+    override = os.environ.get("LOOP_KEEP_WARM_SWAP_STOP_GB", "").strip()
+    if override:
+        try:
+            val = float(override)
+            if math.isfinite(val) and val > 0:
+                return val
+        except ValueError:
+            pass
+    if ram_total_gb is None:
+        try:
+            ps, pp = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_PHYS_PAGES")
+            if isinstance(ps, int) and isinstance(pp, int) and ps > 0 and pp > 0:
+                ram_total_gb = ps * pp / (1024 ** 3)
+        except (AttributeError, OSError, ValueError):
+            ram_total_gb = None
+    if ram_total_gb is not None and ram_total_gb > 0:
+        return max(4.0, min(KEEP_WARM_SWAP_STOP_GB, round(ram_total_gb * 0.5, 2)))
+    return KEEP_WARM_SWAP_STOP_GB
+
+
+def swap_usage(run=None, *, ram_total_gb: float | None = None) -> dict:
+    """Swap in use/total (sysctl vm.swapusage), macOS memory pressure level (kern.memorystatus_vm_pressure_level),
+    and whether keep-warm must stand down. Unread or normal pressure below swap cap: not pressured."""
+    call = run or subprocess.run
+    m = None
     try:
-        out = (run or subprocess.run)(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10)
+        out = call(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         m = re.search(r"total = ([\d.]+)M\s+used = ([\d.]+)M", out.stdout or "") if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         m = None
-    if not m or float(m.group(1)) <= 0:
+    pressure_level: int | None = None
+    try:
+        pout = call(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        raw_lvl = (pout.stdout or "").strip() if pout.returncode == 0 else ""
+        if raw_lvl.isdigit():
+            pressure_level = int(raw_lvl)
+    except (OSError, subprocess.SubprocessError):
+        pressure_level = None
+    total = float(m.group(1)) / 1024 if m else 0.0
+    used = float(m.group(2)) / 1024 if m else 0.0
+    if (not m or total <= 0) and pressure_level is None:
         return {"pressured": False}
-    total, used = float(m.group(1)) / 1024, float(m.group(2)) / 1024
-    return {"used_gb": round(used, 2), "total_gb": round(total, 2), "stop_ratio": KEEP_WARM_SWAP_STOP,
-            "pressured": used / total >= KEEP_WARM_SWAP_STOP}
+    stop_gb = _swap_stop_gb(ram_total_gb)
+    pressured = (pressure_level is not None and pressure_level >= 2) or (total > 0 and used >= stop_gb)
+    res: dict = {"used_gb": round(used, 2), "total_gb": round(total, 2), "stop_gb": stop_gb, "pressured": pressured}
+    if pressure_level is not None:
+        res["pressure_level"] = pressure_level
+    return res
 
 
 def host_idle(state) -> bool:
@@ -2399,7 +2460,7 @@ def cargo_build(p, state, force: bool = False) -> float | None:
                          "--profile", cargo_profile(), "-p", "cmux-tui", "-p", "acpmux", "--bins"], state)
     res = run(argv, check=False, cwd=p["checkout"] / "cmux-tui", env=env, timeout=3600)
     if res.returncode != 0:
-        raise RuntimeError(f"cargo build exited {res.returncode}: {failure_text(res.stderr or '', 3000)}")
+        raise RuntimeError(failure_text(f"cargo build {process_exit(res.returncode)}: {res.stderr or ''}"))
     touch_live_units(cargo_out(p), res.stdout or "")
     state.setdefault("cargo", {})[cargo_profile()] = sha
     return round(time.monotonic() - t, 2)
@@ -2626,8 +2687,7 @@ def live_build_run(p, state) -> str:
                                       p["cache"] / "build.out", cwd=p["checkout"], env=env, timeout=5400)
     app = (res.stdout or "").strip().splitlines()[-1] if res.stdout and res.stdout.strip() else ""
     if res.returncode != 0 or not app or not Path(app).is_dir():
-        tail = "\n".join(((res.stderr or "") + (res.stdout or "")).splitlines()[-30:])
-        raise RuntimeError(f"live code build failed:\n{tail}")
+        raise app_build_error("live code build failed", res)
     state["cas"] = cas_counts(p["build"] / "xcodebuild.log")
     return app
 
@@ -2648,7 +2708,9 @@ def debug_build(p, state) -> str:
     if not app and keep.is_dir() and res.returncode == 0:
         app = str(keep)
     if not app or not Path(app).is_dir():
-        raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
+        # Keep the Debug wrapper's error-only view so ordinary build output cannot
+        # displace a prefixed diagnostic from the bounded history.
+        raise app_build_error("Debug build failed", res, "\n".join(l for l in lines if "error" in l.lower()))
     log = next((l[len("==> log: "):].strip() for l in lines if l.startswith("==> log: ")), "") or next(
         (m.group(1).strip() for l in lines if (m := RELOAD_LOG.match(l))), "")
     if log:
@@ -4622,9 +4684,12 @@ def remote_keep_warm(args) -> int:
             report.append({"slot": slot, "skipped": "holds a prebuilt PR head for its lease"})
             continue
         if swap.get("pressured") and not forced:
-            # Deep in swap no build starts, always-on, stale slot or not: a rustc here takes 4-12 GB.
-            report.append({"slot": slot, "skipped": f"host deep in swap: {swap.get('used_gb')} of "
-                           f"{swap.get('total_gb')} GB, keep-warm stops at {KEEP_WARM_SWAP_STOP:g}"})
+            # Under kernel memory pressure or deep in swap no build starts, always-on, stale slot or not: a rustc here takes 4-12 GB.
+            lvl = swap.get("pressure_level")
+            stop_gb = swap.get("stop_gb", KEEP_WARM_SWAP_STOP_GB)
+            why = f"pressure level {lvl}, " if isinstance(lvl, int) and lvl >= 2 else ""
+            report.append({"slot": slot, "skipped": f"host deep in swap: {why}{swap.get('used_gb', 0)} of "
+                           f"{swap.get('total_gb', 0)} GB (stop at {stop_gb:g} GB or pressure >= 2)"})
             continue
         if always_on():
             # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.

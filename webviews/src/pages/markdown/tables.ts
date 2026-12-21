@@ -20,6 +20,11 @@ import {
   CellSelection,
   TableMap,
   TableView,
+  addColumnAfter,
+  addColumnBefore,
+  deleteColumn,
+  deleteRow,
+  deleteTable,
   findTable,
   goToNextCell,
   isInTable,
@@ -77,12 +82,24 @@ const MAX_COLUMNS = 128;
 
 /** A short key of a table's header row: its cell texts (FNV-1a, 32 bits, hex) and column count. */
 export function headerKey(cells: readonly string[]): string {
-  let hash = 0x811c9dc5;
-  for (const char of cells.join("\u001f")) {
-    hash ^= char.codePointAt(0)!;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
+  let hash = 0x811c9dc5 | 0;
+  for (let c = 0; c < cells.length; c += 1) {
+    if (c > 0) hash = Math.imul(hash ^ 0x1f, 0x01000193);
+    const cell = cells[c]!;
+    const len = cell.length;
+    for (let i = 0; i < len; i += 1) {
+      let cp = cell.charCodeAt(i);
+      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < len) {
+        const low = cell.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          cp = ((cp - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
+          i += 1;
+        }
+      }
+      hash = Math.imul(hash ^ cp, 0x01000193);
+    }
   }
-  return `${cells.length}-${hash.toString(16).padStart(8, "0")}`;
+  return `${cells.length}-${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 
 /** The saved tables in `value`, or [] when it is not a `SavedTableWidths`. */
@@ -128,25 +145,44 @@ export function tableWidthsOver(path: () => string | undefined, backend: TableWi
       const file = path();
       if (!file) return null;
       const saved = tables(file);
-      const exact = saved.find((table) => table.i === index && table.h === header);
-      if (exact) return exact.w;
+      let moved: number[] | null = null;
+      let movedCount = 0;
+      for (let i = 0; i < saved.length; i += 1) {
+        const table = saved[i]!;
+        if (table.h !== header) continue;
+        if (table.i === index) return table.w;
+        moved = table.w;
+        movedCount += 1;
+      }
       // A table added or removed above moves the others: the one saved table with this header.
-      const moved = saved.filter((table) => table.h === header);
-      return moved.length === 1 ? moved[0]!.w : null;
+      return movedCount === 1 ? moved : null;
     },
     set(index, header, widths, live) {
       const file = path();
       if (!file) return;
       // Each saved table stays where its header is now (moved when it is the one table with that
       // header), and a header no table has any more is dropped.
+      const saved = tables(file);
+      let uniqueLive: Map<string, number> | undefined;
       const kept: SavedTable[] = [];
-      for (const table of tables(file)) {
+      const usedIndices = new Set<number>();
+      for (let s = 0; s < saved.length; s += 1) {
+        const table = saved[s]!;
         let at = table.i;
         if (live[at] !== table.h) {
-          const first = live.indexOf(table.h);
-          at = first >= 0 && live.lastIndexOf(table.h) === first ? first : -1;
+          if (!uniqueLive) {
+            uniqueLive = new Map();
+            for (let i = 0; i < live.length; i += 1) {
+              const h = live[i]!;
+              uniqueLive.set(h, uniqueLive.has(h) ? -1 : i);
+            }
+          }
+          at = uniqueLive.get(table.h) ?? -1;
         }
-        if (at >= 0 && at !== index && !kept.some((other) => other.i === at)) kept.push({ ...table, i: at });
+        if (at >= 0 && at !== index && !usedIndices.has(at)) {
+          usedIndices.add(at);
+          kept.push({ ...table, i: at });
+        }
       }
       if (widths) kept.push({ i: index, h: header, w: widths.slice(0, MAX_COLUMNS).map((width) => Math.round(width)) });
       save(file, kept.sort((a, b) => a.i - b.i).slice(0, MAX_TABLES));
@@ -605,21 +641,154 @@ function cellAround(state: EditorState): { node: ProseNode; pos: number } | null
   return null;
 }
 
-/** Adds an empty body row after row `row` (columns keep their alignment); returns the new row's index. */
-function addRowAfter(state: EditorState, schema: Schema, row: number) {
+export type TableAction =
+  | "addRowBefore"
+  | "addRowAfter"
+  | "addColumnBefore"
+  | "addColumnAfter"
+  | "deleteRow"
+  | "deleteColumn"
+  | "deleteTable";
+
+export interface TableEditCapabilities {
+  inTable: boolean;
+  canAddRowAbove: boolean;
+  canDeleteRow: boolean;
+  canDeleteColumn: boolean;
+}
+
+export interface TablePointerTarget {
+  target: EventTarget | null;
+  clientX: number;
+  clientY: number;
+  buttons?: number;
+}
+
+/** Inserts an empty body row at 0-based index `atRow` (1..height, preserving column alignment) and focuses `column`. */
+function insertBodyRow(state: EditorState, schema: Schema, atRow: number, column = 0) {
   const table = findTable(state.selection.$head);
   if (!table) return null;
   const map = TableMap.get(table.node);
-  const cells = Array.from({ length: map.width }, (_, column) =>
+  if (atRow < 1 || atRow > map.height) return null;
+  const cells = Array.from({ length: map.width }, (_, index) =>
     schema.nodes.table_cell!.createAndFill({
-      alignment: table.node.nodeAt(map.map[column]!)?.attrs.alignment ?? "left",
+      alignment: table.node.nodeAt(map.map[index]!)?.attrs.alignment ?? "left",
     })!,
   );
+  const rowNode = schema.nodes.table_row!.create(null, cells);
   let pos = table.start;
-  for (let index = 0; index <= row; index++) pos += table.node.child(index).nodeSize;
-  const tr = state.tr.insert(pos, schema.nodes.table_row!.create(null, cells));
-  tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 2)));
+  for (let index = 0; index < atRow; index++) pos += table.node.child(index).nodeSize;
+  const tr = state.tr.insert(pos, rowNode);
+  const targetColumn = Math.max(0, Math.min(column, map.width - 1));
+  let cellOffset = pos + 1;
+  for (let index = 0; index < targetColumn; index++) cellOffset += rowNode.child(index).nodeSize;
+  tr.setSelection(TextSelection.near(tr.doc.resolve(cellOffset + 1)));
   return tr.scrollIntoView();
+}
+
+/** Whether `state.selection` is a CellSelection covering every cell of its table. */
+function isWholeTableSelected(state: EditorState): boolean {
+  if (!(state.selection instanceof CellSelection) || !isInTable(state)) return false;
+  const rect = selectedRect(state);
+  return rect.left === 0 && rect.top === 0 && rect.right === rect.map.width && rect.bottom === rect.map.height;
+}
+
+/** Whether the selection is in a table and which GFM-valid table edits are available there. */
+export function tableEditCapabilities(state: EditorState): TableEditCapabilities {
+  if (!isInTable(state)) {
+    return { inTable: false, canAddRowAbove: false, canDeleteRow: false, canDeleteColumn: false };
+  }
+  const rect = selectedRect(state);
+  const selectedRows = rect.bottom - rect.top;
+  const selectedCols = rect.right - rect.left;
+  return {
+    inTable: true,
+    // GFM tables require row 0 to stay the single `table_header_row`, followed by `table_row+`.
+    canAddRowAbove: rect.top > 0,
+    canDeleteRow: rect.top > 0 && rect.map.height - selectedRows >= 2,
+    canDeleteColumn: rect.map.width - selectedCols >= 1,
+  };
+}
+
+/** Runs a GFM-safe table edit on the active table selection. Returns true when applied. */
+export function runTableAction(view: EditorView, action: TableAction): boolean {
+  if (!view.editable) return false;
+  const { state } = view;
+  const caps = tableEditCapabilities(state);
+  if (!caps.inTable) return false;
+  const rect = selectedRect(state);
+  switch (action) {
+    case "addRowBefore": {
+      if (!caps.canAddRowAbove) return false;
+      const tr = insertBodyRow(state, state.schema, rect.top, rect.left);
+      if (!tr) return false;
+      view.dispatch(tr);
+      return true;
+    }
+    case "addRowAfter": {
+      const tr = insertBodyRow(state, state.schema, rect.bottom, rect.left);
+      if (!tr) return false;
+      view.dispatch(tr);
+      return true;
+    }
+    case "addColumnBefore":
+      return addColumnBefore(state, view.dispatch);
+    case "addColumnAfter":
+      return addColumnAfter(state, view.dispatch);
+    case "deleteRow":
+      return caps.canDeleteRow && deleteRow(state, view.dispatch);
+    case "deleteColumn":
+      return caps.canDeleteColumn && deleteColumn(state, view.dispatch);
+    case "deleteTable":
+      return deleteTable(state, view.dispatch);
+  }
+}
+
+/** Whether `selection` already lives inside (or covers) the cell starting at `cellPos`. */
+function selectionCoversCell(selection: Selection, cellPos: number): boolean {
+  if (selection instanceof CellSelection) {
+    let covered = false;
+    selection.forEachCell((_cell, pos) => {
+      if (pos === cellPos) covered = true;
+    });
+    return covered;
+  }
+  return cellBefore(selection.$from) === cellPos && cellBefore(selection.$to) === cellPos;
+}
+
+/**
+ * Resolves a right-clicked target inside `view` to its table cell (moving selection there unless it
+ * already covers that cell) and returns the table capabilities, or null outside a table.
+ */
+export function selectTableCellForTarget(view: EditorView, at?: TablePointerTarget): TableEditCapabilities | null {
+  if (!at) {
+    const caps = tableEditCapabilities(view.state);
+    return caps.inTable ? caps : null;
+  }
+  const element = at.target instanceof Element ? at.target : at.target instanceof Node ? at.target.parentElement : null;
+  const cell = element?.closest("td, th") ?? null;
+  let cellPos = -1;
+  if (cell && view.dom.contains(cell)) {
+    try {
+      const domPos = view.posAtDOM(cell, 0);
+      cellPos = cellBefore(view.state.doc.resolve(domPos));
+    } catch {
+      cellPos = -1;
+    }
+  } else if (element?.closest("table") && view.dom.contains(element)) {
+    const hit = view.posAtCoords({ left: at.clientX, top: at.clientY });
+    if (hit) cellPos = cellBefore(view.state.doc.resolve(hit.pos));
+  } else if (element === view.dom && (at.buttons ?? 0) === 0) {
+    // Keyboard context menu (Shift+F10 / ContextMenu key) on the editor root: use the current selection.
+    const caps = tableEditCapabilities(view.state);
+    return caps.inTable ? caps : null;
+  }
+  if (cellPos < 0) return null;
+  if (!selectionCoversCell(view.state.selection, cellPos)) {
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(cellPos + 1), 1)));
+  }
+  const caps = tableEditCapabilities(view.state);
+  return caps.inTable ? caps : null;
 }
 
 /** The caret at the start of cell (`row`, `column`) of the table around the selection. */
@@ -642,11 +811,14 @@ export function tableKeyDown(view: EditorView, event: KeyboardEvent, schema: Sch
   }
   if (!isInTable(state) || !schema) return false;
 
+  if ((event.key === "Backspace" || event.key === "Delete") && plain && isWholeTableSelected(state)) {
+    if (view.editable) deleteTable(state, view.dispatch);
+    return true;
+  }
+
   if (event.key === "a" && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
     if (state.selection instanceof CellSelection) {
-      const rect = selectedRect(state);
-      if (!(rect.left === 0 && rect.top === 0 && rect.right === rect.map.width && rect.bottom === rect.map.height))
-        return selectTable(view);
+      if (!isWholeTableSelected(state)) return selectTable(view);
       // The whole table is selected: Cmd-A goes on to the whole document. Selected here, not left
       // to the base keymap's Mod-a: that binding is Ctrl-A wherever navigator.platform is not a Mac.
       view.dispatch(state.tr.setSelection(new AllSelection(state.doc)));
@@ -667,7 +839,7 @@ export function tableKeyDown(view: EditorView, event: KeyboardEvent, schema: Sch
     const tr =
       rect.top + 1 < rect.map.height
         ? caretInCell(state, rect.top + 1, rect.left)
-        : addRowAfter(state, schema, rect.top);
+        : insertBodyRow(state, schema, rect.top + 1);
     if (tr) view.dispatch(tr);
     return true;
   }
@@ -677,7 +849,7 @@ export function tableKeyDown(view: EditorView, event: KeyboardEvent, schema: Sch
     if (goToNextCell(direction)(state, view.dispatch)) return true;
     if (direction === 1) {
       const rect = selectedRect(state);
-      const tr = addRowAfter(state, schema, rect.map.height - 1);
+      const tr = insertBodyRow(state, schema, rect.map.height);
       if (tr) view.dispatch(tr);
     }
     // Tab never moves the focus out of the document while the caret is in a table.

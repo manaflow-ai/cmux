@@ -588,3 +588,19 @@ fn the_card_reads_the_screen_each_second_and_the_status_every_eight() {
     );
     assert_eq!(op("computerPoll", json!({}))["nextSinceMs"], json!(8000));
 }
+
+#[test]
+fn memory_settings_round_trip_and_clearing_them_does_not_change_chat() {
+    let mut choice = json!({"harness":"codex","model":"chat","compactor_harness":"pi",
+                            "compactor_model":"morph-ultra/morph-kimik31"});
+    let shown = op("snapshotOffering", json!({"snapshot":{}, "report":{"choice":choice}}));
+    assert_eq!(shown["compactorHarness"], "pi");
+    assert_eq!(shown["compactorModel"], "morph-ultra/morph-kimik31");
+    choice["compactor_harness"] = Value::Null;
+    choice["compactor_model"] = Value::Null;
+    let reset = op("snapshotOffering", json!({"snapshot":shown,"report":{"choice":choice}}));
+    assert!(reset.get("compactorHarness").is_none());
+    assert!(reset.get("compactorModel").is_none());
+    assert_eq!(reset["model"], "chat");
+    assert_eq!(reset["harness"], "codex");
+}

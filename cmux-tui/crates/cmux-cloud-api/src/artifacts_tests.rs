@@ -55,6 +55,7 @@ fn request(api: &str, auth: Auth, args: Value) -> Request {
         team: None,
         app_version: None,
         local_only: false,
+        cloud_backend: None,
         args: args.as_object().cloned().unwrap_or_default(),
     }
 }

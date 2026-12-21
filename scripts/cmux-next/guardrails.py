@@ -189,6 +189,8 @@ class Version:
     types: "GenericTypes | None" = None
     main_default: bool = True
     observed: "ObservedTypes | None" = None  # the `@Observable` classes at that side's revision (quiet-write)
+    all_changed: bool = False  # True when every non-trailing-empty line is in changed (full-tree scan)
+    raw_text: str | None = None  # full file text when already available (for necessary-substring pre-checks)
 
 
 @dataclass
@@ -215,15 +217,31 @@ class FileChange:
 
     @property
     def head(self) -> Version:
-        changed = {a.number for a in self.added}
-        return Version(self.path, self.head_lines, changed, changed | self.head_anchors, types=self.head_types,
-                       main_default=self.head_main, observed=self.head_observed)
+        key = (len(self.added), id(self.head_lines), len(self.head_lines), self.head_main,
+               len(self.head_anchors), id(self.head_types), id(self.head_observed))
+        cached = self.memo.get("_head_version")
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        full_tree = bool(self.memo.get("_full_tree_file"))
+        changed = set() if full_tree else {a.number for a in self.added}
+        version = Version(self.path, self.head_lines, changed, changed | self.head_anchors, types=self.head_types,
+                          main_default=self.head_main, observed=self.head_observed,
+                          all_changed=full_tree, raw_text=self.memo.get("_raw_text"))
+        self.memo["_head_version"] = (key, version)
+        return version
 
     @property
     def base(self) -> Version:
+        key = (len(self.removed), id(self.base_lines), len(self.base_lines), self.base_main,
+               len(self.base_anchors), id(self.base_types), id(self.base_observed))
+        cached = self.memo.get("_base_version")
+        if cached is not None and cached[0] == key:
+            return cached[1]
         changed = {r.number for r in self.removed}
-        return Version(self.path, self.base_lines, changed, changed | self.base_anchors, types=self.base_types,
-                       main_default=self.base_main, observed=self.base_observed)
+        version = Version(self.path, self.base_lines, changed, changed | self.base_anchors, types=self.base_types,
+                          main_default=self.base_main, observed=self.base_observed)
+        self.memo["_base_version"] = (key, version)
+        return version
 
 
 @dataclass
@@ -249,6 +267,8 @@ class Matcher:
     keep: Keep | None = None  # context: a static of a class, a store in a row, a generic class without a deinit
     code: Callable[[str], str] = code_of  # the code PATTERN reads (comments dropped, string contents blanked)
     window: Callable[[list[str], int], list[int]] = escape_window  # the lines whose comment can carry ESCAPE
+    hits_for: Callable[[Version], dict] | None = None  # whole-file {0-based line: context} map when keep reads one
+    precheck: Callable[[str], bool] | None = None  # necessary raw-text condition: False proves 0 hits in the file
 
 
 def escape_neighbours(lines: list[str], touched: set[int]) -> set[int]:
@@ -287,7 +307,7 @@ def rejudged(version: Version, matcher: Matcher) -> set[int]:
     lines = version.lines
     # Only an unchanged line is rejudged, so a version whose every line the push changed (a new file) has none: skip
     # the walk over its escape windows (an 8,600-line new file walked every line once per rule and side).
-    if all(i + 1 in version.changed for i in range(len(lines) - (1 if lines and lines[-1] == "" else 0))):
+    if version.all_changed or all(i + 1 in version.changed for i in range(len(lines) - (1 if lines and lines[-1] == "" else 0))):
         return set()
 
     def matches(index: int) -> bool:
@@ -322,6 +342,16 @@ def unchanged_pairs(change: FileChange) -> dict[int, int]:
     return dict(zip(head, base))
 
 
+@functools.lru_cache(maxsize=128)
+def _multiline_pattern(pattern: re.Pattern) -> re.Pattern | None:
+    """A re.MULTILINE equivalent of PATTERN for whole-file pre-scanning, or None when anchors prevent it."""
+    if (pattern.flags & re.DOTALL) or r"\A" in pattern.pattern or r"\Z" in pattern.pattern:
+        return None
+    if pattern.flags & re.MULTILINE:
+        return pattern
+    return re.compile(pattern.pattern, pattern.flags | re.MULTILINE)
+
+
 def file_debt(change: FileChange, matcher: Matcher) -> tuple[list[Added], list[Added]]:
     """(head debt, base debt) of one changed file: its changed lines that are debt on their side, plus every
     unchanged line whose debt the push may have changed, judged on both sides.
@@ -333,7 +363,50 @@ def file_debt(change: FileChange, matcher: Matcher) -> tuple[list[Added], list[A
     old static of a class) adds none, and only a line that is debt at head and was not at base is new. Judging
     each side's candidates on that side alone counted old debt as new when only the head reached the edit.
     """
-    head, base = change.head, change.base
+    head = change.head
+    if change.memo.get("_full_tree_file") and matcher.code is code_of:
+        if matcher.precheck is not None:
+            raw = _version_raw(head)
+            if not matcher.precheck(raw):
+                return [], []
+        if matcher.hits_for is not None:
+            file_hits = matcher.hits_for(head)
+            if not file_hits:
+                return [], []
+            codes = version_code_lines(head)
+            search_line = matcher.pattern.search
+            escape = matcher.escape
+            lines = head.lines
+            path = change.path
+            n_codes = len(codes)
+            return [
+                Added(path, idx + 1, lines[idx]) for idx in sorted(file_hits)
+                if 0 <= idx < n_codes and search_line(codes[idx]) is not None
+                and (escape is None or not escaped_in(lines, idx, matcher))
+            ], []
+        obs = observation_text(head)
+        ml_pat = _multiline_pattern(matcher.pattern)
+        if ml_pat is not None:
+            m = ml_pat.search(obs.code)
+            if m is None:
+                return [], []
+            codes = version_code_lines(head)
+            starts = obs.starts
+            n_lines = len(codes)
+            search_line = matcher.pattern.search
+            lines = head.lines
+            path = change.path
+            head_debt: list[Added] = []
+            while m is not None:
+                idx = obs.line(m.start())
+                if search_line(codes[idx]) is not None and is_debt(head, idx, matcher)[0]:
+                    head_debt.append(Added(path, idx + 1, lines[idx]))
+                nxt = idx + 1
+                if nxt >= n_lines:
+                    break
+                m = ml_pat.search(obs.code, starts[nxt])
+            return head_debt, []
+    base = change.base
     # A push repeats lines (`}`, blank lines, a pasted block): search each distinct text once per rule.
     hit = {t for t in {line.text for line in change.added + change.removed} if matcher.pattern.search(matcher.code(t))}
     head_debt = [a for a in change.added if a.text in hit and is_debt(head, a.number - 1, matcher)[0]]
@@ -372,6 +445,8 @@ def resolve(found: list[tuple[list[Added], list[Added]]]) -> list[Added]:
     A base line pays once: a line paired by a move never pays again in its own file. A move takes its line from
     the file with the most base debt to spare (then the first in path order), so an edit there still has its own.
     """
+    if all(not removed for _, removed in found):
+        return [line for added, _ in found for line in added]
     left_added: list[list[Added]] = []
     pools: list[collections.Counter] = []
     for added, removed in found:
@@ -410,6 +485,10 @@ def escaped_in(lines: list[str], index: int, matcher: Matcher) -> bool:
 def matcher_rule(matcher: Matcher) -> Callable[[list[FileChange], collections.Counter], list[Added]]:
     def find(changes: list[FileChange], moved: collections.Counter) -> list[Added]:
         return resolve([file_debt(c, matcher) for c in changes])
+    find._fast_tree_ok = (  # type: ignore[attr-defined]
+        matcher.code is code_of
+        and (matcher.hits_for is not None or _multiline_pattern(matcher.pattern) is not None)
+    )
     return find
 
 
@@ -1515,7 +1594,7 @@ class GenericTypes:
 
     def __init__(self, repo: Path | None, rev: str | None, texts: list[str]):
         self.repo, self.rev = repo, rev
-        self.known = {name for text in texts for name in GENERIC_TYPE.findall(text)}
+        self.known = {name for text in texts if "<" in text for name in GENERIC_TYPE.findall(text)}
         self.looked: dict[str, bool] = {}
         self.tree: list[str] | None = None
 
@@ -1763,14 +1842,32 @@ class ObservationText(NamedTuple):
         return bisect.bisect_right(self.starts, pos) - 1
 
 
+_BRACKET_RE = re.compile(r"[{}()\[\]]")
+
+
+def _version_raw(version: Version) -> str:
+    if version.raw_text is not None:
+        return version.raw_text
+    raw = version.memo.get("_raw_text")
+    if raw is None:
+        raw = version.memo["_raw_text"] = "\n".join(version.lines)
+    return raw
+
+
+def version_code_lines(version: Version) -> list[str]:
+    codes = version.memo.get("code-lines")
+    if codes is None:
+        codes = version.memo["code-lines"] = [code_of(line) for line in version.lines]
+    return codes
+
+
 def observation_text(version: Version) -> ObservationText:
     memo = version.memo.get("observation-text")
     if memo is None:
-        starts, total, codes = [], 0, []
-        for line in version.lines:
-            code = code_of(line)
+        codes = version_code_lines(version)
+        starts, total = [], 0
+        for code in codes:
             starts.append(total)
-            codes.append(code)
             total += len(code) + 1
         memo = version.memo["observation-text"] = ObservationText("\n".join(codes), starts)
     return memo
@@ -1779,14 +1876,14 @@ def observation_text(version: Version) -> ObservationText:
 def matching(code: str, pos: int) -> int:
     """The position of the bracket that closes the one at POS (`{`, `(` or `[`), or the end of CODE."""
     depth = 0
-    for i in range(pos, len(code)):
-        c = code[i]
+    for match in _BRACKET_RE.finditer(code, pos):
+        c = match.group()
         if c in "{([":
             depth += 1
-        elif c in "})]":
+        else:
             depth -= 1
             if depth == 0:
-                return i
+                return match.start()
     return len(code)
 
 
@@ -1822,10 +1919,11 @@ def callee_before(code: str, pos: int) -> tuple[str, int]:
     return code[i + 1:end], paren
 
 
-def observation_closures(text: ObservationText) -> list[tuple[int, int, int]]:
-    """(start, end, opener position) of each observation closure's body: an `ObservationStream`, `ObservationLoop`
-    or `withObservationTracking` closure, or the apply closure of `SingleArmedTracking.track(shape:)`."""
-    code, spans = text.code, []
+@functools.lru_cache(maxsize=64)
+def _observation_closures_code(code: str) -> tuple[tuple[int, int, int], ...]:
+    if "Observation" not in code and ".track" not in code:
+        return ()
+    spans: list[tuple[int, int, int]] = []
     for match in OBSERVATION_OPENER.finditer(code):
         if match.group().endswith("{"):
             brace = match.end() - 1
@@ -1843,7 +1941,13 @@ def observation_closures(text: ObservationText) -> list[tuple[int, int, int]]:
                     continue
                 brace = after
         spans.append((brace + 1, matching(code, brace), match.start()))
-    return spans
+    return tuple(spans)
+
+
+def observation_closures(text: ObservationText) -> list[tuple[int, int, int]]:
+    """(start, end, opener position) of each observation closure's body: an `ObservationStream`, `ObservationLoop`
+    or `withObservationTracking` closure, or the apply closure of `SingleArmedTracking.track(shape:)`."""
+    return list(_observation_closures_code(text.code))
 
 
 def observation_on_changes(text: ObservationText) -> list[tuple[int, int, int]]:
@@ -1983,9 +2087,15 @@ def observation_scope_hits(version: Version) -> dict[int, int]:
     memo = version.memo.get("observation-scope")
     if memo is not None:
         return memo
+    raw = _version_raw(version)
+    if "Observation" not in raw and ".track" not in raw:
+        version.memo["observation-scope"] = {}
+        return {}
     text = observation_text(version)
     code, hits = text.code, {}
-    spans = observation_closures(text)
+    spans = version.memo.get("observation-closures")
+    if spans is None:
+        spans = version.memo["observation-closures"] = observation_closures(text)
     if spans:
         def inside(pos: int) -> int | None:
             opener = None
@@ -2220,7 +2330,7 @@ RULES = (
          "`.map(\\.id)`) and hands it to `ObservedItems` / `ObservedItemsFeed` (CmuxNextCompat), whose per-item "
          "closure reads that item's fields; a wait for one id observes that id's cell, not the list",
          "// observation-scope-allow: <why the read set is bounded>",
-         matcher_rule(Matcher(SCOPE_LINE, SCOPE_ALLOW, session_wide_observation))),
+         matcher_rule(Matcher(SCOPE_LINE, SCOPE_ALLOW, session_wide_observation, hits_for=observation_scope_hits))),
     Rule("task-priority", "A detached Task or dispatch queue without a stated priority, or at a reserved level",
          "a task or queue that does not say how much a person waits for it runs at whatever QoS it inherits: work "
          "nobody waits for competes with typing and frames, and the main thread can wait on work that runs below it "
@@ -2468,25 +2578,36 @@ def enclosing_function(code: str, pos: int, stop: int = 0) -> tuple[int, str] | 
     return None
 
 
+_MEMBER_SEP_RE = re.compile(r"[{}()\[\];\n]")
+_ATTR_ONLY_RE = re.compile(r"(?:@\w+(?:\([^()]*\))?\s*)+")
+
+
 def type_members(code: str, span: TypeSpan) -> list[tuple[int, str]]:
     """(position, text) of each depth-1 statement of SPAN's body, attribute-only lines joined to the next."""
     out, depth, start, pending = [], 0, span.brace + 1, ""
-    for i in range(span.brace + 1, span.end + 1):
-        c = code[i] if i < span.end else "\n"
+    end = span.end
+    for match in _MEMBER_SEP_RE.finditer(code, start, end):
+        c = match.group()
         if c in "{([":
             depth += 1
         elif c in "})]":
             depth -= 1
-        if depth == 0 and (c in ";\n" or i == span.end):
-            statement = code[start:i].strip()
+        elif depth == 0:
+            i = match.start()
+            raw = code[start:i]
+            statement = raw.strip()
             if statement:
-                if re.fullmatch(r"(?:@\w+(?:\([^()]*\))?\s*)+", statement):
+                if _ATTR_ONLY_RE.fullmatch(statement):
                     pending += statement + " "
                 else:
-                    out.append((start + len(code[start:i]) - len(code[start:i].lstrip()) - len(pending),
-                                pending + statement))
+                    out.append((start + len(raw) - len(raw.lstrip()) - len(pending), pending + statement))
                     pending = ""
             start = i + 1
+    if depth == 0 and start <= end:
+        raw = code[start:end]
+        statement = raw.strip()
+        if statement and not _ATTR_ONLY_RE.fullmatch(statement):
+            out.append((start + len(raw) - len(raw.lstrip()) - len(pending), pending + statement))
     return out
 
 
@@ -2496,10 +2617,13 @@ class ObservedStore(NamedTuple):
     collections: dict[str, int]
 
 
-def observed_stores(text: ObservationText) -> dict[str, ObservedStore]:
+def observed_stores(text: ObservationText, spans: list[TypeSpan] | None = None) -> dict[str, ObservedStore]:
     """{class name: ObservedStore} for each `@Observable` class TEXT declares."""
     code, found = text.code, {}
-    spans = type_spans(text)
+    if "@Observable" not in code:
+        return found
+    if spans is None:
+        spans = type_spans(text)
     for match in OBSERVABLE_CLASS.finditer(code):
         span = next((s for s in spans if s.head <= match.end() <= s.brace and s.name == match.group("name")), None)
         if span is None:
@@ -2571,6 +2695,20 @@ class ObservedTypes:
 QUIET_WRITE_ALLOW = re.compile(r"//\s*quiet-write-allow:\s*\S")
 QUIET_WRITE_LINE = re.compile(r"\.\s*(?:removeValue\s*\(\s*forKey|removeAll\s*\(\s*where|remove\s*\((?!\s*at\s*:))"
                               r"|\]\s*=\s*nil\b|=\s*(?:self\s*\.\s*)?\w+\s*\.\s*filter\b")
+_QW_REMOVE = re.compile(r"\.\s*(?:removeValue\s*\(\s*forKey|removeAll\s*\(\s*where|remove\s*\((?!\s*at\s*:))")
+_QW_NIL = re.compile(r"\]\s*=\s*nil\b")
+_QW_FILTER = re.compile(r"=\s*(?:self\s*\.\s*)?\w+\s*\.\s*filter\b")
+
+
+def _has_quiet_write(code: str, start: int = 0, end: int | None = None) -> bool:
+    hi = len(code) if end is None else end
+    if code.find("remove", start, hi) >= 0 and _QW_REMOVE.search(code, start, hi):
+        return True
+    if code.find("filter", start, hi) >= 0 and _QW_FILTER.search(code, start, hi):
+        return True
+    if code.find("nil", start, hi) >= 0 and code.find("]", start, hi) >= 0 and _QW_NIL.search(code, start, hi):
+        return True
+    return False
 # A condition, or a loop over a sequence (`for key in gone`, where `gone` came from the collection): either reads it.
 CONDITION = re.compile(r"(?<![\w.])(?:if|guard|while|where|switch|for)\b(?P<cond>[^{]*)")
 RECEIVER = r"(?:(?<=self\.)|(?<=self\?\.)|(?<=self!\.)|(?<![\w.$]))"
@@ -2579,27 +2717,25 @@ RECEIVER = r"(?:(?<=self\.)|(?<=self\?\.)|(?<=self!\.)|(?<![\w.$]))"
 def quiet_writes(code: str, name: str, start: int, end: int) -> list[tuple[int, str, str]]:
     """(position, kind, key text) of each write to the observed collection NAME of `self` in CODE[START:END] that may
     change nothing. A toggle (`if xs.remove(x) == nil { xs.insert(x) }`) always changes it and is left out."""
+    if code.find(name, start, end) < 0:
+        return []
     out = []
-    head = RECEIVER + re.escape(name)
-    for match in re.finditer(head + r"\s*\.\s*(?P<call>removeValue\s*\(\s*forKey\s*:|removeAll\s*\(\s*where\s*:|"
-                             r"remove\s*\((?!\s*at\s*:))", code[:end]):
-        if match.start() < start:
-            continue
+    esc = re.escape(name)
+    head = RECEIVER + esc
+    for match in re.compile(head + r"\s*\.\s*(?P<call>removeValue\s*\(\s*forKey\s*:|removeAll\s*\(\s*where\s*:|"
+                            r"remove\s*\((?!\s*at\s*:))").finditer(code, start, end):
         close = matching(code, code.index("(", match.start("call")))
         after = code[close + 1:close + 200]
         toggle = re.match(r"\s*==\s*nil\s*\{", after)
-        if toggle and re.search(RECEIVER + re.escape(name) + r"\s*\.\s*insert\s*\(", after[:matching(after, toggle.end() - 1)]):
+        if toggle and re.search(head + r"\s*\.\s*insert\s*\(", after[:matching(after, toggle.end() - 1)]):
             continue
         out.append((match.start(), match.group("call").split("(")[0].strip(), code[match.end():close].strip()))
-    for match in re.finditer(head + r"\s*\[", code[:end]):
-        if match.start() < start:
-            continue
+    for match in re.compile(head + r"\s*\[").finditer(code, start, end):
         close = matching(code, match.end() - 1)
         if re.match(r"\s*=\s*nil\b", code[close + 1:close + 12]):
             out.append((match.start(), "[key] = nil", code[match.end():close].strip()))
-    for match in re.finditer(head + r"\s*=\s*(?:self\s*\.\s*)?" + re.escape(name) + r"\s*\.\s*filter\b", code[:end]):
-        if match.start() >= start:
-            out.append((match.start(), "= filter", ""))
+    for match in re.compile(head + r"\s*=\s*(?:self\s*\.\s*)?" + esc + r"\s*\.\s*filter\b").finditer(code, start, end):
+        out.append((match.start(), "= filter", ""))
     return out
 
 
@@ -2656,17 +2792,22 @@ def quiet_write_hits(version: Version) -> dict[int, list[int]]:
     if memo is not None:
         return memo
     hits: dict[int, list[int]] = {}
-    text = observation_text(version)
-    code = text.code
-    if not QUIET_WRITE_LINE.search(code):
+    raw = _version_raw(version)
+    if ("class" not in raw and "extension" not in raw) or not _has_quiet_write(raw):
         version.memo["quiet-write"] = hits
         return hits
-    local = observed_stores(text)
+    text = observation_text(version)
+    code = text.code
+    if not _has_quiet_write(code):
+        version.memo["quiet-write"] = hits
+        return hits
+    spans = _spans(version)
+    local = observed_stores(text, spans=spans)
     resolver = version.observed
-    for span in _spans(version):
+    for span in spans:
         if span.kw not in ("class", "extension"):
             continue
-        if not QUIET_WRITE_LINE.search(code, span.brace, span.end):
+        if not _has_quiet_write(code, span.brace, span.end):
             continue
         store = local.get(span.name) or (resolver.get(span.name) if span.kw == "extension" and resolver else None)
         if store is None or not store.collections:
@@ -2781,10 +2922,13 @@ def literal_pattern(code: str, start: int, function: int) -> bool:
     return bool(name and re.search(rf"\blet\s+{re.escape(name.group(1))}\s*(?::[^=]*)?=\s*#*\"", code[function:start]))
 
 
-def per_call_formatter(version: Version, index: int) -> tuple[bool, list[int]]:
-    """Whether line INDEX makes a formatter (or a regex from a known pattern) inside a function body."""
+def per_call_formatter_hits(version: Version) -> dict[int, list[int]]:
     hits = version.memo.get("per-call-formatter")
     if hits is None:
+        raw = _version_raw(version)
+        if "Formatter" not in raw and "RegularExpression" not in raw and "Regex" not in raw:
+            version.memo["per-call-formatter"] = {}
+            return {}
         text = observation_text(version)
         hits = {}
         for match in FORMATTER.finditer(text.code):
@@ -2793,7 +2937,12 @@ def per_call_formatter(version: Version, index: int) -> tuple[bool, list[int]]:
                 continue
             hits.setdefault(text.line(match.start()), [text.line(function[0]) + 1])
         version.memo["per-call-formatter"] = hits
-    context = hits.get(index)
+    return hits
+
+
+def per_call_formatter(version: Version, index: int) -> tuple[bool, list[int]]:
+    """Whether line INDEX makes a formatter (or a regex from a known pattern) inside a function body."""
+    context = per_call_formatter_hits(version).get(index)
     return (context is not None, context or [])
 
 
@@ -2830,6 +2979,10 @@ def store_scan_hits(version: Version) -> dict[int, list[int]]:
     hits = version.memo.get("store-scan")
     if hits is not None:
         return hits
+    raw = _version_raw(version)
+    if "workspaces" not in raw and "allWorkspaces" not in raw:
+        version.memo["store-scan"] = {}
+        return {}
     text = observation_text(version)
     code, hits = text.code, {}
     for match in STORE_FIND.finditer(code):
@@ -2870,6 +3023,9 @@ def item_shared_read_hits(version: Version) -> dict[int, list[int]]:
     if hits is not None:
         return hits
     hits = {}
+    if "ObservedItems" not in _version_raw(version):
+        version.memo["item-shared-read"] = hits
+        return hits
     text = observation_text(version)
     code = text.code
     if "ObservedItems" in code:
@@ -2925,9 +3081,15 @@ def nested_tracking_hits(version: Version) -> dict[int, list[int]]:
         return hits
     hits = {}
     if version.path not in OBSERVATION_WRAPPERS:
+        raw = _version_raw(version)
+        if "Observation" not in raw and ".track" not in raw:
+            version.memo["nested-tracking"] = hits
+            return hits
         text = observation_text(version)
         code = text.code
-        spans = observation_closures(text)
+        spans = version.memo.get("observation-closures")
+        if spans is None:
+            spans = version.memo["observation-closures"] = observation_closures(text)
         if spans:
             openers = [m.start() for m in OBSERVATION_OPENER.finditer(code)]
             arming = set()
@@ -2964,9 +3126,12 @@ CONTROL_HEAD = re.compile(r"^\s*(?:\}\s*)?(?:if|else|guard|switch|case|default|d
                           r"|^\s*$")
 
 
-def main_hop_per_item(version: Version, index: int) -> tuple[bool, list[int]]:
+def main_hop_per_item_hits(version: Version) -> dict[int, list[int]]:
     hits = version.memo.get("main-hop-per-item")
     if hits is None:
+        if "MainActor" not in _version_raw(version):
+            version.memo["main-hop-per-item"] = {}
+            return {}
         text = observation_text(version)
         code, hits = text.code, {}
         for match in LOOP_HOP.finditer(code):
@@ -2978,7 +3143,11 @@ def main_hop_per_item(version: Version, index: int) -> tuple[bool, list[int]]:
                 if not CONTROL_HEAD.search(head):
                     break  # a closure, a function or a type: the hop does not run once per item of an outer loop
         version.memo["main-hop-per-item"] = hits
-    context = hits.get(index)
+    return hits
+
+
+def main_hop_per_item(version: Version, index: int) -> tuple[bool, list[int]]:
+    context = main_hop_per_item_hits(version).get(index)
     return (context is not None, context or [])
 
 
@@ -2988,6 +3157,7 @@ def warning_rule(matcher: Matcher) -> Callable[[list[FileChange], collections.Co
 
     def warn(changes: list[FileChange], moved: collections.Counter) -> list[Added]:
         return [WarnHit(h.path, h.number, h.text) for h in find(changes, moved)]
+    warn._fast_tree_ok = getattr(find, "_fast_tree_ok", False)  # type: ignore[attr-defined]
     return warn
 
 
@@ -3001,7 +3171,7 @@ PERF_RULES = (
          "fronts[tab] else { return }`, `let kept = xs.filter { }; if kept.count != xs.count { xs = kept }`; or keep "
          "the collection `@ObservationIgnored` and observe a per-key cell (CmuxNextCompat `ObservedMap`) or a revision",
          "// quiet-write-allow: <why this write always changes the value>",
-         matcher_rule(Matcher(QUIET_WRITE_LINE, QUIET_WRITE_ALLOW, quiet_observed_write))),
+         matcher_rule(Matcher(QUIET_WRITE_LINE, QUIET_WRITE_ALLOW, quiet_observed_write, hits_for=quiet_write_hits))),
     Rule("observable-generic", "An `@Observable` class generic by itself or by context (nested in a generic type, an "
          "extension of one or a generic function)",
          "every access to an observed property of a generic class makes its key path at run time "
@@ -3011,7 +3181,7 @@ PERF_RULES = (
          "keys behind a generic wrapper that is not `@Observable`), or keep the generic state `@ObservationIgnored` "
          "and observe a non-generic revision or cell",
          "// observable-generic-allow: <why no reader of it runs per item or per frame>",
-         matcher_rule(Matcher(CLASS_DECL, OBSERVABLE_GENERIC_ALLOW, generic_observable)),
+         matcher_rule(Matcher(CLASS_DECL, OBSERVABLE_GENERIC_ALLOW, generic_observable, precheck=lambda raw: "@Observable" in raw)),
          scope=(SOURCES,)),
     Rule("per-call-formatter", "A formatter (`DateFormatter()`, `ISO8601DateFormatter()`, `NumberFormatter()`, "
          "`RelativeDateTimeFormatter()`, ...) or a regex from a fixed pattern made inside a function body",
@@ -3022,7 +3192,7 @@ PERF_RULES = (
          "one instance: a `static let` (main actor in a UI target), or a cache keyed by the locale; a regex as a "
          "literal (`/.../`) or a `static let`",
          "// per-call-formatter-allow: <why this runs once (a menu action, an export)>",
-         matcher_rule(Matcher(FORMATTER, FORMATTER_ALLOW, per_call_formatter))),
+         matcher_rule(Matcher(FORMATTER, FORMATTER_ALLOW, per_call_formatter, hits_for=per_call_formatter_hits))),
     Rule("hot-path-ffi", "A JSON coder or an FFI rules call (`*FFI.call`, `*Rules.call`, `WindowRules().x`) in a "
          "`// perf-hot:` function or a list row view",
          "a JSON encode, an FFI call and a JSON decode per call cost microseconds each and allocate: `isNewTabPage` did "
@@ -3031,7 +3201,7 @@ PERF_RULES = (
          "answer it once and keep the answer: a cache keyed by the input (`BrowserNewTabPage.answers`), a value computed "
          "when the item changes, or a Swift port of the rule for the hot reader; coders as `static let`",
          "// hot-path-ffi-allow: <why this call is not per item or per frame>",
-         matcher_rule(Matcher(HOT_FFI, HOT_FFI_ALLOW, hot_path_ffi))),
+         matcher_rule(Matcher(HOT_FFI, HOT_FFI_ALLOW, hot_path_ffi, precheck=lambda raw: "Encoder" in raw or "Decoder" in raw or "FFI" in raw or "Rules" in raw))),
     Rule("store-scan", "A find by id over every workspace or tab of the store (`store.workspaces.first { $0.id == x }`, "
          "`allWorkspaces.first(where:)`, `workspaces.flatMap(\\.screens)...first`) where the store has an index",
          "a find that walks the session costs O(session) each time it runs; per sidebar row or per tab title that is "
@@ -3040,7 +3210,7 @@ PERF_RULES = (
          "`workspace(holding:)`, `tab(id:)`, `screen(id:)`, `pane(holding:)`, `location(of:)`, "
          "`machines.workspace(id:)`, `topology.workspace(id:)`",
          "// store-scan-allow: <why no index answers this (a position, a field the index does not key)>",
-         matcher_rule(Matcher(STORE_SCAN_LINE, STORE_SCAN_ALLOW, store_scan))),
+         matcher_rule(Matcher(STORE_SCAN_LINE, STORE_SCAN_ALLOW, store_scan, hits_for=store_scan_hits))),
     Rule("item-shared-read", "A read of a value every item shares (a settings `snapshot`, `windows.active`, a whole "
          "registry's `.value.<call>`, the session's `workspaces`) in an `ObservedItems` / `ObservedItemsFeed` item "
          "closure",
@@ -3050,7 +3220,7 @@ PERF_RULES = (
          "read the shared value once in the list owner (or in its own `ObservationStream`) and pass it in; read the "
          "per-key form (`registry.owner(ofWorkspace:)`, an `ObservedMap` key, one settings leaf) in the item closure",
          "// item-shared-read-allow: <why a write to it must re-run every item>",
-         matcher_rule(Matcher(SHARED_LINE, ITEM_SHARED_ALLOW, item_shared_read))),
+         matcher_rule(Matcher(SHARED_LINE, ITEM_SHARED_ALLOW, item_shared_read, hits_for=item_shared_read_hits))),
     Rule("nested-tracking", "An observation tracking armed inside another one's closure (an `ObservationStream`, "
          "`withObservationTracking` or `track(shape:)` in a tracked closure, or a call there to a function of the same "
          "file that arms one)",
@@ -3061,7 +3231,7 @@ PERF_RULES = (
          "outer closure reads only what it shows; per-item trackings live in `ObservedItems`, not inside a list's "
          "tracking",
          "// nested-tracking-allow: <why the inner tracking reads nothing the outer one reads>",
-         matcher_rule(Matcher(NESTED_TRACKING_LINE, NESTED_TRACKING_ALLOW, nested_tracking))),
+         matcher_rule(Matcher(NESTED_TRACKING_LINE, NESTED_TRACKING_ALLOW, nested_tracking, hits_for=nested_tracking_hits))),
     # A warning, not a refusal: of the 5 hits in the tree on 2026-12-03, 2 loop over a list that does not grow with the
     # session (the machines, the pages open at quit); a lexical rule cannot tell such a list from the workspaces.
     Rule("main-hop-per-item", "A main-actor hop (`Task { @MainActor in`, `MainActor.run`) in the body of a `for` loop or "
@@ -3073,7 +3243,7 @@ PERF_RULES = (
          "`FrameBatchQueue.enqueue`); a callback that may fire per item coalesces with a flag "
          "(`guard !hopQueued.exchange(true, ...) else { return }`, ControlWorkspaceInfoCache.scheduleStale)",
          "// main-hop-per-item-allow: <what bounds the loop (a fixed list of a few)>",
-         warning_rule(Matcher(LOOP_HOP, MAIN_HOP_LOOP_ALLOW, main_hop_per_item))),
+         warning_rule(Matcher(LOOP_HOP, MAIN_HOP_LOOP_ALLOW, main_hop_per_item, hits_for=main_hop_per_item_hits))),
 )
 RULES += PERF_RULES
 
@@ -4469,19 +4639,30 @@ def tree_hits(repo: Path, rev: str, rule_ids: list[str]) -> dict[str, list[Added
     targets = swift_scope.package_targets(texts.get((sha, MANIFEST), ""))
     sources = [texts.get((sha, p), "") for p in paths]
     types, observed = GenericTypes(repo, sha, sources), ObservedTypes(repo, sha, sources, complete=True)
+    # Build one FileChange per file and share its cached head Version / observation_text across all rules.
+    all_fast = all(getattr(rules[r].find, "_fast_tree_ok", False) for r in rule_ids)
+    dir_main: dict[str, bool] = {}
+    all_changes: list[FileChange] = []
+    for path in paths:
+        raw = texts.get((sha, path))
+        if raw is None:
+            continue
+        lines = raw.split("\n")
+        added = [] if all_fast else [Added(path, i + 1, line) for i, line in enumerate(lines)]
+        change = FileChange(path, lines, added=added, is_new=True, head_types=types, base_types=types,
+                            head_observed=observed, base_observed=observed)
+        parent = path.rsplit("/", 1)[0] if "/" in path else ""
+        is_main = dir_main.get(parent)
+        if is_main is None:
+            is_main = dir_main[parent] = main_by_default(path, targets)
+        change.head_main = change.base_main = is_main
+        change.memo["_full_tree_file"] = True
+        change.memo["_raw_text"] = raw
+        all_changes.append(change)
     out = {}
     for rule_id in rule_ids:
         rule = rules[rule_id]
-        changes = []
-        for path in paths:
-            if not path.startswith(rule.scope) or (sha, path) not in texts:
-                continue
-            lines = texts[(sha, path)].split("\n")
-            change = FileChange(path, lines, added=[Added(path, i + 1, line) for i, line in enumerate(lines)],
-                                is_new=True, head_types=types, base_types=types, head_observed=observed,
-                                base_observed=observed)
-            change.head_main = change.base_main = main_by_default(path, targets)
-            changes.append(change)
+        changes = [c for c in all_changes if c.path.startswith(rule.scope)]
         out[rule_id] = rule.find(changes, collections.Counter())
     return out
 

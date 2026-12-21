@@ -15,7 +15,7 @@
 //!   forever.
 
 use super::super::*;
-use crate::antigravity_transcript::{ChildState, Snapshot, TranscriptTail};
+use crate::antigravity_transcript::{ChildState, ParentMessage, Snapshot, TranscriptTail};
 use crate::subagents::expiry::Ended;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -24,6 +24,10 @@ use std::time::Duration;
 
 /// How often an active Antigravity chat checks its running subagents' `transcript.jsonl` files.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Minimum interval between telemetry-only `subagent_progress` emissions for one running child
+/// (state transitions and newly discovered `parentMessages` always emit immediately).
+const TELEMETRY_THROTTLE: Duration = Duration::from_secs(3);
 
 /// Maximum `TranscriptTail::poll_file` chunks drained during one reconciliation pass.
 const MAX_RECONCILE_CHUNKS: usize = 64;
@@ -71,12 +75,41 @@ impl Drop for ReconcileGuard {
     }
 }
 
+/// Semantic progress fields compared across poll ticks so `last_activity_ms`-only transcript
+/// bumps do not emit redundant `subagent_progress` records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProgressKey {
+    state: ChildState,
+    tokens: u64,
+    tool_uses: u64,
+    action: Option<String>,
+    model: Option<String>,
+    last_message: Option<String>,
+    result: Option<String>,
+}
+
+impl ProgressKey {
+    fn from_snapshot(snap: &Snapshot) -> Self {
+        Self {
+            state: snap.state.clone(),
+            tokens: snap.tokens,
+            tool_uses: snap.tool_uses,
+            action: snap.action.clone(),
+            model: snap.model.clone(),
+            last_message: snap.last_message.clone(),
+            result: snap.result.clone(),
+        }
+    }
+}
+
 /// Per-subagent incremental tail state held only while the tailer task runs.
 #[derive(Default)]
 pub(super) struct TailEntry {
     pub(super) conversation_id: String,
     pub(super) tail: TranscriptTail,
-    pub(super) emitted: Option<Snapshot>,
+    emitted: Option<ProgressKey>,
+    emitted_parent_messages: HashSet<(u64, usize)>,
+    last_progress_at: Option<tokio::time::Instant>,
 }
 
 /// One change discovered while polling a child transcript off the async runtime.
@@ -84,6 +117,8 @@ struct Delta {
     subagent_id: String,
     conversation_id: String,
     snapshot: Snapshot,
+    /// Newly discovered `parentMessages` not yet emitted in any earlier record for this child.
+    parent_messages: Vec<ParentMessage>,
 }
 
 /// Inspects `<home>/brain/<conv_id>/.system_generated/logs/transcript.jsonl` across candidate
@@ -321,6 +356,8 @@ impl Hub {
         work.retain(|id, _| running_keys.contains(id));
 
         let parent_for_tail = parent_id.clone();
+        // Sample Tokio's clock on the async thread so paused-time tests are deterministic.
+        let poll_now = tokio::time::Instant::now();
         let (updated_tails, deltas) = tokio::task::spawn_blocking(move || {
             let mut deltas = Vec::new();
             for (subagent_id, conv_id) in running {
@@ -332,6 +369,8 @@ impl Hub {
                     entry.conversation_id = conv_id.clone();
                     entry.tail = TranscriptTail::default();
                     entry.emitted = None;
+                    entry.emitted_parent_messages.clear();
+                    entry.last_progress_at = None;
                 }
                 let Some(mut file) = open_child_transcript(&homes, &conv_id) else {
                     continue;
@@ -344,13 +383,43 @@ impl Hub {
                     && snap.tool_uses == 0
                     && snap.action.is_none()
                     && snap.model.is_none()
+                    && snap.parent_messages.is_empty()
                     && snap.state == ChildState::Running
                 {
                     continue;
                 }
-                if entry.emitted.as_ref() != Some(&snap) {
-                    entry.emitted = Some(snap.clone());
-                    deltas.push(Delta { subagent_id, conversation_id: conv_id, snapshot: snap });
+                let new_parent_messages: Vec<ParentMessage> = snap
+                    .parent_messages
+                    .iter()
+                    .filter(|m| !entry.emitted_parent_messages.contains(&(m.step, m.call_index)))
+                    .cloned()
+                    .collect();
+                let progress_key = ProgressKey::from_snapshot(&snap);
+                let terminal = snap.state != ChildState::Running;
+                let state_changed =
+                    entry.emitted.as_ref().is_none_or(|prev| prev.state != progress_key.state);
+                let has_new_parent_messages = !new_parent_messages.is_empty();
+                let telemetry_changed = entry.emitted.as_ref() != Some(&progress_key);
+                let throttle_elapsed = entry
+                    .last_progress_at
+                    .is_none_or(|at| poll_now.saturating_duration_since(at) >= TELEMETRY_THROTTLE);
+                let should_emit = if terminal || state_changed || has_new_parent_messages {
+                    telemetry_changed || has_new_parent_messages
+                } else {
+                    telemetry_changed && throttle_elapsed
+                };
+                if should_emit {
+                    for msg in &new_parent_messages {
+                        entry.emitted_parent_messages.insert((msg.step, msg.call_index));
+                    }
+                    entry.emitted = Some(progress_key);
+                    entry.last_progress_at = Some(poll_now);
+                    deltas.push(Delta {
+                        subagent_id,
+                        conversation_id: conv_id,
+                        snapshot: snap,
+                        parent_messages: new_parent_messages,
+                    });
                 }
             }
             (work, deltas)
@@ -490,7 +559,7 @@ impl Hub {
             .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
         };
         let spawned_home = if let Some((profile, defaults)) = resolved {
-            self.spawn_profile_for(&meta, &profile, &defaults.env)
+            self.read_profile_for(&meta, &profile, &defaults.env)
                 .await
                 .ok()
                 .and_then(|spawned| env_antigravity_home(&spawned.env))
@@ -544,6 +613,11 @@ impl Hub {
                 let (kind, update) = build_update(&delta, now);
                 let mut params = json!({"sessionId": session.id, "update": update});
                 tree.annotate_live(&mut params, true);
+                // `annotate_live` copied `parentMessages` into `_meta.acpmux.subagents[0]`, the
+                // sole location clients read; drop the duplicate copy from `params.update`.
+                if let Some(update) = params.get_mut("update").and_then(Value::as_object_mut) {
+                    update.remove("parentMessages");
+                }
                 let record =
                     json!({"jsonrpc": "2.0", "method": method::SESSION_UPDATE, "params": params});
                 records.push((kind, record));
@@ -594,6 +668,27 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
     if let Some(model) = &delta.snapshot.model {
         update.insert("model".into(), json!(model));
     }
+    if !delta.parent_messages.is_empty() {
+        let msgs: Vec<Value> = delta
+            .parent_messages
+            .iter()
+            .map(|m| {
+                let id = if m.call_index == 0 {
+                    format!("{}:{}", delta.subagent_id, m.step)
+                } else {
+                    format!("{}:{}:{}", delta.subagent_id, m.step, m.call_index)
+                };
+                let mut obj = serde_json::Map::new();
+                obj.insert("id".into(), json!(id));
+                if let Some(at) = m.at_ms {
+                    obj.insert("at".into(), json!(at));
+                }
+                obj.insert("text".into(), json!(m.text));
+                Value::Object(obj)
+            })
+            .collect();
+        update.insert("parentMessages".into(), Value::Array(msgs));
+    }
     match &delta.snapshot.state {
         ChildState::Running => {
             update.insert("sessionUpdate".into(), json!("subagent_progress"));
@@ -614,6 +709,9 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
         ChildState::Completed => {
             update.insert("sessionUpdate".into(), json!("subagent_state_update"));
             update.insert("state".into(), json!("completed"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
             if let Some(last) = &delta.snapshot.last_message {
                 update.insert("lastMessage".into(), json!(last));
             }
@@ -625,6 +723,9 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
         ChildState::Failed(err) => {
             update.insert("sessionUpdate".into(), json!("subagent_state_update"));
             update.insert("state".into(), json!("failed"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
             if let Some(err) = err {
                 update.insert("error".into(), json!(err));
             }
@@ -633,6 +734,9 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
         ChildState::Cancelled => {
             update.insert("sessionUpdate".into(), json!("subagent_state_update"));
             update.insert("state".into(), json!("cancelled"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
             ("subagent_state_update", Value::Object(update))
         }
     }

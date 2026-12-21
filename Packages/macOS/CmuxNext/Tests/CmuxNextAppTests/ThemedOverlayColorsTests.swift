@@ -4,7 +4,9 @@ import CmuxNextDesign
 @testable import CmuxNextHome
 @testable import CmuxNextHomeEngine
 @testable import CmuxNextRemoteBrowser
+@testable import CmuxNextTabs
 @testable import CmuxNextTerminal
+import CmuxTheme
 import Testing
 
 /// Home's Chief settings, the terminal's status pill and copy-mode badge, and Home's sheets draw
@@ -112,6 +114,66 @@ import Testing
         for label in labels {
             #expect(Self.isThemeInk(label.textColor, scope), "\(label.stringValue)")
         }
+    }
+
+    /// The Classic restore progress overlay sits on the shared themed overlay glass (`OverlaySurfaceView`),
+    /// adopts the host window's theme scope, and paints its label and dismiss button with theme controls.
+    @Test func classicRestoreProgressOverlayUsesThemedGlassAndInks() throws {
+        _ = NSApplication.shared
+        let scope = try Self.purpleRoom()
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        scope.adopt(host)
+        let handle = ClassicRestoreProgressHandle(host: host)
+        defer { handle.dismiss() }
+        #expect(handle.panel.contentView is OverlaySurfaceView)
+        #expect(handle.panel.themeScope === scope)
+        handle.label.viewDidChangeEffectiveAppearance()
+        #expect(Self.isThemeInk(handle.label.textColor, scope), "Classic restore label uses unthemed ink: \(String(describing: handle.label.textColor))")
+        #expect(type(of: handle.dismissButton) == ThemedBezelButton.self)
+    }
+
+    /// Home's queued-agent pill card sits on menu glass and draws its title and status in the theme's
+    /// inks (`ThemedLabel`), never macOS's gray `.labelColor` / `.secondaryLabelColor`.
+    @Test func homeAgentPillCardDrawsThemedInksOnMenuGlass() throws {
+        _ = NSApplication.shared
+        let scope = try Self.purpleRoom()
+        let card = HomeAgentPillCard(peer: "a1", title: "Review PR", status: "Starts next", start: {})
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 140),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = card.content
+        scope.adopt(window)
+        let labels = Self.labels(in: card.content)
+        #expect(labels.count >= 2)
+        for label in labels {
+            #expect(Self.isThemeInk(label.textColor, scope), "HomeAgentPillCard label \(label.stringValue) uses unthemed ink")
+        }
+    }
+
+    /// The link drag ghost pill follows `ThemeScope.app` with `ThemedLabel` ink and a live-tinted `GlassPanelView`.
+    @Test func linkDragGhostDrawsThemedInkAndLiveGlassTint() throws {
+        _ = NSApplication.shared
+        let saved = ThemeScope.app.store.input
+        defer { _ = ThemeScope.app.store.apply(saved) }
+        _ = ThemeScope.app.store.apply(ThemeInput(background: ThemeRGB(hex: 0x2B1650), foreground: ThemeRGB(hex: 0xF4E3FF)))
+        let ghost = LinkDragGhost(title: "github.com/manaflow-ai/cmux")
+        defer { ghost.close() }
+        #expect(ghost.panel.themeScope === ThemeScope.app)
+        let root = try #require(ghost.panel.contentView)
+        let labels = Self.labels(in: root)
+        #expect(labels.count == 1)
+        for label in labels {
+            #expect(Self.isThemeInk(label.textColor, ThemeScope.app), "LinkDragGhost label uses unthemed ink")
+        }
+        let glass = try #require(root.subviews.first(where: { $0 is GlassPanelView }) as? GlassPanelView)
+        #expect(glass.themeTintLevel == .chrome)
+        let expected = ThemeScope.app.perform { GlassLevel.chrome.tint(Palette.glassTint) }
+        let actual = try #require(glass.tintColor)
+        #expect(Self.same(actual, expected), "LinkDragGhost glass tint \(actual) != theme tint \(expected)")
     }
 
     // MARK: Helpers

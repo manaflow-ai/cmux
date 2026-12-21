@@ -433,6 +433,9 @@ pub struct Orphan {
     pub session: String,
     /// The last event seq already folded.
     pub after: u64,
+    /// A confirmed Stop takes precedence over adopting a busy session.
+    #[serde(default)]
+    pub owner_stopped: bool,
 }
 
 /// What a turn used, for the trace's `turn.end`.
@@ -1225,6 +1228,7 @@ pub fn run_with_drafts(
                 orphan = Some(Orphan {
                     session: session.clone(),
                     after: fold.seq(),
+                    owner_stopped: false,
                 });
                 let seq = fold.seq();
                 append_at(fold.finish(Some(CONNECTION_LOST.into())), seq);
@@ -1561,7 +1565,21 @@ pub fn adopt_orphan(
         .max(crate::state::folded(chat, &orphan.session));
     let mut fold = TurnFold::after(after);
     let mut entries = Vec::new();
-    for event in agents.events(&orphan.session, after)? {
+    // On a restart we may be the first host to actually deliver Stop.
+    // Cancel before reading history. Even a failed history read must not
+    // leave this particular session running.
+    if orphan.owner_stopped {
+        let _ = agents.cancel(&orphan.session);
+    }
+    let events = match agents.events(&orphan.session, after) {
+        Ok(events) => events,
+        Err(e) if orphan.owner_stopped => {
+            log(&format!("reading stopped session {}: {e}", orphan.session));
+            Vec::new()
+        }
+        Err(e) => return Err(e),
+    };
+    for event in events {
         entries.extend(fold.apply(&event));
     }
     // Whatever it was still saying when it was removed.

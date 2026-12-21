@@ -4,7 +4,7 @@
 //! at all. The brain now runs the checks at their next due deadline, and has
 //! none while nothing waits.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
