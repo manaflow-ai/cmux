@@ -287,12 +287,27 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             }
         }
     }
+    // A correction can have been accepted while its neighbour still
+    // lacks a receipt. It belongs to this turn even if record_turn_input
+    // couldn't commit the batch before the restart.
+    let mut adopted_answers = turn.answers.clone();
+    super::turns::add_answers(
+        &mut adopted_answers,
+        turn.pending_steer
+            .iter()
+            .filter(|(seq, _)| turn.confirmed_steer.contains_key(seq))
+            .map(|(_, id)| id.clone())
+            .collect(),
+    );
     // Messages in the log stay there and are not logged again (section 7);
     // the turn runs again on the resume note and answers them once.
     if turn.owner_stopped {
         // The stop may have committed just before the worker exited. Do
         // not reconstruct a resume or let the reply watchdog restart it.
         state.awaiting.retain(|a| !turn.answers.contains(&a.id));
+        state.relay_waiters.retain(|id, chat| {
+            Some(&*chat) != turn.conversation.as_ref() || !adopted_answers.contains(id)
+        });
         state.carry_answers.retain(|id| !turn.answers.contains(id));
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
@@ -334,7 +349,11 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 // The host's save fails with the same closed/fatal state.
                 let _ = chat.append_with(&[entry], |_| Vec::new());
                 cut.push(text.clone());
-                super::turns::add_answers(&mut state.carry_answers, vec![id.clone()]);
+                if item.report {
+                    state.relay_waiters.insert(id.clone(), conversation.clone());
+                }
+                // Resume.answers preserves the whole confirmed sequence.
+                // Prepending a subset in carry_answers would change the reply target.
             } else {
                 ids.push(id.clone());
             }
@@ -382,9 +401,11 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 r.remote |= remote;
                 r.requires_approval |= requires_approval;
                 r.messages.extend(cut);
+                super::turns::add_answers(&mut r.answers, adopted_answers.clone());
             }
             None => state.resumes.push(Resume {
                 conversation: side,
+                answers: adopted_answers.clone(),
                 remote,
                 requires_approval,
                 messages: cut,

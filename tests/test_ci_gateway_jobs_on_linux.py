@@ -20,10 +20,16 @@ from pathlib import Path
 import yaml
 
 _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_SAFE_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 
 def _safe_load_yaml(stream):
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+def _safe_dump_yaml(data) -> str:
+    return yaml.dump(data, Dumper=_YAML_SAFE_DUMPER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -184,7 +190,17 @@ def reusable(document: dict) -> bool:
 _PARSED: dict[str, object] = {}
 
 
+_WORKFLOW_CACHE: dict[Path, object] = {}
+
+
 def load_workflow(path: Path):
+    if path.parent == WORKFLOWS:
+        cached = _WORKFLOW_CACHE.get(path)
+        if cached is not None:
+            return cached
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
+        _WORKFLOW_CACHE[path] = doc
+        return doc
     text = path.read_text(encoding="utf-8")
     if text not in _PARSED:
         _PARSED[text] = _safe_load_yaml(text) or {}
@@ -198,7 +214,7 @@ def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
         if not reusable(document):
             continue
         for name, job in (document.get("jobs") or {}).items():
-            runs_on = yaml.safe_dump((job or {}).get("runs-on", ""))
+            runs_on = _safe_dump_yaml((job or {}).get("runs-on", ""))
             if ("glaeda-gateway" in runs_on or "mac-gateway" in runs_on or GATEWAY_VAR.search(runs_on)) and not name.endswith("-fleet"):
                 refused.append(f"{path.name}#{name}")
     return refused
@@ -213,7 +229,7 @@ def jobs():
 
 
 def on_gateway(job: dict) -> bool:
-    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    runs_on = _safe_dump_yaml(job.get("runs-on", ""))
     return any(label in runs_on for label in ("glaeda-gateway", "mac-gateway", "cmux-ctl-linux-x64", "CI_EVAL_STEP_GATEWAY"))
 
 
@@ -261,7 +277,7 @@ MAC_RUNNER = re.compile(r"mac-gateway|glaeda-gateway|macos|-mac\b")
 
 
 def runs_without_an_installed_client(job: dict) -> bool:
-    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    runs_on = _safe_dump_yaml(job.get("runs-on", ""))
     return "container" in job or "cmux-ctl-linux-x64" in runs_on or not MAC_RUNNER.search(runs_on)
 
 
@@ -300,9 +316,9 @@ OVERFLOW_ROUTE_TOLERANT = frozenset({
 def overflow_jobs_that_need_the_controller() -> list[str]:
     found = []
     for key, job in jobs():
-        if not OVERFLOW_SWITCH.search(yaml.safe_dump(job.get("runs-on", ""))):
+        if not OVERFLOW_SWITCH.search(_safe_dump_yaml(job.get("runs-on", ""))):
             continue
-        body = yaml.safe_dump({k: job.get(k) for k in ("env", "steps", "with")})
+        body = _safe_dump_yaml({k: job.get(k) for k in ("env", "steps", "with")})
         if NEEDS_CONTROLLER.search(body):
             found.append(key)
     return sorted(found)
@@ -334,7 +350,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         for key, job in jobs():
             if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS or tailnet_only(job):
                 continue  # a tailnet-only client is test_signed_in_clients_stay_on_the_tailnet_gateway's
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = _safe_dump_yaml(job.get("runs-on", ""))
             with self.subTest(job=key):
                 self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
                 self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
@@ -360,7 +376,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         for key, job in jobs():
             if key not in signed_in:
                 continue
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = _safe_dump_yaml(job.get("runs-on", ""))
             with self.subTest(job=key):
                 self.assertNotIn("cmux-ctl-linux-x64", runs_on,
                                  "a --sign-in step submitted from a packed slot is refused \"script is not a ci-step "
@@ -418,7 +434,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                     # commit, or every probe of an older commit fails before any suite runs.
                     self.assertEqual(source["with"]["ref"], "${{ github.workflow_sha }}")
                 self.assertEqual(steps[client]["with"]["controller"], "${{ vars.CMUX_FLEET_CONTROLLER }}")
-                later = yaml.safe_dump(steps[client + 1:])
+                later = _safe_dump_yaml(steps[client + 1:])
                 self.assertIn(marker, later, "the fleet step runs after the client is in place")
 
     def test_packed_slot_jobs_fetch_the_client_before_they_run_it(self) -> None:
@@ -447,7 +463,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
             # tag:macbuilder-alone refusal again with the run's OIDC token (cmux#78949, cmuxterm-hq#53200).
             fetches = any(u.endswith("/.github/actions/fleet-client") for u in uses) \
                 or any("fleet_client_fetch.py fetch" in str(s.get("run", "")) for s in steps)
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = _safe_dump_yaml(job.get("runs-on", ""))
             if fetches and not on_gateway(job) and "vars.CI_EVAL_STEP_GATEWAY" not in runs_on \
                     and ("vars.CI_OVERFLOW_LINUX" in runs_on
                          or "cmux-linux" in runs_on and any(u.endswith("/.github/actions/fleet-client") for u in uses)):
@@ -470,7 +486,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         found = dict(jobs())
         read = found["cmux-next-fast-tier-batch.yml#swift-results"]
         self.assertEqual(read["runs-on"], LINUX)
-        self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
+        self.assertNotIn("./.github/actions/fleet-client", _safe_dump_yaml(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
         report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
         report["steps"] = [s for s in report["steps"] if not str(s.get("name", "")).startswith("Lay ci-stable ")]  # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own

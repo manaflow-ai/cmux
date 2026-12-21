@@ -27,6 +27,7 @@ import type {
   LookPreview,
   Checklist,
   ArchivedState,
+  HelperAppsState,
   BillingSummary,
 } from "./ops";
 import { asGallery, asPreview } from "./looksGallery";
@@ -97,6 +98,18 @@ export function sharesQuery(store: SettingsStore) {
   return queryOptions<SharesState | null>({
     queryKey: SHARES_KEY,
     queryFn: () => store.shares(),
+    staleTime: SECTION_READ_FRESH_MS,
+    structuralSharing: true,
+  });
+}
+
+export const HELPER_APPS_KEY = [...settingsKeys.all, "helperApps"] as const;
+
+/** Settings > Extensions > Helper Apps: the sample helper and the added ones (null: the host has none). */
+export function helperAppsQuery(store: SettingsStore) {
+  return queryOptions<HelperAppsState | null>({
+    queryKey: HELPER_APPS_KEY,
+    queryFn: () => store.helperApps(),
     staleTime: SECTION_READ_FRESH_MS,
     structuralSharing: true,
   });
@@ -376,6 +389,7 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
   }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });
+  if (cards.has("helperApps")) reads.push({ options: helperAppsQuery(store), revalidate: true });
   if (cards.has("archivedWorkspaces") || category.id === "general")
     reads.push({ options: archivedQuery(store), revalidate: true, paintWhileLoading: category.id === "general" });
   if (cards.has("customizeLibrary") || cards.has("customizeChecklist"))

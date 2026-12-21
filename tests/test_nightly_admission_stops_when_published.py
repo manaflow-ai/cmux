@@ -11,11 +11,15 @@ Run: python3 tests/test_nightly_admission_stops_when_published.py (about 5 s, no
 
 from __future__ import annotations
 
+import functools
+import multiprocessing
 import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -26,13 +30,110 @@ WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 SCRIPT = ".github/scripts/nightly/admit-nightly-next-source.sh"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=1)
+def _workflow_jobs() -> dict:
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)["jobs"]
+
+
 def admit_step() -> dict:
-    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    jobs = _workflow_jobs()
     return next(s for s in jobs["admit-nightly-next-source"]["steps"] if s.get("id") == "acquire")
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
+
 class AdmissionStopsWhenPublished(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _workflow_jobs()
+        _run_cases_in_fork_pool(cls)
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         ci = self.tmp / "scripts/ci"
         ci.mkdir(parents=True)
@@ -58,7 +159,8 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
         self.log = self.tmp / "log"
 
     def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        if hasattr(self, "tmp"):
+            shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_step(self, published_on: int, **env: str) -> tuple[subprocess.CompletedProcess, float]:
         step = admit_step()
@@ -70,6 +172,7 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
         out = subprocess.run(["bash", "-c", step["run"]], cwd=self.tmp, env=full, capture_output=True, text=True, timeout=60)
         return out, time.monotonic() - began
 
+    @_fork_case
     def test_the_wait_stops_once_the_holder_publishes_this_commit(self) -> None:
         out, took = self.run_step(published_on=3)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
@@ -77,25 +180,29 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
         self.assertLess(took, 30, "it stopped at the appcast check, not at the acquire's own bound")
         self.assertEqual(self.log.read_text().split(), ["acquire", "release"])
 
+    @_fork_case
     def test_an_already_published_commit_never_waits(self) -> None:
         out, _ = self.run_step(published_on=1)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("published=true", self.out.read_text())
         self.assertNotIn("acquire", self.log.read_text().split())
 
+    @_fork_case
     def test_an_acquired_unpublished_source_builds(self) -> None:
         out, _ = self.run_step(published_on=0, ACQUIRE_RETURNS="1")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(self.out.read_text().strip(), "attempt=1")
 
+    @_fork_case
     def test_a_forced_build_never_skips(self) -> None:
         out, _ = self.run_step(published_on=1, ACQUIRE_RETURNS="1", FORCE_BUILD="true")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(self.out.read_text().strip(), "attempt=1")
 
+    @_fork_case
     def test_the_signer_adopts_before_the_source_checkout(self) -> None:
         # Run 48646178232 failed with an empty source checkout and prepared publication tooling.
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _workflow_jobs()
         steps = jobs["nightly-next-one"]["steps"]
         adopt = next(step for step in steps if step.get("id") == "adopt-source")
         warm_checkout = next(step for step in steps if step.get("name") == "Checkout build ref (warm nightly-next builder)")
@@ -115,6 +222,7 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(run.stdout.strip(), "adopted")
 
+    @_fork_case
     def test_the_step_cites_rfd_0021_and_keeps_the_6_h_bound(self) -> None:
         self.assertEqual(admit_step()["run"].strip(), f"bash {SCRIPT}")
         self.assertIn("acquire --wait-seconds 21600 --public-owner-status", (ROOT / SCRIPT).read_text(encoding="utf-8"))

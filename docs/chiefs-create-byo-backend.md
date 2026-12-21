@@ -52,10 +52,16 @@ Chief), with the actor and operation that made it.
 
 `harness`, `model`, `effort` in the record are the Chief's backend. On every
 committed write that changes them the daemon writes them into that Chief's
-`<brain home>/optchat/engine.json` (`harness`, `model`, `effort`; the
-compactor and speed fields stay), which the brain reads at each turn start, so
-`chief engine show` shows the record's engine. Brain home: the Chief home root
-for the default Chief, `<home>/c/<last 8 of id>` for the others.
+`<brain home>/optchat/engine.json`, which the brain reads at each turn start.
+The default Chief uses the Chief home root. Named Chiefs use
+`<home>/c/<last 8 of id>`. Clearing the harness returns to the app default
+on the next turn, including while the brain is running.
+
+Changing harness clears its model, effort and speed. Choose a new model
+and effort in the same edit to set them on the new harness. The compactor
+stays independent. Undo restores the recorded harness, model and effort.
+Speed is a local setting outside profile history. If you switched away
+from a fast backend and then undo the switch, select Fast again.
 
 A harness is any acpmux harness id: the built-ins (`claude` = the person's
 own Claude CLI, `codex`, `claude-sr2`, `opencode`, `unii`, ...) and the
