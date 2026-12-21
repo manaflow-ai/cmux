@@ -47,19 +47,6 @@ enum StripNeighbourWake {
     }
 }
 
-/// Whether a live page beside the active one is off screen (`TabsKitContentContext.isOffScreen`):
-/// nothing of it is drawn and nothing can bring it on screen before this changes. While the row
-/// moves (a swipe, a quick slide, a strip tap) it may show, so never then. While the page zooms or
-/// the grid shows, the row is not drawn at all, whatever `tabs.hiddenPause` says: a streaming chat
-/// beside the page went on reloading and laying out its list from the pinch through the grid until
-/// the Done zoom landed, about 19 ms of every second of the zoom's frames on the bench's S fixture
-/// (Time Profiler, 2026-12-21).
-enum NeighbourPageVisibility {
-    static func isOffScreen(phase: TabZoomState.Phase, pausesHiddenPages: Bool, rowMoving: Bool) -> Bool {
-        !rowMoving && (pausesHiddenPages || phase != .page)
-    }
-}
-
 /// What each landing of the strip found (DEBUG probe, `-cmux-strip-probe`): was the page it
 /// landed on already a live page when the swipe began, and how long after the release it
 /// could be used. A tab whose live page is built only at the landing replaces the picture it
