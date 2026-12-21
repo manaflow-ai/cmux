@@ -2,7 +2,7 @@
 //! off (the default), the Chief's rules choose between the sidebar and the collapsed "Chief's
 //! workspaces" group (chief_two_workspace_kinds.rs). Either way every subagent gets a workspace.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};

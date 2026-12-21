@@ -28,6 +28,7 @@ inputs = [
   "workers/cmux-vm/vitest.node.config.ts",
   ".github/workflows/release-rails.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 cd workers/cmux-vm

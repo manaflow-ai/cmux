@@ -800,103 +800,124 @@ def plan_checks(
 
     tasks.append(("repo:private-names", lambda: [check_private_names(repo, base, changed, checker_path, timeout, read_added)]))
 
+    def _run_scoped_webviews_check(
+        cid: str,
+        argv: list[str],
+        wv_dir: Path,
+        hint: str,
+        files_for_env: list[str],
+    ) -> list[CheckResult]:
+        list_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".txt", prefix="preflight-wv-", delete=False, encoding="utf-8"
+            ) as tf:
+                list_path = tf.name
+                tf.write("\n".join(files_for_env) + "\n")
+            env = {**os.environ, "CMUX_WEB_LINT_CHANGED_FILES": list_path}
+            return [run_subprocess_check(cid, argv, wv_dir, hint, timeout, env=env)]
+        finally:
+            if list_path:
+                try:
+                    os.unlink(list_path)
+                except OSError:
+                    pass
+
     if run_subprocesses:
-        dt_changed = [
-            p for p in changed
-            if p.startswith("webviews/") or p == _wml.SCALE_JSON_REL
-        ]
+        deleted_web: set[str] = set()
         if base:
             try:
                 proc = run_git(
                     repo,
-                    ["diff", "--name-only", "--diff-filter=D", base, "--", "webviews/", _wml.SCALE_JSON_REL],
+                    [
+                        "diff",
+                        "--name-only",
+                        "--no-renames",
+                        "--diff-filter=D",
+                        base,
+                        "--",
+                        "webviews/",
+                        _wml.SCALE_JSON_REL,
+                    ],
                 )
                 if proc.returncode == 0:
                     deleted_web = {p.strip() for p in proc.stdout.splitlines() if p.strip()}
-                    if deleted_web:
-                        dt_changed = sorted(set(dt_changed) | deleted_web)
             except subprocess.TimeoutExpired:
                 pass
+        web_changed = sorted(set(web_files) | {p for p in deleted_web if p.startswith("webviews/")})
+        dt_changed = sorted(
+            {p for p in changed if p.startswith("webviews/") or p == _wml.SCALE_JSON_REL} | deleted_web
+        )
     else:
+        web_changed = []
         dt_changed = []
 
     if dt_changed and run_subprocesses:
         wv_dir = repo / "webviews"
         if (wv_dir / "scripts/check-design-tokens.ts").is_file() and shutil.which("bun"):
-            def _run_design_tokens(files_for_env: list[str] = dt_changed) -> list[CheckResult]:
-                list_path: str | None = None
-                try:
-                    with tempfile.NamedTemporaryFile(
-                        mode="w", suffix=".txt", prefix="preflight-dt-", delete=False, encoding="utf-8"
-                    ) as tf:
-                        tf.write("\n".join(files_for_env) + "\n")
-                        list_path = tf.name
-                    env = {**os.environ, "CMUX_WEB_LINT_CHANGED_FILES": list_path}
-                    return [run_subprocess_check(
-                        "webviews:check:design-tokens",
-                        ["bun", "scripts/check-design-tokens.ts"],
-                        wv_dir,
-                        "replace raw durations/colors with design tokens (run `cd webviews && bun run check:design-tokens`)",
-                        timeout,
-                        env=env,
-                    )]
-                finally:
-                    if list_path:
-                        try:
-                            os.unlink(list_path)
-                        except OSError:
-                            pass
-            tasks.append(("webviews:check:design-tokens", _run_design_tokens))
+            tasks.append((
+                "webviews:check:design-tokens",
+                lambda wv_dir=wv_dir, files_for_env=dt_changed: _run_scoped_webviews_check(
+                    "webviews:check:design-tokens",
+                    ["bun", "scripts/check-design-tokens.ts"],
+                    wv_dir,
+                    "replace raw durations/colors with design tokens (run `cd webviews && bun run check:design-tokens`)",
+                    files_for_env,
+                ),
+            ))
 
     if web_files:
         tasks.append(("webviews:diff-fast", lambda: check_webviews_diff_fast(repo, base, web_files, read_added)))
-        if run_subprocesses:
-            wv_dir = repo / "webviews"
-            if (wv_dir / "scripts/check-refresh-exports.mjs").is_file() and shutil.which("node"):
-                tasks.append((
+
+    if web_changed and run_subprocesses:
+        wv_dir = repo / "webviews"
+        if (wv_dir / "scripts/check-refresh-exports.mjs").is_file() and shutil.which("node"):
+            tasks.append((
+                "webviews:check:refresh-exports",
+                lambda wv_dir=wv_dir, files_for_env=web_changed: _run_scoped_webviews_check(
                     "webviews:check:refresh-exports",
-                    lambda: [run_subprocess_check(
-                        "webviews:check:refresh-exports",
-                        ["node", "scripts/check-refresh-exports.mjs"],
-                        wv_dir,
-                        "move non-component exports out of `.tsx` into a sibling `.ts` file",
-                        timeout,
-                    )],
-                ))
-            if (wv_dir / "scripts/check-surface-bypass.ts").is_file() and shutil.which("bun"):
-                tasks.append((
+                    ["node", "scripts/check-refresh-exports.mjs"],
+                    wv_dir,
+                    "move non-component exports out of `.tsx` into a sibling `.ts` file",
+                    files_for_env,
+                ),
+            ))
+        if (wv_dir / "scripts/check-surface-bypass.ts").is_file() and shutil.which("bun"):
+            tasks.append((
+                "webviews:check:surface-bypass",
+                lambda wv_dir=wv_dir, files_for_env=web_changed: _run_scoped_webviews_check(
                     "webviews:check:surface-bypass",
-                    lambda: [run_subprocess_check(
-                        "webviews:check:surface-bypass",
-                        ["bun", "scripts/check-surface-bypass.ts"],
-                        wv_dir,
-                        "use `<Tooltip>` / design-system surfaces instead of native `title=` or browser dialogs",
-                        timeout,
-                    )],
-                ))
-            if (wv_dir / "scripts/check-fixed-waits.ts").is_file() and shutil.which("bun"):
-                tasks.append((
+                    ["bun", "scripts/check-surface-bypass.ts"],
+                    wv_dir,
+                    "use `<Tooltip>` / design-system surfaces instead of native `title=` or browser dialogs",
+                    files_for_env,
+                ),
+            ))
+        if (wv_dir / "scripts/check-fixed-waits.ts").is_file() and shutil.which("bun"):
+            tasks.append((
+                "webviews:check:fixed-waits",
+                lambda wv_dir=wv_dir, files_for_env=web_changed: _run_scoped_webviews_check(
                     "webviews:check:fixed-waits",
-                    lambda: [run_subprocess_check(
-                        "webviews:check:fixed-waits",
-                        ["bun", "scripts/check-fixed-waits.ts"],
-                        wv_dir,
-                        "replace fixed setTimeout/sleep waits with condition-based waits",
-                        timeout,
-                    )],
-                ))
-            motion = repo / "scripts/cmux-next/gen-motion-scale.py"
-            if motion.is_file() and any("motion" in p.lower() or "token" in p.lower() for p in web_files):
-                tasks.append((
+                    ["bun", "scripts/check-fixed-waits.ts"],
+                    wv_dir,
+                    "replace fixed setTimeout/sleep waits with condition-based waits",
+                    files_for_env,
+                ),
+            ))
+
+    if web_files and run_subprocesses:
+        motion = repo / "scripts/cmux-next/gen-motion-scale.py"
+        if motion.is_file() and any("motion" in p.lower() or "token" in p.lower() for p in web_files):
+            tasks.append((
+                "webviews:motion-scale",
+                lambda: [run_subprocess_check(
                     "webviews:motion-scale",
-                    lambda: [run_subprocess_check(
-                        "webviews:motion-scale",
-                        [sys.executable, "-I", str(motion), "--check"],
-                        repo,
-                        "regenerate motion tokens: `python3 scripts/cmux-next/gen-motion-scale.py`",
-                        timeout,
-                    )],
-                ))
+                    [sys.executable, "-I", str(motion), "--check"],
+                    repo,
+                    "regenerate motion tokens: `python3 scripts/cmux-next/gen-motion-scale.py`",
+                    timeout,
+                )],
+            ))
 
     if rust_files:
         tasks.append(("rust:panic-ratchet", lambda: [check_rust_panic_ratchet(repo, base, rust_files, read_added)]))

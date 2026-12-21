@@ -14,9 +14,10 @@
  * one. A broken checker (an exception while scanning) also exits nonzero.
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import { changedWebviewsFileStates } from "./changed-files-scope.mjs";
 import {
   isNumericLiteral,
   isStringLiteral,
@@ -1153,6 +1154,58 @@ export function shrinkAllowlist(allowlist: AllowlistEntry[], stale: AllowlistEnt
 }
 
 const WORKER_TAG = "check-ui-review";
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-ui-review.ts",
+  "webviews/scripts/ui-review-allowlist.jsonl",
+  "webviews/scripts/oxcAst.ts",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
+
+export interface UiReviewScope {
+  existingFiles: string[];
+  allowlistFiles: Set<string>;
+}
+
+function isUiReviewTarget(relFromWebviews: string): boolean {
+  if (!relFromWebviews.startsWith("src/")) return false;
+  if (EXCLUDED.test(relFromWebviews)) return false;
+  return SOURCE_EXTENSIONS.has(extname(relFromWebviews));
+}
+
+/**
+ * Under `CMUX_WEB_LINT_CHANGED_FILES`, return the changed `src/` targets to scan and the set of
+ * `webviews/`-relative paths whose allowlist entries must be checked, or `null` for a full scan.
+ *
+ * Falls back to a full scan if any global input changed, if any `.xcstrings` file under `webviews/src/`
+ * changed (translations affect copy rules across untouched `.ts`/`.tsx` callers), or if any changed
+ * path under `webviews/` is a non-regular file or unreadable.
+ */
+export function changedUiReviewScope(listPath: string | undefined): UiReviewScope | null {
+  const states = changedWebviewsFileStates(listPath, GLOBAL_INPUTS);
+  if (states === null) return null;
+  if (states.repoPaths.some((rel) => rel.startsWith("webviews/src/") && rel.endsWith(".xcstrings"))) {
+    return null;
+  }
+  const existingRel = states.existing.filter(isUiReviewTarget);
+  const missingRel = states.missing.filter(isUiReviewTarget);
+  return {
+    existingFiles: existingRel.map((rel) => join(WEBVIEWS, rel)),
+    allowlistFiles: new Set([...existingRel, ...missingRel]),
+  };
+}
+
+function xcstringsFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== "node_modules" && entry.name !== "generated") xcstringsFiles(full, out);
+      continue;
+    }
+    if (entry.name.endsWith(".xcstrings") && !EXCLUDED.test(full)) out.push(full);
+  }
+  return out;
+}
 
 function scanUiReviewBatch(
   batch: readonly IndexedItem<string>[],
@@ -1208,10 +1261,50 @@ export async function scanTreeAsync(root = SOURCE_ROOT, allowlist = loadAllowlis
   return classifyFindings(findings, allowlist);
 }
 
+export async function scanScopedAsync(
+  scope: UiReviewScope,
+  allowlist = loadAllowlist(),
+  root = SOURCE_ROOT,
+): Promise<ScanResult> {
+  // Always keep allowlist rows whose target file is gone on disk (even if the caller omitted
+  // deleted paths via `--diff-filter=ACMRT`), so deleting a file with a failing allowlist row
+  // still fails cleanly without scanning untouched files.
+  const scopedAllowlist = allowlist.filter(
+    (entry) => scope.allowlistFiles.has(entry.file) || !existsSync(join(WEBVIEWS, entry.file)),
+  );
+  if (scope.existingFiles.length === 0) {
+    return classifyFindings([], scopedAllowlist);
+  }
+  const translations = new Map<string, string>();
+  if (scope.existingFiles.some((file) => file.endsWith(".ts") || file.endsWith(".tsx"))) {
+    for (const file of xcstringsFiles(root)) {
+      const text = readFileSync(file, "utf8");
+      for (const [key, value] of translationMap(file, text)) translations.set(key, value);
+    }
+  }
+  const hints = computeTranslationHints(translations);
+  const workerEntries = await runOxcWorkers({
+    scriptUrl: import.meta.url,
+    tag: WORKER_TAG,
+    items: scope.existingFiles,
+    extra: { translationsEntries: [...translations.entries()], hints },
+    runInline: (batch) => scanUiReviewBatch(batch, translations, hints),
+    merge: (parts) => parts.flat(),
+  });
+  workerEntries.sort((a, b) => a[0] - b[0]);
+  const findings = workerEntries.flatMap(([, items]) => items);
+  return classifyFindings(findings, scopedAllowlist);
+}
+
 async function main(): Promise<void> {
   const allowlist = loadAllowlist();
-  const result = await scanTreeAsync(SOURCE_ROOT, allowlist);
-  if (process.argv.includes("--shrink-allowlist")) {
+  const shrinkMode = process.argv.includes("--shrink-allowlist");
+  const scoped = shrinkMode ? null : changedUiReviewScope(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const result =
+    scoped !== null
+      ? await scanScopedAsync(scoped, allowlist, SOURCE_ROOT)
+      : await scanTreeAsync(SOURCE_ROOT, allowlist);
+  if (shrinkMode) {
     const kept = shrinkAllowlist(allowlist, result.staleAllowlist);
     writeFileSync(ALLOWLIST, kept.map((entry) => JSON.stringify(entry)).join("\n") + (kept.length ? "\n" : ""));
     console.log(
@@ -1233,9 +1326,15 @@ async function main(): Promise<void> {
   }
   const counts = new Map<Rule, number>();
   for (const item of result.findings) counts.set(item.rule, (counts.get(item.rule) ?? 0) + 1);
-  console.log(
-    `ui-review: scanned ${result.findings.length} finding(s); ${result.newFindings.length} new; ${result.staleAllowlist.length} stale baseline`,
-  );
+  if (scoped !== null) {
+    console.log(
+      `ui-review: scanned ${result.findings.length} finding(s) (scoped: ${scoped.existingFiles.length} file(s)); ${result.newFindings.length} new; ${result.staleAllowlist.length} stale baseline`,
+    );
+  } else {
+    console.log(
+      `ui-review: scanned ${result.findings.length} finding(s); ${result.newFindings.length} new; ${result.staleAllowlist.length} stale baseline`,
+    );
+  }
   for (const [rule, count] of counts) console.log(`  ${rule}: ${count}`);
   // Copy and row rules warn and never fail. FAILING_RULES fail on a new finding or a stale entry;
   // an exception from scanTree() is a broken checker and fails too.

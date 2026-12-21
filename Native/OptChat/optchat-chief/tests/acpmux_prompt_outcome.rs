@@ -1,7 +1,7 @@
 //! A Chief command can finish while the daemon is restarting. Ask for the
 //! saved outcome using only its original identity, even after a second loss.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
