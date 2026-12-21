@@ -1,0 +1,142 @@
+// Pattern source: CmuxMetalTranscript/Sources/CmuxMetalTranscript/TranscriptSurface.swift (feat-cmux-next-metal-transcript):
+// what the Mac and phone views share, so the views only turn platform events into calls on this.
+import CmuxMetalListCore
+import CoreGraphics
+import Foundation
+import Metal
+import QuartzCore
+
+/// What the Mac and phone views share: the engine (rows, layout cache, motion, drag geometry), the renderer, and
+/// the redraw bookkeeping. Also usable headless: `renderImage` draws rows offscreen (tests, previews).
+public final class ListSurface {
+    public let engine: ListLayoutEngine
+    let renderer: ListRenderer
+    public var stats: ListFrameStats { renderer.stats }
+    /// Set while a bench or a gesture moves the list, so frame statistics count presented frames.
+    public var inMotion = false
+    /// After each drawn frame (accessibility, the host's overlays).
+    public var onFrame: ((ListFrame) -> Void)?
+    public private(set) var scale: CGFloat
+
+    /// Nil when the device has no Metal.
+    public init?(presenter: ListRowPresenter, motion: ListMotion = .default, scale: CGFloat,
+                 fonts: ListFontRegistry = ListFontRegistry()) {
+        guard let renderer = ListRenderer(fonts: fonts, scale: scale) else { return nil }
+        self.renderer = renderer
+        self.scale = scale
+        engine = ListLayoutEngine(presenter: presenter, motion: motion, fonts: fonts)
+        renderer.debugOverlay = ProcessInfo.processInfo.environment["CMUX_METAL_LIST_DEBUG"] == "1"
+    }
+
+    /// The clear colour; nil (the default) is transparent, for a list over a material.
+    public var backgroundColor: ListColor? {
+        get { renderer.background }
+        set { renderer.background = newValue; engine.setNeedsDisplay() }
+    }
+
+    /// The Mac's font smoothing (AppKit's text weight); off on iOS. A change rasterizes glyphs again.
+    public var fontSmoothing: Bool {
+        get { renderer.atlas.fontSmoothing }
+        set {
+            guard newValue != renderer.atlas.fontSmoothing else { return }
+            renderer.atlas.fontSmoothing = newValue
+            renderer.atlas.reset()
+            engine.setNeedsDisplay()
+        }
+    }
+
+    /// Row bounds and synchronous layouts drawn over the list (`CMUX_METAL_LIST_DEBUG=1`).
+    public var debugOverlay: Bool {
+        get { renderer.debugOverlay }
+        set { renderer.debugOverlay = newValue; engine.setNeedsDisplay() }
+    }
+
+    /// SF Symbol rasterizer (the hosts set the platform's).
+    var symbolSource: ((ListSymbol, CGFloat) -> CGImage?)? {
+        get { renderer.atlas.symbolSource }
+        set { renderer.atlas.symbolSource = newValue }
+    }
+
+    /// A host image for `image(_:in:)` primitives by key (nil removes it).
+    public func setImage(_ image: CGImage?, forKey key: String) {
+        renderer.atlas.setImage(image, forKey: key)
+        engine.setNeedsDisplay()
+    }
+
+    func configure(_ layer: CAMetalLayer) { renderer.configure(layer) }
+
+    public func setScale(_ newScale: CGFloat) {
+        guard newScale != scale else { return }
+        scale = newScale
+        engine.setViewport(width: engine.width, height: engine.viewportHeight, scale: newScale)
+    }
+
+    /// Whether a frame is due: something changed or moves.
+    public var wantsFrame: Bool { engine.needsDisplay || engine.isAnimating || inMotion }
+
+    /// Draws a frame when one is due. Returns whether it drew.
+    @discardableResult
+    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval) -> Bool {
+        guard wantsFrame else { return false }
+        let started = CACurrentMediaTime()
+        let frame = engine.frame(at: now)
+        renderer.draw(frame, layer: layer, scale: scale, started: started, active: inMotion)
+        onFrame?(frame)
+        return true
+    }
+
+    // MARK: Offscreen
+
+    /// Draws the current frame (or `frame`) offscreen at the surface's scale, as a CGImage (sRGB, premultiplied).
+    public func renderImage(_ frame: ListFrame? = nil) -> CGImage? {
+        let frame = frame ?? engine.frame(at: engine.now)
+        let width = Int((frame.viewportSize.width * scale).rounded()), height = Int((frame.viewportSize.height * scale).rounded())
+        guard let texture = renderer.renderOffscreen(frame, pixelWidth: width, pixelHeight: height, scale: scale) else {
+            return nil
+        }
+        return Self.image(texture)
+    }
+
+    /// One row drawn alone at its own size (a context menu's preview, a drag image).
+    public func renderRow(_ id: String) -> CGImage? {
+        guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return nil }
+        var alone = row
+        alone.origin = .zero
+        alone.opacity = 1
+        alone.scale = 1
+        alone.isLifted = false
+        alone.under = []
+        var frame = ListFrame()
+        frame.rows = [alone]
+        frame.time = engine.now
+        frame.viewportSize = CGSize(width: row.display.key.width, height: row.display.height)
+        return renderImage(frame)
+    }
+
+    /// Reads a BGRA texture back into a CGImage.
+    static func image(_ texture: MTLTexture) -> CGImage? {
+        let width = texture.width, height = texture.height, rowBytes = width * 4
+        var bytes = [UInt8](repeating: 0, count: rowBytes * height)
+        texture.getBytes(&bytes, bytesPerRow: rowBytes, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                       space: ListGlyphAtlas.sRGB,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue
+                           | CGBitmapInfo.byteOrder32Little.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    // MARK: Bench
+
+    /// Starts recording a bench phase.
+    public func beginPhase() {
+        stats.begin(counters: engine.counters)
+        inMotion = true
+    }
+
+    /// Ends a bench phase into `record`.
+    public func endPhase(into record: inout ListBenchRecord, refreshInterval: Double) {
+        inMotion = false
+        stats.end(into: &record, refreshInterval: refreshInterval, counters: engine.counters)
+    }
+}

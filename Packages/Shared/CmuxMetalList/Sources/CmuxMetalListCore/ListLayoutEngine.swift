@@ -1,0 +1,1150 @@
+import CoreGraphics
+import Foundation
+
+/// A row as one frame draws it: its display list, where it is in the viewport, and the motion applied to it.
+public struct ListVisibleRow {
+    public var id: String
+    /// The row's index among the shown rows; nil for a row animating out (a ghost).
+    public var index: Int?
+    public var row: ListRow?
+    public var display: ListRowDisplay
+    /// Top-left in viewport points, motion included.
+    public var origin: CGPoint
+    public var opacity: CGFloat
+    /// Scale about the row's centre.
+    public var scale: CGFloat
+    /// Per-primitive motion by tag (a chevron mid-turn, a badge fading in).
+    public var overrides: [ListTag: ListPrimitiveOverride]
+    /// Tagged primitives the row's last layout no longer has, fading out (`display` is their old display).
+    public var fadingOut: [ListFadingPrimitive]
+    /// Tags the host hides (the title under a rename field).
+    public var hidden: Set<ListTag>
+    public var isLifted: Bool
+    /// Drawn under the row in row coordinates (the lifted row's shadow).
+    public var under: [ListDrawItem]
+
+    public var frame: CGRect {
+        CGRect(x: origin.x, y: origin.y, width: display.key.width, height: display.height)
+    }
+}
+
+/// Motion on one tagged primitive, added to what the layout says.
+public struct ListPrimitiveOverride: Sendable {
+    public var dx: CGFloat = 0
+    public var dy: CGFloat = 0
+    public var rotation: CGFloat = 0
+    /// Multiplies the primitive's opacity.
+    public var opacity: CGFloat = 1
+}
+
+/// A primitive of an earlier layout fading out.
+public struct ListFadingPrimitive {
+    public var display: ListRowDisplay
+    public var item: Int
+    public var opacity: CGFloat
+}
+
+/// A highlight placed in the viewport.
+public struct ListPlacedHighlight {
+    public var kind: ListHighlightKind
+    public var rowID: String
+    public var highlight: ListHighlight
+    public var opacity: CGFloat
+}
+
+/// One frame's worth of drawing.
+public struct ListFrame {
+    public var rows: [ListVisibleRow] = []
+    /// Drawn under the rows.
+    public var highlights: [ListPlacedHighlight] = []
+    /// The scroll offset drawn (rubber band included).
+    public var offset: Double = 0
+    public var contentHeight: Double = 0
+    public var viewportSize: CGSize = .zero
+    public var time: Double = 0
+    /// Shown rows the frame had no display for: 0 by construction, counted to prove it.
+    public var blankRows = 0
+    /// Rows the frame looked at (its cost; independent of the list's length).
+    public var visitedRows = 0
+    /// Rows laid out on the main thread for this frame because the background had not reached them.
+    public var syncLayouts = 0
+    /// Whether a spinner is on screen (the frame loop keeps running).
+    public var hasSpinner = false
+
+    public init() {}
+}
+
+/// Counters a bench reads.
+public struct ListEngineCounters: Sendable {
+    public var rowsLaidOut = 0
+    public var syncLayouts = 0
+    public var backgroundLayouts = 0
+    public var blankFrames = 0
+    public var frames = 0
+    public var snapshotsApplied = 0
+}
+
+/// The list without any view: the snapshot, the row layout cache, virtualization over a Fenwick index of heights,
+/// motion (FLIP for rows that move, fades for rows that come and go, per-primitive motion for tagged parts),
+/// highlights, scroll anchoring and drag geometry. Main thread only; rows lay out on a background queue when the
+/// presenter allows it. Hosts (`MetalListView`) feed it events and draw its `ListFrame`s.
+public final class ListLayoutEngine {
+    public let presenter: ListRowPresenter
+    public let fonts: ListFontRegistry
+    public var motion: ListMotion
+    public weak var dragDelegate: ListDragDelegate?
+
+    public private(set) var snapshot = ListSnapshot()
+    public private(set) var items: [ListItem] = []
+    private var indexByID: [String: Int] = [:]
+    private var geometry = Geometry()
+    private var cache: [String: ListRowDisplay] = [:]
+
+    public private(set) var width: CGFloat = 0
+    public private(set) var scale: CGFloat = 2
+    public private(set) var appearance = ListAppearance()
+    public private(set) var viewportHeight: Double = 0
+    public var scroller = ListScroller()
+    /// Points laid out (not drawn) beyond each edge, as a fraction of the viewport.
+    public var overscan: Double = 0.5
+    /// How far ahead (screens) the background lays rows out.
+    public var prefetchScreens: Double = 2
+    /// Lays rows out on a background queue before they are needed (when the presenter allows it).
+    public var backgroundLayout: Bool
+    /// Rows kept laid out at most; the farthest from the viewport go first.
+    public var cacheLimit = 2_000
+    /// Space above the first row and below the last.
+    public var contentInsetTop: Double = 0 { didSet { geometry.insetTop = contentInsetTop; contentSizeChanged() } }
+    public var contentInsetBottom: Double = 0 { didSet { contentSizeChanged() } }
+
+    public private(set) var selection: Set<String> = []
+    public private(set) var hoveredID: String?
+    public private(set) var pressedID: String?
+    public private(set) var renamingID: String?
+    /// The window is not key: rows draw their inactive state.
+    public var isInactive = false { didSet { if isInactive != oldValue { stateChanged(nil) } } }
+    private var hidden: [String: Set<ListTag>] = [:]
+
+    public private(set) var now: Double = 0
+    public private(set) var counters = ListEngineCounters()
+    public private(set) var needsDisplay = true
+    /// The background laid a row out, or something else changed while no frame was asked for: the host wakes its
+    /// display link.
+    public var onNeedsDisplay: (() -> Void)?
+
+    // Motion state.
+    private var rowMotion: [String: RowMotion] = [:]
+    private var ghosts: [Ghost] = []
+    private var selectionShift = (x: ListAnimatedValue(0), y: ListAnimatedValue(0), w: ListAnimatedValue(0),
+                                  h: ListAnimatedValue(0))
+    private var hoverFade: [String: ListAnimatedValue] = [:]
+    /// Ids drawn by the last frame, with their viewport y (FLIP's "first").
+    private var lastDrawn: [String: Double] = [:]
+    public private(set) var lastFrame = ListFrame()
+
+    // Drag.
+    private var drag: DragState?
+    private var settle: (id: String, viewportY: Double, scale: Double)?
+
+    private let queue = DispatchQueue(label: "cmux.metal-list.layout", qos: .userInitiated)
+    private var inFlight: Set<String> = []
+
+    public init(presenter: ListRowPresenter, motion: ListMotion = .default, fonts: ListFontRegistry = ListFontRegistry()) {
+        self.presenter = presenter
+        self.motion = motion
+        self.fonts = fonts
+        backgroundLayout = presenter.layoutIsThreadSafe
+    }
+
+    // MARK: Geometry
+
+    struct Geometry {
+        var heights = ListHeightIndex()
+        var insetTop: Double = 0
+        var drag: (index: Int, height: Double, gap: Int?)?
+
+        /// A row's slot top in content coordinates (the drag's removal and gap included).
+        func top(_ index: Int) -> Double {
+            var y = heights.top(index)
+            if let drag {
+                if index > drag.index { y -= drag.height }
+                let remaining = index < drag.index ? index : index - 1
+                if let gap = drag.gap, remaining >= gap { y += drag.height }
+            }
+            return y + insetTop
+        }
+    }
+
+    public var contentHeight: Double { geometry.heights.total + contentInsetTop + contentInsetBottom }
+
+    private func contentSizeChanged() {
+        scroller.contentHeight = contentHeight
+        setNeedsDisplay()
+    }
+
+    public func setNeedsDisplay() {
+        if !needsDisplay {
+            needsDisplay = true
+            onNeedsDisplay?()
+        }
+    }
+
+    /// The viewport's size and the screen's scale. A new width or scale lays rows out again (lazily: the visible
+    /// ones first).
+    public func setViewport(width: CGFloat, height: Double, scale: CGFloat) {
+        let relayout = width != self.width || scale != self.scale
+        self.width = width
+        self.scale = scale
+        viewportHeight = height
+        scroller.viewportHeight = height
+        if relayout { reestimateHeights() }
+        setNeedsDisplay()
+    }
+
+    /// A new appearance (dark mode, Dynamic Type, contrast) lays every row out again.
+    public func setAppearance(_ appearance: ListAppearance) {
+        guard appearance != self.appearance else { return }
+        self.appearance = appearance
+        reestimateHeights()
+        setNeedsDisplay()
+    }
+
+    /// Every row is laid out again (the presenter's look changed).
+    public func invalidateAllRows() {
+        cache.removeAll(keepingCapacity: true)
+        reestimateHeights()
+        setNeedsDisplay()
+    }
+
+    /// Lays these rows out again (their look changed without their content hash changing).
+    public func invalidateRows(_ ids: [String]) {
+        for id in ids { cache[id] = nil }
+        setNeedsDisplay()
+    }
+
+    private func reestimateHeights() {
+        let anchor = anchorRow()
+        var heights: [Double] = []
+        heights.reserveCapacity(items.count)
+        for item in items {
+            let key = layoutKey(item.row)
+            if let display = cache[item.row.id], display.key == key {
+                heights.append(Double(display.height))
+            } else {
+                heights.append(Double(presenter.estimatedHeight(for: item.row, context: context(for: item.row))))
+            }
+        }
+        geometry.heights.rebuild(heights)
+        contentSizeChanged()
+        restoreAnchor(anchor)
+    }
+
+    // MARK: Layout
+
+    public func context(for row: ListRow) -> ListLayoutContext {
+        ListLayoutContext(width: width, scale: scale, appearance: appearance, state: state(of: row.id), fonts: fonts)
+    }
+
+    public func state(of id: String) -> ListRowState {
+        var state: ListRowState = []
+        if selection.contains(id) { state.insert(.selected) }
+        if hoveredID == id { state.insert(.hovered) }
+        if pressedID == id { state.insert(.pressed) }
+        if renamingID == id { state.insert(.renaming) }
+        if drag?.id == id { state.insert(.lifted) }
+        if let target = drag?.target, target.intoRowID == id { state.insert(.dropTarget) }
+        if isInactive { state.insert(.inactive) }
+        return state
+    }
+
+    func layoutKey(_ row: ListRow) -> ListLayoutKey {
+        ListLayoutKey(contentHash: row.contentHash, width: width, scale: scale, appearance: appearance,
+                      state: state(of: row.id))
+    }
+
+    /// Lays out one row now (the presenter, on this thread).
+    public static func layout(_ row: ListRow, presenter: ListRowPresenter, context: ListLayoutContext)
+        -> ListRowDisplay {
+        var builder = ListDisplayBuilder(context: context)
+        let height = presenter.layout(row, into: &builder)
+        let key = ListLayoutKey(contentHash: row.contentHash, width: context.width, scale: context.scale,
+                                appearance: context.appearance, state: context.state)
+        return builder.finish(key: key, height: max(0, height))
+    }
+
+    /// The row's display for the current key, laying it out on this thread when the cache has none.
+    @discardableResult
+    func display(at index: Int, sync: inout Int) -> ListRowDisplay {
+        let row = items[index].row
+        let key = layoutKey(row)
+        if let cached = cache[row.id], cached.key == key { return cached }
+        let display = Self.layout(row, presenter: presenter, context: context(for: row))
+        counters.rowsLaidOut += 1
+        sync += 1
+        install(display, id: row.id, index: index, animated: false)
+        return display
+    }
+
+    /// The display of a row by id, if laid out for the current key.
+    public func cachedDisplay(_ id: String) -> ListRowDisplay? {
+        guard let index = indexByID[id] else { return nil }
+        let display = cache[id]
+        return display?.key == layoutKey(items[index].row) ? display : nil
+    }
+
+    /// Puts a new display in the cache. A height change moves the rows below (callers keep the anchor row still).
+    private func install(_ display: ListRowDisplay, id: String, index: Int, animated: Bool) {
+        let old = cache[id]
+        cache[id] = display
+        if let old, animated { animatePrimitives(id: id, from: old, to: display) }
+        let height = Double(display.height)
+        guard height != geometry.heights.height(index) else { return }
+        geometry.heights.set(index, height)
+        scroller.contentHeight = contentHeight
+    }
+
+    // MARK: Snapshots
+
+    /// Shows `snapshot`. Rows keep their identity by id: with `animated`, rows that moved spring from where they
+    /// were drawn to their new slots, new rows fade and slide in, removed rows fade out where they were, and
+    /// tagged primitives of changed rows animate (a collapsing group's chevron, a new badge).
+    public func apply(_ snapshot: ListSnapshot, animated: Bool) {
+        counters.snapshotsApplied += 1
+        let oldGeometry = geometry
+        let oldIndex = indexByID
+        let oldOffset = scroller.offset
+        let anchor = anchorRow()
+        let oldMotion = rowMotion.mapValues { $0.dy.value }
+        // A drop in progress (the host applies the moved rows from `listPerformDrop`): the new layout has no gap.
+        if settle != nil {
+            drag = nil
+            geometry.drag = nil
+        }
+
+        self.snapshot = snapshot
+        items = snapshot.flattened()
+        var newIndex: [String: Int] = [:]
+        newIndex.reserveCapacity(items.count)
+        for (index, item) in items.enumerated() { newIndex[item.row.id] = index }
+        indexByID = newIndex
+        if let lifted = drag {
+            if let index = newIndex[lifted.id] { drag?.index = index } else { drag = nil }
+        }
+        if selection.contains(where: { newIndex[$0] == nil }) { selection = selection.filter { newIndex[$0] != nil } }
+        if let hovered = hoveredID, newIndex[hovered] == nil { hoveredID = nil }
+
+        // Heights: a row laid out at this width keeps its height (rows on screen whose content changed are laid out
+        // again below; others when they next show, keeping the anchor), the rest estimate.
+        var heights: [Double] = []
+        heights.reserveCapacity(items.count)
+        for item in items {
+            if let display = cache[item.row.id], display.key.width == width, display.key.scale == scale,
+               display.key.appearance == appearance {
+                heights.append(Double(display.height))
+            } else {
+                heights.append(Double(presenter.estimatedHeight(for: item.row, context: context(for: item.row))))
+            }
+        }
+        geometry.heights.rebuild(heights)
+        if let state = drag {
+            let gap = state.gap.map { min($0, max(0, items.count - 1)) }
+            drag?.gap = gap
+            geometry.drag = (state.index, state.height, gap)
+        } else {
+            geometry.drag = nil
+        }
+        // Rows on screen whose content changed lay out now, so their new heights move their neighbours in this same
+        // animation and their tagged primitives animate from the old layout.
+        var sync = 0
+        for id in lastDrawn.keys {
+            guard let index = newIndex[id] else { continue }
+            let row = items[index].row
+            if let cached = cache[id], cached.key != layoutKey(row) {
+                let display = Self.layout(row, presenter: presenter, context: context(for: row))
+                counters.rowsLaidOut += 1
+                sync += 1
+                cache[id] = display
+                if animated { animatePrimitives(id: id, from: cached, to: display) }
+                geometry.heights.set(index, Double(display.height))
+            }
+        }
+        counters.syncLayouts += sync
+        scroller.contentHeight = contentHeight
+
+        // Keep the person's place: the first row they saw stays where it was (unless they were at the top).
+        if let anchor, oldOffset > scroller.minOffset + 0.5, let index = newIndex[anchor.id] {
+            scroller.shift(by: geometry.top(index) - anchor.top)
+        }
+        let newOffset = scroller.offset
+        let settling = settle
+        settle = nil
+
+        if !animated || motion.reducedOrNone {
+            rowMotion.removeAll()
+            ghosts.removeAll()
+            dropRemovedFromCache(newIndex)
+            if let settling { stateChanged(settling.id) }
+            if drag != nil { updateDropTarget() }
+            setNeedsDisplay()
+            return
+        }
+
+        // FLIP: every row drawn before, or due on screen now, starts where it was drawn.
+        let range = visibleRange(offset: newOffset)
+        var candidates = Set(lastDrawn.keys)
+        for index in range { candidates.insert(items[index].row.id) }
+        let limit = viewportHeight + 200
+        for id in candidates {
+            guard let index = newIndex[id], drag?.id != id, settling?.id != id else { continue }
+            let newY = geometry.top(index) - newOffset
+            if let old = oldIndex[id] {
+                let oldY = oldGeometry.top(old) + (oldMotion[id] ?? 0) - oldOffset
+                // A row from far away enters from just past the edge, not from thousands of points out.
+                let delta = min(max(oldY - newY, -limit - newY), limit + viewportHeight - newY)
+                if abs(delta) < 0.25 { continue }
+                var state = rowMotion[id] ?? RowMotion()
+                state.dy.animate(from: delta, curve: motion.move, now: now)
+                rowMotion[id] = state
+            } else if range.contains(index) {
+                var state = rowMotion[id] ?? RowMotion()
+                state.opacity.animate(from: 0, curve: motion.insert, now: now)
+                if motion.insertOffset != 0 { state.dy.animate(from: Double(motion.insertOffset), curve: motion.insert, now: now) }
+                if motion.insertScale != 1 { state.scale.animate(from: Double(motion.insertScale), curve: motion.insert, now: now) }
+                rowMotion[id] = state
+            }
+        }
+        // Rows that left fade out where they were drawn.
+        for (id, drawnY) in lastDrawn where newIndex[id] == nil {
+            guard let display = cache[id] else { continue }
+            var ghost = Ghost(id: id, display: display, contentY: drawnY + newOffset)
+            ghost.opacity.animate(to: 0, curve: motion.remove, now: now)
+            if motion.removeOffset != 0 { ghost.dy.animate(to: Double(motion.removeOffset), curve: motion.remove, now: now) }
+            ghosts.append(ghost)
+            rowMotion[id] = nil
+        }
+        dropRemovedFromCache(newIndex)
+        if let settling, let index = newIndex[settling.id] {
+            startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
+            stateChanged(settling.id)
+        }
+        if drag != nil { updateDropTarget() }
+        setNeedsDisplay()
+    }
+
+    private func dropRemovedFromCache(_ index: [String: Int]) {
+        if cache.count > items.count + 64 { cache = cache.filter { index[$0.key] != nil } }
+        rowMotion = rowMotion.filter { index[$0.key] != nil }
+    }
+
+    private func anchorRow() -> (id: String, top: Double)? {
+        guard !items.isEmpty, viewportHeight > 0 else { return nil }
+        let offset = scroller.offset
+        let (index, _) = geometry.heights.block(at: max(0, offset - contentInsetTop))
+        var candidate = index
+        // The first row whose bottom is below the top edge (and not the lifted one).
+        while candidate < items.count, geometry.top(candidate) + geometry.heights.height(candidate) <= offset
+            || drag?.index == candidate {
+            candidate += 1
+        }
+        guard candidate < items.count else { return nil }
+        return (items[candidate].row.id, geometry.top(candidate))
+    }
+
+    private func restoreAnchor(_ anchor: (id: String, top: Double)?) {
+        guard let anchor, scroller.offset > scroller.minOffset + 0.5, let index = indexByID[anchor.id] else { return }
+        scroller.shift(by: geometry.top(index) - anchor.top)
+    }
+
+    // MARK: Row state
+
+    public func setSelection(_ ids: Set<String>, animated: Bool) {
+        guard ids != selection else { return }
+        let old = selection
+        // The highlight springs from the old row's highlight to the new one's (single selection).
+        if animated, old.count == 1, ids.count == 1, let from = old.first, let to = ids.first,
+           let fromRect = highlightRect(.selection, id: from), let toRect = highlightRect(.selection, id: to) {
+            selectionShift.x.animate(from: Double(fromRect.minX - toRect.minX), curve: motion.selection, now: now)
+            selectionShift.y.animate(from: Double(fromRect.minY - toRect.minY), curve: motion.selection, now: now)
+            selectionShift.w.animate(from: Double(fromRect.width - toRect.width), curve: motion.selection, now: now)
+            selectionShift.h.animate(from: Double(fromRect.height - toRect.height), curve: motion.selection, now: now)
+        } else {
+            selectionShift = (ListAnimatedValue(0), ListAnimatedValue(0), ListAnimatedValue(0), ListAnimatedValue(0))
+        }
+        selection = ids
+        for id in old.symmetricDifference(ids) { stateChanged(id) }
+    }
+
+    public func setHovered(_ id: String?) {
+        guard id != hoveredID else { return }
+        let old = hoveredID
+        hoveredID = id
+        if let old {
+            var fade = hoverFade[old] ?? ListAnimatedValue(1)
+            fade.animate(to: 0, curve: motion.hover, now: now)
+            hoverFade[old] = fade
+            stateChanged(old)
+        }
+        if let id {
+            var fade = hoverFade[id] ?? ListAnimatedValue(0)
+            fade.animate(to: 1, curve: motion.hover, now: now)
+            hoverFade[id] = fade
+            stateChanged(id)
+        }
+    }
+
+    public func setPressed(_ id: String?) {
+        guard id != pressedID else { return }
+        let old = pressedID
+        pressedID = id
+        stateChanged(old)
+        stateChanged(id)
+    }
+
+    /// The host overlays a text field on `id` (nil: rename ended). The row lays out with `.renaming`.
+    public func setRenaming(_ id: String?) {
+        guard id != renamingID else { return }
+        let old = renamingID
+        renamingID = id
+        stateChanged(old)
+        stateChanged(id)
+    }
+
+    /// Hides tagged primitives or named text of a row (the title under a rename field).
+    public func setHidden(tags: Set<ListTag>, names: Set<String> = [], forRow id: String) {
+        let all = tags.union(names.map(ListTag.text))
+        if all.isEmpty { hidden[id] = nil } else { hidden[id] = all }
+        setNeedsDisplay()
+    }
+
+    /// A row's state changed: it lays out again (animating its tagged primitives) at the next frame.
+    private func stateChanged(_ id: String?) {
+        if let id, lastDrawn[id] != nil, let index = indexByID[id] {
+            let row = items[index].row
+            if let cached = cache[id], cached.key != layoutKey(row) {
+                let display = Self.layout(row, presenter: presenter, context: context(for: row))
+                counters.rowsLaidOut += 1
+                install(display, id: id, index: index, animated: true)
+            }
+        }
+        setNeedsDisplay()
+    }
+
+    // MARK: Per-primitive motion
+
+    private func animatePrimitives(id: String, from old: ListRowDisplay, to new: ListRowDisplay) {
+        let curve = motion.primitive
+        guard old.key.width == new.key.width, old.key.scale == new.key.scale, curve != .none else { return }
+        var oldTagged: [ListTag: Int] = [:]
+        for (index, item) in old.items.enumerated() where item.tag != .none && oldTagged[item.tag] == nil {
+            oldTagged[item.tag] = index
+        }
+        var newTagged: [ListTag: Int] = [:]
+        for (index, item) in new.items.enumerated() where item.tag != .none && newTagged[item.tag] == nil {
+            newTagged[item.tag] = index
+        }
+        guard !oldTagged.isEmpty || !newTagged.isEmpty else { return }
+        var state = rowMotion[id] ?? RowMotion()
+        for (tag, newItem) in newTagged {
+            var primitive = state.primitives[tag] ?? PrimitiveMotion()
+            let target = new.items[newItem]
+            if let oldItem = oldTagged[tag] {
+                let source = old.items[oldItem]
+                let dx = Double(source.frame.minX - target.frame.minX) + primitive.dx.value
+                let dy = Double(source.frame.minY - target.frame.minY) + primitive.dy.value
+                let turn = Double(source.rotation - target.rotation) + primitive.rotation.value
+                let fade = Double(source.opacity / max(0.0001, target.opacity)) * primitive.opacity.value
+                if abs(dx) > 0.01 { primitive.dx.animate(from: dx, curve: curve, now: now) }
+                if abs(dy) > 0.01 { primitive.dy.animate(from: dy, curve: curve, now: now) }
+                if abs(turn) > 0.0001 { primitive.rotation.animate(from: turn, curve: curve, now: now) }
+                if abs(fade - 1) > 0.001, target.opacity > 0 { primitive.opacity.animate(from: min(1, fade), curve: curve, now: now) }
+            } else {
+                primitive.opacity.animate(from: 0, curve: curve, now: now)
+            }
+            if primitive.isAnimating { state.primitives[tag] = primitive }
+        }
+        for (tag, oldItem) in oldTagged where newTagged[tag] == nil {
+            var fading = FadingPrimitive(display: old, item: oldItem)
+            fading.opacity.animate(to: 0, curve: curve, now: now)
+            state.fading.append(fading)
+        }
+        rowMotion[id] = state
+    }
+
+    // MARK: Frames
+
+    /// Whether something moves on its own (the frame loop must keep running): motion, or a spinner on screen.
+    public var isAnimating: Bool { hasMotion || lastFrame.hasSpinner }
+
+    /// Whether rows, primitives, highlights or the scroll offset are mid-animation (spinners aside).
+    public var hasMotion: Bool {
+        !rowMotion.isEmpty || !ghosts.isEmpty || scroller.isAnimating || !hoverFade.isEmpty
+            || selectionShift.x.isAnimating || selectionShift.y.isAnimating || selectionShift.w.isAnimating
+            || selectionShift.h.isAnimating || drag?.isAnimating == true
+    }
+
+    /// Advances motion to `now` (seconds, any monotonic clock).
+    public func advance(to time: Double) {
+        // Events arrive between display-link ticks whose times are a frame ahead: never step back.
+        guard time > now else { return }
+        now = time
+        scroller.step(now: now)
+        for (id, var state) in rowMotion {
+            if state.step(to: now) { rowMotion[id] = state } else { rowMotion[id] = nil }
+        }
+        ghosts = ghosts.compactMap { ghost in
+            var ghost = ghost
+            ghost.dy.step(to: now)
+            return ghost.opacity.step(to: now) ? ghost : nil
+        }
+        for (id, var fade) in hoverFade {
+            // Settled fades drop out: a hovered row then shows its highlight fully, others none.
+            if fade.step(to: now) { hoverFade[id] = fade } else { hoverFade[id] = nil }
+        }
+        selectionShift.x.step(to: now)
+        selectionShift.y.step(to: now)
+        selectionShift.w.step(to: now)
+        selectionShift.h.step(to: now)
+        drag?.step(to: now)
+    }
+
+    /// The visible rows' indices for an offset (viewport plus overscan), on the target layout.
+    func visibleRange(offset: Double, overscanFraction: Double? = nil) -> Range<Int> {
+        guard !items.isEmpty, viewportHeight > 0 else { return 0..<0 }
+        let pad = viewportHeight * (overscanFraction ?? overscan) + (drag?.height ?? 0)
+        let top = max(0, offset - pad - contentInsetTop)
+        let bottom = offset + viewportHeight + pad - contentInsetTop
+        let first = geometry.heights.block(at: top).index
+        let last = geometry.heights.block(at: max(top, bottom)).index
+        return first..<min(items.count, last + 1)
+    }
+
+    /// Builds the frame for `time`: advances motion, lays out what is about to show (on this thread only what the
+    /// background has not done), and places every drawn row.
+    public func frame(at time: Double) -> ListFrame {
+        advance(to: time)
+        needsDisplay = false
+        counters.frames += 1
+        var frame = ListFrame()
+        frame.time = now
+        frame.viewportSize = CGSize(width: width, height: viewportHeight)
+        var sync = 0
+
+        // Lay out the overscanned range; settle the offset if estimates above the anchor turned exact.
+        var range = visibleRange(offset: scroller.offset)
+        for _ in 0..<3 {
+            let anchor = anchorRow()
+            for index in range { display(at: index, sync: &sync) }
+            if let anchor, let index = indexByID[anchor.id] {
+                let moved = geometry.top(index) - anchor.top
+                if abs(moved) > 0.01 { scroller.shift(by: moved) }
+            }
+            let next = visibleRange(offset: scroller.offset)
+            if next == range { break }
+            range = next
+        }
+        frame.offset = scroller.offset
+        frame.contentHeight = contentHeight
+        let offset = scroller.offset
+        frame.visitedRows = range.count
+
+        // Ghosts first (under everything), then rows, then the lifted row.
+        for ghost in ghosts {
+            let y = ghost.contentY + ghost.dy.value - offset
+            guard y + Double(ghost.display.height) > 0, y < viewportHeight else { continue }
+            frame.rows.append(ListVisibleRow(
+                id: ghost.id, index: nil, row: nil, display: ghost.display, origin: CGPoint(x: 0, y: y),
+                opacity: CGFloat(ghost.opacity.value), scale: 1, overrides: [:], fadingOut: [], hidden: [],
+                isLifted: false, under: []))
+        }
+        var drawn: [String: Double] = [:]
+        var placed = Set<String>()
+        func place(_ index: Int) {
+            let item = items[index]
+            let id = item.row.id
+            guard !placed.contains(id), drag?.id != id else { return }
+            guard let display = cache[id] else {
+                frame.blankRows += 1
+                return
+            }
+            let state = rowMotion[id]
+            let y = geometry.top(index) - offset + (state?.dy.value ?? 0)
+            guard y + Double(display.height) > 0, y < viewportHeight else { return }
+            placed.insert(id)
+            drawn[id] = y
+            var visible = ListVisibleRow(
+                id: id, index: index, row: item.row, display: display, origin: CGPoint(x: 0, y: y),
+                opacity: CGFloat(state?.opacity.value ?? 1), scale: CGFloat(state?.scale.value ?? 1),
+                overrides: [:], fadingOut: [], hidden: hidden[id] ?? [],
+                isLifted: false, under: [])
+            if let state {
+                for (tag, primitive) in state.primitives {
+                    visible.overrides[tag] = ListPrimitiveOverride(
+                        dx: CGFloat(primitive.dx.value), dy: CGFloat(primitive.dy.value),
+                        rotation: CGFloat(primitive.rotation.value), opacity: CGFloat(primitive.opacity.value))
+                }
+                visible.fadingOut = state.fading.map {
+                    ListFadingPrimitive(display: $0.display, item: $0.item, opacity: CGFloat($0.opacity.value))
+                }
+            }
+            if display.hasSpinner { frame.hasSpinner = true }
+            frame.rows.append(visible)
+        }
+        for index in range { place(index) }
+        // Rows mid-move whose slot is off screen but which are still drawn on it.
+        for id in rowMotion.keys where !placed.contains(id) {
+            guard let index = indexByID[id] else { continue }
+            if cache[id] == nil { display(at: index, sync: &sync) }
+            place(index)
+        }
+        if let lifted = drag, let index = indexByID[lifted.id] {
+            let display = self.display(at: index, sync: &sync)
+            let y = lifted.pointer.y - lifted.grab.y
+            let scale = CGFloat(lifted.scale.value)
+            var row = ListVisibleRow(
+                id: lifted.id, index: index, row: items[index].row, display: display,
+                origin: CGPoint(x: lifted.pointer.x - lifted.grab.x, y: y), opacity: CGFloat(lifted.opacity.value),
+                scale: scale, overrides: [:], fadingOut: [], hidden: hidden[lifted.id] ?? [],
+                isLifted: true, under: [])
+            let shadow = motion.liftShadow
+            let strength = Float(lifted.shadow.value)
+            if strength > 0.001 {
+                var item = ListDrawItem(kind: .shadow,
+                                        frame: CGRect(x: 0, y: shadow.offsetY, width: width, height: display.height),
+                                        color: shadow.color.withAlpha(shadow.color.a * strength))
+                item.radius = shadow.radius
+                item.blur = shadow.blur
+                row.under = [item]
+            }
+            if display.hasSpinner { frame.hasSpinner = true }
+            frame.rows.append(row)
+        }
+        frame.highlights = placeHighlights(frame.rows)
+        frame.syncLayouts = sync
+        counters.syncLayouts += sync
+        if frame.blankRows > 0 { counters.blankFrames += 1 }
+        lastDrawn = drawn
+        lastFrame = frame
+        trimCache(around: range)
+        if backgroundLayout { prefetch(around: range) }
+        return frame
+    }
+
+    private func placeHighlights(_ rows: [ListVisibleRow]) -> [ListPlacedHighlight] {
+        var placed: [ListPlacedHighlight] = []
+        for row in rows where row.index != nil {
+            guard let item = row.row else { continue }
+            let size = CGSize(width: row.display.key.width, height: row.display.height)
+            let context = self.context(for: item)
+            let hover = hoverFade[row.id]?.value ?? (hoveredID == row.id ? 1 : 0)
+            if hover > 0.001, !row.isLifted,
+               var highlight = presenter.highlight(.hover, for: item, size: size, context: context) {
+                highlight.frame = highlight.frame.offsetBy(dx: row.origin.x, dy: row.origin.y)
+                placed.append(ListPlacedHighlight(kind: .hover, rowID: row.id, highlight: highlight,
+                                                  opacity: CGFloat(hover) * row.opacity))
+            }
+            if selection.contains(row.id), !row.isLifted,
+               var highlight = presenter.highlight(.selection, for: item, size: size, context: context) {
+                var frame = highlight.frame.offsetBy(dx: row.origin.x, dy: row.origin.y)
+                if selection.count == 1 {
+                    frame.origin.x += CGFloat(selectionShift.x.value)
+                    frame.origin.y += CGFloat(selectionShift.y.value)
+                    frame.size.width += CGFloat(selectionShift.w.value)
+                    frame.size.height += CGFloat(selectionShift.h.value)
+                }
+                highlight.frame = frame
+                placed.append(ListPlacedHighlight(kind: .selection, rowID: row.id, highlight: highlight,
+                                                  opacity: row.opacity))
+            }
+            if drag?.target?.intoRowID == row.id,
+               var highlight = presenter.highlight(.dropTarget, for: item, size: size, context: context) {
+                highlight.frame = highlight.frame.offsetBy(dx: row.origin.x, dy: row.origin.y)
+                placed.append(ListPlacedHighlight(kind: .dropTarget, rowID: row.id, highlight: highlight, opacity: 1))
+            }
+        }
+        return placed
+    }
+
+    /// A highlight's rect in viewport coordinates for a drawn row.
+    private func highlightRect(_ kind: ListHighlightKind, id: String) -> CGRect? {
+        guard let row = lastFrame.rows.first(where: { $0.id == id && $0.index != nil }), let item = row.row,
+              let highlight = presenter.highlight(kind, for: item,
+                                                  size: CGSize(width: row.display.key.width, height: row.display.height),
+                                                  context: context(for: item)) else { return nil }
+        return highlight.frame.offsetBy(dx: row.origin.x, dy: row.origin.y)
+    }
+
+    private func trimCache(around range: Range<Int>) {
+        guard cache.count > cacheLimit else { return }
+        let keepFrom = max(0, range.lowerBound - cacheLimit / 4), keepTo = min(items.count, range.upperBound + cacheLimit / 4)
+        cache = cache.filter { entry in
+            guard let index = indexByID[entry.key] else { return false }
+            return index >= keepFrom && index < keepTo
+        }
+    }
+
+    // MARK: Background layout
+
+    private func prefetch(around range: Range<Int>) {
+        guard !items.isEmpty, viewportHeight > 0 else { return }
+        let ahead = viewportHeight * prefetchScreens
+        let top = geometry.heights.block(at: max(0, scroller.offset - ahead - contentInsetTop)).index
+        let bottom = geometry.heights.block(at: scroller.offset + viewportHeight + ahead).index
+        var jobs: [(ListRow, ListLayoutContext)] = []
+        // Nearest first: below the viewport, then above.
+        let order = Array(range.upperBound..<min(items.count, bottom + 1))
+            + Array((top..<range.lowerBound).reversed())
+        for index in order {
+            let row = items[index].row
+            guard !inFlight.contains(row.id) else { continue }
+            let key = layoutKey(row)
+            if let cached = cache[row.id], cached.key == key { continue }
+            inFlight.insert(row.id)
+            jobs.append((row, context(for: row)))
+            if jobs.count >= 48 { break }
+        }
+        guard !jobs.isEmpty else { return }
+        let presenter = presenter
+        queue.async { [weak self] in
+            let displays = jobs.map { (row: $0.0, display: Self.layout($0.0, presenter: presenter, context: $0.1)) }
+            DispatchQueue.main.async {
+                self?.landBackground(displays)
+            }
+        }
+    }
+
+    private func landBackground(_ displays: [(row: ListRow, display: ListRowDisplay)]) {
+        var landed = false
+        let anchor = anchorRow()
+        defer { if landed { restoreAnchor(anchor) } }
+        for (row, display) in displays {
+            inFlight.remove(row.id)
+            guard let index = indexByID[row.id], items[index].row.contentHash == row.contentHash,
+                  display.key == layoutKey(items[index].row) else { continue }
+            if let cached = cache[row.id], cached.key == display.key { continue }
+            counters.rowsLaidOut += 1
+            counters.backgroundLayouts += 1
+            install(display, id: row.id, index: index, animated: false)
+            landed = true
+        }
+        if landed { setNeedsDisplay() }
+    }
+
+    // MARK: Scrolling
+
+    public var offset: Double { scroller.offset }
+
+    /// Sets the offset as UIScrollView reports it (overscroll included).
+    public func setOffset(_ offset: Double) {
+        guard offset != scroller.offset else { return }
+        scroller.setOffset(offset)
+        setNeedsDisplay()
+    }
+
+    public func scroll(by delta: Double, phase: ListScrollPhase) {
+        scroller.scroll(by: delta, phase: phase, now: now, spring: motion.scroll)
+        setNeedsDisplay()
+    }
+
+    public enum ScrollPosition: Sendable { case top, center, bottom, nearest }
+
+    /// Scrolls so `id` shows (nil: not in the list).
+    @discardableResult
+    public func scrollToRow(_ id: String, position: ScrollPosition = .nearest, animated: Bool) -> Bool {
+        guard let index = indexByID[id] else { return false }
+        let top = geometry.top(index), height = geometry.heights.height(index)
+        let target: Double
+        switch position {
+        case .top: target = top
+        case .center: target = top + height / 2 - viewportHeight / 2
+        case .bottom: target = top + height - viewportHeight
+        case .nearest:
+            if top < scroller.offset { target = top } else if top + height > scroller.offset + viewportHeight {
+                target = top + height - viewportHeight
+            } else { return true }
+        }
+        scroller.scroll(to: target, animated: animated && !motion.reducedOrNone, now: now, spring: motion.scroll)
+        setNeedsDisplay()
+        return true
+    }
+
+    // MARK: Hit testing
+
+    public func index(of id: String) -> Int? { indexByID[id] }
+    public func item(_ id: String) -> ListItem? { indexByID[id].map { items[$0] } }
+
+    /// The row drawn at a viewport point (the lifted row and rows fading out are not hit).
+    public func row(at point: CGPoint) -> ListVisibleRow? {
+        lastFrame.rows.last { $0.index != nil && !$0.isLifted && $0.frame.contains(point) }
+    }
+
+    /// The named region of a row at a viewport point.
+    public func region(at point: CGPoint) -> (row: ListVisibleRow, region: ListHitRegion)? {
+        guard let row = row(at: point) else { return nil }
+        let local = CGPoint(x: point.x - row.origin.x, y: point.y - row.origin.y)
+        guard let region = row.display.regions.last(where: { $0.frame.contains(local) }) else { return nil }
+        return (row, region)
+    }
+
+    /// A named text frame of a row in viewport coordinates (where the host's rename field goes).
+    public func textFrame(_ name: String, ofRow id: String) -> CGRect? {
+        guard let row = lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
+              let frame = row.display.textFrames[name] else { return nil }
+        return frame.offsetBy(dx: row.origin.x, dy: row.origin.y)
+    }
+
+    /// Every drawn row's frame in viewport coordinates, in list order (accessibility).
+    public var drawnRows: [ListVisibleRow] {
+        lastFrame.rows.filter { $0.index != nil }.sorted { ($0.index ?? 0) < ($1.index ?? 0) }
+    }
+
+    // MARK: Drag
+
+    struct DragState {
+        var id: String
+        var index: Int
+        var height: Double
+        /// Where in the row the pointer holds it, and the pointer, viewport coordinates.
+        var grab: CGPoint
+        var pointer: CGPoint
+        var target: ListDropTarget?
+        /// Where the gap is open (an index into the rows without the dragged one): the last accepted slot.
+        var gap: Int?
+        var scale = ListAnimatedValue(1)
+        var opacity = ListAnimatedValue(1)
+        var shadow = ListAnimatedValue(0)
+
+        var isAnimating: Bool { scale.isAnimating || opacity.isAnimating || shadow.isAnimating }
+        mutating func step(to now: Double) {
+            scale.step(to: now)
+            opacity.step(to: now)
+            shadow.step(to: now)
+        }
+    }
+
+    public var isDragging: Bool { drag != nil }
+    /// The pointer of the drag in progress (viewport coordinates).
+    public var dragPointer: CGPoint? { drag?.pointer }
+    public var draggedRowID: String? { drag?.id }
+    public var dropTarget: ListDropTarget? { drag?.target }
+
+    /// Lifts the row at `point` (viewport). Returns false when there is none or the host refuses.
+    @discardableResult
+    public func beginDrag(rowID id: String, at point: CGPoint) -> Bool {
+        guard drag == nil, let index = indexByID[id], let drawn = lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else {
+            return false
+        }
+        let row = items[index].row
+        guard dragDelegate?.listCanDrag(row) ?? row.isDraggable else { return false }
+        let captured = capturePositions()
+        var state = DragState(id: id, index: index, height: geometry.heights.height(index),
+                              grab: CGPoint(x: point.x - drawn.origin.x, y: point.y - drawn.origin.y), pointer: point)
+        state.scale.animate(to: Double(motion.liftScale), curve: motion.lift, now: now)
+        state.opacity.animate(to: Double(motion.liftOpacity), curve: motion.lift, now: now)
+        state.shadow.animate(to: 1, curve: motion.lift, now: now)
+        // The gap stays where the row was until the pointer proposes another slot.
+        state.gap = index
+        drag = state
+        rowMotion[id] = nil
+        geometry.drag = (index, state.height, index)
+        stateChanged(id)
+        flip(from: captured)
+        return true
+    }
+
+    /// Moves the lifted row's pointer (viewport). Returns the drop target it now proposes (nil: none).
+    @discardableResult
+    public func moveDrag(to point: CGPoint) -> ListDropTarget? {
+        guard var state = drag else { return nil }
+        state.pointer = point
+        drag = state
+        updateDropTarget()
+        setNeedsDisplay()
+        return drag?.target
+    }
+
+    /// One frame of autoscroll while dragging (the pointer near or past an edge). Returns whether it scrolled.
+    @discardableResult
+    public func autoscroll(frameSeconds: Double) -> Bool {
+        guard let state = drag else { return false }
+        let velocity = Double(ListDragMath.autoscrollVelocity(pointerY: state.pointer.y,
+                                                               viewportHeight: CGFloat(viewportHeight)))
+        guard velocity != 0 else { return false }
+        let before = scroller.offset
+        let target = min(max(before + velocity * frameSeconds, scroller.minOffset), scroller.maxOffset)
+        guard target != before else { return false }
+        scroller.shift(by: target - before)
+        updateDropTarget()
+        setNeedsDisplay()
+        return true
+    }
+
+    /// The proposal under the lifted row's centre, on the layout without the dragged row (so the gap opening never
+    /// moves the proposal under a still pointer).
+    public func proposal(forDraggedCenterY viewportY: Double) -> (proposal: ListDropProposal, overIndex: Int)? {
+        guard let state = drag, items.count > 1 else { return nil }
+        let y = viewportY + scroller.offset - contentInsetTop
+        let dragTop = geometry.heights.top(state.index)
+        // Rows after the dragged one sit `height` higher without it.
+        var original = y >= dragTop ? y + state.height : y
+        original = min(max(0, original), max(0, geometry.heights.total - 0.001))
+        var index = geometry.heights.block(at: original).index
+        if index == state.index { index = min(items.count - 1, index + 1) }
+        if index == state.index { return nil }
+        let top = geometry.heights.top(index)
+        let height = max(1, geometry.heights.height(index))
+        let fraction = CGFloat((original - top) / height)
+        let item = items[index]
+        let region = ListDragMath.region(fraction: fraction, acceptsInto: item.row.acceptsInto)
+        let remaining = index < state.index ? index : index - 1
+        return (ListDropProposal(rowID: item.row.id, region: region), remaining)
+    }
+
+    private func updateDropTarget() {
+        guard let state = drag else { return }
+        let center = Double(state.pointer.y - state.grab.y) + state.height / 2
+        var target: ListDropTarget?
+        if let (proposal, _) = proposal(forDraggedCenterY: center) {
+            let dragged = items[state.index]
+            if let overIndex = indexByID[proposal.rowID] {
+                let accepted = dragDelegate.map { $0.listValidateDrop(proposal, dragging: dragged, over: items[overIndex]) }
+                    ?? proposal
+                if let accepted, let acceptedIndex = indexByID[accepted.rowID], acceptedIndex != state.index {
+                    let remaining = acceptedIndex < state.index ? acceptedIndex : acceptedIndex - 1
+                    let previousIndex = remaining - 1 < state.index ? remaining - 1 : remaining
+                    let previous = previousIndex >= 0 && previousIndex != state.index ? items[previousIndex] : nil
+                    target = ListDragMath.target(for: accepted, overIndex: remaining, over: items[acceptedIndex],
+                                                 previous: previous)
+                }
+            }
+        }
+        guard target != state.target else { return }
+        let captured = capturePositions()
+        let oldInto = state.target?.intoRowID
+        drag?.target = target
+        // A refused place keeps the gap at the last accepted slot (dropping there cancels).
+        if let target { drag?.gap = target.insertionIndex }
+        geometry.drag = (state.index, state.height, drag?.gap)
+        if let oldInto { stateChanged(oldInto) }
+        if let into = target?.intoRowID { stateChanged(into) }
+        flip(from: captured)
+    }
+
+    /// Ends the drag. With `drop` and an accepted target the host's `listPerformDrop` runs (and is expected to
+    /// apply the moved snapshot, during which the row settles into its new slot); otherwise the row settles back.
+    public func endDrag(drop: Bool) {
+        guard let state = drag else { return }
+        let row = items[state.index].row
+        settle = (state.id, Double(state.pointer.y - state.grab.y), state.scale.value)
+        if drop, let target = state.target {
+            dragDelegate?.listPerformDrop(row, at: target)
+        } else {
+            dragDelegate?.listDragCancelled(row)
+        }
+        // No snapshot came (cancelled, refused, or the host applies one later): the row settles back now.
+        guard let pending = settle else { return }
+        settle = nil
+        let captured = capturePositions()
+        drag = nil
+        geometry.drag = nil
+        if let index = indexByID[pending.id] {
+            startSettle(id: pending.id, index: index, fromViewportY: pending.viewportY, scale: pending.scale)
+        }
+        stateChanged(state.id)
+        if let into = state.target?.intoRowID { stateChanged(into) }
+        flip(from: captured)
+    }
+
+    private func startSettle(id: String, index: Int, fromViewportY: Double, scale: Double) {
+        var state = rowMotion[id] ?? RowMotion()
+        let newY = geometry.top(index) - scroller.offset
+        state.dy.animate(from: fromViewportY - newY, curve: motion.settle, now: now)
+        if scale != 1 { state.scale.animate(from: scale, curve: motion.settle, now: now) }
+        rowMotion[id] = state
+    }
+
+    /// The viewport y of every drawn row as drawn now (FLIP's "first").
+    private func capturePositions() -> [String: Double] {
+        var positions: [String: Double] = [:]
+        for row in lastFrame.rows where row.index != nil && !row.isLifted {
+            guard let index = indexByID[row.id] else { continue }
+            positions[row.id] = geometry.top(index) - scroller.offset + (rowMotion[row.id]?.dy.value ?? 0)
+        }
+        return positions
+    }
+
+    /// Animates every captured row from its captured position to its slot now (FLIP's "invert, play").
+    private func flip(from captured: [String: Double]) {
+        for (id, oldY) in captured {
+            guard let index = indexByID[id], drag?.id != id else { continue }
+            let newY = geometry.top(index) - scroller.offset
+            let delta = oldY - newY
+            if abs(delta) < 0.25 && rowMotion[id] == nil { continue }
+            var state = rowMotion[id] ?? RowMotion()
+            state.dy.animate(from: delta, curve: motion.move, now: now)
+            rowMotion[id] = state
+        }
+        setNeedsDisplay()
+    }
+
+}
+
+// MARK: - Motion records
+
+struct PrimitiveMotion {
+    var dx = ListAnimatedValue(0)
+    var dy = ListAnimatedValue(0)
+    var rotation = ListAnimatedValue(0)
+    var opacity = ListAnimatedValue(1)
+
+    var isAnimating: Bool { dx.isAnimating || dy.isAnimating || rotation.isAnimating || opacity.isAnimating }
+
+    mutating func step(to now: Double) -> Bool {
+        dx.step(to: now)
+        dy.step(to: now)
+        rotation.step(to: now)
+        opacity.step(to: now)
+        return isAnimating
+    }
+}
+
+struct FadingPrimitive {
+    var display: ListRowDisplay
+    var item: Int
+    var opacity = ListAnimatedValue(1)
+}
+
+struct RowMotion {
+    var dy = ListAnimatedValue(0)
+    var opacity = ListAnimatedValue(1)
+    var scale = ListAnimatedValue(1)
+    var primitives: [ListTag: PrimitiveMotion] = [:]
+    var fading: [FadingPrimitive] = []
+
+    /// Returns whether anything still moves.
+    mutating func step(to now: Double) -> Bool {
+        var moving = dy.step(to: now)
+        moving = opacity.step(to: now) || moving
+        moving = scale.step(to: now) || moving
+        for (tag, var primitive) in primitives {
+            if primitive.step(to: now) { primitives[tag] = primitive; moving = true } else { primitives[tag] = nil }
+        }
+        fading = fading.compactMap { fading in
+            var fading = fading
+            return fading.opacity.step(to: now) ? fading : nil
+        }
+        return moving || !fading.isEmpty
+    }
+}
+
+struct Ghost {
+    var id: String
+    var display: ListRowDisplay
+    var contentY: Double
+    var opacity = ListAnimatedValue(1)
+    var dy = ListAnimatedValue(0)
+}
+
+extension ListMotion {
+    /// Reduce Motion, or every curve off: changes jump.
+    var reducedOrNone: Bool { reduced || (move == .none && insert == .none && remove == .none) }
+}

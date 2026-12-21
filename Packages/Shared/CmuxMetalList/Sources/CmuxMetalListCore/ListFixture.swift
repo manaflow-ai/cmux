@@ -3,11 +3,11 @@ import Foundation
 /// The workspace lists both benches load: the same rows on the Mac sidebar and the iPhone Workspaces list, old view
 /// and Metal view, so every number compares like with like. Deterministic: a size and a seed give the same rows.
 public struct ListFixture: Equatable, Sendable {
-    public enum Status: String, Codable, Equatable, Sendable, CaseIterable {
+    public enum Status: String, Codable, Hashable, Sendable, CaseIterable {
         case idle, working, needsYou, failed, done
     }
 
-    public struct Group: Equatable, Sendable {
+    public struct Group: Hashable, Sendable {
         public var id: String
         public var name: String
         /// 0 ..< 8: the group's tint slot.
@@ -15,7 +15,7 @@ public struct ListFixture: Equatable, Sendable {
         public var collapsed: Bool
     }
 
-    public struct Workspace: Equatable, Sendable {
+    public struct Workspace: Hashable, Sendable {
         public var id: String
         public var title: String
         /// The second line: a branch, a folder or the last agent line.
