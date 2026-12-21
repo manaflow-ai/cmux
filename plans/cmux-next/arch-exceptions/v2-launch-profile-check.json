@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-21",
+  "row": "blocking_allow_escapes",
+  "allow": 1,
+  "why": "Launch needs the route before it selects the first window. With no prior v2 evidence, check only metadata for the saved sidebar and cmux.json, at most two known paths. No file contents are read.",
+  "author": "lucasr1b",
+  "owner": "lucasr1b",
+  "receipt": "Review (Codex launch recovery reviewer): SHIP at f9c1a3e3d3487ae251c9ee6471fd4aa5df3f4687",
+  "expiry": "2027-03-20"
+}
