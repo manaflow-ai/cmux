@@ -22,6 +22,19 @@ use super::*;
 /// withdrawals, cancels, a host's exit), so this looks rather than waits on one signal.
 const TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
+impl Session {
+    /// A pending ask the agent waits on: any but an async question
+    /// (`questions::is_async`), which leaves the agent working.
+    pub(crate) fn has_blocking_permissions(&self) -> bool {
+        self.permissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .values()
+            .any(|p| !crate::questions::is_async(&p.request))
+    }
+}
+
 /// The text of a prompt's text blocks, trimmed.
 fn words(blocks: &[Value]) -> String {
     let parts: Vec<&str> =
