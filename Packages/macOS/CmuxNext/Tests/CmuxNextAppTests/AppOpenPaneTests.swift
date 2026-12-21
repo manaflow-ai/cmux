@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextApps
 @testable import CmuxNextDaemon
