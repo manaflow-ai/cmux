@@ -1,0 +1,35 @@
+/* Share the editor's text origin. Only characters already typed can wrap. */
+.nt-field.acpmux-md-field:has(> .cmux-onb-prompt) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.nt-field.acpmux-md-field:has(> .cmux-onb-prompt) > :is(.acpmux-md-root, .acpmux-md-standin, .cmux-onb-prompt) {
+  grid-area: 1 / 1;
+}
+.nt-field.acpmux-md-field:has(> .cmux-onb-prompt:not(:empty)) > :not(.cmux-onb-prompt) {
+  visibility: hidden;
+}
+.cmux-onb-prompt {
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The original replay grew into the space below the editor at the first wrap. */
+.nt-input[data-split] .cmux-onb-prompt {
+  margin-block-end: calc(-1 * var(--ds-space-fixed-2) * var(--nt-density));
+}
+/* Draw a caret without taking up any space at a line break. */
+.cmux-onb-prompt:not(:empty)::after {
+  content: "";
+  position: absolute;
+  width: 1.5px;
+  height: 1.15em;
+  margin-block-start: calc((1lh - 1.15em) / 2);
+  background: var(--cmux-caret, currentColor);
+  animation: cmux-onb-caret 900ms step-end infinite;
+}
+@keyframes cmux-onb-caret {
+  50% {
+    opacity: 0.15;
+  }
+}
