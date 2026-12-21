@@ -5233,3 +5233,577 @@
 :root[data-settings-look="refined"] .settings .models-row-plan[data-out] {
   color: var(--danger);
 }
+
+/* ── Visual thumbnail pickers (VisualChoiceEditor) ─────────────────────────── */
+:root[data-settings-look="refined"] .settings .vchoice-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .vchoice-opt {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-1);
+  color: var(--polish-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--weight-regular);
+  user-select: none;
+  cursor: default;
+}
+
+:root[data-settings-look="refined"] .settings .vchoice-box {
+  inline-size: 56px;
+  height: 32px;
+  border-radius: var(--ds-radius-md);
+  border: 1.5px solid var(--look-control-line);
+  background: color-mix(in srgb, var(--polish-ink) 4%, var(--polish-base));
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    transform var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .vchoice-opt:hover:not([data-on]) .vchoice-box {
+    border-color: var(--polish-muted);
+  }
+
+  :root[data-settings-look="refined"] .settings .vchoice-opt:hover:not([data-on]) {
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .vchoice-opt:active .vchoice-box {
+  /* pressed-state: tactile visual thumbnail press feedback */
+  transform: scale(0.96);
+}
+
+:root[data-settings-look="refined"] .settings .vchoice-opt[data-on] {
+  color: var(--polish-ink);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .vchoice-opt[data-on] .vchoice-box {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .vchoice-opt:has(.crafted-sr-radio:focus-visible) .vchoice-box {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: 2px;
+}
+
+:root[data-settings-look="refined"] .settings .vchoice-label {
+  white-space: nowrap;
+}
+
+/* Interface theme mini-window thumbnails (System, Light, Dark) */
+:root[data-settings-look="refined"] .settings .vc-mode {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--ds-space-1);
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mode-light {
+  background: var(--look-bg-11);
+  color: var(--look-ink-12);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mode-dark {
+  background: var(--look-bg-13);
+  color: var(--look-ink-14);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mode-system {
+  background: var(--look-bg-15);
+  color: var(--look-ink-14);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mode-dots {
+  display: flex;
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .vc-dot {
+  inline-size: 3px;
+  block-size: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 38%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mode-body {
+  flex: 1;
+  display: flex;
+  gap: var(--ds-space-1);
+  min-height: 0;
+}
+
+:root[data-settings-look="refined"] .settings .vc-mode-rail {
+  inline-size: 14px;
+  block-size: 100%;
+  border-radius: var(--grid-half-step);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mode-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .vc-line {
+  display: block;
+  inline-size: 100%;
+  block-size: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 28%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-line-short {
+  inline-size: 62%;
+  opacity: 0.7;
+}
+
+/* Material finish swatches (Frosted, Glass, Clear, None) */
+:root[data-settings-look="refined"] .settings .vc-mat {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-none {
+  background: var(--look-bg-18);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-frosted {
+  /* glass-opaque-allow: miniature material swatch illustration, not a glass overlay */
+  background: color-mix(in srgb, var(--polish-ink) 14%, var(--polish-base));
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-glass {
+  /* glass-opaque-allow: miniature material swatch illustration, not a glass overlay */
+  background: var(--look-bg-19);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-glass-clear {
+  /* glass-opaque-allow: miniature material swatch illustration, not a glass overlay */
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 42%, var(--polish-base)),
+    color-mix(in srgb, var(--polish-ink) 22%, var(--polish-base))
+  );
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-pane {
+  display: block;
+  inline-size: 100%;
+  block-size: 14px;
+  border-radius: 4px;
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-none .vc-mat-pane {
+  background: var(--look-bg-20);
+  border: 1px solid var(--look-border-21);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-frosted .vc-mat-pane {
+  background: color-mix(in srgb, var(--polish-base) 76%, var(--polish-ink));
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 22%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-glass .vc-mat-pane {
+  background: var(--look-bg-22);
+  border: 1px solid var(--look-border-23);
+  box-shadow: var(--look-shadow-24);
+}
+
+:root[data-settings-look="refined"] .settings .vc-mat-glass-clear .vc-mat-pane {
+  background: color-mix(in srgb, var(--polish-ink) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 32%, transparent);
+}
+
+/* Loading indicator style glyphs */
+:root[data-settings-look="refined"] .settings .vc-ind-svg {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ind-none {
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ind-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+:root[data-settings-look="refined"] .settings .vc-ind-dot-halo {
+  position: absolute;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ind-dot-core {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ind-braille {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-title);
+  line-height: 1;
+  color: var(--polish-ink);
+}
+
+/* Sidebar side & sidebar surface mini-window diagrams */
+:root[data-settings-look="refined"] .settings .vc-win {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  padding: var(--ds-space-1);
+  gap: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .vc-side-right {
+  flex-direction: row-reverse;
+}
+
+:root[data-settings-look="refined"] .settings .vc-win-rail {
+  inline-size: 16px;
+  block-size: 100%;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-win-main {
+  flex: 1;
+  block-size: 100%;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-surface-same {
+  gap: 0;
+  padding: 0;
+}
+
+:root[data-settings-look="refined"] .settings .vc-surface-same .vc-win-rail {
+  inline-size: 18px;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-right: 1px solid color-mix(in srgb, var(--polish-ink) 14%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-surface-same .vc-win-main {
+  border-radius: 0;
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .vc-surface-separate {
+  gap: 0;
+  padding: 0;
+}
+
+:root[data-settings-look="refined"] .settings .vc-surface-separate .vc-win-rail {
+  inline-size: 18px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--polish-ink) 14%, transparent);
+  border: 0;
+  border-right: 1px solid color-mix(in srgb, var(--polish-ink) 16%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-surface-separate .vc-win-main {
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Workspace color style mini workspace-row diagrams (Glass, Dot, Left Rail, Fill) */
+:root[data-settings-look="refined"] .settings .vc-ws {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  align-items: center;
+  padding: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-row {
+  inline-size: 100%;
+  block-size: 18px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: 0 var(--ds-space-1);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 12%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-bars {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-mark {
+  display: none;
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-glass .vc-ws-row {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 28%, transparent), transparent);
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-dot .vc-ws-mark {
+  display: block;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-leftRail .vc-ws-row {
+  padding-left: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-leftRail .vc-ws-mark {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  inline-size: 3px;
+  background: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-ws-fill .vc-ws-row {
+  background: color-mix(in srgb, var(--accent) 52%, var(--polish-base));
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* Tab bar position mini-window diagrams (Top, Bottom) */
+:root[data-settings-look="refined"] .settings .vc-tabpos {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--ds-space-1);
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .vc-tabpos-bottom {
+  flex-direction: column-reverse;
+}
+
+:root[data-settings-look="refined"] .settings .vc-tabbar {
+  display: flex;
+  gap: var(--grid-half-step);
+  block-size: 6px;
+}
+
+:root[data-settings-look="refined"] .settings .vc-tab {
+  flex: 1;
+  border-radius: var(--grid-half-step);
+  background: color-mix(in srgb, var(--polish-ink) 14%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-tab-on {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-tabbody {
+  flex: 1;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--polish-ink) 7%, transparent);
+}
+
+/* Window chrome style diagrams (Flat, Shell, Connected Tab Sheet) */
+:root[data-settings-look="refined"] .settings .vc-chrome {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  padding: var(--ds-space-1);
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-rail {
+  inline-size: 11px;
+  block-size: 100%;
+  border-radius: var(--grid-half-step);
+  background: color-mix(in srgb, var(--polish-ink) 10%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-tabs {
+  display: flex;
+  gap: var(--grid-half-step);
+  block-size: 6px;
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-tab {
+  inline-size: 14px;
+  border-radius: var(--grid-half-step);
+  background: color-mix(in srgb, var(--polish-ink) 14%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-tab-on {
+  background: color-mix(in srgb, var(--polish-ink) 34%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-sheet {
+  flex: 1;
+  border-radius: 4px; /* concentric-allow: a drawn sheet in the chrome diagram (an empty span), it holds no buttons */
+  background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-flat .vc-chrome-rail {
+  background: transparent;
+  border-right: 1px solid color-mix(in srgb, var(--polish-ink) 16%, transparent);
+  border-radius: 0;
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-shell {
+  background: color-mix(in srgb, var(--polish-ink) 11%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-shell .vc-chrome-sheet {
+  background: var(--polish-base);
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 18%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-connected-tab-sheet .vc-chrome-stage {
+  gap: 0;
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-connected-tab-sheet .vc-chrome-tab-on {
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in srgb, var(--polish-ink) 22%, var(--polish-base));
+}
+
+:root[data-settings-look="refined"] .settings .vc-chrome-connected-tab-sheet .vc-chrome-sheet {
+  border-radius: 0 4px 4px 4px; /* concentric-allow: a drawn sheet in the chrome diagram (an empty span), it holds no buttons */
+  background: color-mix(in srgb, var(--polish-ink) 22%, var(--polish-base));
+}
+
+/* Split sizing diagrams (Even 33/33/33 vs Halve 50/25/25) */
+:root[data-settings-look="refined"] .settings .vc-splits {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  padding: var(--ds-space-1);
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .vc-split-col {
+  block-size: 100%;
+  border-radius: var(--grid-half-step);
+  background: color-mix(in srgb, var(--polish-ink) 18%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-splits-even .vc-split-col {
+  flex: 1;
+}
+
+:root[data-settings-look="refined"] .settings .vc-splits-halve .vc-split-a {
+  flex: 2;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-splits-halve .vc-split-b,
+:root[data-settings-look="refined"] .settings .vc-splits-halve .vc-split-c {
+  flex: 1;
+}
+
+/* Chat composer shape diagrams (Rounded, Pill, Square) */
+:root[data-settings-look="refined"] .settings .vc-composer {
+  inline-size: 100%;
+  block-size: 100%;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .vc-composer-box {
+  inline-size: 100%;
+  block-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--ds-space-1);
+  background: color-mix(in srgb, var(--polish-ink) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--polish-ink) 24%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-composer-rounded .vc-composer-box {
+  border-radius: 6px;
+}
+
+:root[data-settings-look="refined"] .settings .vc-composer-pill .vc-composer-box {
+  border-radius: 999px;
+}
+
+:root[data-settings-look="refined"] .settings .vc-composer-square {
+  padding: 0;
+}
+
+:root[data-settings-look="refined"] .settings .vc-composer-square .vc-composer-box {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+:root[data-settings-look="refined"] .settings .vc-composer-text {
+  inline-size: 20px;
+  block-size: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 32%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .vc-composer-send {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+@media (max-width: 600px) {
+  :root[data-settings-look="refined"] .settings .vchoice-group {
+    justify-content: flex-start;
+  }
+}
