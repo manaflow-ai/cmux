@@ -73,11 +73,11 @@ right state.
 Two causes, both the same fact: while output streams, the page knows rows a display frame or
 more before the frame that draws them is on screen.
 
-1. **The glide aimed at the document's end.** `BottomGlide` eased the offset to
+1. **The glide aimed at the document's end.** `EdgeGlide` (then `BottomGlide`) eased the offset to
    `maxOffsetY`, which the output path grows as bytes are parsed. The frame that draws those
    rows comes a frame later, so the last steps of the glide ran past the surface's last row.
    Now a step goes no lower than the frame on screen reaches (`frameReach`,
-   `BottomGlide.stepOffset`), and the glide's end follows the bottom the way output does: the
+   `EdgeGlide.stepOffset`), and the glide's end follows the bottom the way output does: the
    page moves with the frame that draws the rows. From far up, the glide also enters in the
    transaction of the frame it waited for (`framePlaced`), not a display tick later.
 

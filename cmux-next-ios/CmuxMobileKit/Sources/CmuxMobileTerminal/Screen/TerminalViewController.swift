@@ -257,7 +257,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private(set) var started = false
     private var fling: FlingAnimator?
     /// Jump to bottom's animated scroll, while it runs (CMUX-10).
-    private var glide: BottomGlide?
+    private var glide: EdgeGlide?
     /// What the dock shows (key row, composer) and the soft keyboard's state.
     private var dock = TerminalDockVisibility()
     /// The dock while the tab zoom has the page (`TerminalZoomDock`).
@@ -3024,10 +3024,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard !model.isTUI, readingMark == nil, pendingRestore == nil, cell.height > 0 else { return }
         // Mid Jump to bottom: the reader asked for the bottom, not the row
         // the glide was passing.
-        if glide != nil {
+        if glide?.edge == .bottom {
             stopGlide(thenFollow: true)
             restoredMark = nil
             return
+        }
+        // Mid jump to the first row: the rows it was passing are where the reader is now.
+        if glide != nil {
+            stopGlide()
+            scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
         }
         guard let anchor = readingAnchor() else {
             restoredMark = nil
@@ -3872,7 +3877,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // moving the surface back up under the page (verify/terminal-scroll-flood.md: one
         // blank frame per Jump to bottom). A reader resting near the end keeps the row: those
         // are the rows they look at, whatever arrived since.
-        let wantsEnd = top >= maxTop && maxTop > 0 && (scroll.isFollowing || glide != nil)
+        let wantsEnd = top >= maxTop && maxTop > 0 && (scroll.isFollowing || glide?.edge == .bottom)
         measured("viewport-request") {
             if wantsEnd { surface.scrollToNewestRows() } else { surface.scroll(toRow: top) }
         }
@@ -4621,7 +4626,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Following (a Jump to bottom tap, typing) hides the row at once,
         // while the page may still wait for the end's frame: the composer
         // shrinks before the page lands, not in the frames after (qa11 wt-fling-b).
-        let visible = requested && !following && glide == nil
+        let visible = requested && !following && glide?.edge != .bottom
         guard model.isScrolledUp != visible else { return }
         model.isScrolledUp = visible
         probeNote("jump to bottom \(visible ? "shown" : "hidden") (state=\(scroll.state))")
@@ -4679,20 +4684,34 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// autoscroll, a reset or a full-screen app stops it (a tap does not, and
     /// opens no link while it runs); its end follows the bottom, as the
     /// direct jump did.
-    private func startGlide() {
+    private func startGlide(to edge: EdgeGlide.Edge = .bottom) {
         // The page is owned by the glide: no settle, no placement (applyScroll).
         scroll.began()
         let viewport = max(scrollView.bounds.height, 1)
-        let animator = BottomGlide(
-            scrollView: scrollView,
-            bottom: { [weak self] in self?.maxOffsetY ?? 0 },
-            reach: { [weak self] in self?.frameReach ?? .greatestFiniteMagnitude },
-            maxDistance: viewport * BottomGlide.maxViewports,
+        // To the first row, no farther than the rows a frame holds beyond the page: the frame of
+        // the first rows then covers the glide from its first step to its last.
+        let distance = edge == .bottom ? viewport * EdgeGlide.maxViewports
+            : min(viewport * EdgeGlide.maxViewports, max(cell.height, CGFloat(frameSpareRows) * cell.height))
+        let animator = EdgeGlide(
+            scrollView: scrollView, edge: edge,
+            end: { [weak self] in
+                guard let self else { return 0 }
+                return edge == .bottom ? maxOffsetY : -scrollView.contentInset.top
+            },
+            reach: { [weak self] in
+                guard let self else { return edge == .bottom ? .greatestFiniteMagnitude : -.greatestFiniteMagnitude }
+                return edge == .bottom ? frameReach : frameReachTop
+            },
+            maxDistance: distance,
             covered: { [weak self] y in self?.targetCovered(y) ?? true },
             prepare: { [weak self] y in self?.updateViewport(visibleMinY: y) })
         animator.onEnd = { [weak self] in
             guard let self, glide === animator else { return }
             glide = nil
+            if edge == .top {
+                landedAtFirstRow()
+                return
+            }
             scroll.jumpToBottom()
             // Output during the glide only grew the end (updateDocument);
             // measure it now, as a gesture's end does (settleScroll).
@@ -4710,16 +4729,64 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         glide = animator
         // The pill goes at once: the stack is laid out before the first step,
         // so the glide aims at the bottom without it.
-        setScrollButton(visible: false)
+        if edge == .bottom { setScrollButton(visible: false) }
         animator.start()
         #if DEBUG
-        sizingLog.notice("scroll: jump to bottom, glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(self.maxOffsetY), privacy: .public)")
+        sizingLog.notice("scroll: jump to \(edge == .bottom ? "bottom" : "the first row", privacy: .public), glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(edge == .bottom ? self.maxOffsetY : -self.scrollView.contentInset.top), privacy: .public)")
+        probeNote(String(format: "jump to %@: glide from %.0f", edge == .bottom ? "bottom" : "the first row", scrollView.contentOffset.y))
         #endif
+    }
+
+    /// The status bar's tap. UIKit's own scroll to the top crosses the whole session in 0.4 s
+    /// (7,000 pt in its first frame on a phone with 3,100 rows): the page was its background for
+    /// 6 frames and then 12 frames of rows that were not where they belong (Aziz, 2026-12-21).
+    /// The screen takes the page to the first row the phone holds itself, as Jump to bottom takes
+    /// it to the last: the frame of those rows first, then a short glide onto them. A
+    /// full-screen app's page has no rows above it and stays UIKit's.
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard !model.isTUI, document != nil, cell.height > 0 else { return true }
+        jumpToFirstRow()
+        return false
+    }
+
+    private func jumpToFirstRow() {
+        guard scrollView.contentOffset.y > -scrollView.contentInset.top + 0.5 else { return }
+        guard !UIAccessibility.isReduceMotionEnabled else { return scrollToTop() }
+        dropPendingRestore()
+        fling?.stop()
+        fling = nil
+        stopGlide()
+        settingOffset = true
+        scrollView.haltScrollMomentum()
+        settingOffset = false
+        startGlide(to: .top)
+    }
+
+    /// The glide to the first row ended: the page reads there, and rows older than the phone
+    /// holds are asked for as at the end of a fling into it.
+    private func landedAtFirstRow() {
+        // (The glide's own `interacting` ends as a gesture's does: reading from where the page rests.)
+        scroll.settled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY, layout: document, rowHeight: cell.height)
+        placesFromReport = false
+        if measureAfterGesture {
+            measureAfterGesture = false
+            outputSinceProbe = true
+            updateDocument()
+        }
+        if olderRowsExist { askForOlderRows("as the jump to the first row ended") }
+        placeScrollButton()
+        applyScroll()
+    }
+
+    /// The highest offset whose page the frame on screen covers from under the bar (content y):
+    /// a glide to the first row goes no higher (`EdgeGlide`).
+    private var frameReachTop: CGFloat {
+        surface.frame.minY - scrollView.contentInset.top
     }
 
     /// The lowest offset whose rows the frame on screen shows down to the composer (content y).
     /// While output streams, rows are parsed a display frame or more before the frame that draws
-    /// them is presented, so the document's end is below it (`BottomGlide`).
+    /// them is presented, so the document's end is below it (`EdgeGlide`).
     private var frameReach: CGFloat {
         surface.frame.maxY - legibleHeight
     }

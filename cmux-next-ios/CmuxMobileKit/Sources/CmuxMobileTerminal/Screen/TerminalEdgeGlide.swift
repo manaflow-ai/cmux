@@ -13,15 +13,26 @@ import UIKit
 /// show the page's background where those rows belong (Aziz, 2026-12-14: with
 /// a busy agent, every Jump to bottom ended on 4 or 5 frames of blank rows);
 /// its end follows the bottom, which waits for that frame as always.
+///
+/// The status bar's tap glides to the first row the same way (`Edge.top`; Aziz, 2026-12-21, a
+/// recording of a phone): UIKit's own scroll to the top crosses the whole session in 0.4 s
+/// (3,100 rows: 7,000 pt in its first frame), and no frame of rows can be asked for and drawn at that pace.
+/// The page was its background for 6 frames, then 12 frames of rows that were not where they
+/// belong. Mirrored: it starts `maxDistance` below the first row once those rows are drawn, and
+/// goes no higher than the frame on screen reaches.
 @MainActor
-final class BottomGlide {
+final class EdgeGlide {
+    /// Where a glide ends: the live bottom, or the first row held.
+    enum Edge { case bottom, top }
+
     /// The farthest glide, in viewports; a longer scroll starts this far up.
     static let maxViewports: CGFloat = 1.5
     static let duration: CFTimeInterval = 0.32
     static let waitFrames = 8
 
+    let edge: Edge
     private weak var scrollView: UIScrollView?
-    private let bottom: () -> CGFloat
+    private let end: () -> CGFloat
     private let reach: () -> CGFloat
     private let covered: (CGFloat) -> Bool
     private let prepare: (CGFloat) -> Void
@@ -33,10 +44,13 @@ final class BottomGlide {
     private var link: CADisplayLink?
     var onEnd: (() -> Void)?
 
-    init(scrollView: UIScrollView, bottom: @escaping () -> CGFloat, reach: @escaping () -> CGFloat, maxDistance: CGFloat,
+    /// `end`: the offset the glide lands on, read every frame. `reach`: the offset nearest `end`
+    /// whose page the frame on screen covers.
+    init(scrollView: UIScrollView, edge: Edge = .bottom, end: @escaping () -> CGFloat, reach: @escaping () -> CGFloat, maxDistance: CGFloat,
          covered: @escaping (CGFloat) -> Bool, prepare: @escaping (CGFloat) -> Void) {
         self.scrollView = scrollView
-        self.bottom = bottom
+        self.edge = edge
+        self.end = end
         self.reach = reach
         self.maxDistance = maxDistance
         self.covered = covered
@@ -46,9 +60,9 @@ final class BottomGlide {
     func start() {
         guard let scrollView else { return finish() }
         let current = scrollView.contentOffset.y
-        let end = bottom()
-        if end - current > maxDistance {
-            let entry = end - maxDistance
+        let end = end()
+        if abs(end - current) > maxDistance {
+            let entry = edge == .bottom ? end - maxDistance : end + maxDistance
             waitingFor = entry
             prepare(entry)
         } else {
@@ -87,8 +101,12 @@ final class BottomGlide {
     /// Where a step puts the page: the eased offset `aim`, no lower than the
     /// frame on screen reaches (`reach`), never back up from `current`, and
     /// never past the bottom (`end`: a `clear` mid-glide moved it up).
-    static func stepOffset(aim: CGFloat, reach: CGFloat, current: CGFloat, end: CGFloat) -> CGFloat {
-        min(end, max(current, min(aim, reach)))
+    /// To the first row, the same the other way up.
+    static func stepOffset(edge: Edge = .bottom, aim: CGFloat, reach: CGFloat, current: CGFloat, end: CGFloat) -> CGFloat {
+        switch edge {
+        case .bottom: min(end, max(current, min(aim, reach)))
+        case .top: max(end, min(current, max(aim, reach)))
+        }
     }
 
     /// A frame was presented and placed. A glide waiting for its entry's
@@ -105,7 +123,7 @@ final class BottomGlide {
         startTime = time
     }
 
-    // perf-hot: 0.1ms ios-terminal-scroll (every display frame of Jump to bottom's glide)
+    // perf-hot: 0.1ms ios-terminal-scroll (every display frame of a glide to the bottom or to the first row)
     @objc private func step(_ link: CADisplayLink) {
         guard let scrollView else { return finish() }
         if let entry = waitingFor {
@@ -118,8 +136,8 @@ final class BottomGlide {
         }
         if startTime == 0 { startTime = link.timestamp }
         let p = Self.progress(elapsed: link.targetTimestamp - startTime, duration: Self.duration)
-        let end = bottom()
-        scrollView.contentOffset.y = Self.stepOffset(aim: from + (end - from) * p, reach: reach(), current: scrollView.contentOffset.y, end: end)
+        let end = end()
+        scrollView.contentOffset.y = Self.stepOffset(edge: edge, aim: from + (end - from) * p, reach: reach(), current: scrollView.contentOffset.y, end: end)
         if p >= 1 { finish() }
     }
 }
