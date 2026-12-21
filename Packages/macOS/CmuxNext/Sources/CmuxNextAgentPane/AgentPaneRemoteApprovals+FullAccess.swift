@@ -37,6 +37,7 @@ extension AgentPaneRemoteApprovals {
     func grantFullAccess() async -> Bool {
         let restart = restart
         return await AcpmuxRemotePersonKeys.shared.authenticateAndGrantFullAccess(machine: machineID, authenticate: {
+            // keychain-prompt: consent (only the person's click on Grant Full Access runs it)
             (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Self.fullAccessReason)) == true
         }, restart: { await restart() == nil })
     }
