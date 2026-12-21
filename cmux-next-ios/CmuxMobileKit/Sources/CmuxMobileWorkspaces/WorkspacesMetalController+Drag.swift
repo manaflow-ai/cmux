@@ -68,7 +68,7 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
                 while end < order.count, case let .row(model)? = items[order[end]], model.workspace.group?.id == header.group.id { end += 1 }
                 order.insert(drag.id, at: end)
             }
-        } else if let at = Self.localIndex(of: target, drag: drag, list: order, engineItems: shownRowsWithoutDragged()) {
+        } else if let at = Self.localIndex(of: target.insertionIndex, in: target.sectionID, drag: drag, list: order, engineItems: shownRowsWithoutDragged()) {
             order.insert(drag.id, at: at)
         } else {
             order = sections[section].items
@@ -166,9 +166,9 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
     }
 
     /// The section-local slot of an engine target (an index into every shown row without the dragged one).
-    static func localIndex(of target: ListDropTarget, drag: RowDrag, list: [String], engineItems: [String]) -> Int? {
-        guard target.sectionID == drag.section else { return nil }
-        let before = engineItems.prefix(max(0, min(target.insertionIndex, engineItems.count)))
+    static func localIndex(of insertionIndex: Int, in sectionID: String, drag: RowDrag, list: [String], engineItems: [String]) -> Int? {
+        guard sectionID == drag.section else { return nil }
+        let before = engineItems.prefix(max(0, min(insertionIndex, engineItems.count)))
         let inSection = Set(list)
         return min(before.reduce(0) { $0 + (inSection.contains($1) ? 1 : 0) }, list.count)
     }
