@@ -544,6 +544,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             && scrollView.contentSize.height - surface.frame.maxY <= CGFloat(sample.spareRows) * cell.height
         sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
         sample.fingerDown = scrollView.isTracking || scrollView.panGestureRecognizer.numberOfTouches > 0
+        sample.topLift = topBounceLift
         sample.rebuilding = rebuild != nil || replayGate.isReplaying || rebuildAwaitsReport
         sample.contentMoved = probeContentMoved
         if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading || scrollView.isTracking {
@@ -4193,6 +4194,23 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// the page has been placed since.
     private var pageOutranFrame = false
 
+    /// How far up the scroll view's content is drawn from where UIKit has it (`TerminalTopBounce`).
+    private var topBounceLift: CGFloat = 0
+
+    /// A bounce past the oldest row is drawn no further than `TerminalTopBounce` lets it: everything in
+    /// the scroll view moves up by the rest. UIKit keeps the offset and its bounce.
+    private func applyTopBounce() {
+        let overshoot = -(scrollView.contentOffset.y + scrollView.contentInset.top)
+        let band = min(scrollView.bounds.height, bottomStack.frame.minY) - scrollView.contentInset.top
+        let lift = model.isTUI ? 0 : TerminalTopBounce.lift(overshoot, band: band)
+        guard abs(lift - topBounceLift) > 0.01 else { return }
+        topBounceLift = lift
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scrollView.layer.sublayerTransform = lift > 0 ? CATransform3DMakeTranslation(0, -lift, 0) : CATransform3DIdentity
+        CATransaction.commit()
+    }
+
     /// The rows a frame holds beyond the page, on each side.
     private var frameSpareRows: Int {
         cell.height > 0 ? max(0, (surfaceRows - Int(ceil(view.bounds.height / cell.height))) / 2) : 0
@@ -4329,6 +4347,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         defer { scrollMeter.step(start: stepStart, end: CACurrentMediaTime(), active: scroll.isInteracting) }
         #endif
         updateBottomFade()
+        applyTopBounce()
         guard !model.isTUI else { return }
         // The letterbox note moves with the rows above it (O(1), no text built).
         positionHostGridNote()

@@ -285,6 +285,45 @@ a run with no fetch for 32 s of them): Ghostty reports no count for a prune of t
 viewport stands in, so the probe's rows kept their old numbers. It is told now
 (`rows-renumbered`).
 
+### A hard fling into the first row left the page empty
+
+Aziz, 2026-12-17, a recording of an idle Codex session on a phone (the session at the Mac's
+grid, 136 columns): after quick repeated flicks up, the page was background from top to
+bottom for 1.33 s (80 frames with no pixel changed), then the rows slid back in. The same
+on a smaller scale at 16 s and 64 s of the recording.
+
+It is UIKit's bounce, not a rebuild. Measured with the flight recorder
+(`-CmuxMobileTerminalLiveProbe rows`, below) on a simulator phone paired with a Mac app, a
+real Codex session streaming in its terminal, flicks sent as touches:
+
+| The page arrives at the first row at | UIKit's bounce past it | of a 608 pt band |
+| --- | --- | --- |
+| 4,600 pt/s | 357 to 364 pt | 59 to 60% |
+| 6,700 to 7,000 pt/s | 330 to 342 pt | 54 to 56% |
+| 8,800 to 11,200 pt/s | 298 to 459 pt | 49 to 76% |
+
+The bounce lasts 0.38 to 0.45 s whatever the speed. The recording's flicks peak over
+19,000 pt/s (the limit of what its frames can show), so its bounce passed the whole band,
+and a finger that lands during a bounce holds the page where it is: that is the 1.33 s.
+
+`TerminalTopBounce` bounds how far the rows are drawn from the edge. UIKit keeps the offset,
+the bounce and its timing; past a quarter of the band everything in the scroll view is drawn
+closer to the edge than UIKit has it, approaching 45% of the band and never reaching it. The
+same flicks after it: UIKit's bounce 309 to 459 pt, rows drawn 221 to 239 pt (36 to 39%).
+`TerminalTopBounceUITests` flicks a 400-row session into its first row and fails when the rows
+are drawn past 45% (before: as far as UIKit's bounce).
+
+### The flight recorder for a real session
+
+`-CmuxMobileTerminalLiveProbe rows` (DEBUG) turns `TerminalScrollProbe` on for the terminal on
+screen, whatever it is attached to, and appends one line of JSON per display frame, stall of
+the main queue (12 ms and over, with the timed steps that ran in it), timed step (2 ms and
+over), note and rebuild to `Documents/live-probe.ndjson`. `frames` instead of `rows` leaves the
+frame's pixels unread. With it, 120 s of flicks at up to 22,000 pt/s through a streaming Codex
+session: 0 display frames missed while a finger or a fling moved the page, at the phone's
+grid (53 columns) and at the Mac's (108); the main thread 15% busy (a third of it the
+recorder's own pixel read), Ghostty's renderer thread 0.5%.
+
 ### Not found on the simulator
 
 - No scroll offset fighting auto-follow: a reader's rows never moved (0 of the 500 to 600
@@ -296,6 +335,15 @@ viewport stands in, so the probe's rows kept their old numbers. It is told now
   frame, 1.1 ms p95). Output batches are coalesced to one per display frame.
 
 ## Open
+
+- **Missed frames mid-fling on a phone, in a session at the Mac's grid.** The recording above
+  also has about 17 stalls of 33 to 66 ms and one of 130 ms while the page moves, in an idle
+  session. No simulator run shows one (above). What a phone does that a simulator does not is
+  draw the frame on its own GPU: a frame is the rows on screen and 56 more on each side, as
+  wide as the grid: 151 rows of 108 columns are 2,460 by 7,248 px at 3x, 17.8 megapixels, five
+  to seven screens' worth, and a new one is drawn for every 56 rows the page travels (about 20
+  a second at the recording's speed). Its cost on a phone is not measured: it needs a run on
+  one (the recorder with `frames`, and Instruments' Animation Hitches).
 
 - **Older rows still come as one replay of everything held, and stop at what the copy holds.**
   A fetch is a new attach that writes every row again, so it takes longer the more the phone
