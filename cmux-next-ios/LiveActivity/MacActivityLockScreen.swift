@@ -44,10 +44,14 @@ struct MacActivityLockScreenView: View {
         HStack(alignment: .center, spacing: 12) {
             ActivityMark(look: look)
             VStack(alignment: .leading, spacing: 2) {
+                // A long headline ("Codex stopped with an error") shrinks a little, then wraps,
+                // rather than losing its last word beside the timestamp.
                 Text(look.headline)
                     .font(.headline)
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(look.subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -132,10 +132,12 @@ final class LiveActivityTourUITests: XCTestCase {
     /// (the activity's own Allow button sits above it).
     @MainActor
     private func acceptLiveActivitiesPrompt(_ appearance: XCUIDevice.Appearance) {
-        let prompt = springboard.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Allow Live Activities")).firstMatch
+        // "Allow Live Activities from …?" the first time, "Do you want to continue to allow Live
+        // Activities from …?" later.
+        let prompt = springboard.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "allow Live Activities")).firstMatch
         guard prompt.exists else { return }
         capture("lock-first-run-prompt", appearance)
-        let allows = springboard.buttons.matching(identifier: "Allow").allElementsBoundByIndex
+        let allows = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "Always Allow"])).allElementsBoundByIndex
         allows.max { $0.frame.minY < $1.frame.minY }?.tap()
         sleep(2)
     }

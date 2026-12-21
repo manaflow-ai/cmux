@@ -12,7 +12,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "live-activity"
 /// - `CMUX_MOBILE_LIVE_ACTIVITY_DEMO=<fixture>` at launch: one activity ("Studio") in that state;
 ///   `all`: several Macs, each in another state.
 /// - `cmux-dev://live-activity?fixture=<fixture>`: the first demo activity steps to it;
-///   `all` starts the Macs again; `end` ends every activity; `stale` marks the first one stale (the
+///   `all` starts the Macs again; `end` ends every activity; `stale` starts one that turns stale (the
 ///   offline look: the service and the app stopped updating it).
 ///
 /// The activity controller leaves the activities alone while the demo runs.
@@ -50,9 +50,16 @@ public enum MacActivityDemo {
         case "end":
             for activity in running { await activity.end(nil, dismissalPolicy: .immediate) }
         case "stale":
-            // A stale date just ahead: iOS marks the activity stale once it passes.
-            if let first = running.first {
-                await first.update(ActivityContent(state: first.content.state, staleDate: now.addingTimeInterval(2)))
+            // A working Mac whose stale date passes in a few seconds: iOS then marks it stale (the
+            // look of an activity nothing has updated, as when the phone and the service lost the Mac).
+            for activity in running { await activity.end(nil, dismissalPolicy: .immediate) }
+            do {
+                _ = try Activity.request(attributes: MacActivityFixture.attributes,
+                                         content: ActivityContent(state: MacActivityFixture.working.state(now: now),
+                                                                  staleDate: now.addingTimeInterval(3)),
+                                         pushType: nil)
+            } catch {
+                log.error("live activity demo: stale request failed: \(String(describing: error), privacy: .public)")
             }
         case "all":
             for activity in running { await activity.end(nil, dismissalPolicy: .immediate) }
