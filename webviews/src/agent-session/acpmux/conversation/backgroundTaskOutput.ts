@@ -28,11 +28,39 @@ export type BackgroundTaskOutput = {
 
 /// The bounded view shown in an expanded tray row. Keeping this at the render edge means a
 /// completed process can retain its full tail in the reader without growing the row indefinitely.
+const CRLF_RE = /\r\n/g;
+const utf8Decoder = new TextDecoder();
+
 export function tailLines(output: string | undefined, maxLines = 10): string | undefined {
   if (!output || maxLines <= 0) return undefined;
-  const lines = stripAnsi(output).replace(/\r\n/g, "\n").split("\n");
-  while (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-  return lines.slice(-maxLines).join("\n");
+  const clean = stripAnsi(output);
+  let end = clean.length;
+  while (end > 0 && clean.charCodeAt(end - 1) === 10) {
+    end -= 1;
+    if (end > 0 && clean.charCodeAt(end - 1) === 13) end -= 1;
+  }
+  if (end === 0) return "";
+  const limit = Math.trunc(maxLines);
+  let start = 0;
+  if (limit > 0) {
+    let cursor = end;
+    let kept = 0;
+    while (kept < limit && cursor > 0) {
+      const nl = clean.lastIndexOf("\n", cursor - 1);
+      kept += 1;
+      if (nl < 0) {
+        start = 0;
+        break;
+      }
+      if (kept === limit) {
+        start = nl + 1;
+        break;
+      }
+      cursor = nl;
+    }
+  }
+  const slice = clean.slice(start, end);
+  return slice.includes("\r\n") ? slice.replace(CRLF_RE, "\n") : slice;
 }
 
 /// What the pane's acpmux client offers for a chat's background processes.
@@ -84,8 +112,9 @@ export function tailText(reply: unknown): { output: string; cut: boolean } | und
   let text: string;
   try {
     const binary = atob(raw.data);
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    text = new TextDecoder().decode(bytes);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    text = utf8Decoder.decode(bytes);
   } catch {
     return undefined;
   }

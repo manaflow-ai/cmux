@@ -727,7 +727,7 @@ fn unit(seed: u64, salt: u8, path: &str) -> f64 {
 
 /// Simulates `runs` chats over `entries` and measures both holdings.
 ///
-/// The chat model: each file is read with [`read_chance`]; a read of a file hotter than 20
+/// The chat model: each file is read with `read_chance`; a read of a file hotter than 20
 /// (instructions, shallow source, recent edits) happens on the first turn. The ranker sees a
 /// noisy estimate of the chance (0.6 to 1.4 times the truth), as the projection's hold model
 /// would give it, never the truth itself.

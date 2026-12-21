@@ -6,10 +6,10 @@
 //! what they showed and their scrollback through the move and the resize,
 //! repeated in both directions.
 
+use crate::support;
 use cmux_tui_core::{Actor, Mux, SplitDir, Surface, SurfaceOptions, TabDropEdge};
 use std::sync::Arc;
 use std::time::Duration;
-mod support;
 use support::{DaemonMuxOps, wait_for};
 
 const ROUNDS: usize = 12;

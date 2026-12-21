@@ -12,6 +12,7 @@ const DEDUPE_KINDS: &[&str] = &[
     "turn_started",
     "turn_result",
     "prompt_refused",
+    "steer_withdrawn",
     "queue_declined",
     "queue_removed",
     "dequeued",
@@ -289,7 +290,7 @@ fn compact_message(record: &EventRecord) -> Value {
         "inbox_answered" => &["promptIds", "noticePromptId", "answer", "error"][..],
         "inbox_noticed" | "inbox_returned" => &["promptIds", "noticePromptId"][..],
         "queue_declined" | "queue_removed" => &["promptId", "turnId", "reason"][..],
-        "turn_stop_requested" => &["promptId", "turnId"][..],
+        "turn_stop_requested" | "steer_withdrawn" => &["promptId", "turnId"][..],
         "dequeued" => &["promptId", "turnId", "joinedTurnId", "digestPromptId"][..],
         "queued" | "user_message" | "turn_started" => {
             &["promptId", "turnId", "requeued", "steer"][..]
@@ -309,6 +310,10 @@ fn compact_message(record: &EventRecord) -> Value {
         _ => &[][..],
     };
     let mut msg = serde_json::Map::new();
+    // Keep the delivery requirement without retaining any hidden payload.
+    if record.kind == "user_message" && record.msg.get("hiddenContext").is_some() {
+        msg.insert("hiddenContext".to_owned(), Value::Bool(true));
+    }
     for key in keys {
         if let Some(value) = record.msg.get(*key) {
             msg.insert((*key).to_owned(), value.clone());

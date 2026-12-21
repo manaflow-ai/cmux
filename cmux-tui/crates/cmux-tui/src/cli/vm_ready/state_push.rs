@@ -37,6 +37,15 @@ pub(in crate::cli) fn wait(
     team: Option<&str>,
     max: Duration,
 ) -> Option<String> {
+    // A Chief's selected app can have a different team, build space
+    // or API origin from the terminal. Keep its wait on the existing
+    // pinned app list. Never open the ambient push connection.
+    if global.app_socket.is_some()
+        && std::env::var_os(super::super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty())
+    {
+        std::thread::sleep(max);
+        return None;
+    }
     let started = Instant::now();
     if let Ok(mut state) = STATE.lock() {
         if state.is_none() {

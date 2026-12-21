@@ -34,8 +34,40 @@ export CARGO_TARGET_DIR="$out_root/cargo"
 export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}"
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C embed-bitcode=no"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+hash_file() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
+
 for target in "${targets[@]}"; do
-  (cd "$crate_dir" && cargo build --release --target "$target")
+  (cd "$crate_dir" && cargo build --locked --release --target "$target")
+done
+
+xcframework="$out_root/CCmuxLayoutReducerFFI.xcframework"
+stamp_file="$out_root/CCmuxLayoutReducerFFI.xcframework.stamp"
+stamp="v1|deploy=$MACOSX_DEPLOYMENT_TARGET|targets=${targets[*]}|script=$(hash_file "${BASH_SOURCE[0]}")|header=$(hash_file "$crate_dir/include/cmux_layout_reducer_ffi.h")"
+for target in "${targets[@]}"; do
+  lib="$out_root/cargo/$target/release/libcmux_layout_reducer_ffi.a"
+  stamp="${stamp}|${target}=$(hash_file "$lib")"
+done
+
+if [[ -f "$xcframework/Info.plist" && -f "$stamp_file" && "$(cat "$stamp_file" 2>/dev/null || true)" == "$stamp" ]] \
+  && find "$xcframework" -name "libcmux_layout_reducer_ffi.a" -type f 2>/dev/null | grep -q .; then
+  printf 'built %s\n' "$xcframework"
+  exit 0
+fi
+
+rm -f "$stamp_file"
+for target in "${targets[@]}"; do
   lib="$out_root/cargo/$target/release/libcmux_layout_reducer_ffi.a"
   arch="${target%%-*}"; [[ "$arch" == aarch64 ]] && arch=arm64
   obj="$out_root/slices/$target.o"; out="$out_root/slices/$target.a"
@@ -60,9 +92,10 @@ module CCmuxLayoutReducerFFI {
     export *
 }
 EOF
-rm -rf "$out_root/CCmuxLayoutReducerFFI.xcframework"
+rm -rf "$xcframework"
 xcodebuild -create-xcframework \
   -library "$out_root/macos/libcmux_layout_reducer_ffi.a" \
   -headers "$out_root/headers" \
-  -output "$out_root/CCmuxLayoutReducerFFI.xcframework" >/dev/null
-printf 'built %s\n' "$out_root/CCmuxLayoutReducerFFI.xcframework"
+  -output "$xcframework" >/dev/null
+printf '%s\n' "$stamp" > "$stamp_file.tmp.$$" && mv "$stamp_file.tmp.$$" "$stamp_file"
+printf 'built %s\n' "$xcframework"

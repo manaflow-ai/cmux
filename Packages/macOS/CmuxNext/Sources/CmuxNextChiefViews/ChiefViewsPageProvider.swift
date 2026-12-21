@@ -1,6 +1,5 @@
 import CmuxEgress
 import CmuxNextCompat
-import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -45,6 +44,7 @@ final class ChiefViewsPageProvider: PageProvider {
         /// Reveals an agent's chat or terminal; throws `ActionFailure` when it is gone.
         var openAgent: @MainActor (ChiefViewsAgent.Kind, String) throws -> Void
         var openURL: @MainActor (URL) -> Void
+        var personOnlyMessage: @MainActor () -> String = { "Only you can start this, with a click or key in the page." }
     }
 
     private let host: Host
@@ -61,7 +61,7 @@ final class ChiefViewsPageProvider: PageProvider {
         case Self.fleetOp:
             return try await fleet()
         case Self.setFleetURLOp:
-            try Self.requireGesture(context)
+            try requireGesture(context)
             let text = params["url"]?.stringValue ?? ""
             if text.trimmingCharacters(in: .whitespaces).isEmpty {
                 host.defaults.removeObject(forKey: Self.fleetURLKey)
@@ -73,7 +73,7 @@ final class ChiefViewsPageProvider: PageProvider {
         case Self.landingOp:
             return try await landingReply()
         case Self.openOp:
-            try Self.requireGesture(context)
+            try requireGesture(context)
             guard let kind = params["kind"]?.stringValue.flatMap(ChiefViewsAgent.Kind.init(rawValue:)),
                   let id = params["id"]?.stringValue, !id.isEmpty else {
                 throw PageError.invalidParams("kind (chat or terminal) and id are required")
@@ -81,7 +81,7 @@ final class ChiefViewsPageProvider: PageProvider {
             try host.openAgent(kind, id)
             return .object([:])
         case Self.openURLOp:
-            try Self.requireGesture(context)
+            try requireGesture(context)
             guard let url = params["url"]?.stringValue.flatMap(ChiefViewsFeeds.validPullRequestURL) else {
                 throw PageError.invalidParams("url must be a pull request of \(ChiefViewsFeeds.repo)")
             }
@@ -168,9 +168,9 @@ final class ChiefViewsPageProvider: PageProvider {
 
     /// Gesture-only ops: a page can never reveal a tab, open a link or change the dashboard
     /// address on its own.
-    private static func requireGesture(_ context: PageCallContext) throws {
+    private func requireGesture(_ context: PageCallContext) throws {
         guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+            throw PageError(code: PageNativeOp.userOnlyCode, message: host.personOnlyMessage())
         }
     }
 

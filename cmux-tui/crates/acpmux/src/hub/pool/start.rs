@@ -139,6 +139,7 @@ fn pooled_host_spec(
         // Never a sub-session's checked folder: a sub-session start takes no pooled harness.
         cwd_pin: None,
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
         holder: None,
         copilot_scratch: None,
@@ -275,7 +276,7 @@ impl Hub {
             spec.spawn.kind,
         )
         .await;
-        host_spec.orphan_exit = servers.orphan_exit(self.orphan_exit());
+        servers.configure_host(&mut host_spec, self.orphan_exit());
         // `link::spawn` waits for the host while its process is alive. Do not
         // wrap that wait in a wall-clock cutoff: a loaded machine can take
         // minutes to schedule the host and that is still a valid start. The
@@ -423,6 +424,10 @@ impl Hub {
             ready_at: Duration::ZERO,
             harness_epoch: 0,
         };
+        if !spec.context_current().await {
+            end_pooled(p).await;
+            anyhow::bail!("the folder instructions changed while the session was warming");
+        }
         // An off this start began under, or that began while it ran, holds though an unset
         // followed (review 73): an agent that came up in full access then is not kept.
         if latch.off() && p.runs_full_access(&spec.spawn.argv) {

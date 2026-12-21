@@ -179,7 +179,7 @@ impl Hub {
 
     fn session_change_send(&self, peer: &str, mux_id: &str, kind: String, seq: u64, row: PeerRow) {
         let _ = self.events.send_remote(HubEvent {
-            session_id: mux_id.to_owned(),
+            session_id: mux_id.into(),
             record: Arc::new(EventRecord {
                 seq,
                 at: now_ms(),

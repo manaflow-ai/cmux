@@ -10,12 +10,20 @@ description = "Versioned provider protocol for cmux machine catalogs and remote 
 [lints]
 workspace = true
 
+[features]
+# Default enables the async `MachineProvider` trait and in-memory provider (`operations`,
+# which uses `async-trait`). Callers that only need the versioned wire types, metadata,
+# lane microVM messages, and version negotiation can opt out of `operations` to avoid
+# compiling the `async-trait` proc-macro.
+default = ["operations"]
+operations = ["dep:async-trait"]
+
 [dependencies]
-async-trait.workspace = true
+async-trait = { workspace = true, optional = true }
 serde.workspace = true
 subtle.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { version = "1", features = ["macros", "rt"] }

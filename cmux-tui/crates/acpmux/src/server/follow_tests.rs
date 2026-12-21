@@ -9,7 +9,7 @@ fn hub_event(
     peer: Option<&str>,
 ) -> HubEvent {
     HubEvent {
-        session_id: id.to_owned(),
+        session_id: id.into(),
         record: Arc::new(EventRecord {
             seq,
             at: 1,

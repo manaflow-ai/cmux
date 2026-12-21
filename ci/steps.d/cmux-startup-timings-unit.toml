@@ -4,6 +4,7 @@ tier = "push"
 land_gate = true
 pr_scope = false
 alone = true
+reads_diff = false
 timeout = 300
 title = "Startup timing unit tests"
 about = "exercise startup timing receipts without compiling the daemon"
@@ -15,10 +16,12 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/startup_timings_tests.rs",
   "cmux-tui/crates/cmux-tui-core/src/restore_progress.rs",
   "cmux-tui/crates/cmux-tui-core/src/restore_progress_tests.rs",
+  "cmux-tui/Cargo.toml",
   "cmux-tui/rust-toolchain.toml",
   "cmux-tui/.cargo/**",
   ".cargo/**",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 cd cmux-tui

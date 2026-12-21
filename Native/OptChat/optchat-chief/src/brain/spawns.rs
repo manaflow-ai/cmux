@@ -446,7 +446,7 @@ impl Brain {
         // The Chief's own tell path: it resumes the paused VM first, and the
         // key keeps a second poll from telling twice.
         let key = format!("fleet:{job}");
-        if let Err(e) = self.tell_keyed(id, &message, Some(&key)) {
+        if let Err(e) = self.send_assignment(id, &message, Some(&key), false, false) {
             (self.log)(&format!("fleet wake of {id}: {e}"));
         }
     }
@@ -1226,6 +1226,7 @@ impl Brain {
         let Some(sub) = self.state.sub_mut(id) else {
             return;
         };
+        sub.preserve_result();
         if let Some(floor) = floor
             && sub.policy.is_none()
         {
@@ -1233,7 +1234,7 @@ impl Brain {
         }
         sub.status = SubStatus::Done;
         sub.awaiting_task = false;
-        sub.report = Some(format!("(did not start: {error})"));
+        sub.replace_report(Some(format!("(did not start: {error})")));
         sub.stopped = false;
         let spawn = self.state.sub(id).map(|(s, _)| s.clone());
         self.save();
@@ -1304,6 +1305,9 @@ impl Brain {
             // Running again: a tell, or the user writing in its chat.
             if matches!(status, SubStatus::Done | SubStatus::Reported) {
                 if let Some(sub) = self.state.sub_mut(&id) {
+                    // Move any unread final to its own receipt in the
+                    // same save as Running, even if the next run never ends.
+                    sub.preserve_result();
                     sub.status = SubStatus::Running;
                     sub.run_ms = now_ms();
                     sub.stuck_noted = false;
@@ -1430,10 +1434,37 @@ impl Brain {
                 return;
             }
         };
-        let (mut replies, mut last_end, cancelled) = ended_replies(&events);
-        let goal = super::children::has_goal(&events);
-        if goal
-            && let Some((seq, reply)) = super::children::last_background_reply(&events)
+        let mut events = events;
+        self.finish_sub_events(id, floor, &mut events);
+    }
+
+    /// Reconnect and the wait tick may see an entire run without ever
+    /// receiving its Running notification. Use that same event snapshot
+    /// for its final words and its background state.
+    pub(super) fn finish_sub_events(
+        &mut self,
+        id: &str,
+        floor: u64,
+        events: &mut Vec<AcpmuxEvent>,
+    ) -> bool {
+        let waiting = self.state.sub(id).is_some_and(|(_, s)| s.waiting_ms != 0);
+        let assigned = self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.report_run.is_some() || s.waiting_ms != 0);
+        let projection = self
+            .state
+            .sub_mut(id)
+            .filter(|_| assigned)
+            .map(|sub| super::children::assignment_events(sub, events))
+            .unwrap_or_default();
+        let consumed = projection.consumed;
+        let events = events.as_slice();
+        let (mut replies, mut last_end, cancelled) = ended_replies(events);
+        let goal = super::children::has_goal(events);
+        let same_batch_wait = replies.last().is_some_and(|r| crate::sub_watch::waits(r));
+        if (goal || waiting || same_batch_wait)
+            && let Some((seq, reply)) = super::children::last_background_reply(events, goal)
             && last_end.is_none_or(|end| seq > end)
         {
             replies.push(reply);
@@ -1441,18 +1472,38 @@ impl Brain {
         }
         // Idle before its prompt started (a new session is ready first); the
         // tick settles one that stays idle with no turn end (#7).
-        let Some(last_end) = last_end else { return };
+        if last_end.is_none() || (replies.is_empty() && !cancelled && waiting) {
+            if let Some(to) = consumed
+                && let Some(sub) = self.state.sub_mut(id)
+            {
+                if sub.report.is_some() {
+                    sub.report_floor = Some(sub.report_floor());
+                }
+                sub.floor = sub.floor.max(to);
+                projection.commit(sub, sub.floor);
+                // Preserve task state from the same records as the new cursor.
+                let prefix = &events[..events.partition_point(|e| e.seq <= to)];
+                sub.background = super::children::background_after(&sub.background, prefix);
+                sub.waiting_wakes =
+                    super::children::held_wake_due(std::mem::take(&mut sub.waiting_wakes), prefix);
+                self.save();
+            }
+            return false;
+        }
+        let Some(last_end) = last_end else {
+            return false;
+        };
         // A cut turn with a newer prompt queued behind it (a Chief restart cut
         // the turn, then a tell reopened the session): the next turn ends
         // the run, not this one.
-        if cancelled && super::children::prompt_after(&events, last_end) {
-            return;
+        if cancelled && super::children::prompt_after(events, last_end) {
+            return true;
         }
         // Codex under its goal ends a turn and starts the next by itself
         // while the goal is active: that idle is not its end. One quiet for
         // QUIET_AFTER since reports after all.
         if !cancelled
-            && super::children::goal_goes_on(&events, self.now(), super::control::QUIET_AFTER)
+            && super::children::goal_goes_on(events, self.now(), super::control::QUIET_AFTER)
         {
             if let Some(sub) = self.state.sub_mut(id)
                 && !sub.goal_held
@@ -1461,17 +1512,17 @@ impl Brain {
                 self.save();
                 self.trace.emit("subagent.goal_goes_on", json!({"id": id}));
             }
-            return;
+            return true;
         }
         if let Some(sub) = self.state.sub_mut(id) {
             sub.goal_held = false;
         }
-        self.trace_sub_events(id, &events, floor);
+        self.trace_sub_events(id, events, floor);
         let report = report_of(&replies, cancelled);
         // Its background work still pending now: each such task wakes it
         // again with a notice when it ends.
         let background = self.state.sub(id).map_or_else(Vec::new, |(_, s)| {
-            super::children::background_after(&s.background, &events)
+            super::children::background_after(&s.background, events)
         });
         // Under the goal it ended its last run only with its task done, so a
         // run that only acpmux notices started (its own background command
@@ -1483,24 +1534,30 @@ impl Brain {
             .state
             .sub(id)
             .is_some_and(|(_, s)| s.goal && s.reopened && s.waiting_ms == 0);
-        if !cancelled && after_report && super::children::notice_only(&events) {
+        if !cancelled && after_report && super::children::notice_only(events) {
             (self.log)(&format!(
                 "subagent {id}: a notice turn after its report, passed on quietly"
             ));
             self.trace.emit("subagent.notice_quiet", json!({"id": id}));
-            self.sub_done(id, report, true, Some(last_end), Some(&events));
+            self.sub_done(id, report, true, Some(last_end), Some(events));
             if let Some(sub) = self.state.sub_mut(id) {
                 sub.background = background;
             }
             self.save();
-            return;
+            return true;
         }
         // It ended this run only to wait on work it started (a fleet step, a
         // CI wait, a monitor), which wakes it again: its words reach the
         // Chief quietly, with no turn and no outcome owed (Nov 12-18: 51% of
         // Chief turns had nothing else to wake them). Its next run reports.
         // An end its inbox holds (`mux` `inbox`) wakes it too, at that hold's deadline.
-        let pending = !background.is_empty() || super::children::held_wake_due(&events).is_some();
+        let before = self
+            .state
+            .sub(id)
+            .filter(|_| waiting)
+            .map_or_else(Vec::new, |(_, s)| s.waiting_wakes.clone());
+        let wakes = super::children::held_wake_due(before, events);
+        let pending = !background.is_empty() || !wakes.is_empty();
         let waits = !cancelled && pending && crate::sub_watch::waits(&report);
         if waits {
             (self.log)(&format!(
@@ -1512,24 +1569,25 @@ impl Brain {
                 json!({"id": id, "background": background.len()}),
             );
         }
-        self.sub_done(
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.background = background;
+            sub.waiting_wakes = if waits { wakes } else { Vec::new() };
+            if waits {
+                projection.commit(sub, last_end.max(consumed.unwrap_or(0)));
+            } else {
+                sub.report_tasks.clear();
+                sub.report_group = None;
+            }
+        }
+        self.finish_report(
             id,
             report,
             cancelled || waits,
-            Some(last_end),
-            Some(&events),
+            Some(last_end.max(consumed.unwrap_or(0))),
+            Some(events),
+            waits,
         );
-        let now = self.now();
-        if let Some(sub) = self.state.sub_mut(id) {
-            sub.background = background;
-            if waits {
-                if sub.waiting_ms == 0 {
-                    sub.waiting_ms = now;
-                }
-                sub.waiting_checked_ms = now;
-            }
-        }
-        self.save();
+        true
     }
 
     /// A cancel is already the user-visible outcome. Late idle/close events
@@ -1539,7 +1597,8 @@ impl Brain {
         let now = self.now();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.status = SubStatus::Reported;
-            sub.report = None;
+            sub.replace_report(None);
+            sub.continuation_result = None;
             sub.stopped = true;
             sub.waiting_ms = 0;
             sub.waiting_checked_ms = 0;
@@ -1556,6 +1615,9 @@ impl Brain {
     fn settle_without_report(&mut self, id: &str, floor: Option<u64>, reason: &str) {
         if let Some(sub) = self.state.sub_mut(id) {
             if let Some(floor) = floor {
+                if sub.report.is_some() && floor > sub.floor {
+                    sub.report_floor = Some(sub.report_floor());
+                }
                 sub.floor = sub.floor.max(floor);
             }
             sub.status = if sub.report.is_some() {
@@ -1585,6 +1647,18 @@ impl Brain {
         stopped: bool,
         floor: Option<u64>,
         events: Option<&[AcpmuxEvent]>,
+    ) {
+        self.finish_report(id, report, stopped, floor, events, false);
+    }
+
+    fn finish_report(
+        &mut self,
+        id: &str,
+        report: String,
+        stopped: bool,
+        floor: Option<u64>,
+        events: Option<&[AcpmuxEvent]>,
+        waits: bool,
     ) {
         let Some((spawn, held)) = self
             .state
@@ -1626,6 +1700,31 @@ impl Brain {
                 }
             }
         }
+        let watch = events.map(|events| {
+            let mut watch = crate::sub_watch::Watch::after(0);
+            for e in events {
+                watch.apply(e);
+            }
+            watch
+        });
+        // A quiet continuation can follow a substantive result. Keep
+        // the latter even if its progress receipt was already consumed.
+        let ack =
+            watch.as_ref().is_some_and(|w| w.told_by_chief()) && crate::sub_watch::is_ack(&report);
+        let fallback = if !held
+            && !stopped
+            && let Some(sub) = self.state.sub_mut(id)
+        {
+            sub.continuation_result.take().filter(|_| {
+                ack || report.trim().is_empty()
+                    || report.trim() == NO_REPLY_TEXT
+                    || crate::membership::is_no_reply(&report)
+            })
+        } else {
+            None
+        };
+        let quiet_ack = ack && fallback.is_none();
+        let report = fallback.unwrap_or(report);
         if report.trim().is_empty() || report.trim() == NO_REPLY_TEXT {
             self.settle_without_report(id, floor, "an empty report");
             return;
@@ -1654,10 +1753,22 @@ impl Brain {
             );
             return;
         }
-        // Every run end starts as no wait; `finish_sub` marks a wait after.
+        // Save a final result before clearing the wait that distinguishes
+        // an interim update from a result. A wait belongs to this same job.
+        // Save the wait with this report, before delivering it or
+        // trying the next queued assignment.
+        let now = self.now();
         if let Some(sub) = self.state.sub_mut(id) {
-            sub.waiting_ms = 0;
-            sub.waiting_checked_ms = 0;
+            sub.preserve_result();
+            if waits {
+                if sub.waiting_ms == 0 {
+                    sub.waiting_ms = now;
+                }
+                sub.waiting_checked_ms = now;
+            } else {
+                sub.waiting_ms = 0;
+                sub.waiting_checked_ms = 0;
+            }
         }
         // A run that stopped on an error: its report becomes "stopped: ..."
         // (quiet while an auto-resume is planned) and the continue is set up.
@@ -1672,18 +1783,14 @@ impl Brain {
             Some((note, quiet)) => (note, quiet),
             None => (report, stopped),
         };
-        if let Some(events) = events {
-            let mut watch = crate::sub_watch::Watch::after(0);
-            for e in events {
-                watch.apply(e);
-            }
+        if let Some(watch) = watch {
             // #13: a stopped run says where it stopped.
             if report.starts_with("(stopped by the user)") {
                 let state = watch.summary(self.now()).join("\n");
                 report = format!("{report}\n{state}");
             }
             // #20: a short acknowledgement of a Chief message starts no turn.
-            if !resuming && !stopped && watch.told_by_chief() && crate::sub_watch::is_ack(&report) {
+            if !resuming && !stopped && quiet_ack {
                 stopped = true;
                 self.trace.emit("subagent.ack_quiet", json!({"id": id}));
             }
@@ -1736,6 +1843,12 @@ impl Brain {
         }
         let reported_at = self.now();
         let run_ms = if let Some(sub) = self.state.sub_mut(id) {
+            // A normal wake can beat a pending resume, too. This
+            // report is progress until the last continuation finishes.
+            if !stopped && sub.inbox.iter().any(|m| m.continuation) {
+                sub.continuation_result = Some(report.clone());
+                stopped = true;
+            }
             sub.reported_ms = reported_at;
             sub.last_report = report.chars().take(300).collect();
             sub.fleet_wait = fleet_wait;
@@ -1745,19 +1858,25 @@ impl Brain {
             sub.awaiting_task = false;
             sub.auto_continues = 0;
             sub.continued_ms = 0;
-            sub.report = Some(report.clone());
+            sub.replace_report(Some(report.clone()));
             sub.stopped = stopped;
             if land_followup || proof_followup {
+                sub.continuation_result = Some(report.clone());
                 sub.land_followups += 1;
-                sub.inbox.push(crate::state::InboxMessage {
-                    text: if land_followup {
-                        crate::sub_watch::LAND_FOLLOWUP
-                    } else {
-                        crate::sub_watch::PROOF_FOLLOWUP
-                    }
-                    .to_owned(),
-                    at_ms: now_ms(),
-                });
+                sub.inbox.insert(
+                    0,
+                    crate::state::InboxMessage {
+                        text: if land_followup {
+                            crate::sub_watch::LAND_FOLLOWUP
+                        } else {
+                            crate::sub_watch::PROOF_FOLLOWUP
+                        }
+                        .to_owned(),
+                        continuation: true,
+                        assignment: None,
+                        at_ms: now_ms(),
+                    },
+                );
             }
             if let Some(floor) = floor {
                 sub.floor = floor;
@@ -1878,6 +1997,8 @@ impl Brain {
             0,
             crate::state::InboxMessage {
                 text: message,
+                continuation: true,
+                assignment: None,
                 at_ms: now_ms(),
             },
         );
@@ -2030,9 +2151,10 @@ impl Brain {
             .and_then(|sid| self.session_summary(sid))
             .map(|s| s.harness);
         let to = self.next_engine().0.harness;
-        let target = from
-            .clone()
-            .filter(|from| peer.is_none() && !moved && !from.is_empty() && *from != to);
+        let to_exhausted = self.usage_limit_held_harness(&to);
+        let target = from.clone().filter(|from| {
+            peer.is_none() && !moved && !from.is_empty() && *from != to && !to_exhausted
+        });
         self.trace.emit(
             "subagent.auto_move",
             json!({"id": id, "from": from, "to": to, "moving": target.is_some(), "moved_before": moved}),
@@ -2047,6 +2169,8 @@ impl Brain {
                 "it was already moved once".to_owned()
             } else if from.as_deref().is_none_or(str::is_empty) {
                 "its harness is not known".to_owned()
+            } else if to_exhausted {
+                format!("the Chief's harness {to} also hit a usage limit")
             } else {
                 format!("the Chief's own turns run on {to} too")
             };
@@ -2162,7 +2286,7 @@ impl Brain {
             sub.moved = true;
             sub.session_id = None;
             sub.floor = 0;
-            sub.report = None;
+            sub.replace_report(None);
             sub.stopped = false;
         }
         self.save();
@@ -2289,10 +2413,10 @@ impl Brain {
                 sub.resume_attempts = 0;
                 sub.status = SubStatus::Done;
                 sub.stopped = false;
-                sub.report = Some(format!(
+                sub.replace_report(Some(format!(
                     "stopped after a retryable network error. The model endpoint did not answer for {} min, so auto-resume stopped waiting; tell it to continue when the network is back.",
                     crate::auto_resume::NETWORK_WAIT_MAX.as_secs() / 60
-                ));
+                )));
             }
             self.save();
             if let Some(spawn) = spawn {
@@ -2325,7 +2449,7 @@ impl Brain {
             fold.apply(e);
             if e.dir == "mux" && e.kind == "user_message" {
                 let prompt_id = e.msg.get("promptId").and_then(Value::as_str).unwrap_or("");
-                if !prompt_id.starts_with(PROMPT_PREFIX) {
+                if !prompt_id.starts_with(PROMPT_PREFIX) && !super::children::is_notice(&e.msg) {
                     let text = user_text(&e.msg);
                     self.trace.emit(
                         "subagent.input",
@@ -2391,7 +2515,7 @@ impl Brain {
         let done: Vec<(String, String, u64, bool, bool)> = record
             .subs
             .iter()
-            .filter(|s| s.status == SubStatus::Done)
+            .filter(|s| s.status == SubStatus::Done && s.report.is_some())
             .map(|s| {
                 let report = s.report.as_deref().unwrap_or("");
                 let footer = crate::agent_chat::footer(&s.id);
@@ -2405,7 +2529,7 @@ impl Brain {
                 (
                     s.id.clone(),
                     format!("[{}] {report}\n{footer}{block}", s.id),
-                    s.floor,
+                    s.report_floor(),
                     report_requires_approval(s.policy.as_deref()),
                     s.stopped,
                 )
@@ -2431,14 +2555,23 @@ impl Brain {
             // logged when the harness reads it, never queued twice.
             let steering = self.steering.iter().any(|st| {
                 st.items.iter().any(|q| {
-                    matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.subs.iter().any(|(s, _)| *s == id))
+                    matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.quiet == quiet && r.subs.iter().any(|(s, f)| *s == id && *f == floor))
                 })
             });
             if steering {
                 continue;
             }
+            // Use the assignment's persisted route for delivery as well
+            // as display. A caller waiting on answers_pending observes
+            // only that conversation, even after a host restart.
+            let conversation = self
+                .state
+                .sub(&id)
+                .and_then(|(_, sub)| sub.report_run.as_ref())
+                .and_then(|(chat, _)| self.side_of(Some(chat)));
             let queued = self.queue.iter().position(|q| {
-                matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.subs.iter().any(|(s, _)| *s == id))
+                matches!(&q.source, Source::Spawn(r) if r.spawn == spawn
+                    && r.subs.iter().any(|(s, f)| *s == id && (*f == floor || r.quiet)))
             });
             match queued {
                 // A quiet report still queued (it waited, or only acked)
@@ -2447,14 +2580,15 @@ impl Brain {
                 Some(k) if !quiet && !self.queue[k].wakes() => {
                     self.queue.remove(k);
                     (self.log)(&format!("subagent {id}: queued its report"));
-                    self.queue(text, source);
+                    self.queue_in(conversation, text, Vec::new(), source);
                 }
                 Some(k) => {
                     self.queue[k] = Queued {
+                        arrival: self.queue[k].arrival,
                         text,
                         source,
                         images: Vec::new(),
-                        conversation: None,
+                        conversation,
                         logged: false,
                     }
                 }
@@ -2463,7 +2597,7 @@ impl Brain {
                         "subagent {id}: queued its report{}",
                         if quiet { " (quiet)" } else { "" }
                     ));
-                    self.queue(text, source);
+                    self.queue_in(conversation, text, Vec::new(), source);
                 }
             }
         }
@@ -2565,6 +2699,35 @@ impl Brain {
     /// `spawn_logged` changes the subagent to Reported once the queued turn is
     /// actually recorded, so replaying here is idempotent across restarts.
     pub(super) fn redeliver_saved_reports(&mut self) {
+        // Also normalize a Running snapshot written before archiving on
+        // reopen. Logging a receipt and saving the queue stay atomic.
+        for record in self.state.spawns.values_mut() {
+            for sub in &mut record.subs {
+                if sub.status == SubStatus::Running {
+                    sub.preserve_result();
+                }
+            }
+        }
+        let mut earlier = Vec::new();
+        for (spawn, record) in &self.state.spawns {
+            for sub in &record.subs {
+                for (&receipt, result) in &sub.previous_results {
+                    let conversation = self.side_of(result.conversation.as_deref());
+                    let footer = crate::agent_chat::footer(&sub.id);
+                    let text = format!("[{}] {}\n{footer}", sub.id, result.text);
+                    let source = Source::Spawn(SpawnRef {
+                        spawn: spawn.clone(),
+                        subs: vec![(sub.id.clone(), receipt)],
+                        requires_approval: result.requires_approval,
+                        quiet: false,
+                    });
+                    earlier.push((conversation, text, source));
+                }
+            }
+        }
+        for (conversation, text, source) in earlier {
+            self.queue_in(conversation, text, Vec::new(), source);
+        }
         let spawns: Vec<String> = self
             .state
             .spawns
@@ -2574,7 +2737,7 @@ impl Brain {
                     sub.status == SubStatus::Done
                         && !sub.stopped
                         && sub.report.is_some()
-                        && sub.report_run.is_some()
+                        && (sub.report_run.is_some() || sub.next_receipt > 0)
                 })
             })
             .map(|(spawn, _)| spawn.clone())
@@ -2596,7 +2759,7 @@ impl Brain {
         let reports: Vec<_> = record
             .subs
             .iter()
-            .filter(|sub| sub.status == SubStatus::Done && !sub.stopped)
+            .filter(|sub| sub.status == SubStatus::Done && sub.report.is_some() && !sub.stopped)
             .filter_map(|sub| {
                 // Only an outstanding assignment may project a report. The migration
                 // above establishes legacy provenance; consumed assignments stay cleared.
@@ -2783,6 +2946,17 @@ impl Brain {
         key: Option<&str>,
         queue: bool,
     ) -> Result<String, String> {
+        self.send_assignment(id, message, key, queue, true)
+    }
+
+    fn send_assignment(
+        &mut self,
+        id: &str,
+        message: &str,
+        key: Option<&str>,
+        queue: bool,
+        from_chief: bool,
+    ) -> Result<String, String> {
         // acpmux sessions have one send tool, #30082's acpmux_send; tell
         // names subagents (and Chiefs, before it reaches here).
         if let Some(name) = id.trim().strip_prefix("session:") {
@@ -2801,9 +2975,22 @@ impl Brain {
                 "outcome: noop. {id} already has this message (key {key}); it was not sent again"
             ));
         }
-        let hold = sub.session_id.is_none()
+        let busy_elsewhere = from_chief
+            && (sub.at_work() || sub.continuing())
+            && sub.report_run.as_ref().is_some_and(|(chat, _)| {
+                self.state.turn.as_ref().is_some_and(|turn| {
+                    !turn.answers.is_empty()
+                        && turn
+                            .conversation
+                            .as_ref()
+                            .is_some_and(|other| other != chat)
+                })
+            });
+        let hold = busy_elsewhere
+            || sub.session_id.is_none()
             || sub.awaiting_task
             || sub.paused
+            || (from_chief && sub.inbox.iter().any(|m| m.assignment.is_some()))
             || sub.status == SubStatus::Queued;
         let cancelled = sub.cancelled;
         let peer = sub.peer.clone();
@@ -2844,13 +3031,13 @@ impl Brain {
         }
         // The messages this tell is for: its next report answers them, in
         // their thread (chief-replies-reactions-DESIGN.md).
-        let told_for = self
-            .state
-            .turn
-            .as_ref()
+        // A peer can speak during an unrelated Chief turn. Its tell
+        // carries no authority to change the target's assignment.
+        let assigning_turn = self.state.turn.as_ref().filter(|_| from_chief);
+        let told_for = assigning_turn
             .map(|t| t.answers.clone())
             .unwrap_or_default();
-        let report_run = self.state.turn.as_ref().and_then(|turn| {
+        let report_run = assigning_turn.and_then(|turn| {
             turn.conversation
                 .clone()
                 .map(|conversation| (conversation, turn.key.clone()))
@@ -2865,11 +3052,20 @@ impl Brain {
                 .saturating_sub(crate::state::TELL_KEYS_KEPT);
             sub.tell_keys.drain(..over);
         }
+        let assignment =
+            report_run
+                .filter(|_| !told_for.is_empty())
+                .map(|run| crate::state::QueuedAssignment {
+                    run,
+                    answers: told_for,
+                });
         let answer = if hold {
             let (status, paused, waiting) = {
                 let sub = self.state.sub_mut(id).expect("checked above");
                 sub.inbox.push(crate::state::InboxMessage {
                     text: message.to_owned(),
+                    assignment: assignment.clone(),
+                    continuation: false,
                     at_ms: now_ms(),
                 });
                 (sub.status, sub.paused, sub.inbox.len())
@@ -2881,6 +3077,8 @@ impl Brain {
             );
             let why = if paused {
                 "it is paused; it gets it on control resume".to_owned()
+            } else if busy_elsewhere {
+                "it will finish the current assignment before taking this one".to_owned()
             } else if status == SubStatus::Queued {
                 "it is queued; the message goes in with its task when it starts".to_owned()
             } else {
@@ -2898,11 +3096,11 @@ impl Brain {
             self.sign_ins.told(id, message);
         }
         if answer.is_ok()
-            && !told_for.is_empty()
+            && !hold
+            && let Some(assignment) = assignment
             && let Some(sub) = self.state.sub_mut(id)
         {
-            sub.answers = told_for;
-            sub.report_run = report_run;
+            sub.begin_assignment(assignment);
             self.save();
         }
         answer
@@ -2971,7 +3169,7 @@ impl Brain {
         );
         // A peer never cuts another subagent's turn: it waits when the
         // agent cannot take it mid-turn (a `queue` tell).
-        let answer = self.tell_with(id, &text, key, true)?;
+        let answer = self.send_assignment(id, &text, key, true, false)?;
         self.trace.emit(
             "tell.peer",
             json!({"from": from, "id": id, "message": self.trace.text(message)}),
@@ -2979,47 +3177,67 @@ impl Brain {
         Ok(answer)
     }
 
+    /// A restart between saving a final and sending the next batch,
+    /// or an immediate pre-send failure, leaves a durable idle inbox.
+    /// Only retry unstarted prompts. A running prompt may have effects.
+    pub(super) fn retry_idle_inboxes(&mut self, sessions: Option<&[SessionSummary]>) {
+        let ids: Vec<_> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| &r.subs)
+            .filter(|s| {
+                !s.cancelled
+                    && !s.paused
+                    && matches!(s.status, SubStatus::Done | SubStatus::Reported)
+                    && !s.inbox.is_empty()
+                    && s.inbox_batch() > 0
+                    && sessions.is_none_or(|list| {
+                        list.iter().any(|row| {
+                            Some(&row.session_id) == s.session_id.as_ref()
+                                && matches!(row.status, SessionStatus::Idle | SessionStatus::Ready)
+                        })
+                    })
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        for id in ids {
+            self.flush_inbox(&id);
+        }
+    }
+
     /// Delivers subagent `id`'s inbox now that it can take it (its session
     /// exists, it is not paused), in order, as one message; a quiet note
     /// tells the Chief.
     pub(super) fn flush_inbox(&mut self, id: &str) {
-        let messages = match self.state.sub_mut(id) {
-            Some(sub)
-                if sub.session_id.is_some()
-                    && !sub.awaiting_task
-                    && !sub.paused
-                    // A move is planned: the inbox goes with its new
-                    // session's task, never to the used-up account.
-                    && sub.moving.is_none()
-                    && !sub.inbox.is_empty() =>
-            {
-                std::mem::take(&mut sub.inbox)
-            }
-            _ => return,
+        let Some((_, sub)) = self.state.sub(id) else {
+            return;
         };
-        self.save();
-        let text = inbox_text(&messages);
-        // Held for a subagent that was starting, queued or paused: they were
-        // written to follow its task (or its resume), so they wait for that
-        // turn instead of cutting it.
-        match self.tell_mode(id, &text, true) {
+        if sub.session_id.is_none()
+            || sub.awaiting_task
+            || sub.paused
+            || sub.moving.is_some()
+            || sub.cancelled
+        {
+            return;
+        }
+        let count = sub.inbox_batch();
+        if count == 0 {
+            return;
+        }
+        let text = inbox_text(&sub.inbox[..count]);
+        // Keep the batch durable while prompting. A failure must leave
+        // both the queued words and their original destination intact.
+        match self.dispatch_tell(id, &text, true, count) {
             Ok(_) => {
                 self.trace
-                    .emit("tell.delivered", json!({"id": id, "count": messages.len()}));
+                    .emit("tell.delivered", json!({"id": id, "count": count}));
                 self.queue(
-                    format!("[{id}] got {} queued message(s) from you.", messages.len()),
+                    format!("[{id}] got {count} queued message(s) from you."),
                     Source::Note,
                 );
             }
-            Err(e) => {
-                (self.log)(&format!("subagent {id}: delivering its inbox: {e}"));
-                if let Some(sub) = self.state.sub_mut(id) {
-                    let mut back = messages;
-                    back.append(&mut sub.inbox);
-                    sub.inbox = back;
-                }
-                self.save();
-            }
+            Err(e) => (self.log)(&format!("subagent {id}: delivering its inbox: {e}")),
         }
     }
 
@@ -3038,6 +3256,16 @@ impl Brain {
         id: &str,
         message: &str,
         queue: bool,
+    ) -> Result<String, String> {
+        self.dispatch_tell(id, message, queue, 0)
+    }
+
+    fn dispatch_tell(
+        &mut self,
+        id: &str,
+        message: &str,
+        queue: bool,
+        delivered: usize,
     ) -> Result<String, String> {
         let (spawn, session) = match self.state.sub(id) {
             Some((spawn, sub)) => (
@@ -3129,12 +3357,26 @@ impl Brain {
         let resumed = if let Some(sub) = self.state.sub_mut(id)
             && sub.status != SubStatus::Running
         {
+            // A peer tell may have no new answer ids. Its run still
+            // must not inherit the last result's delivery record.
+            sub.preserve_result();
             sub.status = SubStatus::Running;
             sub.run_ms = now_ms();
             true
         } else {
             false
         };
+        if delivered > 0
+            && let Some(sub) = self.state.sub_mut(id)
+        {
+            let next = sub
+                .inbox
+                .drain(..delivered)
+                .find_map(|message| message.assignment);
+            if let Some(assignment) = next {
+                sub.begin_assignment(assignment);
+            }
+        }
         self.save();
         if resumed {
             self.mark_workspace(id, false);
@@ -3278,6 +3520,8 @@ impl Brain {
             match self.agents.remove_queued(&session, &prompt) {
                 Ok(true) => texts.push(crate::state::InboxMessage {
                     text,
+                    continuation: false,
+                    assignment: None,
                     at_ms: now_ms(),
                 }),
                 Ok(false) => {}
@@ -3365,10 +3609,36 @@ impl Brain {
                 },
             }
         }
+        // A waiting child may have resumed and finished between links.
+        // Recover its result before any other conversation can reuse it.
+        let now = self.now();
+        let mut waiting: std::collections::HashMap<_, _> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| {
+                s.waiting()
+                    && !s.paused
+                    && s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d))
+            })
+            .filter_map(|s| Some((s.session_id.clone()?, s.id.clone())))
+            .collect();
+        for session in sessions {
+            if waiting.is_empty() {
+                break;
+            }
+            if matches!(session.status, SessionStatus::Ready | SessionStatus::Idle)
+                && let Some(id) = waiting.remove(&session.session_id)
+            {
+                self.check_waiting(&id, &session.session_id, now);
+            }
+        }
         let spawns: Vec<String> = self.state.spawns.keys().cloned().collect();
         for spawn in spawns {
             self.deliver(&spawn);
         }
+        self.retry_idle_inboxes(Some(sessions));
         let running: Vec<String> = self
             .state
             .spawns
@@ -3598,12 +3868,19 @@ impl Brain {
         let Some((_, s)) = self.state.sub(id) else {
             return false;
         };
+        // A tell for a later run must wait until the original task
+        // finishes, even if the session has yet to be created.
+        let extra = s
+            .inbox
+            .iter()
+            .take_while(|m| m.assignment.is_none())
+            .count();
         let mut queued = crate::subagents::QueuedStart {
             id: s.id.clone(),
             spawn: spawn.to_owned(),
             launch: s.queued_launch.clone(),
             engine: None,
-            extra: (!s.inbox.is_empty()).then(|| inbox_text(&s.inbox)),
+            extra: (extra > 0).then(|| inbox_text(&s.inbox[..extra])),
         };
         queued.engine = match queued.launch.as_ref().and_then(|l| l.harness.as_deref()) {
             Some(harness) => Some(self.engine_on(harness)),
@@ -3624,8 +3901,8 @@ impl Brain {
             sub.run_ms = now_ms();
             sub.queued_launch = None;
             // Its inbox went in with its task.
-            delivered = sub.inbox.len();
-            sub.inbox.clear();
+            delivered = extra;
+            sub.inbox.drain(..extra);
         }
         if delivered > 0 {
             self.queue(
@@ -3816,7 +4093,7 @@ impl Brain {
         s.cancelled = false;
         s.paused = false;
         s.stopped = false;
-        s.report = None;
+        s.replace_report(None);
         Ok(format!("outcome: done. {} is queued again", sub.id))
     }
 

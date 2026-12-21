@@ -8,6 +8,7 @@ tier = "push"
 land_gate = true
 pr_scope = false
 alone = true
+reads_diff = false
 timeout = 900
 title = "shotdiff self-check, visual baseline check, and crate tests"
 about = "release cmux-shotdiff batch checks against Chrome fixtures, seeded visual_baseline.py regression test, and cargo test -p cmux-shotdiff"
@@ -15,11 +16,18 @@ needs = ["rust"]
 inputs = [
   "ci/steps.d/shotdiff.toml",
   "cmux-tui/crates/cmux-shotdiff/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
   ".github/actions/shotdiff/**",
   "scripts/ci/visual_baseline.py",
   "scripts/ci/gallery_select.py",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"

@@ -202,7 +202,7 @@ pub(crate) async fn run(args: MoveArgs, json_out: bool) -> Result<()> {
             async move { (key, one(local, peers, key, args, targets).await) }
         })
         .buffered(MOVES_AT_ONCE);
-    futures::pin_mut!(moves);
+    let mut moves = std::pin::pin!(moves);
     let mut rows = Vec::new();
     let mut failed = 0;
     while let Some((key, moved)) = moves.next().await {

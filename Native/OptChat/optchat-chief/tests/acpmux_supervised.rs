@@ -5,7 +5,7 @@
 //! never again after it saw a daemon go away (a quit or End Sessions shut it
 //! down on purpose; respawning leaves an orphan).
 
-mod exe;
+use crate::exe;
 
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::AtomicBool;

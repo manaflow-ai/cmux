@@ -32,6 +32,10 @@ const HELPER_ARGS: Argument = Argument { name: "args", title: t("ActionCatalog",
 /// (`op:remoteLayer.helpers.list`).
 #[rustfmt::skip]
 const HELPER: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:remoteLayer.helpers.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+/// `helper.openNamed`'s helper: the sample helper this build carries or an added one, by id; the
+/// palette lists them (`op:remoteLayer.helpers.openable`).
+#[rustfmt::skip]
+const OPENABLE: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:remoteLayer.helpers.openable", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// `helper access`'s `access`: what the helper may do with cmux itself. Left out, the run reads it.
 #[rustfmt::skip]
 const ACCESS: Argument = Argument { name: "access", title: t("ActionCatalog", "argument.helper.access", "Access to cmux"), kind: ArgKind::Enumeration(&[
@@ -70,6 +74,24 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "helper open",
         waits_for_person: true,
         request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[PATH, ARGS, SOCKET_PARAM, PANE, FOCUS] }),
+        ..Action::DEFAULT
+    },
+    // The palette's way to a helper with no path to type: the sample helper this build carries,
+    // and each added one (Settings > Extensions > Helper Apps opens the same way).
+    Action {
+        id: "helper.openNamed",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.openNamed", "Open Helper…"),
+        description: Some("Opens the sample helper cmux carries (helper: cmux.sample), or a helper app the person added (helper: its id, name or path; `helper list`), in a new tab of a pane (pane, else the focused one). It grants nothing: a helper whose code is not what the person added asks on cmux's approval card, as Open Helper App does."),
+        keywords: &["helper", "app", "pane", "open", "sample", "added", "any content", "remote layer"],
+        category: "pane",
+        symbol: "square.on.square.dashed",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        arguments: &[OPENABLE, args::PANE.optional(), args::FOCUS.optional()],
+        cli_name: "helper open-named",
+        waits_for_person: true,
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[HELPER_PARAM, PANE, FOCUS] }),
         ..Action::DEFAULT
     },
     Action {

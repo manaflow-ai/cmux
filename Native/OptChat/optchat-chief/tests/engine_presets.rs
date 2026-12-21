@@ -119,3 +119,118 @@ fn summary_settings_explain_when_a_change_applies() {
     assert_eq!(saved.harness, None);
     assert_eq!(saved.speed, None);
 }
+
+#[test]
+fn changing_harness_resets_only_the_previous_turn_options() {
+    let mut prior = busy();
+    prior.compactor_model = Some("direct:morph-ultra/morph-dsv41flash".into());
+    prior.compactor_harness = Some("pi".into());
+    let unchanged = set(prior.clone(), &["--harness", "opencode"]).unwrap();
+    assert_eq!(unchanged.model, prior.model);
+    assert_eq!(unchanged.speed, prior.speed);
+    assert_eq!(unchanged.effort, prior.effort);
+
+    let changed = set(prior.clone(), &["--harness", " claude "]).unwrap();
+    assert_eq!(changed.harness.as_deref(), Some("claude"));
+    assert_eq!(changed.model, None);
+    assert_eq!(changed.speed, None);
+    assert_eq!(changed.effort, None);
+    assert_eq!(changed.compactor_harness, prior.compactor_harness);
+    assert_eq!(changed.compactor_model, prior.compactor_model);
+    assert_eq!(changed.compactor_speed, prior.compactor_speed);
+    assert_eq!(changed.classifier_model, prior.classifier_model);
+
+    let explicit = set(
+        prior.clone(),
+        &[
+            "--harness",
+            "codex",
+            "--model",
+            "gpt-6.3-astra",
+            "--effort",
+            "medium",
+            "--speed",
+            "fast",
+        ],
+    )
+    .unwrap();
+    assert_eq!(explicit.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(explicit.effort.as_deref(), Some("medium"));
+    assert_eq!(explicit.speed.as_deref(), Some("fast"));
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap();
+    optchat_chief::engine::save_resolved(
+        dir.path(),
+        &optchat_chief::engine::ResolvedEngine {
+            turn: Some(optchat_chief::engine::ResolvedHarness {
+                harness: "claude".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reset = set(prior, &["--mux-home", home, "--harness", "default"]).unwrap();
+    assert_eq!(reset.harness, None);
+    assert_eq!(reset.model, None);
+    assert_eq!(reset.speed, None);
+    assert_eq!(reset.effort, None);
+}
+
+#[test]
+fn reselecting_the_host_default_harness_preserves_explicit_options() {
+    use optchat_chief::engine::{ResolvedEngine, ResolvedHarness, save_resolved};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap();
+    for harness in ["claude", "codex-app-server"] {
+        let resolved = ResolvedEngine {
+            turn: Some(ResolvedHarness {
+                harness: harness.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        save_resolved(dir.path(), &resolved).unwrap();
+        let implicit = set(
+            EngineChoice::default(),
+            &["--model", "picked", "--effort", "high", "--speed", "fast"],
+        )
+        .unwrap();
+        let named = set(
+            implicit.clone(),
+            &["--mux-home", home, "--harness", harness],
+        )
+        .unwrap();
+        assert_eq!(named.harness.as_deref(), Some(harness));
+        assert_eq!(named.model, implicit.model);
+        assert_eq!(named.effort, implicit.effort);
+        assert_eq!(named.speed, implicit.speed);
+        let back = set(named, &["--mux-home", home, "--harness", "default"]).unwrap();
+        assert_eq!(back, implicit);
+        let other = set(implicit, &["--mux-home", home, "--harness", "antigravity"]).unwrap();
+        assert_eq!(other.model, None);
+        assert_eq!(other.effort, None);
+        assert_eq!(other.speed, None);
+    }
+}
+
+#[test]
+fn a_host_alias_is_the_turn_default_even_when_it_resolves_to_a_different_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = optchat_chief::engine::resolved_path(dir.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        serde_json::json!({
+            "turn_route": "claude-sr",
+            "turn": {"harness":"claude","kind":"claude-stdio","argv0":"claude"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let home = dir.path().to_str().unwrap();
+    let prior = set(EngineChoice::default(), &["--model", "selected"]).unwrap();
+    let apply = |h| set(prior.clone(), &["--mux-home", home, "--harness", h]).unwrap();
+    assert_eq!(apply("claude-sr").model, prior.model);
+    assert_eq!(apply("claude").model, None);
+}

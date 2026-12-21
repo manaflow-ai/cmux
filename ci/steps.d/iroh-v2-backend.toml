@@ -1,0 +1,34 @@
+# IROH v2 backend checks (contracts, architecture, generated bindings, unit tests,
+# Cloudflare workerd runtime/SQLite tests, and staging/production wrangler dry-run bundles).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/iroh-v2.yml
+# so the step-table linux job and land gates run it directly.
+[step.iroh-v2-backend]
+job = "linux"
+# reads_diff = false: pure-tree Bun/Wrangler dry-run checks over workers/iroh-v2/**; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 900
+title = "IROH v2 backend (contracts, unit, workerd runtime, dry-run bundles)"
+about = "workers/iroh-v2: bun run check, bun run test:runtime, and staging/production wrangler deploy --dry-run"
+needs = ["bun", "node"]
+inputs = [
+  "ci/steps.d/iroh-v2-backend.toml",
+  "workers/iroh-v2/**",
+  ".node-version-22",
+  ".github/workflows/iroh-v2.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+cd workers/iroh-v2
+flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
+bun run check
+bun run test:runtime
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+bunx wrangler deploy --env staging --dry-run --outdir "$out/staging"
+bunx wrangler deploy --env production --dry-run --outdir "$out/production"
+'''
