@@ -12,9 +12,12 @@ import { JSDOM } from "jsdom";
 import type { AcpmuxActivity, AcpmuxBackgroundState } from "../model";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { CommandRow } from "./CommandRow";
+import { MessageTime, ReplyTime } from "./MessageActions";
 import { ToolRow } from "./ToolRow";
 import { McpCallRow } from "./McpCallRows";
 import { Thinking } from "./Thinking";
+import { toolDuration } from "./toolGroups";
+import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { subscribePageSecond } from "../../../ui/pageClock";
 
@@ -215,4 +218,52 @@ test("the live line says no time for a call just started, nor once nothing runs"
   now = STARTED + 60_000;
   const thinking = await render(<Thinking untimed turnTotal />);
   expect(time(thinking)).toBeNull();
+});
+
+test("unknown epoch-0 timestamps never render elapsed hours or Jan 1, 1970", async () => {
+  now = STARTED + 41_000;
+  const command = await render(
+    <CommandRow item={{ ...shell("in_progress"), tool: { ...shell("in_progress").tool!, startedAt: 0 } }} />,
+  );
+  expect(time(command)).toBeNull();
+  await act(async () => root!.unmount());
+  root = undefined;
+
+  const tool = await render(
+    <ToolRow
+      item={{
+        ...shell("completed", { background: { state: "running" } }),
+        tool: { ...shell("completed", { background: { state: "running" } }).tool!, startedAt: 0 },
+      }}
+    />,
+  );
+  expect(time(tool)).toBeNull();
+  await act(async () => root!.unmount());
+  root = undefined;
+
+  expect(
+    toolDuration(translate, {
+      id: "sh0",
+      title: COMMAND,
+      kind: "execute",
+      status: "completed",
+      startedAt: 0,
+      endedAt: STARTED,
+    }),
+  ).toBeUndefined();
+
+  const message = await render(
+    <>
+      <MessageTime at={0} className="cv-user__time" />
+      <ReplyTime at={0} />
+      <MessageTime at={Number.NaN} className="cv-user__time" />
+    </>,
+  );
+  expect(message.querySelector("time")).toBeNull();
+  expect(message.textContent).toBe("");
+  await act(async () => root!.unmount());
+  root = undefined;
+
+  const dated = await render(<MessageTime at={STARTED} className="cv-user__time" />);
+  expect(dated.querySelector("time")?.dateTime).toBe(new Date(STARTED).toISOString());
 });

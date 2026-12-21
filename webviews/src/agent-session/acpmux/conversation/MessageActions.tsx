@@ -15,6 +15,7 @@ import { AlertCircle, Check, DoubleCheck, Pin, Speaker, StopReading, TurnFork } 
 import { WaitSpinner } from "./WaitSpinner";
 import { canReadAloud, readAloud, useReadingAloud } from "./readAloud";
 import { exactTime, messageAge, nextMessageAge, messageAgeWidest } from "./relativeTime";
+import { hasTimestamp } from "./timestamps";
 import { CopyButton } from "./CopyButton";
 import { copyMarkdownResult } from "../richClipboard";
 import { hasMessageMenuHost, openMessageMenu, openForkMenu, releaseMessagePopupOnUnmount } from "./messageMenu";
@@ -32,7 +33,7 @@ import { rowHoverSlot } from "../../../slots/rowHover";
 /// line under the exact time (a reply's Worked for and tokens). Every label shares one page timer
 /// (clock.ts useLabelClock, ui/pageClock.ts subscribePageDeadline), woken only at the nearest minute
 /// some label's words change; a date from an earlier year holds none.
-export function MessageTime({ at, className, detail }: { at: number; className: string; detail?: string }) {
+function MessageTimeLabel({ at, className, detail }: { at: number; className: string; detail?: string }) {
   const now = useLabelClock(at, nextMessageAge);
   const language = usePaneLanguage();
   const exact = exactTime(at, language);
@@ -52,6 +53,11 @@ export function MessageTime({ at, className, detail }: { at: number; className: 
       {messageAge(at, now, language)}
     </time>
   );
+}
+
+export function MessageTime({ at, className, detail }: { at: number; className: string; detail?: string }) {
+  if (!hasTimestamp(at)) return null;
+  return <MessageTimeLabel at={at} className={className} detail={detail} />;
 }
 
 /// A reply's time at the end of its action row, after the buttons, hidden at rest and shown while the

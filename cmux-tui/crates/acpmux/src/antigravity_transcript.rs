@@ -13,6 +13,7 @@
 //! 2. [`replay`]: converts a page of `transcript.jsonl` lines into standard ACP `sessionUpdate`
 //!    objects for `_acpmux/subagent_transcript` readback.
 
+use crate::no_panic::JsonExt;
 use serde_json::{Map, Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
@@ -468,6 +469,16 @@ pub fn replay(lines: &[Value], from: usize) -> Vec<Vec<Value>> {
             _ => {}
         }
         if at >= from {
+            if let Some(ts) = line
+                .get("created_at")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339_ms)
+                .filter(|&ms| ms > 0)
+            {
+                for update in &mut updates {
+                    update.set_path(&["_meta", "acpmux", "at"], json!(ts));
+                }
+            }
             out.push(updates);
         }
     }

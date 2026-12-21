@@ -24,6 +24,7 @@ import { isThought, mergeThoughts } from "./thoughts";
 import { finishedBackgroundPhrase, isFoldedRun } from "./toolRunSummary";
 import { commandGroupSaid } from "./commandActions";
 import { readPath } from "./readPath";
+import { hasTimestamp } from "./timestamps";
 
 /// The kinds of call that group with their neighbors.
 export type ToolGroupKind = "commands" | "reads" | "edits" | "searches";
@@ -561,7 +562,7 @@ export function toolGroupLabel(
 /// ran until it ended there, and has no time while it runs.
 export function toolDuration(t: Translate, tool: Tool): string | undefined {
   const end = tool.background ? tool.background.endedAt : tool.endedAt;
-  if (tool.startedAt === undefined || end === undefined) return undefined;
+  if (!hasTimestamp(tool.startedAt) || !hasTimestamp(end)) return undefined;
   const ms = end - tool.startedAt;
   // Stamped at one moment, it measured nothing: no "0ms" (spanDuration in turns.ts).
   if (!(ms > 0)) return undefined;
