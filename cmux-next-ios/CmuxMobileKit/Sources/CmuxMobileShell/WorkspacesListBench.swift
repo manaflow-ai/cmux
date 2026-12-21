@@ -190,6 +190,9 @@ final class WorkspacesListBench: NSObject {
         try? await Task.sleep(for: .seconds(1))
         var script = ListUpdateScript(fixture: fixture)
         let store = shell.store
+        // The rows as the bench last wrote them: a change finds its row here, not by the store's lookup (a scan
+        // of every row, which is the bench's cost and not the app's: a Mac's publication carries the rows).
+        var rows = Dictionary(store.workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         begin("stream")
         let start = CACurrentMediaTime()
         var ticks = 0
@@ -201,13 +204,16 @@ final class WorkspacesListBench: NSObject {
             let wait = due - CACurrentMediaTime()
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             let now = Date()
+            let composeStart = Self.threadCPUms()
             var changed: [String: Workspace] = [:]
             for change in script.tick(ticks) {
                 let id = ListBenchRows.id(of: change)
-                guard var ws = changed[id] ?? store.workspace(id: id) else { continue }
+                guard var ws = changed[id] ?? rows[id] else { continue }
                 ListBenchRows.apply(change, to: &ws, now: now)
                 changed[id] = ws
             }
+            for (id, ws) in changed { rows[id] = ws }
+            ownCpuPending += Self.threadCPUms() - composeStart
             let writeStart = CACurrentMediaTime()
             store.updateWorkspaces(macID: ListBenchRows.macID, rows: Array(changed.values))
             writeMs.append((CACurrentMediaTime() - writeStart) * 1000)
@@ -409,6 +415,8 @@ final class WorkspacesListBench: NSObject {
     private var lastTimestamp: CFTimeInterval?
     private var lastCpu: Double?
     private var ownCpuLast = 0.0
+    /// CPU the bench spent outside the display callback since the last tick (the stream's script): not the app's.
+    private var ownCpuPending = 0.0
     private var openStart: CFTimeInterval?
     private var firstRowsAt: CFTimeInterval?
 
@@ -479,13 +487,15 @@ final class WorkspacesListBench: NSObject {
         let cpuNow = Self.threadCPUms()
         if let lastTimestamp, current != nil {
             let interval = (link.timestamp - lastTimestamp) * 1000
-            let cpu = lastCpu.map { max(0, cpuNow - $0 - ownCpuLast) } ?? 0
+            let cpu = lastCpu.map { max(0, cpuNow - $0 - ownCpuLast - ownCpuPending) } ?? 0
+            current!.benchMs += ownCpuPending
             current!.intervals.append(interval)
             current!.cpu.append(cpu)
             current!.refresh = (link.targetTimestamp - link.timestamp) * 1000
         }
         lastTimestamp = link.timestamp
         lastCpu = cpuNow
+        ownCpuPending = 0
         let ownStart = Self.threadCPUms()
         if surface == nil || (openStart != nil && firstRowsAt == nil) { surface = currentSurface() }
         if let surface {
