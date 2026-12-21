@@ -35,7 +35,6 @@ final class SettingsPageProvider: PageProvider {
     var agents: AgentHarnessCenter?
     /// Settings > Agents > Harnesses (cx-mg91, `SettingsHarnesses`): its state, and one gesture;
     /// nil in tests without an app.
-    /// Also Helper Apps' badges (`cmux.settings.helpers.changed`: the card reads its list again when a count changes).
     var harnessesState: (@MainActor () -> JSONValue)?; var helperBadges: (@MainActor () -> JSONValue)?
     var harnessesRun: (@MainActor (JSONValue, PageCallContext?) async throws -> JSONValue)?
     /// Settings > Devices (the device hub): async state read, off-main snapshot watch, and gesture; nil in tests.

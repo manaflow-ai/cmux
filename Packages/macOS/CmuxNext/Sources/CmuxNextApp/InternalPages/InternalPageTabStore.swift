@@ -116,7 +116,6 @@ final class InternalPageTabStore {
                                 icon: Self.tabIcon(provider, key: key), isBusy: false); item.contentBadgeCount = provider?.badgeCount(for: key); return item
     }
 
-    /// The count store page tab `tab`'s content shows (a helper app's badge), nil for none.
     func badgeCount(ofStoreTab tab: TabModel) -> Int? { shownKey(tab).flatMap { key in tab.page.flatMap { providers[InternalPageID(rawValue: $0)]?.badgeCount(for: key) } } }
 
     /// The one name of a page tab: what its page shows now (a followed link, a renamed file), else what its
