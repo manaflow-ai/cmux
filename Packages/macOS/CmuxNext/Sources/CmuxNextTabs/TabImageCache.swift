@@ -1,4 +1,4 @@
-import CoreGraphics
+public import CoreGraphics
 
 /// One ``TabImage`` per tab key for a page whose tabs draw their own picture (an any-content pane's helper app): the
 /// strip compares tab images by identity, so the same `CGImage` keeps the same wrapper and redraws nothing.
