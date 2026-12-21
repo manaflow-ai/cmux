@@ -1039,9 +1039,37 @@ test("Classic welcome shows restore progress in a divider band and keeps it visi
       ...fixture(true),
       classicRestoreProgress: { fraction: 1, handled: 4, total: 4 },
     });
+    // The final tick counts handled workspaces, including skipped or failed ones.
+    expect(band?.textContent).not.toContain("Classic workspaces restored");
+    expect(band?.textContent).not.toContain("100%");
+    await emit({
+      ...fixture(true),
+      classicRestoreProgress: { fraction: 1, handled: 4, total: 4, restored: true },
+    });
     expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Classic workspaces restored");
     expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("4 of 4 (100%)");
-    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Your workspaces are ready.");
+    expect(host.querySelector(".sm-classic-restore-note")).toBeNull();
+    expect(host.textContent).not.toContain("Your workspaces are ready.");
+  } finally {
+    await close();
+  }
+});
+
+test("a partial Classic restore keeps the reason visible through dismissal without starting setup", async () => {
+  const { host, emit, click, calls, close } = await mount(true, "workStyle", undefined, {
+    classicRestoreProgress: { fraction: 0.5, handled: 2, total: 4 },
+  });
+  try {
+    const notice = "SSH workspaces whose host didn’t connect stay in classic cmux.";
+    await emit({
+      ...fixture(true),
+      classicRestoreProgress: { fraction: 0, handled: 2, total: 4, restored: false, notice },
+    });
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(notice);
+    expect(host.textContent).not.toContain("Your workspaces are ready.");
+    expect(host.querySelector(".sm-classic-restore-track")).toBeNull();
+    await click(".sm-primary-cta");
+    expect(calls).toEqual([["cmux.onboarding.setup.close", {}]]);
   } finally {
     await close();
   }
