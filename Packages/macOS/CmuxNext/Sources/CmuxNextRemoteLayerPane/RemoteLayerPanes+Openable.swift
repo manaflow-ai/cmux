@@ -61,7 +61,7 @@ extension RemoteLayerPanes {
         return found
     }
 
-    private nonisolated static func executable(at url: URL, files: FileManager) -> String? {
+    private nonisolated static func executable(at url: URL, files: CheckedFileManager) -> String? {
         if url.pathExtension == "app" {
             // Read from its Info.plist each time (not Bundle's cache, which keeps a replaced app's old answer).
             let plist = url.appending(path: "Contents/Info.plist")
@@ -78,7 +78,7 @@ extension RemoteLayerPanes {
     }
 
     /// `helpers/NAME/`: the one helper inside it (its `.app` first), so a helper can keep its files beside it.
-    private nonisolated static func nested(in url: URL, files: FileManager) -> String? {
+    private nonisolated static func nested(in url: URL, files: CheckedFileManager) -> String? {
         guard url.pathExtension != "app", let inner = try? files.contentsOfDirectory(atPath: url.path) else { return nil }
         let sorted = inner.filter { !$0.hasPrefix(".") }.sorted { ($0.hasSuffix(".app") ? 0 : 1, $0) < ($1.hasSuffix(".app") ? 0 : 1, $1) }
         return sorted.lazy.compactMap { executable(at: url.appending(path: $0), files: files) }.first
