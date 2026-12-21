@@ -613,9 +613,12 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertEqual(lookup["with"]["key"], "cmux-next-web-bundles-v1-${{ steps.live-web-key.outputs.key }}")
         # The GitHub cache's version hashes the path string: lookups and the save must share it.
         self.assertEqual(lookup["with"]["path"], consumer_lookup["with"]["path"])
-        saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
-        self.assertEqual(len(saves), 1, "one per-ref save, as before (tests/ci_per_ref_cache_saves_baseline.txt)")
-        save = saves[0]
+        all_saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
+        bundle_saves = [s for s in all_saves if not str((s.get("with") or {}).get("path", "")).startswith(".same-tree/")]
+        receipt_saves = [s for s in all_saves if str((s.get("with") or {}).get("path", "")).startswith(".same-tree/")]
+        self.assertEqual(len(bundle_saves), 1, "one bundle save, as before (tests/ci_per_ref_cache_saves_baseline.txt)")
+        self.assertEqual(len(receipt_saves), 1, "one tiny .same-tree receipt save for PR deduplication")
+        save = bundle_saves[0]
         self.assertEqual(save["with"]["path"], consumer_lookup["with"]["path"])
         self.assertEqual(save["with"]["key"], "cmux-next-web-bundles-v1-${{ steps.live-web.outputs.build == 'true' "
                          "&& steps.live-web.outputs.key || steps.web-bundle-key.outputs.key }}")
@@ -643,6 +646,33 @@ class SharedWebArtifact(unittest.TestCase):
             self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["consumer.js"])
             self.assertEqual([p.name for p in (root / "live-web-bundles-out").iterdir()], ["live.js"])
             self.assertFalse((root / "consumer-web-bundles-out").exists())
+
+
+    def test_same_tree_receipt_dedupes_validation_runs_without_weakening_publish_or_strings(self) -> None:
+        import yaml
+        steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
+        by_id = {step.get("id"): step for step in steps if step.get("id")}
+        by_name = {step.get("name"): step for step in steps if step.get("name")}
+        consumer_receipt = by_id["web-bundle-receipt"]
+        live_receipt = by_id["live-web-receipt"]
+        write_receipt = by_id["web-bundle-receipt-write"]
+        save_receipt = by_name["Save the web bundle build receipt"]
+        build_step = by_name["Build the web bundles (the build NIGHTLY runs)"]
+        # Consumer receipt only applies when inputs.publish is false and strict strings are built.
+        self.assertIs(consumer_receipt["with"]["lookup-only"], True)
+        self.assertIn("!inputs.publish", consumer_receipt["if"])
+        self.assertIn("!inputs.strings_best_effort", consumer_receipt["if"])
+        self.assertEqual(consumer_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        # Live-base receipt lookup is lookup-only under the same path and key prefix.
+        self.assertIs(live_receipt["with"]["lookup-only"], True)
+        self.assertEqual(live_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        self.assertIn("steps.live-web-receipt.outputs.cache-hit == 'true'", by_id["live-web"]["env"]["HIT"])
+        # Receipt save never runs on strings_best_effort builds and uses the exact same .same-tree path.
+        self.assertIn("!inputs.strings_best_effort", write_receipt["if"])
+        self.assertEqual(save_receipt["with"]["path"], ".same-tree/web-bundle-receipt")
+        self.assertIn("steps.web-bundle-receipt.outputs.cache-hit != 'true'", build_step["if"])
+        for setup_name in ("Setup Bun", "Setup Node", "Fast fail - no webviews module binds a name twice"):
+            self.assertIn("steps.web-bundle-receipt.outputs.cache-hit != 'true'", by_name[setup_name]["if"])
 
     def test_manifest_accepts_copy_and_rejects_wrong_key_changed_missing_or_extra_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

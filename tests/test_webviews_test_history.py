@@ -1800,6 +1800,68 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(result.read_text(), expected)
                 self.assertEqual((root / "webviews/graph").exists(), direct is None)
 
+
+    def test_fetch_verdict_is_skipped_when_known_or_flaky_already_empties_replay(self):
+        base = self.job("react-apps-base-check")
+        step = base[base.index("      - name: Restore the base's webview test history"):]
+        step = step[:step.index("\n      - name:", 10)]
+        body = step[step.index("        run: |\n") + len("        run: |\n"):].splitlines()
+        script = "\n".join(line[10:] for line in itertools.takewhile(lambda line: line.startswith(" " * 10), body))
+
+        def run_case(history_runs, head_map):
+            with tempfile.TemporaryDirectory() as temp:
+                runner = Path(temp, "head-results/runner")
+                runner.mkdir(parents=True)
+                (runner / "webviews_test_results.py").write_text(
+                    (ROOT / "scripts/ci/webviews_test_results.py").read_text(encoding="utf-8"), encoding="utf-8")
+                (runner / "real_history.py").write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+                (runner / "test_reds.py").write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+                called = Path(temp, "fetch-verdict-called")
+                (runner / "webviews_test_history.py").write_text(
+                    "import json, pathlib, runpy, sys\n"
+                    f"CALLED = pathlib.Path({str(called)!r})\n"
+                    "if sys.argv[1] == 'fetch':\n"
+                    "    pathlib.Path(sys.argv[2]).parent.mkdir(parents=True, exist_ok=True)\n"
+                    f"    pathlib.Path(sys.argv[2]).write_text(json.dumps({{'runs': {history_runs!r}}}))\n"
+                    "    sys.exit(0)\n"
+                    "if sys.argv[1] == 'fetch-verdict':\n"
+                    "    CALLED.write_text('1')\n"
+                    "    sys.exit(0)\n"
+                    "if sys.argv[1] == 'fetch-shared':\n"
+                    "    pathlib.Path(sys.argv[3]).write_text(pathlib.Path(sys.argv[2]).read_text())\n"
+                    "    sys.exit(0)\n"
+                    "sys.argv[0] = str(pathlib.Path(__file__).with_name('real_history.py'))\n"
+                    "runpy.run_path(sys.argv[0], run_name='__main__')\n", encoding="utf-8")
+                Path(temp, "scripts/ci").mkdir(parents=True)
+                Path(temp, "scripts/ci/webviews_test_history.py").write_text("print('same')\n", encoding="utf-8")
+                env = git_fixture_env.fixture_env({"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin"})
+                subprocess.run(["git", "init", "-q"], cwd=temp, check=True, env=env)
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"],
+                               cwd=temp, check=True, env=env)
+                head = Path(temp, "head-results/webviews-head-results.json")
+                head.write_text(json.dumps(head_map), encoding="utf-8")
+                output = Path(temp, "output")
+                subprocess.run(["bash", "-e", "-c", script], check=True, capture_output=True, cwd=temp, env={**env,
+                    "RUNNER_TEMP": temp, "HEAD_RESULTS": str(head), "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                    "BASE_REF": "feat-cmux-next", "GITHUB_OUTPUT": str(output)})
+                return called.exists(), output.read_text(encoding="utf-8")
+
+        # 1) known already answers the only head red -> skip fetch-verdict!
+        called, out = run_case(runs(False, keys=["same"]), {TEST: False})
+        self.assertFalse(called, "fetch-verdict must not wait when known already emptied base-replay-files")
+        self.assertIn("replay=0\n", out)
+
+        # 2) flaky-only answers the only head red (flipped on recent base pushes) -> skip fetch-verdict!
+        called, out = run_case(runs(False, True, False, keys=["old1", "old2", "old3"]), {TEST: False})
+        self.assertFalse(called, "fetch-verdict must not wait when flaky-only already emptied base-replay-files")
+        self.assertIn("replay=0\n", out)
+
+        # 3) genuinely unanswered non-flaky red -> must still call fetch-verdict!
+        called, out = run_case([], {TEST: False})
+        self.assertTrue(called, "fetch-verdict must run when unanswered non-flaky files remain")
+        self.assertIn("replay=1\n", out)
+
+
     def test_the_early_base_job_runs_the_replay_its_way_and_never_blocks_the_check(self):
         jobs = _workflow_doc()["jobs"]
         early, check = jobs["react-apps-base-early"], jobs["react-apps-base-check"]
