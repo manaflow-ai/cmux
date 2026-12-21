@@ -2139,7 +2139,9 @@ async fn file(
     let (resolved, roots, scoped) = if phone && phone_scope.is_none() {
         unscoped_phone_target(config, requested)?
     } else {
-        file_target(config, requested, phone_scope.as_ref(), whole_mac, daemon_folders(config)).await?
+        // The tab folders, one daemon answer shared by the reads of a page (`tab_folders`).
+        let tabs = crate::tab_folders::for_file_read(config.daemon_socket());
+        file_target(config, requested, phone_scope.as_ref(), whole_mac, tabs).await?
     };
     // Non-blocking, so a FIFO inside a root cannot hold the open; the checks below
     // refuse anything that is not a regular file.
@@ -2167,20 +2169,15 @@ async fn file(
     // The header also says when the file was last modified and which bytes follow: a phone may
     // ask for a part (a first screen, the rest after a link drop, a seek in a video) or for no
     // bytes at all (is my copy still this file?); `file_range`. `file` stays the whole file.
+    let modified = crate::file_range::modified_millis(&metadata);
+    let tag = crate::file_range::tag(&metadata);
     let range = if preview_metadata {
-        crate::file_range::Range::of(args, metadata.len(), crate::file_range::modified_millis(&metadata))
+        crate::file_range::Range::of_tagged(args, metadata.len(), modified, Some(&tag))
     } else {
         crate::file_range::Range::whole(metadata.len())
     };
     if preview_metadata
-        && sender
-            .send(Bytes::from(range.header_tagged(
-                metadata.len(),
-                crate::file_range::modified_millis(&metadata),
-                Some(&crate::file_range::tag(&metadata)),
-            )))
-            .await
-            .is_err()
+        && sender.send(Bytes::from(range.header_tagged(metadata.len(), modified, Some(&tag)))).await.is_err()
     {
         return Ok(());
     }
@@ -2228,7 +2225,16 @@ pub fn safe_file_name(name: &str) -> String {
 
 /// The folders of the tabs the daemon lists (`list-workspaces`), canonical.
 pub(crate) async fn daemon_folders(config: &ServiceConfig) -> Result<Vec<PathBuf>, Refusal> {
-    Ok(folders_in(&list_workspaces(&config.daemon_socket()).await?))
+    daemon_folders_at(config.daemon_socket()).await
+}
+
+/// [`daemon_folders`] of the daemon at `socket`.
+pub(crate) async fn daemon_folders_at(socket: PathBuf) -> Result<Vec<PathBuf>, Refusal> {
+    let reply = list_workspaces(&socket).await?;
+    // Canonicalizing every tab's folder touches the disk: off the runtime's workers.
+    tokio::task::spawn_blocking(move || folders_in(&reply))
+        .await
+        .map_err(|_| Refusal::new("unavailable", "the folder check stopped"))
 }
 
 /// The tab folders in a `list-workspaces` reply, canonical.
