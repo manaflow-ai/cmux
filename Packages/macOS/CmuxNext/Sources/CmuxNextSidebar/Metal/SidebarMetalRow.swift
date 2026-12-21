@@ -8,7 +8,9 @@ import CoreGraphics
 /// invalidation (`SidebarMetalList.rowChanged`), a structural change as a new snapshot whose rows compare by this.
 nonisolated struct SidebarMetalRow: Hashable, Sendable {
     var key: SidebarRowKey
-    /// The layout row with its y taken out: a row moved by an insert above it keeps its cached drawing.
+    /// The layout row with its y and its sibling indices taken out: a row moved by an insert, a removal or a pin above
+    /// it keeps its cached drawing. No row view draws from the indices (they place drops); the drawing configures from
+    /// the list's live row (`SidebarMetalList.draw`).
     var row: SidebarRow
     /// Today's row view frame (`SidebarListView.frame(for:)`), x in the list and y from the row's own top.
     var frame: CGRect
@@ -22,6 +24,10 @@ nonisolated struct SidebarMetalRow: Hashable, Sendable {
         key = layoutRow.key
         var row = layoutRow
         row.y = 0
+        // Every row after a pin or an insert changes index: with them in the hash, each such change laid out every row on
+        // screen again (n5000 pin: main thread 60 ms per frame at p95 against 24 ms for today's views; cmux23).
+        row.siblingIndex = 0
+        row.parentIndex = nil
         self.row = row
         self.frame = CGRect(x: frame.minX, y: frame.minY - layoutRow.y, width: frame.width, height: frame.height)
         self.slot = slot
