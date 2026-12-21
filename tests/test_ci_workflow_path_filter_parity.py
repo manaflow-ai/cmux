@@ -131,12 +131,12 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
     # webviews; pull_request already scopes to its own paths allowlist.
     "test-ios.yml": (
         "paths-ignore",
-        frozenset({"images/cmux-vm/inputs.lock.json", "workers/cmux-vm/wrangler.jsonc", "**.md"}),
+        frozenset({"images/cmux-vm/inputs.lock.json", "workers/cmux-vm/wrangler.jsonc", "docs/**.md", "*.md"}),
         "skip non-iOS bot cmux-vm image roll and markdown-only base pushes; pull_request already uses paths",
     ),
     "webviews-base-verdict.yml": (
         "paths-ignore",
-        frozenset({"images/cmux-vm/inputs.lock.json", "workers/cmux-vm/wrangler.jsonc", "**.md"}),
+        frozenset({"images/cmux-vm/inputs.lock.json", "workers/cmux-vm/wrangler.jsonc", "docs/**.md", "*.md"}),
         "skip non-webview bot cmux-vm image roll and markdown-only base pushes; pull_request already uses paths",
     ),
 }

@@ -50,7 +50,8 @@ NON_VM_PUSH_WORKFLOWS = (
 VM_ROLL_AND_MD_IGNORES = (
     "images/cmux-vm/inputs.lock.json",
     "workers/cmux-vm/wrangler.jsonc",
-    "**.md",
+    "docs/**.md",
+    "*.md",
 )
 
 
@@ -114,6 +115,9 @@ class EnsureOpensslPqTest(unittest.TestCase):
         ]
         self.assertEqual(len(seed_steps), 1, "expected one OpenSSL R2 seed step in toolchains job")
         self.assertIs(seed_steps[0].get("continue-on-error"), True)
+        run_script = str(seed_steps[0].get("run", ""))
+        self.assertIn("grep -q -- '--seed)' scripts/ci/ensure-openssl-pq.sh", run_script)
+        self.assertIn("openssl-pq-*", run_script)
 
     def test_non_vm_push_workflows_ignore_vm_roll_and_markdown_on_push_only(self):
         for name in NON_VM_PUSH_WORKFLOWS:
@@ -127,6 +131,7 @@ class EnsureOpensslPqTest(unittest.TestCase):
                 ignored = push.get("paths-ignore") or []
                 for pattern in VM_ROLL_AND_MD_IGNORES:
                     self.assertIn(pattern, ignored)
+                self.assertNotIn("**.md", ignored, "must not ignore source-tree markdown such as include_str! assets")
                 pr = on_block.get("pull_request")
                 if isinstance(pr, dict):
                     self.assertNotIn("paths-ignore", pr, "must not weaken pull_request triggers")

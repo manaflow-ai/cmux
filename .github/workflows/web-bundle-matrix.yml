@@ -25,7 +25,8 @@ on:
     paths-ignore:
       - "images/cmux-vm/inputs.lock.json"
       - "workers/cmux-vm/wrangler.jsonc"
-      - "**.md"
+      - "docs/**.md"
+      - "*.md"
   workflow_dispatch:
     inputs:
       sha:

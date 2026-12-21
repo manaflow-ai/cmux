@@ -23,7 +23,8 @@ on:
     paths-ignore:
       - "images/cmux-vm/inputs.lock.json"
       - "workers/cmux-vm/wrangler.jsonc"
-      - "**.md"
+      - "docs/**.md"
+      - "*.md"
 
 permissions: {}
 
@@ -363,7 +364,9 @@ jobs:
           CMUX_OPENSSL_R2_URL: ${{ env.CI_CACHE_R2_PUBLIC_URL }}
         run: |
           set -euo pipefail
-          if bash scripts/ci/ensure-openssl-pq.sh --cache-key >/dev/null 2>&1; then
+          if grep -q -- '--seed)' scripts/ci/ensure-openssl-pq.sh \
+              && key="$(bash scripts/ci/ensure-openssl-pq.sh --cache-key 2>/dev/null)" \
+              && [[ "$key" == openssl-pq-* ]]; then
             bash scripts/ci/ensure-openssl-pq.sh --seed
           else
             echo "::warning::R2-cached ensure-openssl-pq.sh helper not deployed via ci-infra/stable yet"
