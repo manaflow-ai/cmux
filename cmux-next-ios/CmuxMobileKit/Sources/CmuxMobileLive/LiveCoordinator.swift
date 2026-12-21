@@ -1261,6 +1261,7 @@ public final class LiveCoordinator {
         }
         session.creation.keptCatalog = { [weak self] macID in self?.catalogCache?.entry(account: account, mac: macID)?.catalog }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
+        session.acpmux.heldSendMailbox = self
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         // A tab that opened on a chat the Mac no longer has shows nothing of it: it closes, as a
         // tab the Mac closed does (the chat's page goes back and says so).

@@ -254,6 +254,19 @@ struct SealVectors: Decodable {
 @Suite struct MailboxReplyTests {
     static let when = Date(timeIntervalSince1970: 1_800_000_000)
 
+    @Test func chatSendSignsItsQueueChoiceAndKeepsThePromptID() throws {
+        let reply = PushReply(mac: "m", kind: .completed, sessionId: "s", action: .text("hello", attachments: []))
+        let queued = try MailboxReply(reply: reply, phone: "p", nonce: "n", now: Self.when, lifetime: 90_000, chatSteer: false)
+        let steer = try MailboxReply(reply: reply, phone: "p", nonce: "n", now: Self.when, lifetime: 90_000, chatSteer: true)
+        let notification = try MailboxReply(reply: reply, phone: "p", nonce: "n", now: Self.when, lifetime: 90_000)
+        #expect(queued.plaintext.canonical.contains(#""expiresAt":1800086400"#))
+        #expect(notification.plaintext.canonical.contains(#""expiresAt":1800000540"#))
+        #expect(queued.id == reply.id.uuidString.lowercased())
+        #expect(queued.plaintext.canonical.contains(#""kind":"send""#))
+        #expect(queued.plaintext.canonical.contains(#""steer":false"#))
+        #expect(queued.signedMessage != steer.signedMessage)
+    }
+
     @Test func aTextReplyIsSealedToTheMacAndSigned() throws {
         let macBox = P256.KeyAgreement.PrivateKey()
         let phoneKey = P256.Signing.PrivateKey()

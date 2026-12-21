@@ -22,6 +22,7 @@ public struct MailboxReply: Sendable, Equatable {
     /// At most this long a reply stays valid: under the Mac's 600 s, so a
     /// phone clock a little ahead is still accepted (PR B review 3).
     public static let lifetime: TimeInterval = 540
+    public static let sendLifetime: TimeInterval = 86_400
     /// The largest sealed reply the service takes (base64url characters, `MAX_MAILBOX_SEALED`).
     public static let maxSealed = 16_384
     /// At most this many bytes of text.
@@ -34,9 +35,8 @@ public struct MailboxReply: Sendable, Equatable {
 
     /// The plaintext of `reply` from `phone` (without `sig`). `approval` is
     /// the acpmux `_meta.acpmux` an Allow carries (signed with the approval key).
-    /// `lifetime` is capped at `MailboxReply.lifetime` (the Mac refuses longer).
     public init(reply: PushReply, phone: String, nonce: String, now: Date, approval: PushJSON? = nil,
-                lifetime: TimeInterval = MailboxReply.lifetime) throws {
+                lifetime: TimeInterval = MailboxReply.lifetime, chatSteer: Bool? = nil) throws {
         let action: [String: PushJSON]
         switch reply.action {
         case .text(let text, let attachments):
@@ -58,11 +58,17 @@ public struct MailboxReply: Sendable, Equatable {
             if let value { target[key] = .string(value) }
         }
         let issued = Int64(now.timeIntervalSince1970)
+        let limit = chatSteer == nil ? Self.lifetime : Self.sendLifetime
         var object: [String: PushJSON] = [
             "v": .int(1), "id": .string(reply.id.uuidString.lowercased()), "mac": .string(reply.mac), "phone": .string(phone),
             "kind": .string(reply.kind.rawValue), "target": .object(target), "action": .object(action), "nonce": .string(nonce),
-            "issuedAt": .int(issued), "expiresAt": .int(issued + Int64(min(max(lifetime, 1), Self.lifetime))),
+            "issuedAt": .int(issued), "expiresAt": .int(issued + Int64(min(max(lifetime, 1), limit))),
         ]
+        if let chatSteer {
+            guard case .text = reply.action, reply.sessionId != nil else { throw Failure.unsupported }
+            object["kind"] = .string("send")
+            object["action"] = .object(action.merging(["steer": .bool(chatSteer)]) { _, value in value })
+        }
         if let approval { object["approval"] = approval }
         id = reply.id.uuidString.lowercased()
         mac = reply.mac

@@ -61,7 +61,7 @@ impl Applier for LiveApplier {
         Box::pin(async move {
             match reply.kind.as_str() {
                 "question" | "permission" => self.respond(reply).await,
-                "completed" | "failed" => self.prompt(reply).await,
+                "completed" | "failed" | "send" => self.prompt(reply).await,
                 "chief" => self.chief(reply).await,
                 "terminal" => self.terminal(reply).await,
                 _ => Err(Rejection::Refused("unknown kind".into())),
@@ -149,7 +149,7 @@ pub fn prompt_params(reply: &Reply) -> Value {
     json!({
         "sessionId": reply.target.session_id,
         "prompt": [{"type": "text", "text": reply.text}],
-        "_meta": {"acpmux": {"promptId": reply.id, "steer": true, "resend": true}},
+        "_meta": {"acpmux": {"promptId": reply.id, "steer": reply.steer, "resend": true}},
     })
 }
 
@@ -729,6 +729,7 @@ mod tests {
             option_id: Some("allow".into()),
             answers: None,
             text: Some("ship it".into()),
+            steer: true,
             approval: Some(
                 json!({"acpmux": {"decisionNonce": "n", "approverDecision": {"approver": "phone-1",
                                   "expiresAt": 1, "signature": "ab"}}}),
@@ -817,6 +818,10 @@ mod tests {
         // It steers a running turn, as the link's reply and Send in the chat do.
         let params = prompt_params(&reply("completed", ActionKind::Text));
         assert_eq!(params["_meta"]["acpmux"], json!({"promptId": "r1", "steer": true, "resend": true}));
+        let mut send = reply("send", ActionKind::Text);
+        send.steer = false;
+        let params = prompt_params(&send);
+        assert_eq!(params["_meta"]["acpmux"], json!({"promptId": "r1", "steer": false, "resend": true}));
     }
 
     #[test]
