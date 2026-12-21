@@ -159,10 +159,13 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
 }
 
 fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
-    carry_with_receipt(restart_first, false)
+    carry_with_receipt(restart_first, None)
 }
 
-fn carry_with_receipt(restart_first: bool, duplicate: bool) -> (Harness, Vec<serde_json::Value>) {
+fn carry_with_receipt(
+    restart_first: bool,
+    duplicate: Option<&'static str>,
+) -> (Harness, Vec<serde_json::Value>) {
     use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
     let cfg = settings(dir.path());
@@ -172,9 +175,17 @@ fn carry_with_receipt(restart_first: bool, duplicate: bool) -> (Harness, Vec<ser
     }));
     // Wait for the original answer to be processed, not merely queued.
     let (tx, rx) = std::sync::mpsc::channel();
+    let script = default_script();
     let mut h = Harness::configured(
         dir,
-        default_script(),
+        Box::new(move |turn, blocks| {
+            let mut events = script(turn, blocks);
+            if duplicate == Some("cancelled") {
+                let end = events.iter_mut().find(|e| e["kind"] == "turn_end").unwrap();
+                end["msg"]["stopReason"] = json!("cancelled");
+            }
+            events
+        }),
         owner,
         cfg,
         Arc::new(move |s| {
@@ -199,6 +210,10 @@ fn carry_with_receipt(restart_first: bool, duplicate: bool) -> (Harness, Vec<ser
     }
     let mut events = carried_events();
     let later = events.split_off(2);
+    if duplicate == Some("cancelled") {
+        events[0]["msg"]["status"] = json!("cancelled");
+        events[0]["msg"]["stopReason"] = json!("cancelled");
+    }
     if restart_first {
         // acpmux settles a turn it could not restore with a turn_result
         // alone. Its first prompt's successful receipt still exists.
@@ -208,9 +223,14 @@ fn carry_with_receipt(restart_first: bool, duplicate: bool) -> (Harness, Vec<ser
             .unwrap();
     }
     h.agents.append_events("s1", events);
-    if duplicate {
+    if let Some(status) = duplicate {
+        let reason = if status == "completed" {
+            "end_turn"
+        } else {
+            "cancelled"
+        };
         h.agents.inner.lock().unwrap().answer = Some(json!({
-            "stopReason":"end_turn","_meta":{"acpmux":{"duplicate":true,"status":"completed"}}
+            "stopReason":reason,"_meta":{"acpmux":{"duplicate":true,"status":status}}
         }));
     }
     h.agents.hold(false);
@@ -307,10 +327,19 @@ fn missing_carry(restart_first: bool, stop: bool) {
 
 #[test]
 fn a_tool_stop_of_a_live_carry_is_not_a_duplicate_cancel_of_the_first_prompt() {
+    finish_carry("completed");
+}
+
+#[test]
+fn a_tool_stop_of_a_live_carry_after_send_now_keeps_its_own_receipt() {
+    finish_carry("cancelled");
+}
+
+fn finish_carry(first: &'static str) {
     use optchat_chief::brain::Input;
     use std::sync::mpsc;
 
-    let (mut h, _) = carry_with_receipt(false, true);
+    let (mut h, _) = carry_with_receipt(false, Some(first));
     let id = h.log().iter().position(|(kind, _)| kind == "user").unwrap() as u64;
     let (reply, result) = mpsc::channel();
     h.brain.step(Input::React {

@@ -1314,8 +1314,11 @@ pub fn run_with_drafts(
     // A saved answer can omit cancelForced, or record only an intent to
     // cancel. Keep the cancellation but don't reuse or call it a success
     // without this prompt's terminal journal entry.
+    // A Send now can cancel the first prompt *and* start a
+    // continuation. Its own result is required by TurnFold::settled.
     answer_failed |= cancelled
         && duplicate_cancel
+        && fold.carries() == 0
         && fold.cancelled_prompt.as_deref() != Some(start.prompt_id.as_str());
     let resumable = cancelled && interrupt.keeps_session() && !forced_end;
     // The owner's Stop (or a denial, an engine change) ends the session even
