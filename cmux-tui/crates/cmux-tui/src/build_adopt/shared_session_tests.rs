@@ -33,9 +33,15 @@ fn release_and_adopted_channels_share_the_session() {
     std::fs::write(&marker, "").unwrap();
     assert!(applies(&rc, &home));
     let own = release.acpmux_home(&home);
+    for build in [&rc, &dev] {
+        std::fs::create_dir_all(build.acpmux_home(&home)).unwrap();
+    }
+    std::fs::create_dir_all(&own).unwrap();
     let sources = source_homes(&home, &own);
-    assert!(sources.contains(&home.join(".acpmux")));
-    assert!(sources.contains(&home.join(".acpmux/builds/com.cmuxterm.app.rc")));
-    assert!(!sources.contains(&own));
+    assert_eq!(
+        sources,
+        vec![home.join(".acpmux"), rc.acpmux_home(&home)],
+        "a DEV build's home is no source; own is left out"
+    );
     let _ = std::fs::remove_dir_all(&home);
 }

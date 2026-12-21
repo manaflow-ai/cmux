@@ -68,18 +68,18 @@ nonisolated enum BuildHomeAdoption {
         return bundleID == nextBundleID
     }
 
-    static let releaseBundleID = "com.cmuxterm.app"
-
-    /// Whether this build's app daemon runs the shared `cmux-app` session (release always; an untagged NIGHTLY, RC or
-    /// staging build once it adopted it, `LegacyChannelSession`'s marker): the CLI then copies the chats that
-    /// session's restored tabs name from the other builds' acpmux homes into this build's (cmux-tui
-    /// `build_adopt/shared_session.rs`). Before it did, an update to 2.0.0 restored chat tabs bound to sessions the
-    /// release home never held, and each showed nothing.
+    /// Whether this build's app daemon runs the shared `cmux-app` session in cmux-tui's default root: a build that keeps
+    /// the old names with no state directory of its own (``BuildIdentity/appSession``, the release build), or an
+    /// untagged NIGHTLY, RC or staging build once it adopted that session (`LegacyChannelSession`'s marker). The CLI
+    /// then copies the chats that session's restored tabs name from the other builds' acpmux homes into this build's
+    /// (cmux-tui `build_adopt/shared_session.rs`). Before it did, an update to 2.0.0 restored chat tabs bound to
+    /// sessions the release home never held, and each showed nothing.
     static func sharesAppSession(bundleID: String?, userHome: URL) -> Bool {
         guard let bundleID else { return false }
-        if bundleID == releaseBundleID { return true }
-        guard let channel = ["nightly", "rc", "staging"].first(where: { bundleID == "com.cmuxterm.app.\($0)" }) else { return false }
+        let build = BuildIdentity(bundleID: bundleID, bundledTag: nil)
         let support = userHome.appendingPathComponent("Library/Application Support", isDirectory: true)
+        if build.appSession == "cmux-app", build.daemonStateDirectory(appSupport: support) == nil { return true }
+        guard let channel = ["nightly", "rc", "staging"].first(where: { build.appSession == "cmux-app-\($0)" && build.keepsAppNames && build.tag == nil }) else { return false }
         return ["cmux-next", "cmux"].contains { folder in
             FileManager.checked.fileExists(atPath: support
                 .appendingPathComponent("\(folder)/tags/\(channel)/legacy-session-adopted").path)

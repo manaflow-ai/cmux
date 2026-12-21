@@ -162,6 +162,10 @@ fn release_launch_copies_the_chats_its_restored_tabs_name() {
             tab(Some("install:mac-1"), "019a0000-0000-7000-8000-0000000000e1"),
         ],
     );
+    // The RC ran the shared session (it adopted it: CmuxNext `LegacyChannelSession`'s marker).
+    let marker = home.join("Library/Application Support/cmux-next/tags/rc/legacy-session-adopted");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, "").unwrap();
     let (shared_before, rc_before) = (files(&shared.join("sessions")), files(&rc));
 
     let launch = launch_as(RELEASE, &home);
@@ -216,7 +220,8 @@ fn release_launch_copies_the_chats_its_restored_tabs_name() {
     );
 }
 
-/// Builds that never ran the shared session copy nothing: an RC without the legacy marker, a DEV build.
+/// Builds that never ran the shared session copy nothing: an RC without the legacy marker, a DEV build. An RC home is
+/// no source while the RC never ran the shared session either.
 #[test]
 fn builds_of_their_own_session_copy_nothing() {
     let home = temp_home("own");

@@ -38,37 +38,53 @@ use serde_json::Value;
 
 use super::{Outcome, Steps};
 
-/// The release bundle: it runs the shared session always.
-const RELEASE_BUNDLE_ID: &str = "com.cmuxterm.app";
 /// The record of every copy, in the adopting home.
 pub(crate) const RECORD: &str = "shared-session-adoptions.json";
 /// The longest session id taken from a snapshot.
 const MAX_ID: usize = 128;
 
-/// Whether `build` runs the shared `cmux-app` session in the default root: the release build always, an untagged
+/// Whether `build` runs the shared `cmux-app` session in the default root: a build that keeps the old names
+/// (`BuildIdentity::app_session` `cmux-app`, no state directory of its own: the release build), or an untagged
 /// NIGHTLY, RC or staging build once it adopted that session (its marker beside its state directory).
 pub(crate) fn applies(build: &BuildIdentity, user_home: &Path) -> bool {
-    if build.bundle_id() == Some(RELEASE_BUNDLE_ID) {
-        return true;
-    }
-    [build.legacy_session_marker(user_home), build.legacy_session_marker_before_move(user_home)]
+    let shared_names = build.app_session().as_deref() == Some(legacy::SESSION)
+        && build.daemon_state_dir(Path::new("/")).is_none();
+    shared_names
+        || [
+            build.legacy_session_marker(user_home),
+            build.legacy_session_marker_before_move(user_home),
+        ]
         .into_iter()
         .flatten()
         .any(|marker| marker.exists())
 }
 
-/// The acpmux homes of the other builds that run, or ran, the shared session: NIGHTLY's `~/.acpmux` (also every
-/// build's before per-build isolation) and the release, RC and staging homes. `own` is left out.
+/// The acpmux homes of the other builds that run, or ran, the shared session: the shared `~/.acpmux` (NIGHTLY's, and
+/// every build's before per-build isolation) and each `~/.acpmux/builds/<key>` whose build runs it ([`applies`]:
+/// the release build, a channel build that adopted it). `own` is left out.
 pub(crate) fn source_homes(user_home: &Path, own: &Path) -> Vec<PathBuf> {
-    let bundles =
-        [NIGHTLY_BUNDLE_ID, RELEASE_BUNDLE_ID, "com.cmuxterm.app.rc", "com.cmuxterm.app.staging"];
+    let shared = BuildIdentity::new(Some(NIGHTLY_BUNDLE_ID), None).acpmux_home(user_home);
     let mut homes: Vec<PathBuf> = Vec::new();
-    for bundle in bundles {
-        let home = BuildIdentity::new(Some(bundle), None).acpmux_home(user_home);
-        if home != own && !homes.contains(&home) {
-            homes.push(home);
-        }
+    if shared != own {
+        homes.push(shared.clone());
     }
+    let mut builds: Vec<PathBuf> = std::fs::read_dir(shared.join("builds"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let key = entry.file_name().to_string_lossy().into_owned();
+            let build = BuildIdentity::new(Some(&key), None);
+            let home = build.acpmux_home(user_home);
+            (build.key() == key
+                && home == entry.path()
+                && home != own
+                && applies(&build, user_home))
+            .then_some(home)
+        })
+        .collect();
+    builds.sort();
+    homes.extend(builds);
     homes
 }
 
