@@ -6,7 +6,7 @@ import XCTest
 /// presentation) and the locked phone. Each frame is an attachment named
 /// `live-activity-<surface>-<appearance>-<fixture>`. Needs a simulator with a Dynamic Island.
 final class LiveActivityTourUITests: XCTestCase {
-    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    @MainActor private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
     static let fixtures = ["working", "workingMany", "chiefTask", "permission", "question", "questionNoOptions",
                            "severalWaiting", "done", "failed", "previewsOff", "fromService"]
@@ -87,6 +87,7 @@ final class LiveActivityTourUITests: XCTestCase {
     }
 
     /// A long press on the island (top center) opens its expanded presentation.
+    @MainActor
     private func expandIsland() {
         let island = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.025))
         island.press(forDuration: 1.2)
@@ -94,6 +95,7 @@ final class LiveActivityTourUITests: XCTestCase {
     }
 
     /// Notification Center shows Live Activities as the Lock Screen does.
+    @MainActor
     private func openNotificationCenter() {
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.002))
         let middle = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6))
@@ -101,12 +103,14 @@ final class LiveActivityTourUITests: XCTestCase {
         sleep(2)
     }
 
+    @MainActor
     private func closeNotificationCenter() {
         XCUIDevice.shared.press(.home)
         sleep(1)
     }
 
     /// The simulator's side button: locks; the home button then wakes it to the Lock Screen.
+    @MainActor
     private func lockAndWake() {
         XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
         sleep(2)
@@ -114,11 +118,13 @@ final class LiveActivityTourUITests: XCTestCase {
         sleep(2)
     }
 
+    @MainActor
     private func unlock() {
         XCUIDevice.shared.press(.home)
         sleep(2)
     }
 
+    @MainActor
     private func capture(_ name: String, _ appearance: XCUIDevice.Appearance) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "live-activity-\(name)-\(appearance == .dark ? "dark" : "light")"
