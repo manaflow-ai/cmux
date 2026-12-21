@@ -228,6 +228,10 @@ async fn delayed_catalog(
         "defaultHarness":harness,"permissionPolicy":"approve-all","pool":{"enabled":false},
         "defaults":if case=="soft"{json!({(harness):{"model":LATE}})}else{json!({})}
     })).unwrap();
+    if harness == "team-kimi" {
+        let argv = cfg.harnesses.remove(harness).unwrap().argv;
+        folder_picker(&mut cfg, dir.path(), &argv);
+    }
     cfg.store.mode = StoreMode::Memory;
     let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
@@ -395,4 +399,50 @@ async fn opencode_fallback_does_not_impose_its_picker_on_another_harness() {
     assert_eq!(s.meta().harness, "other");
     let r = hub.set_config(&s, "effort", json!("high")).await.unwrap();
     assert_eq!(r, json!({}));
+}
+
+// A trusted, explicitly enabled folder harness isn't in cfg.harnesses.
+// Its ACP implementation still owns the picker and all of its updates.
+fn folder_picker(cfg: &mut Config, root: &Path, argv: &[String]) {
+    use crate::config::folder_profiles::{FolderGate, enable, load_one, profile_dir};
+    use crate::trust;
+    let root = &root.canonicalize().unwrap();
+    let gate = FolderGate {
+        enable_record: root.join("acpmux/enabled.json"),
+        trust: trust::Paths {
+            claude_json: root.join("claude.json"),
+            codex_config: root.join("config.toml"),
+            record: root.join("acpmux/trust.json"),
+            agent_home: None,
+            cmux_worktrees: None,
+            peer_scratch: None,
+        },
+    };
+    let id = "team-kimi";
+    let file = format!(
+        "schema = 1\nid = \"{id}\"\nname = \"Team Kimi\"\nfamily = \"opencode\"\ncommand = \"python3\"\nargs = {}\n",
+        json!(&argv[1..])
+    );
+    std::fs::create_dir_all(profile_dir(root)).unwrap();
+    std::fs::write(profile_dir(root).join(format!("{id}.toml")), file).unwrap();
+    trust::set(&gate.trust, &root.to_string_lossy(), "trusted").unwrap();
+    let sha = load_one(cfg, &gate, root, id).unwrap().sha256.unwrap();
+    enable(cfg, &gate, root, id, &sha).unwrap();
+    cfg.folder_gate = Some(gate);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_folder_harness_refuses_a_contradictory_start() {
+    let (answer, calls) = delayed_catalog("team-kimi", "legacy-wrong").await;
+    assert_eq!(calls.len(), 1, "{answer:?}");
+    assert!(answer.is_err(), "{answer:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_folder_harness_validates_the_live_picker() {
+    let (answer, calls) = delayed_catalog("team-kimi", "interactive-wrong").await;
+    assert_eq!(calls.len(), 1, "{answer:?}");
+    assert!(answer.is_err(), "{answer:?}");
+    let (answer, calls) = delayed_catalog("team-kimi", "after").await;
+    assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
 }

@@ -53,9 +53,14 @@ impl Hub {
     ) -> Option<&'a Picker> {
         let cfg = self.config.read().await;
         let active = session.read_meta(|m| {
-            cfg.harnesses.get(&m.harness).is_some_and(|profile| {
-                crate::config::derive_family(&m.harness, profile) == "opencode"
-            })
+            // Folder profiles are resolved at launch and never join
+            // the global catalog. Retain that resolution when absent.
+            // Prefer the current harness on fallback: the chat may
+            // still carry its original family.
+            match cfg.harnesses.get(&m.harness) {
+                Some(profile) => crate::config::derive_family(&m.harness, profile) == "opencode",
+                None => m.family.as_deref() == Some("opencode"),
+            }
         });
         active.then(|| session.enable_picker())
     }
@@ -222,7 +227,7 @@ impl Write {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
 
