@@ -4,7 +4,7 @@
   "launch_args": ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-demo", "inline-composer"],
   "steps": [
     {"title": "The Workspaces list with the composer bar beside the +", "wait": 1.5},
-    {"title": "The bar opens, takes a prompt and starts an agent chat", "wait": 14, "clip": true}
+    {"title": "The bar opens, takes a prompt and starts an agent chat", "wait": 7, "clip": true}
   ],
   "crop": [0, 0.3, 1, 0.7]
 }
