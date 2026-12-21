@@ -376,6 +376,7 @@ impl Hub {
             subsessions: Default::default(),
             races_running: Default::default(),
             admitting: Default::default(),
+            restore_gate: Default::default(),
             subsession_runs: Default::default(),
             open_waits: Default::default(),
             session_update_encodes: Default::default(),
