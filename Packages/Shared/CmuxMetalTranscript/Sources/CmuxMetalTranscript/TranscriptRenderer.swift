@@ -330,8 +330,8 @@ final class TranscriptRenderer {
             let top = Float(block.y) + shift
             let item = Int(document.blocks[block.index].item)
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
-            // A cut line's last glyph draws up to the cut, on a whole pixel (LaidBlock.glyphClipRight).
-            let clip = (Float(block.block.glyphClipRight) * scale).rounded()
+            // A cut line's last glyph draws up to the cut, on the whole pixel at or before it (LaidBlock.glyphClipRight).
+            let clip = (Float(block.block.glyphClipRight) * scale).rounded(.down)
             for glyph in block.block.glyphs {
                 if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
                 let ink = hovered == nil ? nil

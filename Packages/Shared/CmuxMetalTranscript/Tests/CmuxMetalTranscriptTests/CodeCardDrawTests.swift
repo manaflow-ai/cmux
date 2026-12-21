@@ -33,7 +33,7 @@ struct CodeCardDrawTests {
         return view
     }
 
-    /// The card's ring quads, top to bottom: one per line's slice.
+    /// The card's ring quads, top to bottom.
     static func rings(_ surface: TranscriptSurface) -> [QuadInstance] {
         let ring = surface.renderer.palette[MacColor.cardRing.index]
         let color = SIMD4<Float>(ring.r, ring.g, ring.b, ring.a)
@@ -46,24 +46,33 @@ struct CodeCardDrawTests {
     /// 3-code-stray-line, both themes, moving with the content).
     @Test(arguments: [1.0, 2.0])
     func aCodeCardsSlicesMeetAtEveryOffset(scale: Double) throws {
-        let view = try Self.view(width: 800, text: Self.code)
-        let surface = view.surface, viewport = surface.viewport
+        // Enough prose above that the card scrolls through the viewport's middle.
+        let prose = String(repeating: "A line of prose over the card, long enough to wrap in the column once or twice.\n\n", count: 30)
+        let view = try Self.view(width: 800, text: prose + Self.code)
+        let surface = view.surface, viewport = surface.viewport, document = surface.document
         viewport.scale = scale
-        viewport.setHeight(160)
+        _ = viewport.frame()
+        let first = try #require((0..<document.blockCount).first { document.blocks[$0].kind == .codeLine })
         var frames = 0
-        for step in 0...Int(viewport.maxOffset * 8) {
-            viewport.setOffset(Double(step) / 8, byReader: true)
+        for step in -800...160 {
+            viewport.setOffset(document.top(of: first) + Double(step) / 8 - 100, byReader: true)
             let visible = viewport.frame().blocks
-            surface.renderer.build(visible, document: surface.document, overlay: .init(), scale: Float(scale), width: 800)
-            let rings = Self.rings(surface)
-            guard rings.count > 1 else { continue }
-            frames += 1
-            for (above, below) in zip(rings, rings.dropFirst()) {
-                let seam = below.origin.y - (above.origin.y + above.size.y)
-                #expect(abs(seam) < 0.001, "offset \(viewport.offset) at \(scale)x: \(seam) px between slices at \(below.origin.y)")
+            surface.renderer.build(visible, document: document, overlay: .init(), scale: Float(scale), width: 800)
+            // build() draws each block's rects in order, a code slice's ring first (MacAgentPanePresenter.card).
+            var at = 0, rings: [(index: Int, quad: QuadInstance)] = []
+            for block in visible {
+                if document.blocks[block.index].kind == .codeLine, !block.block.rects.isEmpty {
+                    rings.append((block.index, surface.renderer.instances[at]))
+                }
+                at += block.block.rects.count
+            }
+            for (above, below) in zip(rings, rings.dropFirst()) where below.index == above.index + 1 {
+                frames += 1
+                let seam = below.quad.origin.y - (above.quad.origin.y + above.quad.size.y)
+                #expect(abs(seam) < 0.001, "offset \(viewport.offset) at \(scale)x: \(seam) px between blocks \(above.index) and \(below.index)")
             }
         }
-        #expect(frames > 8)
+        #expect(frames > 100, "offset \(viewport.offset) of \(viewport.maxOffset), first code block \(first)")
     }
 
     /// In a narrow pane an unwrapped line runs to the card's ring and is cut there mid-glyph, on the pixel: React's
@@ -78,7 +87,8 @@ struct CodeCardDrawTests {
         let visible = surface.viewport.frame().blocks
         surface.renderer.build(visible, document: surface.document, overlay: .init(), scale: Float(scale), width: 280)
         let ring = try #require(Self.rings(surface).first)
-        let cut = ring.origin.x + ring.size.x - Float(scale)
+        // The cut lands on the pixel at or inside the ring's inner edge.
+        let cut = (ring.origin.x + ring.size.x - Float(scale)).rounded(.down)
         let glyphs = surface.renderer.instances.filter { $0.kind == 0 || $0.kind == 1 }
         let reach = try #require(glyphs.map { $0.origin.x + $0.size.x }.max())
         #expect(reach <= cut + 0.001, "ink past the ring: \(reach) > \(cut)")
