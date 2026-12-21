@@ -2,7 +2,7 @@
 """Run a build in the background of a CI job, and join it in a later step.
 
   background_build.py start --state DIR NAME -- COMMAND...
-  background_build.py join  --state DIR NAME [--timeout SECONDS] [--cancel-on-failure]
+  background_build.py join  --state DIR NAME [--timeout SECONDS] [--cancel-on-failure] [--if-started]
   background_build.py stop  --state DIR
 
 build-nightly-app starts the OptChat Chief and iPhone host builds with `start`
@@ -155,10 +155,21 @@ def stop_process_group(files: dict[str, Path], name: str) -> bool:
         return False
 
 
-def join(state: Path, name: str, timeout: int, cancel_on_failure: bool = False) -> int:
+def join(
+    state: Path,
+    name: str,
+    timeout: int,
+    cancel_on_failure: bool = False,
+    if_started: bool = False,
+) -> int:
     files = paths(state, name)
     if not files["pid"].exists():
-        print(f"::error::{name} was never started in {state}")
+        if if_started:
+            print(f"{name} was never started in {state}; skipping join")
+            return 0
+        # Return 1 so required joins still fail, without emitting a workflow ::error::
+        # annotation that leaks out of best-effort `join ... || stop ...` early-abort steps.
+        print(f"{name} was never started in {state}")
         return 1
     lock = os.open(files["lock"], os.O_RDONLY)
 
@@ -238,6 +249,13 @@ def main(argv: list[str]) -> int:
         if command == "join":
             sub.add_argument("--timeout", type=int, default=1800)
             sub.add_argument("--cancel-on-failure", action="store_true")
+            sub.add_argument(
+                "--if-started",
+                "--allow-missing",
+                dest="if_started",
+                action="store_true",
+                help="exit 0 without error when NAME was never started",
+            )
         if command == "_supervise":
             sub.add_argument("--lock-fd", required=True, type=int)
         if command in ("start", "_supervise"):
@@ -251,7 +269,7 @@ def main(argv: list[str]) -> int:
             return start(args.state, args.name, build)
         return supervise(args.state, args.name, args.lock_fd, build)
     if args.command == "join":
-        return join(args.state, args.name, args.timeout, args.cancel_on_failure)
+        return join(args.state, args.name, args.timeout, args.cancel_on_failure, args.if_started)
     return stop(args.state, args.name)
 
 

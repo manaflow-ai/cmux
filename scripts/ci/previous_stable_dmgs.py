@@ -18,10 +18,36 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
+from typing import Callable
 
 STABLE_TAG = re.compile(r"^v(\d+(?:\.\d+)*)$")
 DEFAULT_WORKERS = 4
+LIST_TIMEOUT_SECONDS = 60
+DOWNLOAD_TIMEOUT_SECONDS = 900
+DEFAULT_ATTEMPTS = 3
+RETRY_BASE_DELAY_S = 2.0
+RETRY_MAX_DELAY_S = 8.0
+_sleep = time.sleep
+_NON_RETRYABLE_ASSET_ERRORS = (
+    "no assets match",
+    "release not found",
+    "could not resolve to a release",
+    "http 404",
+    "404 not found",
+)
+
+
+def _is_missing_asset_error(stderr: str) -> bool:
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in _NON_RETRYABLE_ASSET_ERRORS)
+
+
+def _retry_delay(attempt: int, base_delay: float) -> float:
+    if base_delay <= 0:
+        return 0.0
+    return min(base_delay * (2 ** (attempt - 1)), RETRY_MAX_DELAY_S)
 
 
 def version(tag: str) -> tuple[int, ...] | None:
@@ -45,24 +71,91 @@ def select(releases: list[dict], tag: str, count: int) -> list[str]:
     return [name for _, name in stable[:count]]
 
 
-def gh(*args: str) -> str:
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+def gh(
+    *args: str,
+    timeout: float = LIST_TIMEOUT_SECONDS,
+    attempts: int = DEFAULT_ATTEMPTS,
+    base_delay: float = RETRY_BASE_DELAY_S,
+    sleep: Callable[[float], None] | None = None,
+) -> str:
+    sleeper = _sleep if sleep is None else sleep
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return subprocess.run(
+                ["gh", *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+            ).stdout
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            detail = (error.stderr or "").strip() if isinstance(error, subprocess.CalledProcessError) else str(error)
+            if attempt >= max_attempts or _is_missing_asset_error(detail):
+                raise
+            wait = _retry_delay(attempt, base_delay)
+            print(
+                f"previous_stable_dmgs: gh {' '.join(args[:2])} failed (attempt {attempt}/{max_attempts}): "
+                f"{detail}; retrying in {wait:g} s",
+                file=sys.stderr,
+            )
+            if wait > 0:
+                sleeper(wait)
+    raise AssertionError("unreachable")
 
 
-def download_release_asset(repo: str, tag: str, asset: str, target: Path) -> tuple[bool, int, str]:
-    """Download one release's ASSET to TARGET. Returns (ok, byte_size, error_message)."""
-    try:
-        subprocess.run(
-            ["gh", "release", "download", tag, "--repo", repo, "--pattern", asset,
-             "--output", str(target), "--clobber"],
-            check=True,
-            capture_output=True,
-            text=True,
+def download_release_asset(
+    repo: str,
+    tag: str,
+    asset: str,
+    target: Path,
+    *,
+    timeout: float = DOWNLOAD_TIMEOUT_SECONDS,
+    attempts: int = DEFAULT_ATTEMPTS,
+    base_delay: float = RETRY_BASE_DELAY_S,
+    sleep: Callable[[float], None] | None = None,
+) -> tuple[bool, int, str]:
+    """Download one release's ASSET to TARGET with bounded timeout and retry on transient failures."""
+    sleeper = _sleep if sleep is None else sleep
+    max_attempts = max(1, attempts)
+    last_detail = ""
+    for attempt in range(1, max_attempts + 1):
+        try:
+            subprocess.run(
+                ["gh", "release", "download", tag, "--repo", repo, "--pattern", asset,
+                 "--output", str(target), "--clobber"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+            )
+            return True, target.stat().st_size, ""
+        except subprocess.CalledProcessError as error:
+            target.unlink(missing_ok=True)
+            last_detail = (error.stderr or "").strip()
+            if _is_missing_asset_error(last_detail) or attempt >= max_attempts:
+                return False, 0, last_detail
+        except subprocess.TimeoutExpired:
+            target.unlink(missing_ok=True)
+            last_detail = f"timed out after {timeout:g} s"
+            if attempt >= max_attempts:
+                return False, 0, last_detail
+        except OSError as error:
+            target.unlink(missing_ok=True)
+            last_detail = str(error)
+            if attempt >= max_attempts:
+                return False, 0, last_detail
+        wait = _retry_delay(attempt, base_delay)
+        print(
+            f"previous_stable_dmgs: transient error downloading {tag}/{asset} "
+            f"(attempt {attempt}/{max_attempts}): {last_detail}; retrying in {wait:g} s",
+            file=sys.stderr,
         )
-    except subprocess.CalledProcessError as error:
-        target.unlink(missing_ok=True)
-        return False, 0, (error.stderr or "").strip()
-    return True, target.stat().st_size, ""
+        if wait > 0:
+            sleeper(wait)
+    return False, 0, last_detail
 
 
 def fetch_dmgs(

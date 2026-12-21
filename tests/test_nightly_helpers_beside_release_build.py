@@ -352,8 +352,8 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"', script)
         self.assertIn('binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"', script)
         self.assertIn("-p cmux-tui --bin cmux-tui --bin cmux-tui-host -p cmux-holder --bin cmux-holder", script)
-        self.assertIn("screen_detect_target_dir="$target_dir-screen-detection"", script)
-        self.assertIn("wait "$screen_detect_pid"", script)
+        self.assertIn('screen_detect_target_dir="$target_dir-screen-detection"', script)
+        self.assertIn('wait "$screen_detect_pid"', script)
 
     def test_fast_tui_bundle_records_the_local_build_commit(self):
         bundle = self.step(FAST_TUI_BUNDLE)
@@ -435,6 +435,27 @@ class BackgroundBuildTests(unittest.TestCase):
         result = background("join", "--state", str(self.state), "chief")
         self.assertEqual(result.returncode, 1)
         self.assertIn("never started", result.stdout)
+        self.assertNotIn("::error::", result.stdout)
+
+    def test_if_started_skips_unstarted_build_and_still_fails_started_failure(self):
+        for flag in ("--if-started", "--allow-missing"):
+            with self.subTest(flag=flag):
+                skipped = background("join", "--state", str(self.state), "size-budget", flag)
+                self.assertEqual(skipped.returncode, 0, skipped.stdout + skipped.stderr)
+                self.assertIn("never started", skipped.stdout)
+                self.assertNotIn("::error::", skipped.stdout)
+
+        self.start("ok-job", "echo budget ok")
+        ok = background("join", "--state", str(self.state), "ok-job", "--if-started")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("budget ok", ok.stdout)
+
+        self.start("bad-job", "echo budget failed >&2; exit 3")
+        bad = background("join", "--state", str(self.state), "bad-job", "--if-started")
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("budget failed", bad.stdout)
+        self.assertIn("status 3", bad.stdout)
+        self.assertIn("::error::", bad.stdout)
 
     def test_a_join_times_out(self):
         self.start("chief", "sleep 30")

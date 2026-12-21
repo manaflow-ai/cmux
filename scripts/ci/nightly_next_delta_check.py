@@ -50,8 +50,13 @@ usage: nightly_next_delta_check.py newest --feed-url URL --build N   (exit 0 onl
 from __future__ import annotations
 
 import argparse
+import http.client
 import re
+import socket
+import ssl
 import sys
+import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -63,7 +68,34 @@ import deadline_http  # noqa: E402
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 S = f"{{{SPARKLE_NS}}}"
 USER_AGENT = "cmux-delta-check/1"
+FETCH_ATTEMPTS = 4
+HEAD_ATTEMPTS = 3
+RETRY_BASE_DELAY_S = 1.0
+RETRY_MAX_DELAY_S = 8.0
+_sleep = time.sleep
 DELTAS_BLOCK = re.compile(r"(\s*<sparkle:deltas>)(.*?)(\s*</sparkle:deltas>)", re.S)
+
+
+def _is_transient_http_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 429) or error.code >= 500
+    return isinstance(
+        error,
+        (
+            urllib.error.URLError,
+            ssl.SSLError,
+            TimeoutError,
+            socket.timeout,
+            OSError,
+            http.client.HTTPException,
+        ),
+    )
+
+
+def _retry_delay(attempt: int, base_delay: float) -> float:
+    if base_delay <= 0:
+        return 0.0
+    return min(base_delay * (2 ** (attempt - 1)), RETRY_MAX_DELAY_S)
 DELTA_ENCLOSURE = re.compile(r"\s*<enclosure\b[^>]*?/>", re.S)
 URL_ATTR = re.compile(r'\burl="([^"]+)"')
 
@@ -149,22 +181,70 @@ def newest_item(xml: bytes) -> ET.Element | None:
     return max(items, key=build, default=None)
 
 
-def http_length(url: str) -> int | None:
+def http_length(
+    url: str,
+    *,
+    timeout: float = 30,
+    attempts: int = HEAD_ATTEMPTS,
+    base_delay: float = RETRY_BASE_DELAY_S,
+    sleep: Callable[[float], None] | None = None,
+) -> int | None:
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-    try:
-        status, _, headers = deadline_http.request(request, 30)
-        if status != 200:
+    sleeper = _sleep if sleep is None else sleep
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            status, _, headers = deadline_http.request(request, timeout)
+            if status == 200:
+                length = headers.get("Content-Length")
+                return int(length) if length and length.isdigit() else None
+            if status not in (408, 429) and status < 500:
+                return None
+            detail: object = f"HTTP {status}"
+        except Exception as error:  # an unserved delta is the finding, whatever the error
+            if not _is_transient_http_error(error):
+                return None
+            detail = error
+        if attempt >= max_attempts:
             return None
-        length = headers.get("Content-Length")
-        return int(length) if length and length.isdigit() else None
-    except Exception:  # an unserved delta is the finding, whatever the error
-        return None
+        wait = _retry_delay(attempt, base_delay)
+        print(
+            f"warning: transient error probing {url} (attempt {attempt}/{max_attempts}): "
+            f"{detail}; retrying in {wait:g} s",
+            file=sys.stderr,
+        )
+        if wait > 0:
+            sleeper(wait)
+    return None
 
 
-def fetch(url: str) -> bytes:
+def fetch(
+    url: str,
+    *,
+    timeout: float = 30,
+    attempts: int = FETCH_ATTEMPTS,
+    base_delay: float = RETRY_BASE_DELAY_S,
+    sleep: Callable[[float], None] | None = None,
+) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
-    _, body, _ = deadline_http.request(request, 30, raise_errors=True)
-    return body
+    sleeper = _sleep if sleep is None else sleep
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
+            return body
+        except Exception as error:
+            if attempt >= max_attempts or not _is_transient_http_error(error):
+                raise
+            wait = _retry_delay(attempt, base_delay)
+            print(
+                f"warning: transient error reading {url} (attempt {attempt}/{max_attempts}): "
+                f"{error}; retrying in {wait:g} s",
+                file=sys.stderr,
+            )
+            if wait > 0:
+                sleeper(wait)
+    raise AssertionError("unreachable")
 
 
 def published(xml: bytes, build: int) -> tuple[int, str]:

@@ -25,16 +25,21 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import http.client
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
@@ -44,6 +49,38 @@ SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 USER_AGENT = "cmux-nightly-next-previous/1"
 # One DMG download ends within this (about 150 MB from the CDN); 60 s of silence ends it sooner as a stall.
 DOWNLOAD_SECONDS = 900
+FETCH_ATTEMPTS = 4
+HEAD_ATTEMPTS = 3
+DOWNLOAD_ATTEMPTS = 3
+RETRY_BASE_DELAY_S = 1.0
+RETRY_MAX_DELAY_S = 8.0
+_sleep = time.sleep
+
+
+class _TruncatedDownload(RuntimeError):
+    """A streamed DMG ended short of the server's announced Content-Length."""
+
+
+def _is_transient_http_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 429) or error.code >= 500
+    return isinstance(
+        error,
+        (
+            urllib.error.URLError,
+            ssl.SSLError,
+            TimeoutError,
+            socket.timeout,
+            OSError,
+            http.client.HTTPException,
+        ),
+    )
+
+
+def _retry_delay(attempt: int, base_delay: float) -> float:
+    if base_delay <= 0:
+        return 0.0
+    return min(base_delay * (2 ** (attempt - 1)), RETRY_MAX_DELAY_S)
 
 
 def earlier_builds(xml: bytes, below: int) -> list[int]:
@@ -60,41 +97,118 @@ def earlier_builds(xml: bytes, below: int) -> list[int]:
     return sorted((b for b in builds if b < below), reverse=True)
 
 
-def fetch(url: str, timeout: float = 30) -> bytes:
+def fetch(
+    url: str,
+    timeout: float = 30,
+    *,
+    attempts: int = FETCH_ATTEMPTS,
+    base_delay: float = RETRY_BASE_DELAY_S,
+    sleep: Callable[[float], None] | None = None,
+) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
-    _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
-    return body
+    sleeper = _sleep if sleep is None else sleep
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
+            return body
+        except Exception as error:
+            if attempt >= max_attempts or not _is_transient_http_error(error):
+                raise
+            wait = _retry_delay(attempt, base_delay)
+            print(
+                f"warning: transient error reading {url} (attempt {attempt}/{max_attempts}): "
+                f"{error}; retrying in {wait:g} s",
+                file=sys.stderr,
+            )
+            if wait > 0:
+                sleeper(wait)
+    raise AssertionError("unreachable")
 
 
-def download(url: str, destination: Path) -> str:
+def download(
+    url: str,
+    destination: Path,
+    *,
+    attempts: int = DOWNLOAD_ATTEMPTS,
+    base_delay: float = 2.0,
+    sleep: Callable[[float], None] | None = None,
+) -> str:
     started = time.monotonic()
     partial = destination.with_name(f".{destination.name}.partial")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    try:
-        # A DMG streams: 60 s of silence is a stall, as urlopen(timeout=60) was; the whole download ends by
-        # DOWNLOAD_SECONDS (tests/test_ci_no_bare_urlopen.py).
-        with deadline_http.stream(request, DOWNLOAD_SECONDS, stall=60, raise_errors=True) as response, \
-                partial.open("wb") as out:
-            expected = int(response.headers.get("Content-Length") or -1)
-            for chunk in iter(lambda: response.read(1 << 20), b""):
-                out.write(chunk)
-        size = partial.stat().st_size
-        if expected < 0 or size != expected:
-            raise RuntimeError(f"got {size} bytes, the server announced {expected}")
-        partial.replace(destination)
-        return f"{destination.name}: {size / 1e6:.1f} MB in {time.monotonic() - started:.1f} s"
-    finally:
-        partial.unlink(missing_ok=True)
+    sleeper = _sleep if sleep is None else sleep
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
+        remaining = DOWNLOAD_SECONDS - (time.monotonic() - started)
+        if remaining <= 0:
+            raise deadline_http.RequestTimeout(f"downloading {url}: past the {DOWNLOAD_SECONDS:g} s deadline")
+        try:
+            # A DMG streams: 60 s of silence is a stall, as urlopen(timeout=60) was; the whole download ends by
+            # DOWNLOAD_SECONDS (tests/test_ci_no_bare_urlopen.py).
+            with deadline_http.stream(request, remaining, stall=60, raise_errors=True) as response, \
+                    partial.open("wb") as out:
+                expected = int(response.headers.get("Content-Length") or -1)
+                for chunk in iter(lambda: response.read(1 << 20), b""):
+                    out.write(chunk)
+            size = partial.stat().st_size
+            if expected < 0 or size != expected:
+                raise _TruncatedDownload(f"got {size} bytes, the server announced {expected}")
+            partial.replace(destination)
+            return f"{destination.name}: {size / 1e6:.1f} MB in {time.monotonic() - started:.1f} s"
+        except Exception as error:
+            partial.unlink(missing_ok=True)
+            retryable = isinstance(error, _TruncatedDownload) or _is_transient_http_error(error)
+            wait = _retry_delay(attempt, base_delay)
+            if attempt >= max_attempts or not retryable or (DOWNLOAD_SECONDS - (time.monotonic() - started)) <= wait:
+                raise
+            print(
+                f"warning: transient error downloading {url} (attempt {attempt}/{max_attempts}): "
+                f"{error}; retrying in {wait:g} s",
+                file=sys.stderr,
+            )
+            if wait > 0:
+                sleeper(wait)
+        finally:
+            partial.unlink(missing_ok=True)
+    raise AssertionError("unreachable")
 
 
-def head_length(url: str) -> int | None:
+def head_length(
+    url: str,
+    *,
+    timeout: float = 30,
+    attempts: int = HEAD_ATTEMPTS,
+    base_delay: float = RETRY_BASE_DELAY_S,
+    sleep: Callable[[float], None] | None = None,
+) -> int | None:
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-    try:
-        status, _, headers = deadline_http.request(request, 30)
-        length = headers.get("Content-Length")
-        return int(length) if status == 200 and length and length.isdigit() else None
-    except Exception:  # unknown length: the cache is not trusted, the download runs
-        return None
+    sleeper = _sleep if sleep is None else sleep
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            status, _, headers = deadline_http.request(request, timeout)
+            if status == 200:
+                length = headers.get("Content-Length")
+                return int(length) if length and length.isdigit() else None
+            if status not in (408, 429) and status < 500:
+                return None
+            detail: object = f"HTTP {status}"
+        except Exception as error:  # unknown length: the cache is not trusted, the download runs
+            if not _is_transient_http_error(error):
+                return None
+            detail = error
+        if attempt >= max_attempts:
+            return None
+        wait = _retry_delay(attempt, base_delay)
+        print(
+            f"warning: transient error probing {url} (attempt {attempt}/{max_attempts}): "
+            f"{detail}; retrying in {wait:g} s",
+            file=sys.stderr,
+        )
+        if wait > 0:
+            sleeper(wait)
+    return None
 
 
 def from_cache(url: str, destination: Path, cache_dir: Path, served=head_length) -> str:
