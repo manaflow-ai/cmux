@@ -243,10 +243,12 @@ final class AgentPaneMetalSide {
             take(tail, session: session)
             return
         }
+        let file = AgentPaneTailCache.shared.disk?.url(for: session)
         Task { [weak self] in
-            let tail = await AgentPaneTailCache.shared.diskTail(for: session)
-            self?.step(tail == nil ? "tail none" : "tail disk")
-            if let tail { self?.take(tail, session: session) }
+            let kept = await Self.keptTail(session, file: file)
+            guard let self, seeded == session else { return }
+            step(kept.how)
+            if let tail = kept.tail { take(tail, session: session) }
         }
     }
 
