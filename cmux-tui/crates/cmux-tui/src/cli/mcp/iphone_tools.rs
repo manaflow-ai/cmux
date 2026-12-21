@@ -90,6 +90,7 @@ pub(super) fn is_tool(name: &str) -> bool {
 
 /// How long the screen gets to settle before an acting tool's `observe` screenshot: a tap's
 /// highlight and most UIKit transitions end within it.
+// timeout: a settle pause before the screenshot, not a deadline on any call.
 const SETTLE: Duration = Duration::from_millis(250);
 /// `ip_wait`'s default and longest wait.
 const DEFAULT_WAIT_MS: u64 = 500;
@@ -572,11 +573,11 @@ pub(super) fn phone_failure(tool: &str, failure: CallFailure) -> Value {
         }
         () if code.starts_with("transport.") || code.starts_with("app.transport") || code == "app.unavailable" => (
             "ip.app_unreachable".into(),
-            "cmux is not answering. Ask the person to open cmux, then try again.".into(),
+            "cmux is not answering. Ask the person to open cmux.".into(),
         ),
         () if code == "timeout" || code == "app.timeout" || lower.contains("did not finish") => (
             "ip.timeout".into(),
-            "The phone did not answer in time (a slow phone, or an approval the person has not answered). Call ip_status before trying again.".into(),
+            "The phone did not answer in time (a slow phone, or an approval the person has not answered). Call ip_status to see where it stands.".into(),
         ),
         () if lower.contains("unknown phone") || lower.contains("unknown device") || lower.contains("no phone") => (
             "ip.unknown_phone".into(),

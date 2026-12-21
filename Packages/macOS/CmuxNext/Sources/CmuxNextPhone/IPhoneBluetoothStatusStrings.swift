@@ -14,14 +14,14 @@ public struct IPhoneBluetoothStatusStrings {
         case .pair:
             return String(format: t("phone.status.pair", "On your iPhone, open Settings > Bluetooth and tap “%@”, then Pair."), macName)
         case .developerMode:
-            return t("phone.status.developerMode", "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it.")
+            return t("phone.status.developerMode", "Turn on Settings > Privacy & Security > Developer Mode, then restart the iPhone.")
         case .unavailable(let why): return why
         case .checking: return t("phone.status.checking", "Checking…")
         }
     }
 
     public static var ready: String {
-        t("phone.status.readyTry", "Ready. Ask an agent to use your iPhone, for example “take a screenshot of my iPhone”.")
+        t("phone.status.readyTry", "Ready. Ask an agent, for example “take a screenshot of my iPhone”.")
     }
 
     /// Each checklist step's short title.
@@ -43,7 +43,7 @@ public struct IPhoneBluetoothStatusStrings {
             // The cable stays in: screenshots, the Bluetooth address and opening apps go over it; Bluetooth carries only
             // the input (a user's agent had to explain this, 2026-12-18).
             return t("phone.step.trust.keepPlugged.detail",
-                     "Plug your iPhone into this Mac with a cable, unlock it and tap Trust. Keep it plugged in: agents see its screen over the cable, and Bluetooth carries their taps and typing.")
+                     "Plug your iPhone into this Mac, unlock it and tap Trust. Keep it plugged in: the cable carries its screen, Bluetooth its taps and typing.")
         case .macBluetooth: return t("phone.step.macBluetooth.detail", "On this Mac: System Settings > Bluetooth.")
         case .allowBluetooth:
             return t("phone.step.allowBluetooth.detail", "cmux becomes your iPhone’s keyboard and pointer. macOS asks once.")

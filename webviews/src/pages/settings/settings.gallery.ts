@@ -271,7 +271,7 @@ const IPHONE_STEPS: [string, string, string][] = [
   [
     "trust",
     "Connect and trust",
-    "Plug your iPhone into this Mac with a cable, unlock it and tap Trust. Keep it plugged in: agents see its screen over the cable, and Bluetooth carries their taps and typing.",
+    "Plug your iPhone into this Mac, unlock it and tap Trust. Keep it plugged in: the cable carries its screen, Bluetooth its taps and typing.",
   ],
   ["macBluetooth", "Turn on Bluetooth", "On this Mac: System Settings > Bluetooth."],
   ["allowBluetooth", "Allow Bluetooth", "cmux becomes your iPhone’s keyboard and pointer. macOS asks once."],
@@ -345,7 +345,7 @@ function iphoneConnection(
     phone_name: "Aziz's iPhone",
     line:
       bluetoothCurrent >= 5
-        ? "Ready. Ask an agent to use your iPhone, for example “take a screenshot of my iPhone”."
+        ? "Ready. Ask an agent, for example “take a screenshot of my iPhone”."
         : "On your iPhone, open Settings > Bluetooth and tap “Aziz’s MacBook Pro”, then Pair.",
     ready: bluetoothCurrent >= 5,
     allow_bluetooth: false,
@@ -1841,7 +1841,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it.", ready: false, allow_bluetooth: false, steps: iphoneSteps(4) },
+        status: { phone_name: "Aziz's iPhone", line: "Turn on Settings > Privacy & Security > Developer Mode, then restart the iPhone.", ready: false, allow_bluetooth: false, steps: iphoneSteps(4) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
@@ -1853,7 +1853,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "Ready. Ask an agent to use your iPhone, for example “take a screenshot of my iPhone”.", ready: true, allow_bluetooth: false, steps: iphoneSteps(5) },
+        status: { phone_name: "Aziz's iPhone", line: "Ready. Ask an agent, for example “take a screenshot of my iPhone”.", ready: true, allow_bluetooth: false, steps: iphoneSteps(5) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],

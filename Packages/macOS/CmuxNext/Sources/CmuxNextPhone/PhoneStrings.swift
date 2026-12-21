@@ -30,10 +30,10 @@ struct PhoneStrings {
     static var errorUnlockForScreenshot: String {
         t("phone.error.unlockForScreenshot", "Unlock the iPhone and keep it connected to take a screenshot.")
     }
-    static var errorUnlock: String { t("phone.error.unlock", "Unlock the iPhone and keep it connected, then try again.") }
+    static var errorUnlock: String { t("phone.error.unlock", "Unlock the iPhone and keep it connected.") }
     static var errorScreenshot: String { t("phone.error.screenshot", "Couldn’t take a screenshot of the iPhone.") }
     static var errorReachPhone: String { t("phone.error.reachPhone", "Couldn’t reach the iPhone. Check that it’s connected.") }
-    static var errorSimulator: String { t("phone.error.simulator", "The simulator didn’t respond. Try again.") }
+    static var errorSimulator: String { t("phone.error.simulator", "The simulator didn’t respond.") }
     static var errorGone: String { t("phone.error.gone", "This phone isn’t available anymore.") }
     static var errorBootFirst: String { t("phone.error.bootFirst", "Boot this phone first.") }
     static var errorUnsupported: String { t("phone.error.unsupported", "This phone can’t do that yet.") }
@@ -42,7 +42,7 @@ struct PhoneStrings {
     static var errorOutsideScreen: String { t("phone.error.outsideScreen", "That point is outside the phone’s screen.") }
     static var errorDriverSetup: String { t("phone.error.driverSetup", "Set up iPhone control in Settings to use this iPhone.") }
     static var errorAgentRefused: String { t("phone.error.agentRefused", "An agent’s action on this phone was stopped.") }
-    static var errorGeneric: String { t("phone.error.generic", "Something went wrong with the phone. Try again.") }
+    static var errorGeneric: String { t("phone.error.generic", "Something went wrong with the phone.") }
 
     // iPhone Use: an agent drives the phone.
     static func agentUsing(_ agent: String?) -> String {

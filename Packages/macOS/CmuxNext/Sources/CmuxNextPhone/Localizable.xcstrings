@@ -3548,127 +3548,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "حدث خطأ في الهاتف. حاول مرة أخرى."
+            "value": "حدث خطأ في الهاتف."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nešto nije u redu s telefonom. Pokušajte ponovo."
+            "value": "Nešto nije u redu s telefonom."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Noget gik galt med telefonen. Prøv igen."
+            "value": "Noget gik galt med telefonen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mit dem Telefon ist etwas schiefgelaufen. Versuche es erneut."
+            "value": "Mit dem Telefon ist etwas schiefgelaufen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Something went wrong with the phone. Try again."
+            "value": "Something went wrong with the phone."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Algo salió mal con el teléfono. Inténtalo de nuevo."
+            "value": "Algo salió mal con el teléfono."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Un problème est survenu avec le téléphone. Réessayez."
+            "value": "Un problème est survenu avec le téléphone."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Si è verificato un problema con il telefono. Riprova."
+            "value": "Si è verificato un problema con il telefono."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "スマートフォンで問題が発生しました。もう一度お試しください。"
+            "value": "スマートフォンで問題が発生しました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "មានបញ្ហាជាមួយទូរសព្ទ។ សូមព្យាយាមម្ដងទៀត។"
+            "value": "មានបញ្ហាជាមួយទូរសព្ទ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "휴대폰에 문제가 발생했습니다. 다시 시도하세요."
+            "value": "휴대폰에 문제가 발생했습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Noe gikk galt med telefonen. Prøv igjen."
+            "value": "Noe gikk galt med telefonen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Wystąpił problem z telefonem. Spróbuj ponownie."
+            "value": "Wystąpił problem z telefonem."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Algo deu errado com o telefone. Tente novamente."
+            "value": "Algo deu errado com o telefone."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "С телефоном что-то пошло не так. Повторите попытку."
+            "value": "С телефоном что-то пошло не так."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เกิดข้อผิดพลาดกับโทรศัพท์ ลองอีกครั้ง"
+            "value": "เกิดข้อผิดพลาดกับโทรศัพท์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Telefonda bir sorun oluştu. Tekrar deneyin."
+            "value": "Telefonda bir sorun oluştu."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "З телефоном щось пішло не так. Спробуйте ще раз."
+            "value": "З телефоном щось пішло не так."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Đã xảy ra lỗi với điện thoại. Hãy thử lại."
+            "value": "Đã xảy ra lỗi với điện thoại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "手机出了点问题。请重试。"
+            "value": "手机出了点问题。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "手機發生問題。請再試一次。"
+            "value": "手機發生問題。"
           }
         }
       }
@@ -4472,127 +4472,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "لم يستجب المحاكي. حاول مرة أخرى."
+            "value": "لم يستجب المحاكي."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Simulator nije odgovorio. Pokušajte ponovo."
+            "value": "Simulator nije odgovorio."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Simulatoren svarede ikke. Prøv igen."
+            "value": "Simulatoren svarede ikke."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Der Simulator hat nicht reagiert. Versuche es erneut."
+            "value": "Der Simulator hat nicht reagiert."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The simulator didn’t respond. Try again."
+            "value": "The simulator didn’t respond."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "El simulador no respondió. Inténtalo de nuevo."
+            "value": "El simulador no respondió."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Le simulateur n’a pas répondu. Réessayez."
+            "value": "Le simulateur n’a pas répondu."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Il simulatore non ha risposto. Riprova."
+            "value": "Il simulatore non ha risposto."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "シミュレータが応答しませんでした。もう一度お試しください。"
+            "value": "シミュレータが応答しませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "កម្មវិធីក្លែងធ្វើមិនបានឆ្លើយតបទេ។ សូមព្យាយាមម្ដងទៀត។"
+            "value": "កម្មវិធីក្លែងធ្វើមិនបានឆ្លើយតបទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "시뮬레이터가 응답하지 않습니다. 다시 시도하세요."
+            "value": "시뮬레이터가 응답하지 않습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Simulatoren svarte ikke. Prøv igjen."
+            "value": "Simulatoren svarte ikke."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Symulator nie odpowiedział. Spróbuj ponownie."
+            "value": "Symulator nie odpowiedział."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O simulador não respondeu. Tente novamente."
+            "value": "O simulador não respondeu."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Симулятор не ответил. Повторите попытку."
+            "value": "Симулятор не ответил."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ซิมูเลเตอร์ไม่ตอบสนอง ลองอีกครั้ง"
+            "value": "ซิมูเลเตอร์ไม่ตอบสนอง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Simülatör yanıt vermedi. Tekrar deneyin."
+            "value": "Simülatör yanıt vermedi."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Симулятор не відповів. Спробуйте ще раз."
+            "value": "Симулятор не відповів."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Trình mô phỏng không phản hồi. Hãy thử lại."
+            "value": "Trình mô phỏng không phản hồi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "模拟器没有响应。请重试。"
+            "value": "模拟器没有响应。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "模擬器沒有回應。請再試一次。"
+            "value": "模擬器沒有回應。"
           }
         }
       }
@@ -4604,127 +4604,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "افتح قفل الـ iPhone وأبقه متصلًا، ثم حاول مرة أخرى."
+            "value": "افتح قفل الـ iPhone وأبقه متصلًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Otključajte iPhone i ostavite ga povezanim, zatim pokušajte ponovo."
+            "value": "Otključajte iPhone i ostavite ga povezanim."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Lås iPhonen op, og hold den tilsluttet. Prøv derefter igen."
+            "value": "Lås iPhonen op, og hold den tilsluttet."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Entsperre das iPhone, lass es verbunden und versuche es erneut."
+            "value": "Entsperre das iPhone und lass es verbunden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unlock the iPhone and keep it connected, then try again."
+            "value": "Unlock the iPhone and keep it connected."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desbloquea el iPhone, mantenlo conectado y vuelve a intentarlo."
+            "value": "Desbloquea el iPhone y mantenlo conectado."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Déverrouillez l’iPhone, gardez-le connecté, puis réessayez."
+            "value": "Déverrouillez l’iPhone et gardez-le connecté."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sblocca l’iPhone, tienilo collegato e riprova."
+            "value": "Sblocca l’iPhone e tienilo collegato."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "iPhone のロックを解除し、接続したままもう一度お試しください。"
+            "value": "iPhone のロックを解除し、接続したままにしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ដោះសោ iPhone ហើយទុកវាឱ្យភ្ជាប់ រួចព្យាយាមម្ដងទៀត។"
+            "value": "ដោះសោ iPhone ហើយទុកវាឱ្យភ្ជាប់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "iPhone의 잠금을 해제하고 연결된 상태로 다시 시도하세요."
+            "value": "iPhone의 잠금을 해제하고 연결된 상태로 두세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Lås opp iPhonen og hold den tilkoblet, og prøv deretter igjen."
+            "value": "Lås opp iPhonen og hold den tilkoblet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Odblokuj iPhone’a, pozostaw go podłączonego i spróbuj ponownie."
+            "value": "Odblokuj iPhone’a i pozostaw go podłączonego."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desbloqueie o iPhone, mantenha-o conectado e tente novamente."
+            "value": "Desbloqueie o iPhone e mantenha-o conectado."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Разблокируйте iPhone, не отключайте его и повторите попытку."
+            "value": "Разблокируйте iPhone и не отключайте его."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ปลดล็อก iPhone และเชื่อมต่อไว้ แล้วลองอีกครั้ง"
+            "value": "ปลดล็อก iPhone และเชื่อมต่อไว้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "iPhone’un kilidini açın, bağlı tutun ve tekrar deneyin."
+            "value": "iPhone’un kilidini açın ve bağlı tutun."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Розблокуйте iPhone, не від’єднуйте його й спробуйте ще раз."
+            "value": "Розблокуйте iPhone і не від’єднуйте його."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Hãy mở khóa iPhone và giữ kết nối, rồi thử lại."
+            "value": "Hãy mở khóa iPhone và giữ kết nối."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "请解锁 iPhone 并保持连接，然后重试。"
+            "value": "请解锁 iPhone 并保持连接。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "請解鎖 iPhone 並保持連接，然後再試一次。"
+            "value": "請解鎖 iPhone 並保持連接。"
           }
         }
       }
@@ -6445,127 +6445,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "افتح قفل هذا الـ iPhone ثم حاول مرة أخرى."
+            "value": "افتح قفل هذا الـ iPhone."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Otključajte ovaj iPhone pa pokušajte ponovo."
+            "value": "Otključajte ovaj iPhone."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Lås denne iPhone op, og prøv igen."
+            "value": "Lås denne iPhone op."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Entsperre dieses iPhone und versuche es erneut."
+            "value": "Entsperre dieses iPhone."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unlock this iPhone, then try again."
+            "value": "Unlock this iPhone."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desbloquea este iPhone e inténtalo de nuevo."
+            "value": "Desbloquea este iPhone."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Déverrouillez cet iPhone, puis réessayez."
+            "value": "Déverrouillez cet iPhone."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sblocca questo iPhone e riprova."
+            "value": "Sblocca questo iPhone."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "この iPhone のロックを解除してから、もう一度お試しください。"
+            "value": "この iPhone のロックを解除してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ដោះសោ iPhone នេះ រួចសាកល្បងម្ដងទៀត។"
+            "value": "ដោះសោ iPhone នេះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이 iPhone의 잠금을 해제한 다음 다시 시도하세요."
+            "value": "이 iPhone의 잠금을 해제하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Lås opp denne iPhonen, og prøv igjen."
+            "value": "Lås opp denne iPhonen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Odblokuj tego iPhone'a i spróbuj ponownie."
+            "value": "Odblokuj tego iPhone'a."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desbloqueie este iPhone e tente novamente."
+            "value": "Desbloqueie este iPhone."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Разблокируйте этот iPhone и повторите попытку."
+            "value": "Разблокируйте этот iPhone."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ปลดล็อก iPhone เครื่องนี้ แล้วลองอีกครั้ง"
+            "value": "ปลดล็อก iPhone เครื่องนี้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu iPhone'un kilidini açın ve tekrar deneyin."
+            "value": "Bu iPhone'un kilidini açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Розблокуйте цей iPhone і спробуйте ще раз."
+            "value": "Розблокуйте цей iPhone."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mở khóa iPhone này rồi thử lại."
+            "value": "Mở khóa iPhone này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "解锁这台 iPhone，然后重试。"
+            "value": "解锁这台 iPhone。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "解鎖這部 iPhone，然後再試一次。"
+            "value": "解鎖這部 iPhone。"
           }
         }
       }
@@ -9196,127 +9196,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ready. Ask an agent to use your iPhone, for example “take a screenshot of my iPhone”."
+            "value": "Ready. Ask an agent, for example “take a screenshot of my iPhone”."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "جاهز. اطلب من وكيل استخدام iPhone، على سبيل المثال “التقط لقطة شاشة لـ iPhone”."
+            "value": "جاهز. اطلب من وكيل، على سبيل المثال “التقط لقطة شاشة لـ iPhone”."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spremno. Zamolite agenta da koristi vaš iPhone, na primjer „napravi snimak ekrana mog iPhonea“."
+            "value": "Spremno. Pitajte agenta, na primjer „napravi snimak ekrana mog iPhonea“."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klar. Bed en agent om at bruge din iPhone, f.eks. “tag et skærmbillede af min iPhone”."
+            "value": "Klar. Spørg en agent, f.eks. “tag et skærmbillede af min iPhone”."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bereit. Bitte einen Agenten, dein iPhone zu verwenden, zum Beispiel „Mach ein Bildschirmfoto von meinem iPhone“."
+            "value": "Bereit. Frag einen Agenten, zum Beispiel „Mach ein Bildschirmfoto von meinem iPhone“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Listo. Pide a un agente que use tu iPhone, por ejemplo, “haz una captura de pantalla de mi iPhone”."
+            "value": "Listo. Pídeselo a un agente, por ejemplo, “haz una captura de pantalla de mi iPhone”."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prêt. Demandez à un agent d’utiliser votre iPhone, par exemple « fais une capture d’écran de mon iPhone »."
+            "value": "Prêt. Demandez à un agent, par exemple « fais une capture d’écran de mon iPhone »."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pronto. Chiedi a un agente di usare iPhone, ad esempio “fai uno screenshot del mio iPhone”."
+            "value": "Pronto. Chiedi a un agente, ad esempio “fai uno screenshot del mio iPhone”."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "準備完了。エージェントにiPhoneを使うよう頼んでください。例：「iPhoneのスクリーンショットを撮って」。"
+            "value": "準備完了。エージェントに頼んでください。例：「iPhoneのスクリーンショットを撮って」。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "រួចរាល់។ សូមស្នើឱ្យភ្នាក់ងារប្រើ iPhone របស់អ្នក ឧទាហរណ៍ “ថតរូបអេក្រង់ iPhone របស់ខ្ញុំ”។"
+            "value": "រួចរាល់។ សូមស្នើភ្នាក់ងារ ឧទាហរណ៍ “ថតរូបអេក្រង់ iPhone របស់ខ្ញុំ”។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "준비되었습니다. 에이전트에게 iPhone을 사용하도록 요청하십시오. 예: “내 iPhone 스크린샷 찍어 줘”."
+            "value": "준비되었습니다. 에이전트에게 요청하세요. 예: “내 iPhone 스크린샷 찍어 줘”."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klar. Be en agent om å bruke iPhonen din, for eksempel «ta et skjermbilde av iPhonen min»."
+            "value": "Klar. Spør en agent, for eksempel «ta et skjermbilde av iPhonen min»."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gotowe. Poproś agenta o użycie iPhone’a, na przykład „zrób zrzut ekranu mojego iPhone’a”."
+            "value": "Gotowe. Poproś agenta, na przykład „zrób zrzut ekranu mojego iPhone’a”."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pronto. Peça a um agente para usar o seu iPhone, por exemplo, “faça uma captura de tela do meu iPhone”."
+            "value": "Pronto. Peça a um agente, por exemplo, “faça uma captura de tela do meu iPhone”."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Готово. Попросите агента воспользоваться вашим iPhone, например: «сделай снимок экрана моего iPhone»."
+            "value": "Готово. Попросите агента, например: «сделай снимок экрана моего iPhone»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "พร้อมแล้ว ขอให้เอเจนต์ใช้ iPhone ของคุณ เช่น “ถ่ายภาพหน้าจอ iPhone ของฉัน”"
+            "value": "พร้อมแล้ว ขอให้เอเจนต์ช่วย เช่น “ถ่ายภาพหน้าจอ iPhone ของฉัน”"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hazır. Bir ajandan iPhone’unuzu kullanmasını isteyin; örneğin “iPhone’umun ekran görüntüsünü al”."
+            "value": "Hazır. Bir ajandan isteyin; örneğin “iPhone’umun ekran görüntüsünü al”."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Готово. Попросіть агента скористатися вашим iPhone, наприклад: «зроби знімок екрана мого iPhone»."
+            "value": "Готово. Попросіть агента, наприклад: «зроби знімок екрана мого iPhone»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sẵn sàng. Hãy yêu cầu một tác nhân sử dụng iPhone của bạn, ví dụ “chụp ảnh màn hình iPhone của tôi”."
+            "value": "Sẵn sàng. Hãy nhờ một tác nhân, ví dụ “chụp ảnh màn hình iPhone của tôi”."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已就绪。让代理使用你的 iPhone，例如“给我的 iPhone 截屏”。"
+            "value": "已就绪。请让代理来做，例如“给我的 iPhone 截屏”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "已就緒。請代理程式使用你的 iPhone，例如「幫我的 iPhone 截圖」。"
+            "value": "已就緒。請交給代理程式，例如「幫我的 iPhone 截圖」。"
           }
         }
       }
@@ -9589,127 +9589,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plug your iPhone into this Mac with a cable, unlock it and tap Trust. Keep it plugged in: agents see its screen over the cable, and Bluetooth carries their taps and typing."
+            "value": "Plug your iPhone into this Mac, unlock it and tap Trust. Keep it plugged in: the cable carries its screen, Bluetooth its taps and typing."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "وصّل iPhone بهذا الـ Mac بكابل، ثم افتح قفله واضغط على وثوق. أبقِه موصولًا: يرى الوكلاء شاشته عبر الكابل، وينقل Bluetooth نقراتهم وكتابتهم."
+            "value": "وصّل iPhone بهذا الـ Mac، ثم افتح قفله واضغط على وثوق. أبقِه موصولًا: ينقل الكابل شاشته، وينقل Bluetooth النقرات والكتابة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Priključite iPhone na ovaj Mac kablom, otključajte ga i dodirnite Vjeruj. Ostavite ga priključenog: agenti vide njegov ekran preko kabla, a Bluetooth prenosi njihove dodire i kucanje."
+            "value": "Priključite iPhone na ovaj Mac, otključajte ga i dodirnite Vjeruj. Ostavite ga priključenog: kabl prenosi ekran, a Bluetooth dodire i kucanje."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tilslut din iPhone til denne Mac med et kabel, lås den op, og tryk på Hav tillid. Lad den være tilsluttet: Agenter ser dens skærm via kablet, og Bluetooth overfører deres tryk og indtastning."
+            "value": "Tilslut din iPhone til denne Mac, lås den op, og tryk på Hav tillid. Lad den være tilsluttet: Kablet overfører skærmen, Bluetooth tryk og indtastning."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Schließe dein iPhone mit einem Kabel an diesen Mac an, entsperre es und tippe auf „Vertrauen“. Lass es angeschlossen: Agenten sehen seinen Bildschirm über das Kabel, und Bluetooth überträgt ihre Berührungen und Eingaben."
+            "value": "Schließe dein iPhone an diesen Mac an, entsperre es und tippe auf „Vertrauen“. Lass es angeschlossen: Das Kabel überträgt den Bildschirm, Bluetooth Berührungen und Eingaben."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conecta tu iPhone a este Mac con un cable, desbloquéalo y toca Confiar. Mantenlo conectado: los agentes ven su pantalla por el cable y Bluetooth transmite sus toques y lo que escriben."
+            "value": "Conecta tu iPhone a este Mac, desbloquéalo y toca Confiar. Mantenlo conectado: el cable transmite la pantalla y Bluetooth los toques y lo que se escribe."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Branchez votre iPhone à ce Mac avec un câble, déverrouillez-le et touchez Se fier. Laissez-le branché : les agents voient son écran par le câble, et le Bluetooth transmet leurs touchers et leur saisie."
+            "value": "Branchez votre iPhone à ce Mac, déverrouillez-le et touchez Se fier. Laissez-le branché : le câble transmet l’écran, le Bluetooth les touchers et la saisie."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Collega iPhone a questo Mac con un cavo, sbloccalo e tocca Autorizza. Lascialo collegato: gli agenti vedono lo schermo tramite il cavo e il Bluetooth trasmette i loro tocchi e ciò che digitano."
+            "value": "Collega iPhone a questo Mac, sbloccalo e tocca Autorizza. Lascialo collegato: il cavo trasmette lo schermo, il Bluetooth i tocchi e la digitazione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ケーブルでiPhoneをこのMacに接続し、ロックを解除して「信頼」をタップしてください。接続したままにしてください。エージェントは画面をケーブル経由で見て、タップや入力はBluetoothで送ります。"
+            "value": "iPhoneをこのMacに接続し、ロックを解除して「信頼」をタップしてください。接続したままにしてください。画面はケーブル、タップや入力はBluetoothで送ります。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ដោតខ្សែ iPhone ទៅ Mac នេះ ដោះសោវា ហើយប៉ះ ទុកចិត្ត។ ទុកវាឱ្យដោតជាប់៖ ភ្នាក់ងារមើលអេក្រង់របស់វាតាមខ្សែ ហើយ Bluetooth បញ្ជូនការប៉ះ និងការវាយអក្សររបស់ពួកវា។"
+            "value": "ដោត iPhone ទៅ Mac នេះ ដោះសោវា ហើយប៉ះ ទុកចិត្ត។ ទុកវាឱ្យដោតជាប់៖ ខ្សែបញ្ជូនអេក្រង់ ហើយ Bluetooth បញ្ជូនការប៉ះ និងការវាយអក្សរ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "케이블로 iPhone을 이 Mac에 연결하고 잠금을 해제한 다음 신뢰를 탭하십시오. 연결된 상태로 두십시오. 에이전트는 케이블로 화면을 보고, 탭과 입력은 Bluetooth로 전달됩니다."
+            "value": "iPhone을 이 Mac에 연결하고 잠금을 해제한 다음 신뢰를 탭하세요. 연결된 상태로 두세요. 화면은 케이블로, 탭과 입력은 Bluetooth로 전달됩니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Koble iPhonen til denne Macen med en kabel, lås den opp og trykk på Stol på. La den være tilkoblet: Agenter ser skjermen via kabelen, og Bluetooth overfører trykkene og skrivingen deres."
+            "value": "Koble iPhonen til denne Macen, lås den opp og trykk på Stol på. La den være tilkoblet: Kabelen overfører skjermen, Bluetooth trykk og skriving."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Podłącz iPhone’a do tego Maca kablem, odblokuj go i stuknij w Zaufaj. Nie odłączaj go: agenci widzą jego ekran przez kabel, a Bluetooth przesyła ich stuknięcia i pisanie."
+            "value": "Podłącz iPhone’a do tego Maca, odblokuj go i stuknij w Zaufaj. Nie odłączaj go: kabel przesyła ekran, a Bluetooth stuknięcia i pisanie."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conecte o iPhone a este Mac com um cabo, desbloqueie-o e toque em Confiar. Mantenha-o conectado: os agentes veem a tela pelo cabo, e o Bluetooth envia os toques e a digitação deles."
+            "value": "Conecte o iPhone a este Mac, desbloqueie-o e toque em Confiar. Mantenha-o conectado: o cabo leva a tela, e o Bluetooth os toques e a digitação."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подключите iPhone к этому Mac кабелем, разблокируйте его и коснитесь «Доверять». Не отключайте его: агенты видят экран по кабелю, а Bluetooth передаёт их касания и ввод текста."
+            "value": "Подключите iPhone к этому Mac, разблокируйте его и коснитесь «Доверять». Не отключайте его: кабель передаёт экран, а Bluetooth — касания и ввод текста."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เสียบ iPhone เข้ากับ Mac เครื่องนี้ด้วยสายเคเบิล ปลดล็อก แล้วแตะ เชื่อถือ และเสียบสายไว้ตลอด เอเจนต์เห็นหน้าจอผ่านสายเคเบิล ส่วน Bluetooth ส่งการแตะและการพิมพ์ของเอเจนต์"
+            "value": "เสียบ iPhone เข้ากับ Mac เครื่องนี้ ปลดล็อก แล้วแตะ เชื่อถือ และเสียบสายไว้ตลอด สายส่งภาพหน้าจอ ส่วน Bluetooth ส่งการแตะและการพิมพ์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone’unuzu kabloyla bu Mac’e takın, kilidini açın ve Güven’e dokunun. Takılı bırakın: Ajanlar ekranı kablo üzerinden görür, dokunmalarını ve yazdıklarını Bluetooth iletir."
+            "value": "iPhone’unuzu bu Mac’e takın, kilidini açın ve Güven’e dokunun. Takılı bırakın: Ekranı kablo, dokunmaları ve yazmayı Bluetooth taşır."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Підʼєднайте iPhone до цього Mac кабелем, розблокуйте його й торкніться «Довіряти». Не відʼєднуйте його: агенти бачать екран через кабель, а Bluetooth передає їхні дотики й набір тексту."
+            "value": "Підʼєднайте iPhone до цього Mac, розблокуйте його й торкніться «Довіряти». Не відʼєднуйте його: кабель передає екран, а Bluetooth — дотики й набір тексту."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cắm iPhone vào máy Mac này bằng cáp, mở khóa và chạm vào Tin cậy. Hãy giữ nguyên cáp: tác nhân xem màn hình qua cáp, còn Bluetooth truyền các thao tác chạm và nhập liệu của chúng."
+            "value": "Cắm iPhone vào máy Mac này, mở khóa và chạm vào Tin cậy. Hãy giữ nguyên cáp: cáp truyền màn hình, còn Bluetooth truyền thao tác chạm và nhập liệu."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用线缆将 iPhone 连接到这台 Mac，解锁后轻点“信任”。请保持连接：代理通过线缆查看屏幕，轻点和输入则通过蓝牙发送。"
+            "value": "将 iPhone 连接到这台 Mac，解锁后轻点“信任”。请保持连接：线缆传送屏幕，蓝牙传送轻点和输入。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "用連接線將 iPhone 連接到這台 Mac，解鎖後點一下「信任」。請保持連接：代理程式透過連接線查看螢幕，點按和輸入則透過藍牙傳送。"
+            "value": "將 iPhone 連接到這台 Mac，解鎖後點一下「信任」。請保持連接：連接線傳送螢幕，藍牙傳送點按和輸入。"
           }
         }
       }
@@ -11161,127 +11161,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live screen, real touches, buttons and keys over the USB cable, with no AssistiveTouch. Needs Xcode on this Mac, Developer Mode on the iPhone and the cable plugged in."
+            "value": "Live screen, touches, buttons and keys over the cable, with no AssistiveTouch. Needs Xcode on this Mac, Developer Mode on the iPhone, and the cable."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "شاشة مباشرة ولمسات حقيقية وأزرار ومفاتيح عبر كابل USB، من دون AssistiveTouch. يتطلب Xcode على هذا الـ Mac، ووضع المطوّر على iPhone، وأن يبقى الكابل موصولًا."
+            "value": "شاشة مباشرة ولمسات وأزرار ومفاتيح عبر الكابل، من دون AssistiveTouch. يتطلب Xcode على هذا الـ Mac، ووضع المطوّر على iPhone، والكابل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ekran uživo, pravi dodiri, tipke i dugmad preko USB kabla, bez AssistiveToucha. Potrebni su Xcode na ovom Macu, Način rada za programere na iPhoneu i priključen kabl."
+            "value": "Ekran uživo, dodiri, tipke i dugmad preko kabla, bez AssistiveToucha. Potrebni su Xcode na ovom Macu, Način rada za programere na iPhoneu i kabl."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skærmen live, rigtige tryk, knapper og taster via USB-kablet, uden AssistiveTouch. Kræver Xcode på denne Mac, Udviklertilstand på iPhonen og at kablet er tilsluttet."
+            "value": "Skærmen live, tryk, knapper og taster via kablet, uden AssistiveTouch. Kræver Xcode på denne Mac, Udviklertilstand på iPhonen og kablet."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live-Bildschirm, echte Berührungen, Tasten und Eingaben über das USB-Kabel, ohne AssistiveTouch. Erfordert Xcode auf diesem Mac, den Entwicklermodus auf dem iPhone und ein angeschlossenes Kabel."
+            "value": "Live-Bildschirm, Berührungen, Tasten und Eingaben über das Kabel, ohne AssistiveTouch. Erfordert Xcode auf diesem Mac, den Entwicklermodus auf dem iPhone und das Kabel."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pantalla en directo, toques reales, botones y teclas por el cable USB, sin AssistiveTouch. Necesita Xcode en este Mac, el modo de desarrollador en el iPhone y el cable conectado."
+            "value": "Pantalla en directo, toques, botones y teclas por el cable, sin AssistiveTouch. Necesita Xcode en este Mac, el modo de desarrollador en el iPhone y el cable."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Écran en direct, vrais touchers, boutons et touches par le câble USB, sans AssistiveTouch. Nécessite Xcode sur ce Mac, le mode développeur sur l’iPhone et le câble branché."
+            "value": "Écran en direct, touchers, boutons et touches par le câble, sans AssistiveTouch. Nécessite Xcode sur ce Mac, le mode développeur sur l’iPhone et le câble."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Schermo dal vivo, tocchi reali, pulsanti e tasti tramite il cavo USB, senza AssistiveTouch. Richiede Xcode su questo Mac, la Modalità sviluppatore su iPhone e il cavo collegato."
+            "value": "Schermo dal vivo, tocchi, pulsanti e tasti tramite il cavo, senza AssistiveTouch. Richiede Xcode su questo Mac, la Modalità sviluppatore su iPhone e il cavo."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "USBケーブル経由でライブ画面、実際のタッチ、ボタン、キー操作を使えます。AssistiveTouchは不要です。このMacのXcode、iPhoneのデベロッパモード、ケーブルの接続が必要です。"
+            "value": "ケーブル経由でライブ画面、タッチ、ボタン、キー操作を使えます。AssistiveTouchは不要です。このMacのXcode、iPhoneのデベロッパモード、ケーブルが必要です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អេក្រង់ផ្ទាល់ ការប៉ះពិត ប៊ូតុង និងគ្រាប់ចុចតាមខ្សែ USB ដោយគ្មាន AssistiveTouch។ ត្រូវការ Xcode នៅលើ Mac នេះ មុខងារអ្នកអភិវឌ្ឍន៍នៅលើ iPhone និងខ្សែដែលដោតជាប់។"
+            "value": "អេក្រង់ផ្ទាល់ ការប៉ះ ប៊ូតុង និងគ្រាប់ចុចតាមខ្សែ ដោយគ្មាន AssistiveTouch។ ត្រូវការ Xcode នៅលើ Mac នេះ មុខងារអ្នកអភិវឌ្ឍន៍នៅលើ iPhone និងខ្សែ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "USB 케이블로 실시간 화면, 실제 터치, 버튼과 키를 사용하며 AssistiveTouch가 필요 없습니다. 이 Mac의 Xcode, iPhone의 개발자 모드, 연결된 케이블이 필요합니다."
+            "value": "케이블로 실시간 화면, 터치, 버튼과 키를 사용하며 AssistiveTouch가 필요 없습니다. 이 Mac의 Xcode, iPhone의 개발자 모드, 케이블이 필요합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skjermen direkte, ekte trykk, knapper og taster via USB-kabelen, uten AssistiveTouch. Krever Xcode på denne Macen, Utviklermodus på iPhonen og at kabelen er tilkoblet."
+            "value": "Skjermen direkte, trykk, knapper og taster via kabelen, uten AssistiveTouch. Krever Xcode på denne Macen, Utviklermodus på iPhonen og kabelen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obraz na żywo, prawdziwe stuknięcia, przyciski i klawisze przez kabel USB, bez AssistiveTouch. Wymaga Xcode na tym Macu, trybu programisty na iPhonie i podłączonego kabla."
+            "value": "Obraz na żywo, stuknięcia, przyciski i klawisze przez kabel, bez AssistiveTouch. Wymaga Xcode na tym Macu, trybu programisty na iPhonie i kabla."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tela ao vivo, toques reais, botões e teclas pelo cabo USB, sem AssistiveTouch. Requer o Xcode neste Mac, o Modo de Desenvolvedor no iPhone e o cabo conectado."
+            "value": "Tela ao vivo, toques, botões e teclas pelo cabo, sem AssistiveTouch. Requer o Xcode neste Mac, o Modo de Desenvolvedor no iPhone e o cabo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Экран в реальном времени, настоящие касания, кнопки и клавиши по USB-кабелю, без AssistiveTouch. Нужны Xcode на этом Mac, режим разработчика на iPhone и подключённый кабель."
+            "value": "Экран в реальном времени, касания, кнопки и клавиши по кабелю, без AssistiveTouch. Нужны Xcode на этом Mac, режим разработчика на iPhone и кабель."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "หน้าจอแบบสด การแตะจริง ปุ่ม และแป้นผ่านสาย USB โดยไม่ต้องใช้ AssistiveTouch ต้องมี Xcode บน Mac เครื่องนี้ เปิดโหมดนักพัฒนาบน iPhone และเสียบสายไว้"
+            "value": "หน้าจอแบบสด การแตะ ปุ่ม และแป้นผ่านสาย โดยไม่ต้องใช้ AssistiveTouch ต้องมี Xcode บน Mac เครื่องนี้ โหมดนักพัฒนาบน iPhone และสาย"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "USB kablosu üzerinden canlı ekran, gerçek dokunmalar, düğmeler ve tuşlar; AssistiveTouch gerekmez. Bu Mac’te Xcode, iPhone’da Geliştirici Modu ve takılı bir kablo gerekir."
+            "value": "Kablo üzerinden canlı ekran, dokunmalar, düğmeler ve tuşlar; AssistiveTouch gerekmez. Bu Mac’te Xcode, iPhone’da Geliştirici Modu ve kablo gerekir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Екран наживо, справжні дотики, кнопки й клавіші через USB-кабель, без AssistiveTouch. Потрібні Xcode на цьому Mac, режим розробника на iPhone і підʼєднаний кабель."
+            "value": "Екран наживо, дотики, кнопки й клавіші через кабель, без AssistiveTouch. Потрібні Xcode на цьому Mac, режим розробника на iPhone і кабель."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Màn hình trực tiếp, chạm thật, nút và phím qua cáp USB, không cần AssistiveTouch. Cần Xcode trên máy Mac này, Chế độ nhà phát triển trên iPhone và cáp đang cắm."
+            "value": "Màn hình trực tiếp, chạm, nút và phím qua cáp, không cần AssistiveTouch. Cần Xcode trên máy Mac này, Chế độ nhà phát triển trên iPhone và cáp."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过 USB 线缆提供实时屏幕、真实轻点、按钮和按键，无需辅助触控。需要这台 Mac 上的 Xcode、iPhone 上的开发者模式，并保持线缆连接。"
+            "value": "通过线缆提供实时屏幕、轻点、按钮和按键，无需辅助触控。需要这台 Mac 上的 Xcode、iPhone 上的开发者模式和线缆。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "透過 USB 連接線提供即時螢幕、真實點按、按鈕和按鍵，無需輔助觸控。需要這台 Mac 上的 Xcode、iPhone 上的開發者模式，並保持連接線連接。"
+            "value": "透過連接線提供即時螢幕、點按、按鈕和按鍵，無需輔助觸控。需要這台 Mac 上的 Xcode、iPhone 上的開發者模式和連接線。"
           }
         }
       }
@@ -14970,127 +14970,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it."
+            "value": "Turn on Settings > Privacy & Security > Developer Mode, then restart the iPhone."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "على iPhone، شغّل الإعدادات > الخصوصية والأمن > وضع المطوّر، ثم أعد تشغيله."
+            "value": "شغّل الإعدادات > الخصوصية والأمن > وضع المطوّر، ثم أعد تشغيل iPhone."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Na iPhoneu uključite Postavke > Privatnost i sigurnost > Način rada za programere, a zatim ga ponovo pokrenite."
+            "value": "Uključite Postavke > Privatnost i sigurnost > Način rada za programere, a zatim ponovo pokrenite iPhone."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå Indstillinger > Anonymitet & sikkerhed > Udviklertilstand til på din iPhone, og genstart den derefter."
+            "value": "Slå Indstillinger > Anonymitet & sikkerhed > Udviklertilstand til, og genstart derefter iPhonen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aktiviere auf deinem iPhone Einstellungen > Datenschutz & Sicherheit > Entwicklermodus und starte es dann neu."
+            "value": "Aktiviere Einstellungen > Datenschutz & Sicherheit > Entwicklermodus und starte dann das iPhone neu."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "En tu iPhone, activa Ajustes > Privacidad y seguridad > Modo de desarrollador y luego reinícialo."
+            "value": "Activa Ajustes > Privacidad y seguridad > Modo de desarrollador y luego reinicia el iPhone."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sur votre iPhone, activez Réglages > Confidentialité et sécurité > Mode développeur, puis redémarrez-le."
+            "value": "Activez Réglages > Confidentialité et sécurité > Mode développeur, puis redémarrez l’iPhone."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sull’iPhone, attiva Impostazioni > Privacy e sicurezza > Modalità sviluppatore, poi riavvialo."
+            "value": "Attiva Impostazioni > Privacy e sicurezza > Modalità sviluppatore, poi riavvia l’iPhone."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhoneで「設定」>「プライバシーとセキュリティ」>「デベロッパモード」をオンにしてから、再起動してください。"
+            "value": "「設定」>「プライバシーとセキュリティ」>「デベロッパモード」をオンにしてから、iPhoneを再起動してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "នៅលើ iPhone សូមបើក ការកំណត់ > ឯកជនភាព និងសុវត្ថិភាព > មុខងារអ្នកអភិវឌ្ឍន៍ រួចចាប់ផ្ដើមវាឡើងវិញ។"
+            "value": "បើក ការកំណត់ > ឯកជនភាព និងសុវត្ថិភាព > មុខងារអ្នកអភិវឌ្ឍន៍ រួចចាប់ផ្ដើម iPhone ឡើងវិញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone에서 설정 > 개인정보 보호 및 보안 > 개발자 모드를 켠 다음 재시동하세요."
+            "value": "설정 > 개인정보 보호 및 보안 > 개발자 모드를 켠 다음 iPhone을 재시동하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå på Innstillinger > Personvern og sikkerhet > Utviklermodus på iPhonen, og start den deretter på nytt."
+            "value": "Slå på Innstillinger > Personvern og sikkerhet > Utviklermodus, og start deretter iPhonen på nytt."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Na iPhonie włącz Ustawienia > Prywatność i ochrona > Tryb programisty, a potem uruchom go ponownie."
+            "value": "Włącz Ustawienia > Prywatność i ochrona > Tryb programisty, a potem uruchom ponownie iPhone’a."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "No iPhone, ative Ajustes > Privacidade e Segurança > Modo de Desenvolvedor e reinicie-o."
+            "value": "Ative Ajustes > Privacidade e Segurança > Modo de Desenvolvedor e reinicie o iPhone."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "На iPhone включите Настройки > Конфиденциальность и безопасность > Режим разработчика, затем перезапустите его."
+            "value": "Включите Настройки > Конфиденциальность и безопасность > Режим разработчика, затем перезапустите iPhone."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "บน iPhone ให้เปิด การตั้งค่า > ความเป็นส่วนตัวและความปลอดภัย > โหมดนักพัฒนา แล้วเริ่มการทำงานใหม่"
+            "value": "เปิด การตั้งค่า > ความเป็นส่วนตัวและความปลอดภัย > โหมดนักพัฒนา แล้วเริ่มการทำงาน iPhone ใหม่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone’unuzda Ayarlar > Gizlilik ve Güvenlik > Geliştirici Modu’nu açın, ardından yeniden başlatın."
+            "value": "Ayarlar > Gizlilik ve Güvenlik > Geliştirici Modu’nu açın, ardından iPhone’u yeniden başlatın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "На iPhone увімкніть Параметри > Приватність і безпека > Режим розробника, а потім перезапустіть його."
+            "value": "Увімкніть Параметри > Приватність і безпека > Режим розробника, а потім перезапустіть iPhone."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trên iPhone, bật Cài đặt > Quyền riêng tư & Bảo mật > Chế độ nhà phát triển, rồi khởi động lại máy."
+            "value": "Bật Cài đặt > Quyền riêng tư & Bảo mật > Chế độ nhà phát triển, rồi khởi động lại iPhone."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 iPhone 上打开“设置”>“隐私与安全性”>“开发者模式”，然后重新启动。"
+            "value": "打开“设置”>“隐私与安全性”>“开发者模式”，然后重新启动 iPhone。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 iPhone 上開啟「設定」>「隱私權與安全性」>「開發者模式」，然後重新啟動。"
+            "value": "開啟「設定」>「隱私權與安全性」>「開發者模式」，然後重新啟動 iPhone。"
           }
         }
       }

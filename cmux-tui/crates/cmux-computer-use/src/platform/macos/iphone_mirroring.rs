@@ -128,9 +128,7 @@ impl Backend for MacMirroring {
         activation::post_unprimed(Route::Pid { pid, window }, |posting| {
             input::mirroring_event(posting, event)
         })
-        .ok_or_else(|| {
-            Failure::Failed("iPhone Mirroring is busy with other input; try again".into())
-        })?
+        .ok_or_else(|| Failure::Failed("iPhone Mirroring is busy with other input".into()))?
         .map_err(|e| Failure::Failed(e.to_string()))
     }
 

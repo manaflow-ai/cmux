@@ -47,7 +47,7 @@ enum XCTestSetupStep {
         t("phone.xctest.trustDeveloper",
           "On this iPhone, open Settings > General > VPN & Device Management and trust the cmux developer.")
     }
-    static var unlock: String { t("phone.xctest.unlock", "Unlock this iPhone, then try again.") }
+    static var unlock: String { t("phone.xctest.unlock", "Unlock this iPhone.") }
     static var automation: String {
         t("phone.xctest.automation",
           "Unlock this iPhone, turn on Settings > Developer > Enable UI Automation, and enter the passcode if it asks.")

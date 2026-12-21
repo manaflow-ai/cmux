@@ -16,7 +16,7 @@ public struct IPhoneConnectionStrings {
         switch connection {
         case .cable:
             t("phone.connection.cable.needs",
-              "Live screen, real touches, buttons and keys over the USB cable, with no AssistiveTouch. Needs Xcode on this Mac, Developer Mode on the iPhone and the cable plugged in.")
+              "Live screen, touches, buttons and keys over the cable, with no AssistiveTouch. Needs Xcode on this Mac, Developer Mode on the iPhone, and the cable.")
         case .bluetooth:
             t("phone.connection.bluetooth.needs",
               "This Mac acts as a Bluetooth keyboard and pointer. Needs pairing and AssistiveTouch; the screen still comes over the cable.")

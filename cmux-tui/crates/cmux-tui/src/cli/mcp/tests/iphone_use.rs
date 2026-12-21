@@ -342,6 +342,11 @@ fn app_failures_become_one_reason_and_a_next_step() {
             "approval",
         ),
         (
+            json!({"code": "app.unavailable", "message": "the app socket is closed"}),
+            "ip.app_unreachable",
+            "open cmux",
+        ),
+        (
             json!({"code": "iphone_use_off", "message": "iPhone Use is off on this Mac. The person can turn it on in Settings."}),
             "iphone_use_off",
             "Tell the person",
@@ -363,6 +368,9 @@ fn app_failures_become_one_reason_and_a_next_step() {
         assert!(message.contains(words), "{error}: {message}");
         assert!(!message.contains('\n') && !message.contains("NSUnderlyingError"), "{message}");
         assert!(message.len() < 300, "{message}");
+        // An agent is told what to do next, never a bare "try again" (check-retry-prompts.py).
+        let lower = message.to_lowercase();
+        assert!(!lower.contains("try again") && !lower.contains("trying again"), "{message}");
         // The app's own words stay for logs and agents.
         assert_eq!(got["details"]["detail"], error["message"]);
     }
