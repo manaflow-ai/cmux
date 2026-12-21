@@ -1,6 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
 public import CmuxNextControl
+import CmuxNextDesign
 public import CmuxNextSettings
 import Foundation
 
@@ -49,7 +50,8 @@ public final class SidebarListBenchHost {
         let container: SidebarContainerView = SidebarContainerView(model: model)
         let window: NSWindow = Self.window(holding: container)
         container.restore(width: nil, presentation: SidebarPresentation.shown)
-        window.orderFrontRegardless()
+        // The bench's own window takes key, as the window of a sidebar a person uses has it (bench builds, a fleet Mac).
+        window.makeKeyAndOrderFront(nil) // focus-route: the bench window's own key, debug.list_bench on a fleet Mac only
         window.contentView?.layoutSubtreeIfNeeded()
         let session: SidebarListBenchSession = SidebarListBenchSession(sidebar: container.sidebarView)
         self.window = window
@@ -77,7 +79,9 @@ public final class SidebarListBenchHost {
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.level = .floating
-        window.contentView = root
+        // The window kit's install, as every app window gets it: the main window's backdrop (material and tint) under
+        // the sidebar, whose glass and label colors are made for it. Its own active-look scope keeps the key look.
+        window.install(kind: .debugSettings, content: root, scope: ThemeScope.app, activeLook: ActiveLookScope())
         if let visible: NSRect = NSScreen.main?.visibleFrame {
             window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 80, y: visible.maxY - 40))
         }
