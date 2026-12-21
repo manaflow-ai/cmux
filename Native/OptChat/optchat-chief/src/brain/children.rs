@@ -378,7 +378,10 @@ impl Brain {
         let mut gone = Vec::new();
         let mut running = false;
         for orphan in orphans {
-            let still_runs = !orphan.owner_stopped
+            let unverified =
+                self.state.unverified_inbox_session.as_deref() == Some(&orphan.session);
+            let still_runs = !unverified
+                && !orphan.owner_stopped
                 && !force
                 && matches!(
                     self.agents.session(&orphan.session),
@@ -393,7 +396,17 @@ impl Brain {
                 self.state.orphans.push(orphan);
                 continue;
             }
-            match crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log) {
+            // Stop an old full-access session even while Home is offline.
+            // A missing journal page is retried before purging. This is
+            // not an owner Stop, which discards the pending request.
+            let stop = if unverified {
+                self.agents.stop_preserving_history(&orphan.session)
+            } else {
+                Ok(())
+            };
+            match stop.and_then(|()| {
+                crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log)
+            }) {
                 Ok(()) => (self.log)(&format!("folded orphan turn session {}", orphan.session)),
                 Err(e) if e.contains("no session matches") => {
                     (self.log)(&format!(
@@ -412,6 +425,20 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
             }
+        }
+        if self
+            .state
+            .unverified_inbox_session
+            .as_ref()
+            .is_some_and(|session| {
+                !self
+                    .state
+                    .orphans
+                    .iter()
+                    .any(|orphan| &orphan.session == session)
+            })
+        {
+            self.state.unverified_inbox_session = None;
         }
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,
@@ -540,6 +567,7 @@ impl Brain {
         match queued {
             Some(k) => {
                 self.queue[k] = super::Queued {
+                    arrival: self.queue[k].arrival,
                     text,
                     source,
                     images: Vec::new(),
@@ -664,7 +692,7 @@ pub(super) fn has_task_prompt(events: &[AcpmuxEvent]) -> bool {
         .any(|event| event.dir == "mux" && event.kind == "user_message" && !is_notice(&event.msg))
 }
 
-fn is_notice(msg: &serde_json::Map<String, Value>) -> bool {
+pub(super) fn is_notice(msg: &serde_json::Map<String, Value>) -> bool {
     let Some(provenance) = msg.get("_meta").and_then(|m| m.get("provenance")) else {
         return false;
     };
@@ -690,7 +718,7 @@ fn is_notice(msg: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// The most background work a subagent record keeps (a leak never grows it).
-const BACKGROUND_KEPT: usize = 64;
+const BACKGROUND_KEPT: usize = crate::state::SubRecord::BACKGROUND_KEPT;
 
 /// A subagent's background work still pending after `events`, from `pending` (what was pending
 /// before them): the harness's background shells and monitors (acpmux `process_update`, Claude
@@ -837,12 +865,14 @@ pub(super) const HELD_WAKE_GRACE_MS: u64 = 2 * 60 * 1000;
 /// class's deadline (`prompt_class::due_at`), then starts a turn. Until then the end has not
 /// failed to wake the chat: it is on its way (a1193, 2026-11-28: the tick read the gap as "nothing
 /// woke it", the Chief told it to go on, and that tell cancelled the turn the inbox started).
-pub(super) fn held_wake_due(events: &[AcpmuxEvent]) -> Option<u64> {
+pub(super) fn held_wake_due(
+    mut held: Vec<(String, u64)>,
+    events: &[AcpmuxEvent],
+) -> Vec<(String, u64)> {
     /// `prompt_class::RESULT_DEADLINE_MS` / `FYI_DEADLINE_MS`.
     const RESULT_MS: u64 = 15 * 60 * 1000;
     const FYI_MS: u64 = 60 * 60 * 1000;
-    // Each held end's prompt id and when its wake is due.
-    let mut held: Vec<(String, u64)> = Vec::new();
+    // Continue the held ends that preceded the last turn end.
     for e in events.iter().filter(|e| e.dir == "mux") {
         match e.kind.as_str() {
             "inbox" => {
@@ -885,7 +915,7 @@ pub(super) fn held_wake_due(events: &[AcpmuxEvent]) -> Option<u64> {
             _ => {}
         }
     }
-    held.into_iter().map(|(_, due)| due).max()
+    held
 }
 
 pub(super) fn has_goal(events: &[AcpmuxEvent]) -> bool {
@@ -902,16 +932,29 @@ fn background_state(event: &AcpmuxEvent) -> Option<&str> {
         .flatten()
 }
 
+mod assignment;
+pub(super) use assignment::assignment_events;
+
 /// The seq and final words of the last background turn that ended in
 /// `events` (its words after its last own tool call), when it said any.
-pub(super) fn last_background_reply(events: &[AcpmuxEvent]) -> Option<(u64, String)> {
+pub(super) fn last_background_reply(events: &[AcpmuxEvent], goal: bool) -> Option<(u64, String)> {
     let mut text: Option<String> = None;
     let mut last = None;
+    let mut bracket = None;
     for event in events {
         match background_state(event) {
-            Some("started") => text = Some(String::new()),
+            Some("started") => {
+                bracket = event.msg.get("id");
+                text = (goal
+                    || event.msg.get("trigger").and_then(Value::as_str)
+                        == Some("task_notification"))
+                .then(String::new)
+            }
             Some("ended") => {
                 if let Some(t) = text.take()
+                    && event.msg.get("id") == bracket
+                    && (goal || event.msg.get("reason").is_none_or(|v| v == "result"))
+                    && (goal || event.msg.get("failed") != Some(&Value::Bool(true)))
                     && !t.trim().is_empty()
                 {
                     last = Some((event.seq, t.trim().to_owned()));
@@ -919,6 +962,14 @@ pub(super) fn last_background_reply(events: &[AcpmuxEvent]) -> Option<(u64, Stri
             }
             _ => {
                 let Some(t) = text.as_mut() else { continue };
+                if event.msg.get("params").is_some_and(|p| {
+                    p.pointer("/_meta/acpmux/subagent").is_some()
+                        || p.get("sessionId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|sid| sid.contains('/'))
+                }) {
+                    continue;
+                }
                 if is_own_tool_call(event) {
                     t.clear();
                 } else if event.kind == "agent_message_chunk"

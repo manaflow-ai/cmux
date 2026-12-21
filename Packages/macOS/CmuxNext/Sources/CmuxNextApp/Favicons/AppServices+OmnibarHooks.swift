@@ -27,11 +27,11 @@ extension AppServices {
         // one read for every row kind (`TabFaviconStore.settledFace`): the one known for its site (the favicon cache, the
         // origin's kept icon, its disk read awaited), else, when `fetching`, the store's own fetch as this tab fetches
         // icons (its failure memory included), awaited. Never fetched for the typed address.
-        entry.state.rowFavicon = { [weak self, weak entry] url, fetching in
+        entry.state.rowFavicon = { [weak self, weak entry] url, fetching, onUpdate in
             guard let self, let entry, let origin = BookmarkURL.faviconKey(for: url) else { return nil }
             let image = await favicons.settledFace(for: siteFaviconAddress(origin: origin), profile: browserProfiles.engineProfile(forTab: entry.key),
                                                    tab: entry.tab, origin: origin, persist: !cache.browserTabs.isIncognitoTab(entry.key),
-                                                   fetching: fetching)
+                                                   fetching: fetching, onFresh: { onUpdate(NSImage(cgImage: $0.cgImage, size: .zero)) })
             return image.map { NSImage(cgImage: $0.cgImage, size: .zero) }
         }
     }

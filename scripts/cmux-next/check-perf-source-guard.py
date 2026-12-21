@@ -16,9 +16,11 @@ Prints `path:line: rule: source` for each hit and exits 1 when there is one.
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SOURCES = "Packages/macOS/CmuxNext/Sources"
 ALLOW = re.compile(r"//\s*perf-gate-ok:\s*\S")
@@ -63,16 +65,72 @@ def swift_files(root: str) -> list[str]:
     return sorted(found)
 
 
+_PREFILTER_B = re.compile(
+    rb"CATransaction\.flush\(|CGWindowListCreateImage|CGDisplayCreateImage|SCScreenshotManager"
+    rb"|\.(?:renderSnapshot\(\)|compositedSnapshot\(|childWindowsSnapshot\(|floatingWindowsSnapshot\(\)"
+    rb"|writeSnapshot\(to|screenshotImage\(|screenCaptureKitSnapshot\()"
+)
+_PERF_SCAN_CTX: tuple[str, list[str]] | None = None
+
+
+def _scan_perf_slice(args: tuple[int, int]) -> list[tuple[int, list[str]]]:
+    assert _PERF_SCAN_CTX is not None
+    start, stride = args
+    root, files = _PERF_SCAN_CTX
+    hits: list[tuple[int, list[str]]] = []
+    for pos in range(start, len(files), stride):
+        rel = files[pos]
+        try:
+            with open(os.path.join(root, rel), "rb") as stream:
+                raw = stream.read()
+        except OSError:
+            continue
+        if _PREFILTER_B.search(raw) is None:
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = scan_file(rel, text)
+        if found:
+            hits.append((pos, found))
+    return hits
+
+
 def scan(root: str) -> tuple[list[str], int]:
     """(hits, files scanned) for the tree at `root`."""
+    global _PERF_SCAN_CTX
     files = swift_files(root)
-    hits = []
-    for rel in files:
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8") as stream:
-                hits += scan_file(rel, stream.read())
-        except (OSError, UnicodeDecodeError):
-            continue
+    prev_ctx = _PERF_SCAN_CTX
+    _PERF_SCAN_CTX = (root, files)
+    try:
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(files) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_perf_slice", None) is _scan_perf_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_perf_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_perf_slice((0, 1))]
+        else:
+            parts = [_scan_perf_slice((0, 1))]
+    finally:
+        _PERF_SCAN_CTX = prev_ctx
+    ordered = [entry for part in parts for entry in part]
+    ordered.sort(key=lambda entry: entry[0])
+    hits: list[str] = []
+    for _, found in ordered:
+        hits.extend(found)
     return hits, len(files)
 
 

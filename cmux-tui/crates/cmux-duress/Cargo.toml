@@ -24,7 +24,7 @@ paths = ["dep:ghostty-vt", "dep:cmux-agent-cli-render"]
 base64.workspace = true
 cmux-agent-cli-render = { path = "../cmux-agent-cli-render", optional = true }
 ghostty-vt = { workspace = true, optional = true }
-toml.workspace = true
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 # `scenario new`: a copy of a scenario file that keeps its comments and order.
 toml_edit.workspace = true
 cmux-fault.workspace = true

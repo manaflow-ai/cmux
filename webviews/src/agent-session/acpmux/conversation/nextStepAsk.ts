@@ -46,6 +46,7 @@ export type NextStepAsk = {
 
 const TAGS = ["taste", "outward", "irreversible", "physical", "check-in", "for you"];
 // A line that starts with the tag, after an optional list marker or bold: `- **[outward]** ...`.
+const HAS_TAG = new RegExp(String.raw`\[(?:${TAGS.join("|")})\]`, "i");
 const TAGGED = new RegExp(
   String.raw`^\s{0,3}(?:[-*+]\s+|\d{1,2}[.)]\s+)?(?:\*\*|__)?\[(${TAGS.join("|")})\](?:\*\*|__)?:?\s+(.+?)\s*$`,
   "i",
@@ -74,22 +75,24 @@ const plainLabel = (text: string) =>
 /// is a yes-or-no question (then Yes and Not now). Several tagged questions in one answer draw none: the
 /// buttons could not say which one they answer.
 export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
-  if (!text || !text.includes("[")) return undefined;
+  if (!text || !text.includes("[") || !text.includes("?") || !HAS_TAG.test(text)) return undefined;
   const lines = text.split("\n");
+  const hasFences = text.includes("```") || text.includes("~~~");
   let fenced = false;
   const found: { at: number; tag: string; body: string }[] = [];
   for (let at = 0; at < lines.length; at += 1) {
     const line = lines[at]!;
-    if (FENCE.test(line)) {
+    if (hasFences && (line.includes("```") || line.includes("~~~")) && FENCE.test(line)) {
       fenced = !fenced;
       continue;
     }
-    if (fenced || /^\s{0,3}>/.test(line)) continue;
+    if (fenced || !line.includes("?") || !line.includes("[") || /^\s{0,3}>/.test(line)) continue;
     const match = TAGGED.exec(line);
     if (!match) continue;
-    const body = match[2]!.replace(/`[^`]*`/g, (code) => code.replace(/\?/g, "\u0000"));
+    const rawBody = match[2]!;
+    const body = rawBody.includes("`") ? rawBody.replace(/`[^`]*`/g, (code) => code.replace(/\?/g, "\u0000")) : rawBody;
     if (!body.includes("?")) continue;
-    found.push({ at, tag: match[1]!.toLowerCase(), body: match[2]! });
+    found.push({ at, tag: match[1]!.toLowerCase(), body: rawBody });
   }
   if (found.length !== 1) return undefined;
   const { at, tag, body } = found[0]!;
@@ -155,7 +158,14 @@ export function decisionOf(ask: NextStepAsk): string | undefined {
 }
 
 /// The decision ids `text` names, lowercased.
-export const decisionIds = (text: string): string[] => [...text.matchAll(DECISION_IDS)].map((m) => m[0].toLowerCase());
+export function decisionIds(text: string): string[] {
+  if (!text.includes("d-") && !text.includes("D-")) return [];
+  const out: string[] = [];
+  DECISION_IDS.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = DECISION_IDS.exec(text)) !== null) out.push(match[0].toLowerCase());
+  return out;
+}
 
 /// A reply's words without the quote it opens with, whatever that quote is: a typed answer that
 /// quotes another asking of the same question (the agent reworded it, or asked it again in a later

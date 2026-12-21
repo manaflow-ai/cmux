@@ -519,7 +519,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let kinds = creator.backend.tabKinds(on: workspace.macID)
         var options: [TabsKitNewTabOption] = []
         for kind in kinds {
-            options.append(Self.option(kind))
+            var option = Self.option(kind)
+            // The Mac's default agent: the person's most used agents' trio (none: buddy stays).
+            if kind == .agentChat { option.agents = newChatTrios.agents(mac: workspace.macID) }
+            options.append(option)
         }
         // Launch Claude Teams and Launch Codex Teams (the Mac's palette rows): a terminal that
         // runs the team, while this Mac opens terminals for the phone. Each only while its
@@ -535,6 +538,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if offersScreenSharing { options.append(Self.screenSharingOption) }
         return options
     }
+
+    /// Each Mac's New Agent Chat trio (+ › New Agent Chat, the palette's rows); tests set their own.
+    @ObservationIgnored var newChatTrios: NewChatTrios = .shared
 
     static let teamsPrefix = "teams:"
     /// Where the unfinished features' DEV switches are read (`UnfinishedFeature`); tests set their own.
@@ -2173,8 +2179,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
-            // The terminal sent it to the Mac on purpose (Open on Mac, a Mac-only address): no rule moves it.
-            native.keepWhereItIs(tab: opened.id, macID: workspace.macID)
+            // A browser tab like any other: Open New Pages places it (a Mac-only address streams
+            // under every choice).
+            if streamed.isLive {
+                var linked = opened
+                if linked.url == nil { linked.url = url }
+                placeNewBrowserTab(linked, announce: true)
+            }
             activate(opened.id)
             openedTab = opened.id
         } catch {

@@ -32,9 +32,14 @@
 //! turns per chat and [`KEEP_CHATS`] chats, as turn shots; a deleted chat's go with it.
 
 use super::Session;
+#[path = "turn_capture.rs"]
+pub(super) mod capture;
 use super::turn_frames_native;
 use super::turn_shots::{CapturedPage, capture_page, prune, segment};
 use base64::Engine as _;
+#[cfg(all(test, acpmux_tests_hub))]
+use capture::simulator_shot_with;
+use capture::{Source, simulator_shot, window_shot};
 use serde_json::{Value, json};
 use shape::Shape;
 use std::collections::HashMap;
@@ -100,6 +105,7 @@ pub(crate) struct Frame {
 /// The chat's running (or last) turn and its frames.
 #[derive(Default)]
 struct Turn {
+    source: Source,
     id: String,
     workspace: String,
     frames: Vec<Frame>,
@@ -375,9 +381,11 @@ pub(super) fn turn_began(session: &Session, turn: &str) {
     if turn_dir(&root(), &session.id, turn).is_none() {
         return;
     }
+    let source = Source::of(session);
     turns().insert(
         session.id.clone(),
         Turn {
+            source,
             id: turn.to_owned(),
             workspace,
             frames: Vec::new(),
@@ -616,16 +624,24 @@ fn take(session: &str, trigger: &'static str, repl: &str) -> Option<Frame> {
 /// in a turn that customizes the app, the app's window. The turn, captured tab metadata (`simulator`,
 /// `app` or `window` when no page), the turn's folder and the picture. Blocking.
 fn shoot(session: &str, repl: &str) -> Option<(String, CapturedPage, PathBuf, Rgb)> {
-    let (turn_id, workspace, chrome, simulator, mac_app) = {
+    let (turn_id, workspace, chrome, simulator, mac_app, source) = {
         let all = turns();
         let turn = all.get(session)?;
-        (turn.id.clone(), turn.workspace.clone(), turn.chrome, turn.simulator, turn.mac_app.clone())
+        (
+            turn.id.clone(),
+            turn.workspace.clone(),
+            turn.chrome,
+            turn.simulator,
+            turn.mac_app.clone(),
+            turn.source.clone(),
+        )
     };
     let base = root();
     let dir = turn_dir(&base, session, &turn_id)?;
     crate::home_fs::create_dirs(&dir).ok()?;
     let raw = dir.join(format!("{repl}.capture.png"));
-    let mut shown = capture_page(&base, &workspace, &raw, repl, "Turn frames");
+    let target = source.target()?;
+    let mut shown = capture_page(&target.socket, &base, &workspace, &raw, repl, "Turn frames");
     if shown.is_none() && simulator && simulator_shot(&raw) {
         shown = Some(CapturedPage { id: "simulator".to_owned(), url: None });
     }
@@ -635,7 +651,7 @@ fn shoot(session: &str, repl: &str) -> Option<(String, CapturedPage, PathBuf, Rg
     {
         shown = Some(CapturedPage { id: "app".to_owned(), url: None });
     }
-    if shown.is_none() && chrome && window_shot(&raw) {
+    if shown.is_none() && chrome && window_shot(&target, &raw) {
         shown = Some(CapturedPage { id: "window".to_owned(), url: None });
     }
     let bytes = shown.as_ref().and_then(|_| std::fs::read(&raw).ok());
@@ -656,56 +672,6 @@ pub(crate) fn live_socket(user_home: &Path) -> Option<PathBuf> {
     let named: Value = serde_json::from_slice(&bytes).ok()?;
     let socket = PathBuf::from(named.get("socket")?.as_str().filter(|s| !s.is_empty())?);
     socket.exists().then_some(socket)
-}
-
-/// `cmux window screenshot --out OUT`: the app's window, its private areas masked by the app
-/// (`ScreenshotHandlers.swift`); while Swift live mode runs, the live-code build's window
-/// ([`live_socket`]). Bounded by [`WINDOW_LIMIT`]; false when no app answered.
-fn window_shot(out: &Path) -> bool {
-    let binary = crate::login_env::cmux_cli();
-    bounded_shot(binary.as_ref(), &["window", "screenshot", "--out"], out)
-}
-
-/// `xcrun simctl io booted screenshot --type=png OUT`: the booted iOS Simulator's screen. Only on
-/// a Mac (or with `ACPMUX_XCRUN` naming a stand-in); false with no simulator booted, which simctl
-/// says at once. Bounded by [`WINDOW_LIMIT`].
-fn simulator_shot(out: &Path) -> bool {
-    let binary = std::env::var_os("ACPMUX_XCRUN").filter(|v| !v.is_empty());
-    let binary = match binary {
-        Some(b) => b,
-        None if cfg!(target_os = "macos") => "xcrun".into(),
-        None => return false,
-    };
-    simulator_shot_with(binary.as_ref(), out)
-}
-
-fn simulator_shot_with(xcrun: &std::ffi::OsStr, out: &Path) -> bool {
-    bounded_shot(xcrun, &["simctl", "io", "booted", "screenshot", "--type=png"], out)
-}
-
-/// Runs `binary ARGS OUT` to write a PNG at `out`, at most [`WINDOW_LIMIT`]; true when it exited 0
-/// and wrote a picture of a sane size.
-fn bounded_shot(binary: &std::ffi::OsStr, args: &[&str], out: &Path) -> bool {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return false };
-    let mut command = tokio::process::Command::new(binary);
-    if let Some(socket) = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .and_then(|home| live_socket(Path::new(&home)))
-    {
-        command.env("CMUX_SOCKET_PATH", socket);
-    }
-    command
-        .args(args)
-        .arg(out)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let ran = runtime.block_on(async {
-        tokio::time::timeout(WINDOW_LIMIT, command.status()).await.ok().and_then(Result::ok)
-    });
-    ran.is_some_and(|status| status.success())
-        && std::fs::metadata(out).is_ok_and(|m| m.len() > 0 && m.len() <= MAX_CAPTURE_BYTES)
 }
 
 /// Keeps `picture` as the turn's next frame unless it matches the last kept one, in its picture and,

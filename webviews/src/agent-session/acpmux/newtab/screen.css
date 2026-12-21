@@ -1860,6 +1860,27 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
 :root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) :is(.acpmux-model-name, .acpmux-model-short) {
   color: var(--uc-ink);
 }
+/* Effort: its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers), the
+   model's height and padding, the level 400 in the muted ink the model button's effort took; no chevron, no fill
+   at rest. The chip rests in the row's one ink (cmux#72448); its label takes the muted ink, as the model's detail. */
+:root .nt-screen .nt-foot .acpmux-composer-foot .acpmux-effort .acpmux-picker-button {
+  height: var(--uc-chip-h);
+  min-height: var(--uc-chip-h);
+  padding: 0 var(--ds-space-fixed-2);
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  font-size: var(--uc-chip-text);
+  font-weight: 400;
+  letter-spacing: -0.003em;
+  transition: background-color var(--uc-motion);
+}
+:root .nt-screen .nt-foot .acpmux-effort .acpmux-picker-button > span { color: var(--uc-muted); }
+:root .nt-screen .nt-foot .acpmux-effort .acpmux-picker-button:is(:hover, :focus-visible, [aria-expanded="true"], [data-popup-open]) {
+  background: var(--uc-hover-strong);
+}
+:root .nt-screen .nt-foot .acpmux-effort .acpmux-picker-button:is(:hover, :focus-visible, [aria-expanded="true"], [data-popup-open]) > span {
+  color: var(--uc-ink);
+}
 /* Keyboard focus on the card's controls draws their hover: the wash and the text ink (#23745: the wash alone marks
    focus, no outline). Without it a Tab onto a chip, + or the model drew nothing. */
 html:root .nt-screen .nt-composer :is(.nt-above .acpmux-location-button, .nt-foot .acpmux-composer-foot .acpmux-access .acpmux-access-trigger, .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button):focus-visible {

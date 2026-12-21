@@ -8,6 +8,8 @@
 
 use super::*;
 use crate::Actor;
+
+pub(super) mod helper_control;
 use crate::diagnostics::{KeptSeatClass, KeptSeatClassNow};
 use crate::panic_free::RecoverPoison;
 use crate::request_origin::{
@@ -49,6 +51,9 @@ pub(super) fn handle_resource_line(
             }
             mux.request_actor(actor, credential.as_ref().map(|c| c.as_str()))
         })
+        // A helper app's request is checked against its grant as it is now
+        // (server/origin_gate/helper_control.rs), before validation and dispatch.
+        .and_then(|actor| helper_control::check_operation(mux, &actor, operation).map(|()| actor))
         .and_then(|actor| check_pairing_accept(mux, client, &envelope, &actor).map(|()| actor))
         .and_then(|actor| crate::resource_router::validate_resource_envelope(envelope, actor));
     crate::debug_spans::mark("origin.admitted");
@@ -327,7 +332,12 @@ fn peer_or_local(mux: &Mux, client: u64, transport: ClientTransport, local: Acto
         Ok(None) => {}
     }
     match transport {
-        ClientTransport::Unix => local,
+        // A connection a helper app's `cmux` bound is that helper's, whatever
+        // else the connection proves (helper_control.rs).
+        ClientTransport::Unix => match mux.helper_connection(client) {
+            Some(id) => Actor::Helper { id },
+            None => local,
+        },
         ClientTransport::WebSocket => Actor::Peer { id: "websocket".to_string() },
         ClientTransport::Remote => Actor::Peer { id: "remote".to_string() },
     }

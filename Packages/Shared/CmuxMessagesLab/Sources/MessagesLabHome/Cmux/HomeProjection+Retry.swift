@@ -26,7 +26,8 @@ extension HomeProjection {
     private func chiefTurnMessage(_ message: ID) -> TranscriptItem? {
         guard shownSummary?.kind(me: me) == .chief,
               let item = shown.first(where: { HomeMapping.id($0, aliases: aliases) == message }),
-              item.author == me, item.seq != nil, item.messageID != nil,
+              item.author == me, HomeAgentSender(item, me: me) == nil,
+              item.seq != nil, item.messageID != nil,
               item.isRetracted == false else { return nil }
         return item
     }

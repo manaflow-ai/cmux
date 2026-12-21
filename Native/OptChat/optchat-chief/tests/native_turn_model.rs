@@ -28,7 +28,7 @@ impl ChatModel for RecordingModel {
     }
 }
 
-fn native_in(dir: &std::path::Path, model: Arc<RecordingModel>) -> Native {
+fn native_in(dir: &std::path::Path, model: Arc<dyn ChatModel>) -> Native {
     Native::new(
         NativeConfig {
             model: "configured-model".into(),
@@ -235,4 +235,101 @@ fn wait_for_cleanup(crash: AcpmuxCrash) {
     h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
     h.settle_posts();
     assert_eq!(model.0.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn one_native_boundary_delivers_both_owner_edits_around_a_waiting_report() {
+    native_edits(false);
+}
+
+#[test]
+fn a_same_chat_watch_note_cannot_delay_the_owners_correction() {
+    native_edits(true);
+}
+
+fn native_edits(with_note: bool) {
+    use common::*;
+    use optchat_chief::brain::Input;
+    #[derive(Default)]
+    struct ToolThenAnswer(Mutex<Vec<Value>>);
+    impl ChatModel for ToolThenAnswer {
+        fn send(&self, body: &Value, _: &dyn Fn() -> bool) -> Result<Value, CallError> {
+            let mut calls = self.0.lock().unwrap();
+            calls.push(body.clone());
+            if calls.len() == 1 {
+                return Ok(json!({
+                    "id":"first", "stop_reason":"tool_use",
+                    "content":[{"type":"tool_use","id":"status","name":"bash","input":{"command":"printf ready"}}],
+                    "usage":{"input_tokens":10,"output_tokens":2}
+                }));
+            }
+            Ok(json!({
+                "id":format!("answer-{}", calls.len()),"stop_reason":"end_turn",
+                "content":[{"type":"text","text":"Noted."}],
+                "usage":{"input_tokens":10,"output_tokens":2}
+            }))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(ToolThenAnswer::default());
+    let mut s = settings(dir.path());
+    s.engine = optchat_chief::brain::Engine::Native(Arc::new(native_in(dir.path(), model.clone())));
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        Arc::new(Mutex::new(Owner {
+            summary: Some(summary()),
+            ..Owner::default()
+        })),
+        s,
+        Arc::new(|_| {}),
+    );
+    h.connect();
+    h.say("user_local", "check status first");
+    let boundary = loop {
+        let input = h.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if matches!(input, Input::Boundary { .. }) {
+            break input;
+        }
+        h.brain.step(input);
+    };
+    // The edits arrive before the brain delivers the tool boundary.
+    h.say("user_local", "GO-AHEAD-116");
+    let report = {
+        let mut owner = h.owner.lock().unwrap();
+        let mut m = message(owner.messages.len() as u64 + 1, "user_local", "REPORT-116");
+        m.client_msg_id = "agent~unverified~fyi~~status".into();
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain
+        .step(Input::from(optchat_chief::daemon::DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: cmux_conversation::Change::Message {
+                message: report.clone(),
+            },
+        }));
+    if with_note {
+        h.brain.step(Input::SpawnStartNote {
+            text: "ROUTINE-116".into(),
+        });
+    }
+    h.say("user_local", "CANCEL-116");
+    h.brain.step(boundary);
+    h.settle_posts();
+    let calls = model.0.lock().unwrap();
+    let next = calls[1]["messages"].to_string();
+    assert!(
+        next.contains("GO-AHEAD-116") && next.contains("CANCEL-116"),
+        "{next}"
+    );
+    assert!(next.find("GO-AHEAD-116") < next.find("CANCEL-116"));
+    assert!(!next.contains("REPORT-116"));
+    if with_note {
+        assert!(!next.contains("ROUTINE-116"));
+        assert!(calls[2]["messages"].to_string().contains("ROUTINE-116"));
+    }
+    assert_eq!(calls.len(), 3);
+    assert!(calls[2]["messages"].to_string().contains("REPORT-116"));
+    assert_eq!(h.brain.state().last_answers, [report.id]);
 }

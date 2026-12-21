@@ -161,12 +161,30 @@ END {
   }
 }
 '
+sr_candidates() {
+  local sr_hits
+  sr_hits="$(files | (cd "$root" && python3 -c '
+import sys
+needles = (b".cmux/", b".acpmux", b"\".cmux\"", b"Application Support/cmux", b"cmux/tags", b"cmux/builds", b"cmux-next/tags", b"cmux-next/builds")
+for rel in sys.stdin:
+    rel = rel.rstrip("\r\n")
+    if not rel:
+        continue
+    try:
+        with open(rel, "rb") as f:
+            raw = f.read()
+    except OSError:
+        continue
+    if any(n in raw for n in needles):
+        sys.stdout.write(rel + "\n")
+') || true)"
+  [[ -n "$sr_hits" ]] || return 0
+  printf '%s\n' "$sr_hits" | tr '\n' '\0' | (cd "$root" && xargs -0 grep -lE "$pattern" 2>/dev/null) | LC_ALL=C sort || true
+}
 if (( list )); then
-  files | tr '\n' '\0' | (cd "$root" && xargs -0 grep -lE "$pattern" 2>/dev/null) | LC_ALL=C sort \
-    | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=1 "$sr_awk"
+  sr_candidates | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=1 "$sr_awk"
 else
-  sr_report="$( { files | tr '\n' '\0' | (cd "$root" && xargs -0 grep -lE "$pattern" 2>/dev/null) | LC_ALL=C sort || true; } \
-    | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=0 "$sr_awk" )"
+  sr_report="$( sr_candidates | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=0 "$sr_awk" )"
   if [[ -n "$sr_report" ]]; then
     sr_errors="$(printf '%s\n' "$sr_report" | awk -F'\t' '$1 == "E" { print substr($0, 3) }')"
     if [[ -n "$sr_errors" ]]; then
@@ -233,8 +251,25 @@ ids_files() {
 }
 
 ids_found() {
-  # The awk program reads each file by its repo-relative path.
-  (cd "$root" && ids_files | tr '\n' '\0' | xargs -0 awk "$ids_awk" 2>/dev/null) | LC_ALL=C sort | uniq -c \
+  # Pre-filter on exact literal byte needles covering every branch of ids_awk so awk only opens matching files.
+  local cmux_hits
+  cmux_hits="$(cd "$root" && ids_files | python3 -c '
+import sys
+needles = (b".config/cmux", b".local/state/cmux", b"Library/Caches/cmux", b".cache/cmux", b"Library/Logs/cmux", b"/tmp/cmux", b"com.cmuxterm.app", b"\"cmux\"")
+for rel in sys.stdin:
+    rel = rel.rstrip("\r\n")
+    if not rel:
+        continue
+    try:
+        with open(rel, "rb") as f:
+            raw = f.read()
+    except OSError:
+        continue
+    if any(n in raw for n in needles):
+        sys.stdout.write(rel + "\n")
+' || true)"
+  [[ -n "$cmux_hits" ]] || return 0
+  (cd "$root" && printf '%s\n' "$cmux_hits" | tr '\n' '\0' | xargs -0 awk "$ids_awk" 2>/dev/null) | LC_ALL=C sort | uniq -c \
     | awk '{ n = $1; sub(/^ *[0-9]+ /, ""); print $0 "\t" n }'
 }
 

@@ -4,6 +4,8 @@
 //! the hub (server side) and [`super::SocksDialer`] (client side) so the two
 //! cannot drift.
 
+#![cfg_attr(not(all(feature = "wireguard-transport", unix)), allow(dead_code))]
+
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};

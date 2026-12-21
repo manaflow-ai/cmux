@@ -12,7 +12,7 @@ final class PaneTypeMenuButton: NSView {
     /// The `plates` look (before 2026-11-07): an SF Symbol on a rounded plate, made the first time that style lays out
     /// (every pane's strip has a chooser, and the other styles draw the chevron as a layer).
     private var glyph: TitlebarBandButton?
-    private let fillLayer = CALayer()
+    let fillLayer = CALayer()
     private let chevronLayer = CAShapeLayer()
     private lazy var pointer = PointerHover(self) { [weak self] hovering in
         self?.updateColors()
@@ -105,7 +105,8 @@ final class PaneTypeMenuButton: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         chevronLayer.isHidden = plates && !inline
-        fillLayer.isHidden = plates || inline
+        // In `.split` compact mode, ⌄ still paints its trailing half-rounded fill while `+` trims its trailing fill to meet it.
+        fillLayer.isHidden = plates || (inline && style != .split)
         let scale = window?.backingScaleFactor ?? 2
         chevronLayer.contentsScale = scale
         chevronLayer.frame = bounds
