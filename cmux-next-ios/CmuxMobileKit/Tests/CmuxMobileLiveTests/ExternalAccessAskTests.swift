@@ -19,13 +19,13 @@ import Testing
              + marker + #"}}},"options":[{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},{"optionId":"reject_once","name":"Skip","kind":"reject_once"}]}}}"#)
     }
 
-    func request(_ record: JSONValue) -> ACPPermissionRequest? {
+    func permission(_ record: JSONValue) -> ACPPermissionRequest? {
         guard case .permissionRequest(let request)? = records.map(record).first else { return nil }
         return request
     }
 
     @Test func theMarkerDecodesAndKeepsTheAnswers() throws {
-        let request = try #require(request(ask(
+        let request = try #require(permission(ask(
             #"{"kind":"files_and_folders","target":"/Users/you/Documents/plan.md","operation":"read_text_file","platform":"macos"}"#)))
         let external = try #require(request.externalAccess)
         #expect(external.kind == .filesAndFolders)
@@ -39,7 +39,7 @@ import Testing
         #expect(external.explanation(macName: nil).first == "Allow cmux to access Documents on your Mac")
         #expect(request.options.map(\.id) == ["allow_once", "reject_once"], "answered from the phone as any ask")
 
-        let fullDisk = try #require(request(ask(
+        let fullDisk = try #require(permission(ask(
             #"{"kind":"full_disk_access","target":"/Users/you/Library/Mail/x","operation":"read_text_file","platform":"macos"}"#))?.externalAccess)
         #expect(fullDisk.access == .fullDisk)
         #expect(fullDisk.explanation(macName: "Studio").prefix(2) == [
@@ -58,7 +58,7 @@ import Testing
             #"{"kind":"camera","target":"/a","operation":"read_text_file","platform":"macos"}"#,
             #""files_and_folders""#,
         ] {
-            let request = request(ask(marker))
+            let request = permission(ask(marker))
             #expect(request != nil)
             #expect(request?.externalAccess == nil, "\(marker)")
         }
@@ -66,11 +66,11 @@ import Testing
 
     @Test func anOrdinaryAskHasNoMarker() {
         let plain = json(#"{"seq":6,"dir":"mux","kind":"permission_request","msg":{"permissionId":"p1","request":{"toolCall":{"toolCallId":"c1","title":"rm -rf build","kind":"execute"},"options":[]}}}"#)
-        #expect(request(plain)?.externalAccess == nil)
+        #expect(permission(plain)?.externalAccess == nil)
     }
 
     @MainActor @Test func theFeedRowSaysWhatAndWhere() throws {
-        let request = try #require(request(ask(
+        let request = try #require(permission(ask(
             #"{"kind":"files_and_folders","target":"/Users/you/Documents/plan.md","operation":"read_text_file","platform":"macos"}"#)))
         let markdown = LiveFeed.markdown(request, macName: "Studio")
         #expect(markdown.contains("Allow cmux to access Documents on Studio"))
