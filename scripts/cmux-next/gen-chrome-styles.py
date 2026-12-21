@@ -109,7 +109,7 @@ def design(doc):
         switch(doc, "stripTone", "var stripTone: Bool",
                lambda s: "true" if s["implies"].get("chrome.stripTone") else "false",
                "The sidebar and each tab strip take one quiet tone darker than the content, with a hairline under the strip "
-               "and the selected tab in the content's colour (`ChromeStripTone`)."),
+               "and the selected tab in the content's colour (`ThemeTokens.chromeStripTone`)."),
     ]
     shade_lines = ["    /// The separate surface's shade; nil keeps the tunable's default.",
                    "    public func separateShade(isDark: Bool) -> CGFloat? {", "        switch self {"]

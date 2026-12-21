@@ -74,7 +74,7 @@ public nonisolated struct SurfaceBackgrounds: Hashable, Sendable {
     /// from the tokens of the scope it paints in. An override's own color wins; its opacity still applies.
     public var twoTone: TwoTone
     /// The window style's chrome tone (`ChromeStyle.stripTone`, Classic): the sidebar and the tab bar take
-    /// ``ChromeStripTone`` where neither their own color nor the two-tone gives one.
+    /// ``CmuxTheme/ThemeTokens/chromeStripTone`` where neither their own color nor the two-tone gives one.
     public var stripTone: Bool
 
     public init(overrides: [SurfaceKind: SurfaceBackground] = [:], twoTone: TwoTone = .off, stripTone: Bool = false) {
@@ -88,7 +88,7 @@ public nonisolated struct SurfaceBackgrounds: Hashable, Sendable {
     public func effective(_ kind: SurfaceKind, tokens: ThemeTokens) -> SurfaceBackground? {
         var override = overrides[kind] ?? SurfaceBackground()
         if override.color == nil, let tone = twoTone.color(for: kind, tokens: tokens) { override.color = tone }
-        if override.color == nil, stripTone, ChromeStripTone.paints(kind) { override.color = ChromeStripTone.color(tokens: tokens) }
+        if override.color == nil, stripTone, kind.takesChromeStripTone { override.color = tokens.chromeStripTone }
         return override.isEmpty ? nil : override
     }
 

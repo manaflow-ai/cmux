@@ -3,11 +3,11 @@ import CmuxTheme
 import CmuxNextDesignTokens
 import Testing
 
-/// Classic's chrome tone (``ChromeStripTone``, design-propose dp-b00427d1e5): the sidebar and the tab bar one quiet
+/// Classic's chrome tone (``ThemeTokens/chromeStripTone``, design-propose dp-b00427d1e5): the sidebar and the tab bar one quiet
 /// OKLCH step darker than the content in light and dark themes, the theme's text still readable on it, and the user's
 /// own surface color or two-tone winning over it.
 struct ChromeStripToneTests {
-    static let themes: [(name: String, background: UInt32, foreground: UInt32)] = [
+    nonisolated static let themes: [(name: String, background: UInt32, foreground: UInt32)] = [
         ("classic dark", 0x272823, 0xF8F8F2),
         ("dark", 0x1E1E1E, 0xD4D4D4),
         ("black", 0x000000, 0xFFFFFF),
@@ -24,9 +24,9 @@ struct ChromeStripToneTests {
         let theme = try #require(Self.themes.first { $0.name == name })
         let tokens = Self.tokens(theme.background, theme.foreground)
         let ground = tokens.surfaceBackground.withAlpha(1)
-        let tone = ChromeStripTone.color(tokens: tokens)
+        let tone = tokens.chromeStripTone
         let step = ground.oklch.lightness - tone.oklch.lightness
-        if ground.oklch.lightness > ChromeStripTone.darkStep {
+        if ground.oklch.lightness > ThemeTokens.chromeStripDarkStep {
             #expect(step > 0.01, "\(name): the tone is not darker than the content (step \(step))")
         }
         #expect(step < 0.08, "\(name): the tone is a loud step (\(step)), not a quiet one")
@@ -37,7 +37,7 @@ struct ChromeStripToneTests {
     @Test func onlyTheSidebarAndTabBarTakeTheTone() {
         let tokens = Self.tokens(0x272823, 0xF8F8F2)
         let backgrounds = SurfaceBackgrounds(stripTone: true)
-        let tone = ChromeStripTone.color(tokens: tokens)
+        let tone = tokens.chromeStripTone
         #expect(backgrounds.effective(.sidebar, tokens: tokens)?.color == tone)
         #expect(backgrounds.effective(.tabBar, tokens: tokens)?.color == tone)
         for kind in [SurfaceKind.terminal, .agentPane, .newTabPage, .home] {
@@ -55,6 +55,6 @@ struct ChromeStripToneTests {
         #expect(twoTone.effective(.tabBar, tokens: tokens)?.color == TwoTone.charcoalRose.color(for: .tabBar, tokens: tokens))
         // An opacity alone keeps the tone's color and the user's opacity.
         let faded = SurfaceBackgrounds(overrides: [.tabBar: SurfaceBackground(opacity: 0.5)], stripTone: true)
-        #expect(faded.effective(.tabBar, tokens: tokens) == SurfaceBackground(color: ChromeStripTone.color(tokens: tokens), opacity: 0.5))
+        #expect(faded.effective(.tabBar, tokens: tokens) == SurfaceBackground(color: tokens.chromeStripTone, opacity: 0.5))
     }
 }

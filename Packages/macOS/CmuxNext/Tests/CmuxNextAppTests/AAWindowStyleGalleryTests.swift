@@ -12,7 +12,7 @@ import Testing
 /// pane's tab strip and the frame's chrome, from the app's own views, ``AATabShapeGalleryTests/scene(dark:)``) under
 /// every window style, dark and light, at Default and Compact density. Design-propose dp-b00427d1e5 passed Classic on
 /// the condition that Classic, Flat and Connected Tab Sheet show side by side and differ in more than tone: Classic's
-/// sidebar and tab bar take ``ChromeStripTone``, a hairline runs under its tabs and its selected tab takes the pane's
+/// sidebar and tab bar take ``ThemeTokens/chromeStripTone``, a hairline runs under its tabs and its selected tab takes the pane's
 /// colour. The sidebar and strip owners paint those surfaces in the app (`SidebarContainerView`, `PaneContentView`);
 /// here an underlay paints what those owners read (`Palette.surfaceOverride`). Written under `window-style-gallery/`
 /// with `all.png` (rows: dark default, dark compact, light default, light compact; columns: the styles), bundled to

@@ -196,7 +196,7 @@ extension MainPaneGutterSuites {
 
         /// Every window style draws the sidebar on one surface (`flat` and `classic` with a hairline on its edge;
         /// `shell` and `connected-tab-sheet` without a straight sidebar line). Classic's surface is its chrome tone,
-        /// one quiet step darker than the window (`ChromeStripTone`); every other style's is the window's own.
+        /// one quiet step darker than the window (`ThemeTokens.chromeStripTone`); every other style's is the window's own.
         @Test(arguments: ChromeStyle.allCases)
         func everyWindowStyleDrawsTheSidebarOnItsSurface(style: ChromeStyle) async {
             let saved = DesignSettingsHeld.Snapshot.take()
@@ -205,7 +205,7 @@ extension MainPaneGutterSuites {
             let (window, root) = openRoot()
             defer { window.close() }
             let window_ = root.themeTokens.surfaceBackground.withAlpha(1)
-            let surface = style.stripTone ? ChromeStripTone.color(tokens: root.themeTokens) : window_
+            let surface = style.stripTone ? root.themeTokens.chromeStripTone : window_
             await settle(root) { same(sidebarBackground(root), surface) }
             #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), want \(surface)")
             if style.stripTone {

@@ -9,23 +9,25 @@ public import CmuxTheme
 /// It is a default under `appearance.chromeStyle` classic only: an `appearance.surfaces.<surface>.color` or an
 /// `appearance.twoTone` value still wins (``SurfaceBackgrounds/effective(_:tokens:)``). Design record: design-propose
 /// dp-b00427d1e5 (a refined, one-step two-tone, no hue on selection).
-public nonisolated enum ChromeStripTone {
-    /// OKLCH lightness the tone sits below the content in dark themes.
-    public static let darkStep = 0.03
+extension ThemeTokens {
+    /// OKLCH lightness the chrome tone sits below the content in dark themes.
+    public nonisolated static let chromeStripDarkStep = 0.03
     /// The same in light themes.
-    public static let lightStep = 0.035
+    public nonisolated static let chromeStripLightStep = 0.035
 
-    /// Whether the tone paints `kind`: the sidebar and the tab bar, never the content.
-    public static func paints(_ kind: SurfaceKind) -> Bool { kind == .sidebar || kind == .tabBar }
-
-    /// The tone for a theme: its background one step darker, kept readable under its primary text.
-    public static func color(tokens: ThemeTokens) -> ThemeRGB {
-        let ground = tokens.surfaceBackground.withAlpha(1)
+    /// The chrome tone for this theme: its background one step darker, kept readable under its primary text.
+    public nonisolated var chromeStripTone: ThemeRGB {
+        let ground = surfaceBackground.withAlpha(1)
         let lch = ground.oklch
-        let step = tokens.isDark ? darkStep : lightStep
+        let step = isDark ? Self.chromeStripDarkStep : Self.chromeStripLightStep
         let tone = ThemeRGB(oklchLightness: max(lch.lightness - step, 0), chroma: lch.chroma, hue: lch.hue)
-        return tone.fitted(contrast: [(tokens.textPrimary.withAlpha(1), TwoTone.textMinimum)], lighter: !tokens.isDark)
+        return tone.fitted(contrast: [(textPrimary.withAlpha(1), TwoTone.textMinimum)], lighter: !isDark)
     }
+}
+
+extension SurfaceKind {
+    /// Whether the Classic chrome tone paints this surface: the sidebar and the tab bar, never the content.
+    public nonisolated var takesChromeStripTone: Bool { self == .sidebar || self == .tabBar }
 }
 
 extension Palette {

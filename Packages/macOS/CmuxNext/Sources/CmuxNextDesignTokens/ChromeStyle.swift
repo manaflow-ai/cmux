@@ -96,7 +96,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         }
     }
 
-    /// The sidebar and each tab strip take one quiet tone darker than the content, with a hairline under the strip and the selected tab in the content's colour (`ChromeStripTone`).
+    /// The sidebar and each tab strip take one quiet tone darker than the content, with a hairline under the strip and the selected tab in the content's colour (`ThemeTokens.chromeStripTone`).
     public var stripTone: Bool {
         switch self {
         case .flat: false
