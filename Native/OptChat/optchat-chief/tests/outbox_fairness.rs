@@ -1,6 +1,6 @@
 //! An original-file upload holds its conversation's order, not every conversation.
 
-mod common;
+use crate::common;
 
 use std::io::Write;
 use std::sync::mpsc::{Receiver, Sender, channel};

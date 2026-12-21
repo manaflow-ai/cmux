@@ -21,6 +21,7 @@ inputs = [
   ".xcode-version",
   ".github/workflows/auth-refresh-tests.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 env_file="$(mktemp)"

@@ -6,7 +6,7 @@
 //! owner's; another person's Chief is held to its own grants and may be
 //! answered back.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

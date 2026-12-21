@@ -7,7 +7,7 @@
 //! without `link-preview-v1`, or one that refuses the card, gets the reply
 //! as its plain text.
 
-mod common;
+use crate::common;
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -718,7 +718,7 @@ jobs:
       # and manual workflow_dispatch runs route pure-webview PRs automatically unless force_display is checked.
       - name: Check warm-web-daemon eligibility
         id: warm-web-route
-        if: ${{ steps.check.outputs.ok == 'true' && steps.check.outputs.kind != 'merge' && steps.check.outputs.layers == 'web' && inputs.force_display != true && inputs.proof_backend != 'host-world-native' }}
+        if: ${{ steps.check.outputs.ok == 'true' && steps.check.outputs.layers == 'web' && inputs.force_display != true && inputs.proof_backend != 'host-world-native' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -1207,6 +1207,10 @@ jobs:
           git -C "$RUNNER_TEMP/history" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 "$origin_url" \
             "$HEAD_SHA" "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
           base_sha="$(git -C "$RUNNER_TEMP/history" merge-base origin/feat-cmux-next "$HEAD_SHA")"
+          if [[ "$base_sha" == "$HEAD_SHA" ]]; then
+            # Post-merge look (kind=merge): HEAD_SHA is already on feat-cmux-next; diff against its first parent.
+            base_sha="$(git -C "$RUNNER_TEMP/history" rev-parse "${HEAD_SHA}^")"
+          fi
           git fetch --no-recurse-submodules -q --no-tags --depth=1 --filter=blob:none origin "$base_sha"
           git diff --no-renames --name-only "$base_sha" HEAD > "$RUNNER_TEMP/changed.txt"
 

@@ -5,6 +5,7 @@ edition = "2024"
 description = "An OptChat Chief for cmux-next Home: the brain-host contract of mux/host, with OptChat memory and one fresh acpmux session per turn"
 license = "GPL-3.0-or-later"
 publish = false
+autotests = false
 
 # The OptChat workspace and its one lockfile (like Native/DiffSidecar, apart from
 # cmux-tui's): the Chief ships in the app bundle. The other OptChat crates it
@@ -21,6 +22,262 @@ path = "src/lib.rs"
 [[bin]]
 name = "optchat-chief"
 path = "src/main.rs"
+
+# Consolidated integration test harness + standalone targets that require their own binary
+# (CI/eval `--test` pins, process env/cwd mutation, nested submodules, or crate-level `#![...]`).
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "acpmux_ended"
+path = "tests/acpmux_ended.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "acpmux_leftover_handoff"
+path = "tests/acpmux_leftover_handoff.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "acpmux_peer_moved"
+path = "tests/acpmux_peer_moved.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "acpmux_peer_not_dumpable"
+path = "tests/acpmux_peer_not_dumpable.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "backup_gitleaks"
+path = "tests/backup_gitleaks.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "brain_daemon"
+path = "tests/brain_daemon.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "brain_gateway"
+path = "tests/brain_gateway.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "channels_daemon"
+path = "tests/channels_daemon.rs"
+
+# referenced by --test in CI/scripts; owns submodule(s): live_grants
+[[test]]
+name = "chiefs_daemon"
+path = "tests/chiefs_daemon.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "cloud"
+path = "tests/cloud.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "cloud_pair"
+path = "tests/cloud_pair.rs"
+
+# referenced by --test in CI/scripts; mutates process env/cwd
+[[test]]
+name = "compactor_setup_acpmux"
+path = "tests/compactor_setup_acpmux.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "crash"
+path = "tests/crash.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "default_chief_keeps_existing"
+path = "tests/default_chief_keeps_existing.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "dm_daemon"
+path = "tests/dm_daemon.rs"
+
+# owns submodule(s): queued
+[[test]]
+name = "done_marker"
+path = "tests/done_marker.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "drafts_daemon"
+path = "tests/drafts_daemon.rs"
+
+# owns submodule(s): change_harness
+[[test]]
+name = "engine_offer"
+path = "tests/engine_offer.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_acp"
+path = "tests/eval_acp.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_assistant_memory"
+path = "tests/eval_assistant_memory.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute
+[[test]]
+name = "eval_assistant_remember_e2e"
+path = "tests/eval_assistant_remember_e2e.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_automations"
+path = "tests/eval_automations.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_links"
+path = "tests/eval_links.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute; owns submodule(s): citations
+[[test]]
+name = "eval_memory_files"
+path = "tests/eval_memory_files.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; referenced by --test in CI/scripts
+[[test]]
+name = "eval_memory_follows_move"
+path = "tests/eval_memory_follows_move.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_replies"
+path = "tests/eval_replies.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute
+[[test]]
+name = "eval_tenacity_followup"
+path = "tests/eval_tenacity_followup.rs"
+
+# chief-evals.yml / evals/run.sh --test eval_*
+[[test]]
+name = "eval_upsell"
+path = "tests/eval_upsell.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "fresh_chief_first_run"
+path = "tests/fresh_chief_first_run.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "fresh_chief_placement"
+path = "tests/fresh_chief_placement.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "home_view_daemon"
+path = "tests/home_view_daemon.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "live"
+path = "tests/live.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "live_subagent_goal"
+path = "tests/live_subagent_goal.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "mcp_code_runtime"
+path = "tests/mcp_code_runtime.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "mcp_hub"
+path = "tests/mcp_hub.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "memory_files_cli"
+path = "tests/memory_files_cli.rs"
+
+# owns submodule(s): relay
+[[test]]
+name = "mid_turn_message"
+path = "tests/mid_turn_message.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "no_shell_daemon"
+path = "tests/no_shell_daemon.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "person_profile"
+path = "tests/person_profile.rs"
+
+# referenced by --test in CI/scripts; owns submodule(s): live_grants
+[[test]]
+name = "profile_daemon"
+path = "tests/profile_daemon.rs"
+
+# referenced by --test in CI/scripts; mutates process env/cwd
+[[test]]
+name = "replay_live"
+path = "tests/replay_live.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "runs_daemon"
+path = "tests/runs_daemon.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "slash_skills"
+path = "tests/slash_skills.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_auto_pick"
+path = "tests/spawn_auto_pick.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "spawn_groups_daemon"
+path = "tests/spawn_groups_daemon.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_harness_route"
+path = "tests/spawn_harness_route.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_route_fixforward"
+path = "tests/spawn_route_fixforward.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "spawn_route_settings"
+path = "tests/spawn_route_settings.rs"
+
+# referenced by --test in CI/scripts; crate-level inner attribute
+[[test]]
+name = "turn_caller_updated_host"
+path = "tests/turn_caller_updated_host.rs"
+
+# mutates process env/cwd
+[[test]]
+name = "turn_hooks_skills"
+path = "tests/turn_hooks_skills.rs"
 
 [dependencies]
 optchat-core = { path = "../optchat-core" }
