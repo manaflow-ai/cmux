@@ -4,10 +4,9 @@ import CmuxNextDesignTestSupport
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
-import SwiftUI
 import Testing
 
-/// Tier 1 offscreen 2x Retina visual + geometry proofs on real cmux AppKit and SwiftUI views.
+/// Tier 1 offscreen 2x Retina visual + geometry proofs on real cmux AppKit views.
 ///
 /// Runs directly inside `swift test` with zero `.app` bundle, zero GUI lock, and deterministic pixel/frame math.
 /// Set `CMUX_OFFSCREEN_PROOF_DIR=/path/to/dir` to also emit 2x Retina PNGs, `before | after | diff` contact sheets,
@@ -182,106 +181,84 @@ struct OffscreenViewRenderProofTests {
         }
     }
 
-    @Test func swiftUIConnectionChipAndDialogButtonRenderNonBlankInLightAndDark() throws {
-        let proof = OffscreenProofSession(suite: "OffscreenViewRenderProofTests.swiftUIComponents")
-        let canvasSize = CGSize(width: 240, height: 64)
+    @Test func agentPresenceTagAndPaneToolbarRenderNonBlankAndUnclippedInLightAndDark() throws {
+        let proof = OffscreenProofSession(suite: "OffscreenViewRenderProofTests.appKitChrome")
+        let tagCanvas = CGSize(width: 280, height: 52)
 
-        var chipRenders: [OffscreenAppearance: OffscreenRenderedImage] = [:]
-        for appearance in OffscreenAppearance.allCases {
-            chipRenders[appearance] = try withAppearanceTheme(appearance) {
-                try OffscreenViewRenderHarness.render(
-                    ZStack {
-                        ConnectionChip("Reconnecting", symbol: "wifi.slash")
-                    }
-                    .frame(width: canvasSize.width, height: canvasSize.height),
-                    size: canvasSize, appearance: appearance, scale: 2, backdrop: appearance.defaultBackdrop
-                )
-            }
+        final class PaddedHostView: NSView {
+            nonisolated override var isFlipped: Bool { true }
         }
 
+        var tagRenders: [OffscreenAppearance: OffscreenRenderedImage] = [:]
         for appearance in OffscreenAppearance.allCases {
-            let image = try #require(chipRenders[appearance])
-            try assertValid2xPNG(image, expectedSize: canvasSize)
+            let image = try withAppearanceTheme(appearance) {
+                let host = PaddedHostView(frame: NSRect(origin: .zero, size: tagCanvas))
+                let tag = AgentPresenceTagView(frame: NSRect(x: 16, y: 12, width: tagCanvas.width - 32, height: 26))
+                tag.configure(TabPresence(colorKey: "agent-1", summary: "Claude Code · Editing app.rs:42", drive: .browser))
+                host.addSubview(tag)
+                return try OffscreenViewRenderHarness.render(
+                    host, size: tagCanvas, appearance: appearance, scale: 2, backdrop: appearance.defaultBackdrop
+                )
+            }
+            tagRenders[appearance] = image
+            try assertValid2xPNG(image, expectedSize: tagCanvas)
 
             let ink = try OffscreenViewRenderHarness.inkRatio(in: image, against: appearance.defaultBackdrop)
-            #expect(ink.nonEmptyPixelCount > 200, "\(appearance): ConnectionChip rendered blank")
-            #expect(ink.inkRatio > 0.01, "\(appearance): ConnectionChip inkRatio too low (\(ink.inkRatio))")
+            #expect(ink.nonEmptyPixelCount > 500, "\(appearance): AgentPresenceTagView rendered blank")
+            #expect(ink.inkRatio > 0.05, "\(appearance): AgentPresenceTagView inkRatio too low (\(ink.inkRatio))")
 
-            // Zero clipping: centered chip ink stays strictly inside the padded canvas.
+            // Zero clipping: inset tag stays strictly inside the padded canvas.
             let inkBounds = try #require(ink.inkBoundsPoints(scale: image.scale))
-            #expect(inkBounds.minX > 2 && inkBounds.maxX < canvasSize.width - 2, "\(appearance): horizontal clip \(inkBounds)")
-            #expect(inkBounds.minY > 2 && inkBounds.maxY < canvasSize.height - 2, "\(appearance): vertical clip \(inkBounds)")
+            #expect(inkBounds.minX > 4 && inkBounds.maxX < tagCanvas.width - 4, "\(appearance): horizontal clip \(inkBounds)")
+            #expect(inkBounds.minY > 4 && inkBounds.maxY < tagCanvas.height - 4, "\(appearance): vertical clip \(inkBounds)")
 
             let selfDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: image, after: image)
             #expect(selfDiff.changedPixels == 0 && selfDiff.ratio == 0)
 
-            proof.recordAssertion(name: "connection_chip.\(appearance.rawValue).non_empty_px",
-                                  passed: ink.nonEmptyPixelCount > 200, expected: ">200",
+            proof.recordAssertion(name: "agent_presence_tag.\(appearance.rawValue).non_empty_px",
+                                  passed: ink.nonEmptyPixelCount > 500, expected: ">500",
                                   actual: "\(ink.nonEmptyPixelCount)", unit: "px")
-            try proof.saveRender(image, label: "swiftui-connection-chip",
-                                 filename: "swiftui-connection-chip-\(appearance.rawValue).png", ink: ink)
+            try proof.saveRender(image, label: "appkit-agent-presence-tag",
+                                 filename: "appkit-agent-presence-tag-\(appearance.rawValue).png", ink: ink)
         }
 
-        // Light vs Dark must produce distinct themed renders.
-        let lightChip = try #require(chipRenders[.light])
-        let darkChip = try #require(chipRenders[.dark])
-        let themeDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: lightChip, after: darkChip)
-        #expect(themeDiff.ratio > 0.5, "Light and dark renders should differ clearly (\(themeDiff.ratio))")
+        let lightTag = try #require(tagRenders[.light])
+        let darkTag = try #require(tagRenders[.dark])
+        let tagThemeDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: lightTag, after: darkTag)
+        #expect(tagThemeDiff.ratio > 0.5, "Light and dark renders should differ clearly (\(tagThemeDiff.ratio))")
 
-        // Also prove CmuxDialogActionButton (SwiftUI themed button) renders non-blank and unclipped in Light & Dark.
-        let buttonSize = CGSize(width: 220, height: 56)
-        var buttonRenders: [OffscreenAppearance: OffscreenRenderedImage] = [:]
-        for appearance in OffscreenAppearance.allCases {
-            let image = try withAppearanceTheme(appearance) {
-                try OffscreenViewRenderHarness.render(
-                    ZStack {
-                        CmuxDialogActionButton("Save Changes", hint: .return) {}
-                    }
-                    .frame(width: buttonSize.width, height: buttonSize.height),
-                    size: buttonSize, appearance: appearance, scale: 2, backdrop: appearance.defaultBackdrop
-                )
-            }
-            buttonRenders[appearance] = image
-            try assertValid2xPNG(image, expectedSize: buttonSize)
-            let ink = try OffscreenViewRenderHarness.inkRatio(in: image, against: appearance.defaultBackdrop)
-            #expect(ink.nonEmptyPixelCount > 300, "\(appearance): CmuxDialogActionButton rendered blank")
-            let inkBounds = try #require(ink.inkBoundsPoints(scale: image.scale))
-            #expect(inkBounds.minX > 2 && inkBounds.maxX < buttonSize.width - 2)
-            #expect(inkBounds.minY > 2 && inkBounds.maxY < buttonSize.height - 2)
-            let selfDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: image, after: image)
-            #expect(selfDiff.ratio == 0)
-            try proof.saveRender(image, label: "swiftui-dialog-button",
-                                 filename: "swiftui-dialog-button-\(appearance.rawValue).png", ink: ink)
-        }
-        let lightButton = try #require(buttonRenders[.light])
-        let darkButton = try #require(buttonRenders[.dark])
-        let buttonThemeDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: lightButton, after: darkButton)
-        #expect(buttonThemeDiff.ratio > 0.5, "Light and dark themed buttons should differ clearly (\(buttonThemeDiff.ratio))")
-
-        try proof.writeManifest(filename: "swiftui-components.manifest.json")
-    }
-
-    @Test func paneToolbarAppKitChromeRendersNonBlankAndDeterministicInLightAndDark() throws {
-        let size = CGSize(width: 180, height: 32)
+        // Real PaneToolbarView with native chrome buttons in Light & Dark.
+        let toolbarSize = CGSize(width: 180, height: 32)
         let tools = [
             PaneTabRowTool(id: "terminal", symbol: "terminal", label: "Terminal"),
             PaneTabRowTool(id: "browser", symbol: "globe", label: "Browser"),
             PaneTabRowTool(id: "chat-menu", symbol: "action.more.vertical", label: "Chat menu",
                            menu: [PaneTabRowMenuItem(id: "fork", label: "Fork")]),
         ]
+        var toolbarRenders: [OffscreenAppearance: OffscreenRenderedImage] = [:]
         for appearance in OffscreenAppearance.allCases {
-            try withAppearanceTheme(appearance) {
-                let toolbar = PaneToolbarView(frame: NSRect(origin: .zero, size: size))
+            let shot = try withAppearanceTheme(appearance) {
+                let toolbar = PaneToolbarView(frame: NSRect(origin: .zero, size: toolbarSize))
                 toolbar.show(nativeItems: tools)
-                let backdrop = appearance.defaultBackdrop
-                let shotA = try OffscreenViewRenderHarness.render(toolbar, size: size, appearance: appearance, scale: 2, backdrop: backdrop)
-                try assertValid2xPNG(shotA, expectedSize: size)
-                let ink = try OffscreenViewRenderHarness.inkRatio(in: shotA, against: backdrop)
-                #expect(ink.nonEmptyPixelCount > 100, "\(appearance): PaneToolbarView rendered blank")
-                let selfDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: shotA, after: shotA)
-                #expect(selfDiff.changedPixels == 0 && selfDiff.ratio == 0)
+                return try OffscreenViewRenderHarness.render(
+                    toolbar, size: toolbarSize, appearance: appearance, scale: 2, backdrop: appearance.defaultBackdrop
+                )
             }
+            toolbarRenders[appearance] = shot
+            try assertValid2xPNG(shot, expectedSize: toolbarSize)
+            let ink = try OffscreenViewRenderHarness.inkRatio(in: shot, against: appearance.defaultBackdrop)
+            #expect(ink.nonEmptyPixelCount > 100, "\(appearance): PaneToolbarView rendered blank")
+            let selfDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: shot, after: shot)
+            #expect(selfDiff.changedPixels == 0 && selfDiff.ratio == 0)
+            try proof.saveRender(shot, label: "appkit-pane-toolbar",
+                                 filename: "appkit-pane-toolbar-\(appearance.rawValue).png", ink: ink)
         }
+        let lightToolbar = try #require(toolbarRenders[.light])
+        let darkToolbar = try #require(toolbarRenders[.dark])
+        let toolbarThemeDiff = try OffscreenViewRenderHarness.pixelDiffRatio(before: lightToolbar, after: darkToolbar)
+        #expect(toolbarThemeDiff.ratio > 0.5, "Light and dark toolbars should differ clearly (\(toolbarThemeDiff.ratio))")
+
+        try proof.writeManifest(filename: "appkit-chrome.manifest.json")
     }
 
     @Test func mathPrimitivesAndContactSheetExactness() throws {

@@ -1,5 +1,5 @@
 public import AppKit
-public import CoreGraphics
+import CoreGraphics
 public import Foundation
 
 /// Single mathematical assertion recorded in an offscreen render proof manifest.

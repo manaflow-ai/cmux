@@ -1,8 +1,7 @@
 public import AppKit
-public import CoreGraphics
+import CoreGraphics
 public import Foundation
 import QuartzCore
-public import SwiftUI
 
 /// Appearance mode for offscreen 2x Retina rendering.
 public enum OffscreenAppearance: String, CaseIterable, Sendable, Codable {
@@ -70,7 +69,7 @@ public struct OffscreenPixelRect: Equatable, Sendable, Codable {
     }
 }
 
-/// A 2x (or custom-scale) offscreen rasterization of an AppKit or SwiftUI view.
+/// A 2x (or custom-scale) offscreen rasterization of an AppKit view.
 public struct OffscreenRenderedImage {
     public let bitmap: NSBitmapImageRep
     public let pointSize: CGSize
@@ -199,7 +198,7 @@ private final class OffscreenStageContainer: NSView {
     }
 }
 
-/// Live offscreen 2x Retina window hosting an AppKit or SwiftUI view across state transitions.
+/// Live offscreen 2x Retina window hosting an AppKit view across state transitions.
 @MainActor
 public final class OffscreenStage {
     private let window: OffscreenBackingWindow
@@ -273,7 +272,7 @@ public final class OffscreenStage {
     }
 }
 
-/// Tier 1 offscreen 2x Retina view rasterizer + deterministic bitmap/geometry proof primitives.
+/// Tier 1 offscreen 2x Retina AppKit view rasterizer + deterministic bitmap/geometry proof primitives.
 @MainActor
 public enum OffscreenViewRenderHarness {
     /// Hosts `view` in an offscreen `scale`x window for multi-state captures, guaranteeing window cleanup.
@@ -307,24 +306,6 @@ public enum OffscreenViewRenderHarness {
         }
     }
 
-    /// Rasterizes a SwiftUI `View` via `NSHostingView` offscreen at exact point `size` and `scale` (default 2x Retina).
-    public static func render<V: View>(
-        _ swiftUIView: V,
-        size: CGSize,
-        appearance: OffscreenAppearance,
-        scale: CGFloat = 2,
-        backdrop: NSColor? = nil,
-        settlePasses: Int = 2
-    ) throws -> OffscreenRenderedImage {
-        let colorScheme: ColorScheme = appearance == .dark ? .dark : .light
-        let wrapped = swiftUIView
-            .frame(width: size.width, height: size.height)
-            .environment(\.colorScheme, colorScheme)
-        let host = NSHostingView(rootView: wrapped)
-        return try render(host, size: size, appearance: appearance, scale: scale,
-                          backdrop: backdrop, settlePasses: settlePasses)
-    }
-
     /// Renders an AppKit view in both `.light` (`.aqua`) and `.dark` (`.darkAqua`).
     public static func renderBothAppearances(
         size: CGSize,
@@ -335,21 +316,6 @@ public enum OffscreenViewRenderHarness {
         var result: [OffscreenAppearance: OffscreenRenderedImage] = [:]
         for appearance in OffscreenAppearance.allCases {
             result[appearance] = try render(makeView(appearance), size: size, appearance: appearance,
-                                            scale: scale, backdrop: backdrop?(appearance))
-        }
-        return result
-    }
-
-    /// Renders a SwiftUI view in both `.light` (`.aqua`) and `.dark` (`.darkAqua`).
-    public static func renderBothAppearances<V: View>(
-        size: CGSize,
-        scale: CGFloat = 2,
-        backdrop: ((OffscreenAppearance) -> NSColor?)? = nil,
-        @ViewBuilder content: (OffscreenAppearance) -> V
-    ) throws -> [OffscreenAppearance: OffscreenRenderedImage] {
-        var result: [OffscreenAppearance: OffscreenRenderedImage] = [:]
-        for appearance in OffscreenAppearance.allCases {
-            result[appearance] = try render(content(appearance), size: size, appearance: appearance,
                                             scale: scale, backdrop: backdrop?(appearance))
         }
         return result
@@ -368,8 +334,11 @@ public enum OffscreenViewRenderHarness {
         channelTolerance: UInt8 = 2,
         in pointRect: CGRect? = nil
     ) throws -> OffscreenPixelDiff {
-        let pixelRect = pointRect.map {
-            pixelRect(from: $0, scale: before.scale, width: before.pixelsWide, height: before.pixelsHigh)
+        let pixelRect: OffscreenPixelRect?
+        if let pointRect {
+            pixelRect = Self.pixelRect(from: pointRect, scale: before.scale, width: before.pixelsWide, height: before.pixelsHigh)
+        } else {
+            pixelRect = nil
         }
         return try pixelDiffRatio(before: before.bitmap, after: after.bitmap,
                                   channelTolerance: channelTolerance, inPixels: pixelRect)
@@ -434,8 +403,11 @@ public enum OffscreenViewRenderHarness {
         alphaThreshold: UInt8 = 4,
         channelTolerance: UInt8 = 6
     ) throws -> OffscreenInkMetrics {
-        let pixelRect = pointRect.map {
-            pixelRect(from: $0, scale: image.scale, width: image.pixelsWide, height: image.pixelsHigh)
+        let pixelRect: OffscreenPixelRect?
+        if let pointRect {
+            pixelRect = Self.pixelRect(from: pointRect, scale: image.scale, width: image.pixelsWide, height: image.pixelsHigh)
+        } else {
+            pixelRect = nil
         }
         return try inkRatio(in: image.bitmap, pixelRect: pixelRect, against: background,
                             alphaThreshold: alphaThreshold, channelTolerance: channelTolerance)
