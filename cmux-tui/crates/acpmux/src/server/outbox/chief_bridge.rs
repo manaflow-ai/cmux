@@ -86,17 +86,23 @@ fn interrupted() -> RpcError {
         .with_data(json!({"retryable":true}))
 }
 
+/// A missing field reads as null, without an indexing panic path.
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    static NULL: Value = Value::Null;
+    value.get(key).unwrap_or(&NULL)
+}
+
 // No mesh fallback, move or unpin, even if the other socket closes.
 pub(super) fn failure(error: RpcError) -> (String, outbox::Next) {
-    let retry = error.data.as_ref().and_then(|d| d["retryable"].as_bool()) == Some(true);
+    let retry = error.data.as_ref().and_then(|d| field(d, "retryable").as_bool()) == Some(true);
     (error.message, if retry { outbox::Next::Retry } else { outbox::Next::Fail })
 }
 
 fn exchange_error(error: anyhow::Error) -> RpcError {
     if error.is::<crate::client::TransportClosed>()
-        || error
-            .downcast_ref::<crate::client::DaemonError>()
-            .is_some_and(|e| e.0.data.as_ref().and_then(|d| d["retryable"].as_bool()) == Some(true))
+        || error.downcast_ref::<crate::client::DaemonError>().is_some_and(|e| {
+            e.0.data.as_ref().and_then(|d| field(d, "retryable").as_bool()) == Some(true)
+        })
     {
         return interrupted();
     }
@@ -190,7 +196,9 @@ pub(in crate::server) fn check_target(
     params: &Value,
 ) -> Result<(), RpcError> {
     let session = session.ok_or_else(unavailable)?;
-    if json!(address(session)?) != params["chiefRecipient"] || params["sessionId"] != session.id {
+    if json!(address(session)?) != *field(params, "chiefRecipient")
+        || *field(params, "sessionId") != session.id
+    {
         return Err(unavailable());
     }
     Ok(())
@@ -285,11 +293,11 @@ async fn lookup(
         let result =
             client.request(METHOD, json!({"recipient":expected})).await.map_err(exchange_error)?;
         let recipient: Address =
-            serde_json::from_value(result["address"].clone()).map_err(|_| unavailable())?;
+            serde_json::from_value(field(&result, "address").clone()).map_err(|_| unavailable())?;
         if recipient.name != name || expected.is_some_and(|a| a != recipient) {
             return Err(unavailable());
         }
-        Ok((client, recipient, result["status"].clone()))
+        Ok((client, recipient, field(&result, "status").clone()))
     })
     .await
     .map_err(|_| interrupted())?
@@ -353,13 +361,13 @@ pub(super) async fn prepare(
 // file references, target selectors or arbitrary metadata across the boundary.
 fn text_prompt(request: &Value) -> Result<Value, RpcError> {
     let bad = || RpcError::invalid_params("Chief messages require text");
-    let blocks = request["prompt"].as_array().filter(|v| !v.is_empty()).ok_or_else(bad)?;
+    let blocks = field(request, "prompt").as_array().filter(|v| !v.is_empty()).ok_or_else(bad)?;
     let mut text = Vec::new();
     for block in blocks {
-        if block["type"] != "text" {
+        if *field(block, "type") != "text" {
             return Err(bad());
         }
-        text.push(json!({"type":"text","text":block["text"].as_str().ok_or_else(bad)?}));
+        text.push(json!({"type":"text","text":field(block, "text").as_str().ok_or_else(bad)?}));
     }
     let mut meta = serde_json::Map::new();
     for key in [
@@ -371,7 +379,7 @@ fn text_prompt(request: &Value) -> Result<Value, RpcError> {
         "steer",
         crate::prompt_class::WITHIN_META,
     ] {
-        if let Some(value) = request["_meta"]["acpmux"].get(key)
+        if let Some(value) = request.pointer("/_meta/acpmux").and_then(|m| m.get(key))
             && (value.is_string() || value.is_number() || value.is_boolean())
         {
             meta.insert(key.to_owned(), value.clone());
@@ -382,8 +390,8 @@ fn text_prompt(request: &Value) -> Result<Value, RpcError> {
 
 pub(super) async fn deliver(hub: &Hub, request: &Value) -> Result<Value, RpcError> {
     let (bus, path) = paired().ok_or_else(unavailable)?;
-    let from: Address =
-        serde_json::from_value(request[ROUTE]["from"].clone()).map_err(|_| unavailable())?;
+    let from: Address = serde_json::from_value(field(field(request, ROUTE), "from").clone())
+        .map_err(|_| unavailable())?;
     let s = hub.resolve(&from.id).map_err(|_| unavailable())?;
     if address(&s)? != from || Hub::web_turn(&s) {
         return Err(unavailable());
@@ -393,9 +401,9 @@ pub(super) async fn deliver(hub: &Hub, request: &Value) -> Result<Value, RpcErro
     {
         return Err(unavailable());
     }
-    let target = request["sessionId"].as_str().ok_or_else(unavailable)?;
+    let target = field(request, "sessionId").as_str().ok_or_else(unavailable)?;
     let (client, to, _) = lookup(&path, &bus, target, hub).await?;
-    if json!(to) != request[ROUTE]["to"] {
+    if json!(to) != *field(field(request, ROUTE), "to") {
         return Err(unavailable());
     }
     let params = json!({"recipient":to,"sender":from,"message":text_prompt(request)?});
@@ -439,8 +447,8 @@ async fn receive_local(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Va
             s
         }
         Bus::App => {
-            let expected: Address =
-                serde_json::from_value(params["recipient"].clone()).map_err(|_| unavailable())?;
+            let expected: Address = serde_json::from_value(field(params, "recipient").clone())
+                .map_err(|_| unavailable())?;
             if hub.chief_replies.get(&expected.name).as_ref() != Some(&expected) {
                 return Err(unavailable());
             }
@@ -455,11 +463,11 @@ async fn receive_local(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Va
     let Some(message) = params.get("message") else {
         return Ok(json!({"address":to,"status":session.status().as_str()}));
     };
-    if params["recipient"] != json!(to) {
+    if *field(params, "recipient") != json!(to) {
         return Err(unavailable());
     }
     let from: Address =
-        serde_json::from_value(params["sender"].clone()).map_err(|_| unavailable())?;
+        serde_json::from_value(field(params, "sender").clone()).map_err(|_| unavailable())?;
     let mut prompt = text_prompt(message)?;
     prompt.set("sessionId", json!(to.id));
     prompt.set("chiefRecipient", json!(to));
