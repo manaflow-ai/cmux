@@ -162,6 +162,7 @@ def main() -> int:
     notes = [f"TABZOOM_BENCH_UNDRIVEN {u.get('fixture')} {u.get('shape')} {u.get('t')} {u.get('variant')} rep {u.get('rep')}: "
              f"{str(u.get('why', '')).splitlines()[0] if u.get('why') else ''}" for u in undriven]
     notes += [f"TABZOOM_BENCH_CRASHED {c.get('fixture')} {c.get('shape')}: the app quit after {c.get('afterReps')} repetitions"
+              + (f" ({c['exception']})" if c.get('exception') else "")
               for c in crashed]
     notes += [f"TABZOOM_BENCH_SHORT {s}" for s in short]
     print("\n".join(lines))

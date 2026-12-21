@@ -707,7 +707,11 @@ final class TabZoomStressUITests: XCTestCase {
         guard !gone else { return false }
         guard app.state == .notRunning else { return true }
         gone = true
-        let line = "TABZOOM_BENCH_CRASHED " + json(["fixture": fixture.rawValue, "shape": shape, "afterReps": results.count])
+        // The app's uncaught exception, if that is how it went (`TransitionProbe`'s handler).
+        let reason = TabZoomFrameTimeUITests.logFile()
+            .flatMap { try? String(contentsOf: $0.deletingLastPathComponent().appendingPathComponent("tabs-exception.txt"), encoding: .utf8) }
+            .map { String($0.prefix { $0 != "\n" }) } ?? ""
+        let line = "TABZOOM_BENCH_CRASHED " + json(["fixture": fixture.rawValue, "shape": shape, "afterReps": results.count, "exception": reason])
         print(line)
         lines.append(line)
         XCTFail("the app quit mid-bench after \(results.count) repetitions (a crash: its report is attached)")
