@@ -13,8 +13,8 @@ A changed path maps to:
   cmux-next-ios/CmuxMobileKit/Tests/<T>/...     the kit test target <T> (not the Linux-only and benchmark targets,
                                                  which the simulator run never takes)
   cmux-next-ios/{App,NotificationContent,       the app: xcodegen, then build-for-testing of the CmuxMobileApp
-    NotificationService,LiveActivity,            scheme for the iOS Simulator (the app and CmuxMobileAppUITests
-    SurfaceIntents,UITests}/, project.yml        compiled, no UI test run: the full matrix runs them)
+    NotificationService,UITests}/, project.yml   scheme for the iOS Simulator (the app and CmuxMobileAppUITests
+                                                 compiled, no UI test run: the full matrix runs them)
   any other path the ios-kit step routes         a build of the kit's test bundle (Package.swift, the Rust FFI and
     (the shared packages, the FFI, the toolchain,  the cmux-tui crates it compiles, a shared package the kit links:
     the Rust crates the FFI compiles)              compile verdict, tests after)
@@ -78,8 +78,6 @@ APP_PATHS = (
     "cmux-next-ios/App/",
     "cmux-next-ios/NotificationContent/",
     "cmux-next-ios/NotificationService/",
-    "cmux-next-ios/LiveActivity/",
-    "cmux-next-ios/SurfaceIntents/",
     "cmux-next-ios/UITests/",
     "cmux-next-ios/project.yml",
 )
