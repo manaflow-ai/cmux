@@ -42,6 +42,11 @@ final class NewTabButtonView: NSView {
         get { look.glyphLean }
         set { look.glyphLean = newValue }
     }
+    /// Points trimmed off the trailing edge of the split fill so an overlapping compact chooser meets it cleanly.
+    var trailingFillInset: CGFloat {
+        get { look.trailingFillInset }
+        set { look.trailingFillInset = newValue }
+    }
     /// The ⌄ beside it is under the pointer (the split look's shared hover).
     var siblingHovered = false {
         didSet { if oldValue != siblingHovered { applyState(animated: true) } }

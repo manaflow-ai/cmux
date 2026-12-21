@@ -325,7 +325,7 @@ mod tests {
         let mut model = AcpmuxCompactor::new(Arc::new(tests::Catalog), spec, Slots::new(2))
             .with_text_provider();
         let morph = model.morph.as_mut().unwrap();
-        morph.resolve = Box::new(|_, _| panic!("a queued request used the old account"));
+        morph.resolve = Box::new(|_, _, _| panic!("a queued request used the old account"));
         let budget = morph.budget.clone();
         let model = Arc::new(model);
         let mut prior = budget.acquire(1200, false, || true).unwrap();

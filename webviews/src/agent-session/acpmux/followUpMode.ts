@@ -38,7 +38,9 @@ export type FollowUpFacts = {
 type StreamingReplyRow = {
   kind: string;
   streaming?: boolean;
+  textComplete?: boolean;
   inBackground?: unknown;
+  steer?: string;
   text?: string;
 };
 
@@ -46,9 +48,17 @@ type StreamingReplyRow = {
 export function hasStreamingReply(rows: readonly StreamingReplyRow[]): boolean {
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i]!;
-    if (row.kind === "assistant" && row.streaming === true && row.inBackground === undefined) {
-      if (row.text?.trim()) return true;
+    if (row.inBackground !== undefined) continue;
+    if (row.kind === "assistant") {
+      if (row.streaming === true && row.textComplete !== true) {
+        if (row.text?.trim()) return true;
+        continue;
+      }
+      return false;
     }
+    if (row.kind === "turnSummary") return false;
+    if (row.kind === "user" && row.steer !== "waiting") return false;
+    if (row.kind === "activity") return false;
   }
   return false;
 }
@@ -96,8 +106,9 @@ export function resolveDeferredSteer(
 /// - `return`: Return, and Send (the button does what Return does);
 /// - `commandReturn`: ⌘Return, the other choice;
 /// - `menuQueue`: Send's menu's Queue for later, offered only while Return steers (sendMenuModel.ts);
+/// - `menuSteer`: Send's menu's Steer now, offered only while Return queues and ⌘Return steers (sendMenuModel.ts);
 /// - `quickOpen`: the Quick Composer's ⌘Return, which sends and opens the chat's window.
-export type SendKey = "return" | "commandReturn" | "menuQueue" | "quickOpen";
+export type SendKey = "return" | "commandReturn" | "menuQueue" | "menuSteer" | "quickOpen";
 
 /// The steer flag each gesture sends with. acpmux steers a prompt marked steer into the running
 /// turn (or starts one when none runs) and queues any other behind it.
@@ -114,6 +125,9 @@ export function followUpSteers(key: SendKey, mode: FollowUpMode, facts: FollowUp
     case "menuQueue":
       // Queue for later queues, unless queueing is off: then nothing new waits.
       return facts.steersAlways;
+    case "menuSteer":
+      // Steer now steers into the running turn (same as ⌘Return in queue mode).
+      return facts.steersAlways || facts.returnSteers || facts.steersUnseen;
     case "quickOpen":
       // The window opens on the chat: what is sent steers only where Return could not hold it.
       return facts.steersAlways || facts.steersUnseen;

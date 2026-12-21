@@ -139,3 +139,92 @@ fn turn_routing_flags_validate_clear_and_survive_presets() {
     let old: optchat_chief::usage::Line = serde_json::from_value(json!({"model": "old"})).unwrap();
     assert!(serde_json::to_value(old).unwrap()["tier"].is_null());
 }
+
+#[test]
+fn a_named_chief_does_not_send_a_turn_to_the_default_account_if_its_saved_route_is_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("engine.json");
+    let saved = json!({"harness":"claude-cr","model":"team-model"});
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let mut s = settings(dir.path());
+    s.engine_file = Some(file.clone());
+    s.harness = "claude".into();
+    s.families
+        .insert("claude".into(), optchat_chief::acpmux::Family::Claude);
+    s.membership.participant = "agent_route_test".into();
+    let mut home = summary();
+    for p in &mut home.participants {
+        if p.id == "agent_mux" {
+            p.id = s.membership.participant.clone();
+        }
+    }
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        Arc::new(Mutex::new(Owner {
+            summary: Some(home),
+            ..Owner::default()
+        })),
+        s,
+        Arc::new(|_| {}),
+    );
+    let traces = h.dir.path().join("traces");
+    h.brain.set_trace(Trace::open(&traces, false).unwrap());
+    h.agents.inner.lock().unwrap().catalog = Some(json!({"harnesses": {
+        "claude": {"kind": "claude-stdio", "argv": ["/u/bin/claude"]},
+        "claude-cr": {"kind": "claude-stdio", "argv": ["/u/bin/cr", "team-route"],
+                      "unavailable": "team-route unavailable"},
+    }}));
+    h.connect();
+    h.say("user_local", "Read this on the team account");
+    h.settle_posts();
+    let sent = h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .specs
+        .iter()
+        .filter(|s| s.name.starts_with(TURN_PREFIX))
+        .map(|s| s.harness.clone())
+        .collect::<Vec<_>>();
+    assert!(sent.is_empty(), "ran on {sent:?}");
+    let refused = optchat_chief::report::read(&traces, 0).unwrap();
+    assert!(refused.iter().any(|e| {
+        e["ev"] == "harness.refused"
+            && e["role"] == "turn"
+            && e["harness"] == "claude-cr"
+            && e["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("team-route unavailable"))
+    }));
+    assert!(
+        h.owner
+            .lock()
+            .unwrap()
+            .messages
+            .iter()
+            .any(|m| cmux_chief::rules::message_text(m).contains("can't run Claude Code"))
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap(),
+        saved
+    );
+
+    // When the live catalog recovers, use the requested account without
+    // restarting the host or adding that account to its startup snapshot.
+    h.agents.inner.lock().unwrap().catalog = Some(json!({"harnesses": {
+        "claude": {"kind":"claude-stdio","argv":["/u/bin/claude"]},
+        "claude-cr": {"kind":"claude-stdio","argv":["/u/bin/coderouter","team-route"]}
+    }}));
+    h.say("user_local", "Try again now");
+    h.settle_posts();
+    let agents = h.agents.inner.lock().unwrap();
+    let runs = agents
+        .specs
+        .iter()
+        .filter(|s| s.name.starts_with(TURN_PREFIX))
+        .map(|s| (s.harness.as_str(), s.model.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(runs, vec![("claude-cr", Some("team-model"))]);
+}

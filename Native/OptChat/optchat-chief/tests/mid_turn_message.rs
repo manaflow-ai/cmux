@@ -1204,3 +1204,46 @@ fn an_unexpected_codex_cancellation_explains_how_to_resume_without_replaying() {
     h.settle_posts();
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
 }
+
+#[test]
+fn restart_threads_the_resumed_answer_under_the_last_confirmed_correction() {
+    use optchat_chief::{
+        brain::{Brain, Input},
+        state::StateFile,
+    };
+    let (mut h, missing) = pending_receipt("pi", "pi", false);
+    let later = h.say("user_local", "use the later instruction");
+    h.agents.wait_steers(2);
+    h.brain.step(Input::Steered {
+        id: 2,
+        result: Ok(()),
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    let peer = FakeAgents::new(default_script());
+    let restored = Brain::new(
+        h.chat.clone(),
+        peer.clone(),
+        settings(h.dir.path()),
+        StateFile::new(&h.dir.path().join("host.json")),
+        tx.clone(),
+        std::sync::Arc::new(|_| {}),
+    );
+    h.agents.hold(false);
+    h.agents = peer;
+    h.brain = restored;
+    h.tx = tx;
+    h.rx = rx;
+    h.brain.set_setting("replies.thread", "always").unwrap();
+    h.connect();
+    h.settle_posts();
+    assert_eq!(
+        h.brain.state().last_answers,
+        ["msg_1".to_owned(), later.id.clone()]
+    );
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.ops.iter().any(|(_, op)| {
+        matches!(op, cmux_conversation::Op::MessageSend { answers, reply_to: Some(target), .. }
+            if !answers.contains(&missing.id) && answers.contains(&later.id)
+            && target.message_id == later.id)
+    }));
+}

@@ -285,7 +285,7 @@ final class OnboardingService {
                             // An immediate Set up can precede the end of workspace restore.
                             guard let self else { return }
                             await services.settings?.applyClassicUpgradeDefaults(marker: firstLaunchDefaults, log: services.daemon.logger)
-                        }, onClose: { [weak self] _ in self?.classicRestoreProgress.modalDidClose() }, makeModel: { makeOnboardingModel() })
+                        }, onClose: { [weak self] didPresent in self?.classicRestoreProgress.modalDidClose(); if upgradingClassic && didPresent { self?.setupNotice.offer() } }, makeModel: { makeOnboardingModel() })
         if setupModal.controller?.isPresented == true {
             setupNotice.dismiss()
             // The welcome already offers the switch. Do not ask again underneath it.

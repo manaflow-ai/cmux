@@ -1964,6 +1964,14 @@ export class AcpmuxDirectClient {
   /// Fork's Cancel name (hub/fork_cancel.rs).
   private forkCancelToken?: string;
   private streamingAssistant?: string;
+  /// Store-served open assistant rows settled by a step-boundary `usage_update`, mapped to text
+  /// length at settlement so a later chunk growing that row resumes `streaming: true`.
+  private storeUsageSettled = new Map<string, number>();
+  /// Memoized settled row clones keyed by row id to keep referential identity on unchanged renders.
+  private storeUsageSettledRows = new Map<string, { sourceVersion: number; row: AcpmuxRow }>();
+  /// Timestamp (`event.at`) of a step-boundary `usage_update` heard on a hold before the store's
+  /// first window arrived; consumed once when `fromStore.rows.length > 0`.
+  private pendingStoreUsageAt?: number;
   /// For hub/claim_check.rs.
   private lastReplyRow?: string;
   private streamingAssistantMessageId?: string;
@@ -3390,6 +3398,9 @@ export class AcpmuxDirectClient {
     this.lastReplyRow = undefined;
     this.streamingAssistant = undefined;
     this.streamingAssistantMessageId = undefined;
+    this.storeUsageSettled.clear();
+    this.storeUsageSettledRows.clear();
+    this.pendingStoreUsageAt = undefined;
     this.assistantCut = false;
     this.personCut = false;
     this.pausedReply = undefined;
@@ -10750,13 +10761,22 @@ export class AcpmuxDirectClient {
       // input became 500K, not 5K output). Reads stay apart in the split, for "in" and its hover.
       const timed = isCallUsage(update) ? modelCallTiming(update) : undefined;
       if (timed) this.timeModelCall(timed);
-      if (
-        (isCallUsage(update) || update?._meta?.antigravity?.turnUsage !== undefined) &&
-        this.streamingAssistant !== undefined
-      ) {
-        const row = this.rows.get(this.streamingAssistant);
-        if (row?.streaming === true) {
-          this.rows.set(row.id, { ...row, version: row.version + 1, streaming: false });
+      if (isCallUsage(update) || update?._meta?.antigravity?.turnUsage !== undefined) {
+        if (this.streamingAssistant !== undefined) {
+          const row = this.rows.get(this.streamingAssistant);
+          if (row?.streaming === true) {
+            this.rows.set(row.id, { ...row, version: row.version + 1, streaming: false });
+          }
+        }
+        const fromStore = this.chatRows.view(this.selectedSessionId);
+        if (fromStore !== undefined) {
+          for (const row of fromStore.rows) {
+            if (row.kind === "assistant" && row.streaming === true && row.inBackground === undefined) {
+              this.storeUsageSettled.set(row.id, row.text?.length ?? 0);
+            }
+          }
+        } else if (this.selectedSessionId && this.chatRows.holds(this.selectedSessionId) && Number.isFinite(event.at)) {
+          this.pendingStoreUsageAt = Math.max(this.pendingStoreUsageAt ?? 0, event.at);
         }
       }
       if (this.turnTokens !== undefined && isCallUsage(update)) {
@@ -12505,6 +12525,54 @@ export class AcpmuxDirectClient {
     this.streamingAssistantMessageId = undefined;
   }
 
+  /// Clears `streaming` on store-served assistant rows that were open when a step-boundary
+  /// `usage_update` arrived on the hold, preserving row object identity while unchanged and
+  /// resuming `streaming: true` if a late chunk grows the row's text.
+  private applyStoreUsageSettled(rows: AcpmuxRow[]): AcpmuxRow[] {
+    if (this.pendingStoreUsageAt !== undefined && rows.length > 0) {
+      const settledAt = this.pendingStoreUsageAt;
+      this.pendingStoreUsageAt = undefined;
+      for (const row of rows) {
+        if (
+          row.kind === "assistant" &&
+          row.streaming === true &&
+          row.inBackground === undefined &&
+          row.at <= settledAt
+        ) {
+          this.storeUsageSettled.set(row.id, row.text?.length ?? 0);
+        }
+      }
+    }
+    if (this.storeUsageSettled.size === 0) return rows;
+    let changed = false;
+    const out = rows.map((row) => {
+      const settledLen = this.storeUsageSettled.get(row.id);
+      if (settledLen === undefined) return row;
+      const len = row.text?.length ?? 0;
+      if (row.kind !== "assistant" || row.streaming !== true || row.inBackground !== undefined || len > settledLen) {
+        this.storeUsageSettled.delete(row.id);
+        this.storeUsageSettledRows.delete(row.id);
+        return row;
+      }
+      changed = true;
+      const cached = this.storeUsageSettledRows.get(row.id);
+      if (cached && cached.sourceVersion === row.version) return cached.row;
+      const settled: AcpmuxRow = { ...row, version: row.version + 1, streaming: false };
+      this.storeUsageSettledRows.set(row.id, { sourceVersion: row.version, row: settled });
+      return settled;
+    });
+    if (this.storeUsageSettled.size > 0) {
+      const present = new Set(rows.map((row) => row.id));
+      for (const id of this.storeUsageSettled.keys()) {
+        if (!present.has(id)) {
+          this.storeUsageSettled.delete(id);
+          this.storeUsageSettledRows.delete(id);
+        }
+      }
+    }
+    return changed ? out : rows;
+  }
+
   /// The selected chat's rows are in (attach or kept tail), or none is selected.
   private chatRead(): boolean {
     return !this.selectedSessionId || this.drewKeptTail || this.attachedGeneration === this.selectionGeneration;
@@ -12863,7 +12931,7 @@ export class AcpmuxDirectClient {
     // Store chats: rows/chatSource.ts.
     const fromStore = this.chatRows.view(this.selectedSessionId);
     this.noteReadWork(working, fromStore !== undefined);
-    const actualRows =
+    const baseRows =
       fromStore !== undefined
         ? fromStore.tailTurnId !== undefined &&
           fromStore.tailTurnId === this.keptStoreTurn &&
@@ -12873,6 +12941,10 @@ export class AcpmuxDirectClient {
           ? withKeptStoreTurnEnd(fromStore.rows, fromStore.tailTurnId)
           : fromStore.rows
         : this.rows.sorted();
+    const actualRows =
+      fromStore !== undefined && (this.storeUsageSettled.size > 0 || this.pendingStoreUsageAt !== undefined)
+        ? this.applyStoreUsageSettled(baseRows)
+        : baseRows;
     // Only rail-jump windows have placeholders.
     const placeholders = this.indexedPlaceholders;
     const actualIds = placeholders?.size ? new Set(actualRows.map((row) => row.id)) : undefined;
@@ -15217,13 +15289,22 @@ export class AcpmuxDirectClient {
     const rows = await this.harnessHealthRows(options);
     return rows.find((row) => (row as { id?: unknown } | null)?.id === id);
   }
+  private inFlightHarnessHealth?: Promise<unknown[]>;
   /// All health rows (last check unless `refresh`); picker shows signed-out (cx-ae9eb).
   async harnessHealthRows(options: { refresh?: boolean; rescan?: boolean } = {}): Promise<unknown[]> {
-    const reply = await this.request("_acpmux/harness/health", {
+    const coalesce = !options.refresh && !options.rescan;
+    if (coalesce && this.inFlightHarnessHealth) return this.inFlightHarnessHealth;
+    const read = this.request("_acpmux/harness/health", {
       ...(options.refresh ? { refresh: true } : {}),
       ...(options.rescan ? { rescan: true } : {}),
-    });
-    return Array.isArray(reply?.harnesses) ? reply.harnesses : [];
+    }).then((reply) => (Array.isArray(reply?.harnesses) ? reply.harnesses : []));
+    if (!coalesce) return read;
+    this.inFlightHarnessHealth = read;
+    try {
+      return await read;
+    } finally {
+      if (this.inFlightHarnessHealth === read) this.inFlightHarnessHealth = undefined;
+    }
   }
   /// `_acpmux/forum/rules` (hq#2570).
   async forumRules(): Promise<unknown> {
@@ -19556,6 +19637,9 @@ export class AcpmuxDirectClient {
     }
     this.endSplitFill(fills, held, pageSeqs, this.streamingAssistant);
     this.joinStampedReplies(held);
+    if (this.streamingAssistant && this.streamingAssistant !== live.streamingAssistant) {
+      this.endAssistantSegment();
+    }
     // A split call (completion held, opener paged) keeps the held row, drops the page's copy;
     // page-only calls stay. Capture page rows before restoring `toolRows` (reset per prompt;
     // ids recur across turns).
