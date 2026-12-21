@@ -87,6 +87,124 @@ import UIKit
         #expect(old.view.subviews.allSatisfy { $0 !== controller.view })
     }
 
+    /// A view inside the terminal's page that runs `onLeave` once, as the terminal's view leaves the
+    /// window: where the page's own leaving work runs (`viewWillDisappear`, a first responder
+    /// resigning, the keyboard going, the surface's `didMoveToWindow`).
+    final class LeavingProbe: UIView {
+        var onLeave: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window == nil, let onLeave else { return }
+            self.onLeave = nil
+            onLeave()
+        }
+    }
+
+    /// Pages in a window, as SwiftUI puts them: each a child of the window's root.
+    @MainActor
+    struct WindowRig {
+        let host: TerminalTabHost
+        let root = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+
+        init(host: TerminalTabHost) {
+            self.host = host
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+        }
+
+        func page() -> TerminalPageHome {
+            let home = TerminalPageHome(host: host)
+            root.addChild(home)
+            root.view.addSubview(home.view)
+            home.didMove(toParent: root)
+            return home
+        }
+
+        func close() { window.isHidden = true }
+    }
+
+    /// The page the terminal moves into goes while the terminal leaves its old page (SwiftUI dropped
+    /// the extra page it made): the terminal ends in the page left, not in the one that went.
+    @Test func aPageThatGoesWhileTheTerminalMovesIntoItHandsItOn() throws {
+        let host = makeHost()
+        let rig = WindowRig(host: host)
+        defer { rig.close() }
+        let page = rig.page
+        let kept = page()
+        host.claimPage(kept)
+        let controller = host.controller
+        let probe = LeavingProbe()
+        controller.view.addSubview(probe)
+        let extra = page()
+        probe.onLeave = { host.releasePage(extra) }
+
+        host.claimPage(extra)
+        #expect(probe.onLeave == nil, "the terminal's view never left the window")
+        #expect(controller.parent === kept, "the page left does not hold the terminal")
+        #expect(controller.view.superview === kept.view, "the terminal's view is not in the page left")
+        #expect(extra.children.isEmpty)
+    }
+
+    /// A page made while the terminal moves into another page: the terminal leaving its old page
+    /// runs UIKit's and the page's leaving work, and the tab's next page was made inside it (the tab
+    /// bench, T7: a new terminal from the grid's (+) menu, twice). That page took the controller while
+    /// the first move was half done; the first move then let go of the controller's parent (the page
+    /// made meanwhile) and took the controller as its child with its view still in that page, which
+    /// UIKit refuses (`UIViewControllerHierarchyInconsistency`: "should have parent view controller:
+    /// <the page made meanwhile> but requested parent is: <the page that was moving it>", from
+    /// `TerminalPageHome.adopt` in `makeUIViewController`). The newest page takes the terminal.
+    @Test func aPageMadeWhileTheTerminalMovesTakesItWithoutAnException() throws {
+        let host = makeHost()
+        let rig = WindowRig(host: host)
+        defer { rig.close() }
+        let page = rig.page
+        let old = page()
+        host.claimPage(old)
+        let controller = host.controller
+        try #require(controller.view.window === rig.window)
+        let probe = LeavingProbe()
+        controller.view.addSubview(probe)
+        let madeMeanwhile = page()
+        probe.onLeave = { host.claimPage(madeMeanwhile) }
+
+        let new = page()
+        host.claimPage(new)
+        #expect(probe.onLeave == nil, "the terminal's view never left the window")
+        #expect(controller.parent === madeMeanwhile, "the newest page does not hold the terminal")
+        #expect(controller.view.superview === madeMeanwhile.view, "the terminal's view is not in the newest page")
+        #expect(new.children.isEmpty)
+        #expect(old.children.isEmpty)
+        #expect(new.view.subviews.allSatisfy { $0 !== controller.view })
+    }
+
+    /// The same with the move the other way: a page that held the terminal goes and hands it back to
+    /// the page left, and the tab's next page is made while the terminal leaves.
+    @Test func aPageMadeWhileAGoingPageHandsTheTerminalBackTakesIt() throws {
+        let host = makeHost()
+        let rig = WindowRig(host: host)
+        defer { rig.close() }
+        let page = rig.page
+        let kept = page()
+        host.claimPage(kept)
+        let extra = page()
+        host.claimPage(extra)
+        let controller = host.controller
+        try #require(controller.parent === extra)
+        let probe = LeavingProbe()
+        controller.view.addSubview(probe)
+        let madeMeanwhile = page()
+        probe.onLeave = { host.claimPage(madeMeanwhile) }
+
+        host.releasePage(extra)
+        #expect(probe.onLeave == nil, "the terminal's view never left the window")
+        #expect(controller.parent === madeMeanwhile, "the newest page does not hold the terminal")
+        #expect(controller.view.superview === madeMeanwhile.view, "the terminal's view is not in the newest page")
+        #expect(kept.children.isEmpty)
+        #expect(kept.view.subviews.allSatisfy { $0 !== controller.view })
+    }
+
     @Test func theLastPageGoingLeavesTheTerminalFree() {
         let host = makeHost()
         let only = TerminalPageHome(host: host)
