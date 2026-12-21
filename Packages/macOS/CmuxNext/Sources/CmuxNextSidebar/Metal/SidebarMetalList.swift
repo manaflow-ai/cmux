@@ -53,6 +53,11 @@ final class SidebarMetalList {
     private var hasRows = false
     /// The layout rows the last snapshot holds (`SidebarMetalWindow`).
     private(set) var held = SidebarMetalWindow(rows: 0..<0, top: 0, bottom: 0)
+    /// An apply read the model again (`applied`): the rows whose drawing reads what changed lay out again (`rereadRows`).
+    private var reread = false
+    /// The inputs each workspace row was drawn with, and the whole list's (`SidebarMetalList+Reread`).
+    var drawnInputs: [SidebarRowKey: Int] = [:]
+    var drawnListInputs: Int?
     private var movingWindow = false
     /// The rows that draw sections as blocks (the top band, Pinned): their tiles take presses and drags themselves
     /// (`SidebarRegionView`), so they keep their views.
@@ -148,7 +153,7 @@ final class SidebarMetalList {
     /// An apply ran (`SidebarListView.apply`): its animation, and the model read again.
     func applied(animated: Bool) {
         pendingAnimated = animated
-        contentDirty = true
+        reread = true
         schedule()
     }
 
@@ -211,7 +216,7 @@ final class SidebarMetalList {
 
     // MARK: Flush
 
-    var needsFlush: Bool { layoutDirty || contentDirty || statesDirty || !changedRows.isEmpty }
+    var needsFlush: Bool { layoutDirty || contentDirty || reread || statesDirty || !changedRows.isEmpty }
 
     private func schedule() {
         guard !flushScheduled else { return }
@@ -248,21 +253,27 @@ final class SidebarMetalList {
             view.apply(snapshot, animated: animated)
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
-        if contentDirty {
-            contentDirty = false
-            statesDirty = false
-            changedRows.removeAll()
-            engine.invalidateAllRows()
-        } else if statesDirty {
-            statesDirty = false
-            var ids = Set(engine.lastFrame.rows.map(\.id))
-            for key in changedRows.union(hidden.symmetricDifference(lastHidden)) { ids.insert(SidebarMetalRow.id(key)) }
-            changedRows.removeAll()
-            engine.invalidateRows(Array(ids))
-        } else if !changedRows.isEmpty {
-            engine.invalidateRows(changedRows.map(SidebarMetalRow.id))
-            changedRows.removeAll()
+        var all = contentDirty
+        var ids = Set(changedRows.map(SidebarMetalRow.id))
+        if statesDirty {
+            ids.formUnion(engine.lastFrame.rows.map(\.id))
+            for key in hidden.symmetricDifference(lastHidden) { ids.insert(SidebarMetalRow.id(key)) }
         }
+        if reread, !all {
+            if let changed = rereadRows(list) { ids.formUnion(changed) } else { all = true }
+        }
+        contentDirty = false
+        reread = false
+        statesDirty = false
+        changedRows.removeAll()
+        if all {
+            drawnInputs.removeAll()
+            drawnListInputs = listInputs(list)
+            engine.invalidateAllRows()
+        } else if !ids.isEmpty {
+            engine.invalidateRows(Array(ids))
+        }
+        keepDrawnInputs(for: list.displayed)
         lastHidden = hidden
         clipMoved()
         if !realizesRows, keptKeys(list).contains(where: { list.rowViews[$0] == nil && list.displayed.row(for: $0) != nil }) {

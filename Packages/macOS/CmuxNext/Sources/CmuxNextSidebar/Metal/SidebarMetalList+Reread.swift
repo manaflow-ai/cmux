@@ -1,0 +1,84 @@
+import AppKit
+import CmuxMetalListCore
+import CmuxNextDesign
+import Foundation
+
+// An apply reads the model again (`SidebarMetalList.applied`): only the rows whose drawing reads something that changed
+// lay out again, not every row the Metal list holds. A streamed row or a pin re-laid out every row on screen (each a
+// template configured, displayed and compiled): main thread 12 ms per frame at p95 for 50 rows streaming, against 7 ms
+// for today's views, which configure their rows and draw nothing more (the list bench on cmux23).
+//
+// A workspace row draws its workspace and its row (the row is in the Metal row's hash, so the engine lays out a changed
+// one itself), whether it is among the selected or on-screen workspaces, and a few things that hold for the whole list.
+// Everything else it shows (hover, selection, rename, the card's riders) reaches the Metal list as `rowsChanged` or
+// `statesChanged`. Headers and the other rows roll up state their row does not hold (a group's members): they lay out
+// again on every apply, as before.
+extension SidebarMetalList {
+    /// What `key`'s drawing reads from the model besides its layout row, as `SidebarListView.configure` reads it; nil
+    /// for a row that is laid out again on every apply.
+    func inputs(of key: SidebarRowKey, in list: SidebarListView) -> Int? {
+        guard case let .workspace(id) = key, let workspace = list.workspaces[id] else { return nil }
+        var hasher = Hasher()
+        hasher.combine(workspace)
+        hasher.combine(list.model.selection.contains(id))
+        hasher.combine(list.model.onScreen.contains(id))
+        return hasher.finalize()
+    }
+
+    /// What every row's drawing reads from the whole list and the app (`SidebarListView.configure` and the row views):
+    /// a change lays every row out again. The app-wide part is what the sidebar's observation reloads the list for
+    /// (`SidebarView+Observation`) and a row view reads itself: the design settings, the section look, the session tree.
+    func listInputs(_ list: SidebarListView) -> Int {
+        var hasher = Hasher()
+        hasher.combine(String(describing: list.model.rowBadgeStyle))
+        hasher.combine(SidebarTunables.multiViewOn)
+        hasher.combine(list.showsFocusRing)
+        hasher.combine(String(describing: list.focusedGroup))
+        hasher.combine(String(describing: list.drag?.target))
+        hasher.combine(String(describing: list.external?.proposal))
+        let design = DesignSettings.shared
+        hasher.combine(String(describing: design.attention))
+        hasher.combine(String(describing: design.calmMode))
+        hasher.combine(String(describing: design.sidebarSections))
+        hasher.combine(String(describing: SidebarSectionTunables.currentLook))
+        hasher.combine(Motion.indicators.animatesLoops)
+        hasher.combine(SidebarStyle.titleFont.pointSize)
+        let tree = SidebarSessionTree.shared
+        hasher.combine(tree.shapeRevision)
+        hasher.combine(tree.parentsRevision)
+        hasher.combine(tree.statesRevision)
+        hasher.combine(tree.pullRequestsRevision)
+        return hasher.finalize()
+    }
+
+    /// The rows an apply changed the drawing of: the workspace rows drawn since whose inputs changed, and every held row
+    /// that is not a workspace. Nil when something the whole list reads changed: every row.
+    func rereadRows(_ list: SidebarListView) -> Set<String>? {
+        let whole = listInputs(list)
+        guard whole == drawnListInputs else {
+            drawnListInputs = whole
+            drawnInputs.removeAll()
+            return nil
+        }
+        var ids: Set<String> = []
+        for (key, drawn) in drawnInputs where inputs(of: key, in: list) != drawn { ids.insert(SidebarMetalRow.id(key)) }
+        let layout = list.displayed
+        let held = self.held.rows.clamped(to: 0..<layout.rows.count)
+        for row in layout.rows[held] {
+            if case .workspace = row.key { continue }
+            ids.insert(SidebarMetalRow.id(row.key))
+        }
+        return ids
+    }
+
+    /// The drawn rows' inputs, kept for the held rows only. A row whose inputs are let go loses its cached drawing too,
+    /// so it lays out again when it is held again, whatever changed meanwhile.
+    func keepDrawnInputs(for layout: SidebarLayout) {
+        let held = self.held.rows.clamped(to: 0..<layout.rows.count)
+        guard drawnInputs.count > held.count * 2 + 64 else { return }
+        let keys = Set(layout.rows[held].map(\.key))
+        let gone = drawnInputs.keys.filter { !keys.contains($0) }
+        for key in gone { drawnInputs[key] = nil }
+        view.engine.invalidateRows(gone.map(SidebarMetalRow.id))
+    }
+}
