@@ -173,14 +173,59 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
 RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
-# A head's webviews checkout for a dev server: everything but the large folders no bundle imports,
-# then the inputs web-bundle-key.py names outside them.
-# cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
-# cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
-# crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
-# protocol:codegen exited with code 1"). Cost: +236 MB on a 784 MB tree, 4.6 s build. That keeps the crate
-# bun install builds to wasm too (gen-github-refs-wasm.mjs; seed_github_refs_wasm, cmux#79858).
-WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"]
+# A head's webviews checkout for a dev server: an explicit allowlist of root files and the paths
+# webviews' install, generators, Vite dev server, gallery host, and seed_github_refs_wasm read,
+# plus any extra inputs web-bundle-key.py --inputs discovers at the head.
+# Previously ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"] checked out
+# ~81,873 blobs (Packages/, cmux-tui/, scripts/, tests/, docs/, backend/, ...), causing cold
+# cold blobless clones to spend 11+ minutes fetching 72,877 missing blobs on a web look.
+# gen-github-refs-wasm.mjs builds cmux-github-refs standalone (cmux#79487), and seed_github_refs_wasm
+# builds it standalone for pre-#79487 commits, so only cmux-tui's manifest/toolchain, cmux-github-refs,
+# and the protocol specs are needed (12 files instead of ~19,377).
+WEB_SPARSE = [
+    "/*",
+    "!/*/",
+    "/webviews/",
+    "!/webviews/test/",
+    "!/webviews/bench/",
+    "!/webviews/shots/",
+    "!/webviews/src/**/*.test.*",
+    "!/webviews/src/**/*.spec.*",
+    "!/webviews/src/**/*.bench.*",
+    "/schemas/",
+    "/config/",
+    "/clients/",
+    "/Resources/markdown-viewer/",
+    "/Resources/cmux-themes/",
+    "/Resources/ghostty/themes/",
+    "/Resources/theme-files/",
+    "/examples/",
+    "/release-notes/next/highlights/",
+    "/first-party-apps/*/preview/",
+    "/design/icons/",
+    "/scripts/lib/",
+    "/scripts/build-webviews-app.sh",
+    "/scripts/check-webviews-bun-version.sh",
+    "/scripts/webviews_bun_version.py",
+    "/scripts/cmux-next/build-agent-pane-web.sh",
+    "/scripts/cmux-next/build-agent-activity-web.sh",
+    "/scripts/cmux-next/build-pages-web.sh",
+    "/scripts/cmux-next/build-optchat-inspector-web.sh",
+    "/scripts/cmux-next/build-web-bundles.sh",
+    "/scripts/cmux-next/web-bundle-key.py",
+    "/cmux-tui/Cargo.toml",
+    "/cmux-tui/rust-toolchain.toml",
+    "/cmux-tui/crates/cmux-github-refs/",
+    "/cmux-tui/crates/acpmux/spec/",
+    "/cmux-tui/crates/cmux-pane-protocol/spec/",
+    "/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/",
+    "/Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+    "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+    "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings.d/",
+    "/Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/",
+    "/web/data/model-catalog/",
+    "/web/services/upstreamError.ts",
+]
 # Bounds, in seconds.
 GIT_SECONDS = 600
 LAUNCH_SECONDS = 120
@@ -2628,12 +2673,34 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
     if done.returncode != 0:
         raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
     named = done.stdout.split()
-    extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
+    extra = web_sparse_extra(named)
     # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
     git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
     missing_inputs(tree, named)
     seed_github_refs_wasm(tree)
     return tree
+
+
+def web_sparse_extra(named: list[str]) -> list[str]:
+    """Extra non-cone sparse patterns from web-bundle-key.py --inputs not already in WEB_SPARSE.
+    Skips bare `webviews` so appending it never undoes WEB_SPARSE's !/webviews/test/ exclusions,
+    and keeps `:(glob)...` patterns so globbed inputs outside WEB_SPARSE are checked out too."""
+    existing = set(WEB_SPARSE)
+    extra: list[str] = []
+    for raw in named:
+        if raw.startswith(":(glob)"):
+            path = raw.removeprefix(":(glob)").strip("/")
+        elif raw.startswith(":"):
+            continue
+        else:
+            path = raw.strip("/")
+        if not path or path == "webviews":
+            continue
+        pattern = f"/{path}"
+        if pattern in existing or f"{pattern}/" in existing or pattern in extra:
+            continue
+        extra.append(pattern)
+    return extra
 
 
 def missing_inputs(tree: Path, named: list[str]) -> None:
@@ -4059,8 +4126,13 @@ def planned_flow(changed) -> str | None:
         return None
     if flow:
         return flow["name"]
-    _, _, hw_selected = select_host_world_suite(changed)
-    return hw_selected["name"] if hw_selected else None
+    mod, suite, hw_selected = select_host_world_suite(changed)
+    if suite is not None and hw_selected is not None:
+        compiled = mod.suite_to_flow(suite, {"steps": suite.get("steps") or [], "cleanup": suite.get("cleanup") or [],
+                                             "env": {}})
+        if not mod.unsupported_native_actions([*(compiled.get("steps") or []), *(compiled.get("cleanup") or [])]):
+            return hw_selected["name"]
+    return None
 
 
 def planned_flow_steps(name: str | None) -> list:
@@ -4173,6 +4245,14 @@ def _compile_host_world_suite(mod, suite: dict, selected_entry: dict, kit, scrat
     }
     raw_steps = list(compiled.get("steps") or [])
     cleanup = list(compiled.get("cleanup") or [])
+    unsupported = mod.unsupported_native_actions([*raw_steps, *cleanup]) if hasattr(mod, "unsupported_native_actions") else []
+    if unsupported:
+        reason = ", ".join(unsupported)
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["steps_source"] = (f"generic walk: host-world suite {suite_name} uses conceptual actions "
+                                f"not supported natively ({reason})")
+        info["host_world_skipped"] = f"conceptual actions not supported natively ({reason})"
+        return None, load_steps(None, kit), info
     if kit is None:
         kit_kinds = sorted({
             *(compiled.get("kit_step_kinds") or []),

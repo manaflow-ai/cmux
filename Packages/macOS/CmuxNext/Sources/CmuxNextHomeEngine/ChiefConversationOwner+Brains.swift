@@ -23,6 +23,7 @@ extension ChiefConversationOwner {
         struct Request: Encodable {
             let executable, home, userName, chiefTitle: String
             let binDir, path, acpmuxBin, bundledCli, harness: String?
+            let memoryReview, memoryReviewModel: String?
         }
         struct Reply: Decodable { let value: String }
         // The person's login PATH: a claude outside the fixed tool
@@ -33,7 +34,9 @@ extension ChiefConversationOwner {
                               binDir: bin?.path, path: LoginEnvironment.shared.rememberedPath(),
                               acpmuxBin: host.acpmux?.executable.path,
                               bundledCli: host.acpmux?.childEnvironment["CMUX_BUNDLED_CLI_PATH"],
-                              harness: process["MUX_HARNESS"])
+                              harness: process["MUX_HARNESS"],
+                              memoryReview: process["OPTCHAT_MEMORY_REVIEW"],
+                              memoryReviewModel: process["OPTCHAT_MEMORY_REVIEW_MODEL"])
         let reply: Reply? = try? ChiefHomeRules().call("owner_brains_value", request)
         return reply?.value
     }

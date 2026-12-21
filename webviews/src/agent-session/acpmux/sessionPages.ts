@@ -686,13 +686,106 @@ export class SessionPager<S extends Summary> {
   }
 }
 
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  let current = value;
+  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
+    const toJson = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") current = toJson.call(current, key);
+  }
+  if (current !== null && typeof current === "object") {
+    const proto = Object.getPrototypeOf(current);
+    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
+      if (current instanceof Number) return Number(current);
+      if (current instanceof String) return String(current);
+      if (current instanceof Boolean) return current.valueOf();
+    }
+  }
+  return current;
+}
+
+function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray) {
+    const aOmitted = isOmittedJsonProp(a);
+    const bOmitted = isOmittedJsonProp(b);
+    if (aOmitted || bOmitted) return aOmitted && bOmitted;
+  }
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    const aNullish = a === null || (inArray && isOmittedJsonProp(a)) || (typeof a === "number" && !Number.isFinite(a));
+    const bNullish = b === null || (inArray && isOmittedJsonProp(b)) || (typeof b === "number" && !Number.isFinite(b));
+    return aNullish && bNullish;
+  }
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const left = a as readonly unknown[];
+    const right = b as readonly unknown[];
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!sameJsonValue(left[i], right[i], String(i), true)) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftDefined = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    const lv = normalizeJsonValue(left[key], key);
+    if (isOmittedJsonProp(lv)) continue;
+    leftDefined += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = normalizeJsonValue(right[key], key);
+    if (isOmittedJsonProp(rv) || !sameNormalizedJsonValue(lv, rv, false)) return false;
+  }
+  let rightDefined = 0;
+  for (const key in right) {
+    if (!Object.prototype.hasOwnProperty.call(right, key)) continue;
+    if (!isOmittedJsonProp(normalizeJsonValue(right[key], key))) rightDefined += 1;
+  }
+  return leftDefined === rightDefined;
+}
+
 /** Whether two `usageStats` read the same but for when acpmux read them. */
-const sameBut = (a: unknown, b: unknown) =>
-  typeof a === "object" &&
-  a !== null &&
-  typeof b === "object" &&
-  b !== null &&
-  JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
+function sameBut(a: unknown, b: unknown): boolean {
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  // Own enumerable toJSON would be copied onto `{ ...obj, updatedAt: 0 }` and invoked once.
+  const leftOwnToJson = Object.prototype.hasOwnProperty.call(left, "toJSON") && typeof left.toJSON === "function";
+  const rightOwnToJson = Object.prototype.hasOwnProperty.call(right, "toJSON") && typeof right.toJSON === "function";
+  if (leftOwnToJson || rightOwnToJson) {
+    return sameJsonValue({ ...left, updatedAt: 0 }, { ...right, updatedAt: 0 });
+  }
+  let leftDefined = 0;
+  for (const key in left) {
+    if (key === "updatedAt" || !Object.prototype.hasOwnProperty.call(left, key)) continue;
+    const lv = normalizeJsonValue(left[key], key);
+    if (isOmittedJsonProp(lv)) continue;
+    leftDefined += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = normalizeJsonValue(right[key], key);
+    if (isOmittedJsonProp(rv) || !sameNormalizedJsonValue(lv, rv, false)) return false;
+  }
+  let rightDefined = 0;
+  for (const key in right) {
+    if (key === "updatedAt" || !Object.prototype.hasOwnProperty.call(right, key)) continue;
+    if (!isOmittedJsonProp(normalizeJsonValue(right[key], key))) rightDefined += 1;
+  }
+  return leftDefined === rightDefined;
+}
 
 /**
  * `list` with each session's `usageStats` from `usage` (SessionPager.usage); the same array if
@@ -700,19 +793,23 @@ const sameBut = (a: unknown, b: unknown) =>
  * mid-read) or equal but for `updatedAt`; a session `usage` does not name keeps its own.
  */
 export function withUsage<S extends Summary>(list: S[], usage: ReadonlyMap<string, unknown>): S[] {
+  if (list.length === 0 || usage.size === 0) return list;
   const at = (stats: unknown) =>
     typeof (stats as { updatedAt?: unknown } | undefined)?.updatedAt === "number"
       ? (stats as { updatedAt: number }).updatedAt
       : -1;
-  let changed = false;
-  const next = list.map((session) => {
+  let next: S[] | undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const session = list[i]!;
     const stats = usage.get(session.sessionId);
-    if (stats === undefined || at(stats) <= at(session.usageStats) || sameBut(stats, session.usageStats))
-      return session;
-    changed = true;
-    return { ...session, usageStats: stats };
-  });
-  return changed ? next : list;
+    if (stats === undefined || at(stats) <= at(session.usageStats) || sameBut(stats, session.usageStats)) {
+      if (next) next.push(session);
+      continue;
+    }
+    if (!next) next = list.slice(0, i);
+    next.push({ ...session, usageStats: stats });
+  }
+  return next ?? list;
 }
 
 /** Host or acpmux lacks the method: acpmux's unknown method, the host's allowlist, or a remote chat's wire without the relay (as `cloudAgentLogin.ts` `methodMissing`). */

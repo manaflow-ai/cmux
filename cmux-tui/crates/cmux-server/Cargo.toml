@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "cmux server and VM software, I/O: store apply and rollback, service units, Postgres runner, health probes and the `cmux server` verbs (plans in cmux-server-core)"
+autotests = false
 
 [lints]
 workspace = true
@@ -79,7 +80,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 x25519-dalek = { workspace = true, optional = true }
@@ -94,65 +95,37 @@ ring.workspace = true
 aws-lc-rs.workspace = true
 
 [[test]]
-name = "acl"
-required-features = ["full"]
-
-[[test]]
-name = "binary_identity"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["full"]
 
 [[test]]
 name = "cli"
-required-features = ["full"]
-
-[[test]]
-name = "health"
-required-features = ["full"]
-
-[[test]]
-name = "keys"
-required-features = ["full"]
-
-[[test]]
-name = "pairing"
-required-features = ["full"]
-
-[[test]]
-name = "pairing_cli"
-required-features = ["full"]
-
-[[test]]
-name = "pairing_invite"
+path = "tests/cli.rs"
 required-features = ["full"]
 
 [[test]]
 name = "pairing_native"
+path = "tests/pairing_native.rs"
 required-features = ["full"]
 
-[[test]]
-name = "pairing_unpair"
-required-features = ["full"]
-
+# The pause gate affects every HTTP client in the test process.
 [[test]]
 name = "pause_gate"
+path = "tests/pause_gate.rs"
 required-features = ["host-support"]
 
 [[test]]
 name = "pg_integration"
-required-features = ["full"]
-
-[[test]]
-name = "remove_unit"
-required-features = ["full"]
-
-[[test]]
-name = "seeded_secret"
+path = "tests/pg_integration.rs"
 required-features = ["full"]
 
 [[test]]
 name = "service_ownership"
+path = "tests/service_ownership.rs"
 required-features = ["full"]
 
 [[test]]
 name = "session_service"
+path = "tests/session_service.rs"
 required-features = ["full"]

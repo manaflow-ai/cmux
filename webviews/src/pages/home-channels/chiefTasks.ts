@@ -38,25 +38,50 @@ export interface ChiefTask {
   result?: string;
 }
 
+const TITLE_PREFIX_RE = /^title:\s*/i;
+const META_PREFIX_RE = /^(?:group|sidebar|expect):/i;
+const SPAWN_LINE_RE = /^- (a\d+):/;
+
 /** A task's title from its `Title:` line, else its first line. */
 function taskTitle(task: unknown, id: string): string {
   if (typeof task !== "string") return id;
-  const lines = task
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const titled = lines.slice(0, 3).find((l) => /^title:/i.test(l));
-  if (titled) return titled.replace(/^title:\s*/i, "") || id;
-  return lines.find((l) => !/^(group|sidebar|expect):/i.test(l)) ?? id;
+  let firstContent: string | undefined;
+  let nonEmpty = 0;
+  let start = 0;
+  const len = task.length;
+  while (start <= len) {
+    const nl = task.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const line = task.slice(start, end).trim();
+    if (line) {
+      if (nonEmpty < 3 && TITLE_PREFIX_RE.test(line)) {
+        return line.replace(TITLE_PREFIX_RE, "") || id;
+      }
+      if (firstContent === undefined && !META_PREFIX_RE.test(line)) {
+        firstContent = line;
+        if (nonEmpty >= 2) return firstContent;
+      }
+      nonEmpty += 1;
+      if (nonEmpty >= 3 && firstContent !== undefined) return firstContent;
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return firstContent ?? id;
 }
 
 function clip(text: string): string {
-  const line =
-    text
-      .split("\n")
-      .find((l) => l.trim())
-      ?.trim() ?? "";
-  return line.length > RESULT_CHARS ? `${line.slice(0, RESULT_CHARS - 1).trimEnd()}…` : line;
+  let start = 0;
+  const len = text.length;
+  while (start <= len) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(start, end).trim();
+    if (line) return line.length > RESULT_CHARS ? `${line.slice(0, RESULT_CHARS - 1).trimEnd()}…` : line;
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return "";
 }
 
 /** The background tasks a spawn step started: `- aN: hidden: …` lines, with the task's
@@ -64,23 +89,45 @@ function clip(text: string): string {
 function spawned(step: HomeRunStep): ChiefTask[] {
   const tool = step.tool;
   if (step.kind !== "tool" || !tool || !SPAWN_TOOLS.has(tool.name) || !tool.output) return [];
+  const output = tool.output;
+  if (!output.includes("- a")) return [];
   const tasks = (tool.input as { tasks?: unknown } | undefined)?.tasks;
-  const lines = tool.output.split("\n").filter((l) => /^- a\d+:/.test(l));
-  const aligned = Array.isArray(tasks) && tasks.length === lines.length ? tasks : undefined;
+  const parsed: { id: string; hidden: boolean }[] = [];
+  let start = 0;
+  const len = output.length;
+  while (start <= len) {
+    const nl = output.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (
+      end - start >= 5 &&
+      output.charCodeAt(start) === 45 &&
+      output.charCodeAt(start + 1) === 32 &&
+      output.charCodeAt(start + 2) === 97
+    ) {
+      const line = output.slice(start, end);
+      const match = SPAWN_LINE_RE.exec(line);
+      if (match) {
+        parsed.push({ id: match[1]!, hidden: output.startsWith(" hidden:", start + match[0].length) });
+      }
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  if (!parsed.length) return [];
+  const aligned = Array.isArray(tasks) && tasks.length === parsed.length ? tasks : undefined;
   const out: ChiefTask[] = [];
-  lines.forEach((line, index) => {
-    const match = /^- (a\d+): (.*)$/.exec(line);
-    if (!match) return;
-    const [, id, answer] = match;
-    if (!answer!.startsWith("hidden:")) return;
+  const startedAt = tool.startedAt ?? step.at;
+  for (let i = 0; i < parsed.length; i += 1) {
+    const entry = parsed[i]!;
+    if (!entry.hidden) continue;
     out.push({
-      key: id!,
-      id: id!,
-      title: taskTitle(aligned?.[index], id!),
+      key: entry.id,
+      id: entry.id,
+      title: taskTitle(aligned?.[i], entry.id),
       state: "running",
-      startedAt: tool.startedAt ?? step.at,
+      startedAt,
     });
-  });
+  }
   return out;
 }
 
@@ -132,23 +179,34 @@ export function chiefTasks(entries: readonly RunEntry[], now: number): ChiefTask
       task.result = clip(stopped ? note.text.replace(/^\(|\)$/g, "") : note.text);
     }
   }
-  const all = [...tasks.values()].filter((t) => t.endedAt !== undefined || now - t.startedAt < TASK_GONE_MS);
-  for (const t of all) if (t.state === "running" && now - t.startedAt >= TASK_STALL_MS) t.state = "stalled";
-  const live = all.filter((t) => t.state === "running" || t.state === "stalled");
-  const ended = all
-    .filter((t) => t.endedAt !== undefined && now - t.endedAt < HAT_TTL_MS)
-    .sort((a, b) => b.endedAt! - a.endedAt!);
-  return [...live.sort((a, b) => a.startedAt - b.startedAt), ...ended];
+  const live: ChiefTask[] = [];
+  const ended: ChiefTask[] = [];
+  for (const t of tasks.values()) {
+    if (t.endedAt === undefined && now - t.startedAt >= TASK_GONE_MS) continue;
+    if (t.state === "running" && now - t.startedAt >= TASK_STALL_MS) t.state = "stalled";
+    if (t.state === "running" || t.state === "stalled") live.push(t);
+    if (t.endedAt !== undefined && now - t.endedAt < HAT_TTL_MS) ended.push(t);
+  }
+  live.sort((a, b) => a.startedAt - b.startedAt);
+  ended.sort((a, b) => b.endedAt! - a.endedAt!);
+  if (!ended.length) return live;
+  if (!live.length) return ended;
+  return [...live, ...ended];
 }
 
 /** When the hat next changes by itself: the earliest finished task's expiry; undefined when none. */
 export function nextExpiry(tasks: readonly ChiefTask[]): number | undefined {
-  const at = tasks.flatMap((t) =>
-    t.endedAt !== undefined
-      ? [t.endedAt + HAT_TTL_MS]
-      : t.state === "running"
-        ? [t.startedAt + TASK_STALL_MS]
-        : [t.startedAt + TASK_GONE_MS],
-  );
-  return at.length ? Math.min(...at) : undefined;
+  if (!tasks.length) return undefined;
+  let min = Infinity;
+  for (let i = 0; i < tasks.length; i += 1) {
+    const t = tasks[i]!;
+    const at =
+      t.endedAt !== undefined
+        ? t.endedAt + HAT_TTL_MS
+        : t.state === "running"
+          ? t.startedAt + TASK_STALL_MS
+          : t.startedAt + TASK_GONE_MS;
+    if (at < min) min = at;
+  }
+  return min;
 }

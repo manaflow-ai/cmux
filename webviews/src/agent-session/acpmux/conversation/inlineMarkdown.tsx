@@ -314,7 +314,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         );
       else if (convHelper)
         out.push(
-          <HelperLinkChip key={k++} helper={convHelper}>
+          <HelperLinkChip key={k++} helper={convHelper} written={restoreCodes(lm[1], opts)}>
             {linkLabel(lm[1], labelOpts)}
           </HelperLinkChip>,
         );

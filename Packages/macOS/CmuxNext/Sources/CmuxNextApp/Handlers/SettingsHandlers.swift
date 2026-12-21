@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextAppCore
 import CmuxNextAppTry
 import CmuxNextCompat
+import CmuxNextDesign
 import CmuxNextErrorJournal
 import CmuxNextFeedback
 import CmuxNextSettings
@@ -74,7 +75,7 @@ enum SettingsHandlers {
         SessionMoveFromBuild.bind(into: registry, context: context)
         CLIInstallHandlers.bind(into: registry, context: context)
         LiveWebHandlers.bind(into: registry, context: context)
-        AppTryActions.bind(into: registry, bundled: context.services.bundledCLI, window: { context.activeWindow?.window })
+        AppTryActions.bind(into: registry, bundled: context.services.bundledCLI, window: { context.activeWindow?.window }) { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }
         KeymapHandlers.bind(into: registry, context: context)
 
         registry.bind("palette.restartSocketListener", run: { [weak services = context.services] _ in

@@ -8,7 +8,7 @@ publish.workspace = true
 description = "Opt-in team usage sharing for acpmux: one record per agent turn (tokens, time, tool calls, hashed ids, never content) spooled locally and uploaded in batches to cmux-platform's /v1/usage/records. Off until diagnostics.usageSharing is on."
 
 [dependencies]
-chrono.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Only `config_path`, `jsonc`, and `value`: skip plist, notify, chrono-tz, regex, schema.
 cmux-config = { path = "../cmux-config", default-features = false }
 getrandom.workspace = true
