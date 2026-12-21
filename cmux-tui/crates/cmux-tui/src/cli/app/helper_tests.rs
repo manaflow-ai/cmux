@@ -302,9 +302,9 @@ fn another_helper_word_runs_the_app_action_of_that_name() {
     assert_eq!(params["action"], "helper frobnicate");
 }
 
-/// Open and Add wait for the person's answer on the approval card, and so does Access when it
-/// raises a level: the CLI waits for the app's answer with no deadline of its own (the card ends
-/// itself), and `cmux mcp`'s `action.run` of the three rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
+/// Open, Open Named and Add wait for the person's answer on the approval card, and so does Access
+/// when it raises a level: the CLI waits for the app's answer with no deadline of its own (the card
+/// ends itself), and `cmux mcp`'s `action.run` of those rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
 #[test]
 fn the_approval_verbs_wait_for_the_person() {
     let rows: Vec<_> = cmux_action_catalog::actions()
@@ -312,7 +312,7 @@ fn the_approval_verbs_wait_for_the_person() {
         .collect();
     assert_eq!(
         rows.iter().map(|action| action.id).collect::<Vec<_>>(),
-        ["helper.open", "helper.add", "helper.access"]
+        ["helper.open", "helper.openNamed", "helper.add", "helper.access"]
     );
     for action in rows {
         assert_eq!(waiting_run_timeout(action.id), PERSON_RUN_TIMEOUT, "{}", action.id);
