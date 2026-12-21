@@ -369,3 +369,190 @@ fn background_summary_clears_the_banner_and_a_late_probe_cannot_restore_it() {
         "recovery cannot require another chat turn"
     );
 }
+
+mod mirrored {
+    use super::*;
+    use common::{Owner, settings, summary};
+    use optchat_chief::acpmux::Family;
+    use optchat_chief::compactor_follow::Route;
+    use optchat_chief::engine::{self, EngineChoice};
+    use optchat_host::{
+        CompactModel, CompactRequest, Config, Followup, ModelError, OptChat, Reply, SystemClock,
+    };
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    struct Picker {
+        file: PathBuf,
+        changes: AtomicUsize,
+        attempts: AtomicUsize,
+    }
+
+    impl Picker {
+        fn route(&self) -> Route {
+            let choice = engine::load(&self.file);
+            let harness = choice.compactor_harness.or(choice.harness).unwrap();
+            Route {
+                family: if harness == "pi" {
+                    Family::Other
+                } else {
+                    Family::Codex
+                },
+                harness,
+                model: None,
+                fast: false,
+            }
+        }
+
+        // A named Chief profile update writes the turn selection directly
+        // without going through the engine control channel.
+        fn select(&self, turn: &str, pinned: Option<&str>) {
+            let choice = EngineChoice {
+                harness: Some(turn.into()),
+                compactor_harness: pinned.map(str::to_owned),
+                ..EngineChoice::default()
+            };
+            engine::save(&self.file, &choice).unwrap();
+        }
+    }
+
+    impl CompactModel for Picker {
+        fn call(&self, req: &CompactRequest, _: &[Followup]) -> Result<Reply, ModelError> {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            if self.route().harness == "pi" {
+                Err(ModelError::setup("Pi cannot run a tool-free session"))
+            } else {
+                Ok(Reply::text(format!("summary of {}", req.node.name())))
+            }
+        }
+        fn route_changed(&self) {
+            self.changes.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn paused() -> (Harness, Arc<Picker>) {
+        let dir = tempfile::tempdir().unwrap();
+        let picker = Arc::new(Picker {
+            file: dir.path().join("engine.json"),
+            changes: AtomicUsize::new(0),
+            attempts: AtomicUsize::new(0),
+        });
+        picker.select("pi", None);
+        let mut cfg = settings(dir.path());
+        cfg.engine_file = Some(picker.file.clone());
+        let chat = Arc::new(
+            OptChat::open_with(
+                dir.path().join("chat"),
+                Config {
+                    reporter: Arc::new(|_| {}),
+                    ..Config::default()
+                },
+                picker.clone(),
+                Arc::new(SystemClock),
+            )
+            .unwrap(),
+        );
+        let owner = Arc::new(Mutex::new(Owner {
+            summary: Some(summary()),
+            ..Owner::default()
+        }));
+        let mut h = Harness::over_chat(dir, default_script(), owner, cfg, Arc::new(|_| {}), chat);
+        let read = picker.clone();
+        h.brain = h
+            .brain
+            .with_summary_route(Some(Box::new(move || read.route())));
+        h.connect();
+        let tx = h.tx.clone();
+        h.chat.observe_summaries(Arc::new(move || {
+            let _ = tx.send(Input::SummaryProgress);
+        }));
+        h.chat
+            .append(
+                optchat_core::Kind::User,
+                &"remember the blue label ".repeat(180),
+            )
+            .unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(6);
+        loop {
+            let input =
+                h.rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
+                    .unwrap();
+            let progress = matches!(input, Input::SummaryProgress);
+            h.brain.step(input);
+            if progress && !h.chat.status().stuck.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(picker.changes.load(Ordering::SeqCst), 0);
+        (h, picker)
+    }
+
+    #[test]
+    fn a_mirrored_switch_wakes_paused_summaries_while_idle() {
+        let (mut h, picker) = paused();
+        let deadline = h
+            .brain
+            .next_timer()
+            .expect("a paused follower must notice a profile edit");
+        picker.select("codex", None);
+        let wait = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(wait <= Duration::from_secs(10));
+        std::thread::sleep(wait);
+        h.brain.step(Input::Tick);
+        assert!(h.chat.wait_idle(None, Some(Duration::from_secs(5))));
+        assert!(h.chat.summaries_verified());
+        h.brain.step(Input::SummaryProgress);
+        assert_eq!(picker.changes.load(Ordering::SeqCst), 1);
+        assert!(h.brain.next_timer().is_none());
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+    }
+
+    #[test]
+    fn a_paused_pin_survives_an_idle_poll_and_wakes_only_on_the_summary_edit() {
+        let (mut h, picker) = paused();
+        let attempts = picker.attempts.load(Ordering::SeqCst);
+        picker.select("codex", Some("pi"));
+        let poll = |h: &mut Harness| {
+            let at = h.brain.next_timer().expect("watch the paused route");
+            let wait = at.saturating_duration_since(std::time::Instant::now());
+            assert!(wait <= Duration::from_secs(10));
+            std::thread::sleep(wait);
+            h.brain.on_timer();
+        };
+        poll(&mut h);
+        assert_eq!(picker.attempts.load(Ordering::SeqCst), attempts);
+        assert_eq!(picker.changes.load(Ordering::SeqCst), 0);
+        assert!(!h.chat.status().stuck.is_empty());
+        assert!(!h.chat.summaries_verified());
+        // Same turn model. Only the selection for summaries changes.
+        picker.select("codex", Some("codex"));
+        poll(&mut h);
+        assert!(h.chat.wait_idle(None, Some(Duration::from_secs(5))));
+        assert!(h.chat.summaries_verified());
+        h.brain.step(Input::SummaryProgress);
+        assert_eq!(picker.changes.load(Ordering::SeqCst), 1);
+        assert!(h.brain.next_timer().is_none());
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+    }
+
+    #[test]
+    fn a_mirrored_switch_checks_the_effective_route_before_the_next_turn() {
+        for pinned in [true, false] {
+            let (mut h, picker) = paused();
+            picker.select("codex", pinned.then_some("pi"));
+            let before = picker.attempts.load(Ordering::SeqCst);
+            h.say("user_local", "Which color did I pick?");
+            h.step_to_prompts(1);
+            assert_eq!(picker.changes.load(Ordering::SeqCst), usize::from(!pinned));
+            if pinned {
+                assert!(!h.chat.status().stuck.is_empty());
+                assert_eq!(picker.attempts.load(Ordering::SeqCst), before);
+            } else {
+                assert!(h.chat.wait_idle(None, Some(Duration::from_secs(5))));
+                assert!(h.chat.summaries_verified());
+            }
+        }
+    }
+}
