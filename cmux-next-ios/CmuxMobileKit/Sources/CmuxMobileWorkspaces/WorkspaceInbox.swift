@@ -396,8 +396,9 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// aside: a row in its Mac's sidebar order sorts by its place there and not by its time, so a
     /// busy agent's new activity time (every title spinner tick) keeps it where it is.
     /// Its group too: the Mac's order shows a row in its group's run, under that group's header.
-    static func sortsAlike(_ a: Workspace, _ b: Workspace) -> Bool {
-        guard a.group == b.group else { return false }
+    /// `foldAside`: a group that only folded or opened is the same group here (its rows keep their places).
+    static func sortsAlike(_ a: Workspace, _ b: Workspace, foldAside: Bool = false) -> Bool {
+        guard a.group == b.group || foldAside && onlyFoldDiffers(a.group, b.group) else { return false }
         switch (a.sidebarIndex, b.sidebarIndex) {
         case let (x?, y?): return x == y && a.macID == b.macID
         case (nil, nil):
@@ -405,6 +406,13 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 && a.focusOrder == b.focusOrder
         default: return false
         }
+    }
+
+    /// Whether two groups of a row are the same group but for this phone's fold of it.
+    static func onlyFoldDiffers(_ a: MacWorkspaceGroup?, _ b: MacWorkspaceGroup?) -> Bool {
+        guard var a, let b else { return false }
+        a.isCollapsed = b.isCollapsed
+        return a == b
     }
 
     /// Newest activity first. A row with no known activity time (live: no
@@ -517,6 +525,9 @@ public struct WorkspaceInbox: Hashable, Sendable {
         var recentBeforeMoves: [String]?
         /// Rows of the lists and sections read to find the changed ones (tests: O(changed) per update).
         var searched = 0
+        /// A row's workspace group folded or opened (this phone's fold, `WorkspaceGroupFolds`): its
+        /// run's header shows it, so the list's model is built again.
+        var folded = false
     }
 
     /// Each row's state before the change is the one the lists hold (`rowsByID`), not a copy of
@@ -543,6 +554,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
         var replaced: [Place: [String: Workspace]] = [:]
         var recentBeforeMoves: [String]?
         var searched = 0
+        var folded = false
         for id in ids {
             guard let position = order[id], position < new.count, new[position].id == id else { return nil }
             let ws = new[position]
@@ -556,11 +568,17 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 return nil
             }
             guard was.macID == ws.macID else { return nil }
-            // Any change of the row's group (another group, or its fold, name or color) builds whole:
-            // the group's header and the rows it shows read the section's group, not the rows', and
-            // a fold hides or shows rows. Swapping only the member rows left a tapped header on its
-            // old fold, so Collapse / Expand Workspace Group did nothing (2026-12-03).
-            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group != ws.group { return nil }
+            // Any other change of the row's group (another group, its name or color) builds whole. The
+            // group's header and the rows it shows read the section's group, not the rows': swapping
+            // only the member rows left a tapped header on its old fold, so Collapse / Expand Workspace
+            // Group did nothing (2026-12-03). A fold alone keeps every row in its place and list, and
+            // each run's group is read again from its first row below, as `RecentSection.runs` reads
+            // it. A whole build for each fold was 6 ms at 5,000 rows (list bench, 2026-12-20).
+            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) { return nil }
+            if was.group != ws.group {
+                guard Self.onlyFoldDiffers(was.group, ws.group) else { return nil }
+                folded = true
+            }
             let oldStatus = statuses[id]
             let matches = Self.matches(ws, macName: mac.name, query)
             var newStatus: WorkspaceStatus?
@@ -581,7 +599,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 let samePlace: Bool
                 switch to {
                 case .pinned: samePlace = was.pinIndex == ws.pinIndex
-                case .needsYou, .recent: samePlace = Self.sortsAlike(was, ws)
+                case .needsYou, .recent: samePlace = Self.sortsAlike(was, ws, foldAside: true)
                 }
                 if samePlace {
                     replaced[to, default: [:]][id] = ws
@@ -629,8 +647,14 @@ public struct WorkspaceInbox: Hashable, Sendable {
             recentSections = recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
         } else if moved, !sectionsInStep {
             recentSections = RecentSection.runs(recent)
+        } else if folded {
+            // Each run shows its first row's group (`RecentSection.runs`): the fold just written.
+            for s in recentSections.indices where recentSections[s].group != nil {
+                recentSections[s].group = recentSections[s].workspaces.first?.group
+            }
         }
-        var result = PatchResult(moved: moved, membership: membership, recentBeforeMoves: recentBeforeMoves, searched: searched)
+        var result = PatchResult(moved: moved, membership: membership, recentBeforeMoves: recentBeforeMoves, searched: searched,
+                                 folded: folded)
         if moved {
             // (Every row of `recent` is one whose status is not needs-you: `place`.)
             let runs = Self.moveRuns(of: recent)
@@ -1086,7 +1110,8 @@ extension WorkspaceInbox {
                                            macs: input.macs, query: input.query, context: input.context) else { return nil }
             rowsEvaluated += changes.ids.count
             rowsSearched += result.searched
-            lastPatch = result.membership || inbox.showsMacNames != before.showsMacNames ? nil
+            // A fold changes its run's header and hides or shows its rows: the list's model builds whole.
+            lastPatch = result.membership || result.folded || inbox.showsMacNames != before.showsMacNames ? nil
                 : Patch(rows: changes.ids, moved: result.moved, runEnds: result.runEnds)
             // A row that moved or changed lists changes the sections: the list's model is built again.
             let sameShape = inbox.needsYou.map(\.id) == before.needsYou
@@ -1095,7 +1120,7 @@ extension WorkspaceInbox {
                 && inbox.moveRuns == before.moveRuns
                 && inbox.showsMacNames == before.showsMacNames
             let sameOrder = result.recentBeforeMoves.map { Self.sameOrder(inbox.recent, $0, changed: changes.ids) } ?? true
-            lastPatchedRows = sameShape && sameOrder ? changes.ids : nil
+            lastPatchedRows = sameShape && sameOrder && !result.folded ? changes.ids : nil
             let needsYou = inbox.needsYou.map(\.id)
             if needsYou != lastNeedsYou {
                 lastNeedsYou = needsYou
