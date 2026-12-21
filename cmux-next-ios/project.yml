@@ -478,6 +478,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.cmux.mobile.link
             CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
+          - CFBundleURLName: dev.cmux.mobile.pairing
+            CFBundleURLSchemes: [cmux-ios-$(PRODUCT_BUNDLE_IDENTIFIER)]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
         NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents.
         # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes

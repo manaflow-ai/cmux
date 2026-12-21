@@ -1,0 +1,21 @@
+{
+  "id": "legacy-pairing-handoff",
+  "title": "A waiting phone shows the Mac version requirement. A classic attach link only shows help to a signed-in person and cannot grant access.",
+  "source": [
+    "regression:legacy-pairing-handoff"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/OpenedURLTests"
+  ],
+  "ui": [
+    "ConnectMacStepsUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/OpenedURL.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/OpenedURLTests.swift",
+    "cmux-next-ios/UITests/ConnectMacStepsUITests.swift",
+    "cmux-next-ios/project.yml"
+  ]
+}

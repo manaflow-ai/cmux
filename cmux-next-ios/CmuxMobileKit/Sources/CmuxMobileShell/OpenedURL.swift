@@ -22,8 +22,12 @@ enum OpenedURL: Equatable {
     /// Workspaces stress bench and the performance monitor (`PerfHub`): the link's host and query.
     case devPerf(String, [String: String])
 
+    /// A classic Mac's attach link can only show compatibility help. Never carry a ticket
+    /// into discovery, the machine invite flow or a Mac's approval request.
+    case legacyAttach
+
     /// What `url` opens; nil when the app opens nothing for it.
-    init?(url: URL) {
+    init?(url: URL, bundleID: String? = Bundle.main.bundleIdentifier) {
         #if DEBUG
         if let command = DevSwitchCommand(url: url) {
             self = .devSwitch(command)
@@ -42,6 +46,14 @@ enum OpenedURL: Equatable {
             return
         }
         #endif
+        if url.scheme?.lowercased().hasPrefix("cmux-ios-") == true {
+            // Match the entire route for this installation, without parsing the opaque query.
+            guard let bundleID, !bundleID.isEmpty, url.fragment == nil,
+                  url.absoluteString.prefix(while: { $0 != "?" }).lowercased() == "cmux-ios-\(bundleID.lowercased())://attach"
+            else { return nil }
+            self = .legacyAttach
+            return
+        }
         if let invite = MachineInvite(url: url) {
             self = .machineInvite(invite)
         } else if let link = CmuxLink(url: url) {

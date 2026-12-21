@@ -712,6 +712,183 @@
           }
         }
       }
+    },
+    "mobile.pairing.requirement": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac needs cmux 2.0.0 or later."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf deinem Mac ist cmux 2.0.0 oder neuer erforderlich."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre Mac doit utiliser cmux 2.0.0 ou une version ultérieure."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحتاج جهاز Mac إلى cmux 2.0.0 أو إصدار أحدث."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu Mac necesita cmux 2.0.0 o posterior."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 需要 cmux 2.0.0 或以上版本。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 需要 cmux 2.0.0 或更高版本。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에 cmux 2.0.0 이상이 필요합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac には cmux 2.0.0 以降が必要です。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.legacyLinkTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This pairing link is outdated"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Kopplungslink ist veraltet"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce lien de jumelage est obsolète"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رابط الاقتران هذا قديم"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este enlace de vinculación está obsoleto"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此配對連結已過時"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此配对链接已过时"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 페어링 링크는 더 이상 지원되지 않습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペアリングリンクは古いため使えません"
+          }
+        }
+      }
+    },
+    "mobile.pairing.legacyLinkHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open cmux 2.0.0 or later on your Mac. Sign in with the same account on both devices, then click Allow on your Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffne cmux 2.0.0 oder neuer auf deinem Mac. Melde dich auf beiden Geräten mit demselben Konto an und klicke auf deinem Mac auf „Erlauben“."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrez cmux 2.0.0 ou une version ultérieure sur votre Mac. Connectez-vous au même compte sur les deux appareils, puis cliquez sur Autoriser sur votre Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتح cmux 2.0.0 أو إصدارًا أحدث على جهاز Mac. سجّل الدخول بالحساب نفسه على كلا الجهازين، ثم انقر على «السماح» على جهاز Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre cmux 2.0.0 o posterior en el Mac. Inicia sesión con la misma cuenta en ambos dispositivos y haz clic en Permitir en el Mac."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上開啟 cmux 2.0.0 或以上版本。在兩部裝置上登入同一個帳號，然後在 Mac 上按一下「允許」。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上打开 cmux 2.0.0 或更高版本。在两台设备上登录同一账号，然后在 Mac 上点按“允许”。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서 cmux 2.0.0 이상을 여세요. 두 기기에서 같은 계정으로 로그인한 다음 Mac에서 허용을 클릭하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で cmux 2.0.0 以降を開いてください。両方のデバイスで同じアカウントにサインインし、Mac で「許可」をクリックしてください。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

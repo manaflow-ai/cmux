@@ -73,6 +73,22 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
 /// when the Mac shows up. Used by the Workspaces empty state and the
 /// first-run setup. The Mac's switch lives in its Settings → Mobile.
 public struct ConnectMacSteps: View {
+    private static let requirement = String(
+        localized: "mobile.pairing.requirement",
+        defaultValue: "Your Mac needs cmux 2.0.0 or later.",
+        bundle: .module
+    )
+    public static let legacyLinkTitle = String(
+        localized: "mobile.pairing.legacyLinkTitle",
+        defaultValue: "This pairing link is outdated",
+        bundle: .module
+    )
+    public static let legacyLinkHelp = String(
+        localized: "mobile.pairing.legacyLinkHelp",
+        defaultValue: "Open cmux 2.0.0 or later on your Mac. Sign in with the same account on both devices, then click Allow on your Mac.",
+        bundle: .module
+    )
+
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var scaledMarker: CGFloat = 22
     // At accessibility sizes an SF Symbol can be wider than the entire
@@ -111,6 +127,17 @@ public struct ConnectMacSteps: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // A classic Mac's listener never appears in account discovery. Give the
+            // prerequisite under the heading, above the fold even on smaller phones.
+            if showsSteps && (approvals?.isEmpty ?? (onlineMac == nil)) {
+                Text(Self.requirement)
+                    .font(theme.type.rowSubtitle)
+                    .foregroundStyle(theme.colors.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("connect-mac.requirement")
+            }
             if showsSteps {
                 if onlineMac == nil, noMacsForAccount {
                     otherAccount
