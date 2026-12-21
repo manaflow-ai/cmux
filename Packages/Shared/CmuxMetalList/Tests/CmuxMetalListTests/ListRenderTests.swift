@@ -7,6 +7,8 @@ import ImageIO
 import Testing
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 /// One row with a rounded card, a dot and a truncated line of text: what the render test draws twice, once through
@@ -367,6 +369,46 @@ func goldenMatchesThisOS() -> Bool {
 
     @Test func symbolsRasterizeAtTheScreensScale() throws {
         let image = try #require(macSymbolImage(ListSymbol("chevron.down", pointSize: 10), 2))
+        #expect(image.width > 10 && image.height > 4)
+    }
+}
+#endif
+
+#if os(iOS)
+@Suite struct PhoneListViewTests {
+    @MainActor @Test func visibleRowsAreElementsWithRotorsActionsAndRename() throws {
+        let view = try #require(MetalListView(presenter: ListFixturePresenter(), motion: .none))
+        view.engine.backgroundLayout = false
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        view.layoutIfNeeded()
+        view.apply(ListFixture.make(count: 500).snapshot(), animated: false)
+        _ = view.engine.frame(at: 1)
+        // The scroll view's content is the list's height, so UIKit scrolls it.
+        #expect(abs(Double(view.scrollView.contentSize.height) - view.engine.contentHeight) < 0.5)
+        let rows = try #require(view.accessibilityElements as? [ListRowAccessibilityElement])
+        #expect(rows.count == view.engine.drawnRows.count)
+        #expect(!view.isAccessibilityElement)
+        #expect(view.accessibilityCustomRotors?.map(\.name).contains("Groups") == true)
+        let workspace = try #require(view.engine.drawnRows.first { $0.row?.kind == ListFixture.RowKind.workspace })
+        let element = try #require(rows.first { $0.rowID == workspace.id })
+        #expect(element.accessibilityTraits.contains(.button))
+        #expect(element.accessibilityCustomActions?.map(\.name).contains("Rename") == true)
+
+        var renamed: (String, CGRect)?
+        view.onRename = { renamed = ($0, $1) }
+        #expect(view.beginRename(workspace.id))
+        #expect(renamed?.0 == workspace.id)
+        #expect((renamed?.1.minY ?? -1) >= workspace.origin.y)
+        let hidden = view.engine.frame(at: 2).rows.first { $0.id == workspace.id }?.hidden
+        #expect(hidden?.contains(.text("title")) == true)
+        view.endRename()
+        #expect(view.engine.renamingID == nil)
+        // The view never takes focus by itself.
+        #expect(!view.canBecomeFirstResponder)
+    }
+
+    @Test func symbolsRasterizeAtTheScreensScale() throws {
+        let image = try #require(iosSymbolImage(ListSymbol("chevron.down", pointSize: 10), 3))
         #expect(image.width > 10 && image.height > 4)
     }
 }
