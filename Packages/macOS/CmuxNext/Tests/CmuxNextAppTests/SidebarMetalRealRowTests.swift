@@ -20,13 +20,13 @@ struct SidebarMetalRealRowTests {
         defer { subject.hostView.window?.close() }
         _ = subject.pose("groups")
         let list = subject.list
-        list.layoutSubtreeIfNeeded()
+        try SidebarMetalStuckFoldTests.settleHost(subject)
         let row = try #require(list.displayed.rows.first { if case .workspace = $0.key { true } else { false } })
 
         SidebarMetalList.force(list, true)
         let metal = try #require(list.metal, "the Metal list did not attach")
         // The Metal view takes its viewport in its own layout pass, which the app's run loop runs after the attach.
-        subject.hostView.layoutSubtreeIfNeeded()
+        try SidebarMetalStuckFoldTests.settleHost(subject)
         metal.flush()
         let template = metal.template(for: row.key, in: list)
         let frame = list.frame(for: row)

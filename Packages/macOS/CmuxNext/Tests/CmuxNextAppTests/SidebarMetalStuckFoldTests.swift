@@ -19,14 +19,17 @@ struct SidebarMetalStuckFoldTests {
         ListBenchAppearance.begin(look)
         _ = ListBenchAppearance.settle(look, view: subject.hostView)
         let list = subject.list
+        try Self.settleHost(subject)
         SidebarMetalList.force(list, true)
         let metal = try #require(list.metal, "the Metal list did not attach")
-        subject.hostView.layoutSubtreeIfNeeded()
+        try Self.settleHost(subject)
         metal.flush()
         _ = subject.pose("groups")
+        // The pose the bench's stills take before `collapsed`: the top group open at the top, its header stuck.
+        _ = subject.pose("pins")
         let stuckBefore = list.stuckHeader?.key
         _ = subject.pose("collapsed")
-        subject.hostView.layoutSubtreeIfNeeded()
+        try Self.settleHost(subject)
         metal.flush()
         report("now", list, metal, stuckBefore: stuckBefore)
         #expect(drawnTwice(list, metal).isEmpty, "rows drawn by their view and the Metal list at once")
@@ -34,6 +37,30 @@ struct SidebarMetalStuckFoldTests {
         metal.flush()
         report("settled", list, metal, stuckBefore: stuckBefore)
         #expect(drawnTwice(list, metal).isEmpty, "rows drawn by their view and the Metal list at once, settled")
+    }
+
+    /// Lays the bench window out the way its first display would: the sidebar's height comes from constraints on the
+    /// window's content, which a layout of the sidebar's own subtree does not resolve (its clip stayed 0 pt tall on
+    /// the fleet's test hosts). Fails, with the frames up to the window, when the clip still has no height.
+    static func settleHost(_ subject: SidebarListBenchSubject) throws {
+        let window = try #require(subject.hostView.window, "the bench window was not made")
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        // One turn of the run loop: AppKit's deferred layout and display pass for the window.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        subject.list.layoutSubtreeIfNeeded()
+        let clip = subject.list.enclosingScrollView?.contentView.frame ?? .zero
+        if clip.height <= 0 {
+            var chain: [String] = []
+            var view: NSView? = subject.list
+            while let next = view {
+                chain.append("\(type(of: next)) \(next.frame)")
+                view = next.superview
+            }
+            print("METALHOST window=\(window.frame) visible=\(window.isVisible) screen=\(window.screen != nil) chain=\(chain)")
+        }
+        try #require(clip.height > 0, "the bench window's list has no height")
     }
 
     /// The rows whose own view shows in the window while the Metal list draws them too.
