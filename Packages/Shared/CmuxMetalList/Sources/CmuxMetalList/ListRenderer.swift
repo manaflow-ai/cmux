@@ -324,11 +324,10 @@ final class ListRenderer {
             for index in range {
                 let glyph = display.glyphs[index]
                 let pen = place.point(SIMD2(Float(item.frame.minX) + glyph.x + dx, Float(item.frame.minY) + glyph.y + dy))
-                // The nearest quarter pixel, carried into the whole pixel (flooring would shift text left by up to a
-                // quarter pixel against CoreText).
-                let quarters = (pen.x * steps).rounded()
-                let whole = (quarters / steps).rounded(.down)
-                let subpixel = s == 1 ? min(ListGlyphAtlas.subpixelSteps - 1, Int(quarters - whole * steps)) : 0
+                // The quarter pixel the pen falls in; the atlas draws each quarter as CoreGraphics' default text
+                // drawing draws any position inside it (ListGlyphAtlas.rasterize).
+                let whole = pen.x.rounded(.down)
+                let subpixel = s == 1 ? min(ListGlyphAtlas.subpixelSteps - 1, Int(((pen.x - whole) * steps).rounded(.down))) : 0
                 guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel,
                                               lightInk: lightInk) else { continue }
                 let baseline = s == 1 ? pen.y.rounded() : pen.y
