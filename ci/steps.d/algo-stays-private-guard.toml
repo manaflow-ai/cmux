@@ -1,0 +1,29 @@
+# ci-guards.yml (workflow-guard-tests) private-algorithm boundary guard:
+# verifies no tracked Cargo.toml under cmux-tui/ or Native/ re-introduces or depends on
+# crates moved to the private platform repository.
+[step.algo-stays-private-guard]
+job = "linux"
+# reads_diff = false: pure-tree manifest scan over tracked Cargo.toml files under cmux-tui/ and Native/; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 60
+title = "Private-algorithm Cargo boundary guard"
+about = "run tests/test_algo_stays_private.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/algo-stays-private-guard.toml",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/**/Cargo.toml",
+  "Native/**/Cargo.toml",
+  "tests/test_algo_stays_private.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_algo_stays_private.py
+'''

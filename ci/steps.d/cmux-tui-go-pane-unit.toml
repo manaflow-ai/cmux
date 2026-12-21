@@ -1,0 +1,25 @@
+# cmux-tui.yml (go-pane) Go pane SDK test suite: runs `go test -race -count=1 ./...`
+# under cmux-tui/bindings/go-pane directly in the step-table linux job and land gates.
+[step.cmux-tui-go-pane-unit]
+job = "linux"
+# reads_diff = false: pure-tree stdlib Go test suite under cmux-tui/bindings/go-pane; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 240
+title = "cmux-tui Go pane SDK race tests"
+about = "run go test -race -count=1 ./... under cmux-tui/bindings/go-pane (cmux-tui.yml go-pane)"
+needs = ["go"]
+inputs = [
+  "ci/steps.d/cmux-tui-go-pane-unit.toml",
+  "cmux-tui/bindings/go-pane/**",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+(cd cmux-tui/bindings/go-pane && go test -race -count=1 ./...)
+'''

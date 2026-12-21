@@ -1,0 +1,40 @@
+# ci-guards.yml (workflow-guard-cli-scripts) nightly cmux-tui client resolution and tree-match
+# shell suites: runs test_ci_resolve_cmux_tui_client_commit.sh and test_nightly_require_app_cmux_tui_tree.sh
+# directly in the step-table linux job and land gates.
+[step.nightly-client-commit-unit]
+job = "linux"
+# reads_diff = false: pure-tree shell suites using isolated temp git repos and nightly-step contract checks; never reads PR git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 180
+title = "Nightly cmux-tui client commit and tree-match unit tests"
+about = "run test_ci_resolve_cmux_tui_client_commit.sh and test_nightly_require_app_cmux_tui_tree.sh from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/nightly-client-commit-unit.toml",
+  ".github/workflows/nightly.yml",
+  "scripts/ci/resolve-cmux-tui-client-commit.sh",
+  "scripts/ci/cmux_tui_tree_key.py",
+  "scripts/ci/ci_process_tree.py",
+  "scripts/ci/app_client_contract.py",
+  "scripts/ci/nightly-steps/require-app-cmux-tui-tree.sh",
+  "scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh",
+  "scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh",
+  "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh",
+  "scripts/ci/nightly-steps/resolve-tree-pending.sh",
+  "scripts/cmux-next/request-nightly-next.sh",
+  "scripts/cmux-next/tests/lib/git-fixture.sh",
+  "tests/test_ci_resolve_cmux_tui_client_commit.sh",
+  "tests/test_nightly_require_app_cmux_tui_tree.sh",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+bash tests/test_ci_resolve_cmux_tui_client_commit.sh
+bash tests/test_nightly_require_app_cmux_tui_tree.sh
+'''

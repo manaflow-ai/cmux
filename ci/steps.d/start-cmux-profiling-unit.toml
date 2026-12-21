@@ -1,0 +1,28 @@
+# ci-guards.yml (workflow-guard-cli-scripts) profiling CLI shell suite:
+# runs tests/test_start_cmux_profiling.sh directly in the step-table linux job and land gates
+# with tight profiling-script inputs (decoupled from nightly.yml edits).
+[step.start-cmux-profiling-unit]
+job = "linux"
+# reads_diff = false: pure-tree shell unittest suite over Resources/bin/start-cmux-profiling and submit-cmux-profile; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "start-cmux-profiling CLI unit tests"
+about = "run tests/test_start_cmux_profiling.sh from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/start-cmux-profiling-unit.toml",
+  "Resources/bin/start-cmux-profiling",
+  "Resources/bin/submit-cmux-profile",
+  "tests/test_start_cmux_profiling.sh",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+bash tests/test_start_cmux_profiling.sh
+'''
