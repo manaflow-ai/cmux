@@ -44,6 +44,7 @@ touch "$1/compiled.o"
         for name in ("check-release-compile.sh", "check-cmux-scheme-compile.sh"):
             self.write_executable(scripts / name, build)
         self.write_executable(scripts / "check-app-personalities.sh", "#!/bin/bash\n")
+        self.write_executable(self.workspace / "scripts/verify-bundle-load-commands.sh", "#!/bin/bash\n")
         # The DEV app's NIGHTLY parts (#80238) fetch and build engines; these tests pin the compile's
         # placement, so a stub stands in for them.
         self.write_executable(scripts / "dev-product-components.sh", "#!/bin/bash\n")
