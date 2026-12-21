@@ -75,7 +75,7 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
     public var typingOutsideFocusedTerminal = false
     /// The key window's first responder is an any-content pane whose helper app the person lets take cmux's shortcuts
     /// (`RemoteLayerPaneSession.takesShortcuts`): a key bound to a cmux action goes to that app instead of running
-    /// (HelperPaneKeys.takes).
+    /// (`HelperPaneKeys.takes`).
     public var helperTakesShortcuts = false
 
     public init(hasMarkedText: Bool = false, terminalCopyMode: Bool = false,

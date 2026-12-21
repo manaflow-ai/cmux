@@ -69,10 +69,10 @@ import Testing
     /// A pane whose app does not take them is none the router hands a key to.
     @Test func aPaneThatDoesNotTakeThemSetsNoFact() {
         let (window, _) = Self.window(taking: false)
-        #expect(KeyRouter.helperTakingShortcuts(in: window) == nil)
-        #expect(KeyRouter.helperTakingShortcuts(in: nil) == nil)
+        #expect(HelperPaneKeys.taking(in: window) == nil)
+        #expect(HelperPaneKeys.taking(in: nil) == nil)
         window.makeFirstResponder(nil)
-        #expect(KeyRouter.helperTakingShortcuts(in: window) == nil)
+        #expect(HelperPaneKeys.taking(in: window) == nil)
         window.close()
     }
 
@@ -92,12 +92,12 @@ import Testing
     /// Quit runs as it does with the hand-over off, and so does every other kept key.
     @Test(arguments: kept) func quitAndTheWindowsOwnStateStayWithCmux(_ key: Key) throws {
         #expect(try Helper.decision(key, facts: Self.taking) == Helper.decision(key), "the hand-over changed what \(key) does")
-        #expect(KeyRouter.helperKeptActions == ["quit", "toggleFullScreen", "showHideAllWindows"])
+        #expect(HelperPaneKeys.keptActions == ["quit", "toggleFullScreen", "showHideAllWindows"])
         // Whatever key each kept action has, the helper pane never takes it; any other action's it does.
         let focus = Helper.focus(tab: "local-page:remote-layer:A1B2")
-        for id in KeyRouter.helperKeptActions.sorted(by: { $0.rawValue < $1.rawValue }) + ["closeTab"] {
+        for id in HelperPaneKeys.keptActions.sorted(by: { $0.rawValue < $1.rawValue }) + ["closeTab"] {
             let candidate = KeyRouter.Candidate(id: id, tier: .system, source: .registry(argument: nil))
-            let kept = KeyRouter.helperKeptActions.contains(id)
+            let kept = HelperPaneKeys.keptActions.contains(id)
             #expect(HelperPaneKeys.takes(candidate, focus: focus, facts: Self.taking) == !kept, "the helper app \(kept ? "took" : "did not get") \(id)")
         }
         guard key.name == "Cmd-Q" else { return }
@@ -111,9 +111,9 @@ import Testing
     /// The fact follows the keyboard: with it in the pane the app has them, with it anywhere else it does not.
     @Test func theFactIsThePaneWithTheKeyboard() {
         let (window, pane) = Self.window(taking: true)
-        #expect(KeyRouter.helperTakingShortcuts(in: window) === pane)
+        #expect(HelperPaneKeys.taking(in: window) === pane)
         window.makeFirstResponder(nil)
-        #expect(KeyRouter.helperTakingShortcuts(in: window) == nil)
+        #expect(HelperPaneKeys.taking(in: window) == nil)
         window.close()
     }
 
@@ -121,19 +121,18 @@ import Testing
 
     @Test func optionCommandReturnGivesThemBackAndNeverReachesTheApp() throws {
         let (window, pane) = Self.window(taking: true)
-        let router = KeyRouter(registry: PageFirstKeysTests.sharedRegistry)
-        #expect(router.returnsHelperShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
+        #expect(HelperPaneKeys.returnsShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
         #expect(pane.returns == 1)
         #expect(pane.keys == 0)
-        #expect(KeyRouter.helperTakingShortcuts(in: window) == nil)
+        #expect(HelperPaneKeys.taking(in: window) == nil)
         // A second press, or the key's repeat, is still cmux's: it never reaches the app.
-        #expect(router.returnsHelperShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
+        #expect(HelperPaneKeys.returnsShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
         #expect(pane.returns == 1)
         #expect(pane.keys == 0)
         // The keypad's Enter is the same key.
         let (other, second) = Self.window(taking: true)
         let enter = Key(name: "Opt-Cmd-Enter", characters: "\u{3}", keyCode: 76, modifiers: [.command, .option])
-        #expect(router.returnsHelperShortcuts(try PageFirstKeysTests.event(enter), in: other))
+        #expect(HelperPaneKeys.returnsShortcuts(try PageFirstKeysTests.event(enter), in: other))
         #expect(second.returns == 1)
         other.close()
         window.close()
@@ -154,14 +153,14 @@ import Testing
 
     @Test(arguments: shortcuts + more + kept) func noOtherKeyGivesThemBack(_ key: Key) throws {
         let (window, pane) = Self.window(taking: true)
-        #expect(!KeyRouter(registry: PageFirstKeysTests.sharedRegistry).returnsHelperShortcuts(try PageFirstKeysTests.event(key), in: window))
+        #expect(!HelperPaneKeys.returnsShortcuts(try PageFirstKeysTests.event(key), in: window))
         #expect(pane.returns == 0)
         window.close()
     }
 
     @Test func theReturnKeyElsewhereIsNotTaken() throws {
         let (window, pane) = Self.window(taking: false)
-        #expect(!KeyRouter(registry: PageFirstKeysTests.sharedRegistry).returnsHelperShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
+        #expect(!HelperPaneKeys.returnsShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
         #expect(pane.returns == 0)
         window.close()
     }
