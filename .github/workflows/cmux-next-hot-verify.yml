@@ -392,6 +392,11 @@ jobs:
               echo "hot verify plan: the NEXT nightly's commit is not readable here; against the merge base" >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
+          # Prefetch each planned revision's cmux-tui-tree-inputs.txt blob into the blob-less checkout so
+          # cmux_tui_tree_key.py (which disables lazy fetch globally) finds it locally even when the PR edits it.
+          for rev in "$HEAD_SHA" ${base[1]+"${base[1]}"}; do
+            timeout 30 git cat-file blob "$rev:scripts/cmux-next/cmux-tui-tree-inputs.txt" >/dev/null 2>&1 || true
+          done
           status=0
           # 600 s, the plan's budget in the job comment above: at 300 s cmux#79007's plan was cut off (exit 124,
           # run 48556686726, 2026-12-10) and its cmux/ui-proof sat pending for 8 h with no look and nothing red.
