@@ -11,6 +11,40 @@ use cmux_conversation::{Op, Part};
 
 use crate::state::OutboxEntry;
 
+/// A delayed report belongs to its original session and cannot cover
+/// the reply to a different foreground turn. The owner dedupes a
+/// replay (including across host upgrades) by this exact key.
+pub(crate) const BACKGROUND_REPLY: &str = "turn:optchat:background:";
+
+/// The host handles a refused scheduled notice separately from a reply.
+pub(crate) const SCHEDULED_NOTICE: &str = "scheduled-";
+
+/// A recovered Pi result and its subsequent delivery attempts
+/// name the same work. Keep them separate from progress updates.
+pub(crate) fn pi_result(key: &str) -> bool {
+    delivery_origin(key).starts_with("pi-result-")
+}
+
+pub(crate) fn delivery_origin(key: &str) -> &str {
+    key.strip_prefix("delivery-").map_or(key, |suffix| {
+        suffix
+            .split_once('-')
+            .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(suffix, |(_, origin)| origin)
+    })
+}
+
+fn needs_own_delivery(entry: &OutboxEntry) -> bool {
+    let key = &entry.idempotency_key;
+    entry
+        .coverage
+        .as_ref()
+        .is_some_and(|post| post.progress_turn.is_none())
+        || key.starts_with(BACKGROUND_REPLY)
+        || key.starts_with(SCHEDULED_NOTICE)
+        || pi_result(key)
+}
+
 /// The longest wait between two tries of one refused message.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -31,6 +65,15 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
     while i + 1 < entries.len() {
         let mergeable = !entries[i].attempted
             && !entries[i + 1].attempted
+            // One acknowledgement must never erase a different turn's
+            // progress or stand in for a separately retained final.
+            && entries[i].coverage == entries[i + 1].coverage
+            && entries[i].reopened == entries[i + 1].reopened
+            // A preview completion replaces that post's entire body.
+            && entries[i].previews_until.is_none()
+            && entries[i + 1].previews_until.is_none()
+            && !needs_own_delivery(&entries[i])
+            && !needs_own_delivery(&entries[i + 1])
             && entries[i].pending_media.is_empty()
             && entries[i + 1].pending_media.is_empty()
             && entries[i].conversation == entries[i + 1].conversation

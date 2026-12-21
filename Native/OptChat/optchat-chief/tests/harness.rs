@@ -250,6 +250,73 @@ fn a_codex_turn_sends_the_view_first_and_the_messages_last_with_no_marker_and_no
 }
 
 #[test]
+fn a_recovered_tool_is_never_reissued_for_a_claude_cache_error() {
+    for error in [
+        MARKER_LIMIT,
+        "a ttl='1h' cache_control block must not come after a ttl='5m' cache_control block",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = settings(dir.path());
+        let script: Script = Box::new(move |turn, blocks| {
+            if turn > 0 {
+                return default_script()(turn, blocks);
+            }
+            vec![
+                json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+                update(
+                    "tool_call",
+                    json!({"toolCallId":"job","title":"Bash","status":"in_progress","rawInput":{"command":"run-once"}}),
+                ),
+                update(
+                    "tool_call_update",
+                    json!({"toolCallId":"job","status":"completed","rawOutput":"receipt-477"}),
+                ),
+                json!({"dir": "mux", "kind": "turn_error", "msg": {"error":error}}),
+            ]
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut h = Harness::configured(
+            dir,
+            script,
+            owner(),
+            cfg,
+            Arc::new(move |line| {
+                if line.contains("gap before cache failure") {
+                    let _ = tx.send(());
+                }
+            }),
+        );
+        h.agents.hold(true);
+        {
+            let mut inner = h.agents.inner.lock().unwrap();
+            inner.system_prompts = true;
+            inner.answer_error = Some(error.to_owned());
+            inner.events_error = Some("gap before cache failure".into());
+        }
+        fill(&h.chat, 1200);
+        h.connect();
+        h.say("user_local", "run one job");
+        h.step_to_prompts(1);
+        h.agents.push_events("s1", vec![]);
+        rx.recv_timeout(WAIT).expect("the reader observed the gap");
+        h.agents.inner.lock().unwrap().events_error = None;
+        h.agents.hold(false);
+        h.settle();
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(markers(&sans_now(&inner.prompts[0])).len(), 3);
+        assert_eq!(inner.prompt_ids.len(), 1, "replayed after {error}");
+        drop(inner);
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(k, v)| k == "echo" && v.contains("receipt-477"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn a_four_breakpoint_refusal_reruns_the_turn_without_the_marker_and_later_turns_skip_it() {
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = lines.clone();

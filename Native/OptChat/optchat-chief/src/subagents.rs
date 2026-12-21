@@ -566,6 +566,7 @@ fn starting_status(plan: &SpawnPlan) -> String {
 }
 
 pub struct Spawner {
+    caller_session: Option<String>,
     chat: Arc<OptChat>,
     agents: Arc<dyn AgentPort>,
     settings: SubagentSettings,
@@ -633,6 +634,7 @@ pub struct Spawner {
 impl Clone for Spawner {
     fn clone(&self) -> Self {
         Self {
+            caller_session: self.caller_session.clone(),
             chat: self.chat.clone(),
             agents: self.agents.clone(),
             settings: self.settings.clone(),
@@ -672,6 +674,7 @@ impl Spawner {
         log: crate::brain::Log,
     ) -> Spawner {
         Spawner {
+            caller_session: None,
             chat,
             agents,
             settings,
@@ -1214,6 +1217,7 @@ impl Spawner {
     }
 
     fn to_brain(&self, input: Input) -> Result<(), String> {
+        let input = input.for_turn_session(self.caller_session.as_deref());
         self.tx
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2405,6 +2409,12 @@ impl Spawner {
 }
 
 impl Orchestrator for Spawner {
+    fn for_turn_session(&self, session: &str) -> Option<Arc<dyn Orchestrator>> {
+        let mut bound = self.clone();
+        bound.caller_session = Some(session.to_owned());
+        Some(Arc::new(bound))
+    }
+
     fn turn_gate(&self, tool: &str, input: &Value) -> Result<(), String> {
         let (reply, answer) = channel();
         self.to_brain(Input::TurnGate {
@@ -2760,7 +2770,21 @@ impl Orchestrator for Spawner {
             .map_err(|_| "the Chief host is stopping".to_owned())?
     }
 
+    fn stop_session(&self, session: &str) -> Result<String, String> {
+        let (reply, answer) = channel();
+        self.to_brain(Input::StopSession {
+            session: session.to_owned(),
+            reply,
+        })?;
+        answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())?
+    }
+
     fn stop_turn(&self) -> Result<String, String> {
+        if let Some(session) = &self.caller_session {
+            return self.stop_session(session);
+        }
         let (reply, answer) = channel();
         self.to_brain(Input::StopTurn { reply })?;
         answer

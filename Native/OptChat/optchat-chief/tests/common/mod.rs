@@ -143,6 +143,8 @@ pub struct Owner {
     /// a reused key with the same text replays (posts nothing), with other
     /// text it is refused with `idempotency_conflict`.
     pub ledger: Option<BTreeMap<String, String>>,
+    /// A cloud owner can journal definitive key refusals too.
+    pub refused_keys: Option<BTreeMap<String, String>>,
     /// Rejections for the next `read_cursor.set` ops, in order (None: accept).
     pub cursor_rejects: VecDeque<Option<String>>,
     /// Attachment bytes (base64) by (hash, variant), and every read: (hash, variant, bytes).
@@ -455,8 +457,24 @@ impl ConversationPort for FakeDaemon {
                     .insert("agent_mux".into(), *seq);
                 Ok(None)
             }
-            Op::MessageSend { parts, .. } => {
+            Op::MessageSend {
+                parts,
+                client_msg_id,
+                ..
+            } => {
+                // The production conversation reducer checks the identity
+                // even when this harness synthesizes the resulting message.
+                assert_eq!(
+                    key, client_msg_id,
+                    "owner would reject invalid_client_msg_id"
+                );
+                if let Some(reason) = owner.refused_keys.as_ref().and_then(|r| r.get(key)) {
+                    return Err(OpError::Rejected(reason.clone()));
+                }
                 if let Some(Some(reason)) = owner.rejects.pop_front() {
+                    if let Some(journal) = owner.refused_keys.as_mut() {
+                        journal.insert(key.to_owned(), reason.clone());
+                    }
                     return Err(OpError::Rejected(reason));
                 }
                 let text = match &parts[0] {
@@ -594,6 +612,10 @@ pub struct Agents {
     /// `end_session` fails with this error while set, and ends nothing (acpmux refusing a
     /// purge: an unreadable chat "may be a fork").
     pub end_error: Option<String>,
+    pub conditional_busy: bool,
+    pub retained_work: bool,
+    pub legacy_close: bool,
+    pub before_second_read: Option<(String, usize, Vec<Value>)>,
     /// Each session's system prompt when it started: the text its preset
     /// carried (acpmux `systemPrompt`), None without one.
     pub systems: Vec<Option<String>>,
@@ -610,6 +632,7 @@ pub struct Agents {
     pub probed: Vec<String>,
     pub prompt_ids: Vec<String>,
     pub events: BTreeMap<String, Vec<AcpmuxEvent>>,
+    pub finished_output: BTreeMap<(String, u64, String), String>,
     pub ended: Vec<String>,
     /// `prompt <session>` and `end <session>`, in the order they ran.
     pub calls: Vec<String>,
@@ -622,13 +645,21 @@ pub struct Agents {
     pub lose_always: bool,
     /// `events` fails with this error while set.
     pub events_error: Option<String>,
+    /// Commit a prefix in the orphan fold before the next page fails.
+    pub fail_fold_after: Option<u64>,
+    pub yield_fold_after: Option<u64>,
+    pub saved_fold: Option<(u64, Box<optchat_chief::fold::TurnFold>)>,
+    pub failed_event_reads: usize,
+    pub history_reads: Vec<(String, u64)>,
     /// Sessions whose turn was cancelled, in order.
     pub cancels: Vec<String>,
+    pub exact_stops: Vec<(String, String)>,
     /// Sessions whose running background processes were ended
     /// (`_acpmux/process/kill` of each), in order.
     pub killed_processes: Vec<String>,
     /// Queued prompts taken out (`_acpmux/queue_remove`): (session, prompt id).
     pub removed_queued: Vec<(String, String)>,
+    pub already_dequeued: bool,
     /// The next prompt's answer (default `{"stopReason": "end_turn"}`), used once.
     pub answer: Option<Value>,
     /// The next prompt fails with this JSON-RPC error message, used once
@@ -642,6 +673,9 @@ pub struct Agents {
     /// The next this many `cancel` calls are recorded but change nothing
     /// (a cancel that reached acpmux before the prompt did).
     pub ignore_cancels: usize,
+    // An adopted host normally finishes before the next history read.
+    // Set this to model an acknowledged cancel with work still running.
+    pub delay_recovered_stop: bool,
     /// The next `cancel` calls are recorded and fail with these texts, one
     /// each, in order (acpmux refused the cancel).
     pub cancel_errors_once: std::collections::VecDeque<String>,
@@ -676,9 +710,12 @@ pub struct Agents {
     /// The harness acpmux reports a new session on (`session`); None: the
     /// one the spec asked for.
     pub session_harness: Option<String>,
+    pub session_state_seq: u64,
+    pub delay_recovery_catalog: bool,
     /// The status `session` reports per session id; without one, `idle`
     /// once the session's last turn answered or lost its link, else `running`.
     pub session_status: BTreeMap<String, String>,
+    pub fail_status_once: bool,
     /// Sessions whose last turn answered or lost its link.
     pub turn_over: std::collections::BTreeSet<String>,
     /// Every folder the host trusted (`acp.trust.set`, level trusted).
@@ -688,6 +725,9 @@ pub struct Agents {
     /// Allows are refused as acpmux refuses them from anyone but the
     /// person's app; a deny or a cancel still counts.
     pub refuse_allows: bool,
+    pub reject_answers: usize,
+    pub guard_text: bool,
+    pub checked_interrupts: usize,
     /// Every `_acpmux/prewarm` hint: (harness, preset, cwd).
     pub prewarms: Vec<(String, Option<String>, std::path::PathBuf)>,
     /// Every `set_mode`: (session, mode id, prompts sent before it).
@@ -1022,7 +1062,16 @@ impl AgentPort for FakeAgents {
             inner.prompts.len() - 1
         };
         self.changed.notify_all();
-        self.append_events(session, (self.script)(turn, &blocks));
+        let mut events = (self.script)(turn, &blocks);
+        // Like acpmux, echo the submitted promptId on the scripted
+        // foreground start. Preserve explicit IDs (including null)
+        // for other turns that race the submitted one.
+        if let Some(start) = events.iter_mut().find(|e| {
+            e["dir"] == "mux" && e["kind"] == "turn_started" && e["msg"].get("promptId").is_none()
+        }) {
+            start["msg"]["promptId"] = Value::String(prompt_id.to_owned());
+        }
+        self.append_events(session, events);
         let me = self.me.upgrade().expect("alive");
         let session = session.to_owned();
         std::thread::spawn(move || {
@@ -1106,10 +1155,79 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
+    fn completed_output(&self, session: &str, start: u64, path: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .finished_output
+            .get(&(session.into(), start, path.into()))
+            .cloned()
+    }
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        pass: optchat_chief::acpmux::HistoryPass,
+        progress: &mut optchat_chief::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut optchat_chief::fold::TurnFold, &[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        // Match the continuing read in acpmux/recovery.rs. The pending
+        // RPC supplies the suffix, with only its saved TurnFold for context.
+        if matches!(pass, optchat_chief::acpmux::HistoryPass::Fold) {
+            let (saved, cut) = {
+                let mut a = self.inner.lock().unwrap();
+                (a.saved_fold.take(), a.yield_fold_after.take())
+            };
+            if let Some((cursor, prior)) = saved {
+                *progress = *prior;
+                visit(progress, &self.events(session, cursor)?);
+                return Ok(());
+            }
+            if let Some(cut) = cut {
+                let events = self.events(session, after)?;
+                let n = events.partition_point(|e| e.seq <= cut);
+                visit(progress, &events[..n]);
+                self.inner.lock().unwrap().saved_fold =
+                    Some((cut, Box::new(std::mem::take(progress))));
+                return Err("events: waiting for an adoption page".into());
+            }
+        }
+        let events = self.events(session, after)?;
+        let cut = self.inner.lock().unwrap().fail_fold_after;
+        if matches!(pass, optchat_chief::acpmux::HistoryPass::Fold)
+            && let Some(cut) = cut
+        {
+            let n = events.partition_point(|e| e.seq <= cut);
+            visit(progress, &events[..n]);
+            return Err("events: lost the next recovery page".to_owned());
+        }
+        visit(progress, &events);
+        Ok(())
+    }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
-        let inner = self.inner.lock().unwrap();
-        if let Some(e) = &inner.events_error {
-            return Err(e.clone());
+        let successor = {
+            let mut a = self.inner.lock().unwrap();
+            a.history_reads.push((session.to_owned(), after));
+            if let Some((id, n, _)) = &mut a.before_second_read
+                && id == session
+            {
+                *n += 1;
+                if *n == 2 {
+                    a.before_second_read.take().map(|(_, _, events)| events)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(events) = successor {
+            self.append_events(session, events);
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(e) = inner.events_error.clone() {
+            inner.failed_event_reads += 1;
+            return Err(e);
         }
         if let (Some(made), Some(here)) = (inner.session_daemons.get(session), &inner.daemon)
             && made != here
@@ -1124,6 +1242,78 @@ impl AgentPort for FakeAgents {
             .filter(|e| e.seq > after)
             .cloned()
             .collect())
+    }
+
+    fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.legacy_close
+            && !inner.conditional_busy
+            && inner
+                .events
+                .get(session)
+                .and_then(|events| events.last())
+                .map_or(0, |e| e.seq)
+                == revision
+            && inner
+                .session_status
+                .get(session)
+                .map_or_else(|| !inner.turn_over.contains(session), |s| s == "running")
+        {
+            inner.cancels.push(session.to_owned());
+            inner
+                .session_status
+                .insert(session.to_owned(), "idle".into());
+        }
+        Ok(())
+    }
+
+    fn retire_session(
+        &self,
+        session: &str,
+        after: u64,
+    ) -> Result<optchat_chief::acpmux::Retirement, String> {
+        use optchat_chief::acpmux::Retirement;
+        if self.end_moved_if_idle(session, after)? {
+            return Ok(Retirement::Closed);
+        }
+        Ok(if self.inner.lock().unwrap().retained_work {
+            Retirement::Retained
+        } else {
+            Retirement::Busy
+        })
+    }
+
+    fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.legacy_close {
+                return Err("conditional session close unavailable".into());
+            }
+            if inner.conditional_busy
+                || inner
+                    .session_status
+                    .get(session)
+                    .is_some_and(|s| matches!(s.as_str(), "running" | "waiting" | "starting"))
+            {
+                return Ok(false);
+            }
+        }
+        if self
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get(session)
+            .and_then(|events| events.last())
+            .is_some_and(|e| e.seq != after)
+        {
+            return Ok(false);
+        }
+        match self.end_session(session) {
+            Ok(()) => Ok(true),
+            Err(e) if e == "busy" => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {
@@ -1199,6 +1389,13 @@ impl AgentPort for FakeAgents {
             ))
     }
 
+    fn recovery_catalog(&self, _session: &str, _harness: &str) -> Result<Value, String> {
+        if self.inner.lock().unwrap().delay_recovery_catalog {
+            return Err("catalog temporarily unavailable".to_owned());
+        }
+        self.harness_catalog()
+    }
+
     fn harness_catalog_on(&self, peer: Option<&str>) -> Result<Value, String> {
         match peer {
             Some(name) => self
@@ -1224,6 +1421,16 @@ impl AgentPort for FakeAgents {
             .unwrap_or_else(|| json!({"harnesses": []})))
     }
 
+    fn recovery_session(
+        &self,
+        id: &str,
+    ) -> Result<Option<cmux_chief::acp::SessionSummary>, String> {
+        if std::mem::take(&mut self.inner.lock().unwrap().fail_status_once) {
+            return Err("session status timed out".into());
+        }
+        self.session(id)
+    }
+
     fn session(&self, id: &str) -> Result<Option<cmux_chief::acp::SessionSummary>, String> {
         let inner = self.inner.lock().unwrap();
         let Some(n) = id.strip_prefix('s').and_then(|n| n.parse::<usize>().ok()) else {
@@ -1246,7 +1453,7 @@ impl AgentPort for FakeAgents {
         });
         Ok(Some(serde_json::from_value(json!({
             "sessionId": id, "name": spec.name, "harness": harness, "cwd": spec.cwd, "status": status,
-            "tags": spec.tags,
+            "tags": spec.tags, "stateSeq": inner.session_state_seq,
         })).unwrap()))
     }
 
@@ -1273,6 +1480,10 @@ impl AgentPort for FakeAgents {
         option: Option<&str>,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
+        if inner.reject_answers > 0 {
+            inner.reject_answers -= 1;
+            return Err("permission response unavailable".into());
+        }
         if inner.refuse_allows && option.is_some_and(|o| o.starts_with("allow")) {
             return Err("approve this on the Mac app: allowing a permission is accepted only from the cmux app, never from the CLI, a script or an agent".into());
         }
@@ -1291,6 +1502,31 @@ impl AgentPort for FakeAgents {
         blocks: Vec<Value>,
         prompt_id: &str,
     ) -> Result<optchat_chief::acpmux::SteerWait, String> {
+        self.fake_steer(session, blocks, prompt_id, false)
+    }
+    fn start_targeted_steer(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        target: &str,
+    ) -> Result<optchat_chief::acpmux::SteerWait, String> {
+        let matches = self
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get(session)
+            .and_then(|events| {
+                events.iter().rev().find(|e| {
+                    e.dir == "mux"
+                        && matches!(e.kind.as_str(), "turn_started" | "turn_end" | "turn_error")
+                })
+            })
+            .is_some_and(|e| e.kind == "turn_started" && e.msg["promptId"] == target);
+        if !matches {
+            return Err("steer.unavailable".into());
+        }
         self.fake_steer(session, blocks, prompt_id, false)
     }
 
@@ -1359,7 +1595,7 @@ impl AgentPort for FakeAgents {
         inner
             .removed_queued
             .push((session.to_owned(), prompt_id.to_owned()));
-        Ok(true)
+        Ok(!inner.already_dequeued)
     }
 
     fn kill_processes(&self, session: &str) -> Result<usize, String> {
@@ -1369,6 +1605,60 @@ impl AgentPort for FakeAgents {
             .killed_processes
             .push(session.to_owned());
         Ok(1)
+    }
+
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.guard_text {
+                inner.checked_interrupts += 1;
+                return Ok(false);
+            }
+        }
+        if original {
+            self.cancel(session).map(|()| true)
+        } else {
+            self.interrupt_text(session, revision).map(|()| false)
+        }
+    }
+
+    fn stop_admitted(&self, session: &str, prompt: &str) -> Result<(), String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .exact_stops
+            .push((session.to_owned(), prompt.to_owned()));
+        let hit = self
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get(session)
+            .and_then(|events| {
+                events.iter().rev().find(|e| {
+                    e.dir == "mux"
+                        && matches!(e.kind.as_str(), "turn_started" | "turn_end" | "turn_error")
+                })
+            })
+            .is_some_and(|event| event.kind == "turn_started" && event.msg["promptId"] == prompt);
+        if hit {
+            return self.cancel_for_recovery(session);
+        }
+        Ok(())
+    }
+
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        let ignored = self.inner.lock().unwrap().ignore_cancels > 0;
+        self.cancel(session)?;
+        let mut inner = self.inner.lock().unwrap();
+        if !ignored
+            && !inner.delay_recovered_stop
+            && let Some(status) = inner.session_status.get_mut(session)
+            && matches!(status.as_str(), "running" | "waiting" | "starting")
+        {
+            *status = "idle".into();
+        }
+        Ok(())
     }
 
     fn cancel(&self, session: &str) -> Result<(), String> {
@@ -1520,7 +1810,11 @@ impl Harness {
 
     /// Both owners connected.
     pub fn connect(&mut self) {
-        self.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        self.connect_with(Vec::new());
+    }
+
+    pub fn connect_with(&mut self, sessions: Vec<cmux_chief::acp::SessionSummary>) {
+        self.brain.step(Input::from(AgentEvent::Up(sessions)));
         self.connect_home();
     }
 

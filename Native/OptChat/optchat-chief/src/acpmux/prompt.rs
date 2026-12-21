@@ -41,7 +41,15 @@ impl Acpmux {
 
     /// Publish only a fully initialized, watched client. Serialize registration
     /// with this snapshot so a new prompt never waits on its own connection.
-    pub(super) fn link_up(&self, client: Arc<RpcClient>) {
+    pub(super) fn link_up(
+        &self,
+        client: Arc<RpcClient>,
+        stop_if_idle: bool,
+        interrupt_text: bool,
+        prompt_controls: super::PromptControls,
+        resume: bool,
+        profiles: Arc<super::profiles::Profiles>,
+    ) {
         let mut routes = self
             .turns
             .lock()
@@ -50,7 +58,17 @@ impl Acpmux {
         *self
             .client
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(client);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(super::ActiveClient {
+            profile_epoch: Default::default(),
+            rpc: client,
+            profiles,
+            stop_if_idle,
+            interrupt_text,
+            prompt_controls,
+            resume,
+            listening: Default::default(),
+            stopped_during_recovery: Default::default(),
+        });
         routes.retain(|_, route| {
             if let Some(tx) = &route.follow {
                 // Resume from the stream cursor, including events written
@@ -97,6 +115,7 @@ impl Acpmux {
             routes.insert(
                 session.to_owned(),
                 TurnRoute {
+                    origin: Arc::downgrade(&client),
                     tx: signals.clone(),
                     spoke: false,
                     follow: follow.then_some(tx),

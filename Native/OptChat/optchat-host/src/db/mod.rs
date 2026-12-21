@@ -545,6 +545,25 @@ impl Db {
         state_prefix(&self.conn, prefix)
     }
 
+    /// Match literal keys within just the portion cut from the new delta.
+    pub(crate) fn logged_range(
+        &self,
+        range: std::ops::Range<u64>,
+        prefix: &str,
+    ) -> io::Result<Vec<u64>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT id FROM messages WHERE id >= ?1 AND id < ?2
+             AND substr(conv_msg, 1, length(?3)) = ?3 ORDER BY id",
+            )
+            .map_err(sql)?;
+        let rows = stmt
+            .query_map(params![range.start, range.end, prefix], |r| r.get(0))
+            .map_err(sql)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(sql)
+    }
+
     /// The log id of the message logged with key `key` (`<conversation>#<seq>`).
     pub fn logged_id(&self, key: &str) -> Option<u64> {
         self.conn

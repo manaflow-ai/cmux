@@ -9,6 +9,9 @@
 //! (`OptChat::append_with`). The old `host.json` is read into the database
 //! once (see `StateFile::attach`).
 
+mod carry;
+pub use carry::LegacyRelayCheck;
+
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -37,6 +40,109 @@ pub fn fold_write(session: &str, after: u64) -> StateWrite {
     (fold_key(session), Some(after.to_string()))
 }
 
+/// Only a cursor, never shell output. Keep this outside FOLD_PREFIX so
+/// crash recovery cannot mistake it for another interrupted session.
+pub(crate) fn terminal_key(session: &str) -> String {
+    format!("fold-terminal/{session}")
+}
+
+/// A command may have started before any output or terminal ID arrived.
+pub(crate) fn active_key(session: &str) -> String {
+    format!("fold-active/{session}")
+}
+
+/// A live probe may see a command before the orphan reader can
+/// commit its page. Never use this as a replay or completion cursor.
+pub(crate) fn observed_work_key(session: &str) -> String {
+    format!("observed-work/{session}")
+}
+
+pub(crate) fn uncommitted_work(chat: &OptChat, session: &str) -> bool {
+    match chat.state(&observed_work_key(session)) {
+        Ok(Some(seq)) => seq.parse::<u64>().is_ok_and(|n| n > folded(chat, session)),
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
+pub(crate) fn completed_key(session: &str) -> String {
+    format!("fold-completed/{session}")
+}
+
+pub(crate) fn reply_key(session: &str) -> String {
+    format!("fold-reply/{session}")
+}
+
+/// Replay only the unfinished history note before a queued admission.
+/// It must never be published as a draft for the foreground prompt.
+pub(crate) fn between_key(session: &str) -> String {
+    format!("fold-between/{session}")
+}
+
+pub(crate) fn draft_key(session: &str) -> String {
+    format!("fold-draft/{session}")
+}
+
+pub(crate) fn partial_key(session: &str) -> String {
+    format!("fold-partial/{session}")
+}
+
+pub(crate) fn moved_key(session: &str) -> String {
+    format!("fold-moved/{session}")
+}
+
+pub(crate) fn background_key(session: &str) -> String {
+    format!("fold-background/{session}")
+}
+
+/// Remember the original adapter across a crash without re-resolving a
+/// profile that could have been changed by the time recovery runs.
+pub(crate) fn pi_key(session: &str) -> String {
+    format!("fold-pi/{session}")
+}
+
+/// Written with the final journal page, consumed with the owner's
+/// failure message. A recovered tool must never be run again solely
+/// because the worker died between those two transactions.
+pub(crate) fn pi_failed_key(session: &str) -> String {
+    format!("fold-pi-failure/{session}")
+}
+
+/// An observed profile awaiting admission. The session can vanish
+/// between two slices of the same lookup, or the host can restart.
+pub(crate) fn pending_profile_key(session: &str) -> String {
+    format!("fold-pending-profile/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 14] {
+    [
+        (fold_key(session), None),
+        (pi_key(session), None),
+        (pi_failed_key(session), None),
+        (pending_profile_key(session), None),
+        (terminal_key(session), None),
+        (active_key(session), None),
+        (observed_work_key(session), None),
+        (completed_key(session), None),
+        (reply_key(session), None),
+        (between_key(session), None),
+        (partial_key(session), None),
+        (draft_key(session), None),
+        (moved_key(session), None),
+        (background_key(session), None),
+    ]
+}
+
+/// A moved session lives until conditional close. Leave any staged
+/// output until then, including when the host is replaced.
+pub(crate) fn hand_off_fold(session: &str) -> Vec<StateWrite> {
+    let keep = [partial_key(session), draft_key(session), pi_key(session)];
+    forget_fold(session)
+        .into_iter()
+        .filter(|(key, _)| !keep.contains(key))
+        .collect()
+}
+
 /// How far `session`'s events are in the log (0: none recorded).
 pub fn folded(chat: &OptChat, session: &str) -> u64 {
     chat.state(&fold_key(session))
@@ -46,13 +152,50 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// A process can start on a kept session before Chief gets the next
+/// prompt. Its completion may come after that prompt has finished.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierWork {
+    #[serde(default)]
+    pub prompt: String,
+    pub admitted_at: u64,
+    /// Last event before a different caller took the predecessor's
+    /// place. A report in that gap needs an independently known cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predecessor_through: Option<u64>,
+    /// Old reports can be committed before admission while the
+    /// process reader still has to replay their start records.
+    #[serde(default)]
+    pub delivered_through: u64,
+    pub tools: std::collections::BTreeSet<String>,
+    pub answers: Vec<String>,
+}
+
+/// The original message ids this session answered. A later report can
+/// reply to exactly those messages. Never consult the current turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportRecipient {
+    pub answers: Vec<String>,
+    /// (background start, text fingerprint) recorded with the outbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posted: Option<(u64, u64)>,
+}
+
 /// [`HostState::kept_turn`]: the brain's kept turn (`brain::turns::KeptTurn`) on disk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptTurnState {
+    #[serde(default)]
+    pub report_route: ReportRecipient,
     /// The acpmux session id; the same as [`HostState::kept_session`].
     pub session: String,
     /// The last event seq the kept turn folded.
     pub after: u64,
+    /// Report starts suppressed by the stop tool, until their ends are folded.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub stopped: std::collections::BTreeSet<u64>,
+    /// A permission may still precede that transcript cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_after: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +222,14 @@ pub struct HostState {
     /// Retire just that session before retrying with restricted rights.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unverified_inbox_session: Option<String>,
+    /// Interrupted replacements launched by a host which lost the
+    /// carried relay's policy. Keep the exact IDs until adoption finishes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unverified_relay_sessions: std::collections::BTreeSet<String>,
+    /// Candidate from a pre-route handoff and the logged Home messages
+    /// that can identify its opening. Resolve only once acpmux reconnects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_relay_check: Option<LegacyRelayCheck>,
     /// An ambiguous pre-upgrade cut may be an owner's own paste. Hold
     /// the original rows until Home verifies their immutable sender keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -122,6 +273,14 @@ pub struct HostState {
     /// answers it too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carry_answers: Vec<String>,
+    /// A replacement turn inherits the strictest policy of the
+    /// requests it explicitly continues, even across a restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub carry_requires_approval: bool,
+    /// IDs behind the aggregate bit above. A legacy save can have the
+    /// bit alone, in which case its full set must still ask.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub carry_approval_ids: std::collections::BTreeSet<String>,
     /// Origin of each carried answer. Older Home corrections can be
     /// waiting when another conversation receives its saved reports.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -136,6 +295,10 @@ pub struct HostState {
     /// or turn. Explicit Continue alone reopens them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_reply: Option<StoppedReply>,
+    /// Consecutive pre-tool routing failures on scheduled runs in this Home.
+    /// Committed with the first notice so a restart cannot flood the chat.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub automation_routing_failures: u64,
     /// The outcome ledger (brain/outcome_ledger.rs): finished subagents whose
     /// outcome no Chief post has told the person yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -173,6 +336,25 @@ pub struct HostState {
     /// at the next acpmux connect.
     #[serde(default)]
     pub orphans: Vec<crate::turn::Orphan>,
+    /// Sessions with outstanding moved jobs. A clean host handoff
+    /// must not turn them into reaping candidates on the next Up.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moved_reports: BTreeMap<String, crate::brain::MovedReports>,
+    /// The original destination when the move is first discovered
+    /// during adoption, after an interrupted foreground turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orphan_conversations: BTreeMap<String, String>,
+    /// Kept sessions submitted to acpmux but not yet seen starting
+    /// this prompt. A Stop can withdraw only this id until the journal
+    /// after the saved cursor shows our turn in control.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_reuse: BTreeMap<String, (String, u64)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub earlier_work: BTreeMap<String, EarlierWork>,
+    /// Main reply obligations carried by a specific adopted turn.
+    /// Stop must never dismiss messages queued after that turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orphan_replies: BTreeMap<String, AdoptedReply>,
     /// Section 9: each `spawn` call and its subagents, by spawn id.
     #[serde(default)]
     pub spawns: BTreeMap<String, SpawnRecord>,
@@ -341,6 +523,7 @@ impl HostState {
     /// until Home proves the sender or the new turn takes over.
     pub(crate) fn restricted_recovery(&self) -> bool {
         self.unverified_inbox_session.is_some()
+            || !self.unverified_relay_sessions.is_empty()
             || !self.inbox_owner_check.is_empty()
             || self.resumes.iter().any(|r| r.requires_approval)
             // Stop removes the resume. A surviving session may still
@@ -1128,6 +1311,15 @@ pub struct OutboxEntry {
     pub conversation: String,
     pub idempotency_key: String,
     pub op: Op,
+    /// Requests seen at enqueue survive the turn and a host restart.
+    /// Local metadata only, outside the owner's op fingerprint.
+    #[serde(default, alias = "tool_post", skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<PostCoverage>,
+    /// These messages reopened through an owner action after this
+    /// post was queued. Keep its wire contents and idempotency intact,
+    /// but a later acknowledgement cannot answer the new attempt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reopened: Vec<String>,
     /// Set after one retry of an `agent_rate` reject.
     #[serde(default)]
     pub rate_retried: bool,
@@ -1152,6 +1344,30 @@ pub struct OutboxEntry {
     pub plain_text: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_media: Vec<PendingMedia>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostCoverage {
+    /// Set for an intermediate tool post. A turn's final result can
+    /// settle its own notice and suppress a second answer on recovery.
+    #[serde(default, alias = "turn", skip_serializing_if = "Option::is_none")]
+    pub progress_turn: Option<String>,
+    /// Only successful foreground answers can become invisible
+    /// completions when a queued tool post finally succeeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_session: Option<String>,
+    /// Sealed Pi answers have their own retry key. Match only the
+    /// exact turn that issued the pending tool, never a later session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered_turn: Option<String>,
+    pub seen: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolReply {
+    pub conversation: String,
+    pub answers: Vec<String>,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1198,6 +1414,14 @@ pub struct PendingTurn {
     /// its own position.
     #[serde(default)]
     pub mid: Vec<Batch>,
+    /// Watchdog entries actually settled by this turn's send tool.
+    /// A retraction or a Home replacement is not proof of delivery.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent_progress: BTreeMap<String, u64>,
+    /// Last acknowledged plain-text tool post, scoped to this exact
+    /// turn and question set. A later correction is a new obligation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_reply: Option<ToolReply>,
     /// E22: the ids of the messages the reply answers: the turn's own and
     /// the steered ones, and for a subagent's report the messages of the
     /// turn that spawned it.
@@ -1267,6 +1491,9 @@ pub struct Item {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub requires_approval: bool,
+    /// Only explicit agent FYIs qualify. Older turns stay actionable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_fyi: bool,
     /// The resume note of a cut turn: a cut resume turn resumes again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
@@ -1283,7 +1510,10 @@ pub struct Item {
 /// A cut turn to run again (`HostState::resumes`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
-    /// Answer IDs belong to this conversation even across a retry.
+    /// The handoff that may still resolve this request, and the IDs
+    /// a later interruption must retain even after this session closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_session: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<String>,
     /// The side conversation (None: the main one).
@@ -1301,6 +1531,9 @@ pub struct Resume {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub requires_approval: bool,
+    /// Only explicit agent FYIs qualify. Older turns stay actionable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_fyi: bool,
     /// The full text of the cut turn's human messages, in log order: the
     /// resume turn's new messages carry them after the note (they are in
     /// the log already and are not logged again).
@@ -1329,30 +1562,6 @@ pub struct SpawnRef {
 }
 
 impl HostState {
-    pub(crate) fn carried_in(&self, conversation: Option<&str>) -> Vec<String> {
-        self.carry_answers
-            .iter()
-            .filter(|id| {
-                let origin = self
-                    .carry_conversations
-                    .get(*id)
-                    .or_else(|| self.relay_waiters.get(*id))
-                    .or_else(|| {
-                        self.side
-                            .iter()
-                            .find(|(_, floor)| {
-                                floor.ids.contains(*id)
-                                    || floor.logged_ahead.values().any(|known| known == *id)
-                            })
-                            .map(|(chat, _)| chat)
-                    })
-                    .or(self.conversation.as_ref());
-                origin.map(String::as_str) == conversation
-            })
-            .cloned()
-            .collect()
-    }
-
     /// Marks the subagents of a logged report reported.
     pub fn spawn_logged(&mut self, r: &SpawnRef) {
         if let Some(record) = self.spawns.get_mut(&r.spawn) {
@@ -2067,9 +2276,6 @@ pub struct Awaiting {
     /// Rows written before that distinction need a history lookup on upgrade.
     #[serde(default)]
     pub sender_checked: bool,
-    /// Absent on older ledgers. A retry may never assume permission.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_requires_approval: Option<bool>,
     /// The message's id in the conversation.
     pub id: String,
     pub seq: u64,
@@ -2078,6 +2284,28 @@ pub struct Awaiting {
     /// The start of its text, for the retry note and the failure note.
     #[serde(default)]
     pub preview: String,
+    /// A terminal result is pending delivery. A refused post can
+    /// require another notice, but never another execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_notice: Option<String>,
+    /// Stable for delivery retries, distinct for a new explicit Retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_key: Option<String>,
+    /// A silent child completion must stay a Work::Done marker on
+    /// delivery retries, without a thread or a visible text reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_done_session: Option<String>,
+    /// One delivery retry is allowed before waiting for new owner
+    /// activity. A rejected notice cannot become a new prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notice_retried: bool,
+    /// Next retained delivery, advanced with its durable outbox entry.
+    /// A transport retry reuses that entry, never this next number.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub notice_generation: u32,
+    /// Absent on older ledgers. A retry may never assume permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_requires_approval: Option<bool>,
     /// Retry turns started for it so far.
     #[serde(default)]
     pub tries: u32,
@@ -2095,5 +2323,29 @@ pub struct Awaiting {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StoppedReply {
     pub messages: Vec<Awaiting>,
+    pub requires_approval: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptedReply {
+    /// The tool post was acknowledged before this hand-off. A sealed
+    /// answer must still settle the caller without posting it twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_reply: Option<ToolReply>,
+    /// Match only a send made in the interrupted turn. A delayed
+    /// acknowledgement can arrive while a different turn is running.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub turn_key: String,
+    /// The live turn posted only the missing-receipt diagnostic.
+    /// A later sealed answer is still owed, even after acknowledgement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub warning_only: bool,
+    /// Home acknowledged this turn's own final post. A child can
+    /// still keep its caller open without reopening this delivery.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub final_posted: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent_progress: BTreeMap<String, u64>,
+    pub answers: Vec<String>,
     pub requires_approval: bool,
 }

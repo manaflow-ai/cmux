@@ -213,7 +213,12 @@ fn without_the_setting_each_turn_still_gets_a_fresh_session() {
 /// Restarts `h`'s host as an app update's handoff does: the same state and log, a new brain,
 /// and an acpmux that still has the old host's sessions (`s1`) and their events.
 fn restart(h: Harness) -> Harness {
-    let events = h.agents.inner.lock().unwrap().events.clone();
+    // The daemon survives the host restart. Its turn state must survive
+    // too. An empty turn_over set reports every session as running.
+    let (events, turn_over) = {
+        let inner = h.agents.inner.lock().unwrap();
+        (inner.events.clone(), inner.turn_over.clone())
+    };
     let Harness {
         dir,
         chat,
@@ -233,6 +238,7 @@ fn restart(h: Harness) -> Harness {
         // The new acpmux's ids go on from the old one's (`s1` is the kept one).
         inner.specs.push(inner_spec_placeholder());
         inner.events = events;
+        inner.turn_over = turn_over;
     }
     h
 }
@@ -249,6 +255,7 @@ fn after_a_restart_the_kept_session_serves_the_next_turn() {
     h.say("user_local", "one");
     h.settle();
     assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, vec!["s1"]);
+    assert!(h.agents.inner.lock().unwrap().turn_over.contains("s1"));
     let mut h = restart(h);
     h.connect();
     h.say("user_local", "two");
@@ -264,6 +271,25 @@ fn after_a_restart_the_kept_session_serves_the_next_turn() {
         "no view again: {tb:?}"
     );
     assert_eq!(tb[0], format!("{two}+1|user: two\n"));
+}
+
+#[test]
+fn a_running_session_after_restart_needs_a_fresh_prompt_even_before_its_events_arrive() {
+    let mut h = harness();
+    fill(&h.chat, 120);
+    h.connect();
+    h.say("user_local", "one");
+    h.settle();
+    assert!(h.agents.inner.lock().unwrap().turn_over.remove("s1"));
+    let mut h = restart(h);
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    h.connect();
+    h.say("user_local", "two");
+    h.settle();
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompt_sessions, ["s2"]);
+    assert!(inner.ended.iter().all(|id| id != "s1"));
+    assert!(h.brain.state().moved_reports.contains_key("s1"));
 }
 
 /// The first turn after a host restart whose kept session no longer fits (here the model
@@ -423,12 +449,18 @@ fn a_turn_the_chief_ends_with_its_own_stop_keeps_its_session_for_the_next_turn()
         }
         .expect("the tool answers");
         assert!(answer.starts_with("outcome: done"), "{how}: {answer}");
-        h.agents.hold(false);
+        // The tool acknowledges the stop request before the turn worker
+        // sends it. Let cancel release the first prompt. Unholding it here
+        // can instead let the fake finish normally before cancellation.
+        let agents = Arc::clone(&h.agents);
+        run_beside(&mut h, move || agents.wait_cancels(1));
         h.settle_posts();
-        assert!(
-            !h.agents.inner.lock().unwrap().cancels.is_empty(),
-            "{how}: the session was cancelled"
+        assert_eq!(
+            h.agents.inner.lock().unwrap().cancels,
+            ["s1"],
+            "{how}: exactly the running session was cancelled"
         );
+        h.agents.hold(false);
         h.say("user_local", "two");
         h.settle();
         let two = logged(&h, "user", "two")[0];

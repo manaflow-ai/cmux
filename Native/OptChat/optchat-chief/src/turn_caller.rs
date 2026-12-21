@@ -60,6 +60,17 @@ impl TurnBinding {
         }
     }
 
+    /// The session a stop came from. Read the same acpmux-launched
+    /// process as for the role, never a caller-provided tool parameter.
+    pub(crate) fn turn_session_of(&self, pid: i32) -> Option<String> {
+        let child = agent_process(pid, self.agent_parent.as_deref()?)?;
+        let name = environment_value(child, "ACPMUX_SESSION_NAME")?;
+        if !self.is_turn_name(&name) {
+            return None;
+        }
+        environment_value(child, "ACPMUX_SESSION_ID").filter(|id| !id.is_empty())
+    }
+
     /// The role of the process `pid` (a socket peer).
     pub fn role_of(&self, pid: i32) -> Role {
         let Some(parent_exe) = self.agent_parent.as_deref() else {
@@ -138,6 +149,10 @@ pub fn this_process_is_a_subagent() -> bool {
 
 /// The `ACPMUX_SESSION_NAME` of the nearest acpmux agent at or above `pid`.
 fn agent_session_name(pid: i32, agent_parent: &Path) -> Option<String> {
+    environment_value(agent_process(pid, agent_parent)?, "ACPMUX_SESSION_NAME")
+}
+
+fn agent_process(pid: i32, agent_parent: &Path) -> Option<i32> {
     let mut current = pid;
     for _ in 0..MAX_DEPTH {
         let parent = parent_pid(current)?;
@@ -145,7 +160,7 @@ fn agent_session_name(pid: i32, agent_parent: &Path) -> Option<String> {
             return None;
         }
         if runs(parent, agent_parent) {
-            return environment_value(current, "ACPMUX_SESSION_NAME");
+            return Some(current);
         }
         current = parent;
     }

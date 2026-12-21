@@ -7,25 +7,28 @@ pub(super) fn deadline() -> Instant {
     Instant::now() + crate::acpmux_daemon::ACTIVE_LINK_WAIT + Duration::from_secs(2)
 }
 
-/// Only a live carry with a readable event stream can resume the normal
-/// wait for a long tool. A disconnected daemon may still come back. If
-/// the replacement answered but lacked the session or its events, leave
-/// a short grace period for any final notification already in flight.
+/// A saved outcome can be for the preceding turn. A running session is
+/// independent evidence of work even when the history RPC is unavailable.
+pub(super) fn active(agents: &dyn crate::acpmux::AgentPort, session: &str) -> Result<bool, String> {
+    use cmux_chief::acp::SessionStatus;
+    agents.recovery_session(session).map(|row| {
+        row.is_some_and(|s| matches!(s.status, SessionStatus::Running | SessionStatus::Waiting))
+    })
+}
+
+/// A positive probe renews the wait across a gap. Neither a failed
+/// connection nor a missing session may extend the handoff window.
 pub(super) fn carry_deadline(
     agents: &dyn crate::acpmux::AgentPort,
     session: &str,
     readable: bool,
     by: Instant,
 ) -> Option<Instant> {
-    use cmux_chief::acp::SessionStatus;
-    match agents.session(session) {
+    match active(agents, session) {
         Err(_) => Some(by),
-        Ok(Some(s))
-            if readable && matches!(s.status, SessionStatus::Running | SessionStatus::Waiting) =>
-        {
-            None
-        }
-        Ok(_) => Some(by.min(Instant::now() + Duration::from_secs(2))),
+        Ok(true) if readable => None,
+        Ok(true) => Some(deadline()),
+        Ok(false) => Some(by.min(Instant::now() + Duration::from_secs(2))),
     }
 }
 

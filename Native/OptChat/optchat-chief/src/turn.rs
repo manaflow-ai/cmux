@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use cmux_chief::acp::AcpmuxEvent;
 use optchat_core::Kind;
-use optchat_host::{NewMessage, OptChat};
+use optchat_host::OptChat;
 use serde_json::Value;
 
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
@@ -27,6 +27,9 @@ pub const CANCEL_RESEND: Duration = Duration::from_secs(1);
 /// How long a turn whose `turn_end` is folded waits for the prompt's answer,
 /// which acpmux sends after it and which alone carries the token use.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
+
+type ReviewAsks = std::sync::Arc<dyn Fn(&str, &TurnFold, u64, bool) + Send + Sync>;
+type ForegroundCheck = Box<dyn FnOnce(bool) + Send>;
 
 /// A human message arrived during the turn (decision 2026-10-04: interrupt
 /// at once, even mid-thinking; a running tool call finishes first). The
@@ -69,11 +72,41 @@ pub struct Interrupt {
     tool_running: AtomicBool,
     /// The running acpmux turn's signals, woken on a request.
     wake: Mutex<Option<Sender<TurnSignal>>>,
+    /// A person is waiting to correct a prompt that has not started yet.
+    correction_waiting: AtomicBool,
+    // Only a matching turn_started, or a contiguous Claude carry
+    // naming this turn's steer, can move the live correction target.
+    admitted_prompt: Mutex<Option<String>>,
+    // The last session registered before sending the prompt. A daemon
+    // shutdown can beat TurnProgress to the brain's mailbox. This
+    // recovery pointer never admits a tool, a steer or a prompt.
+    recorded_session: Mutex<Option<String>>,
+    /// A new connection does not replay permission notifications. The
+    /// original worker already has a cursor and the open calls.
+    review_asks: Mutex<Option<(ReviewAsks, bool)>>,
+    review_live: AtomicBool,
+    // Only the worker holds the ordered prompt history. Never block
+    // the brain on IO while a tools socket waits for this answer.
+    foreground_checks: Mutex<Vec<ForegroundCheck>>,
     /// Wakes [`Interrupt::wait`] on a request.
     waiting: (Mutex<()>, std::sync::Condvar),
 }
 
 impl Interrupt {
+    pub(crate) fn recorded_session(&self) -> Option<String> {
+        self.recorded_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn admitted_prompt(&self) -> Option<String> {
+        self.admitted_prompt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn new() -> Interrupt {
         Interrupt::default()
     }
@@ -102,6 +135,58 @@ impl Interrupt {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.waiting.1.notify_all();
         }
+        self.wake_reader();
+    }
+
+    pub(crate) fn review_asks(&self, review: ReviewAsks, reconnect: bool) {
+        *self
+            .review_asks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((review, reconnect));
+        if reconnect {
+            self.wake_reader();
+        }
+    }
+
+    pub(crate) fn review_live_ask(&self) {
+        self.review_live.store(true, Ordering::SeqCst);
+        self.wake_reader();
+    }
+
+    pub(crate) fn check_foreground(&self, check: ForegroundCheck) {
+        let wake = self
+            .wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(tx) = wake.as_ref() else {
+            return check(false);
+        };
+        self.foreground_checks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(check);
+        if tx.send(TurnSignal::Noted).is_err() {
+            for check in self.take_checks() {
+                check(false);
+            }
+        }
+    }
+
+    fn take_checks(&self) -> Vec<ForegroundCheck> {
+        std::mem::take(
+            &mut *self
+                .foreground_checks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    pub(crate) fn await_correction(&self) {
+        self.correction_waiting.store(true, Ordering::SeqCst);
+        self.wake_reader();
+    }
+
+    pub(crate) fn wake_reader(&self) {
         if let Some(tx) = self
             .wake
             .lock()
@@ -213,13 +298,17 @@ impl Interrupt {
     /// Waits up to `limit` for a request (a bounded wait, woken by
     /// [`Interrupt::request`], never polled); whether one came.
     pub fn wait(&self, limit: Duration) -> bool {
+        self.wait_until(limit, Self::is_set)
+    }
+
+    fn wait_until(&self, limit: Duration, stop: fn(&Self) -> bool) -> bool {
         let deadline = Instant::now() + limit;
         let mut held = self
             .waiting
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while !self.is_set() {
+        while !stop(self) {
             let now = Instant::now();
             if now >= deadline {
                 return false;
@@ -252,14 +341,28 @@ impl Interrupt {
     }
 
     fn wake_with(&self, tx: Option<Sender<TurnSignal>>) {
+        let done = tx.is_none();
         *self
             .wake
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = tx;
+        if done {
+            for check in self.take_checks() {
+                check(false);
+            }
+        }
     }
 }
 
+mod history;
 mod receipt;
+mod reuse;
+pub use history::adopt_orphan;
+pub(crate) use history::{
+    Adoption, Replay, adopt_with_reports, busy_tool, finish_orphan, observe_profile,
+    pending_admission,
+};
+use history::{Pending, append_folded};
 use receipt::{acpmux_forced_end, carried};
 
 /// Everything a turn needs, decided by the brain.
@@ -290,8 +393,8 @@ pub struct TurnStart {
     pub reuse: Option<Reuse>,
     /// Keep this turn's session when it ends well ([`TurnOutcome::kept`]).
     pub keep: bool,
-    /// A kept session this turn does not reuse: ended before it starts.
-    pub retire: Option<String>,
+    /// The previous session, released after this turn submits its prompt.
+    pub retire: Option<Retiring>,
     /// A wake run's cost limit (check_in.rs): the turn is stopped when its
     /// estimated cost reaches it. None: no limit.
     pub budget: Option<Budget>,
@@ -374,20 +477,29 @@ fn micros(usd: f64) -> u64 {
 /// A kept session and the blocks that prompt it again: this turn's new
 /// messages only (the session's history holds the rest), with no cache
 /// marks (Claude Code places its own).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Reuse {
     pub kept: Kept,
     pub blocks: Vec<Value>,
+    conversation: Option<String>,
+    reports: Sender<crate::brain::Input>,
     /// Set once a run took the reuse: a retry of the turn (which clones its
     /// start) runs fresh.
     spent: std::sync::Arc<AtomicBool>,
 }
 
 impl Reuse {
-    pub fn new(kept: Kept, blocks: Vec<Value>) -> Reuse {
+    pub(crate) fn new(
+        kept: Kept,
+        blocks: Vec<Value>,
+        conversation: Option<String>,
+        reports: Sender<crate::brain::Input>,
+    ) -> Reuse {
         Reuse {
             kept,
             blocks,
+            conversation,
+            reports,
             spent: Default::default(),
         }
     }
@@ -400,7 +512,43 @@ impl Reuse {
 
 impl PartialEq for Reuse {
     fn eq(&self, other: &Reuse) -> bool {
-        self.kept == other.kept && self.blocks == other.blocks
+        self.kept == other.kept
+            && self.blocks == other.blocks
+            && self.conversation == other.conversation
+    }
+}
+
+/// One retirement across all retries of a new prompt. A kept session
+/// with a cursor has a durable report reader waiting for this first
+/// conditional close. The daemon may still own work invisible to Chief.
+#[derive(Clone, Debug)]
+pub struct Retiring {
+    pub(crate) session: String,
+    drain: Option<Sender<crate::brain::Input>>,
+    spent: std::sync::Arc<AtomicBool>,
+}
+
+impl Retiring {
+    pub(crate) fn new(session: String, drain: Option<Sender<crate::brain::Input>>) -> Self {
+        Self {
+            session,
+            drain,
+            spent: Default::default(),
+        }
+    }
+
+    pub(crate) fn finish(&self, agents: &dyn AgentPort) {
+        if self.spent.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(tx) = &self.drain {
+            let _ = tx.send(crate::brain::Input::ReleaseRetired {
+                session: self.session.clone(),
+            });
+        } else {
+            // Old state without a saved kept turn has no report cursor.
+            let _ = agents.end_session(&self.session);
+        }
     }
 }
 
@@ -408,13 +556,13 @@ impl PartialEq for Reuse {
 /// turn's prompt went out, or when the turn returns before that.
 struct Retire<'a> {
     agents: &'a dyn AgentPort,
-    session: Option<String>,
+    session: Option<&'a Retiring>,
 }
 
 impl Retire<'_> {
     fn end(&mut self) {
         if let Some(old) = self.session.take() {
-            let _ = self.agents.end_session(&old);
+            old.finish(self.agents);
         }
     }
 }
@@ -486,12 +634,23 @@ pub struct TurnOutcome {
     /// The session this turn left running for the next turn (`TurnStart::keep`
     /// and a clean end); None: the session was ended.
     pub kept: Option<Kept>,
+    /// A follower owns this session even when the foreground cannot reuse it.
+    pub drain_only: bool,
+    /// A Claude background bracket was read alongside the foreground result.
+    /// It needs no moved process or exit notification to complete.
+    pub ordinary_report: bool,
+    /// The foreground's last page also contained a background bracket
+    /// or an unanswered permission. The follower needs to read it now.
+    pub follow_after: Option<u64>,
     /// The host stopped the turn at its cost limit: the estimated dollars.
     pub budget_stopped: Option<f64>,
     /// The turn failed before its prompt reached a harness (its session did
     /// not start, or its system prompt was not set): nothing ran, so running it again repeats nothing. Set only where that
     /// holds; any other failure keeps false and is never rerun for it.
     pub unstarted: bool,
+    /// A tool ran across a history gap. Even a confirmed failure (for
+    /// example, the model hitting a limit) cannot safely replay the prompt.
+    pub no_replay: bool,
 }
 
 /// The error of a turn whose acpmux connection was lost while it ran.
@@ -557,6 +716,46 @@ pub fn is_hung_start(error: &str) -> bool {
 /// (pid 15023) ... ran 502 s ..."), whose numbers read as HTTP statuses.
 pub fn error_head(error: &str) -> &str {
     error.split("; its agent process").next().unwrap_or(error)
+}
+
+/// Terminal diagnostics can include an entire event or the process log.
+/// Only project known causes and a numeric wait into a Home reply.
+pub(crate) fn recovery_notice(error: &str) -> String {
+    let error = error_head(error).trim();
+    let lower = error.to_ascii_lowercase();
+    if error.starts_with(crate::acpmux::UNCONFIRMED) {
+        return crate::acpmux::UNCONFIRMED.to_owned();
+    }
+    let reason = match error {
+        "Pi retried the request but returned no answer."
+        | "Pi finished without an answer after using a tool." => error.to_owned(),
+        "the turn stopped early (max_tokens)" => "The model reached its output limit.".to_owned(),
+        "the turn stopped early (max_turn_requests)" => {
+            "The model reached its request limit.".to_owned()
+        }
+        "the turn stopped early (refusal)" => "The model declined the request.".to_owned(),
+        _ if lower.contains("quota exhausted") => {
+            let wait = lower
+                .split_once("quota exhausted, reset in ")
+                .and_then(|(_, wait)| {
+                    let mut words = wait.split_whitespace();
+                    let n: u32 = words.next()?.parse().ok()?;
+                    let unit = words.next()?.trim_end_matches(['.', ',']);
+                    matches!(
+                        unit,
+                        "minute" | "minutes" | "hour" | "hours" | "second" | "seconds"
+                    )
+                    .then(|| format!(", reset in {n} {unit}"))
+                })
+                .unwrap_or_default();
+            format!("The provider reported quota exhausted{wait}.")
+        }
+        _ if lower.contains("rate limit") || lower.contains("http 429") => {
+            "The provider reached its rate limit.".to_owned()
+        }
+        _ => "The model stopped before it could finish the reply.".to_owned(),
+    };
+    format!("{reason} Check any work already done before retrying.")
 }
 
 /// Whether a turn's `session/new` error is worth a new try.
@@ -659,57 +858,42 @@ pub fn run_with_drafts(
     run: &dyn Fn(crate::run::RunUpdate),
     starting: &dyn Fn(Option<u64>),
 ) -> TurnOutcome {
+    // Release the old session after submitting the prompt so its
+    // shutdown never delays a new turn. Cover preflight failures too.
+    let mut retire = Retire {
+        agents,
+        session: start.retire.as_ref(),
+    };
     let scope = serde_json::json!({"turn": start.key});
     let began = Instant::now();
     // The limit covers the session's start too: a harness that never
     // initializes must not hold the turn (and every later message) forever.
     let deadline = start.limit.map(|limit| Instant::now() + limit);
-    // Set once the session exists: entries folded from it carry its fold
-    // position in their transaction.
-    let folding: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
-    let append_at = |entries: Vec<Entry>, seq: u64| {
-        let session = folding.borrow().clone();
-        append_folded(chat, session.as_deref(), &entries, seq, log);
-    };
+    let candidate = start.reuse.as_ref().and_then(Reuse::take);
     // Claude only through acpmux's own Claude Code adapter: the profile is
     // found by kind and command, never by the name alone.
-    let admitted = match crate::harness_gate::admit_live(agents, &start.session.harness) {
-        Ok(admitted) => admitted,
-        Err(reason) => {
-            log(&format!("turn {}: {reason}", start.key));
-            return refused(trace, start, &reason);
-        }
-    };
+    let (admitted, catalog) =
+        match crate::harness_gate::admit_and_catalog(agents, &start.session.harness) {
+            Ok(admitted) => admitted,
+            Err(reason) => {
+                log(&format!("turn {}: {reason}", start.key));
+                if let Some(r) = candidate {
+                    r.hand_off(r.kept.after, None);
+                }
+                return refused(trace, start, &reason);
+            }
+        };
     let spec = SessionSpec {
         harness: admitted.profile.clone(),
         ..start.session.clone()
     };
-    // The kept session this turn does not take is ended once the turn's
-    // prompt is out, not before its session starts: ending it (a cancel,
-    // then the process group's TERM grace) sat in front of every first turn
-    // after a host restart. It is a Claude Code session (only those are
-    // kept), so it never shares a CODEX_HOME with the new one (E18). Every
-    // early return below ends it too (`Retire`'s drop).
-    let mut retire = Retire {
-        agents,
-        session: start.retire.clone(),
-    };
     // The kept session, while acpmux still has it and nothing waits in it.
-    let reused = start.reuse.as_ref().and_then(Reuse::take).and_then(|r| {
-        use cmux_chief::acp::SessionStatus as S;
-        let alive = matches!(
-            agents.session(&r.kept.session),
-            Ok(Some(s)) if !matches!(s.status, S::Closed | S::Disconnected | S::Waiting)
-        );
-        if !alive {
-            log(&format!(
-                "turn {}: the kept session {} is gone; starting a new one",
-                start.key, r.kept.session
-            ));
-            let _ = agents.end_session(&r.kept.session);
-        }
-        alive.then_some(r)
+    let ready = candidate.and_then(|r| {
+        r.before_prompt(agents, chat, &start.key, log)
+            .map(|after| (r, after))
     });
+    let reused = ready.map(|(r, _)| r);
+    let after = ready.map_or(0, |(_, after)| after);
     let session = match reused {
         Some(r) => r.kept.session.clone(),
         None => {
@@ -798,12 +982,28 @@ pub fn run_with_drafts(
     {
         gateway.mark_healthy();
     }
-    // A kept session's earlier turns are in the log already. What it did
-    // since, outside any turn (an agent's report acpmux prompted it with),
-    // is logged now and is never this turn's reply (issue 74440).
-    let after = match reused {
-        Some(r) => fold_between_turns(agents, chat, &session, r.kept.after, &start.key, log),
-        None => 0,
+    // Admission can fail after this session acquired work. Only an
+    // unshared, freshly-created session belongs to this attempt alone.
+    let abandon_unstarted = || {
+        if let Some(r) = reused {
+            r.hand_off(after, None);
+        } else {
+            let _ = agents.end_session(&session);
+        }
+    };
+    let hand_off_queued = |fold: &TurnFold| {
+        if let Some(reader) = reused {
+            // The follower already reads the tail. Let its durable
+            // cursor finish discovery, even across an outage at Stop.
+            let known = (
+                fold.earlier_through,
+                fold.earlier_tools.clone(),
+                start.prompt_id.clone(),
+            );
+            reader.transfer(after, None, Some(known));
+        } else {
+            abandon_unstarted();
+        }
     };
     let mut fold = TurnFold::after(after);
     // acpmux resolves a name that is also a family through its preference
@@ -812,10 +1012,12 @@ pub fn run_with_drafts(
         Ok(actual) => actual,
         Err(reason) => {
             log(&format!("turn {}: {reason}", start.key));
-            let _ = agents.end_session(&session);
+            abandon_unstarted();
             return refused(trace, start, &reason);
         }
     };
+    fold.set_profiles(&catalog, &admitted.argv0);
+    drop(catalog);
     // A Manual turn on a Claude harness runs under `ask` (brain/turns.rs, from
     // the brain's guess of the family): under any other policy acpmux would
     // allow every ask, so a session that turned out Claude is refused.
@@ -828,7 +1030,7 @@ pub fn run_with_drafts(
             start.session.policy
         );
         log(&format!("turn {}: {reason}", start.key));
-        let _ = agents.end_session(&session);
+        abandon_unstarted();
         return refused(trace, start, &reason);
     }
     // codex under approve-all: no workspace-write sandbox, so the turn's
@@ -847,7 +1049,7 @@ pub fn run_with_drafts(
         if admitted.family == crate::acpmux::Family::Claude && mode != "bypassPermissions" {
             let reason = format!("the turn's permission mode {mode} did not apply: {e}");
             log(&format!("turn {}: {reason}", start.key));
-            let _ = agents.end_session(&session);
+            abandon_unstarted();
             return refused(trace, start, &reason);
         }
         log(&format!(
@@ -855,7 +1057,6 @@ pub fn run_with_drafts(
             start.key
         ));
     }
-    folding.replace(Some(session.clone()));
     let drafter = std::cell::RefCell::new(crate::draft::Drafter::new(
         &start.key,
         Some(admitted.profile.clone()),
@@ -907,6 +1108,24 @@ pub fn run_with_drafts(
             send_run(serde_json::Map::new(), steps, images);
         }
     };
+    // The session is on record before it can act: a host that stops from
+    // here on folds what it did at the next start, even if the brain never
+    // saved the id (it hears of it through `progress`, later).
+    let adapter = vec![
+        fold.profile_write(&session),
+        (crate::state::pi_failed_key(&session), None),
+    ];
+    if append_folded(chat, &session, &[], after, adapter, log).is_err() {
+        abandon_unstarted();
+        return TurnOutcome {
+            error: Some("I couldn’t save the request to memory, so I didn’t start it.".into()),
+            ..TurnOutcome::default()
+        };
+    }
+    *interrupt
+        .recorded_session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.clone());
     // The run is on the conversation before the harness acts.
     send_run(
         crate::run::started(
@@ -918,10 +1137,29 @@ pub fn run_with_drafts(
         Vec::new(),
         Vec::new(),
     );
-    // The session is on record before it can act: a host that stops from
-    // here on folds what it did at the next start, even if the brain never
-    // saved the id (it hears of it through `progress`, later).
-    append_folded(chat, Some(&session), &[], after, log);
+    let durable = std::cell::Cell::new(after);
+    let failed_write = std::cell::Cell::new(false);
+    let commit = |entries: &[Entry], seq: u64, pending| {
+        if failed_write.get() || append_folded(chat, &session, entries, seq, pending, log).is_err()
+        {
+            failed_write.set(true);
+            return false;
+        }
+        durable.set(seq);
+        true
+    };
+    let finish = |fold: &mut TurnFold, error, recoverable: bool| {
+        if recoverable && let Some(text) = fold.open_draft() {
+            // A lost tail is not a message boundary. Leave the reply
+            // cursor intact and stage a fallback for a vanished session.
+            commit(&[], fold.seq(), vec![history::stage_draft(&session, text)]);
+            fold.defer_reply(error);
+            return;
+        }
+        let before = Pending::of(fold);
+        let entries = fold.finish(error);
+        commit(&entries, fold.seq(), before.changes(&session, fold));
+    };
     progress(&session, after);
     let (tx, rx) = channel();
     interrupt.wake_with(Some(tx.clone()));
@@ -932,7 +1170,7 @@ pub fn run_with_drafts(
     retire.end();
     if let Err(e) = started {
         interrupt.wake_with(None);
-        let _ = agents.end_session(&session);
+        abandon_unstarted();
         if reused.is_some() {
             // The kept session refused the prompt: a fresh one takes the turn.
             log(&format!(
@@ -945,49 +1183,262 @@ pub fn run_with_drafts(
                 agents, chat, start, interrupt, log, progress, trace, draft, run, starting,
             );
         }
-        // Not `unstarted`: the prompt may have gone out before the error.
+        // Keep the conversation from showing an active run after a
+        // failed start. The prompt might already have gone out.
+        send_run(
+            crate::run::ended(Some(&e), false, None, None, None),
+            Vec::new(),
+            Vec::new(),
+        );
         return TurnOutcome {
             error: Some(e),
             ..TurnOutcome::default()
         };
     }
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
-    let fetch = |fold: &mut TurnFold| -> Result<(), String> {
-        let before = fold.seq();
-        let mut entries = Vec::new();
-        for event in agents.events(&session, fold.seq())? {
-            entries.extend(fold.apply(&event));
+    let last_event = std::cell::Cell::new(Instant::now());
+    let missing_page = std::cell::Cell::new(None::<Instant>);
+    // Give live notifications first refusal (notably memory tools).
+    // A single bounded reread covers any notification lost on this link.
+    let ask_due = std::cell::Cell::new(None::<(Instant, u64)>);
+    let reviewed_through = std::cell::Cell::new(0u64);
+    // An unread page is neither proof that a tool is busy nor proof
+    // that cancelling it is safe. Give one outage its own deadline,
+    // independent of notifications or the optional wall-clock limit.
+    let recover_by = std::cell::Cell::new(None::<Instant>);
+    let recovery = start
+        .idle_limit
+        .unwrap_or(crate::acpmux_daemon::ACTIVE_LINK_WAIT)
+        .clamp(ANSWER_WAIT, crate::acpmux_daemon::ACTIVE_LINK_WAIT);
+    let history_gap = std::cell::Cell::new(false);
+    // Yield regularly to queued receipts and corrections, even if
+    // the socket stays open and one history response never arrives.
+    const LIVE_READ: Duration = Duration::from_secs(2);
+    let delivered = std::cell::Cell::new(false);
+    // The ready snapshot predates admission, and a queued prompt can
+    // wait behind another agent. Only our journal start owns the reply.
+    let awaiting = std::cell::RefCell::new(reused.map(|r| reuse::Admission::new(r, after)));
+    let admitted_at = std::cell::Cell::new(None::<u64>);
+    let replaced = std::cell::Cell::new(false);
+    let steer_prefix = format!("optchat-steer:{}:", start.key);
+    let hard_cancel = || {
+        if awaiting.borrow().is_some() {
+            // The next read may contain our start. Never cancel the
+            // older task merely because a prompt receipt arrived.
+            return Ok(());
         }
-        // The brain reads it when a person's steer is past its deadline: a
-        // running call is never cut for a message (`brain/steer.rs`).
-        interrupt.set_tool_running(fold.tool_running());
-        crate::trace::tools(trace, &scope, fold.take_tool_traces());
-        if fold.seq() != before {
-            // The entries and the position they reach, in one transaction.
-            append_at(entries, fold.seq());
-            optchat_host::fault("turn:after-fold");
-            progress(&session, fold.seq());
-            publish(fold);
-            // A wake run past its cost limit stops now (check_in.rs).
-            if let Some(budget) = &start.budget
-                && over_budget.get().is_none()
-                && !interrupt.budget_lifted()
-            {
-                let spent = budget.spent(fold.requests());
-                if spent >= budget.limit_usd {
-                    over_budget.set(Some(spent));
-                    log(&format!(
-                        "turn {}: about ${spent:.3} reached its ${:.2} limit; stopping it",
-                        start.key, budget.limit_usd
-                    ));
-                    interrupt.request_hard();
+        let stop = if reused.is_some() {
+            let active = interrupt.admitted_prompt();
+            agents.stop_admitted(&session, active.as_deref().unwrap_or(&start.prompt_id))
+        } else {
+            agents.cancel(&session)
+        };
+        stop.map(|()| delivered.set(true))
+    };
+    let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
+        let was_hard = interrupt.is_hard();
+        let keep_reading = || was_hard || !interrupt.is_hard();
+        let until = Some(if was_hard {
+            by.min(Instant::now() + LIVE_READ)
+        } else {
+            by
+        });
+        // Publish and commit each page before requesting another. If the
+        // next request fails, the next fetch resumes after the last commit.
+        let reviews = || {
+            interrupt
+                .review_asks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        // A review requested during this read belongs to the next one.
+        let review = reviews().clone();
+        let checks = interrupt.take_checks();
+        let live = interrupt.review_live.swap(false, Ordering::SeqCst);
+        let read =
+            agents.visit_event_pages(&session, fold.seq(), until, &keep_reading, &mut |page| {
+                let before = fold.seq();
+                let pending = Pending::of(fold);
+                let mut entries = Vec::new();
+                for event in page {
+                    // A timer or a safety read can be the only way we learn
+                    // about new work. A replay or a steer echo is not progress.
+                    if event.valid && event.dir == "in" && event.seq > fold.seq() {
+                        last_event.set(Instant::now());
+                    }
+                    if reuse::before_start(
+                        &mut awaiting.borrow_mut(),
+                        &start.prompt_id,
+                        fold,
+                        &event,
+                        &mut entries,
+                    ) {
+                        continue;
+                    }
+                    if reused.is_some() && event.valid && event.seq > fold.seq() {
+                        // The foreground reader can outlive this prompt.
+                        // Only a carry from our turn shares its receipt.
+                        fold.scope.observe(&event);
+                        if admitted_at.get().is_none() {
+                            admitted_at.set(fold.scope.root);
+                        }
+                        if fold.scope.root != admitted_at.get() {
+                            replaced.set(true);
+                            fold.end_carry_wait();
+                            interrupt
+                                .admitted_prompt
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take();
+                            break;
+                        }
+                        if event.dir == "mux" && event.kind == "turn_started" {
+                            let target = fold.scope.prompt.as_ref().filter(|p| {
+                                *p == &start.prompt_id
+                                    || p.strip_prefix(&steer_prefix)
+                                        .is_some_and(|id| id.parse::<u64>().is_ok())
+                            });
+                            *interrupt
+                                .admitted_prompt
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                target.cloned();
+                            if target.is_none() {
+                                replaced.set(true);
+                                break;
+                            }
+                        }
+                        if fold.outside_foreground(&event) {
+                            fold.skip_foreign_ask(event.seq);
+                            continue;
+                        }
+                    }
+                    entries.extend(fold.apply(&event));
+                }
+                // A tool can begin on the very next page. Tell the steer timer
+                // about starts at once, but clear the flag only after a full read.
+                if fold.tool_running() {
+                    interrupt.set_tool_running(true);
+                }
+                crate::trace::tools(trace, &scope, fold.take_tool_traces());
+                if fold.seq() != before {
+                    // The entries and the position they reach, in one transaction.
+                    // Store offsets only on changes. The chunks themselves
+                    // are already durable in acpmux.
+                    if commit(&entries, fold.seq(), pending.changes(&session, fold)) {
+                        optchat_host::fault("turn:after-fold");
+                        if awaiting.borrow().is_none() {
+                            progress(&session, fold.seq());
+                        }
+                    }
+                    publish(fold);
+                    // A wake run past its cost limit stops now (check_in.rs).
+                    if let Some(budget) = &start.budget
+                        && over_budget.get().is_none()
+                        && !interrupt.budget_lifted()
+                    {
+                        let spent = budget.spent(fold.requests());
+                        if spent >= budget.limit_usd {
+                            over_budget.set(Some(spent));
+                            log(&format!(
+                                "turn {}: about ${spent:.3} reached its ${:.2} limit; stopping it",
+                                start.key, budget.limit_usd
+                            ));
+                            interrupt.request_hard();
+                        }
+                    }
+                }
+            });
+        for check in checks {
+            check(
+                read.is_ok()
+                    && !interrupt.is_hard()
+                    && reused.is_some()
+                    && awaiting.borrow().is_none()
+                    && !replaced.get()
+                    && admitted_at.get().is_some()
+                    && admitted_at.get() == fold.scope.root
+                    && !fold.scope.closed
+                    && interrupt.admitted_prompt().is_some(),
+            );
+        }
+        if live && read.is_err() {
+            interrupt.review_live.store(true, Ordering::SeqCst);
+        }
+        if read.is_ok() {
+            missing_page.set(None);
+            recover_by.set(None);
+            interrupt.set_tool_running(fold.tool_running());
+            if let Some((review, reconnect)) = review {
+                // A live request can be just ahead of another one's
+                // notification. Keep that other request's grace period.
+                if live && !reconnect {
+                    review(&session, fold, fold.seq(), true);
+                }
+                let now = Instant::now();
+                let through = if reconnect {
+                    if let Some((current, armed)) = reviews().as_mut()
+                        && std::sync::Arc::ptr_eq(current, &review)
+                    {
+                        *armed = false;
+                    }
+                    Some(fold.seq())
+                } else {
+                    ask_due
+                        .get()
+                        .filter(|(at, _)| *at <= now)
+                        .map(|(_, through)| through)
+                };
+                if let Some(seq) = through {
+                    review(&session, fold, seq, false);
+                    reviewed_through.set(seq);
+                    ask_due.set(None);
+                }
+                if let Some(seq) = fold
+                    .latest_ask()
+                    .filter(|seq| *seq > reviewed_through.get())
+                {
+                    if ask_due.get().is_none() {
+                        ask_due.set(Some((now + Duration::from_secs(1), seq)));
+                    }
+                } else {
+                    ask_due.set(None);
                 }
             }
+        } else {
+            // Even the first page could hide work or an approval.
+            // Only a complete read proves that it is safe to interrupt.
+            history_gap.set(true);
+            interrupt.set_tool_running(true);
+            let now = Instant::now();
+            if recover_by.get().is_none() {
+                recover_by.set(Some(now + recovery));
+            }
+            missing_page.set(Some(now + CANCEL_RESEND));
         }
-        Ok(())
+        read
+    };
+    let fetch = |fold: &mut TurnFold| {
+        // A responsive but slow local daemon may never make the
+        // first, short deadline. Allow the next read to catch up.
+        let end = recover_by
+            .get()
+            .unwrap_or_else(|| Instant::now() + LIVE_READ);
+        fetch_before(fold, deadline.map_or(end, |at| at.min(end)))
     };
     let mut last_fetch = Instant::now();
     let mut stream_due: Option<Instant> = None;
+    // Most starts are pushed immediately. A lost notification must
+    // not leave a tool or correction waiting for an entire response.
+    // Limit routine probes. If a correction is pending, keep checking
+    // until the prompt starts, including across a lost notification.
+    let mut admission_checks = [
+        Duration::from_millis(300),
+        Duration::from_secs(1),
+        Duration::from_secs(3),
+    ]
+    .into_iter()
+    .peekable();
     let mut orphan = None;
     let mut totals = None;
     let mut cost = None;
@@ -998,6 +1449,10 @@ pub fn run_with_drafts(
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
     let mut unconfirmed = false;
+    let mut timed_out = false;
+    let mut acknowledged_cancel = false;
+    let mut usage_limit = None;
+    let mut recorded_failure = false;
     let mut handoff_until = None;
     let mut carry_by = None;
     // When the fold ended on `turn_end` with the prompt's answer still to
@@ -1008,31 +1463,170 @@ pub fn run_with_drafts(
     // time, or acpmux restarted it): the old turn may still run and its late
     // events would fold into the next turn, so the session is never kept.
     let mut forced_end = false;
-    let mut last_event = Instant::now();
+    // A safety check may deliver the last page just as a notification
+    // can. Apply the same carry and settlement rules to both paths.
+    let refresh = |fold: &mut TurnFold,
+                   answered: bool,
+                   ended_at: &mut Option<Instant>,
+                   carry_by: &mut Option<Instant>| {
+        let carries = fold.carries();
+        let waiting_for_end = fold.carry_before_end();
+        let fetched = fetch(fold);
+        // turn_end and turn_result are separate journal writes. One
+        // read can cross an entire prompt, so a visible end can belong
+        // to a new prompt even if the previous read also saw an end.
+        let new_prompt = fold.carries() > carries;
+        if new_prompt {
+            *ended_at = None;
+        }
+        if let Err(e) = &fetched {
+            log(&format!("turn {}: {e}", start.key));
+        }
+        // A committed final turn_result wins over the state of a
+        // different (background) job in the same session. An unread
+        // tail still makes this session ineligible for reuse.
+        if answered && fold.final_result() {
+            return true;
+        }
+        if fetched.is_ok() && fold.settled(answered) {
+            // After an active session outlived its receipt, a successful
+            // but still empty read can end at the previous turn. Wait for
+            // the new result or a positive idle observation. In particular,
+            // don't send a soft cancel into a tool in the unpublished tail.
+            if let Some(by) = *carry_by
+                && !interrupt.is_hard()
+                && Instant::now() < by
+            {
+                match receipt::active(agents, &session) {
+                    Ok(false) => return true,
+                    Ok(true) => *carry_by = Some(receipt::deadline()),
+                    Err(_) => {}
+                }
+                *ended_at = None;
+                interrupt.set_tool_running(true);
+                missing_page.set(Some(Instant::now() + CANCEL_RESEND));
+                return false;
+            }
+            return true;
+        }
+        // There is no separate prompt waiter for a carry. Each new
+        // gap needs a finite deadline, including on the original link.
+        if answered && fetched.is_err() {
+            carry_by.get_or_insert_with(receipt::deadline);
+        }
+        if let Some(by) = *carry_by {
+            *carry_by = if interrupt.is_hard() {
+                Some(by.min(Instant::now() + LIVE_READ))
+            } else if fold.carry_before_end() {
+                // An empty page on a Running session is not a start.
+                // Only journal progress may disarm the receipt deadline.
+                Some(by)
+            } else {
+                // A newly observed start owns its own interval. The
+                // status cache may still describe the previous prompt,
+                // or fetching it may time out on this very read.
+                let advanced = new_prompt || (waiting_for_end && fold.ended().is_some());
+                let by = if advanced { receipt::deadline() } else { by };
+                receipt::carry_deadline(agents, &session, fetched.is_ok(), by)
+            };
+        }
+        if fold.ended().is_some() && fetched.is_ok() {
+            ended_at.get_or_insert_with(Instant::now);
+        } else {
+            *ended_at = None;
+        }
+        false
+    };
+    let mut read_for_cancel = false;
     loop {
         // A newer human message: stop the model at once, but let a running
         // tool call finish (Claude Code's interrupt would abort it), and
         // send the stop again until the turn ends. Read the newest events
         // first: a tool may have started since the last fetch.
-        if interrupt.is_set()
-            && last_cancel.is_none()
-            && fold.ended().is_none()
-            && let Err(e) = fetch(&mut fold)
+        let requested =
+            interrupt.is_set() && (fold.ended().is_none() || missing_page.get().is_some());
+        let due = last_cancel.is_none_or(|t| t.elapsed() >= CANCEL_RESEND);
+        // A read begun after this request is the safety check. Doing
+        // another immediately would discard a slow successful retry.
+        let checked = std::mem::take(&mut read_for_cancel);
+        if requested
+            && due
+            && !checked
+            && missing_page.get().is_none_or(|at| Instant::now() >= at)
+            && !interrupt.is_hard()
+            && refresh(&mut fold, answered, &mut ended_at, &mut carry_by)
         {
-            log(&format!("turn {}: {e}", start.key));
+            break;
         }
-        let stopping = interrupt.is_set()
-            && fold.ended().is_none()
-            && (interrupt.is_hard() || !fold.tool_running());
-        if stopping && last_cancel.is_none_or(|t| t.elapsed() >= CANCEL_RESEND) {
+        if requested && due && awaiting.borrow().is_some() {
+            // A session-wide cancel here belongs to a different prompt.
+            // If dequeue raced us, establish ownership from its journal
+            // before attempting the ordinary cancellation.
+            if matches!(agents.remove_queued(&session, &start.prompt_id), Ok(true)) {
+                interrupt.wake_with(None);
+                hand_off_queued(&fold);
+                send_run(
+                    crate::run::ended(None, true, None, None, None),
+                    Vec::new(),
+                    Vec::new(),
+                );
+                return TurnOutcome {
+                    cancelled: true,
+                    error: crate::fold::stop_error("cancelled"),
+                    ..TurnOutcome::default()
+                };
+            }
+            if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                break;
+            }
+            if awaiting.borrow().is_some() {
+                last_cancel = Some(Instant::now());
+            }
+        }
+        let stopping = requested
+            && (fold.ended().is_none() || missing_page.get().is_some())
+            && (interrupt.is_hard() || (missing_page.get().is_none() && !fold.tool_running()));
+        // A read can finish committing A's exit while B's start is
+        // already in the queue. Process that notification before using
+        // the snapshot as permission to cancel. Stop always wins.
+        let mut queued = if stopping && due && !interrupt.is_hard() {
+            // Streamed is only a subsequent assistant text chunk. It
+            // cannot announce a new tool. A draft produced during every
+            // read must not indefinitely postpone the requested cancel.
+            loop {
+                match rx.try_recv() {
+                    Ok(TurnSignal::Streamed) => {
+                        last_event.set(Instant::now());
+                        stream_due.get_or_insert(last_fetch + crate::draft::STREAM_GAP);
+                    }
+                    next => break next.ok(),
+                }
+            }
+        } else {
+            None
+        };
+        if stopping && due && queued.is_none() && awaiting.borrow().is_none() {
             if last_cancel.is_none() {
                 log(&format!(
                     "turn {}: a new message arrived; interrupting session {session}",
                     start.key
                 ));
             }
-            if let Err(e) = agents.cancel(&session) {
-                log(&format!("turn {}: interrupting: {e}", start.key));
+            let attempt = if interrupt.is_hard() {
+                hard_cancel().map(|()| true)
+            } else {
+                agents.cancel_text(
+                    &session,
+                    fold.seq(),
+                    reused.is_none() && handoff_until.is_none(),
+                )
+            };
+            match attempt {
+                Err(e) => log(&format!("turn {}: interrupting: {e}", start.key)),
+                Ok(false) => {
+                    stream_due = Some(Instant::now() + crate::draft::STREAM_GAP);
+                }
+                Ok(true) => {}
             }
             last_cancel = Some(Instant::now());
         }
@@ -1042,34 +1636,127 @@ pub fn run_with_drafts(
         let idle_at = start
             .idle_limit
             .filter(|_| {
-                (!fold.tool_running() || fold.awaits_permission())
+                // A permission decision may be on the missing page too.
+                missing_page.get().is_none()
+                    && (!fold.tool_running() || fold.awaits_permission())
                     && last_cancel.is_none()
                     && fold.ended().is_none()
             })
-            .map(|limit| (last_event + limit).max(handoff_until.unwrap_or(last_event)));
-        if idle_at.is_some_and(|at| Instant::now() >= at) {
-            let cancelled = agents.cancel(&session);
+            .map(|limit| (last_event.get() + limit).max(handoff_until.unwrap_or(last_event.get())));
+        if queued.is_none()
+            && idle_at.is_some_and(|at| Instant::now() >= at)
+            && deadline.is_none_or(|by| Instant::now() < by)
+        {
+            // A quiet link may have lost a tool-start notification.
+            // Read before cancelling, including while waiting for an
+            // approval on another call. Honor a queued receipt first.
+            let previous = last_event.get();
+            if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                break;
+            }
+            if last_event.get() != previous
+                || missing_page.get().is_some()
+                || fold.ended().is_some()
+                || (fold.tool_running() && !fold.awaits_permission())
+                || interrupt.is_hard()
+            {
+                continue;
+            }
+            queued = rx.try_recv().ok();
+        }
+        if queued.is_none()
+            && idle_at.is_some_and(|at| Instant::now() >= at)
+            && deadline.is_none_or(|by| Instant::now() < by)
+        {
+            let cancelled = if awaiting.borrow().is_some() {
+                agents.remove_queued(&session, &start.prompt_id)
+            } else {
+                agents.cancel_text(
+                    &session,
+                    fold.seq(),
+                    reused.is_none() && handoff_until.is_none(),
+                )
+            };
+            if matches!(cancelled, Ok(false)) {
+                // Another tool or an approval can win after the final
+                // read. Keep the receiver, re-read, and give it a full
+                // idle interval. Never retry a prompt on this refusal.
+                last_event.set(Instant::now());
+                if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                    break;
+                }
+                continue;
+            }
+            timed_out = true;
             let fetched = fetch(&mut fold);
             // An idle retry gets a fresh prompt id. Never issue it after
             // a handoff, or if cancellation or the final read was lost.
-            unconfirmed = handoff_until.is_some() || cancelled.is_err() || fetched.is_err();
+            unconfirmed = handoff_until.is_some()
+                || cancelled.is_err()
+                || fetched.is_err()
+                || (history_gap.get() && fold.saw_tool());
             let limit = start.idle_limit.unwrap_or_default();
             log(&format!("turn {}: {}", start.key, idle_error(limit)));
-            let seq = fold.seq();
-            append_at(fold.finish(Some(idle_error(limit))), seq);
+            finish(&mut fold, Some(idle_error(limit)), unconfirmed);
             break;
         }
         let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
-        let wake = [deadline, resend, stream_due, idle_at, answer_by, carry_by]
+        let review_due = ask_due
+            .get()
+            .map(|(at, _)| at)
+            .filter(|_| missing_page.get().is_none());
+        let admission_due = if awaiting.borrow().is_some() && missing_page.get().is_none() {
+            admission_checks
+                .peek()
+                .copied()
+                .into_iter()
+                .chain(
+                    interrupt
+                        .correction_waiting
+                        .load(Ordering::SeqCst)
+                        .then_some(Duration::from_millis(750)),
+                )
+                .min()
+                .map(|delay| last_fetch + delay)
+        } else {
+            None
+        };
+        let read_due = stream_due
             .into_iter()
-            .flatten()
+            .chain(admission_due)
+            .chain(missing_page.get())
+            .chain(review_due)
             .min();
-        let signal = match wake {
-            None => rx.recv().unwrap_or(TurnSignal::Lost),
-            Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+        let wake = [
+            deadline,
+            resend,
+            read_due,
+            idle_at,
+            answer_by,
+            carry_by,
+            recover_by.get(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let signal = match (queued, wake) {
+            // A busy notification queue must not starve the last
+            // read for a carry whose first turn_end never arrived.
+            _ if answered
+                && fold.carry_before_end()
+                && carry_by.is_some_and(|by| Instant::now() >= by) =>
+            {
+                timed_out = true;
+                TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
+            }
+            (Some(next), _) => next,
+            (None, None) => rx.recv().unwrap_or(TurnSignal::Lost),
+            (None, Some(at)) => match rx.recv_timeout(at.saturating_duration_since(Instant::now()))
+            {
                 Ok(signal) => signal,
                 Err(RecvTimeoutError::Timeout)
-                    if stream_due.is_some_and(|due| Instant::now() >= due) =>
+                    if read_due.is_some_and(|due| Instant::now() >= due)
+                        || recover_by.get().is_some_and(|by| Instant::now() >= by) =>
                 {
                     TurnSignal::Noted
                 }
@@ -1079,23 +1766,49 @@ pub fn run_with_drafts(
                     if answer_by.is_some_and(|by| Instant::now() >= by)
                         || carry_by.is_some_and(|by| Instant::now() >= by) =>
                 {
+                    timed_out = true;
                     TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
                 }
                 Err(RecvTimeoutError::Timeout) if deadline.is_none_or(|d| Instant::now() < d) => {
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    let fetched = fetch(&mut fold);
+                    // A timeout withdraws our prompt just like a Stop.
+                    // Dequeue can race the withdrawal. Preserve its identity
+                    // until recovery confirms removal or the matching start.
+                    let pending = awaiting.borrow().is_some();
+                    let removed = pending
+                        && matches!(agents.remove_queued(&session, &start.prompt_id), Ok(true));
+                    let fetched = fetch_before(&mut fold, Instant::now() + LIVE_READ);
+                    let expired = reused.is_some()
+                        && !removed
+                        && !replaced.get()
+                        && (fold.ended().is_none() || fold.expects_carry());
+                    if expired && awaiting.borrow().is_none() {
+                        // An idle-only close cannot interrupt a hung prompt.
+                        // Leave a durable exact Stop until the journal confirms
+                        // it, even when the cancel RPC itself succeeded.
+                        if let Err(error) = hard_cancel() {
+                            log(&format!("stopping the expired prompt: {error}"));
+                        }
+                    }
+                    if expired || (pending && !removed && fold.ended().is_none()) {
+                        orphan = Some(Orphan {
+                            session: session.clone(),
+                            after: durable.get(),
+                            owner_stopped: true,
+                        });
+                    }
                     unconfirmed =
                         fetched.is_err() || handoff_until.is_some() || fold.ended().is_some();
                     let limit = start.limit.unwrap_or_default();
-                    let seq = fold.seq();
-                    append_at(
-                        fold.finish(Some(format!(
+                    finish(
+                        &mut fold,
+                        Some(format!(
                             "the turn ran past its limit of {} minutes and was stopped",
                             limit.as_secs() / 60
-                        ))),
-                        seq,
+                        )),
+                        unconfirmed,
                     );
                     break;
                 }
@@ -1105,9 +1818,18 @@ pub fn run_with_drafts(
         // Only the harness's own events are progress: our steers' echoes,
         // a stop request and the draft timer are not (the idle watchdog).
         if matches!(signal, TurnSignal::Changed | TurnSignal::Streamed) {
-            last_event = Instant::now();
+            last_event.set(Instant::now());
         }
         let signal = match signal {
+            // Stop can itself wake a quiet reader. Go straight to cancel
+            // instead of issuing a status read first.
+            TurnSignal::Changed | TurnSignal::Streamed | TurnSignal::Noted
+                if interrupt.is_hard()
+                    && last_cancel.is_none()
+                    && (fold.ended().is_none() || missing_page.get().is_some()) =>
+            {
+                continue;
+            }
             TurnSignal::Noted => TurnSignal::Changed,
             other => other,
         };
@@ -1127,7 +1849,7 @@ pub fn run_with_drafts(
                 loop {
                     match rx.try_recv() {
                         Ok(TurnSignal::Changed | TurnSignal::Streamed) => {
-                            last_event = Instant::now();
+                            last_event.set(Instant::now());
                         }
                         Ok(TurnSignal::Noted) => {}
                         Ok(other) => {
@@ -1149,28 +1871,84 @@ pub fn run_with_drafts(
                 // A carried Claude turn no longer has a prompt waiter.
                 // Bound recovery even if a tool or Stop disables idle.
                 if answered {
-                    carry_by = handoff_until;
+                    if fold.carry_before_end() {
+                        carry_by = carry_by.or(handoff_until);
+                    } else {
+                        carry_by = handoff_until;
+                    }
                 }
             }
             TurnSignal::Streamed => {}
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
-                last_fetch = Instant::now();
-                let fetched = fetch(&mut fold);
-                if let Err(e) = &fetched {
-                    log(&format!("turn {}: {e}", start.key));
+                // Coalescing above gives already queued receipts priority.
+                // The unread tail can hold an approval or a successor
+                // to the last completed tool. Do not send a partially
+                // read job to forced adoption on a queued correction.
+                // Keep listening for Done and Stop. The wall limit and
+                // the individual read deadlines still apply.
+                if recover_by.get().is_some_and(|by| Instant::now() >= by)
+                    && (fold.saw_tool()
+                        || interrupt.is_set()
+                        || (answered && carry_by.is_some_and(|by| Instant::now() < by)))
+                    && !interrupt.is_hard()
+                    && last_cancel.is_none()
+                    && deadline.is_none_or(|by| Instant::now() < by)
+                {
+                    recover_by.set(Some(Instant::now() + recovery));
                 }
-                if fold.settled(answered) {
+                if recover_by.get().is_some_and(|by| Instant::now() >= by) {
+                    orphan = Some(Orphan {
+                        session: session.clone(),
+                        after: durable.get(),
+                        owner_stopped: interrupt.ends_session(),
+                    });
+                    unconfirmed = true;
+                    log(&format!(
+                        "turn {}: history unavailable; leaving the session for recovery",
+                        start.key
+                    ));
+                    finish(&mut fold, Some(crate::acpmux::UNCONFIRMED.into()), true);
                     break;
                 }
-                if let Some(by) = carry_by {
-                    carry_by = receipt::carry_deadline(agents, &session, fetched.is_ok(), by);
+                if missing_page.get().is_some_and(|due| Instant::now() < due) {
+                    continue;
                 }
-                if fold.ended().is_some() {
-                    ended_at.get_or_insert_with(Instant::now);
-                } else {
-                    ended_at = None;
+                last_fetch = Instant::now();
+                if admission_due.is_some_and(|due| last_fetch >= due) {
+                    admission_checks.next();
                 }
+                read_for_cancel = interrupt.is_set();
+                if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                    break;
+                }
+            }
+            TurnSignal::Done(_) if timed_out && answered => {
+                // This deadline belongs to the journal, not to the
+                // already successful receipt. The last read can reveal
+                // the missing turn_end or even a new carried prompt.
+                let carries = fold.carries();
+                let awaiting_end = fold.ended().is_none();
+                let probing_start = carry_by.is_some() && awaiting_end && carries > 0;
+                if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                    timed_out = false;
+                    break;
+                }
+                // The previous probe could have observed a stale Idle.
+                // A readable, running continuation clears its probe
+                // deadline even if the next chunk has not arrived yet.
+                let live = probing_start && carry_by.is_none() && fold.ended().is_none();
+                if (live || fold.carries() > carries || (awaiting_end && fold.ended().is_some()))
+                    && !interrupt.is_hard()
+                    && !replaced.get()
+                {
+                    timed_out = false;
+                    continue;
+                }
+                unconfirmed = true;
+                answer_failed = true;
+                finish(&mut fold, Some(crate::acpmux::UNCONFIRMED.into()), true);
+                break;
             }
             TurnSignal::Done(answer) => {
                 answered = true;
@@ -1178,22 +1956,105 @@ pub fn run_with_drafts(
                 forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
                 totals = answer.as_ref().ok().and_then(answer_usage);
                 cost = answer.as_ref().ok().and_then(answer_cost);
-                let fetched = fetch(&mut fold);
-                if answer.as_ref().is_ok_and(carried) {
+                // The receipt can be the very first signal. Share the
+                // deadline across the first read and all retries.
+                // An answer queued behind a read that hit the turn
+                // limit wins over recv_timeout. Give it the same short
+                // cleanup read as an expiry with no queued answer.
+                let now = Instant::now();
+                let by = match deadline {
+                    Some(at) if at <= now => now + LIVE_READ,
+                    Some(at) => at.min(now + ANSWER_WAIT),
+                    None => now + ANSWER_WAIT,
+                };
+                if interrupt.is_hard()
+                    && !delivered.get()
+                    && let Err(e) = hard_cancel()
+                {
+                    log(&format!("stopping before final history: {e}"));
+                }
+                let mut fetched = fetch_before(&mut fold, by);
+                // Done can win the signal race before any notification.
+                // A Stop in the middle of that read interrupts pagination.
+                // Deliver it before draining the journal, with a fresh,
+                // bounded cleanup budget and no new prompt.
+                if interrupt.is_hard() && !delivered.get() {
+                    if let Err(e) = hard_cancel() {
+                        log(&format!("stopping during final history: {e}"));
+                    }
+                    fetched = fetch_before(&mut fold, Instant::now() + LIVE_READ);
+                }
+                // Done may be the only notification. Keep the original
+                // receipt and retry just the unread tail, never the prompt.
+                // Bound the whole catch-up, even when a page stops replying.
+                if fetched.is_err() {
+                    for pause in [50, 150, 400].map(Duration::from_millis) {
+                        if interrupt.is_hard() || Instant::now() + pause >= by {
+                            break;
+                        }
+                        // A pending correction still needs the receipt.
+                        // Only an explicit stop should cut the wait short.
+                        if interrupt.wait_until(pause, Interrupt::is_hard) {
+                            break;
+                        }
+                        fetched = fetch_before(&mut fold, by);
+                        if fetched.is_ok() {
+                            break;
+                        }
+                    }
+                }
+                if !replaced.get() && answer.as_ref().is_ok_and(carried) {
                     fold.expect_carry();
+                }
+                // The foreground receipt can be on the last committed
+                // page, followed only by unrelated background events.
+                // Preserve that outcome and retire the unread session.
+                if fetched.is_err()
+                    && fold.final_result()
+                    && answer.as_ref().is_ok_and(|v| {
+                        v.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+                    })
+                {
+                    break;
+                }
+                // The saved T1 answer may precede both the carry marker
+                // and T2's first event. Never retire a live T2 just
+                // because those events are on an unreadable page.
+                if (history_gap.get() || handoff_until.is_some())
+                    && !replaced.get()
+                    && !fold.final_result()
+                    && !forced_end
+                    && !interrupt.is_hard()
+                    && deadline.is_none_or(|at| Instant::now() < at)
+                    && answer.as_ref().is_ok_and(|v| {
+                        v.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+                    })
+                    && (fetched.is_err() || fold.settled(true))
+                    && receipt::active(agents, &session) == Ok(true)
+                {
+                    ended_at = None;
+                    carry_by = Some(receipt::deadline());
+                    missing_page.set(Some(Instant::now() + CANCEL_RESEND));
+                    interrupt.set_tool_running(true);
+                    continue;
                 }
                 // A saved outcome may omit Claude's carried metadata. Its
                 // turn_result and the carried turn_started are durable too.
                 if answer.is_ok()
-                    && fetched.is_ok()
                     && (fold.expects_carry() || fold.carries() > 0)
-                    && !fold.settled(true)
+                    && (fetched.is_err() || !fold.settled(true))
+                    && !(fetched.is_err() && interrupt.is_hard())
                 {
                     // Bounded: a carried turn that never starts or ends.
-                    ended_at = fold.ended().map(|_| Instant::now());
+                    ended_at = fold
+                        .ended()
+                        .filter(|_| fetched.is_ok())
+                        .map(|_| Instant::now());
                     // The handoff can precede the receipt. An idle session
                     // may have only a failed turn_result for its carry.
-                    if handoff_until.is_some() {
+                    if fetched.is_err() || fold.carry_before_end() {
+                        carry_by = Some(receipt::deadline());
+                    } else if handoff_until.is_some() {
                         carry_by =
                             receipt::carry_deadline(agents, &session, true, receipt::deadline());
                     }
@@ -1203,19 +2064,57 @@ pub fn run_with_drafts(
                     ));
                     continue;
                 }
+                // An unread page could contain the effects of a
+                // completed command. Never replay a retryable error
+                // or hand a half-read session to the next prompt.
+                if fetched.is_err() {
+                    answer_failed = true;
+                    // A confirmed cancel still supersedes this turn.
+                    // Missing history prevents reuse but must not
+                    // turn a correction into a connection-loss post.
+                    acknowledged_cancel = answer.as_ref().is_ok_and(|v| {
+                        v.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                    });
+                    unconfirmed = !interrupt.is_hard() && !acknowledged_cancel;
+                }
+                if fetched.is_err() {
+                    // A live daemon can also fail an event read. The
+                    // receipt may be the only copy of a command's output.
+                    // Reconcile on this connection or its replacement.
+                    orphan = Some(Orphan {
+                        session: session.clone(),
+                        after: durable.get(),
+                        owner_stopped: interrupt.ends_session(),
+                    });
+                }
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
+                recorded_failure = fold.ended().is_some_and(|e| e.error.is_some());
                 let error = receipt::error(answer, fetched);
-                unconfirmed = error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
+                unconfirmed |= error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
+                if unconfirmed {
+                    // Keep a confirmed quota diagnosis and reset time.
+                    // The missing tail still forbids replay and reuse.
+                    usage_limit = error
+                        .as_deref()
+                        .into_iter()
+                        .chain(fold.ended().and_then(|e| e.error.as_deref()))
+                        .find(|message| {
+                            matches!(
+                                crate::auto_resume::classify_error(error_head(message)),
+                                crate::auto_resume::StopKind::UsageLimit(_)
+                            )
+                        })
+                        .map(str::to_owned);
+                }
                 answer_failed |= unconfirmed;
-                let seq = fold.seq();
-                append_at(fold.finish(error), seq);
+                finish(&mut fold, error, orphan.is_some() || unconfirmed);
                 break;
             }
             // The connection closed after the turn ended: as before, only
             // its answer is missing.
-            TurnSignal::Lost if fold.settled(true) => {
+            TurnSignal::Lost if missing_page.get().is_none() && fold.settled(true) => {
                 answer_failed = true;
                 break;
             }
@@ -1230,11 +2129,111 @@ pub fn run_with_drafts(
                     after: fold.seq(),
                     owner_stopped: false,
                 });
-                let seq = fold.seq();
-                append_at(fold.finish(Some(CONNECTION_LOST.into())), seq);
+                finish(&mut fold, Some(CONNECTION_LOST.into()), true);
                 break;
             }
         }
+    }
+    // Applies to both a prompt receipt and the final page of a
+    // carried turn. A retryable error does not prove an earlier
+    // tool had no effects. Never replay it after a history gap.
+    let recorded = fold.ended().and_then(|e| e.error.as_deref());
+    // A clean first read on the replacement link can contain a command
+    // that already acted and a retryable model error. Do not repeat it,
+    // even when reconnection itself never failed a history RPC.
+    // On an otherwise healthy link the idle watchdog can beat the
+    // prompt receipt. A finished call is still evidence of effects.
+    // An unanswered approval alone is not.
+    let no_replay = fold.tool_counts().0 > 0
+        || fold.terminal_after().is_some()
+        || (fold.saw_tool()
+            && (history_gap.get()
+                || handoff_until.is_some()
+                || (answered && (recorded.is_some() || answer_failed))));
+    // A transport failure leaves the result in doubt. Preserve
+    // confirmed model errors and their recovery instructions, even
+    // when a harness reports its quota only in the RPC response.
+    if history_gap.get()
+        && no_replay
+        && !acknowledged_cancel
+        && !is_cancelled(recorded)
+        && !interrupt.is_set()
+    {
+        use crate::auto_resume::{StopKind, classify_error};
+        unconfirmed |= match recorded {
+            None => answer_failed,
+            Some(e) if e == CONNECTION_LOST || is_connection_error(e) => true,
+            Some(e) if answer_failed && !recorded_failure => matches!(
+                classify_error(error_head(e)),
+                StopKind::Transient(_) | StopKind::Network(_)
+            ),
+            Some(_) => false,
+        };
+    }
+    // Keep both a preview and its replay cursor until the daemon
+    // confirms close. An exit arriving after a failed close supersedes
+    // the preview. A crash after close still publishes it exactly once.
+    // finish() seals the local fold. It says nothing about whether
+    // the agent has started a command or even sent its first byte.
+    if unconfirmed && orphan.is_none() {
+        // A Stop can coincide with a lost prompt result. Even when the
+        // tail read worked, it does not prove the host has stopped.
+        let owner_stopped = interrupt.ends_session();
+        // The idle watchdog or receipt deadline has already expired.
+        // Give a silent text turn the same guarded interruption as an
+        // adopted correction. Never cancel an unseen command to make
+        // the recovery queue progress.
+        if !owner_stopped
+            && awaiting.borrow().is_none()
+            && timed_out
+            && !fold.saw_tool()
+            && missing_page.get().is_none()
+            && !fold.expects_carry()
+            && let Err(e) = agents.interrupt_text(&session, fold.seq())
+        {
+            log(&format!("retiring expired text turn: {e}"))
+        }
+        // An unadopted host can still be executing this command even
+        // though the replacement daemon has the earlier log pages.
+        orphan = Some(Orphan {
+            session: session.clone(),
+            after: durable.get(),
+            owner_stopped,
+        });
+    }
+    let partial = fold.terminal_after().is_some();
+    if partial {
+        match history::stage_terminal(&mut fold, &session) {
+            Ok(write) => {
+                commit(&[], fold.seq(), vec![write]);
+            }
+            Err(e) => {
+                log(&format!("staging terminal output: {e}"));
+                failed_write.set(true);
+            }
+        }
+        answer_failed = true;
+    }
+    // A session kept for a storage retry can still be reached. Only
+    // a missing link prevents verifying the final harness.
+    let link_unavailable = orphan.is_some() && agents.link_down(&session);
+    // Do not purge the only copy of a receipt when SQLite refused
+    // its transaction. The next host can continue from the last commit.
+    if failed_write.get() {
+        let owner_stopped = interrupt.ends_session();
+        if owner_stopped && !acknowledged_cancel && awaiting.borrow().is_none() {
+            // Stop execution now. Purging the only copy of the log
+            // has to wait for a host with a working writer.
+            if let Err(e) = hard_cancel() {
+                log(&format!("stopping a turn awaiting receipt recovery: {e}"));
+            }
+        }
+        orphan = Some(Orphan {
+            session: session.clone(),
+            after: durable.get(),
+            owner_stopped,
+        });
+        unconfirmed = true;
     }
     // What the turn's end closed (every streaming step's last live frame,
     // before the run's end and the reply: the reply replaces the streaming
@@ -1262,9 +2261,9 @@ pub fn run_with_drafts(
     let (tools, tool_errors) = fold.tool_counts();
     // A fallback can move a session onto another profile mid-turn: what it
     // ran on at the end is recorded, and a refused one is said.
-    let (admitted, moved) = match &orphan {
-        Some(_) => (admitted, None),
-        None => match crate::harness_gate::session_harness(agents, &session, &admitted) {
+    let (admitted, moved) = match link_unavailable {
+        true => (admitted, None),
+        false => match crate::harness_gate::session_harness(agents, &session, &admitted) {
             Ok(actual) => (actual, None),
             Err(reason) => {
                 log(&format!("turn {}: {reason}", start.key));
@@ -1273,12 +2272,36 @@ pub fn run_with_drafts(
             }
         },
     };
+    // The folded answer can outlive the worker. Replace it before
+    // retirement, while the session can still prove the profile change.
+    // If storage is unavailable, leave that proof for adoption.
+    if let Some(refusal) = &moved
+        && fold.sealed_pi_result()
+        && let Err(e) =
+            chat.put_state(&[(crate::state::pi_failed_key(&session), Some(refusal.clone()))])
+    {
+        log(&format!(
+            "retaining session {session} after saving its refusal failed: {e}"
+        ));
+        orphan = Some(Orphan {
+            session: session.clone(),
+            after: durable.get(),
+            owner_stopped: interrupt.ends_session(),
+        });
+    }
     // finish() preserves an earlier turn_error. That diagnostic can be
     // retryable, but a missing receipt takes precedence over it.
-    let error = if unconfirmed {
-        Some(crate::acpmux::UNCONFIRMED.to_owned())
+    let error = if acknowledged_cancel && !unconfirmed {
+        crate::fold::stop_error("cancelled")
+    } else if unconfirmed {
+        Some(match usage_limit {
+            Some(detail) => format!("{}\n\n{detail}", crate::acpmux::UNCONFIRMED),
+            None => crate::acpmux::UNCONFIRMED.to_owned(),
+        })
     } else {
-        fold.ended().and_then(|e| e.error.clone())
+        fold.ended()
+            .and_then(|e| e.error.clone())
+            .or_else(|| fold.pi_failure())
     };
     let cancelled = is_cancelled(error.as_deref());
     // A clean end keeps the session, and so does a cancel at a point the
@@ -1295,32 +2318,94 @@ pub fn run_with_drafts(
     // stop came): acpmux reads such a turn as stopped too.
     // A move asked late in the turn may be answered after it ended: its
     // answer decides whether the session outlives the turn (acpmux bounds
-    // the request at 5 s).
-    let moved_work = interrupt.settled_moved_work(Duration::from_secs(6));
-    let kept = ((start.keep || moved_work)
-        && !interrupt.ends_session()
+    // the request at 10 s). A recorded move is conclusive even
+    // when the RPC reply itself was lost.
+    let moved_work = fold.moved_after.is_some()
+        || (!interrupt.ends_session() && interrupt.settled_moved_work(Duration::from_secs(12)));
+    // A moved command has a separate lifetime. A missing page forbids
+    // another foreground prompt on this session, but killing the session
+    // also kills that command and its pending report.
+    let can_follow = !interrupt.ends_session() && orphan.is_none() && moved.is_none();
+    let reusable = can_follow
+        && !replaced.get()
         && !fold.expects_carry()
-        && orphan.is_none()
-        && moved.is_none()
+        && missing_page.get().is_none()
         && (error.is_none() || resumable)
         && !answer_failed
         && (!cancelled || resumable)
         && !forced_end
-        && fold.ended().is_some())
-    .then(|| Kept {
+        && fold.ended().is_some();
+    // A permission can precede the first report bracket, even on the
+    // final page. If that page is missing we cannot rule out either.
+    // Deliver the foreground answer, then let the reader catch up and
+    // conditionally close. An orphan first recovers its foreground.
+    let pending_tail = can_follow
+        && fold.ended().is_some()
+        // The idle watchdog can synthesize an end while a foreground
+        // question has no approver. Its explicit cancel owns that ask.
+        && (missing_page.get().is_some() || (!timed_out && fold.asks_after().is_some()));
+    let ordinary_report = !moved_work && (fold.background_after().is_some() || pending_tail);
+    // Owner Stop ends this foreground prompt. A task from the
+    // previous one still needs a reader, even on a live cancellation.
+    let drain_only = (!interrupt.ends_session() || (moved_work && !fold.earlier_tools.is_empty()))
+        && moved.is_none()
+        && (moved_work || (ordinary_report && !(reusable && start.keep)));
+    // A process update in the gap belongs to the earlier caller.
+    // Keep its original report reader, even if that update looks
+    // like moved work from an admitted prompt.
+    let owns_prompt = awaiting.borrow().is_none();
+    let kept = (owns_prompt && ((reusable && start.keep) || drain_only)).then(|| Kept {
         session: session.clone(),
-        after: fold.seq(),
+        after: fold.background_after().unwrap_or(fold.seq()),
         cost_total: cost.map(micros),
         context: fold
             .requests()
             .last()
             .map(|r| r.usage.input + r.usage.cache_read + r.usage.cache_write + r.usage.output),
     });
-    if orphan.is_none()
-        && kept.is_none()
-        && let Err(e) = agents.end_session(&session)
-    {
-        log(&format!("ending turn session {}: {e}", start.session.name));
+    if orphan.is_none() && !owns_prompt {
+        // The foreground never acquired this session. Preserve the
+        // previous reader even when the queued prompt was refused.
+        hand_off_queued(&fold);
+    } else if orphan.is_none() && kept.is_none() && !replaced.get() {
+        // Never purge past another user's start. Even when the last
+        // page was clean, admission can race the final close.
+        let close = if reused.is_some() {
+            agents
+                .retire_session(&session, fold.seq())
+                .map(|r| r == crate::acpmux::Retirement::Closed)
+        } else {
+            agents.end_session(&session).map(|()| true)
+        };
+        let closed = match close {
+            Ok(closed) => closed,
+            Err(e) if e.contains("no session matches") => true,
+            Err(e) => {
+                log(&format!("ending turn session {}: {e}", start.session.name));
+                false
+            }
+        };
+        // In particular an owner's Stop can race a link handoff. A
+        // failed cancel and kill must leave a durable instruction to
+        // cancel again when acpmux reconnects, even for a busy carry.
+        let pending = if closed && partial {
+            history::finish_orphan(chat, &session)
+                .inspect_err(|e| log(e))
+                .is_err()
+        } else {
+            !closed
+                && (partial
+                    || interrupt.ends_session()
+                    || unconfirmed
+                    || missing_page.get().is_some())
+        };
+        if pending {
+            orphan = Some(Orphan {
+                session: session.clone(),
+                after: durable.get(),
+                owner_stopped: interrupt.ends_session(),
+            });
+        }
     }
     // From here on the cost is this turn's own (the session's total less
     // what it was when this turn took the kept session).
@@ -1352,9 +2437,16 @@ pub fn run_with_drafts(
     // Keep the cancellation for session retirement and supersession. A
     // restricted Codex turn can end at a denial without a final answer.
     // Its earlier progress text is not a reply and must not be replayed.
-    let (reply, error) = if unconfirmed {
-        ((!refused).then(|| fold.final_text()).flatten(), error)
-    } else if !refused && orphan.is_none() {
+    let (reply, error) = if refused
+        || (orphan.is_some() && (fold.open_draft().is_some() || fold.unsealed_pi_tool()))
+    {
+        (None, error)
+    } else if unconfirmed {
+        (
+            (!link_unavailable).then(|| fold.final_text()).flatten(),
+            error,
+        )
+    } else if orphan.is_none() {
         turn_reply(&fold, admitted.family, interrupt, error)
     } else {
         (fold.final_text(), error)
@@ -1365,6 +2457,18 @@ pub fn run_with_drafts(
         done_draft,
         cancelled,
         unstarted: false,
+        no_replay: no_replay
+            || fold.pi_failure().is_some()
+            || unconfirmed
+            || moved_work
+            || ordinary_report,
+        drain_only,
+        ordinary_report,
+        follow_after: fold
+            .background_after()
+            .into_iter()
+            .chain(fold.asks_after())
+            .min(),
         error,
         orphan,
         harness: Some(Box::new(admitted)),
@@ -1437,162 +2541,17 @@ pub fn usage_line(
     )
 }
 
-/// Logs folded entries; with a session, its fold position `seq` commits in
-/// the same transaction (a restart resumes after it, so no entry is logged
-/// twice and none is skipped).
-fn append_folded(
-    chat: &OptChat,
-    session: Option<&str>,
-    entries: &[Entry],
-    seq: u64,
-    log: &dyn Fn(&str),
-) {
-    let messages: Vec<NewMessage<'_>> = entries
-        .iter()
-        .map(|e| NewMessage::new(e.kind, &e.text))
-        .collect();
-    if messages.is_empty() && session.is_none() {
-        return;
-    }
-    let result = chat.append_with(&messages, |_| {
-        session
-            .map(|s| vec![crate::state::fold_write(s, seq)])
-            .unwrap_or_default()
-    });
-    if let Err(e) = result {
-        let kinds: Vec<&str> = entries.iter().map(|e| e.kind.as_str()).collect();
-        log(&format!(
-            "logging {} entries ({}) failed: {e}",
-            entries.len(),
-            kinds.join(", ")
-        ));
-    }
-}
-
-/// Logs what a kept turn session did after its turn's last folded event
-/// `after` and before the next turn's prompt; the seq the next turn folds
-/// after. acpmux prompts a session with a message for it while no Chief turn
-/// runs (a `cmux agents chat` child's report goes back to the turn session
-/// that started it), and Claude Code answers there; before, the next turn
-/// folded those events as its own, posted that stale answer as its reply to
-/// an unrelated message, and ended on the stale `turn_end` (issue 74440).
-/// The answer was never posted, so it is logged as a note, not as `talk`;
-/// its tool calls ran and are logged as such (section 7).
-fn fold_between_turns(
-    agents: &dyn AgentPort,
-    chat: &OptChat,
-    session: &str,
-    after: u64,
-    key: &str,
-    log: &dyn Fn(&str),
-) -> u64 {
-    let events = match agents.events(session, after) {
-        Ok(events) => events,
-        Err(e) => {
-            log(&format!(
-                "turn {key}: reading the kept session's events since its last turn: {e}"
-            ));
-            return after;
-        }
-    };
-    let Some(last) = events.iter().map(|e| e.seq).max().filter(|s| *s > after) else {
-        return after;
-    };
-    let entries = between_turn_entries(&events, after);
-    log(&format!(
-        "turn {key}: the kept session {session} ran outside a turn (events {}..={last}); logged, not posted",
-        after + 1
-    ));
-    append_folded(chat, Some(session), &entries, last, log);
-    last
-}
-
 /// The log entries of a kept session's events after `after` that no turn
 /// prompted: each prompt as a note naming where it came from, each answer
 /// as a note saying it was not posted, tool calls and results as they are.
 pub fn between_turn_entries(events: &[AcpmuxEvent], after: u64) -> Vec<Entry> {
+    let mut gap = TurnFold::after(after);
     let mut out = Vec::new();
-    let mut fold = TurnFold::after(after);
-    let push = |out: &mut Vec<Entry>, entries: Vec<Entry>| {
-        for e in entries {
-            out.push(match e.kind {
-                Kind::Talk => Entry {
-                    kind: Kind::Note,
-                    text: format!(
-                        "[between turns] The turn session answered this outside a turn; it was not posted: {}",
-                        e.text
-                    ),
-                },
-                _ => e,
-            });
-        }
-    };
-    for event in events.iter().filter(|e| e.seq > after) {
-        if event.dir == "mux" && event.kind == "user_message" {
-            let entries = fold.finish(None);
-            push(&mut out, entries);
-            fold = TurnFold::after(event.seq);
-            let text = crate::agent_chat::prompt_text(&event.msg);
-            if !text.is_empty() {
-                out.push(Entry {
-                    kind: Kind::Note,
-                    text: format!(
-                        "[between turns] The turn session got this outside a turn: {text}"
-                    ),
-                });
-            }
-            continue;
-        }
-        let entries = fold.apply(event);
-        push(&mut out, entries);
+    for event in events.iter().filter(|e| e.valid && e.seq > after) {
+        gap.record_between(event, &mut out);
     }
-    let entries = fold.finish(None);
-    push(&mut out, entries);
+    gap.finish_between(&mut out);
     out
-}
-
-/// Folds the rest of an orphaned turn into the log, then removes its
-/// session. Err leaves the orphan for the next connect. It resumes after
-/// the later of the orphan's saved position and the stored fold position.
-pub fn adopt_orphan(
-    agents: &dyn AgentPort,
-    chat: &OptChat,
-    orphan: &Orphan,
-    log: &dyn Fn(&str),
-) -> Result<(), String> {
-    let after = orphan
-        .after
-        .max(crate::state::folded(chat, &orphan.session));
-    let mut fold = TurnFold::after(after);
-    let mut entries = Vec::new();
-    // On a restart we may be the first host to actually deliver Stop.
-    // Cancel before reading history. Even a failed history read must not
-    // leave this particular session running.
-    if orphan.owner_stopped {
-        let _ = agents.cancel(&orphan.session);
-    }
-    let events = match agents.events(&orphan.session, after) {
-        Ok(events) => events,
-        Err(e) if orphan.owner_stopped => {
-            log(&format!("reading stopped session {}: {e}", orphan.session));
-            Vec::new()
-        }
-        Err(e) => return Err(e),
-    };
-    for event in events {
-        entries.extend(fold.apply(&event));
-    }
-    // Whatever it was still saying when it was removed.
-    entries.extend(fold.finish(None));
-    append_folded(chat, Some(&orphan.session), &entries, fold.seq(), log);
-    agents.end_session(&orphan.session)?;
-    if let Err(e) = chat.put_state(&[(crate::state::fold_key(&orphan.session), None)]) {
-        log(&format!(
-            "forgetting orphan {}'s fold position: {e}",
-            orphan.session
-        ));
-    }
-    Ok(())
 }
 
 /// The wait before a capacity refusal names no retry-after.
@@ -1636,6 +2595,9 @@ pub fn run_after_capacity_waits(
     let mut waited = Duration::ZERO;
     let mut attempt = 0u32;
     loop {
+        if outcome.no_replay {
+            return outcome;
+        }
         let error = outcome.error.clone().unwrap_or_default();
         let Some(wait) = transient_retry_after(&error, attempt) else {
             return outcome;

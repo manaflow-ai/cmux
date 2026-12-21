@@ -337,7 +337,9 @@ fn a_followup_report_stays_with_the_new_assignment_in_another_conversation() {
             Instant::now() < deadline,
             "the follow-up Chief turn did not start"
         );
-        h.step();
+        // The prompt is recorded on the agent thread. No new input
+        // is guaranteed to arrive while this turn is deliberately held.
+        h.poll_step();
     }
     let saved = optchat_chief::state::StateFile::new(&h.dir.path().join("host.json"))
         .attach(h.chat.clone())
@@ -497,6 +499,9 @@ fn legacy_channel_report(
             ..
         } = h;
         drop(brain);
+        // Release the writer lock as the real host does. The worker
+        // can still hold an Arc briefly after sending TurnEnded.
+        chat.shutdown();
         drop(chat);
         let mut h = Harness::in_dir(dir, default_script(), owner);
         // The subagent is still running across the upgrade. Connect the owner

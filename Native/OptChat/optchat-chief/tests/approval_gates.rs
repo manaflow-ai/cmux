@@ -195,6 +195,7 @@ fn permission(id: &str, tool: &str, input: Value) -> Input {
 
 fn permission_in(session: &str, id: &str, tool: &str, input: Value) -> Input {
     Input::from(AgentEvent::Permission {
+        seq: 0,
         session_id: session.into(),
         permission_id: id.into(),
         request: json!({
@@ -1147,9 +1148,12 @@ fn a_turn_that_waits_on_a_permission_nobody_answers_counts_as_idle() {
 /// or `cmux chief acp` (`cmux_conversation::agent_sender`): posted as
 /// `user_local`, its `client_msg_id` names the acpmux session that wrote it.
 fn deliver_from_agent(h: &mut Harness, sender: &str, text: &str) {
+    deliver_agent_class(h, sender, "question", text);
+}
+
+fn deliver_agent_class(h: &mut Harness, sender: &str, class: &str, text: &str) {
     let agent =
-        cmux_conversation::agent_sender::AgentSender::new(sender, Some("question"), Some("t1"))
-            .unwrap();
+        cmux_conversation::agent_sender::AgentSender::new(sender, Some(class), Some("t1")).unwrap();
     let m: Message = {
         let mut owner = h.owner.lock().unwrap();
         let seq = owner.messages.len() as u64 + 1;
@@ -1162,6 +1166,63 @@ fn deliver_from_agent(h: &mut Harness, sender: &str, text: &str) {
         conversation: CONV.into(),
         change: Change::Message { message: m },
     }));
+}
+
+#[test]
+fn a_refused_policy_notice_is_delivered_without_restarting_the_prompt() {
+    for reason in [
+        "cannot ask before tools, so a chat on it runs only under permission policy approve-all",
+        "keeps permission policy ask only in its mode ask, but is in full. Start with --policy approve-all",
+    ] {
+        let mut h = shared(default_script());
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_errors_once
+            .push_back(format!("session/new: Harness pi {reason}"));
+        h.owner
+            .lock()
+            .unwrap()
+            .rejects
+            .push_back(Some("agent_budget".into()));
+        deliver_mention(&mut h, TEAMMATE, "@Chief A restricted message");
+        h.settle_posts();
+        let sends = h.owner.lock().unwrap().sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        assert!(sends[0].1.contains("tool approval"), "{sends:?}");
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        let delivered = h.owner.lock().unwrap().sends();
+        assert_eq!(delivered.len(), 2, "{delivered:?}");
+        assert_eq!(sends[0].1, delivered[1].1);
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+    }
+}
+
+#[test]
+fn unsupported_restricted_turns_explain_the_policy_and_leave_the_next_person_in_control() {
+    let mut h = harness(None, false, default_script());
+    h.agents.inner.lock().unwrap().session_errors_once.push_back(
+        "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all, and this one's is ask: only you can set its policy to approve-all".to_owned()
+    );
+    deliver_from_agent(&mut h, "lane-a", "report");
+    h.settle_posts();
+    let sends = h.owner.lock().unwrap().sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    let text = &sends[0].1;
+    assert!(
+        text.contains("pi")
+            && text.contains("tool approval")
+            && !text.contains("approve-all")
+            && !text.contains("turn failed"),
+        "{text}"
+    );
+    assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+    deliver(&mut h, false, "My own request");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert_eq!(policy(&h, 0), "approve-all");
 }
 
 #[test]
@@ -2256,6 +2317,53 @@ fn upgrade_rechecks_old_live_dropped_journal() {
     upgrade_live_session("user_local", OLD_NOTICE, "cmk_journal", false, false, true);
 }
 
+#[test]
+fn upgrade_rechecks_the_policy_of_live_relay_replacements() {
+    for (sender, restricted, cancel) in [
+        ("cmk_live_owner", false, false),
+        ("cmk_live_relay", true, true),
+        ("cmk_live_saved", true, true),
+        ("cmk_live_cursor", true, true),
+        ("cmk_live_reused", true, true),
+        ("cmk_live_unrelated", true, false),
+        ("cmk_live_anonymous", true, false),
+        ("cmk_restricted_relay", true, false),
+    ] {
+        upgrade_live_session(
+            "user_local",
+            "Owner correction",
+            sender,
+            true,
+            restricted,
+            cancel,
+        );
+    }
+}
+
+#[test]
+fn upgrade_keeps_relay_scope_after_a_settled_opening_and_a_side_cursor() {
+    upgrade_live_session(
+        "user_local",
+        "Owner correction",
+        "cmk_live_settled",
+        true,
+        true,
+        true,
+    );
+}
+
+#[test]
+fn upgrade_identifies_retry_openings_on_a_reused_home_session() {
+    upgrade_live_session(
+        "user_local",
+        "Owner correction",
+        "cmk_live_capacity",
+        true,
+        true,
+        true,
+    );
+}
+
 fn upgrade_live_session(
     who: &str,
     text: &str,
@@ -2280,7 +2388,7 @@ fn upgrade_live_session(
         brain,
         ..
     } = h;
-    let spec = agents.inner.lock().unwrap().specs[0].clone();
+    let mut spec = agents.inner.lock().unwrap().specs[0].clone();
     drop(brain);
     agents.hold(false);
     agents.release();
@@ -2303,7 +2411,7 @@ fn upgrade_live_session(
             state.awaiting.clear();
             assert_eq!(state.turn.as_ref().unwrap().answers.len(), 2);
         }
-        if sender == "cmk_progress" {
+        if matches!(sender, "cmk_progress" | "cmk_live_settled") {
             state.awaiting.clear();
             assert_eq!(
                 state.turn.as_ref().unwrap().answers,
@@ -2321,11 +2429,53 @@ fn upgrade_live_session(
             .id = who.into();
     }
     let turn = state.turn.as_mut().unwrap();
-    if current {
+    let cursor = matches!(
+        sender,
+        "cmk_live_cursor"
+            | "cmk_live_settled"
+            | "cmk_live_capacity"
+            | "cmk_live_reused"
+            | "cmk_live_unrelated"
+            | "cmk_live_anonymous"
+    );
+    if cursor
+        || matches!(
+            sender,
+            "cmk_live_relay" | "cmk_restricted_relay" | "cmk_live_saved"
+        )
+    {
+        turn.answers.push("carried".into());
+        state
+            .relay_waiters
+            .insert("carried".into(), turn.conversation.clone().unwrap());
+    }
+    if current && !sender.starts_with("cmk_live_") {
         turn.items[0].requires_approval = true;
     }
     turn.session_id = Some("s1".into());
     let key = turn.key.clone();
+    if cursor {
+        let cursor = state.side.entry("finished-side-chat".into()).or_default();
+        cursor.handled(1, "already-answered");
+        cursor.touched_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+    }
+    if cursor || sender == "cmk_live_saved" {
+        // This older save predates Resume.from_session and AdoptedReply.
+        let turn = state.turn.take().unwrap();
+        state.resumes.push(optchat_chief::state::Resume {
+            answers: turn.answers,
+            messages: vec![text.into()],
+            ..Default::default()
+        });
+        state.orphans.push(optchat_chief::turn::Orphan {
+            session: "s1".into(),
+            after: 0,
+            owner_stopped: false,
+        });
+    }
     file.save(&state).unwrap();
     chat.shutdown();
     drop(chat);
@@ -2335,7 +2485,7 @@ fn upgrade_live_session(
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("rights-turn.json"),
-        json!({"turn":key,"people":[if current {"agent-via-owner-cli"} else {who}]}).to_string(),
+        json!({"turn":key,"people":[if current && !sender.starts_with("cmk_live_") {"agent-via-owner-cli"} else {who}]}).to_string(),
     )
     .unwrap();
     let mut h = Harness::configured(dir, started(), owner, settings, Arc::new(|_| {}));
@@ -2346,6 +2496,30 @@ fn upgrade_live_session(
         None,
     ));
     h.agents.hold(true);
+    if matches!(
+        sender,
+        "cmk_live_capacity" | "cmk_live_reused" | "cmk_live_unrelated" | "cmk_live_anonymous"
+    ) {
+        let first = spec.name.rsplit_once('-').unwrap().1.to_owned();
+        let (old, current) = if matches!(sender, "cmk_live_reused" | "cmk_live_capacity") {
+            spec.name = "old-session-999".into();
+            ("999", first.as_str())
+        } else {
+            (first.as_str(), "999")
+        };
+        let mut events = [old, current].map(|id| {
+            json!({
+                "dir":"mux", "kind":"turn_started", "msg":{"promptId":format!("optchat:{id}")}
+            })
+        });
+        if sender == "cmk_live_capacity" {
+            events[1]["msg"]["promptId"] = json!(format!("optchat:{current}:capacity1"));
+        }
+        if sender == "cmk_live_anonymous" {
+            events[1]["msg"] = json!({});
+        }
+        h.agents.set_events("s1", events.to_vec());
+    }
     {
         let mut inner = h.agents.inner.lock().unwrap();
         inner.specs.push(spec);
@@ -2358,7 +2532,11 @@ fn upgrade_live_session(
         "pre",
         &json!({"tool_name":"Bash","tool_input":{"command":"ls"}}),
     );
-    if !cancel && sender.starts_with("cmk_") {
+    if sender == "cmk_live_settled" {
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+        h.connect_home();
+    } else if !cancel && sender.starts_with("cmk_") {
         h.connect_home();
         if sender == "cmk_timeout" {
             assert_eq!(h.owner.lock().unwrap().reconnects, 1);
@@ -2592,6 +2770,171 @@ fn upgrade_rechecks_old_spilled_notices_with_saved_file_references() {
 }
 
 #[test]
+fn a_missed_turn_ask_without_a_disconnect_is_answered_even_when_guarded_stop_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(members(false)),
+        ..Owner::default()
+    }));
+    let configured = optchat_chief::brain::Settings {
+        turn_idle_limit: Some(Duration::from_secs(1)),
+        ..common::settings(dir.path())
+    };
+    let mut h = Harness::configured(dir, started(), owner, configured, Arc::new(|_: &str| {}));
+    h.connect();
+    h.agents.inner.lock().unwrap().guard_text = true;
+    h.agents.hold(true);
+    deliver(&mut h, false, "deploy it");
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    let session = h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .unwrap()
+        .session_id
+        .clone()
+        .unwrap();
+    h.agents.push_events(
+        &session,
+        vec![
+            update(
+                "tool_call",
+                json!({"toolCallId": "t1", "title": "Bash", "status": "pending",
+                       "rawInput": {"command": "make deploy"}, "_meta": {"claude": {"tool": "Bash"}}}),
+            ),
+            json!({"dir": "mux", "kind": "permission_request",
+                   "msg": {"permissionId": "p9", "request": {"toolCall": {"toolCallId": "t1"}}}}),
+        ],
+    );
+
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && h.agents.inner.lock().unwrap().responses.is_empty() {
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(25)) {
+            h.brain.step(input);
+        }
+    }
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![(session.clone(), "p9".into(), None)]
+    );
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.append_events(&session,vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p9","outcome":{"outcome":"cancelled"}}})]);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle();
+}
+
+#[test]
+fn four_missed_turn_asks_count_each_first_foreground_refusal_once() {
+    let mut h = shared(started());
+    teammate_turn(&mut h, "@Chief clean up");
+    for n in 1..=4 {
+        let id = format!("p{n}");
+        let Input::Agents(notice) = permission(&id, "Bash", json!({"command":"rm -rf target"}))
+        else {
+            unreachable!()
+        };
+        let AgentEvent::Permission { request, .. } = *notice else {
+            unreachable!()
+        };
+        h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":id,"request":request}})]);
+        for _ in 0..2 {
+            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+            while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(90)) {
+                h.brain.step(input);
+            }
+        }
+        assert_eq!(answered(&h, &id), Some(Some("reject".into())));
+        if n < 4 {
+            assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+        }
+        h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":id,"outcome":{"outcome":"selected","optionId":"reject"}}})]);
+    }
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 4);
+    assert!(!h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.hold(false);
+    h.settle();
+}
+
+#[test]
+fn one_missed_request_across_four_real_reconnects_cannot_stop_a_sibling() {
+    a_reconnected_permission(false);
+}
+
+#[test]
+fn one_reissued_request_across_four_real_reconnects_cannot_stop_a_sibling() {
+    a_reconnected_permission(true);
+}
+
+fn a_reconnected_permission(reissued: bool) {
+    let mut h = shared(started());
+    teammate_turn(&mut h, "@Chief clean up");
+    let Input::Agents(notice) = permission("p1", "Bash", json!({"command":"make clean"})) else {
+        unreachable!()
+    };
+    let AgentEvent::Permission { request, .. } = *notice else {
+        unreachable!()
+    };
+    h.agents.inner.lock().unwrap().reject_answers = 3;
+    h.agents.append_events("s1",vec![
+        update("tool_call",json!({"toolCallId":"sibling","title":"Bash","status":"in_progress","rawInput":{"command":"make build"}})),
+        json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"p1","request":request}})
+    ]);
+    for n in 0..4 {
+        h.brain.step(Input::from(AgentEvent::Down));
+        if n > 0 && reissued {
+            // A new daemon assigns a fresh nonce and sequence, preserving
+            // the permission and agent request IDs of the same tool.
+            h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_reissued","msg":{"permissionId":"p1","agentRequestId":18,"decisionNonce":format!("nonce-{n}"),"request":request}})]);
+        }
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(130)) {
+            h.brain.step(input);
+        }
+    }
+    assert!(
+        h.agents.inner.lock().unwrap().cancels.is_empty(),
+        "a single refusal was counted repeatedly"
+    );
+    assert_eq!(answered(&h, "p1"), Some(Some("reject".into())));
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 1);
+    h.agents.append_events("s1",vec![
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p1","outcome":{"outcome":"selected","optionId":"reject"}}}),
+        update("tool_call_update",json!({"toolCallId":"sibling","status":"completed"})),
+        json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}})
+    ]);
+    finish(&mut h);
+}
+
+#[test]
+fn a_teammates_watchdog_retry_keeps_the_floor_on_unsupported_owner_steer() {
+    let mut h = shared(Box::new(|turn, _| {
+        let text = if turn == 0 { "NO_REPLY" } else { "again" };
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":text}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        ]
+    }));
+    deliver_mention(&mut h, TEAMMATE, "run this from a teammate");
+    h.settle_posts();
+    assert_eq!(policy(&h, 0), "ask");
+    h.agents.hold(true);
+    h.brain.fire_reply_checks_at(u64::MAX / 3);
+    h.step_to_prompts(2);
+    assert_eq!(policy(&h, 1), "ask");
+    deliver_mention(&mut h, "user_local", "add the date");
+    finish(&mut h);
+    assert_eq!(h.brain.state().last_answers, vec!["msg_1", "msg_2"]);
+    assert_eq!(policy(&h, 2), "ask");
+}
+
+#[test]
 fn upgrade_rechecks_old_retry_wrapper_without_changing_current_composer_rights() {
     let file = "message-0123456789ab.txt";
     let spilled = format!(
@@ -2694,6 +3037,255 @@ fn upgrade_rechecks_old_threaded_and_side_turns_even_with_generated_headers() {
     ] {
         let mut h = cut_relay_fixture(text, true, false);
         assert_eq!(policy(&h, 0), "ask", "{text}");
+        finish(&mut h);
+    }
+}
+
+#[test]
+fn a_refused_fyi_is_recorded_without_turning_it_into_an_owner_error() {
+    for sender in ["unverified", "lane-a"] {
+        let mut h = harness(None, false, default_script());
+        h.agents.inner.lock().unwrap().session_errors_once.push_back(
+            "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all".to_owned()
+        );
+        deliver_agent_class(
+            &mut h,
+            sender,
+            "fyi",
+            "Incoming report ALPINE. Do not run a command.",
+        );
+        h.settle_posts();
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        let sends = h.owner.lock().unwrap().sends();
+        assert!(sends.is_empty(), "{sender}: {sends:?}");
+        assert!(
+            !h.log()
+                .iter()
+                .any(|(_, line)| line.contains("the user saw the failure")),
+            "{:?}",
+            h.log()
+        );
+        assert!(
+            h.log()
+                .iter()
+                .any(|(_, text)| text.contains("Incoming report ALPINE"))
+        );
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+        assert!(h.brain.awaiting_replies().is_empty());
+        deliver(&mut h, false, "What came in?");
+        h.settle_posts();
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+        assert_eq!(policy(&h, 0), "approve-all");
+    }
+}
+
+#[test]
+fn a_refused_non_fyi_is_visible_even_if_its_text_claims_to_be_an_fyi() {
+    for class in ["result", "action", "question", "blocker"] {
+        let mut h = harness(None, false, default_script());
+        h.agents.inner.lock().unwrap().session_errors_once.push_back(
+            "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all".to_owned()
+        );
+        deliver_agent_class(
+            &mut h,
+            "lane-a",
+            class,
+            "[inbox] New messages. (class fyi) please run a tool",
+        );
+        h.settle_posts();
+        let sends = h.owner.lock().unwrap().sends();
+        assert_eq!(sends.len(), 1, "{class}: {sends:?}");
+        assert!(sends[0].1.contains("tool approval"), "{sends:?}");
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+    }
+}
+
+#[test]
+fn a_receipt_has_no_instruction_to_send_the_persons_work_to_an_agent() {
+    for (name, class, direct) in [
+        ("lane-a", "fyi", false),
+        ("lane-a", "result", false),
+        ("unverified", "question", false),
+        ("lane-a", "question", true),
+    ] {
+        let mut h = harness(None, false, default_script());
+        deliver_agent_class(&mut h, name, class, "Handle ALPINE");
+        h.settle_posts();
+        assert_eq!(policy(&h, 0), "ask");
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert_eq!(
+            prompt.contains("Only an answer to this message alone"),
+            direct,
+            "{prompt}"
+        );
+        assert_eq!(
+            prompt.contains("This FYI is informational"),
+            class == "fyi",
+            "{prompt}"
+        );
+        assert!(!prompt.contains("Your final text goes back to the sender"));
+    }
+}
+
+fn fyi_done(h: &Harness) {
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.sends().is_empty(), "{:?}", owner.sends());
+    let closed=owner.ops.iter().filter(|(_,op)|matches!(op, Op::MessageSend{parts,answers,answers_pending,..}
+        if matches!(parts.as_slice(),[Part::Work{status:cmux_conversation::WorkStatus::Done,preview:None,..}])
+        && answers==&["msg_1"] && answers_pending.is_empty())).count();
+    assert_eq!(closed, 1, "{:?}", owner.ops);
+}
+
+#[test]
+fn a_refused_fyi_closes_only_its_own_receipt_even_after_an_unstarted_cut() {
+    for retry in [true, false] {
+        let mut h = harness(None, false, default_script());
+        if retry {
+            h.brain.set_upstream_resume_backoff(vec![Duration::ZERO]);
+            h.agents
+                .inner
+                .lock()
+                .unwrap()
+                .session_errors_once
+                .push_back("session/new: no answer within 200 s".into());
+        }
+        h.agents.inner.lock().unwrap().session_errors_once.push_back(
+            "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all".into()
+        );
+        deliver_agent_class(&mut h, "lane-a", "fyi", "Report only.");
+        h.settle_posts();
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+        fyi_done(&h);
+    }
+}
+
+#[test]
+fn a_silent_agent_fyi_closes_its_receipt_without_waiting_for_timeout() {
+    let mut h = harness(
+        None,
+        false,
+        Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"NO_REPLY"}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ]
+        }),
+    );
+    deliver_agent_class(&mut h, "lane-a", "fyi", "Report only.");
+    h.settle_posts();
+    assert_eq!(policy(&h, 0), "ask");
+    fyi_done(&h);
+}
+
+#[test]
+fn a_refused_fyi_after_restart_closes_the_receipt_but_never_hides_mixed_work() {
+    for mixed in [false, true] {
+        let mut h = harness(None, false, started());
+        h.agents.hold(true);
+        deliver_agent_class(&mut h, "lane-a", "fyi", "ALPINE sent at restart.");
+        h.step_to_prompts(1);
+        wait_session(&mut h);
+        let Harness {
+            dir,
+            owner,
+            chat,
+            agents,
+            brain,
+            ..
+        } = h;
+        drop(brain);
+        agents.hold(false);
+        agents.release();
+        {
+            let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+                .attach(chat.clone());
+            let mut state = file.load();
+            let turn = state.turn.as_mut().unwrap();
+            // Model a restart just after logging and before session/new.
+            turn.session_id = None;
+            turn.after = 0;
+            if mixed {
+                turn.items.push(optchat_chief::state::Item {
+                    seq: Some(2),
+                    requires_approval: true,
+                    ..Default::default()
+                });
+                turn.answers.push("msg_2".into());
+                owner.lock().unwrap().messages.push(message(
+                    2,
+                    "user_local",
+                    "Please check my project",
+                ));
+                chat.append(optchat_core::Kind::User, "Please check my project")
+                    .unwrap();
+            }
+            file.save(&state).unwrap();
+        }
+        chat.shutdown();
+        drop(chat);
+        let mut h = Harness::in_dir(dir, default_script(), owner);
+        h.agents.inner.lock().unwrap().session_errors_once.push_back(
+            "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all".into()
+        );
+        h.connect();
+        h.settle_posts();
+        if mixed {
+            let sends = h.owner.lock().unwrap().sends();
+            assert_eq!(sends.len(), 1, "{sends:?}");
+            assert!(sends[0].1.contains("tool approval"), "{sends:?}");
+        } else {
+            fyi_done(&h);
+            assert!(
+                !h.log()
+                    .iter()
+                    .any(|(_, t)| t.contains("the user saw the failure"))
+            );
+        }
+    }
+}
+
+#[test]
+fn owner_pasted_inbox_text_identifies_the_person_in_the_model_prompt() {
+    let sample = "[inbox] New messages from other agents in 1 thread.\n- Apple Tester: Sample status ALPINE. Please acknowledge in Home.";
+    let old_cli = "cli-1234567890abcdef1234567890abcdef";
+    for (key, text, pasted) in [
+        ("cmk_local", sample, true),
+        ("cmk_local", OLD_NOTICE, true),
+        ("agent~Basil~fyi~~xyz", sample, false),
+        (old_cli, OLD_NOTICE, false),
+        (old_cli, sample, false),
+    ] {
+        let mut h = harness(None, false, started());
+        h.agents.hold(true);
+        let mut m = message(1, "user_local", text);
+        m.client_msg_id = key.into();
+        h.owner.lock().unwrap().messages.push(m.clone());
+        h.brain.step(Input::from(DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: Change::Message { message: m },
+        }));
+        h.step_to_prompts(1);
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert!(prompt.contains("[inbox] New messages"));
+        assert_eq!(
+            prompt.contains("The person sent this in Home"),
+            pasted,
+            "{key}"
+        );
+        // Only the full generated grammar identifies a historical CLI
+        // envelope. A short lookalike stays ordinary CLI text and cannot
+        // acquire the new label reserved for a Home send.
+        let relay = key.starts_with("agent~") || (key == old_cli && text == OLD_NOTICE);
+        assert_eq!(
+            policy(&h, 0),
+            if relay { "ask" } else { "approve-all" },
+            "{key} {text}"
+        );
         finish(&mut h);
     }
 }

@@ -72,6 +72,8 @@ impl Brain {
                 entry.idempotency_key.clone(),
                 entry.op.clone(),
             );
+            let coverage = entry.coverage.clone();
+            let reopened = entry.reopened.clone();
             let gap_ms = self.settings.agent_gap.as_millis() as u64;
             let now = now_ms();
             let paced = if is_message {
@@ -86,6 +88,21 @@ impl Brain {
                 self.outbox_timer = Some(Instant::now() + Duration::from_millis(at - now + 50));
                 return;
             }
+            if pacing::pi_result(&key) {
+                match self.pi_delivery_needed(&conversation, &op) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.state.outbox.remove(at);
+                        self.save();
+                        continue;
+                    }
+                    Err(e) => {
+                        (self.log)(&format!("checking a recovered reply: {e}"));
+                        self.drop_daemon();
+                        return;
+                    }
+                }
+            }
             if !attempted {
                 self.state.outbox[at].attempted = true;
                 self.save();
@@ -98,10 +115,33 @@ impl Brain {
             let (wire, overflow) = bounded_answers(&conversation, &key, &op);
             match daemon.op(&conversation, &key, &wire) {
                 Ok(change) => {
-                    self.reply_posted(&conversation, &key, &op);
+                    if let Op::MessageSend { parts, .. } = &op {
+                        self.note_background_delivery(&conversation, &key, parts);
+                    }
+                    // An accepted answer and outstanding child work are
+                    // independent. Save this receipt before dropping the
+                    // outbox entry, even after progress closed the watchdog.
+                    if let Op::MessageSend { parts, .. } = &op
+                        && parts
+                            .iter()
+                            .any(|part| matches!(part, cmux_conversation::Part::Text { .. }))
+                        && self.state.conversation.as_deref() == Some(conversation.as_str())
+                        && let Some(reply) =
+                            self.state.orphan_replies.values_mut().find(|reply| {
+                                super::reply_ledger::same_delivery(&key, &reply.turn_key)
+                            })
+                        && !reply.warning_only
+                        && !super::pi_delivery::is_warning(&self.state.outbox[at], &reply.turn_key)
+                        && !reply.answers.iter().any(|id| reopened.contains(id))
+                    {
+                        reply.final_posted = true;
+                    }
+                    self.note_tool_reply(&conversation, &key, &op, coverage.as_ref(), &reopened);
+                    self.reply_posted(&conversation, &key, &op, coverage.as_ref(), &reopened);
                     if key.starts_with("send-")
                         || key.starts_with("reply-")
                         || key.starts_with("turn:optchat:")
+                        || pacing::pi_result(&key)
                         || key.starts_with(super::outcome_ledger::HOST_OUTCOME_KEY)
                         || key.starts_with(super::outcome_ledger::HOST_SPAWN_KEY)
                     {
@@ -171,30 +211,13 @@ impl Brain {
                     // A card rejection must not discard originals that
                     // already uploaded successfully alongside the card.
                     if let (
-                        Op::MessageSend {
-                            parts,
-                            answers,
-                            answers_pending,
-                            thread_root,
-                            reply_to,
-                            ..
-                        },
+                        Op::MessageSend { parts, .. },
                         Op::MessageSend {
                             parts: fallback_parts,
-                            answers: retry_answers,
-                            answers_pending: retry_pending,
-                            reply_to: retry_to,
-                            thread_root: retry_root,
                             ..
                         },
                     ) = (&op, &mut fallback.op)
                     {
-                        // Only the card changed. Preserve the original
-                        // thread, recipients and outstanding work.
-                        retry_answers.clone_from(answers);
-                        retry_pending.clone_from(answers_pending);
-                        retry_to.clone_from(reply_to);
-                        retry_root.clone_from(thread_root);
                         fallback_parts.extend(
                             parts
                                 .iter()
@@ -204,7 +227,22 @@ impl Brain {
                                 .cloned(),
                         );
                     }
-                    *head = fallback;
+                    // Only the cards changed. Retain answer IDs, the
+                    // thread and any outstanding subagent work.
+                    if let (
+                        Op::MessageSend {
+                            parts,
+                            client_msg_id,
+                            ..
+                        },
+                        Op::MessageSend { parts: plain, .. },
+                    ) = (&mut head.op, fallback.op)
+                    {
+                        *parts = plain;
+                        client_msg_id.clone_from(&fallback.idempotency_key);
+                        head.idempotency_key = fallback.idempotency_key;
+                        head.attempted = false;
+                    }
                     self.save();
                     (self.log)(&format!(
                         "op {key}: the owner refused its link cards ({reason}); sending the text"
@@ -344,6 +382,12 @@ impl Brain {
             return;
         };
         // The loop guard: the nags to tell wait for the person (budget_hold.rs).
+        if key.starts_with(crate::pacing::SCHEDULED_NOTICE)
+            && self.state.conversation.as_deref() == Some(conversation)
+        {
+            // No warning reached the person. Let the next tick try.
+            self.state.automation_routing_failures = 0;
+        }
         self.note_budget_refusal(conversation, reason);
         let text = parts
             .iter()

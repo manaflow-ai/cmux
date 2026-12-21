@@ -124,6 +124,10 @@ const TURN_GATED: [&str; 23] = [
 
 /// Section 9's subagent tools, answered by the host (subagents.rs).
 pub trait Orchestrator: Send + Sync {
+    /// Bind one verified local acpmux turn process for the life of its tool connection.
+    fn for_turn_session(&self, _session: &str) -> Option<Arc<dyn Orchestrator>> {
+        None
+    }
     /// Starts one subagent per task, in `cwd` when it exists on this host
     /// (a missing or empty `cwd` starts none and says how to make it);
     /// answers their ids, each one's workspace (or why it has none) and the
@@ -246,6 +250,10 @@ pub trait Orchestrator: Send + Sync {
     /// `stop()`: ends the running turn now; its final text is not posted.
     fn stop_turn(&self) -> Result<String, String> {
         Err("this Chief host cannot stop a turn".into())
+    }
+    /// A model stopping its own acpmux session.
+    fn stop_session(&self, _session: &str) -> Result<String, String> {
+        Err("this Chief host cannot stop a specific session".into())
     }
     /// `sleep(seconds, note, until)`: ends the turn and wakes the Chief later.
     fn sleep(&self, call: SleepCall) -> Result<String, String> {
@@ -1689,7 +1697,11 @@ pub enum ControlRequest {
     /// brain's JSON value.
     Automations(crate::brain::AutomationsRequest),
     /// The turn session's tool hook (rights.rs): answers the hook's JSON.
-    RightsHook { phase: String, payload: Value },
+    RightsHook {
+        phase: String,
+        payload: Value,
+        session: Option<String>,
+    },
     /// `optchat-chief memory redescribe`: describe again the images these
     /// note lines name (brain/redescribe.rs); answers `{started, refused}`.
     Redescribe(Vec<u64>),
@@ -1771,8 +1783,27 @@ pub fn serve_all(path: &Path, served: Served) -> std::io::Result<()> {
 
 fn connection(conn: UnixStream, served: &Served) {
     let memory = &*served.memory;
-    // The caller's session role, read once, when a call first needs it.
+    // Bind every tool on this connection to the same agent process.
+    // A request cannot nominate a different session.
     let peer = crate::acpmux_peer::peer_pid(&conn).ok();
+    let session = served
+        .turn
+        .as_ref()
+        .zip(peer)
+        .and_then(|(binding, pid)| binding.turn_session_of(pid));
+    let bound = session
+        .as_deref()
+        .and_then(|id| served.orchestrator.as_ref()?.for_turn_session(id));
+    let scoped;
+    let served = if let Some(o) = bound {
+        scoped = Served {
+            orchestrator: Some(o),
+            ..served.clone()
+        };
+        &scoped
+    } else {
+        served
+    };
     let role_cell = std::cell::OnceCell::new();
     let role = || {
         *role_cell.get_or_init(|| match (&served.turn, peer) {
@@ -1875,6 +1906,7 @@ fn connection(conn: UnixStream, served: &Served) {
                     let answer = match (control, role(), phase) {
                         (Some(control), crate::turn_caller::Role::Turn, "pre" | "post") => {
                             match control(ControlRequest::RightsHook {
+                                session: session.clone(),
                                 phase: phase.to_owned(),
                                 payload: req.get("payload").cloned().unwrap_or(Value::Null),
                             }) {
@@ -2232,7 +2264,10 @@ fn connection(conn: UnixStream, served: &Served) {
                         None => Err("this Chief host has no conversation to send in".to_owned()),
                     },
                     Ok(Call::Stop) => match &served.orchestrator {
-                        Some(o) => o.stop_turn(),
+                        Some(o) => match session.as_deref() {
+                            Some(id) => o.stop_session(id),
+                            None => o.stop_turn(),
+                        },
                         None => Err("this Chief host runs no turns".to_owned()),
                     },
                     Ok(Call::Sleep(call)) => match &served.orchestrator {

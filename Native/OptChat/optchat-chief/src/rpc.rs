@@ -33,6 +33,9 @@ pub enum RpcError {
         code: Option<i64>,
         message: String,
         kind: Option<String>,
+        /// Only a structured refusal with no foreground work can
+        /// distinguish deferred cleanup from a live session.
+        retained: Option<(String, u64)>,
     },
     /// The connection is gone; nothing was or will be answered.
     Closed,
@@ -154,7 +157,11 @@ impl RpcClient {
         self.send(method, params).1
     }
 
-    fn send(&self, method: &str, params: Value) -> (u64, Receiver<Result<Value, RpcError>>) {
+    pub(crate) fn send(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> (u64, Receiver<Result<Value, RpcError>>) {
         let (tx, rx) = channel();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         {
@@ -243,7 +250,7 @@ impl RpcClient {
     }
 
     /// No one waits on request `id` any more: its answer, if one comes, is dropped.
-    fn forget(&self, id: u64) {
+    pub(crate) fn forget(&self, id: u64) {
         if let Some(map) = self
             .waiters
             .lock()
@@ -272,6 +279,20 @@ fn dispatch(waiters: &Waiters, on_notification: &impl Fn(Notification), message:
                         .get("message")
                         .and_then(Value::as_str)
                         .map_or_else(|| error.to_string(), str::to_owned),
+                    retained: error.get("data").and_then(|data| {
+                        if data["reason"] != "busy"
+                            || !matches!(
+                                data["busyWith"].as_str(),
+                                Some("process" | "subagent" | "unstored")
+                            )
+                        {
+                            return None;
+                        }
+                        Some((
+                            data["sessionId"].as_str()?.to_owned(),
+                            data["revision"].as_u64()?,
+                        ))
+                    }),
                     kind: error
                         .pointer("/data/errorKind")
                         .and_then(Value::as_str)
@@ -347,6 +368,7 @@ mod tests {
                 code: Some(-1),
                 message: "no".into(),
                 kind: None,
+                retained: None,
             })
         );
         client.close();

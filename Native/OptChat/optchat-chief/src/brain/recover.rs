@@ -17,6 +17,8 @@ use crate::turn::Orphan;
 /// logged as `user`; the cut turn's messages are in the log before it.
 pub(super) const RESUMED: &str = "The server restarted, cutting the turn; nothing was lost: go on.";
 
+pub(super) const CONTINUE: &str = "Use the recorded tool results to continue. Check uncertain outcomes before repeating any action. The latest correction takes precedence where instructions conflict.";
+
 /// Whether a logged item represented work whose interrupted turn must run
 /// again. A quiet stopped-subagent report intentionally waits for another
 /// message; a normal report wakes a turn just like a human message. So does
@@ -45,7 +47,7 @@ const UNVERIFIED: &str = "[Unverified prior delivery]";
 /// new messages), before any newer message. Only the note is logged.
 pub(super) fn resume_prompt(cut: &[String]) -> String {
     if cut.is_empty() {
-        return RESUMED.to_owned();
+        return format!("{RESUMED} {CONTINUE}");
     }
     if cut.iter().any(|text| text.starts_with(UNVERIFIED)) {
         return format!(
@@ -54,7 +56,7 @@ pub(super) fn resume_prompt(cut: &[String]) -> String {
         );
     }
     format!(
-        "{RESUMED} These are the cut turn's requests, in order: finish them first, then any newer message.\n\n{}",
+        "{RESUMED} {CONTINUE} The interrupted requests follow in order.\n\n{}",
         cut.join("\n\n")
     )
 }
@@ -223,6 +225,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     let mut human = false;
     let mut remote = false;
     let mut requires_approval = false;
+    let mut agent_fyi = !turn.items.is_empty() && turn.pending_steer.is_empty();
     // The cut messages' full text, in log order (the resume turn's).
     let mut cut: Vec<String> = Vec::new();
     for (k, (at, items, done)) in batches.iter().enumerate() {
@@ -236,6 +239,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         for (j, item) in items[..logged].iter().enumerate() {
             // A logged resume note is a cut turn's too: it resumes again.
             human |= resumes_after_cut(item);
+            agent_fyi &= item.agent_fyi;
             remote |= item.remote;
             requires_approval |= item.requires_approval;
             cut.extend(item.cut.iter().cloned());
@@ -304,11 +308,11 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     if turn.owner_stopped {
         // The stop may have committed just before the worker exited. Do
         // not reconstruct a resume or let the reply watchdog restart it.
-        state.awaiting.retain(|a| !turn.answers.contains(&a.id));
+        state.awaiting.retain(|a| !adopted_answers.contains(&a.id));
         state.relay_waiters.retain(|id, chat| {
             Some(&*chat) != turn.conversation.as_ref() || !adopted_answers.contains(id)
         });
-        state.carry_answers.retain(|id| !turn.answers.contains(id));
+        state.consume_carried(&adopted_answers);
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
     {
@@ -360,7 +364,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         }
         if !ids.is_empty() {
             state.awaiting.retain(|a| !ids.contains(&a.id));
-            state.carry_answers.retain(|id| !ids.contains(id));
+            state.consume_carried(&ids);
             state.outbox.push(super::answer_entry(
                 conversation.clone(),
                 &format!("unconfirmed-{}-restart", turn.key),
@@ -370,6 +374,20 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             ));
         }
     }
+    // The engine setting is for future turns. A persisted session id or
+    // fold position belongs to the previous engine even on a native start.
+    // A session the brain never heard of: its fold position, written when
+    // the turn created it, names it (one turn runs at a time, and a turn's
+    // position is dropped when it ends).
+    let session_id = turn.session_id.clone().or_else(|| {
+        let rows = chat.state_prefix(crate::state::FOLD_PREFIX).ok()?;
+        let mut unclaimed = rows.into_iter().filter_map(|(k, _)| {
+            let id = k.strip_prefix(crate::state::FOLD_PREFIX)?.to_owned();
+            (!state.orphans.iter().any(|o| o.session == id)).then_some(id)
+        });
+        let first = unclaimed.next()?;
+        unclaimed.next().is_none().then_some(first)
+    });
     if human
         && !turn.owner_stopped
         && let Some(conversation) = turn.conversation.as_deref()
@@ -400,37 +418,51 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             Some(r) => {
                 r.remote |= remote;
                 r.requires_approval |= requires_approval;
+                r.agent_fyi &= agent_fyi;
                 r.messages.extend(cut);
+                r.from_session = session_id.clone();
                 super::turns::add_answers(&mut r.answers, adopted_answers.clone());
             }
             None => state.resumes.push(Resume {
                 conversation: side,
+                from_session: session_id.clone(),
                 answers: adopted_answers.clone(),
                 remote,
                 requires_approval,
+                agent_fyi,
                 messages: cut,
             }),
         }
     }
-    // The engine setting is for future turns. A persisted session id or
-    // fold position belongs to the previous engine even on a native start.
-    // A session the brain never heard of: its fold position, written when
-    // the turn created it, names it (one turn runs at a time, and a turn's
-    // position is dropped when it ends).
-    let session_id = turn.session_id.clone().or_else(|| {
-        let rows = chat.state_prefix(crate::state::FOLD_PREFIX).ok()?;
-        let mut unclaimed = rows.into_iter().filter_map(|(k, _)| {
-            let id = k.strip_prefix(crate::state::FOLD_PREFIX)?.to_owned();
-            (!state.orphans.iter().any(|o| o.session == id)).then_some(id)
-        });
-        let first = unclaimed.next()?;
-        unclaimed.next().is_none().then_some(first)
-    });
     match session_id {
         Some(session) => {
             // The fold position commits with the folded entries, so it is
             // never behind the log; the pending turn's copy can be.
             let after = turn.after.max(crate::state::folded(chat, &session));
+            if let Some(conversation) = turn.conversation.clone() {
+                state
+                    .orphan_conversations
+                    .insert(session.clone(), conversation);
+            }
+            if !turn.owner_stopped && turn.conversation == state.conversation {
+                state.orphan_replies.insert(
+                    session.clone(),
+                    crate::state::AdoptedReply {
+                        tool_reply: turn.tool_reply.clone(),
+                        final_posted: false,
+                        // Home can acknowledge this warning between
+                        // adoption and the first successful receipt read.
+                        warning_only: state.outbox.iter().any(|entry| {
+                            turn.conversation.as_ref() == Some(&entry.conversation)
+                                && super::pi_delivery::is_warning(entry, &turn.key)
+                        }),
+                        turn_key: turn.key.clone(),
+                        sent_progress: turn.sent_progress.clone(),
+                        answers: adopted_answers,
+                        requires_approval,
+                    },
+                );
+            }
             state.orphans.push(Orphan {
                 session,
                 after,

@@ -347,23 +347,33 @@ fn a_reply_whose_card_the_owner_refuses_goes_again_as_its_text() {
         sends[0].0, sends[1].0,
         "a new key: the refused one is spent"
     );
-    let owner = h.owner.lock().unwrap();
-    let targets: Vec<_> = owner
+    let records = h.owner.lock().unwrap();
+    for (key, op) in &records.ops {
+        if let Op::MessageSend { client_msg_id, .. } = op {
+            assert_eq!(
+                client_msg_id, key,
+                "the owner validates both ids before accepting a send"
+            );
+        }
+    }
+    let ids: Vec<_> = records
         .ops
         .iter()
         .filter_map(|(key, op)| match op {
             Op::MessageSend {
                 answers,
                 answers_pending,
+                reply_to,
                 ..
-            } if key.starts_with("turn:") => Some((answers, answers_pending)),
+            } if key.starts_with("turn:") => Some((answers, answers_pending, reply_to)),
             _ => None,
         })
         .collect();
-    assert_eq!(targets[0].0, &["msg_1".to_owned()]);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0].0, &["msg_1".to_owned()]);
     assert_eq!(
-        targets[0], targets[1],
-        "plain fallback must still answer the same message"
+        ids[0], ids[1],
+        "a refused card cannot drop thread and answer ids"
     );
 }
 
@@ -445,7 +455,11 @@ fn the_exact_url_inside_a_longer_sentence_gets_a_card() {
         "<https://example.com/x>",
     ] {
         let counting = Arc::new(Counting::default());
-        let (parts, _) = reply_to(asked, "https://example.com/x", counting.clone(), |_| {});
+        let (parts, h) = reply_to(asked, "https://example.com/x", counting.clone(), |_| {});
+        assert!(
+            h.brain.awaiting_replies().is_empty(),
+            "the URL card is the answer"
+        );
         assert_eq!(counting.0.load(Ordering::SeqCst), 1, "{asked}");
         assert_eq!(parts, vec![card("https://example.com/x")], "{asked}");
     }
@@ -473,4 +487,46 @@ fn a_url_in_a_persons_link_preview_title_does_not_count() {
     h.settle();
     assert_eq!(sent_reply(&mut h), vec![text(reply)]);
     assert_eq!(counting.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_completed_tool_with_a_refused_card_delivers_the_final_once() {
+    let reply = "Here it is:\n\nhttps://example.com/x";
+    let base = reply_script(reply);
+    let mut h = Harness::new(Box::new(move |turn, blocks| {
+        let mut events = base(turn, blocks);
+        events.splice(1..1, [
+            update("tool_call", json!({"toolCallId":"x","status":"in_progress","title":"Bash","rawInput":{"command":"publish"}})),
+            update("tool_call_update", json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}})),
+        ]);
+        events
+    }));
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("invalid_parts".into()));
+    h.brain.set_previewer(Arc::new(Canned(None)));
+    h.connect();
+    h.say("user_local", "Publish https://example.com/x");
+    // Step the fetch completion before the fallback timer can expire.
+    h.settle();
+    let _ = sent_reply(&mut h);
+    h.settle_posts();
+    let attempts = h.owner.lock().unwrap().sends();
+    assert!(
+        attempts.iter().any(|(key, _)| key.ends_with(":text")),
+        "{attempts:?}"
+    );
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "{:?}",
+        h.brain.awaiting_replies()
+    );
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let records = h.owner.lock().unwrap();
+    assert!(records.ops.iter().any(|(key, _)| key.ends_with(":text")));
+    assert_eq!(records.messages.len(), 2);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
 }

@@ -142,7 +142,13 @@ impl Brain {
                 ("done", format!("deleted {} \"{}\"", gone.id, gone.name))
             }
             "run" => {
-                self.fire(index, now, None, "now, because it was asked to run now");
+                self.fire(
+                    index,
+                    now,
+                    None,
+                    "now, because it was asked to run now",
+                    Source::Note,
+                );
                 ("done", format!("{id} runs now"))
             }
             other => return Err(format!("automation: no action {other}")),
@@ -225,7 +231,7 @@ impl Brain {
             } else {
                 format!("at {}", crate::automations::local_time(at))
             };
-            self.fire(index, now_ms, None, &why);
+            self.fire(index, now_ms, None, &why, Source::Scheduled);
             schedule(&mut self.state.automations[index], now_ms);
             fired = true;
         }
@@ -251,13 +257,13 @@ impl Brain {
         let key = event.key();
         let why = event.why();
         for index in firing {
-            self.fire(index, now, Some(&key), &why);
+            self.fire(index, now, Some(&key), &why, Source::Note);
         }
         self.save();
     }
 
     /// Records a fire of automation `index` and queues its note.
-    fn fire(&mut self, index: usize, now: u64, key: Option<&str>, why: &str) {
+    fn fire(&mut self, index: usize, now: u64, key: Option<&str>, why: &str, source: Source) {
         let automation = &mut self.state.automations[index];
         automation.record_fire(now, key);
         let note = automation.note(why);
@@ -265,7 +271,7 @@ impl Brain {
         (self.log)(&format!("automation {id} fires {why}"));
         self.trace
             .emit("automation.fire", json!({"id": id, "key": key}));
-        self.queue(note, Source::Note);
+        self.queue(note, source);
     }
 }
 
@@ -283,5 +289,89 @@ fn schedule(automation: &mut Automation, now: u64) {
 /// Whether a queued item is an automation's note (the brain's own, never a
 /// person's message that only looks like one).
 pub(super) fn is_automation_note(item: &super::Queued) -> bool {
-    item.source == Source::Note && item.text.starts_with("[automation au")
+    item.source == Source::Scheduled
+        || (item.source == Source::Note && item.text.starts_with("[automation au"))
+}
+
+impl Brain {
+    /// Leave a diagnostic for each failure, but avoid repeating one outage in
+    /// Home on every tick. A person's own failure is always shown. Never
+    /// coalesce partially completed work, adopted results or mixed batches.
+    pub(super) fn setup_notice(
+        &mut self,
+        key: &str,
+        outcome: &crate::turn::TurnOutcome,
+        skip: bool,
+    ) -> Option<String> {
+        let turn = self.state.turn.as_ref().filter(|t| t.key == key)?;
+        if outcome.cancelled || outcome.orphan.is_some() {
+            return None;
+        }
+        if self.turn_from_automation && outcome.error.is_none() && !outcome.unstarted {
+            // Completing a tool can set no_replay. That is still a successful
+            // connection, so a subsequent outage should warn again.
+            self.state.automation_routing_failures = 0;
+        }
+        if skip || outcome.no_replay {
+            return None;
+        }
+        let error = outcome.error.as_deref()?;
+        if outcome.stats.tools != 0
+            || outcome
+                .reply
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+        {
+            return None;
+        }
+        // A policy mismatch is final. Do not propose granting an agent
+        // owner permissions or retrying its request through a new session.
+        if self.turn_ask
+            && let Some((harness, _)) = error.strip_prefix("session/new: Harness ").and_then(|s| {
+                s.split_once(" cannot ask before tools,")
+                    .or_else(|| s.split_once(" keeps permission policy ask only in its mode "))
+            })
+            && !harness.is_empty()
+            && harness.len() <= 64
+            && harness
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        {
+            // The FYI is already in the transcript, attributed and logged.
+            // Keep the restriction and diagnostic, without asking the owner
+            // to change harnesses just to acknowledge a receipt.
+            if self.agent_fyi_only {
+                (self.log)(&format!(
+                    "turn {key} recorded agent FYI without tools: {error}"
+                ));
+                return Some(String::new());
+            }
+            return Some(format!(
+                "I couldn’t respond because {harness} can’t request tool approval for this message. Choose a harness that supports tool approval to handle restricted messages."
+            ));
+        }
+        if !self.scheduled_only
+            || turn.conversation.is_none()
+            || turn.conversation != self.state.conversation
+            || !turn.answers.is_empty()
+        {
+            return None;
+        }
+        if error != "workspace routing discovery failed" {
+            self.state.automation_routing_failures = 0;
+            return None;
+        }
+        let count = self.state.automation_routing_failures.saturating_add(1);
+        self.state.automation_routing_failures = count;
+        (self.log)(&format!(
+            "scheduled turn {key} failed ({count} in a row): {error}"
+        ));
+        Some(if count == 1 {
+            format!(
+                "A scheduled check couldn’t run ({error}). I’ll try again on the next scheduled run and keep repeated errors in the log."
+            )
+        } else {
+            String::new()
+        })
+    }
 }

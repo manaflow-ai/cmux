@@ -25,13 +25,58 @@ fn busy(status: SessionStatus) -> bool {
 }
 
 impl Brain {
+    /// A reconnect list or change can be the last record of the exact
+    /// profile. Save it before reconciliation can retire the session.
+    fn observe_orphan_profile(&mut self, session: &SessionSummary, listed: bool) -> bool {
+        let id = &session.session_id;
+        // A replacement watch can be up before the old worker
+        // dispatches TurnEnded and makes its active turn an orphan.
+        if !self.is_turn_session(id)
+            && !self
+                .state
+                .orphans
+                .iter()
+                .any(|o| !o.owner_stopped && o.session == *id)
+        {
+            return true;
+        }
+        if let Err(e) = crate::turn::observe_profile(
+            &self.chat,
+            &mut self.orphan_profile_revisions,
+            session,
+            listed,
+        ) {
+            self.fatal = Some(format!("recording the adopted turn profile: {e}"));
+            return false;
+        }
+        true
+    }
+
     pub(super) fn on_agents(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Up(sessions) => {
+                if (self.state.turn.is_some() || !self.state.orphans.is_empty())
+                    && sessions
+                        .iter()
+                        .any(|s| !self.observe_orphan_profile(s, true))
+                {
+                    return;
+                }
                 if self.phase == super::Phase::Running {
                     self.reconnected_during_turn = true;
+                    if let Some(turn) = &self.state.turn {
+                        self.review_turn_asks(&turn.key, true);
+                    }
+                }
+                // Repeated discovery on the same link must not answer a
+                // pending permission twice. A real outage invalidates
+                // all observations, including an unconfirmed response.
+                if !self.agents_up {
+                    self.adopted_tools.clear();
                 }
                 self.agents_up = true;
+                self.idle_misses.clear();
+                self.stopped_busy.clear();
                 self.reap_closed_compactor_sessions(&sessions);
                 self.reap_idle_turn_sessions(&sessions);
                 self.reconcile_spawns(&sessions);
@@ -100,22 +145,90 @@ impl Brain {
                 self.maybe_start_turn();
                 self.prewarm_next_turn();
             }
-            AgentEvent::Down => self.agents_up = false,
+            AgentEvent::Down => {
+                self.agents_up = false;
+                self.orphan_wait = None;
+                self.orphan_profile_revisions.clear();
+                self.connection_generation = self.connection_generation.wrapping_add(1);
+                self.denial_checks.clear();
+                self.turn_asks.clear();
+                self.held_turn_asks.clear();
+            }
             AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
-            AgentEvent::BackgroundTurn { session_id, state } => {
-                self.on_background_turn(&session_id, &state)
+            AgentEvent::MovedProcessEnded(session) => {
+                self.check_moved(&session);
             }
+            AgentEvent::BackgroundTurn {
+                session_id,
+                state,
+                seq,
+                origin,
+            } => self.on_background_turn(&session_id, &state, seq, origin),
             AgentEvent::Permission {
                 session_id,
+                seq,
                 permission_id,
                 request,
             } => {
+                // A live permission names a session, not its prompt.
+                // During adoption only the journal establishes ownership,
+                // including the gap before the second admission receipt.
+                if self.state.orphans.iter().any(|o| o.session == session_id)
+                    && (self.state.pending_reuse.contains_key(&session_id)
+                        || self.state.earlier_work.contains_key(&session_id)
+                        || self
+                            .state
+                            .moved_reports
+                            .get(&session_id)
+                            .is_some_and(|r| r.earlier.is_some()))
+                {
+                    self.adopt_orphans(false);
+                    return;
+                }
+                if (self.state.earlier_work.contains_key(&session_id)
+                    || self.state.pending_reuse.contains_key(&session_id))
+                    && self
+                        .state
+                        .turn
+                        .as_ref()
+                        .is_some_and(|t| t.session_id.as_deref() == Some(session_id.as_str()))
+                {
+                    let key = (session_id, permission_id);
+                    if seq > 0
+                        && self
+                            .held_turn_asks
+                            .get(&key)
+                            .is_none_or(|(old, _)| *old < seq)
+                    {
+                        self.held_turn_asks.insert(key, (seq, request));
+                        self.interrupt.review_live_ask();
+                    }
+                    return;
+                }
                 if self.is_turn_session(&session_id) {
+                    if !self.new_turn_ask(&session_id, &permission_id, seq) {
+                        return;
+                    }
                     self.turn_permission(session_id, permission_id, request);
                     return;
                 }
                 if self.sub_permission(&session_id, &permission_id, &request) {
+                    return;
+                }
+                if self.follows(&session_id) {
+                    // Permission events carry no prompt id. Replay the same
+                    // journal boundary as the report before answering one.
+                    if self.state.moved_reports.contains_key(&session_id) {
+                        self.check_moved(&session_id);
+                        return;
+                    }
+                    if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session_id)
+                        && !self.owns_parked_event(&session_id, seq, Some(k.kept.after))
+                    {
+                        return;
+                    }
+                    self.refuse_missed_asks(&session_id, vec![(permission_id, seq, request)]);
                     return;
                 }
                 // A child can ask before its session_changed reached us.
@@ -163,6 +276,11 @@ impl Brain {
                         "a child agent has no approval button in the app",
                     );
                 } else if self.is_own_turn_session(&session) {
+                    if !self.owns_parked_event(&session_id, seq, None)
+                        || !self.new_turn_ask(&session_id, &permission_id, seq)
+                    {
+                        return;
+                    }
                     // A turn session of this Chief that is not the running
                     // turn (a kept, adopted or ended one): nobody sees its
                     // request, so it is refused at once.
@@ -239,7 +357,7 @@ impl Brain {
             .chain(self.state.kept_session.as_deref())
             .chain(self.kept.as_ref().map(|k| k.kept.session.as_str()))
             .chain(self.state.orphans.iter().map(|o| o.session.as_str()))
-            .chain(self.draining.iter().map(|d| d.session.as_str()))
+            .chain(self.state.moved_reports.keys().map(String::as_str))
             .collect();
         let leftovers: Vec<&SessionSummary> = sessions
             .iter()
@@ -269,6 +387,47 @@ impl Brain {
         ));
     }
 
+    /// The session's role outlives its lease. A kept session can lose
+    /// the floor between the last read and this card. A detached session
+    /// can also retain the tag after we correctly yielded to a new prompt.
+    /// A kept cursor is an exact boundary, however long the gap.
+    /// For detached sessions only inspect a bounded tail. Leave the
+    /// decision to the current caller. A kept session alone is not
+    /// proof that its latest prompt can use the previous recipient.
+    pub(super) fn owns_parked_event(&self, session: &str, seq: u64, kept: Option<u64>) -> bool {
+        let after = kept.unwrap_or_else(|| seq.saturating_sub(128));
+        let mut boundary = after == 0 || kept.is_some();
+        let read = self.agents.visit_event_pages(
+            session,
+            after,
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(1)),
+            &|| true,
+            &mut |page| {
+                for event in page
+                    .iter()
+                    .filter(|e| e.valid && e.dir == "mux" && e.kind == "turn_started")
+                {
+                    if seq > 0 && event.seq >= seq {
+                        continue;
+                    }
+                    if let Some(cursor) = kept {
+                        if event.seq > cursor {
+                            boundary = false;
+                        }
+                    } else {
+                        boundary = event
+                            .msg
+                            .get("promptId")
+                            .and_then(Value::as_str)
+                            .and_then(|id| id.strip_prefix("optchat:"))
+                            .is_some_and(|id| id.parse::<u64>().is_ok());
+                    }
+                }
+            },
+        );
+        read.is_ok() && boundary
+    }
+
     /// A turn session of this Chief (`cmux.chief=<id>`, role `turn`).
     fn is_own_turn_session(&self, session: &SessionSummary) -> bool {
         session.tags.get(crate::acpmux::CHIEF_TAG) == Some(&self.settings.chief_id)
@@ -286,15 +445,73 @@ impl Brain {
             && !session.tags.contains_key(crate::subagents::SUBAGENT_TAG)
     }
 
+    pub(super) fn review_turn_asks(&self, key: &str, reconnect: bool) {
+        let key = key.to_owned();
+        let connection = self.connection_generation;
+        let tx = self.tx.clone();
+        self.interrupt.review_asks(
+            std::sync::Arc::new(move |session, fold, through, only_live| {
+                let asks: Vec<_> = fold
+                    .open_asks()
+                    .into_iter()
+                    .filter(|(_, seq, _)| *seq <= through)
+                    .collect();
+                if !asks.is_empty() || reconnect || only_live {
+                    let _ = tx.send(super::Input::RecoveredAsks {
+                        only_live,
+                        through,
+                        key: key.clone(),
+                        session: session.to_owned(),
+                        connection,
+                        asks,
+                    });
+                }
+            }),
+            reconnect,
+        );
+    }
+
     fn on_session(&mut self, session: SessionSummary) {
+        if !self.observe_orphan_profile(&session, false) {
+            return;
+        }
         if session.pending_permissions == 0 {
             // Answered (by the person's app, or a deny): nothing to watch.
             self.forget_unanswered_of(&session.session_id);
+        } else if self.is_turn_session(&session.session_id) {
+            // The summary may be the only surviving signal of an ask.
+            self.interrupt.wake_reader();
         }
-        // An adopted turn the Chief waits for has ended: fold it, then the
-        // turns that waited start (the resume first).
-        if self.orphan_wait.is_some()
-            && !busy(session.status)
+        // The session/cancel acknowledgement can predate a live child.
+        // A new busy notification while the first page is still pending
+        // must reach it now. Repeated activity cannot reset a slow read.
+        if !busy(session.status) {
+            self.stopped_busy.remove(&session.session_id);
+        } else if self.agents_up
+            && self
+                .state
+                .orphans
+                .iter()
+                .any(|o| o.owner_stopped && o.session == session.session_id)
+            && self.stopped_busy.insert(session.session_id.clone())
+        {
+            self.agents.rearm_recovery_stop(&session.session_id);
+            self.adopt_orphans(false);
+            self.maybe_start_turn();
+            return;
+        }
+        // A previously idle receipt may have progressed (e.g. a
+        // background turn started). Re-evaluate before accepting work.
+        if self.agents_up && self.idle_misses.remove(&session.session_id).is_some() {
+            self.adopt_orphans(false);
+            self.maybe_start_turn();
+            return;
+        }
+        // Reconcile the end of an adopted turn or a missed permission
+        // request. The resume takes precedence over later messages.
+        if self.agents_up
+            && self.orphan_wait.is_some()
+            && (session.status != SessionStatus::Running || session.pending_permissions > 0)
             && self
                 .state
                 .orphans
@@ -305,6 +522,15 @@ impl Brain {
             if self.orphan_wait.is_none() {
                 self.maybe_start_turn();
             }
+            return;
+        }
+        if session.pending_permissions > 0
+            && !self.is_turn_session(&session.session_id)
+            && self.follows(&session.session_id)
+        {
+            // A waiting report cannot produce a bracket end until its
+            // request is answered. A summary alone must wake the reader.
+            self.read_background(&session.session_id);
             return;
         }
         if self.sub_changed(&session) {
@@ -362,69 +588,489 @@ impl Brain {
     /// One that still runs (its harness lives in an agent host the next
     /// daemon adopted after an update; user 2026-10-20 "updates must never
     /// cut Chief") is left running: ending it would lose its work and the
-    /// resume turn would do it again. No turn starts until it ends
-    /// (`on_session`) or `ORPHAN_WAIT` passes; `force` (that deadline) folds
-    /// and ends it anyway.
+    /// resume turn would do it again. A new owner message or the wait
+    /// deadline can replace a text reply. A command must first finish.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
+        self.adopt_in_order(force, None);
+    }
+
+    pub(super) fn adopt_after_stop(&mut self, session: &str) {
+        self.adopt_in_order(false, Some(session));
+    }
+
+    fn adopt_in_order(&mut self, force: bool, first: Option<&str>) {
         self.orphan_retry = None;
+        let previously_active = self.adopted_turn.take();
+        let mut prior_tools = std::mem::take(&mut self.adopted_tools);
         if self.state.orphans.is_empty() {
             self.orphan_wait = None;
             return;
         }
-        // A person's message that came before the agent link was back (a
-        // restart) does not wait for it either (`queue_in`).
-        let force = force || self.queue.iter().any(super::Queued::is_owner_message);
-        let orphans = std::mem::take(&mut self.state.orphans);
+        // Message inserts latch a write failure until the store
+        // reopens. The pending session is already on disk. Retrying
+        // adoption here would block every following message forever.
+        if let Some(error) = self.chat.status().fatal {
+            self.fatal = Some(format!("the memory stopped writing: {error}"));
+            return;
+        }
+        // A correction queued during the link outage has the same
+        // priority as one received after adoption.
+        let force = force
+            || self.force_orphan_read
+            || self.queue.iter().any(super::Queued::is_owner_message);
+        self.force_orphan_read = false;
+        let mut orphans = std::mem::take(&mut self.state.orphans);
+        let latest = orphans
+            .iter()
+            .rev()
+            .find(|o| self.state.orphan_replies.contains_key(&o.session))
+            .map(|o| o.session.clone());
+        // A Stop should never queue behind cleanup RPCs for another
+        // session. Restore chronology before committing the survivors.
+        let order = first.map(|selected| {
+            let order = orphans
+                .iter()
+                .enumerate()
+                .map(|(i, o)| (o.session.clone(), i))
+                .collect::<std::collections::HashMap<_, _>>();
+            orphans.sort_by_key(|o| o.session != selected);
+            order
+        });
+        let mut failed_reply = false;
         let mut gone = Vec::new();
         let mut running = false;
+        let mut follow = Vec::new();
         for orphan in orphans {
-            let unverified =
-                self.state.unverified_inbox_session.as_deref() == Some(&orphan.session);
-            let still_runs = !unverified
-                && !orphan.owner_stopped
-                && !force
-                && matches!(
-                    self.agents.session(&orphan.session),
-                    Ok(Some(s)) if busy(s.status)
-                );
+            let mut unverified = self.state.unverified_inbox_session.as_deref()
+                == Some(&orphan.session)
+                || self
+                    .state
+                    .unverified_relay_sessions
+                    .contains(&orphan.session);
+            let mut prior = prior_tools.remove(&orphan.session);
+            let mut pending = false;
+            let status = if unverified || orphan.owner_stopped {
+                Ok(None)
+            } else {
+                self.agents.recovery_session(&orphan.session).and_then(|s| {
+                    let Some(s) = s else {
+                        return Ok(None);
+                    };
+                    if let Some(check) = self.state.legacy_relay_check.as_ref()
+                        && check.session == orphan.session
+                    {
+                        unverified = self.legacy_relay_matches(&s, &check.clone())?;
+                        self.state.legacy_relay_check = None;
+                        if unverified {
+                            self.state
+                                .unverified_relay_sessions
+                                .insert(orphan.session.clone());
+                            return Ok(None);
+                        }
+                    }
+                    if !s.harness.is_empty() {
+                        self.orphan_profile_revisions.remove(&orphan.session);
+                    }
+                    crate::turn::observe_profile(
+                        &self.chat,
+                        &mut self.orphan_profile_revisions,
+                        &s,
+                        false,
+                    )?;
+                    pending = s.pending_permissions > 0 || s.status == SessionStatus::Waiting;
+                    if let Some(seq) = s.last_seq
+                        && prior.as_ref().is_some_and(|fold| fold.seq() > seq)
+                    {
+                        prior = None;
+                    }
+                    Ok(Some(s.status))
+                })
+            };
+            let idle_session = matches!(
+                status,
+                Ok(Some(
+                    SessionStatus::Idle | SessionStatus::Ready | SessionStatus::Closed
+                ))
+            );
+            let current_conversation = self
+                .state
+                .orphan_conversations
+                .get(&orphan.session)
+                .is_none_or(|c| Some(c) == self.state.conversation.as_ref());
+            let was_active =
+                previously_active.as_ref() == Some(&orphan.session) && !orphan.owner_stopped;
+            let idle = idle_session
+                && self.state.resumes.is_empty()
+                && !self.state.moved_reports.contains_key(&orphan.session);
+            let misses = self.idle_misses.remove(&orphan.session).unwrap_or(0);
+            let observed = status.as_ref().ok().copied().flatten();
+            let was_running = observed.is_some_and(busy);
+            // The session can stay Running for an earlier background
+            // agent after our own prompt has ended. Verify its exact
+            // journal boundary without requesting an interruption.
+            let queued = self.state.pending_reuse.get(&orphan.session).cloned();
+            // A worker can lose the pending answer after its old reader
+            // has already been handed off. That boundary still owns Stop.
+            let saved_scope = self
+                .state
+                .earlier_work
+                .get(&orphan.session)
+                .or_else(|| {
+                    self.state
+                        .moved_reports
+                        .get(&orphan.session)?
+                        .earlier
+                        .as_ref()
+                })
+                .map(|s| (s.admitted_at, s.prompt.clone()));
+            let earlier = saved_scope.as_ref().map(|s| s.0);
+            let passive = !force && was_running && (queued.is_some() || earlier.is_some());
+            let stopped_scope =
+                !unverified && orphan.owner_stopped && (queued.is_some() || earlier.is_some());
+            let still_runs = match status {
+                Ok(s) if pending || passive || (s.is_some_and(busy) && force) || stopped_scope => {
+                    let fold = prior.get_or_insert_with(Default::default);
+                    let scoped = queued.is_some() || earlier.is_some();
+                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold, scoped).map(
+                        |working| {
+                            let ours = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
+                                queued
+                                    .as_ref()
+                                    .is_some_and(|(key, after)| key == id && seq > after)
+                                    || earlier == Some(*seq)
+                            });
+                            let complete = fold.ended().is_some() && ours;
+                            if stopped_scope {
+                                // The daemon refuses an exact Stop while an ask
+                                // is open. Only the proven owner may decline it.
+                                if ours && !fold.scope.closed {
+                                    self.refuse_missed_asks(&orphan.session, fold.open_asks());
+                                }
+                                return false;
+                            }
+                            let changed = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
+                                earlier.is_some_and(|admitted| *seq > admitted)
+                                    || queued
+                                        .as_ref()
+                                        .is_some_and(|(key, after)| seq > after && key != id)
+                            });
+                            if changed {
+                                // Neither the next agent’s permission nor its
+                                // running command should block our correction.
+                                // Admission and the bounded replay verify the
+                                // boundary again before releasing the orphan.
+                                return !force && !fold.scope.closed;
+                            }
+                            if pending && (!scoped || (ours && !fold.scope.closed)) {
+                                self.refuse_missed_asks(&orphan.session, fold.open_asks());
+                            }
+                            (pending && !complete) || working || (passive && !complete)
+                        },
+                    )
+                }
+                result => result.map(|s| s.is_some_and(busy)),
+            }
+            .unwrap_or_else(|e| {
+                // Reading an approval must not postpone an exact Stop.
+                if stopped_scope {
+                    return false;
+                }
+                if e == crate::acpmux::READING {
+                    self.force_orphan_read |= force;
+                } else {
+                    (self.log)(&format!("checking adopted session {}: {e}", orphan.session));
+                }
+                self.orphan_retry =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                true
+            });
             if still_runs {
+                if let Some(previous) = prior {
+                    // The probe never commits transcript entries. A restart
+                    // must still remember a command seen only by this reader,
+                    // including on a page before a failed successor.
+                    if let Some(before) = previous.active_after() {
+                        let key = crate::state::observed_work_key(&orphan.session);
+                        let seq = before.saturating_add(1);
+                        let saved = self.chat.state(&key).ok().flatten();
+                        if seq > crate::state::folded(&self.chat, &orphan.session)
+                            && saved
+                                .and_then(|v| v.parse::<u64>().ok())
+                                .is_none_or(|n| n < seq)
+                            && let Err(error) = self.chat.put_state(&[(key, Some(seq.to_string()))])
+                        {
+                            self.fatal = Some(format!("saving the adopted command: {error}"));
+                        }
+                    }
+                    self.adopted_tools.insert(orphan.session.clone(), previous);
+                }
                 (self.log)(&format!(
                     "orphan turn session {} still runs (the next acpmux adopted it); no turn starts until it ends",
                     orphan.session
                 ));
                 running = true;
+                // Tool completion need not change Running to Idle.
+                // A queued correction should yield at the next text,
+                // not wait for the whole reply or the orphan deadline.
+                if force || pending || passive {
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                }
+                if current_conversation {
+                    self.adopted_turn = Some(orphan.session.clone());
+                }
                 self.state.orphans.push(orphan);
                 continue;
             }
-            // Stop an old full-access session even while Home is offline.
-            // A missing journal page is retried before purging. This is
-            // not an owner Stop, which discards the pending request.
+            let existing = self
+                .state
+                .moved_reports
+                .get(&orphan.session)
+                .map(|r| r.after);
+            // Retire only the misclassified session, keeping its
+            // journal until the recovery cursor reaches the last page.
             let stop = if unverified {
                 self.agents.stop_preserving_history(&orphan.session)
             } else {
                 Ok(())
             };
-            match stop.and_then(|()| {
-                crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log)
-            }) {
-                Ok(()) => (self.log)(&format!("folded orphan turn session {}", orphan.session)),
-                Err(e) if e.contains("no session matches") => {
-                    (self.log)(&format!(
-                        "orphan turn session {} is gone from acpmux; dropped ({e})",
-                        orphan.session
-                    ));
-                    gone.push((crate::state::fold_key(&orphan.session), None));
+            let admission = if !unverified
+                && let Some((prompt, after)) = self.state.pending_reuse.get(&orphan.session)
+            {
+                crate::turn::pending_admission(
+                    &*self.agents,
+                    &orphan.session,
+                    prompt,
+                    *after,
+                    existing,
+                    orphan.owner_stopped,
+                )
+            } else {
+                Ok((None, None))
+            };
+            let admitted_at = admission
+                .as_ref()
+                .ok()
+                .and_then(|(_, at)| at.as_ref().map(|v| v.admitted_at))
+                // Progress can commit the new prompt before a crash.
+                // Its receipt retires the pending prompt, while a moved
+                // command still needs the older process cursor.
+                .or(earlier);
+            let mut from_journal = None;
+            let adoption = match (stop, admission) {
+                (Err(e), _) if !e.contains("no session matches") => Err((e, None)),
+                (_, Err(e)) if !orphan.owner_stopped => Err((e, None)),
+                (_, Err(e)) => Ok(crate::turn::Adoption::Stopping(e)),
+                (_, Ok((Some(result), earlier))) => {
+                    from_journal = earlier;
+                    Ok(result)
                 }
-                Err(e) => {
-                    (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
-                    // Losing the first history/kill RPC is not proof
-                    // that the old session stopped. Retry without waiting
-                    // for a second reconnect or racing a replacement.
+                (_, Ok((None, earlier))) => {
+                    from_journal = earlier;
+                    crate::turn::adopt_with_reports(
+                        &*self.agents,
+                        &self.chat,
+                        &orphan,
+                        crate::turn::Replay {
+                            passive,
+                            prompt: self
+                                .state
+                                .pending_reuse
+                                .get(&orphan.session)
+                                .map(|(id, _)| id.as_str())
+                                .or_else(|| saved_scope.as_ref().map(|(_, id)| id.as_str())),
+                            following: existing,
+                            admitted_at,
+                        },
+                        if unverified {
+                            Some(SessionStatus::Closed)
+                        } else {
+                            observed
+                        },
+                        &mut self.orphan_profile_revisions,
+                        &*self.log,
+                    )
+                }
+            };
+            if !unverified
+                && !orphan.owner_stopped
+                // An incomplete page or failed harness lookup leaves the
+                // result staged until the next successful recovery pass.
+                && matches!(&adoption, Ok(crate::turn::Adoption::Done(_) | crate::turn::Adoption::Deferred))
+                && (self.state.orphan_replies.contains_key(&orphan.session)
+                    || self
+                        .state
+                        .resumes
+                        .iter()
+                        .any(|r| r.from_session.as_ref() == Some(&orphan.session)))
+            {
+                let key = crate::state::pi_failed_key(&orphan.session);
+                match self.chat.state(&key) {
+                    Ok(Some(diagnostic)) => {
+                        // The terminal page can commit immediately before
+                        // host replacement, or arrive during adoption.
+                        failed_reply |= self.finish_pi_result(
+                            &orphan.session,
+                            current_conversation && latest.as_ref() == Some(&orphan.session),
+                            &diagnostic,
+                        );
+                        gone.push((key, None));
+                    }
+                    Err(error) => {
+                        self.fatal = Some(format!("reading interrupted turn result: {error}"));
+                        self.state.orphans.push(orphan);
+                        continue;
+                    }
+                    Ok(None) => {}
+                }
+            }
+            match adoption {
+                Ok(crate::turn::Adoption::Stopping(error)) => {
+                    (self.log)(&format!("unconfirmed Stop for {}: {error}", orphan.session));
+                    if current_conversation {
+                        running = true;
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
                     self.orphan_retry =
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     self.state.orphans.push(orphan);
                 }
+                Ok(crate::turn::Adoption::Running) => {
+                    running = true;
+                    if current_conversation {
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
+                    // A revision can advance without another status change.
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    self.state.orphans.push(orphan);
+                }
+                Ok(crate::turn::Adoption::Done(cursor)) => {
+                    let queued = self.state.pending_reuse.remove(&orphan.session).is_some();
+                    let saved_earlier = self.state.earlier_work.remove(&orphan.session);
+                    self.stopped_busy.remove(&orphan.session);
+                    let reply = self.state.orphan_replies.remove(&orphan.session);
+                    let conversation = self.state.orphan_conversations.remove(&orphan.session);
+                    if let Some(cursor) = cursor {
+                        let after = cursor.after;
+                        let reports = self
+                            .state
+                            .moved_reports
+                            .entry(orphan.session.clone())
+                            .or_insert_with(|| super::MovedReports::new(after, conversation));
+                        // The first receipt persists the old reader, the
+                        // second normally transfers ownership. Reconstruct
+                        // that boundary when the process died between them.
+                        if let Some(mut earlier) = from_journal {
+                            earlier.answers = std::mem::take(&mut reports.report_route.answers);
+                            reports.earlier = Some(earlier);
+                            if let Some(reply) = reply {
+                                reports.report_route.answers = reply.answers;
+                            }
+                        } else if !queued
+                            && reports.report_route.answers.is_empty()
+                            && let Some(reply) = reply
+                        {
+                            reports.report_route.answers = reply.answers;
+                        }
+                        if saved_earlier.is_some() {
+                            reports.earlier = saved_earlier;
+                        } else if let Some((through, tools)) = cursor.queued {
+                            reports.pre_admission(through, tools);
+                        }
+                        reports.after = reports.after.min(after);
+                        reports.drain_idle |= cursor.ordinary;
+                        follow.push(orphan.session.clone());
+                        gone.extend(crate::state::hand_off_fold(&orphan.session));
+                    } else {
+                        gone.extend(crate::state::forget_fold(&orphan.session));
+                        self.state.moved_reports.remove(&orphan.session);
+                    }
+                    (self.log)(&format!("folded orphan turn session {}", orphan.session))
+                }
+                // On an old daemon, an idle turn whose history was
+                // fully committed needs only cleanup. Keep it protected
+                // from the reaper until a later capable link can close
+                // it, without blocking the resume or polling forever.
+                Ok(crate::turn::Adoption::Deferred) if idle_session || orphan.owner_stopped => {
+                    self.idle_misses.insert(orphan.session.clone(), 2);
+                    self.state.orphan_replies.remove(&orphan.session);
+                    self.state.orphans.push(orphan);
+                }
+                Ok(crate::turn::Adoption::Deferred) => {
+                    if current_conversation && (was_running || was_active) {
+                        running = true;
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    self.state.orphans.push(orphan);
+                }
+                Err((e, stop_status)) => {
+                    let reading = e == crate::acpmux::READING;
+                    if reading {
+                        self.force_orphan_read |= force;
+                        // Reading a later journal page can span dispatches.
+                        // Resume the probe as well as the transcript fold.
+                        if let Some(previous) = prior {
+                            self.adopted_tools.insert(orphan.session.clone(), previous);
+                        }
+                    } else {
+                        (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
+                    }
+                    // Pending RPC slices aren't failures. A confirmed Stop
+                    // followed by a closed/idle session can release Home
+                    // after real read failures without purging the journal.
+                    let idle = idle
+                        || matches!(
+                            stop_status,
+                            Some(
+                                SessionStatus::Idle | SessionStatus::Ready | SessionStatus::Closed
+                            )
+                        );
+                    // An unavailable receipt on an idle daemon should
+                    // not lock up Home or cause a perpetual polling loop.
+                    // Keep it on disk and retry on a session change or
+                    // reconnect. A running command, a pending resume or
+                    // an unconfirmed Stop still blocks replacement.
+                    // Keep Stop aimed at a live session through an
+                    // unreadable page or an unavailable close guard.
+                    // Ready or Idle can precede adoption of a live
+                    // host. An unreadable journal cannot disprove a
+                    // command already observed on the previous link.
+                    let active_command = stop_status.or(observed) != Some(SessionStatus::Closed)
+                        && (crate::state::uncommitted_work(&self.chat, &orphan.session)
+                            || [
+                                crate::state::active_key(&orphan.session),
+                                crate::state::terminal_key(&orphan.session),
+                            ]
+                            .iter()
+                            .any(|key| !matches!(self.chat.state(key), Ok(None))));
+                    let preserve = was_running || was_active || active_command;
+                    if preserve && current_conversation {
+                        running = true;
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
+                    if reading && misses > 0 && !preserve {
+                        // Polling a still-open request is neither a
+                        // successful read nor a new failed attempt.
+                        self.idle_misses.insert(orphan.session.clone(), misses);
+                    } else if idle && !preserve && !reading {
+                        self.idle_misses
+                            .insert(orphan.session.clone(), misses.saturating_add(1));
+                    }
+                    if reading || preserve || !idle || misses == 0 {
+                        self.orphan_retry =
+                            Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    }
+                    self.state.orphans.push(orphan);
+                }
             }
+        }
+        if let Some(order) = order {
+            self.state
+                .orphans
+                .sort_by_key(|o| order.get(&o.session).copied());
         }
         if self
             .state
@@ -440,12 +1086,28 @@ impl Brain {
         {
             self.state.unverified_inbox_session = None;
         }
+        self.state.retain_relay_checks();
+        self.orphan_profile_revisions.retain(|id, _| {
+            self.state.orphans.iter().any(|o| &o.session == id)
+                || self.state.turn.as_ref().and_then(|t| t.session_id.as_ref()) == Some(id)
+        });
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,
-            (true, Some(at)) => Some(at),
-            (true, None) => Some(std::time::Instant::now() + super::ORPHAN_WAIT),
+            (true, Some(at)) if at > std::time::Instant::now() => Some(at),
+            (true, _) => Some(std::time::Instant::now() + super::ORPHAN_WAIT),
         };
         self.save_with(gone);
+        if failed_reply {
+            self.flush_outbox();
+        }
+        for session in follow {
+            self.check_moved(&session);
+        }
+        // Adoption can itself encounter a fatal write failure. Save
+        // the remaining sessions before asking the host to reopen.
+        if let Some(error) = self.chat.status().fatal {
+            self.fatal = Some(format!("the memory stopped writing: {error}"));
+        }
     }
 
     /// After a reconnect: children whose turn ended while the host was away,
@@ -933,6 +1595,7 @@ fn background_state(event: &AcpmuxEvent) -> Option<&str> {
 }
 
 mod assignment;
+mod relay_origin;
 pub(super) use assignment::assignment_events;
 
 /// The seq and final words of the last background turn that ended in

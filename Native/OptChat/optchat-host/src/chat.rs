@@ -634,6 +634,22 @@ impl OptChat {
         )
     }
 
+    /// Recover selected lines which a rebuilt view moved out of a kept
+    /// session's delta. Read the current text, including inspector edits.
+    pub fn keyed_delta(&self, range: std::ops::Range<u64>, prefix: &str) -> Result<String, Error> {
+        if range.is_empty() {
+            return Ok(String::new());
+        }
+        let st = self.shared.lock();
+        let mut lines = String::new();
+        for id in st.store.logged_range(range, prefix)? {
+            let (kind, text) = st.store.message(id);
+            lines.push_str(&optchat_core::delta_line(id, kind, &text));
+            lines.push('\n');
+        }
+        Ok(lines)
+    }
+
     /// The log id of the conversation message `key` (`<conversation>#<seq>`),
     /// when it was logged.
     pub fn logged_id(&self, key: &str) -> Option<u64> {

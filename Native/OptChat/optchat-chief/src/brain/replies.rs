@@ -542,7 +542,8 @@ impl Brain {
         }
         // A line that is no conversation message (a subagent's report): the
         // thread of the person's message behind it, else the top level.
-        let (target, outcome) = if self.chat.logged_key(view_id).is_some() {
+        let explicit = self.chat.logged_key(view_id).is_some();
+        let (target, outcome) = if explicit {
             let message = self.message_of_line("reply", view_id)?;
             let root = message
                 .thread_root
@@ -591,16 +592,32 @@ impl Brain {
             Op::MessageSend {
                 reply_to,
                 thread_root,
+                answers,
+                answers_pending,
                 ..
             },
         ) = (target, &mut entry.op)
         {
+            // Only an explicitly named relay is a private answer. An
+            // inferred thread for a report or ordinary send never is.
+            if explicit && self.state.relay_waiters.get(&message_id) == Some(&entry.conversation) {
+                answers.push(message_id.clone());
+                if self
+                    .state
+                    .spawns
+                    .values()
+                    .any(|s| s.working_for(&message_id))
+                {
+                    answers_pending.push(message_id.clone());
+                }
+            }
             *reply_to = Some(PartRef {
                 message_id,
                 part_index: 0,
             });
             *thread_root = Some(root);
         }
+        self.record_tool_post(&mut entry, false);
         let entry = self.reply_with_previews(entry);
         self.wake_run_posted(&text);
         self.state.outbox.push(entry);
@@ -623,6 +640,8 @@ fn op_entry(conversation: String, key: String, op: Op) -> OutboxEntry {
         previews_until: None,
         plain_text: None,
         pending_media: Vec::new(),
+        coverage: None,
+        reopened: Vec::new(),
     }
 }
 

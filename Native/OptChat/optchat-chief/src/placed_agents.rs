@@ -176,17 +176,30 @@ impl PlacedPort {
             }
             AgentEvent::Permission {
                 session_id,
+                seq,
                 permission_id,
                 request,
             } if self.placed.contains(&session_id) => vec![AgentEvent::Permission {
                 session_id,
+                seq,
                 permission_id,
                 request,
             }],
-            AgentEvent::BackgroundTurn { session_id, state }
-                if self.placed.contains(&session_id) =>
-            {
-                vec![AgentEvent::BackgroundTurn { session_id, state }]
+            AgentEvent::MovedProcessEnded(id) if self.placed.contains(&id) => {
+                vec![AgentEvent::MovedProcessEnded(id)]
+            }
+            AgentEvent::BackgroundTurn {
+                session_id,
+                state,
+                seq,
+                origin,
+            } if self.placed.contains(&session_id) => {
+                vec![AgentEvent::BackgroundTurn {
+                    session_id,
+                    state,
+                    seq,
+                    origin,
+                }]
             }
             _ => Vec::new(),
         }
@@ -223,6 +236,34 @@ impl AgentPort for PlacedPort {
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }
+    fn completed_output(&self, session: &str, start: u64, path: &str) -> Option<String> {
+        self.port(session).completed_output(session, start, path)
+    }
+    fn link_down(&self, session: &str) -> bool {
+        self.port(session).link_down(session)
+    }
+    fn visit_event_pages(
+        &self,
+        session: &str,
+        after: u64,
+        until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
+        visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
+    ) -> Result<(), String> {
+        self.port(session)
+            .visit_event_pages(session, after, until, keep_reading, visit)
+    }
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        pass: crate::acpmux::HistoryPass,
+        progress: &mut crate::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut crate::fold::TurnFold, &[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        self.port(session)
+            .recovery_pages(session, after, pass, progress, visit)
+    }
     fn daemon(&self) -> Option<String> {
         self.home.daemon()
     }
@@ -240,6 +281,33 @@ impl AgentPort for PlacedPort {
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.port(session).end_session(session)
     }
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        self.port(session).cancel_text(session, revision, original)
+    }
+
+    fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
+        self.port(session).interrupt_text(session, revision)
+    }
+
+    fn retire_session(
+        &self,
+        session: &str,
+        after: u64,
+    ) -> Result<crate::acpmux::Retirement, String> {
+        self.port(session).retire_session(session, after)
+    }
+    fn retire_verified(
+        &self,
+        session: &str,
+        after: u64,
+        watch: Option<&crate::acpmux::ProfileWatch>,
+    ) -> Result<crate::acpmux::Retirement, String> {
+        self.port(session).retire_verified(session, after, watch)
+    }
+
+    fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        self.port(session).end_moved_if_idle(session, after)
+    }
     fn stop_preserving_history(&self, session: &str) -> Result<(), String> {
         self.port(session).stop_preserving_history(session)
     }
@@ -252,8 +320,28 @@ impl AgentPort for PlacedPort {
     fn session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         self.port(id).session(id)
     }
+    fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.port(id).recovery_session(id)
+    }
+    fn recovery_profile(&self, id: &str) -> Result<crate::acpmux::ProfileWatch, String> {
+        self.port(id).recovery_profile(id)
+    }
+    fn recovery_catalog(&self, session: &str, harness: &str) -> Result<Value, String> {
+        self.port(session).recovery_catalog(session, harness)
+    }
     fn cancel(&self, session: &str) -> Result<(), String> {
         self.port(session).cancel(session)
+    }
+    fn stop_admitted(&self, session: &str, prompt: &str) -> Result<(), String> {
+        self.port(session).stop_admitted(session, prompt)
+    }
+
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        self.port(session).cancel_for_recovery(session)
+    }
+
+    fn rearm_recovery_stop(&self, session: &str) {
+        self.port(session).rearm_recovery_stop(session);
     }
     fn kill_processes(&self, session: &str) -> Result<usize, String> {
         self.port(session).kill_processes(session)
@@ -312,6 +400,16 @@ impl AgentPort for PlacedPort {
         prompt_id: &str,
     ) -> Result<SteerWait, String> {
         self.port(session).start_steer(session, blocks, prompt_id)
+    }
+    fn start_targeted_steer(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        target: &str,
+    ) -> Result<SteerWait, String> {
+        self.port(session)
+            .start_targeted_steer(session, blocks, prompt_id, target)
     }
     fn start_steer_now(
         &self,
@@ -547,6 +645,7 @@ mod tests {
                 .is_empty()
         );
         let asked = port.here_events(AgentEvent::Permission {
+            seq: 1,
             session_id: "s-work".into(),
             permission_id: "perm".into(),
             request: json!({}),
