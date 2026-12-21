@@ -1,0 +1,54 @@
+# cas-replay.yml's PR unit and crate tests: validates every replay driver (W1 web OTA,
+# B1 DerivedData, U2 Mac update, A1 acpmux update), artifact verifier, workflow contract,
+# and `cargo test -p cmux-cas --locked`. Paired with ci/steps.d/cmux-cas-replay.toml
+# (release cas-replay build + W1 replay), this replaces cas-replay.yml's 5-job PR run on feat-cmux-next.
+[step.cas-replay-tests]
+job = "linux"
+# reads_diff = false: pure-tree Python replay unit tests and cargo test -p cmux-cas; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 300
+title = "cas/1 replay driver unit tests and cmux-cas crate tests"
+about = "cas-replay.yml PR unit tests (W1/B1/U2/A1 drivers, artifact verifier, workflow test) and cargo test -p cmux-cas --locked"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cas-replay-tests.toml",
+  "cmux-tui/crates/cmux-cas/**",
+  "cmux-tui/crates/cmux-signed-envelope/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+  "scripts/cas/**",
+  "scripts/cmux-next/web-bundle-archive.py",
+  "scripts/ci/cmux_tui_tree_key.py",
+  "scripts/cmux-next/cmux-tui-tree-inputs.txt",
+  "scripts/ci/verify_cas_replay_artifact.py",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "tests/test_cas_web_ota_replay.py",
+  "tests/test_cas_derived_data_replay.py",
+  "tests/test_cas_mac_update_replay.py",
+  "tests/test_cas_acpmux_update_replay.py",
+  "tests/test_cas_replay_workflow.py",
+  "tests/test_verify_cas_replay_artifact.py",
+  ".github/workflows/cas-replay.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+root="$PWD"
+python3 tests/test_verify_cas_replay_artifact.py
+python3 tests/test_cas_web_ota_replay.py
+python3 tests/test_cas_derived_data_replay.py
+python3 tests/test_cas_mac_update_replay.py
+python3 tests/test_cas_acpmux_update_replay.py
+python3 tests/test_cas_replay_workflow.py
+source "$root/scripts/ci/cargo-mem-env.sh"
+export CARGO_TERM_COLOR=never
+(cd "$root/cmux-tui" && cargo test -p cmux-cas --locked)
+'''

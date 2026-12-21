@@ -116,9 +116,14 @@ const urlOf = (repo: string, number: number) => `https://github.com/${repo}/pull
 const issueUrlOf = (repo: string, number: number) => `https://github.com/${repo}/issues/${number}`;
 /// Keep quoted targets available, and retain a harmless word for other quoted data so
 /// a nonempty loop iterable or command argument never disappears during sanitization.
+const QUOTED_PR_URL = new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`);
+const QUOTED_ISSUE_URL = new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`);
+const HASH_DIGIT = /#\d/;
+// Characters that cannot join with a following token to extend or alter a PR/issue URL, `#N`, or fence.
+const SAFE_BOUNDARY_END = /[\s,;!?)\]\n]$/;
 const quotedTarget = (value: string) =>
-  new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`).test(value) ||
-  new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`).test(value) ||
+  QUOTED_PR_URL.test(value) ||
+  QUOTED_ISSUE_URL.test(value) ||
   OWNER_REPO_REF.test(value) ||
   /^#?\d+$/.test(value) ||
   /^[\w.-]+\/[\w.-]+$/.test(value);
@@ -136,18 +141,22 @@ const callText = (command: string) =>
 export const pullRequestSourceCommand = (command: string): string => shellCommands(callText(command)).join("\n");
 
 /// Only explicit JSON title fields or a `.title` query are title evidence.
+const JQ_TITLE_RE = /(?:--jq|-q)(?:=|\s+)["']?\.title["']?(?=\s|$)/;
+
 function outputTitle(tool: Tool): string | undefined {
   const output = tool.output?.trim();
   if (!output) return undefined;
-  try {
-    const value: unknown = JSON.parse(output);
-    if (value && typeof value === "object" && typeof (value as { title?: unknown }).title === "string") {
-      return (value as { title: string }).title.trim() || undefined;
+  if (output.charCodeAt(0) === 123) {
+    try {
+      const value: unknown = JSON.parse(output);
+      if (value && typeof value === "object" && typeof (value as { title?: unknown }).title === "string") {
+        return (value as { title: string }).title.trim() || undefined;
+      }
+    } catch {
+      // `gh pr view --jq .title` emits a plain line rather than JSON.
     }
-  } catch {
-    // `gh pr view --jq .title` emits a plain line rather than JSON.
   }
-  if (/(?:--jq|-q)(?:=|\s+)["']?\.title["']?(?=\s|$)/.test(tool.command ?? "") && !output.includes("\n")) return output;
+  if (tool.command && JQ_TITLE_RE.test(tool.command) && output.indexOf("\n") < 0) return output;
   return undefined;
 }
 
@@ -179,9 +188,9 @@ function callTarget(rest: string): { ref: Ref; number: number } | undefined {
       if (!word.includes("=") && !SWITCHES.has(word)) index++;
       continue;
     }
-    const url = new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`).exec(word);
+    const url = QUOTED_PR_URL.exec(word);
     if (url) return { ref: { kind: "full", repo: url[1]! }, number: Number(url[2]) };
-    const issue = new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`).exec(word);
+    const issue = QUOTED_ISSUE_URL.exec(word);
     if (issue) return { ref: { kind: "full", repo: issue[1]! }, number: Number(issue[2]) };
     const ref = OWNER_REPO_REF.exec(word);
     if (ref) return { ref: { kind: "full", repo: `${ref[1]}/${ref[2]}` }, number: Number(ref[3]) };
@@ -313,25 +322,39 @@ function toolFindings(tool: Tool): Finding[] {
 
 /// The pull requests a reply names: links, then `owner/repo#N`, then `repo #N`, then a bare `#N`.
 function replyFindings(text: string): Finding[] {
-  if (!text.includes("#") && !text.includes("/pull/") && !text.includes("/issues/")) return [];
+  const hasPull = text.includes("/pull/");
+  const hasIssues = text.includes("/issues/");
+  const hasHashDigit = HASH_DIGIT.test(text);
+  if (!hasPull && !hasIssues && !hasHashDigit) return NO_FINDINGS;
   const found: Finding[] = [];
   const mention = (ref: Ref, number: string, kind?: "pullRequest" | "issue") =>
     found.push({ how: "mentioned", ref, number: Number(number), kind });
   // Links and `owner/repo#N` first, then blanked so their numbers are not read again as `#N`.
-  let rest = text.replace(PR_URL, (_, repo: string, number: string) => {
-    mention({ kind: "full", repo }, number, "pullRequest");
-    return " ";
-  });
-  rest = rest.replace(ISSUE_URL, (_, repo: string, number: string) => {
-    mention({ kind: "full", repo }, number, "issue");
-    return " ";
-  });
-  rest = rest.replace(REPO_REF, (_, owner: string, name: string, number: string) => {
-    mention({ kind: "full", repo: `${owner}/${name}` }, number);
-    return " ";
-  });
+  let rest = text;
+  if (hasPull) {
+    rest = rest.replace(PR_URL, (_, repo: string, number: string) => {
+      mention({ kind: "full", repo }, number, "pullRequest");
+      return " ";
+    });
+  }
+  if (hasIssues) {
+    rest = rest.replace(ISSUE_URL, (_, repo: string, number: string) => {
+      mention({ kind: "full", repo }, number, "issue");
+      return " ";
+    });
+  }
+  if (!hasHashDigit) return found.length === 0 ? NO_FINDINGS : found;
+  if (rest.includes("/")) {
+    rest = rest.replace(REPO_REF, (_, owner: string, name: string, number: string) => {
+      mention({ kind: "full", repo: `${owner}/${name}` }, number);
+      return " ";
+    });
+  }
   // A code block's `#N` is code (a color, a fragment), not a pull request.
-  rest = rest.replace(FENCE, " ");
+  if (rest.includes("```")) {
+    rest = rest.replace(FENCE, " ");
+  }
+  if (!HASH_DIGIT.test(rest)) return found.length === 0 ? NO_FINDINGS : found;
   rest = rest.replace(NAMED_REF, (_, name: string, space: string, number: string) => {
     const word = name.toLowerCase();
     // `PR #5`, `PR#5`: the folder's.
@@ -339,8 +362,10 @@ function replyFindings(text: string): Finding[] {
     else mention({ kind: "name", name: word, orFolder: space === " " }, number);
     return " ";
   });
-  for (const match of rest.matchAll(BARE_REF)) mention({ kind: "folder" }, match[1]!);
-  return found;
+  if (HASH_DIGIT.test(rest)) {
+    for (const match of rest.matchAll(BARE_REF)) mention({ kind: "folder" }, match[1]!);
+  }
+  return found.length === 0 ? NO_FINDINGS : found;
 }
 
 /// Each row's findings, for the row object they were read from. A row's findings do not depend on
@@ -415,12 +440,40 @@ function activityFindings(row: AcpmuxRow, previous: AcpmuxRow | undefined): Find
   return findings;
 }
 
+const replyCache = new WeakMap<AcpmuxRow, Finding[]>();
+
+function cachedReplyFindings(row: AcpmuxRow, previous?: AcpmuxRow): Finding[] {
+  const kept = replyCache.get(row);
+  if (kept !== undefined) return kept;
+  const text = row.text ?? "";
+  if (previous && previous.kind === "assistant") {
+    const prevFindings = replyCache.get(previous);
+    if (prevFindings !== undefined) {
+      const prevText = previous.text ?? "";
+      if (text === prevText) {
+        replyCache.set(row, prevFindings);
+        return prevFindings;
+      }
+      if (text.length > prevText.length && text.startsWith(prevText) && SAFE_BOUNDARY_END.test(prevText)) {
+        const delta = text.slice(prevText.length);
+        if (!delta.includes("#") && !delta.includes("/") && !delta.includes("`")) {
+          replyCache.set(row, prevFindings);
+          return prevFindings;
+        }
+      }
+    }
+  }
+  const findings = replyFindings(text);
+  replyCache.set(row, findings);
+  return findings;
+}
+
 function rowFindings(row: AcpmuxRow, replies: boolean, previous?: AcpmuxRow): Finding[] {
   if (row.kind !== "activity" && !(replies && row.kind === "assistant")) return NO_FINDINGS;
   if (row.kind === "assistant" && row.streaming) return NO_FINDINGS;
   const kept = cache.get(row);
   if (kept) return kept;
-  const findings = row.kind === "activity" ? activityFindings(row, previous) : replyFindings(row.text ?? "");
+  const findings = row.kind === "activity" ? activityFindings(row, previous) : cachedReplyFindings(row, previous);
   cache.set(row, findings);
   return findings;
 }
@@ -449,7 +502,11 @@ export function pullRequestRowKey(row: AcpmuxRow | undefined, replies = true, pr
   if (!row) return "";
   // Streaming references may change the dock key, but settling identical text must change it too.
   const findings =
-    row.kind === "assistant" ? (replies ? replyFindings(row.text ?? "") : []) : rowFindings(row, replies, previous);
+    row.kind === "assistant"
+      ? replies
+        ? cachedReplyFindings(row, previous)
+        : NO_FINDINGS
+      : rowFindings(row, replies, previous);
   if (findings.length === 0) return "";
   let fingerprint = fingerprints.get(row);
   if (fingerprint === undefined) {

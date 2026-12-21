@@ -178,14 +178,103 @@ type SheetIndex = {
   selector: string;
 };
 
+type SheetScan = {
+  ruleCount: number;
+  trusted: boolean;
+  selectors: string[];
+};
+
+/// Uncached rule count past which the initial CSSOM animation scan defers past first paint so cold
+/// chat loads never block 100+ ms walking the full bundled stylesheet (small test sheets scan inline).
+const LARGE_SHEET_RULE_THRESHOLD = 200;
+
 const sheetIndexes = new WeakMap<Document, SheetIndex>();
+const scannedSheets = new WeakMap<CSSStyleSheet, SheetScan>();
+const pendingIndexBuilds = new WeakMap<Document, () => void>();
+
+function resolveNested(childText: string, parentParts?: readonly string[]): string[] {
+  const childParts = splitSelectorList(childText);
+  if (!parentParts || parentParts.length === 0) return childParts;
+  const combined: string[] = [];
+  for (const parent of parentParts) {
+    for (const child of childParts) {
+      combined.push(child.includes("&") ? child.replace(/&/g, parent) : `${parent} ${child}`);
+    }
+  }
+  return combined;
+}
+
+/// Scans one `CSSStyleSheet` and caches its finite-animation selectors keyed by `ruleCount`, so
+/// dynamically appended `<style>` sheets never re-scan immutable bundled sheets.
+function scanStyleSheet(sheet: CSSStyleSheet, ruleCount: number, probe: Element): SheetScan {
+  const cached = scannedSheets.get(sheet);
+  if (cached && cached.ruleCount === ruleCount) return cached;
+
+  const selectors: string[] = [];
+  let trusted = true;
+
+  const visit = (rules: CSSRuleList, parentParts?: readonly string[], inStartingStyle = false): void => {
+    const len = rules.length;
+    for (let i = 0; i < len; i += 1) {
+      const rule = rules[i]!;
+      const ruleType = rule.type;
+      // Fast-skip non-style, non-grouping at-rules (@keyframes=7, @font-face=5, @import=3, @charset=2, @namespace=10).
+      if (ruleType === 7 || ruleType === 5 || ruleType === 3 || ruleType === 2 || ruleType === 10) continue;
+      if (ruleType === 1 || ("selectorText" in rule && typeof (rule as CSSStyleRule).selectorText === "string")) {
+        const styleRule = rule as CSSStyleRule & { cssRules?: CSSRuleList };
+        const nested = styleRule.cssRules;
+        const hasNested = Boolean(nested && nested.length > 0);
+        const animates = inStartingStyle || declaresFiniteAnimation(styleRule.style);
+        if (!animates && !hasNested) continue;
+        const resolved = resolveNested(styleRule.selectorText, parentParts);
+        if (animates) {
+          for (const raw of resolved) {
+            const clean = stripPseudoElements(raw);
+            if (!clean) {
+              trusted = false;
+              return;
+            }
+            try {
+              probe.matches(clean);
+            } catch {
+              trusted = false;
+              return;
+            }
+            selectors.push(clean);
+          }
+        }
+        if (hasNested) {
+          visit(nested!, resolved, inStartingStyle);
+          if (!trusted) return;
+        }
+      } else if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) {
+        const starting = inStartingStyle || rule.constructor?.name === "CSSStartingStyleRule";
+        visit((rule as CSSGroupingRule).cssRules, parentParts, starting);
+        if (!trusted) return;
+      }
+    }
+  };
+
+  try {
+    visit(sheet.cssRules);
+  } catch {
+    trusted = false;
+  }
+
+  const scan: SheetScan = { ruleCount, trusted, selectors: trusted ? selectors : [] };
+  scannedSheets.set(sheet, scan);
+  return scan;
+}
 
 /// Builds (and caches per stylesheet set) a combined CSS selector matching any element that could
 /// start a finite CSS animation or `@starting-style` transition upon DOM insertion.
 /// When stylesheets are unreadable (cross-origin `SecurityError`), absent (jsdom mocks), or contain an
 /// animation selector that cannot be validated via `Element.matches`, returns `trusted: false` so the
 /// caller falls back conservatively to full `getAnimations()` checking.
-function mountAnimationSelector(doc: Document): SheetIndex {
+/// With `deferLarge: true`, a cold large stylesheet (> LARGE_SHEET_RULE_THRESHOLD uncached rules)
+/// defers its one-time CSSOM scan until after first paint and returns `trusted: false` for the initial
+/// load frame (one `document.getAnimations()` call instead of 100+ ms blocking first paint).
+function mountAnimationSelector(doc: Document, deferLarge = false): SheetIndex {
   if (typeof doc.getAnimations !== "function") {
     return { key: "", trusted: false, selector: "" };
   }
@@ -194,19 +283,26 @@ function mountAnimationSelector(doc: Document): SheetIndex {
   if (sheetCount === 0) {
     return { key: "", trusted: false, selector: "" };
   }
-  const allSheets: CSSStyleSheet[] = [];
+  const entries: Array<{ sheet: CSSStyleSheet; ruleCount: number }> = [];
   let key = `${doc.styleSheets.length}:${adopted?.length ?? 0}`;
+  let uncachedRules = 0;
   try {
     for (let i = 0; i < doc.styleSheets.length; i += 1) {
       const sheet = doc.styleSheets[i]!;
-      allSheets.push(sheet);
-      key += `,${sheet.cssRules.length}`;
+      const ruleCount = sheet.cssRules.length;
+      entries.push({ sheet, ruleCount });
+      key += `,${ruleCount}`;
+      const prev = scannedSheets.get(sheet);
+      if (!prev || prev.ruleCount !== ruleCount) uncachedRules += ruleCount;
     }
     if (adopted) {
       for (let i = 0; i < adopted.length; i += 1) {
         const sheet = adopted[i]!;
-        allSheets.push(sheet);
-        key += `,a${sheet.cssRules.length}`;
+        const ruleCount = sheet.cssRules.length;
+        entries.push({ sheet, ruleCount });
+        key += `,a${ruleCount}`;
+        const prev = scannedSheets.get(sheet);
+        if (!prev || prev.ruleCount !== ruleCount) uncachedRules += ruleCount;
       }
     }
   } catch {
@@ -220,62 +316,60 @@ function mountAnimationSelector(doc: Document): SheetIndex {
     return { key, trusted: false, selector: "" };
   }
 
+  if (deferLarge && uncachedRules > LARGE_SHEET_RULE_THRESHOLD) {
+    const View = doc.defaultView;
+    if (View && !pendingIndexBuilds.has(doc)) {
+      let raf = 0;
+      let idle = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let cancelled = false;
+      const win = View as Window & {
+        requestIdleCallback?: (cb: () => void, options?: { timeout?: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      const run = () => {
+        idle = 0;
+        timer = undefined;
+        pendingIndexBuilds.delete(doc);
+        if (!cancelled && doc.defaultView) mountAnimationSelector(doc, false);
+      };
+      const scheduleAfterPaint = () => {
+        if (typeof win.requestIdleCallback === "function") {
+          idle = win.requestIdleCallback(run, { timeout: 1500 });
+        } else {
+          timer = setTimeout(run, 0);
+        }
+      };
+      const cancel = () => {
+        cancelled = true;
+        if (raf) View.cancelAnimationFrame?.(raf);
+        if (idle) win.cancelIdleCallback?.(idle);
+        if (timer !== undefined) clearTimeout(timer);
+        pendingIndexBuilds.delete(doc);
+      };
+      pendingIndexBuilds.set(doc, cancel);
+      if (typeof View.requestAnimationFrame === "function") {
+        raf = View.requestAnimationFrame(() => {
+          raf = 0;
+          scheduleAfterPaint();
+        });
+      } else {
+        scheduleAfterPaint();
+      }
+    }
+    return { key, trusted: false, selector: "" };
+  }
+
   const collected = new Set<string>([INLINE_ANIMATION_SELECTOR]);
   let trusted = true;
 
-  const resolveNested = (childText: string, parentParts?: readonly string[]): string[] => {
-    const childParts = splitSelectorList(childText);
-    if (!parentParts || parentParts.length === 0) return childParts;
-    const combined: string[] = [];
-    for (const parent of parentParts) {
-      for (const child of childParts) {
-        combined.push(child.includes("&") ? child.replace(/&/g, parent) : `${parent} ${child}`);
-      }
+  for (const { sheet, ruleCount } of entries) {
+    const scan = scanStyleSheet(sheet, ruleCount, probe);
+    if (!scan.trusted) {
+      trusted = false;
+      break;
     }
-    return combined;
-  };
-
-  const visit = (rules: CSSRuleList, parentParts?: readonly string[], inStartingStyle = false): void => {
-    for (let i = 0; i < rules.length; i += 1) {
-      const rule = rules[i]!;
-      if ("selectorText" in rule && typeof (rule as CSSStyleRule).selectorText === "string") {
-        const styleRule = rule as CSSStyleRule & { cssRules?: CSSRuleList };
-        const resolved = resolveNested(styleRule.selectorText, parentParts);
-        if (inStartingStyle || declaresFiniteAnimation(styleRule.style)) {
-          for (const raw of resolved) {
-            const clean = stripPseudoElements(raw);
-            if (!clean) {
-              trusted = false;
-              return;
-            }
-            try {
-              probe.matches(clean);
-            } catch {
-              trusted = false;
-              return;
-            }
-            collected.add(clean);
-          }
-        }
-        if (styleRule.cssRules && styleRule.cssRules.length > 0) {
-          visit(styleRule.cssRules, resolved, inStartingStyle);
-          if (!trusted) return;
-        }
-      } else if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) {
-        const starting = inStartingStyle || rule.constructor?.name === "CSSStartingStyleRule";
-        visit((rule as CSSGroupingRule).cssRules, parentParts, starting);
-        if (!trusted) return;
-      }
-    }
-  };
-
-  try {
-    for (const sheet of allSheets) {
-      visit(sheet.cssRules);
-      if (!trusted) break;
-    }
-  } catch {
-    trusted = false;
+    for (const sel of scan.selectors) collected.add(sel);
   }
 
   const selector = trusted ? [...collected].join(", ") : "";
@@ -418,7 +512,7 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
               for (const node of record.removedNodes) if (node instanceof Element) unwatch(node);
             }
             if (record.addedNodes.length === 0) continue;
-            sheetIndex ??= mountAnimationSelector(doc);
+            sheetIndex ??= mountAnimationSelector(doc, true);
             for (const node of record.addedNodes) {
               if (!(node instanceof Element)) continue;
               const row = node.closest(ROW);

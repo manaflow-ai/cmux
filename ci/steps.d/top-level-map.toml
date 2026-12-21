@@ -7,6 +7,8 @@ pr_scope = false
 # A wave of its own: under a second, so it adds its timeout, not a whole wave of the longest step, to the job ceiling.
 alone = true
 timeout = 60
+# reads_diff = false: it compares MAP.md against the tree's top-level directories, never the diff (shadow key only).
+reads_diff = false
 title = "MAP.md names every top-level directory"
 about = "scripts/check_top_level_map.py: a top-level directory or submodule added without its MAP.md line, or a MAP.md line naming one that is gone"
 inputs = ["**"]

@@ -16,6 +16,8 @@ private let theme = CmuxMobileTheme.standard
 struct MacFolderPrompts: ViewModifier {
     let folders: MacFolderBrowsing
     var startsAgents: (_ macID: String) -> Bool = { _ in false }
+    /// A folder chosen for a task (`Session.choosing`): the inline composer's folder chip.
+    var choose: (_ path: String, _ macID: String) -> Void = { _, _ in }
     let open: (_ path: String, _ macID: String, _ agent: Bool) -> Void
 
     func body(content: Content) -> some View {
@@ -39,7 +41,7 @@ struct MacFolderPrompts: ViewModifier {
             .sheet(item: Binding(get: { folders.browsing }, set: { folders.browsing = $0 })) { session in
                 MacFolderBrowser(folders: folders, session: session, startsAgents: startsAgents(session.macID)) { path, agent in
                     folders.browsing = nil
-                    open(path, session.macID, agent)
+                    if session.choosing { choose(path, session.macID) } else { open(path, session.macID, agent) }
                 }
             }
     }
@@ -251,7 +253,7 @@ struct MacFolderPage: View {
     @ViewBuilder private func footer(_ listing: MacFolderListing) -> some View {
         let lines = Self.footerLines(listing, macName: session.macName)
         if !lines.isEmpty {
-            // At most three lines, each its own sentence: one Text, not a list.
+            // A few lines, each its own sentence or settings path: one Text, not a list.
             Text(lines.joined(separator: "\n\n"))
             .accessibilityIdentifier("folders.footer")
         }
@@ -265,7 +267,33 @@ struct MacFolderPage: View {
     /// items, so there a bordered New Agent Chat drew a second fill inside the item's glass and was
     /// cut to "…", and at large text sizes New Terminal went into the bar's "…" overflow.
     /// `safeAreaBar` keeps the scroll edge effect under them.
-    private var openBar: some View {
+    @ViewBuilder private var openBar: some View {
+        if session.choosing { chooseBar } else { startBar }
+    }
+
+    /// Choosing a folder for a task: one button, Use This Folder, that hands the folder on screen
+    /// back to the composer (its task starts there when it is sent).
+    private var chooseBar: some View {
+        Button {
+            if let listing { open(listing.path, true) }
+        } label: {
+            Text(Self.useFolderTitle)
+                .multilineTextAlignment(.center)
+                .modifier(OnAccentInk())
+                .frame(maxWidth: .infinity)
+        }
+        .cmuxMobileGlassButtonStyle(prominent: true)
+        .buttonBorderShape(.capsule)
+        .tint(theme.colors.accent.color)
+        .disabled(listing == nil)
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("folders.choose")
+        .accessibilityHint(Text(Self.useFolderHint))
+    }
+
+    private var startBar: some View {
         ViewThatFits(in: .horizontal) {
             EqualButtons(axis: .horizontal, spacing: 12) {
                 if startsAgents { agentChatButton }
@@ -322,6 +350,14 @@ struct MacFolderPage: View {
         .accessibilityHint(Text(Self.newTerminalHint(session.macName)))
     }
 
+    static var useFolderTitle: String {
+        String(localized: "mobile.folders.useFolder", defaultValue: "Use This Folder", bundle: .module)
+    }
+
+    static var useFolderHint: String {
+        String(localized: "mobile.folders.useFolder.hint", defaultValue: "The new task runs in this folder", bundle: .module)
+    }
+
     static var newAgentChatTitle: String {
         String(localized: "mobile.folders.newAgentChat", defaultValue: "New Agent Chat", bundle: .module)
     }
@@ -343,7 +379,19 @@ struct MacFolderPage: View {
     /// Why some items don't open, and what the Mac left out.
     static func footerLines(_ listing: MacFolderListing, macName: String) -> [String] {
         var lines: [String] = []
-        if listing.entries.contains(where: { $0.locked == .privacy }) {
+        let locked = listing.entries.compactMap { entry in entry.privacyAccess.map { (entry, $0) } }
+        // Folders their own Files & Folders switch opens (a Mac that names it): which ones, and where.
+        var named: [String] = []
+        for (entry, access) in locked {
+            guard case .filesAndFolders(let kind) = access else { continue }
+            let name = kind.flatMap(MacPrivacyAccess.folderName(kind:)) ?? entry.name
+            if !named.contains(name) { named.append(name) }
+        }
+        if !named.isEmpty {
+            lines.append(MacPrivacyAccess.allowTitle(folders: named, macName: macName))
+            lines.append(MacPrivacyAccess.filesAndFolders(kind: nil).settingsPath)
+        }
+        if locked.contains(where: { $0.1 == .fullDisk }) {
             lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
         }
         if listing.truncated {
@@ -356,6 +404,7 @@ struct MacFolderPage: View {
         switch error.code {
         case "off": String(localized: "Folder Browsing Is Off")
         case "unknown_service": String(localized: "Update cmux on Your Mac")
+        case "privacy" where error.access != .fullDisk && error.access != nil: MacPrivacyAccess.needsFilesAndFolders
         case "privacy": String(localized: "Needs Full Disk Access")
         case "not_found": String(localized: "Folder Not Found")
         case "offline", "timeout": String(localized: "Can't Reach Your Mac")
@@ -448,7 +497,9 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .privacy: return String(localized: "Needs Full Disk Access")
+        case .privacy:
+            if case .filesAndFolders = entry.privacyAccess { return MacPrivacyAccess.needsFilesAndFolders }
+            return String(localized: "Needs Full Disk Access")
         case nil: break
         }
         var parts: [String] = []

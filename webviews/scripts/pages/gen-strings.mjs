@@ -20,6 +20,7 @@
 // web-bundle-inputs: schemas/settings :(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings
 import crypto from "node:crypto";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalogFiles, readCatalog } from "./catalog.mjs";
@@ -605,13 +606,19 @@ function pluralCategoriesFor(locale) {
  * its inputs for stamps and mtime checks. Scoping the cache to one invocation keeps every input
  * file read/parsed/statted at most once per run without ever leaking stale reads across calls.
  */
-function createRunCache() {
-  const fileBytes = new Map();
+const NUL_BYTE = Buffer.from([0]);
+
+function createRunCache(preloadedBytes) {
+  const fileBytes = preloadedBytes ?? new Map();
   const catalogFilesCache = new Map();
   const catalogCache = new Map();
+  const catalogDigestCache = new Map();
+  const catalogNewestMtimeCache = new Map();
   const mtimeCache = new Map();
   const inputsCache = new Map();
   const newestInputCache = new Map();
+  const pageInputDigestCache = new Map();
+  const hasNodeModules = fs.existsSync(path.join(webviews, "node_modules"));
 
   const readBytes = (file) => {
     let buf = fileBytes.get(file);
@@ -650,6 +657,56 @@ function createRunCache() {
     return table;
   };
 
+  /** Concatenated `<relPath>\0<bytes>\0` buffer for one catalog, built once per run. */
+  const getCatalogDigestChunk = (catalogPath) => {
+    if (catalogDigestCache.has(catalogPath)) return catalogDigestCache.get(catalogPath);
+    let chunk = null;
+    try {
+      const files = getCatalogFiles(catalogPath);
+      const parts = [];
+      for (const file of files) {
+        parts.push(Buffer.from(`${path.relative(repo, file)}\0`), readBytes(file), NUL_BYTE);
+      }
+      chunk = Buffer.concat(parts);
+    } catch {
+      chunk = null;
+    }
+    catalogDigestCache.set(catalogPath, chunk);
+    return chunk;
+  };
+
+  const getPageInputsDigest = (page) => {
+    if (pageInputDigestCache.has(page)) return pageInputDigestCache.get(page);
+    const hash = crypto.createHash("sha256");
+    let hex = null;
+    try {
+      hash
+        .update(`${path.relative(repo, SELF_PATH)}\0`)
+        .update(readBytes(SELF_PATH))
+        .update(NUL_BYTE);
+      for (const catalog of page.catalogs) {
+        const chunk = getCatalogDigestChunk(path.join(repo, catalog.file));
+        if (chunk === null) {
+          pageInputDigestCache.set(page, null);
+          return null;
+        }
+        hash.update(chunk);
+      }
+      for (const extra of page.inputs ?? []) {
+        const file = path.join(repo, extra);
+        hash
+          .update(`${path.relative(repo, file)}\0`)
+          .update(readBytes(file))
+          .update(NUL_BYTE);
+      }
+      hex = hash.digest("hex");
+    } catch {
+      hex = null;
+    }
+    pageInputDigestCache.set(page, hex);
+    return hex;
+  };
+
   const getInputs = (page) => {
     let inputs = inputsCache.get(page);
     if (inputs === undefined) {
@@ -670,16 +727,38 @@ function createRunCache() {
     return value;
   };
 
+  const getCatalogNewestMtime = (catalogPath) => {
+    let newest = catalogNewestMtimeCache.get(catalogPath);
+    if (newest === undefined) {
+      newest = -Infinity;
+      for (const file of getCatalogFiles(catalogPath)) {
+        const t = getMtime(file) ?? Infinity;
+        if (t > newest) newest = t;
+      }
+      catalogNewestMtimeCache.set(catalogPath, newest);
+    }
+    return newest;
+  };
+
   const getNewestInput = (page) => {
     let value = newestInputCache.get(page);
     if (value === undefined) {
-      value = Math.max(...getInputs(page).map((f) => getMtime(f) ?? Infinity));
+      let newest = getMtime(SELF_PATH) ?? Infinity;
+      for (const catalog of page.catalogs) {
+        const t = getCatalogNewestMtime(path.join(repo, catalog.file));
+        if (t > newest) newest = t;
+      }
+      for (const extra of page.inputs ?? []) {
+        const t = getMtime(path.join(repo, extra)) ?? Infinity;
+        if (t > newest) newest = t;
+      }
+      value = newest;
       newestInputCache.set(page, value);
     }
     return value;
   };
 
-  return { readBytes, getCatalog, getInputs, getNewestInput };
+  return { hasNodeModules, readBytes, getCatalog, getInputs, getNewestInput, getPageInputsDigest };
 }
 
 /**
@@ -691,12 +770,18 @@ function localized(entry, locale) {
   const localization = entry?.localizations?.[locale];
   const plural = localization?.variations?.plural;
   if (!plural) return localization?.stringUnit?.value;
-  const forms = Object.fromEntries(
-    Object.entries(plural).map(([category, form]) => [category, form?.stringUnit?.value]),
-  );
   const used = pluralCategoriesFor(locale);
-  if (used.some((category) => typeof forms[category] !== "string" || forms[category].trim() === "")) return undefined;
-  return Object.fromEntries(PLURAL_CATEGORIES.map((category) => [category, forms[category] ?? forms.other]));
+  for (let i = 0; i < used.length; i += 1) {
+    const val = plural[used[i]]?.stringUnit?.value;
+    if (typeof val !== "string" || val.trim() === "") return undefined;
+  }
+  const other = plural.other?.stringUnit?.value;
+  const out = {};
+  for (let i = 0; i < PLURAL_CATEGORIES.length; i += 1) {
+    const category = PLURAL_CATEGORIES[i];
+    out[category] = plural[category]?.stringUnit?.value ?? other;
+  }
+  return out;
 }
 
 export function generate(page, runCache) {
@@ -800,8 +885,9 @@ export function writeStrings({
   ifUnchanged = false,
   only = [],
   log = console.error,
+  preloadedBytes,
 } = {}) {
-  const runCache = createRunCache();
+  const runCache = createRunCache(preloadedBytes);
   let failed = 0;
   for (const [name, page] of Object.entries(PAGES)) {
     if (only.length && !only.includes(name)) continue;
@@ -836,13 +922,16 @@ export function writeStrings({
     }
     const outputs = outputsOf(page, json, tables);
     for (const [file, content] of outputs) {
+      let existing = null;
+      try {
+        existing = fs.readFileSync(file, "utf8");
+      } catch {}
       if (check) {
-        const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-        if (current !== content) {
+        if ((existing ?? "") !== content) {
           log(`stale: ${path.relative(repo, file)} (run node webviews/scripts/pages/gen-strings.mjs)`);
           failed++;
         }
-      } else if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== content) {
+      } else if (existing !== content) {
         // Write then rename: test processes run the preload in parallel, and another one may be
         // importing this table while it is rewritten.
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -893,20 +982,17 @@ function stampCurrent(name, page, runCache) {
   } catch {
     return false;
   }
-  if (
-    !stamp?.inputs ||
-    !Array.isArray(stamp.outputs) ||
-    stamp.inputs !== digest(inputsOf(page, runCache), runCache?.readBytes)
-  )
-    return false;
+  const inputsDigest = runCache ? runCache.getPageInputsDigest(page) : digest(inputsOf(page));
+  if (!stamp?.inputs || !Array.isArray(stamp.outputs) || stamp.inputs !== inputsDigest) return false;
   const outputs = digest(stamp.outputs.map((file) => path.join(repo, file)));
   return outputs !== null && outputs === stamp.digest;
 }
 
 /** Records that `outputs` (file -> content, now on disk) are what this script makes from `page`'s inputs. */
 function writeStamp(name, page, outputs, runCache) {
-  if (!fs.existsSync(path.join(webviews, "node_modules"))) return;
-  const inputs = digest(inputsOf(page, runCache), runCache?.readBytes);
+  const hasNodeModules = runCache ? runCache.hasNodeModules : fs.existsSync(path.join(webviews, "node_modules"));
+  if (!hasNodeModules) return;
+  const inputs = runCache ? runCache.getPageInputsDigest(page) : digest(inputsOf(page));
   if (!inputs) return;
   const files = [...outputs.keys()];
   const stamp = {
@@ -914,12 +1000,18 @@ function writeStamp(name, page, outputs, runCache) {
     outputs: files.map((file) => path.relative(repo, file)),
     digest: digest(files, (file) => outputs.get(file)),
   };
+  const nextText = `${JSON.stringify(stamp)}\n`;
   // Written then renamed, as the tables are: test processes run the preload in parallel.
   try {
     const file = stampFile(name);
+    let existing = null;
+    try {
+      existing = fs.readFileSync(file, "utf8");
+    } catch {}
+    if (existing === nextText) return;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const temp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(stamp)}\n`);
+    fs.writeFileSync(temp, nextText);
     fs.renameSync(temp, file);
   } catch {}
 }
@@ -934,35 +1026,83 @@ async function writeProtocols() {
     writeAcpmuxProtocol({ log: () => {} });
     return false;
   }
-  const { spawnSync } = await import("node:child_process");
-  let failed = false;
-  for (const script of ["pane-protocol-codegen.ts", "acpmux-protocol-codegen.ts"]) {
-    const run = spawnSync("bun", [path.join(scripts, script)], { stdio: ["ignore", "ignore", "inherit"] });
-    if (run.error?.code === "ENOENT") return false;
-    failed ||= run.status !== 0;
+  const { spawn } = await import("node:child_process");
+  const runOne = (script) =>
+    new Promise((resolve) => {
+      const child = spawn("bun", [path.join(scripts, script)], { stdio: ["ignore", "ignore", "inherit"] });
+      let settled = false;
+      child.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        resolve(err?.code === "ENOENT" ? false : true);
+      });
+      child.on("exit", (code, signal) => {
+        if (settled) return;
+        settled = true;
+        resolve(code !== 0 || signal !== null);
+      });
+    });
+  const results = await Promise.all([runOne("pane-protocol-codegen.ts"), runOne("acpmux-protocol-codegen.ts")]);
+  return results.some(Boolean);
+}
+
+/** Preloads catalog files concurrently under Bun where async batched reads outperform sync reads. */
+async function preloadCatalogBytesAsync(only) {
+  const uniqueFiles = new Set();
+  for (const [name, page] of Object.entries(PAGES)) {
+    if (only.length && !only.includes(name)) continue;
+    for (const catalog of page.catalogs) {
+      const catalogPath = path.join(repo, catalog.file);
+      try {
+        for (const file of catalogFiles(catalogPath)) uniqueFiles.add(file);
+      } catch {}
+    }
   }
-  return failed;
+  const files = [...uniqueFiles];
+  const fileBytes = new Map();
+  const BATCH = 128;
+  for (let i = 0; i < files.length; i += BATCH) {
+    const slice = files.slice(i, i + BATCH);
+    const bufs = await Promise.all(slice.map((file) => fsp.readFile(file).catch(() => undefined)));
+    for (let j = 0; j < slice.length; j += 1) {
+      if (bufs[j] !== undefined) fileBytes.set(slice[j], bufs[j]);
+    }
+  }
+  return fileBytes;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const check = process.argv.includes("--check");
-  // The feature tips table is build output beside the strings tables, made by every run that makes
-  // them (install, the webview and bundle builds, the gallery; gen-feature-tips.mjs).
-  const { writeFeatureTips } = await import("./gen-feature-tips.mjs");
-  const tipsFailed = writeFeatureTips({ check });
-  // The design scale's Tailwind theme and token list are build output too (gen-design-scale.mjs).
-  const { writeDesignScale } = await import("./gen-design-scale.mjs");
-  const scaleFailed = writeDesignScale({ check, log: () => {} });
-  // The pane and acpmux protocol types are build output too (pane-protocol-codegen.ts,
-  // acpmux-protocol-codegen.ts), written only where they changed. Bun imports them; under node
-  // (their imports carry no extension) bun runs them, skipped when no bun is installed.
-  const protocolFailed = check ? false : await writeProtocols();
+  const ifStale = process.argv.includes("--if-stale");
+  const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
+  // Start async protocol codegen (when under Node) concurrently with the synchronous generators below.
+  const protocolPromise = check ? Promise.resolve(false) : writeProtocols();
+  protocolPromise.catch(() => {});
+  let tipsFailed = false;
+  let scaleFailed = false;
+  let failed = 0;
+  let protocolFailed = false;
   const bestEffort = process.argv.includes("--best-effort") || (!check && process.env.CMUX_STRINGS_BEST_EFFORT === "1");
-  const failed = writeStrings({
-    check,
-    bestEffort,
-    ifStale: process.argv.includes("--if-stale"),
-    only: process.argv.slice(2).filter((arg) => !arg.startsWith("--")),
-  });
+  try {
+    // The feature tips table is build output beside the strings tables, made by every run that makes
+    // them (install, the webview and bundle builds, the gallery; gen-feature-tips.mjs).
+    const { writeFeatureTips } = await import("./gen-feature-tips.mjs");
+    tipsFailed = writeFeatureTips({ check });
+    // The design scale's Tailwind theme and token list are build output too (gen-design-scale.mjs).
+    const { writeDesignScale } = await import("./gen-design-scale.mjs");
+    scaleFailed = writeDesignScale({ check, log: () => {} });
+    const preloadedBytes = process.versions.bun && !ifStale ? await preloadCatalogBytesAsync(only) : undefined;
+    failed = writeStrings({
+      check,
+      bestEffort,
+      ifStale,
+      only,
+      preloadedBytes,
+    });
+    protocolFailed = await protocolPromise;
+  } catch (error) {
+    await protocolPromise.catch(() => {});
+    throw error;
+  }
   process.exit((failed && !bestEffort) || tipsFailed || scaleFailed || protocolFailed ? 1 : 0);
 }

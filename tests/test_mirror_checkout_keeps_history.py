@@ -12,6 +12,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = "./.github/actions/mirror-checkout"
 
@@ -23,7 +30,7 @@ def truthy(v):
 def problems(root=ROOT):
     out = []
     for wf in sorted((root / ".github/workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text()) or {}
+        doc = _safe_load_yaml(wf.read_text()) or {}
         for job_name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
             by_id = {s.get("id"): s for s in steps if isinstance(s, dict) and s.get("id")}

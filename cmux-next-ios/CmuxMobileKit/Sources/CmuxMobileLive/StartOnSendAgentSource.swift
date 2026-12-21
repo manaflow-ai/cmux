@@ -53,6 +53,10 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         /// reads it): the question then says so (the Mac's receipt) and still offers Trust Folder.
         /// nil, or a read that fails: the plain question.
         public var markedUntrusted: (@MainActor (_ cwd: String) async -> Bool)?
+        /// The person may choose the folder the chat starts in before its first message (the
+        /// composer's folder chip, ``AgentClientIntent/setFolder(_:)``): the start sends
+        /// ``StartOnSendAgentSource/chosenFolder`` as `agent-session-start`'s `cwd`.
+        public var choosesFolder = false
 
         public init(startWith: @escaping @MainActor (_ homeConfirmed: Bool, _ start: AgentChatStart) async throws -> AppTabStartResult,
                     sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
@@ -125,6 +129,15 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     let picker: NewChatPicker?
     /// Picks made while the start ran: they go to the started chat after its first messages.
     private var latePicks: [AgentClientIntent] = []
+    /// The folder the composer's folder chip chose before the first message; nil: the tab's own
+    /// (``summary``'s `cwd`). Read by ``Hooks/startWith``'s owner for `agent-session-start`'s `cwd`.
+    public private(set) var chosenFolder: String?
+
+    /// The folder chip's event: the folder the first message starts in, while it can still change.
+    private var folderEvent: AgentSessionEvent? {
+        guard hooks.choosesFolder, phase == .idle, waiting.isEmpty else { return nil }
+        return .newChatFolder(chosenFolder ?? summary.cwd)
+    }
 
     public init(summary: AgentSessionSummary, macName: String?, supported: @escaping @MainActor () -> Bool, hooks: Hooks) {
         self.summary = summary
@@ -171,6 +184,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         // the open chat (Aziz, I51: no "hasn't started" notice, ever).
         picker?.start()
         var replay: [AgentSessionEvent] = picker?.events ?? []
+        if let folderEvent { replay.append(folderEvent) }
         for (index, prompt) in waiting.enumerated() { replay += opened(prompt, at: index) }
         if let ask = openAsk { replay.append(.permissionRequest(ask)) }
         if !replay.isEmpty { continuation.yield(.batch(replay)) }
@@ -215,6 +229,12 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 return
             }
             picker?.pick(intent)
+        case .setFolder(let path):
+            // Only before the start, as the Mac's folder chip: once it runs, the chat's folder is
+            // the one it started in.
+            guard hooks.choosesFolder, phase == .idle, waiting.isEmpty else { return }
+            chosenFolder = path
+            emit(.newChatFolder(path))
         case .setModel, .setMode, .setConfigOption:
             // Before the start: the first message runs with it. While it starts: the started chat
             // gets it after its first messages.

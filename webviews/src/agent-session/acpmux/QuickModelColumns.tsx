@@ -39,7 +39,7 @@ import { OnNewTab } from "./newTabComposer";
 import { ChatViewParked, registerAccountsOpener, registerAddAccountOpener } from "./pickerOpeners";
 import { isModelRouterKind } from "./routerKinds";
 import { agentKey } from "../shared/agentKey";
-import { agentDisplayName } from "./agents";
+import { agentDisplayName, picksOwnModel } from "./agents";
 import { authLoginText, authText, canSessionLogin, UNKNOWN_AUTH, type SessionAuth } from "./sessionAuth";
 import {
   signInName,
@@ -1581,7 +1581,10 @@ function Columns({
     (owner?.id && signInCtx?.activeFamilyRoutes?.has(owner.id)),
   );
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
-  const avatarShown = !!owner && !owner.setUp;
+  // Chief routes its own turns. It has no picker login, even when a
+  // different chat's model menu is currently showing the Chief tab.
+  const ownModel = picksOwnModel(owner?.accountFamily) || (onChatTab && menu.ownModel);
+  const avatarShown = !ownModel && !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
   // Some harness routes, including Antigravity, have no CLI-login account. Show the route identity in the bubble.
   const ownerFallbackName = owner && (!onChatTab || isAntigravityRoute(owner.id)) ? owner.name : undefined;
@@ -2983,38 +2986,72 @@ function Columns({
                   )}
                 </div>
               </div>
-              <hr className="acpmux-cols-sep" />
-              <div
-                className="acpmux-cols-profile-foot"
-                data-split={showDirectFooterAdd ? "" : undefined}
-                data-unsigned={unsigned ? "" : undefined}
-              >
-                {avatarShown && footerLogIn ? (
-                  <button
-                    type="button"
-                    className="acpmux-cols-profile-bar"
-                    data-log-in=""
-                    aria-label={t("picker.signInTo", { harness: ownerName })}
-                    title={t("picker.signInTo", { harness: ownerName })}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={footerLogIn}
+              {!ownModel && (
+                <>
+                  <hr className="acpmux-cols-sep" />
+                  <div
+                    className="acpmux-cols-profile-foot"
+                    data-split={showDirectFooterAdd ? "" : undefined}
+                    data-unsigned={unsigned ? "" : undefined}
                   >
-                    <span className="acpmux-cols-profile-lead">
-                      <span className="acpmux-cols-profile-icon" aria-hidden="true">
-                        <UserIcon size={14} />
-                      </span>
-                      <span className="acpmux-cols-profile-name">{t("harness.logIn")}</span>
-                    </span>
-                  </button>
-                ) : avatarShown ? (
-                  showDirectFooterAdd ? (
-                    <>
-                      <div className="acpmux-cols-profile-foot-main">
+                    {avatarShown && footerLogIn ? (
+                      <button
+                        type="button"
+                        className="acpmux-cols-profile-bar"
+                        data-log-in=""
+                        aria-label={t("picker.signInTo", { harness: ownerName })}
+                        title={t("picker.signInTo", { harness: ownerName })}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={footerLogIn}
+                      >
+                        <span className="acpmux-cols-profile-lead">
+                          <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                            <UserIcon size={14} />
+                          </span>
+                          <span className="acpmux-cols-profile-name">{t("harness.logIn")}</span>
+                        </span>
+                      </button>
+                    ) : avatarShown ? (
+                      showDirectFooterAdd ? (
+                        <>
+                          <div className="acpmux-cols-profile-foot-main">
+                            <button
+                              type="button"
+                              className="acpmux-cols-profile-bar"
+                              aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
+                              title={showFooterHarness ? `${ownerName} ${faceName}` : faceName}
+                              onPointerDown={(event) => event.preventDefault()}
+                              onClick={openAccountsFromFooter}
+                            >
+                              <span className="acpmux-cols-profile-lead">
+                                <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                                  {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
+                                </span>
+                                {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
+                                <span className="acpmux-cols-profile-name">{faceName}</span>
+                                <ChevronRightIcon />
+                              </span>
+                            </button>
+                          </div>
+                          <div className="acpmux-cols-profile-foot-add">
+                            <span className="acpmux-cols-profile-divider" aria-hidden="true" />
+                            <button
+                              type="button"
+                              className="acpmux-cols-profile-add"
+                              onPointerDown={(event) => event.preventDefault()}
+                              onClick={() => openAdd("models")}
+                            >
+                              <PlusIcon size={12} />
+                              <span>{t("picker.addAccount")}</span>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
                         <button
                           type="button"
                           className="acpmux-cols-profile-bar"
                           aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
-                          title={showFooterHarness ? `${ownerName} ${faceName}` : faceName}
+                          title={`${ownerName} ${faceName}`}
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={openAccountsFromFooter}
                         >
@@ -3024,65 +3061,35 @@ function Columns({
                             </span>
                             {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
                             <span className="acpmux-cols-profile-name">{faceName}</span>
+                          </span>
+                          <span className="acpmux-cols-profile-right">
+                            {visibleAccountCount > 1 && (
+                              <span className="acpmux-cols-profile-count">{visibleAccountCount} accounts</span>
+                            )}
                             <ChevronRightIcon />
                           </span>
                         </button>
-                      </div>
-                      <div className="acpmux-cols-profile-foot-add">
-                        <span className="acpmux-cols-profile-divider" aria-hidden="true" />
-                        <button
-                          type="button"
-                          className="acpmux-cols-profile-add"
-                          onPointerDown={(event) => event.preventDefault()}
-                          onClick={() => openAdd("models")}
-                        >
-                          <PlusIcon size={12} />
-                          <span>{t("picker.addAccount")}</span>
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="acpmux-cols-profile-bar"
-                      aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
-                      title={`${ownerName} ${faceName}`}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onClick={openAccountsFromFooter}
-                    >
-                      <span className="acpmux-cols-profile-lead">
-                        <span className="acpmux-cols-profile-icon" aria-hidden="true">
-                          {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
+                      )
+                    ) : (
+                      <span className="acpmux-cols-profile-bar" data-placeholder="">
+                        <span className="acpmux-cols-profile-lead">
+                          <span className="acpmux-cols-profile-icon" data-empty="" aria-hidden="true">
+                            <UserIcon size={14} />
+                          </span>
+                          <span className="acpmux-cols-profile-name">
+                            {/* A harness this Mac lacks has no sign-in to speak of yet. */}
+                            {owner
+                              ? owner.notInstalled
+                                ? t("harnesses.notInstalled")
+                                : t("picker.notSignedIn")
+                              : t("picker.account")}
+                          </span>
                         </span>
-                        {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
-                        <span className="acpmux-cols-profile-name">{faceName}</span>
                       </span>
-                      <span className="acpmux-cols-profile-right">
-                        {visibleAccountCount > 1 && (
-                          <span className="acpmux-cols-profile-count">{visibleAccountCount} accounts</span>
-                        )}
-                        <ChevronRightIcon />
-                      </span>
-                    </button>
-                  )
-                ) : (
-                  <span className="acpmux-cols-profile-bar" data-placeholder="">
-                    <span className="acpmux-cols-profile-lead">
-                      <span className="acpmux-cols-profile-icon" data-empty="" aria-hidden="true">
-                        <UserIcon size={14} />
-                      </span>
-                      <span className="acpmux-cols-profile-name">
-                        {/* A harness this Mac lacks has no sign-in to speak of yet. */}
-                        {owner
-                          ? owner.notInstalled
-                            ? t("harnesses.notInstalled")
-                            : t("picker.notSignedIn")
-                          : t("picker.account")}
-                      </span>
-                    </span>
-                  </span>
-                )}
-              </div>
+                    )}
+                  </div>
+                </>
+              )}
               {menu.updates ? (
                 <HarnessUpdatesSection
                   updates={menu.updates}

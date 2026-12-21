@@ -1,6 +1,5 @@
 public import CmuxNextActions
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextWakeups
 
 /// Set Workspace Localhost (cx-d0d.41, plans/cmux-next/remote-localhost.md 9):
@@ -16,23 +15,24 @@ extension ActionRegistry {
     /// confirmed it.
     public func setWorkspaceLocalhost(_ invocation: ActionInvocation, workspace: () throws -> (id: String, name: String),
                                       machines: any RemoteLocalhostMachines,
+                                      refusals: (unknown: (String) -> String, noWorkspace: String, notApproved: String),
                                       approve: @escaping @MainActor (_ workspace: String, _ choice: String) async -> Bool) throws {
         let raw = invocation["localhost"]?.stringValue ?? ""
         // machine: the workspace's machine; thisMac: this Mac; setting: follow the setting (nil).
         let choices: [String: Bool?] = ["machine": true, "thisMac": false, "setting": nil]
-        guard let choice = choices[raw] else { throw ActionFailure.invalidTarget(RefusalStrings.unknownLocalhostChoice(raw)) }
+        guard let choice = choices[raw] else { throw ActionFailure.invalidTarget(refusals.unknown(raw)) }
         let model = try workspace()
         guard let address = machines.personalAddress(ofWorkspace: model.id) else {
-            throw ActionFailure.invalidTarget(RefusalStrings.noWorkspaceToActOn)
+            throw ActionFailure.invalidTarget(refusals.noWorkspace)
         }
         let request = SetPersonalWorkspaceRequest(sessionID: address.session, workspaceKey: WorkspaceKey(rawValue: address.key),
                                                   remoteLocalhost: choice.map { .set($0) } ?? .clear)
-        let home = machines.local
+        let home = machines.localRemoteDaemon
         guard invocation.origin != .user else {
             home.send("set-personal-workspace") { try await $0.setPersonalWorkspace(request) }
             return
         }
-        let name = Self.quoted(model.name), title = choiceTitle(raw)
+        let name = Self.quoted(model.name), title = choiceTitle(raw), notApproved = refusals.notApproved
         track(Task {
             // The sheet goes before the caller stops waiting (the router never
             // cancels tracked work): a change nobody waits for never happens.
@@ -41,7 +41,7 @@ extension ActionRegistry {
             deadline.schedule(after: ActionDescriptor.resultDeadline - .seconds(5)) { sheet.cancel() }
             defer { deadline.cancel() }
             guard await sheet.value, !sheet.isCancelled else {
-                return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.localhostChoiceNotApproved)
+                return ActionWorkFailure(refusal: .unavailable, reason: notApproved)
             }
             return await home.failure("set-personal-workspace") { try await $0.setPersonalWorkspace(request) }
         })
@@ -60,15 +60,5 @@ extension ActionRegistry {
         let argument = descriptor(for: "workspace.setRemoteLocalhost")?.arguments.first { $0.name == "localhost" }
         guard case .enumeration(let cases)? = argument?.kind else { return value }
         return cases.first { $0.value == value }?.title ?? value
-    }
-}
-
-extension RefusalStrings {
-    static func unknownLocalhostChoice(_ value: String) -> String {
-        format("handlers.refusal.unknownLocalhostChoice", "Unknown localhost '%@' (use machine, thisMac or setting)", value)
-    }
-
-    static var localhostChoiceNotApproved: String {
-        text("handlers.refusal.localhostChoiceNotApproved", "Not changed: the change was not approved in cmux.")
     }
 }

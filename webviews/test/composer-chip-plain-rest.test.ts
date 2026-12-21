@@ -1,7 +1,7 @@
 // cmux-web-test-timeout: 300
 // The composer's model button is plain text and icon at rest (Leo 2026-10-19: "✳ Opus 5.5 ⌄" and
-// "Medium ⌄" showed a filled pill all the time). Since Leo 2026-10-20 it is one button that names the
-// model and its effort ("Opus 5.5  Medium"); no effort chip of its own is drawn. The button draws a
+// "Medium ⌄" showed a filled pill all the time). It names the model, and the effort is its own chip
+// right after it (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers). Each draws a
 // background only under the pointer, on keyboard focus (a real Tab: code focus draws none, FOCUS-RING,
 // src/ui/focusModality.ts) or while its menu is open, and that
 // background is the soft fill of the Claude app's chips (composer-chip-press.test.ts covers the
@@ -97,22 +97,36 @@ await requireBrowserLane("composer-chip-plain-rest.test.ts", async () => {
         };
       });
 
+  /** The model button's own corner on its focus and hover pill, read where the effort chip's is. */
+  const modelCorner = (page: Page) =>
+    page
+      .locator(MODEL_PICKER)
+      .first()
+      .evaluate((element) => parseFloat(getComputedStyle(element).borderTopLeftRadius));
+
   const STAGES = [
     { entry: "agent-pane.composer", variant: "new-chat-reasoning" },
     { entry: "agent-pane.new-tab", variant: "reasoning-chip" },
   ];
-  const CHIPS = [MODEL_PICKER];
+  const CHIPS = [MODEL_PICKER, ".acpmux-effort .acpmux-picker-button"];
 
   for (const stage of STAGES)
-    test(`${stage.entry} ${stage.variant}: the effort is the model button's label, not a chip of its own`, async () => {
+    test(`${stage.entry} ${stage.variant}: the effort is its own chip after the model, not the model button's label`, async () => {
+      // Aziz, 2026-12-15: match the iPhone composer's model and effort pickers.
       const page = await open(stage.entry, stage.variant);
-      const drawn = await page.evaluate(() => ({
-        chip: document.querySelectorAll(".acpmux-effort").length,
-        detail: document.querySelectorAll(".acpmux-model .acpmux-picker-button .acpmux-model-detail").length,
-      }));
+      const drawn = await page.evaluate(() => {
+        const shown = (element: Element) => element.getClientRects().length > 0;
+        // One composer's row: the New Tab stage also draws the pane's dock composer under the card.
+        const row = document.querySelector(".nt-foot") ?? document;
+        return {
+          chip: [...row.querySelectorAll(".acpmux-effort .acpmux-picker-button")].filter(shown).length,
+          detail: [...row.querySelectorAll(".acpmux-model .acpmux-picker-button .acpmux-model-detail")].filter(shown)
+            .length,
+        };
+      });
       await page.close();
-      expect(drawn.chip, "no effort chip").toBe(0);
-      expect(drawn.detail, "the model button names its effort").toBeGreaterThan(0);
+      expect(drawn.chip, "one effort chip").toBe(1);
+      expect(drawn.detail, "the model button names no level").toBe(0);
     });
 
   for (const stage of STAGES)
@@ -134,7 +148,10 @@ await requireBrowserLane("composer-chip-plain-rest.test.ts", async () => {
         const focus = await look(page, chip);
         expect(focus.filled, "keyboard focus draws a background").toBe(true);
         expect(focus.control, "the page resolves the button radius").toBeGreaterThan(0);
-        expect(focus.radius, "the capsule radius (--acpmux-permission-pill-radius)").toBe(focus.control);
+        // The effort chip takes the model button's corner, whatever the composer gives it (Aziz, 2026-12-15:
+        // match the iPhone composer's model and effort pickers); the model button keeps the capsule.
+        const corner = chip === MODEL_PICKER ? focus.control : await modelCorner(page);
+        expect(focus.radius, "the capsule radius (--acpmux-permission-pill-radius)").toBe(corner);
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
         const fine = await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches);
@@ -145,7 +162,9 @@ await requireBrowserLane("composer-chip-plain-rest.test.ts", async () => {
           await eased(page);
           const hover = await look(page, chip);
           expect(hover.filled, "hover draws a background").toBe(true);
-          expect(hover.radius, "the capsule radius (--acpmux-permission-pill-radius)").toBe(hover.control);
+          expect(hover.radius, "the capsule radius (--acpmux-permission-pill-radius)").toBe(
+            chip === MODEL_PICKER ? hover.control : await modelCorner(page),
+          );
         }
         await page.close();
       });

@@ -26,6 +26,10 @@ rustls = { workspace = true, optional = true }
 url.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt", "time"] }
 # Seeded-secret tests: gated clients send to a local capture server.
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
+
+[[test]]
+name = "seeded_secret"
+required-features = ["fetch"]

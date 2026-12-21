@@ -28,6 +28,7 @@ pub(super) fn run_params(
     prompt: Value,
     run: &super::queue::PromptRun,
     provenance: Option<&Value>,
+    chief_relay: bool,
 ) -> Value {
     let class = run.class.map(crate::prompt_class::PromptClass::as_str);
     let mut params = turn_params(
@@ -39,7 +40,11 @@ pub(super) fn run_params(
         provenance,
     );
     if person_turn(run, provenance) {
-        mark_person_turn(&mut params);
+        // Only this relay path skips restoring team and session
+        // context. Older personTurn prompts could contain both.
+        let direct =
+            chief_relay && run.agent.is_none() && run.provenance.is_none() && provenance.is_none();
+        mark_person_turn(&mut params, direct);
     }
     params
 }
@@ -57,7 +62,7 @@ pub(super) fn person_turn(run: &super::queue::PromptRun, provenance: Option<&Val
 
 /// `_meta.acpmux.personTurn: true` ([`PERSON_TURN`], which the backend reads) on a turn's params
 /// ([`person_turn`]), beside its sender.
-fn mark_person_turn(params: &mut Value) {
+fn mark_person_turn(params: &mut Value, direct: bool) {
     let Some(fields) = params.as_object_mut() else { return };
     let meta = fields.entry("_meta").or_insert_with(|| json!({}));
     if !meta.is_object() {
@@ -70,6 +75,9 @@ fn mark_person_turn(params: &mut Value) {
     }
     if let Some(acpmux) = acpmux.as_object_mut() {
         acpmux.insert(PERSON_TURN.into(), json!(true));
+        if direct {
+            acpmux.insert("directChiefMessage".into(), json!(true));
+        }
     }
 }
 
@@ -127,9 +135,39 @@ fn sender_meta(
     // learns who first sent it, beside its `editedBy`.
     let edited = provenance.is_some_and(|p| p.get(crate::prompt_provenance::EDITED_BY).is_some());
     let named = edited.then(|| super::digest::named_sender(provenance)).flatten();
-    let name = agent.filter(|n| !n.is_empty()).or(named.as_deref());
-    let unverified = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str)
-        == Some(crate::prompt_provenance::UNVERIFIED_KIND);
+    // Already queued notices may outlive the daemon that batched
+    // them. Neither an internal prompt nor a digest authorizes acting
+    // as the person. Keep that property at the ACP boundary, including
+    // steers, even when there is no single originating agent.
+    let unverified = crate::prompt_provenance::is_unverified(provenance);
+    // Only the person's own prompt has no provenance. A teammate
+    // (person_message) or an unfamiliar daemon-generated delivery
+    // must never become an owner message just because it lacks an agent.
+    let internal = !unverified && provenance.is_some();
+    let teammate = crate::author::of_provenance(provenance)
+        .map(|id| provenance.and_then(|p| p.get("fromName")).and_then(Value::as_str).unwrap_or(id));
+    // The sender flag is a display preference. A proven session's own
+    // name, never an alias supplied with --from, is its relay identity.
+    let bound = provenance
+        .filter(|p| {
+            p.get("kind").and_then(Value::as_str) == Some("session_message")
+                && p.get("verified").and_then(Value::as_bool) == Some(true)
+        })
+        .and_then(|p| {
+            // Legacy stamped labels contain no independent binding.
+            if p.get(crate::prompt_provenance::FROM_CHIEF).is_some() {
+                p.get("boundSessionName")
+            } else {
+                p.get("fromName")
+            }
+        })
+        .and_then(Value::as_str);
+    let name = bound
+        .or(teammate)
+        .or(agent)
+        .filter(|n| !n.is_empty())
+        .or(named.as_deref())
+        .or(internal.then_some("acpmux"));
     if name.is_none() && !unverified {
         return;
     }
@@ -138,6 +176,12 @@ fn sender_meta(
         sender.insert("name".into(), json!(name));
     }
     origin_fields(&mut sender, provenance);
+    // A verified caller, relay or host token may still attach a
+    // display-only label. Only session_message was constructed by the
+    // daemon from the sending session, without a caller-supplied name.
+    if let Some(bound) = bound.filter(|n| !n.is_empty()) {
+        sender.insert("sessionName".into(), json!(bound));
+    }
     if let Some(class) = class {
         sender.insert("class".into(), json!(class));
     }
@@ -150,6 +194,11 @@ fn sender_meta(
     let chief = provenance.and_then(|p| p.get(crate::prompt_provenance::FROM_CHIEF));
     if let Some(chief) = chief.and_then(Value::as_str) {
         sender.insert("chief".into(), json!(chief));
+        if bound.is_some()
+            && let Some(label) = provenance.and_then(|p| p.get("fromName")).and_then(Value::as_str)
+        {
+            sender.insert("chiefLabel".into(), json!(label));
+        }
     }
     // Params are always an object here (`prompt_params`, a steer's); anything
     // else is left as it is.
@@ -161,6 +210,34 @@ fn sender_meta(
     if let Some(meta) = meta.as_object_mut() {
         meta.insert("acpmux".into(), json!({"sender": Value::Object(sender)}));
     }
+}
+
+/// A Chief already running at daemon upgrade may interpret any name as
+/// a grant, including a sanitized alias, or a name cleaned to nothing
+/// as an owner prompt. Omit it when old receivers cannot safely use
+/// it. They handle a sender with no name as an unverified agent.
+pub(super) fn for_chief(params: &mut Value) {
+    let Some(sender) = params.pointer_mut("/_meta/acpmux/sender").and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(name) = sender.remove("name") else {
+        return;
+    };
+    let bound = sender.get("verified") == Some(&Value::Bool(true))
+        && sender.get("sessionName") == Some(&name)
+        && sender.get("sessionId").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+    let slot = if !bound {
+        sender.remove("chief");
+        "displayName"
+    } else if sender.contains_key("chief")
+        || name.as_str().is_none_or(|s| s.len() > 64 || crate::session_name::validate(s).is_err())
+    {
+        "relayName"
+    } else {
+        "name"
+    };
+    sender.insert(slot.into(), name);
 }
 
 /// Who the daemon knows sent it, apart from its name: copied from the provenance as the daemon
