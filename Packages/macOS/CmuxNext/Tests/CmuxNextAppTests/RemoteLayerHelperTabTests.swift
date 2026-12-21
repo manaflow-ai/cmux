@@ -20,7 +20,7 @@ struct RemoteLayerHelperTabTests {
         AppActions.bind(services, deferring: true)
         let provider = try #require(services.pages.provider(.remoteLayer) as? RemoteLayerPageService,
                                     "the launch binder registers the any-content pane provider; AppControl.start reads its helpers")
-        // What AppControl.start captures for the socket's `untrustedProcesses`: this provider's running helpers.
+        // What AppControl.start hands the socket (`helpers:`): this provider's running helpers.
         let helpers = (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers
         #expect(helpers === provider.panes.helpers)
         #expect(helpers?.current == [])
@@ -32,7 +32,7 @@ struct RemoteLayerHelperTabTests {
     @Test func aHelperTabWithNoIconShowsThePacksAppIcon() throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
-        RemoteLayerPageService.bind(services)
+        services.pages.register(RemoteLayerPageService(services: services))
         let provider = try #require(services.pages.provider(.remoteLayer) as? RemoteLayerPageService)
         #expect(InternalPageTabStore.tabIcon(provider, key: nil) == .icon(.appGeneric))
         #expect(InternalPageTabStore.tabIcon(provider, key: "remote-layer:none") == .icon(.appGeneric), "a tab whose helper has no icon")
