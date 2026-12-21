@@ -5,8 +5,8 @@ lines, a summary table per fixture, shape and transition, and the verdict on bar
 
 Exit 0: every transition of the matrix ran its repetitions and every repetition passed both bars.
 1: a repetition missed a frame or started late, or the bench could not drive one (a
-`TABZOOM_BENCH_UNDRIVEN` line: no card to tap, a second tap that did not turn the zoom) or a
-transition has fewer than its repetitions: a transition the bench cannot drive fails the run, it
+`TABZOOM_BENCH_UNDRIVEN` line: no card to tap, a second tap that did not turn the zoom), the app
+quit mid-bench (a `TABZOOM_BENCH_CRASHED` line), or a transition has fewer than its repetitions: a transition the bench cannot drive fails the run, it
 is not skipped. 2: no measurement found.
 """
 
@@ -23,6 +23,7 @@ from pathlib import Path
 LINE = re.compile(r"TABZOOM_BENCH (\{.*\})\s*$")
 UNDRIVEN = re.compile(r"TABZOOM_BENCH_UNDRIVEN (\{.*\})\s*$")
 CONFIG = re.compile(r"TABZOOM_BENCH_CONFIG (\{.*\})\s*$")
+CRASHED = re.compile(r"TABZOOM_BENCH_CRASHED (\{.*\})\s*$")
 REPS = 10
 # Every transition of the matrix, per fixture and shape (TabZoomStressUITests.bench): S adds a card deep in the grid.
 MATRIX = [("T1", "tabs"), ("T2", "done"), ("T4", "pinch-to-grid"), ("T2", "done-after-pinch"), ("T4", "pinch-back"),
@@ -151,14 +152,17 @@ def main() -> int:
     table, bar1_fail, bar2_fail = summary(all_rows)
     undriven = matched(a.source, UNDRIVEN)
     short = coverage(all_rows, matched(a.source, CONFIG), expected)
-    driven = not undriven and not short
+    crashed = matched(a.source, CRASHED)
+    driven = not undriven and not short and not crashed
     rates = sorted({int(r.get("maxFPS", 0)) for r in all_rows})
     nominal = sorted({float(r.get("nominalMs", 0)) for r in all_rows})
     verdict = (f"TABZOOM_BENCH_VERDICT reps={len(all_rows)} bar1_missed_reps={bar1_fail} bar2_late_reps={bar2_fail} "
-               f"undriven_reps={len(undriven)} short_transitions={len(short)} display_fps={rates} nominal_ms={nominal} "
+               f"undriven_reps={len(undriven)} short_transitions={len(short)} crashed={len(crashed)} display_fps={rates} nominal_ms={nominal} "
                f"{'PASS' if bar1_fail == 0 and bar2_fail == 0 and driven else 'FAIL'}")
     notes = [f"TABZOOM_BENCH_UNDRIVEN {u.get('fixture')} {u.get('shape')} {u.get('t')} {u.get('variant')} rep {u.get('rep')}: "
              f"{str(u.get('why', '')).splitlines()[0] if u.get('why') else ''}" for u in undriven]
+    notes += [f"TABZOOM_BENCH_CRASHED {c.get('fixture')} {c.get('shape')}: the app quit after {c.get('afterReps')} repetitions"
+              for c in crashed]
     notes += [f"TABZOOM_BENCH_SHORT {s}" for s in short]
     print("\n".join(lines))
     print()

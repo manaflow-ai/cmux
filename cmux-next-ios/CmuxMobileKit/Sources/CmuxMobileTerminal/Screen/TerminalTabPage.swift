@@ -546,14 +546,17 @@ final class TerminalPageHome: UIViewController {
         }
     }
 
-    /// Takes the controller from wherever it is.
+    /// Takes the controller from wherever it is: from its parent, and its view from wherever it
+    /// still is. A page SwiftUI took out can leave the controller with no parent while its view is
+    /// still inside that page's view (kept a moment for the removal); UIKit refuses a child whose
+    /// view another controller's view holds (`UIViewControllerHierarchyInconsistency`: the tab
+    /// bench's app crashed so in `adopt`, at base and at head).
     func adopt(_ controller: UIViewController) {
         guard controller.parent !== self else { return }
-        if controller.parent != nil {
-            controller.willMove(toParent: nil)
-            controller.view.removeFromSuperview()
-            controller.removeFromParent()
-        }
+        let parent = controller.parent
+        if parent != nil { controller.willMove(toParent: nil) }
+        if controller.isViewLoaded, controller.view.superview != nil { controller.view.removeFromSuperview() }
+        if parent != nil { controller.removeFromParent() }
         addChild(controller)
         passInterfaceStyle()
         controller.view.frame = view.bounds

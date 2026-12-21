@@ -236,6 +236,8 @@ final class TabZoomStressUITests: XCTestCase {
     private var starts: [Bool: [Double]] = [:]
     /// The screenshots attached so far (one per name).
     private var shots: Set<String> = []
+    /// The app quit mid-bench (`noteIfGone`).
+    private var gone = false
 
     struct Result {
         var transition: String
@@ -254,9 +256,15 @@ final class TabZoomStressUITests: XCTestCase {
         self.fixture = fixture
         self.shape = shape
         launch(appearance: appearance)
-        defer {
-            report()
-            app.terminate()
+        // In a teardown block, not a `defer`: an XCUITest error (a query or a screenshot of an app
+        // that crashed) ends the test by an exception that skips a `defer`, and the repetitions
+        // measured until then were lost with it (an M run that crashed in its fifth minute left
+        // no row at all). XCTest runs teardown blocks however the test ended.
+        addTeardownBlock { @MainActor [weak self] in
+            guard let self else { return }
+            self.noteIfGone()
+            self.report()
+            self.app.terminate()
         }
         guard openStrip() else { return }
         calibrate()
@@ -691,9 +699,26 @@ final class TabZoomStressUITests: XCTestCase {
         return at
     }
 
+    /// The app is gone mid-bench (it crashed): a `TABZOOM_BENCH_CRASHED` line, which fails the run
+    /// (`tab_zoom_stress_report.py`), once. True while it runs.
+    @MainActor
+    @discardableResult
+    private func noteIfGone() -> Bool {
+        guard !gone else { return false }
+        guard app.state == .notRunning else { return true }
+        gone = true
+        let line = "TABZOOM_BENCH_CRASHED " + json(["fixture": fixture.rawValue, "shape": shape, "afterReps": results.count])
+        print(line)
+        lines.append(line)
+        XCTFail("the app quit mid-bench after \(results.count) repetitions (a crash: its report is attached)")
+        return false
+    }
+
     /// The screen, attached once per `name` (after a measured window, never inside one).
     @MainActor
     private func shot(_ name: String) {
+        // A screenshot of an app that is gone is an XCUITest error that ends the test.
+        guard noteIfGone() else { return }
         guard !shots.contains(name) else { return }
         shots.insert(name)
         let attachment = XCTAttachment(screenshot: app.screenshot())

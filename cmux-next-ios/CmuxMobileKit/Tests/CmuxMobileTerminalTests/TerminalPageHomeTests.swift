@@ -53,6 +53,40 @@ import UIKit
         #expect(host.controller.parent === new)
     }
 
+    /// A page SwiftUI took out left the controller with no parent and its view still in that page
+    /// (the page's view kept on screen a moment for its removal). The next page of the tab took the
+    /// controller as its child with its view still there, which UIKit refuses with an exception
+    /// (`UIViewControllerHierarchyInconsistency`): the tab bench's app crashed in
+    /// `TerminalPageHome.adopt`, at base and at head.
+    @Test func aPageTakesTheTerminalWhoseViewAnOldPageStillHolds() throws {
+        let host = makeHost()
+        let old = TerminalPageHome(host: host)
+        let root = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        root.addChild(old)
+        root.view.addSubview(old.view)
+        old.didMove(toParent: root)
+        host.claimPage(old)
+        // What a home taken out leaves: the controller has no parent, its view is still in the page.
+        let controller = host.controller
+        controller.willMove(toParent: nil)
+        controller.removeFromParent()
+        try #require(controller.parent == nil)
+        try #require(controller.view.superview === old.view)
+
+        let new = TerminalPageHome(host: host)
+        root.addChild(new)
+        root.view.addSubview(new.view)
+        new.didMove(toParent: root)
+        host.claimPage(new)
+        #expect(controller.parent === new, "the new page does not hold the terminal")
+        #expect(controller.view.superview === new.view, "the terminal's view stayed in the page that went")
+        #expect(old.view.subviews.allSatisfy { $0 !== controller.view })
+    }
+
     @Test func theLastPageGoingLeavesTheTerminalFree() {
         let host = makeHost()
         let only = TerminalPageHome(host: host)
