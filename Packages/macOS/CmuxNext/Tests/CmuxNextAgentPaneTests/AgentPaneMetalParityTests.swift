@@ -117,7 +117,7 @@ struct AgentPaneMetalParityTests {
         let lines = try #require(blocks.dropFirst().first).lines
         #expect(lines.count > 2)
         let ch = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(
-            string: "00", attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)])), nil, nil, nil))
+            string: "00", attributes: [.font: try #require(NSFont(name: "Menlo", size: 12))])), nil, nil, nil))
         #expect(abs(lines[1].origin.x - lines[0].origin.x - ch) < 0.5)
         #expect(lines.dropFirst().allSatisfy { $0.origin.x == lines[1].origin.x })
     }
