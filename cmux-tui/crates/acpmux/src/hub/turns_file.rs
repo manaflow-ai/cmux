@@ -6,87 +6,53 @@
 
 use crate::hub::*;
 
-/// Poll interval used only while daemon startup has not settled yet (adoption may install a live
-/// turn without emitting a `mux` broadcast event). Once settled and idle (`local_turns == 0`), the
-/// task parks indefinitely with zero timers.
+/// Poll interval while startup is settling; once settled and idle (`local_turns == 0`), we keep
+/// `turns.json` fresh every 10 s (< `turns_file::FRESH` 15 s) while cutting idle wakes 60->6/min.
 const STARTUP_SETTLE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+const IDLE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Next timer deadline for the turns-file writer:
-/// - `HEARTBEAT` while any local turn is running (`n > 0`),
-/// - `STARTUP_SETTLE_POLL` while daemon startup is still settling,
-/// - `None` when settled and idle (`n == 0`), parking indefinitely with zero wakeups.
-fn next_turns_file_deadline(
-    local_turns: u64,
-    settled: bool,
-    now: tokio::time::Instant,
-) -> Option<tokio::time::Instant> {
+fn heartbeat_for(local_turns: u64, settled: bool) -> std::time::Duration {
     if local_turns > 0 {
-        Some(now + crate::turns_file::HEARTBEAT)
+        crate::turns_file::HEARTBEAT
     } else if !settled {
-        Some(now + STARTUP_SETTLE_POLL)
+        STARTUP_SETTLE_POLL
     } else {
-        None
+        IDLE_HEARTBEAT
     }
 }
 
-async fn drive_turns_file<E, F, C, S, N, W>(
+async fn drive_turns_file<E: Clone>(
     mut events: tokio::sync::broadcast::Receiver<E>,
-    mut is_local_mux: F,
-    mut count_fn: C,
-    mut settled_fn: S,
-    mut now_ms_fn: N,
-    mut write_fn: W,
-) where
-    E: Clone,
-    F: FnMut(&E) -> bool,
-    C: FnMut() -> Option<u64>,
-    S: FnMut() -> bool,
-    N: FnMut() -> u64,
-    W: FnMut(u64, u64),
-{
-    let heartbeat_ms = crate::turns_file::HEARTBEAT.as_millis() as u64;
-
-    let Some(initial) = count_fn() else { return };
-    let now_ms = now_ms_fn();
+    mut is_local_mux: impl FnMut(&E) -> bool,
+    mut sample: impl FnMut() -> Option<(u64, bool, u64)>,
+    mut write_fn: impl FnMut(u64, u64),
+) {
+    let Some((initial, settled, now_ms)) = sample() else { return };
     write_fn(initial, now_ms);
     let mut last = (initial, now_ms);
-    let mut next_deadline =
-        next_turns_file_deadline(initial, settled_fn(), tokio::time::Instant::now());
+    let mut next_deadline = tokio::time::Instant::now() + heartbeat_for(initial, settled);
 
     loop {
         let timer_fired = tokio::select! {
             ev = events.recv() => match ev {
-                Ok(ev) => {
-                    if !is_local_mux(&ev) {
-                        continue;
-                    }
-                    false
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => false,
+                Ok(ev) if !is_local_mux(&ev) => continue,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => false,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             },
-            _ = async {
-                if let Some(deadline) = next_deadline {
-                    tokio::time::sleep_until(deadline).await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            } => true,
+            _ = tokio::time::sleep_until(next_deadline) => true,
         };
-        let Some(n) = count_fn() else { return };
-        let settled = settled_fn();
-        let now_ms = now_ms_fn();
+        let Some((n, settled, now_ms)) = sample() else { return };
+        let cadence = heartbeat_for(n, settled);
         let changed = last.0 != n;
-        let heartbeat_due = n > 0 && now_ms.saturating_sub(last.1) >= heartbeat_ms;
+        // Trust monotonic `timer_fired` so wall-clock truncation or NTP slew never skips a write.
+        let heartbeat_due =
+            timer_fired || now_ms.saturating_sub(last.1) >= cadence.as_millis() as u64;
         if changed || heartbeat_due {
             write_fn(n, now_ms);
             last = (n, now_ms);
         }
-        let now_inst = tokio::time::Instant::now();
-        if n == 0 && settled {
-            next_deadline = None;
-        } else if timer_fired || changed || heartbeat_due || next_deadline.is_none() {
-            next_deadline = next_turns_file_deadline(n, settled, now_inst);
+        if timer_fired || changed || heartbeat_due {
+            next_deadline = tokio::time::Instant::now() + cadence;
         }
     }
 }
@@ -100,19 +66,20 @@ impl Hub {
             .count() as u64
     }
 
-    /// Writes the count when it changes and every `turns_file::HEARTBEAT` while turns are active,
-    /// parking with zero timers when `local_turns == 0` and startup has settled.
+    /// Writes the count immediately on local turn transitions and keeps `turns.json` fresh every
+    /// `HEARTBEAT` (5 s) while turns run or `IDLE_HEARTBEAT` (10 s, < `FRESH` 15 s) while idle.
     pub(crate) fn start_turns_file(self: &Arc<Self>) {
         let events = self.subscribe();
         let hub = Arc::downgrade(self);
-        let hub_settled = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("turns-file", async move {
             drive_turns_file(
                 events,
                 |ev: &HubEvent| ev.remote.is_none() && ev.record.dir == "mux",
-                move || hub.upgrade().map(|h| h.local_turn_count()),
-                move || hub_settled.upgrade().is_none_or(|h| h.startup_settled()),
-                crate::store::now_ms,
+                move || {
+                    hub.upgrade().map(|h| {
+                        (h.local_turn_count(), h.startup_settled(), crate::store::now_ms())
+                    })
+                },
                 |n, now| {
                     crate::turns_file::write_later(
                         crate::turns_file::path(),
@@ -129,86 +96,48 @@ impl Hub {
 mod tests {
     use super::*;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
-    #[derive(Clone, Debug)]
-    struct TestEv {
-        dir: &'static str,
-        remote: bool,
-    }
-
     #[tokio::test(start_paused = true)]
-    async fn idle_parks_with_zero_wakeups_and_wakes_immediately_on_turn_transitions() {
-        let (tx, rx) = tokio::sync::broadcast::channel::<TestEv>(16);
+    async fn event_driven_transitions_and_fresh_idle_heartbeat() {
+        assert!(IDLE_HEARTBEAT < crate::turns_file::FRESH);
+        let (tx, rx) = tokio::sync::broadcast::channel::<(&'static str, bool)>(16);
         let count = Arc::new(AtomicU64::new(0));
-        let settled = Arc::new(AtomicBool::new(true));
-        let reads = Arc::new(AtomicU64::new(0));
-        let clock_ms = Arc::new(AtomicU64::new(10_000));
+        let clock = Arc::new(AtomicU64::new(10_000));
         let writes: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
-
-        let count_c = count.clone();
-        let reads_c = reads.clone();
-        let settled_c = settled.clone();
-        let clock_c = clock_ms.clone();
-        let writes_c = writes.clone();
+        let (c, cl, w) = (count.clone(), clock.clone(), writes.clone());
         let task = tokio::spawn(drive_turns_file(
             rx,
-            |ev: &TestEv| !ev.remote && ev.dir == "mux",
-            move || {
-                reads_c.fetch_add(1, Ordering::SeqCst);
-                Some(count_c.load(Ordering::SeqCst))
-            },
-            move || settled_c.load(Ordering::SeqCst),
-            move || clock_c.load(Ordering::SeqCst),
-            move |n, at| writes_c.lock().unwrap().push((n, at)),
+            |ev| !ev.1 && ev.0 == "mux",
+            move || Some((c.load(Ordering::SeqCst), true, cl.load(Ordering::SeqCst))),
+            move |n, at| w.lock().unwrap().push((n, at)),
         ));
 
         tokio::task::yield_now().await;
         assert_eq!(*writes.lock().unwrap(), vec![(0, 10_000)]);
-        assert_eq!(reads.load(Ordering::SeqCst), 1);
 
-        // Idle for 10 minutes: zero timer wakeups, zero reads, zero writes.
-        tokio::time::advance(Duration::from_secs(600)).await;
+        tx.send(("in", false)).unwrap();
+        tx.send(("mux", true)).unwrap();
+        tokio::time::advance(Duration::from_secs(9)).await;
         tokio::task::yield_now().await;
-        assert_eq!(reads.load(Ordering::SeqCst), 1);
         assert_eq!(writes.lock().unwrap().len(), 1);
 
-        // Stream chunks and remote events do not wake the turns-file reader.
-        tx.send(TestEv { dir: "in", remote: false }).unwrap();
-        tx.send(TestEv { dir: "mux", remote: true }).unwrap();
+        // At 10s (IDLE_HEARTBEAT): writes even without wall-clock advance (monotonic skew guard).
+        tokio::time::advance(Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
-        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(writes.lock().unwrap().len(), 2);
 
-        // A local turn starts: wakes immediately, writes 1, arms 5s heartbeat.
         count.store(1, Ordering::SeqCst);
-        clock_ms.store(20_000, Ordering::SeqCst);
-        tx.send(TestEv { dir: "mux", remote: false }).unwrap();
+        clock.store(22_000, Ordering::SeqCst);
+        tx.send(("mux", false)).unwrap();
         tokio::task::yield_now().await;
-        assert_eq!(*writes.lock().unwrap(), vec![(0, 10_000), (1, 20_000)]);
+        assert_eq!(writes.lock().unwrap().last().copied(), Some((1, 22_000)));
 
-        // Advancing by HEARTBEAT (5s) refreshes the file while local_turns > 0.
-        clock_ms.store(25_000, Ordering::SeqCst);
+        clock.store(27_000, Ordering::SeqCst);
         tokio::time::advance(crate::turns_file::HEARTBEAT).await;
         tokio::task::yield_now().await;
-        assert_eq!(*writes.lock().unwrap(), vec![(0, 10_000), (1, 20_000), (1, 25_000)]);
-
-        // Turn ends: wakes immediately, writes 0, disarms timer.
-        count.store(0, Ordering::SeqCst);
-        clock_ms.store(27_000, Ordering::SeqCst);
-        tx.send(TestEv { dir: "mux", remote: false }).unwrap();
-        tokio::task::yield_now().await;
-        assert_eq!(
-            *writes.lock().unwrap(),
-            vec![(0, 10_000), (1, 20_000), (1, 25_000), (0, 27_000)]
-        );
-        let reads_after_idle = reads.load(Ordering::SeqCst);
-
-        // Idle for another 10 minutes: zero wakeups!
-        tokio::time::advance(Duration::from_secs(600)).await;
-        tokio::task::yield_now().await;
-        assert_eq!(reads.load(Ordering::SeqCst), reads_after_idle);
-        assert_eq!(writes.lock().unwrap().len(), 4);
+        assert_eq!(writes.lock().unwrap().last().copied(), Some((1, 27_000)));
 
         drop(tx);
         task.await.unwrap();

@@ -1060,3 +1060,25 @@ fn due_clock_work_continues_without_waiting_for_another_tick() {
     assert!(!expiries.has_due(100));
     assert_eq!(state.take().len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn next_tee_wake_parks_when_idle_and_honors_exact_deadlines() {
+    let mut expiries = Expiries::default();
+    let now_inst = tokio::time::Instant::now();
+    assert_eq!(expiries.next_due(), None);
+    assert_eq!(next_tee_wake(&expiries, 10_000, now_inst, None, None), None);
+
+    expiries.set("c1", Some(55_000));
+    expiries.set_stalled("c2", Some(30_000));
+    assert_eq!(expiries.next_due(), Some(30_000));
+    assert_eq!(
+        next_tee_wake(&expiries, 10_000, now_inst, None, None),
+        Some((now_inst + std::time::Duration::from_secs(20), false))
+    );
+
+    let recheck = now_inst + STALLED_RECHECK_INTERVAL;
+    assert_eq!(
+        next_tee_wake(&expiries, 10_000, now_inst, Some(recheck), None),
+        Some((recheck, true))
+    );
+}

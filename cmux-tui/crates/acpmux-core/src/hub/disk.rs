@@ -50,6 +50,7 @@ impl HubWriter {
             // In-memory hubs have no derived files to quarantine. Still fence
             // subscribers through the same source-walk epoch.
             self.rebuild_count.fetch_add(1, Ordering::AcqRel);
+            self.tee_notify.notify_one();
             self.mark_rebuild_ready();
             return;
         };
@@ -77,6 +78,7 @@ impl HubWriter {
         self.published.store(Arc::new(next));
         drop(current);
         self.rebuild_count.fetch_add(1, Ordering::AcqRel);
+        self.tee_notify.notify_one();
         self.next_compaction = Some(std::time::Instant::now());
         self.storage_retry = None;
         self.mark_rebuild_ready();
