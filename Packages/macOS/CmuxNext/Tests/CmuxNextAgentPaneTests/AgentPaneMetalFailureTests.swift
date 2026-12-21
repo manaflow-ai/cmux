@@ -90,7 +90,8 @@ struct AgentPaneMetalFailureTests {
         let line = document.top(of: fold) + Double(try #require(document.laidBlock(fold).block.lines.first).top)
         let prompt = try block("u4")
         let bubble = document.top(of: prompt) + Double(try #require(document.laidBlock(prompt).block.rects.map(\.rect.minY).min()))
-        #expect(abs(bubble - line - 67) < 0.5, "line \(line) bubble \(bubble) footer \(document.top(of: try block("footer-3")))")
+        let footerTop = document.top(of: try block("footer-3"))
+        #expect(abs(bubble - line - 67) < 0.5, "line \(line) bubble \(bubble) footer \(footerTop)")
     }
 
     /// The fold's time is whole seconds floored, as React's `formatDuration`.

@@ -238,17 +238,14 @@ final class AgentPaneMetalSide {
         hold(session)
         // The page drawing starts a cover's blank stretch (no frame of the covered half comes to note it).
         pane.model.whenPainted { [weak self] in self?.step("page"); self?.noteBlank() }
+        feed?.expect(session)
         if let tail = AgentPaneTailCache.shared.tail(for: session) {
             step("tail memory")
             if let batch = Self.batch(tail) { take(batch, session: session) }
             return
         }
-        let file = AgentPaneTailCache.shared.disk?.url(for: session)
-        Task { [weak self] in
-            let kept = await Self.keptTail(session, file: file)
-            guard let self, seeded == session else { return }
-            step(kept.how)
-            if let batch = kept.batch { take(batch, session: session) }
+        Self.seedFromDisk(session, file: AgentPaneTailCache.shared.disk?.url(for: session), feed: feed, since: seedTime) {
+            [weak self] how in if self?.seeded == session { self?.step(how) }
         }
     }
 

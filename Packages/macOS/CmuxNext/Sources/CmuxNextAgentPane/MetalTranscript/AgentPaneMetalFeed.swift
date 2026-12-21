@@ -19,6 +19,9 @@ actor AgentPaneMetalFeed {
     enum Input: Sendable {
         case frames([String], session: String?, harness: String?)
         case toggle(String)
+        /// A seed's chat (``expect(_:)``), and its kept tail read off the main thread (``seed(_:session:harness:)``).
+        case expect(String)
+        case seed(String, session: String, harness: String?)
     }
 
     /// The inputs in arrival order: one reader drains them, so batches never overtake each other.
@@ -50,6 +53,8 @@ actor AgentPaneMetalFeed {
                 case .frames(let frames, let session, let harness):
                     await self?.process(frames, session: session, harness: harness)
                 case .toggle(let id): await self?.flip(id)
+                case .expect(let session): await self?.expecting(session)
+                case .seed(let frame, let session, let harness): await self?.seeded(frame, session: session, harness: harness)
                 }
             }
         }
@@ -59,6 +64,21 @@ actor AgentPaneMetalFeed {
 
     nonisolated func take(_ frames: [String], session: String?, harness: String? = nil) {
         batches.yield(.frames(frames, session: session, harness: harness))
+    }
+
+    /// The chat a seed began for: its kept tail, read off the main thread, is taken only while no later seed came.
+    nonisolated func expect(_ session: String) { batches.yield(.expect(session)) }
+
+    /// Chat `session`'s kept tail as a page of records, unless another chat was seeded since it was asked for.
+    nonisolated func seed(_ frame: String, session: String, harness: String?) {
+        batches.yield(.seed(frame, session: session, harness: harness))
+    }
+
+    private var expected: String?
+    private func expecting(_ session: String) { expected = session }
+    private func seeded(_ frame: String, session: String, harness: String?) {
+        guard expected == session else { return }
+        process([frame], session: session, harness: harness)
     }
 
     /// A fold, tool row or edit card `id` opens or closes, after every frame already taken.

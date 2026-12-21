@@ -1,3 +1,4 @@
+import CmuxMetalTranscriptCore
 import CmuxNextSettings
 @testable import CmuxNextAgentPane
 import Foundation
@@ -31,6 +32,29 @@ struct AgentPaneMetalTailTests {
         // A file that does not read whole is left for the tail disk's own read, and never removed here.
         #expect(await AgentPaneMetalSide.fileTail(broken) == nil)
         #expect(FileManager.default.fileExists(atPath: broken.path))
+    }
+
+    /// The tail is handed to the feed off the main thread (cmux23 on 5794fc8: the seed's task waited 220 ms for the
+    /// busy main thread while the read took under a millisecond); one for a chat seeded over since is dropped.
+    @Test(.timeLimit(.minutes(1)))
+    func aKeptTailGoesToTheFeedOnlyForTheChatItExpects() async throws {
+        let (texts, sink) = AsyncStream.makeStream(of: String.self)
+        let feed = AgentPaneMetalFeed { change, _ in
+            guard case .reset(let items, _) = change else { return }
+            sink.yield(items.first.map { String(decoding: $0.text, as: UTF8.self) } ?? "")
+        }
+        func page(_ text: String) throws -> String {
+            try #require(AgentPaneMetalSide.tailBatch(["events": [
+                ["seq": 1, "dir": "mux", "kind": "user_message", "at": 1000.0, "msg": ["text": text]],
+            ]])).frame
+        }
+        feed.expect("a")
+        feed.expect("b")
+        feed.seed(try page("From a"), session: "a", harness: nil)
+        feed.seed(try page("From b"), session: "b", harness: nil)
+        var first: String?
+        for await text in texts { first = text; break }
+        #expect(first == "From b")
     }
 }
 #endif
