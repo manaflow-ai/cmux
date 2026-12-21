@@ -64,7 +64,7 @@ final class TabZoomStressUITests: XCTestCase {
         var notes: [String] = []
         for rep in 0..<Self.reps {
             let target = rep % 2 == 0 ? pair.1 : pair.0
-            let at = midFlight(toOverview: true, 0.18)
+            let at = midFlight(toOverview: true, 0.10)
             let got = measureRows("T5", "card-while-arriving", rep, count: 2) { taps([(tabsPoint, 0), (target, at)]) }
             let opens = got.contains { ($0["toOverview"] as? Bool) == false }
             let keyboard = app.keyboards.firstMatch.exists
@@ -99,6 +99,41 @@ final class TabZoomStressUITests: XCTestCase {
         XCTAssertEqual(opened, Self.reps, "every card tapped while the grid arrived opened")
     }
 
+    /// The tabs button, then a tap on the terminal page right behind it (down as the tabs button
+    /// lifts, up 60 ms later, as the zoom takes the page): the grid comes with no keyboard over it,
+    /// and Done brings the page back. The tap gave the terminal the keyboard over the grid, where
+    /// it covered Done for the rest of the run (`TerminalViewController.takesTaps`, 2026-12-21).
+    @MainActor func testEasyTapOnPageBehindTabs() {
+        fixture = .easy
+        shape = "safari"
+        launch(appearance: "dark")
+        defer { app.terminate() }
+        guard openStrip() else { return }
+        calibrate()
+        let page = CGPoint(x: screen.midX, y: screen.height * 0.4)
+        var keyboards = 0, stuck = 0
+        for rep in 0..<5 {
+            settle(to: "page")
+            _ = measureRows("T1", "tabs-then-page-tap", rep, count: 1) { taps([(tabsPoint, 0), (page, 0.05)]) }
+            let keyboard = app.keyboards.firstMatch.exists
+            if keyboard { keyboards += 1; shot("page-tap-\(rep)") }
+            var tries = 0
+            while state != "page", tries < 3 {
+                tries += 1
+                consumed = rows().count
+                tap(donePoint)
+                if waitRows(1, timeout: 8).isEmpty { state = onGrid() ? "overview" : "page" }
+                pause(0.5)
+            }
+            if state != "page" { stuck += 1 }
+            print("TABZOOM_PAGE_TAP rep=\(rep) keyboard=\(keyboard) back=\(state == "page")")
+            if state != "page" { break }
+        }
+        attachLogs()
+        XCTAssertEqual(keyboards, 0, "a tap on the page behind the tabs button brought the keyboard up over the grid")
+        XCTAssertEqual(stuck, 0, "Done brought the page back")
+    }
+
     /// The reversals alone on M: Tabs then Done mid-flight turns the zoom back to the page, and
     /// Done then Tabs back to the grid (`measure`'s `reversal`: a second tap that did not turn the
     /// zoom is an undriven repetition, which fails).
@@ -114,11 +149,11 @@ final class TabZoomStressUITests: XCTestCase {
             measure("T2", "done", rep, toOverview: false) { tap(donePoint) }
         }
         for rep in 0..<5 {
-            let at = midFlight(toOverview: true, 0.12)
+            let at = midFlight(toOverview: true, 0.08)
             measure("T5", "reverse-to-page", rep, toOverview: true, phase: "page", reversal: true) { taps([(tabsPoint, 0), (donePoint, at)]) }
         }
         for rep in 0..<5 {
-            let at = midFlight(toOverview: false, 0.12)
+            let at = midFlight(toOverview: false, 0.08)
             measure("T5", "reverse-to-grid", rep, toOverview: false, phase: "overview", reversal: true) { taps([(donePoint, 0), (tabsPoint, at)]) }
         }
         let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
@@ -192,25 +227,23 @@ final class TabZoomStressUITests: XCTestCase {
             measure("T2", "done-after-pinch", rep, toOverview: false) { tap(donePoint) }
             measure("T4", "pinch-back", rep, toOverview: false, phase: "page") { pinch(to: 0.85, seconds: 0.45, hold: 0.3) }
         }
-        // T5: Tabs, then Done 120 ms into the zoom (it turns back to the page); and Done, then Tabs
-        // 120 ms into the zoom (back to the grid). "Into the zoom": after its first moving frame
-        // (`midFlight`), not after the first tap. Under S the app takes 150-500 ms from a tap to
-        // the zoom's first frame (its action runs 100-300 ms after the lift), so a second tap
-        // 120 ms after the first reached the page before the grid was there to take it, and
-        // never turned the zoom (every rep, 2026-12-20).
+        // T5: Tabs, then Done 80 ms into the zoom (it turns back to the page); and Done, then Tabs
+        // 80 ms into the zoom (back to the grid). "Into the zoom": after its first moving frame
+        // (`midFlight`), not after the first tap: under S the app takes 150-500 ms from a tap to
+        // the zoom's first frame.
         for rep in 0..<Self.reps {
-            let at = midFlight(toOverview: true, 0.12)
+            let at = midFlight(toOverview: true, 0.08)
             measure("T5", "reverse-to-page", rep, toOverview: true, phase: "page", reversal: true) {
                 taps([(tabsPoint, 0), (donePoint, at)])
             }
         }
         for rep in 0..<Self.reps {
-            let at = midFlight(toOverview: false, 0.12)
+            let at = midFlight(toOverview: false, 0.08)
             measure("T5", "reverse-to-grid", rep, toOverview: false, phase: "overview", reversal: true) {
                 taps([(donePoint, 0), (tabsPoint, at)])
             }
         }
-        // T5: Tabs, then a card tapped while the grid still arrives (180 ms into the zoom): it
+        // T5: Tabs, then a card tapped while the grid still arrives (100 ms into the zoom): it
         // opens at once from its card (`TabZoomDriver.openWhileArriving`: the cut-short flight
         // logs a `handoff` row), else once the page is on its card. Back and forth between the
         // first two cards.
@@ -218,7 +251,7 @@ final class TabZoomStressUITests: XCTestCase {
         for rep in 0..<Self.reps {
             let target = rep % 2 == 0 ? pair.1 : pair.0
             settle(to: "page")
-            let at = midFlight(toOverview: true, 0.18)
+            let at = midFlight(toOverview: true, 0.10)
             let rows = measureRows("T5", "card-while-arriving", rep, count: 2) { taps([(tabsPoint, 0), (target, at)]) }
             guard var open = rows.first(where: { ($0["toOverview"] as? Bool) == false }) else {
                 undriven("T5", "card-while-arriving", rep, "no row of the card opening (rows: \(rows.map { $0["endPhase"] as? String ?? "?" }))")
@@ -565,13 +598,14 @@ final class TabZoomStressUITests: XCTestCase {
 
     static func touchLog(beside frames: URL) -> URL { frames.deletingLastPathComponent().appendingPathComponent("tabs-touches.jsonl") }
 
-    /// When a second touch goes to land `after` seconds into a zoom started by a tap (toward the
-    /// grid, or the page): `after` past the zoom's first moving frame, which this run's taps
-    /// showed at their median start (a zoom that met the 34 ms bar starts by `after` as written).
+    /// When a second touch goes down (seconds after the first went down, `taps`) to land `after`
+    /// seconds into a zoom started by a tap (toward the grid, or the page): the first tap lifts
+    /// 50 ms in, and its zoom moves first this run's median start after that lift (`starts`: the
+    /// app times a tap from its lift).
     private func midFlight(toOverview: Bool, _ after: Double) -> Double {
         let recent = (starts[toOverview] ?? []).suffix(10).sorted()
-        let median = recent.isEmpty ? 0 : recent[recent.count / 2]
-        let at = after + max(0, median - 0.034)
+        let median = recent.isEmpty ? 0.034 : recent[recent.count / 2]
+        let at = 0.05 + median + after
         print(String(format: "TABZOOM_BENCH_MIDFLIGHT toOverview=%@ medianStart=%.3f at=%.3f", toOverview ? "true" : "false", median, at))
         return at
     }
@@ -694,18 +728,26 @@ final class TabZoomStressUITests: XCTestCase {
     @MainActor
     private func tap(_ point: CGPoint) { taps([(point, 0)]) }
 
-    /// Taps at their own times (seconds after the first), in one record: no idle wait between.
+    /// Taps at their own times (seconds after the first touch went down), each held 50 ms, in one
+    /// record on one touch path that lands and lifts again for each: no idle wait between. A path
+    /// per tap in one record was played one path after the other: every second tap came down as
+    /// the first lifted, whatever its time (the app's touch log, 2026-12-21), so a reversal's Done
+    /// or Tabs reached the screen before the zoom it was to turn had begun, and a card tapped "while
+    /// the grid arrives" landed on the page still under the finger.
     @MainActor
     private func taps(_ list: [(CGPoint, Double)]) {
-        guard let kit = AzizFlings.Kit(), let record = kit.record() else {
+        guard let kit = AzizFlings.Kit(), let record = kit.record(), let first = list.first,
+              let path = kit.path(at: first.0, offset: AzizFlings.lead + first.1) else {
             for (point, _) in list { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap() }
             return
         }
-        for (point, at) in list {
-            guard let path = kit.path(at: point, offset: AzizFlings.lead + at) else { continue }
+        kit.lift(path, at: AzizFlings.lead + first.1 + 0.05)
+        for (point, at) in list.dropFirst() {
+            kit.move(path, to: point, at: AzizFlings.lead + at - 0.01)
+            kit.press(path, at: AzizFlings.lead + at)
             kit.lift(path, at: AzizFlings.lead + at + 0.05)
-            kit.add(path, to: record)
         }
+        kit.add(path, to: record)
         _ = kit.synthesize(record)
     }
 
