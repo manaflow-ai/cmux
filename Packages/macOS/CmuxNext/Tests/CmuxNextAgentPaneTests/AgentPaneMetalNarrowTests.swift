@@ -68,4 +68,50 @@ struct AgentPaneMetalNarrowTests {
         #expect(pathGlyphs.count < Self.longPath.count)
         #expect(pathGlyphs.max { $0.x < $1.x }?.glyph == ellipsis)
     }
+
+    /// A failed turn's card, swept across narrow panes, lays out as React's TurnFailure: the cause wraps clear of the ×
+    /// (the card's 12 padding and the cause's padding-inline-end 24 + 8), and the buttons wrap as flex-wrap does, on
+    /// their exact widths (words + 8 + 8 padding + 1 + 1 border, gap 8). Verify 627660d r-narrow-failcard at a 248 px
+    /// card: React wrapped the cause on 3 lines and kept Sign in again beside Use an API key; Metal wrapped it on 2 and
+    /// gave every button a row, its widths rounded up.
+    @Test func aFailedTurnsCardWrapsAsReactsInANarrowPane() throws {
+        let records = AgentPaneMetalFailureTests.failedTurn(harness: "claude", logins: ["claude"], durationMs: 1900)
+        let item = try #require(records.items.first { $0.id.hasPrefix("failure-") })
+        let caption = NSFont.systemFont(ofSize: 12) as CTFont
+        func width(_ label: String) -> CGFloat {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: label,
+                                                                           attributes: [.font: caption]))
+            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) + 18
+        }
+        var checked = 0
+        for width2x in 520...720 {
+            let paneWidth = Double(width2x) / 2
+            let card = try #require(Self.laid(item, width: paneWidth).first { $0.controls.contains { $0.action == "dismiss" } })
+            let ring = try #require(card.rects.first).rect
+            let textLeft = ring.minX + 36, rowEnd = ring.maxX - 12
+            let buttons = card.controls.filter { $0.action != "dismiss" && $0.action != "toggle" }
+            #expect(buttons.map(\.label) == ["Sign in again", "Use an API key", "Retry", "Switch model"])
+            // flex-wrap: an item goes to the next line when it would overflow this one.
+            var x = textLeft, row = 0, rows: [Int] = [], close = false
+            for button in buttons {
+                let w = width(button.label)
+                if abs(x + w - rowEnd) < 0.05 { close = true }
+                if x + w > rowEnd, x > textLeft { x = textLeft; row += 1 }
+                rows.append(row)
+                x += w + 8
+            }
+            let tops = Array(Set(buttons.map(\.rect.minY))).sorted()
+            let laidRows = buttons.compactMap { button in tops.firstIndex(of: button.rect.minY) }
+            if !close {
+                #expect(laidRows == rows, "pane \(paneWidth): rows \(laidRows), React's \(rows)")
+                checked += 1
+            }
+            // The cause's words start clear of the ×'s room.
+            let firstButton = try #require(buttons.first).rect.minY
+            let cause = card.glyphs.filter { CGFloat($0.y) < firstButton && CGFloat($0.x) > textLeft - 1 }
+            let causeEnd = try #require(cause.map { CGFloat($0.x) }.max())
+            #expect(causeEnd < ring.maxX - 12 - 32, "pane \(paneWidth): a cause glyph at \(causeEnd)")
+        }
+        #expect(checked > 150)
+    }
 }

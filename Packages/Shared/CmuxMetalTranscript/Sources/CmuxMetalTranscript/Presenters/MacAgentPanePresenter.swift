@@ -212,11 +212,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
                 imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
                 imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear,
-                changesAt: Double? = nil) -> LaidBlock {
+                changesAt: Double? = nil, clip: CGFloat = .infinity) -> LaidBlock {
         LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text), icons: icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
                   imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills,
-                  imageOutline: imageOutline, changesAt: changesAt)
+                  imageOutline: imageOutline, changesAt: changesAt, glyphClipRight: clip)
     }
 
     /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.
@@ -396,13 +396,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let wraps = item.title == MacAgentPaneMarks.wrapped
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 20.5, top: top + header,
                                            width: col.right - col.left - 34, lineHeight: .fixed(20), wrap: wraps)
-        if !wraps { text.glyphs.removeAll { CGFloat($0.x) > col.right - 12 } }
+        // Unwrapped, a long line is cut mid-glyph at the card's ring, as React's scroll box (body margin-right 1) cuts it.
+        if !wraps { text.glyphs.removeAll { CGFloat($0.x) >= col.right - 1 } }
         let cardBottom = text.bottom + (lastLine ? 13 : 0)
         let height = cardBottom + (lastLine ? 19 + (block.flags.contains(.lastInItem) ? 0 : 12) : 0)
         let rects = card(CGRect(x: col.left, y: top, width: col.right - col.left, height: cardBottom - top),
                          top: firstLine, bottom: lastLine)
-        var icons: [PlacedIcon] = []
-        var controls: [PlacedControl] = []
+        var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         if firstLine, language != .plain {
             var name = DisplayBuilder()
             name.append(Self.languageLabel(Self.fenceTag(item.text, at: Int(block.extra)) ?? Self.languageName(language)),
@@ -426,7 +426,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
         }
-        return finish(text, height: height, rects: rects, icons: icons, controls: controls)
+        return finish(text, height: height, rects: rects, icons: icons, controls: controls, clip: wraps ? .infinity : col.right - 1)
     }
 
     /// A tool or edit row (ToolRow.tsx, cc:4125-6470): 32 px, a 16 px glyph, then the label ("Ran cargo test",

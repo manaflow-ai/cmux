@@ -1,0 +1,110 @@
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// A block, laid out at one width: everything a frame needs to draw it, plus what selection, links and
+/// accessibility read. Built off the main thread; immutable after.
+public final class LaidBlock {
+    public let height: CGFloat
+    public let glyphs: [PlacedGlyph]
+    public let rects: [PlacedRect]
+    public let icons: [PlacedIcon]
+    public let lines: [LaidLine]
+    /// The display string (what copy and VoiceOver read).
+    public let text: String
+    public let links: [String]
+    public let linkRanges: [(NSRange, Int)]
+    /// An image block's frame.
+    public let imageFrame: CGRect?
+    /// The image's corner radius in points.
+    public let imageRadius: CGFloat
+    /// Whether the image fills its frame, cropped to keep its aspect (a thumbnail chip, CSS `object-fit: cover`),
+    /// rather than being stretched to it.
+    public let imageFills: Bool
+    /// A 1 px line drawn over the image's edge, inside it, at its radius (CSS `outline-offset: -1px`); clear for none.
+    public let imageOutline: ColorIndex
+    /// Buttons and disclosures the reader can press (TranscriptControls.swift).
+    public let controls: [PlacedControl]
+    /// The x (block coordinates) past which no glyph ink draws: a glyph across it is cut there, on the pixel, as a
+    /// web page's scroll box cuts an unwrapped code line at its edge (`overflow-x: auto`). Infinity: no cut.
+    public let glyphClipRight: CGFloat
+    /// When the block's words go stale (ms since 1970: a message's age turning from "4 hours ago" to "5 hours ago"),
+    /// nil for words that never do. A frame lays such a block out again once its time has come
+    /// (``TranscriptDocument/expire(_:)``).
+    public let changesAt: Double?
+
+    public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
+                lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
+                controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
+                imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
+                glyphClipRight: CGFloat = .infinity) {
+        self.controls = controls; self.glyphClipRight = glyphClipRight; self.changesAt = changesAt
+        self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
+        self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
+        self.text = text
+        self.links = links; self.linkRanges = linkRanges; self.imageFrame = imageFrame
+    }
+
+    /// The line nearest `point`: the band of lines its height falls in (the first above it, the last below), and in
+    /// that band the line under or nearest its x (a table row draws its cells' lines side by side).
+    private func line(near point: CGPoint) -> LaidLine? {
+        guard !lines.isEmpty else { return nil }
+        var band = lines.filter { point.y >= $0.top && point.y < $0.bottom }
+        if band.isEmpty {
+            let picked = point.y < lines[0].top ? lines[0] : (lines.first { point.y < $0.bottom } ?? lines[lines.count - 1])
+            band = lines.filter { $0.top == picked.top }
+        }
+        guard band.count > 1 else { return band.first }
+        func distance(_ line: LaidLine) -> CGFloat {
+            let width = CGFloat(CTLineGetTypographicBounds(line.line, nil, nil, nil))
+            return point.x < line.origin.x ? line.origin.x - point.x : max(0, point.x - line.origin.x - width)
+        }
+        return band.min { distance($0) < distance($1) }
+    }
+
+    /// The UTF-16 index nearest `point` (block coordinates).
+    public func index(at point: CGPoint) -> Int {
+        guard let line = line(near: point) else { return 0 }
+        let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
+        if index == kCFNotFound { return line.range.location }
+        return max(line.range.location, min(index, line.range.location + line.range.length))
+    }
+
+    /// Whether `point` is over a line's text (the I-beam shows there; the arrow over padding and card chrome).
+    public func isText(at point: CGPoint) -> Bool {
+        guard let line = line(near: point), point.y >= line.top, point.y < line.bottom else { return false }
+        let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
+        return point.x >= line.origin.x && point.x <= line.origin.x + width
+    }
+
+    /// The link under `point`, if any.
+    public func link(at point: CGPoint) -> String? {
+        guard !linkRanges.isEmpty else { return nil }
+        guard let line = line(near: point), point.y >= line.top, point.y < line.bottom else { return nil }
+        let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
+        guard point.x >= line.origin.x, point.x <= line.origin.x + width else { return nil }
+        let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
+        for (range, link) in linkRanges where NSLocationInRange(index, range) || index == NSMaxRange(range) - 1 {
+            return links[link]
+        }
+        return nil
+    }
+
+    /// Selection rectangles for the UTF-16 range `lower..<upper`, block coordinates.
+    public func selectionRects(_ lower: Int, _ upper: Int, contentWidth: CGFloat) -> [CGRect] {
+        var rects: [CGRect] = []
+        for line in lines {
+            let lineStart = line.range.location
+            let lineEnd = line.range.location + line.range.length
+            guard upper > lineStart, lower < lineEnd || (lower == lineEnd && lineEnd == lineStart) else { continue }
+            let from = max(lower, lineStart)
+            let to = min(upper, lineEnd)
+            let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil)
+            // A line the selection runs past ends at its text, as the pane's Chromium paints it: never out to
+            // the content's edge (a bubble's line would spill past the bubble).
+            let x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
+            rects.append(CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top))
+        }
+        return rects
+    }
+}
