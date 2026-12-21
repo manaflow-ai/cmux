@@ -32,7 +32,8 @@ struct Wire {
 pub(in crate::hub) struct Write {
     tap: u64,
     sid: String,
-    option: Value,
+    id: String,
+    value: Value,
     wire: StdMutex<Wire>,
 }
 
@@ -113,7 +114,8 @@ impl Picker {
         let write = Arc::new(Write {
             tap: session.taps.load(Ordering::SeqCst),
             sid: session.read_meta(|m| m.agent_session_id.clone())?,
-            option: option.clone(),
+            id: id.to_owned(),
+            value: option.get("currentValue")?.clone(),
             wire: Default::default(),
         });
         *self.write.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&write);
@@ -128,9 +130,9 @@ impl Picker {
                 if method == method::SESSION_SET_CONFIG_OPTION =>
             {
                 if let Some(w) = write
-                    && p["sessionId"] == w.sid
-                    && p["configId"] == w.option["id"]
-                    && p["value"] == w.option["currentValue"]
+                    && p.get("sessionId").and_then(Value::as_str) == Some(w.sid.as_str())
+                    && p.get("configId").and_then(Value::as_str) == Some(w.id.as_str())
+                    && p.get("value") == Some(&w.value)
                 {
                     w.wire.lock().unwrap_or_else(|e| e.into_inner()).request = Some(id.clone());
                 }
@@ -153,7 +155,7 @@ impl Picker {
                     return;
                 };
                 if let Some(w) = write
-                    && p["sessionId"] == w.sid
+                    && p.get("sessionId").and_then(Value::as_str) == Some(w.sid.as_str())
                 {
                     let mut state = w.wire.lock().unwrap_or_else(|e| e.into_inner());
                     if state.acknowledged {
@@ -205,7 +207,8 @@ impl Write {
         let selected = |opts: &Value| {
             opts.as_array().is_some_and(|list| {
                 list.iter().any(|o| {
-                    o["id"] == self.option["id"] && o["currentValue"] == self.option["currentValue"]
+                    o.get("id").and_then(Value::as_str) == Some(self.id.as_str())
+                        && o.get("currentValue") == Some(&self.value)
                 })
             })
         };
@@ -218,14 +221,14 @@ impl Write {
         {
             // A client can have observed this same update before
             // receiving the RPC result. Don't rewind its catalog.
-            if let Some(latest) = &state.newer {
-                reply["configOptions"] = latest.clone();
+            if let (Some(latest), Some(options)) = (&state.newer, reply.get_mut("configOptions")) {
+                *options = latest.clone();
             }
             Ok(())
         } else {
             Err(RpcError::invalid_params(format!(
                 "OpenCode did not select {} {}",
-                self.option["id"], self.option["currentValue"]
+                self.id, self.value
             )))
         }
     }
@@ -246,7 +249,8 @@ mod tests {
                 let write = Arc::new(Write {
                     tap: 4,
                     sid: "late".into(),
-                    option: option.clone(),
+                    id: id.to_owned(),
+                    value: json!("chosen"),
                     wire: Default::default(),
                 });
                 *picker.write.lock().unwrap() = Arc::downgrade(&write);

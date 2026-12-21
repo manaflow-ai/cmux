@@ -98,7 +98,8 @@ impl Hub {
             Some(picker) => Some(picker.serial.lock().await),
             None => None,
         };
-        let legacy_model = (m == method::SESSION_SET_MODEL).then(|| params["modelId"].clone());
+        let legacy_model = (m == method::SESSION_SET_MODEL)
+            .then(|| params.get("modelId").cloned().unwrap_or_default());
         let selected = picker.and_then(|p| p.begin(session, asked_option.as_ref()?));
         // Bounded (`forward_wait.rs`): an agent alive that never answers ends this request, and
         // the `harness_use` read it holds, at its start budget instead of never.
