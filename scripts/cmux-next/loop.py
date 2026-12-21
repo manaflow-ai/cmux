@@ -326,6 +326,7 @@ def reservation_hold(holder: str | None = None) -> str | None:
 
 
 FAILURE_CHARS = 2000
+SWIFT_DIAGNOSTIC = re.compile(r"\.swift:[0-9]+:[0-9]+: error:")
 
 
 def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
@@ -337,12 +338,30 @@ def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
         return text
     lines = text.splitlines()
     head = [lines[0][:limit // 4]]
-    first = next((i for i, line in enumerate(lines) if i and re.match(r"\s*error(\[E\d+\])?:", line)), None)
+    first = next((i for i, line in enumerate(lines) if i and
+                  (re.match(r"\s*error(\[E\d+\])?:", line) or SWIFT_DIAGNOSTIC.search(line))), None)
     if first is not None:
-        head += ["..."] + [line[:200] for line in lines[first:first + 12]]
+        diagnostic = lines[first]
+        if swift := SWIFT_DIAGNOSTIC.search(diagnostic):
+            # Long checkout paths must leave room for the location and error, not just the directory.
+            diagnostic = diagnostic[max(0, swift.start() - 40):]
+        head += ["...", diagnostic[:200]] + [line[:200] for line in lines[first + 1:first + 12]]
     head_s = "\n".join(head)[:limit // 2]
     room = limit - len(head_s) - 5
     return f"{head_s}\n...\n{text[-room:]}"
+
+
+def process_exit(code: int) -> str:
+    # Popen reports a direct signal as a negative return code. Keep the signal explicit
+    # even when the killed compiler left no diagnostic.
+    return f"exited {code}" + (f" (signal {-code})" if code < 0 else "")
+
+
+def app_build_error(prefix: str, res: subprocess.CompletedProcess) -> RuntimeError:
+    detail = process_exit(res.returncode) if res.returncode else "no built app reported"
+    # Bound once, including the stable category prefix: taking the last N lines first
+    # discards early compiler errors before the slot history can retain them.
+    return RuntimeError(failure_text(f"{prefix}: {detail}\n{res.stderr or ''}\n{res.stdout or ''}"))
 
 
 def run(argv, check=True, capture=True, env=None, cwd=None, timeout=None) -> subprocess.CompletedProcess:
@@ -2439,7 +2458,7 @@ def cargo_build(p, state, force: bool = False) -> float | None:
                          "--profile", cargo_profile(), "-p", "cmux-tui", "-p", "acpmux", "--bins"], state)
     res = run(argv, check=False, cwd=p["checkout"] / "cmux-tui", env=env, timeout=3600)
     if res.returncode != 0:
-        raise RuntimeError(f"cargo build exited {res.returncode}: {failure_text(res.stderr or '', 3000)}")
+        raise RuntimeError(failure_text(f"cargo build {process_exit(res.returncode)}: {res.stderr or ''}"))
     touch_live_units(cargo_out(p), res.stdout or "")
     state.setdefault("cargo", {})[cargo_profile()] = sha
     return round(time.monotonic() - t, 2)
@@ -2666,8 +2685,7 @@ def live_build_run(p, state) -> str:
                                       p["cache"] / "build.out", cwd=p["checkout"], env=env, timeout=5400)
     app = (res.stdout or "").strip().splitlines()[-1] if res.stdout and res.stdout.strip() else ""
     if res.returncode != 0 or not app or not Path(app).is_dir():
-        tail = "\n".join(((res.stderr or "") + (res.stdout or "")).splitlines()[-30:])
-        raise RuntimeError(f"live code build failed:\n{tail}")
+        raise app_build_error("live code build failed", res)
     state["cas"] = cas_counts(p["build"] / "xcodebuild.log")
     return app
 
@@ -2688,7 +2706,7 @@ def debug_build(p, state) -> str:
     if not app and keep.is_dir() and res.returncode == 0:
         app = str(keep)
     if not app or not Path(app).is_dir():
-        raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
+        raise app_build_error("Debug build failed", res)
     log = next((l[len("==> log: "):].strip() for l in lines if l.startswith("==> log: ")), "") or next(
         (m.group(1).strip() for l in lines if (m := RELOAD_LOG.match(l))), "")
     if log:
