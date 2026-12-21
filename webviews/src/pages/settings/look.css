@@ -5225,6 +5225,18 @@
   background: var(--danger);
 }
 
+/* A reading a few minutes old says when it was taken, under both bars, so old numbers never pass
+   for current ones (AccountUsageLine.tsx). */
+:root[data-settings-look="refined"] .settings .models-usage-updated {
+  grid-column: 1 / -1;
+  margin-block-start: 4px;
+  font-size: var(--text-caption);
+  line-height: 14px;
+  text-align: end;
+  white-space: nowrap;
+  color: var(--polish-placeholder);
+}
+
 /* An account's plan on its own line under its name; "Out of usage" in red takes its place. */
 :root[data-settings-look="refined"] .settings .models-row-plan {
   color: var(--polish-placeholder);

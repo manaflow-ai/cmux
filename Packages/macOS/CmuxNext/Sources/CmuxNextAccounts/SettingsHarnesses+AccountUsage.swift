@@ -8,7 +8,8 @@ import Foundation
 /// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
 /// at rest"). Read when the page refreshes, never on a timer: one `_acpmux/account/usage` per
 /// signed-in Codex, Claude or Antigravity account, all at once. A Claude account's numbers are
-/// Anthropic's usage read for that login (the same numbers Claude Code's `/usage` shows).
+/// Anthropic's usage read for that login (the same numbers Claude Code's `/usage` shows), never the
+/// windows a chat last saved: those are whichever chat answered last, and carry no reading time.
 ///
 /// One account/usage request. Claude's id is reusable, so a different login at the same id
 /// must be able to start its own read and invalidate the old one.
@@ -56,15 +57,25 @@ nonisolated struct AccountUsageRead: Equatable, Sendable {
     /// Claude's daemon reply can also be a disk snapshot, a saved chat (no observation time),
     /// or the last in-memory answer of any age if credentials were unavailable. Only a successful
     /// read for this login within the daemon's one-minute freshness interval can drive its meters.
-    func limits(_ data: Data) -> JSONValue {
-        guard let reply = try? JSONValue.parse(data), let limits = reply["usageLimits"],
-              limits["windows"]?.arrayValue != nil else { return .null }
+    ///
+    /// A window whose `resetsAt` has passed is left out: what it reads now is unknown, so an old
+    /// kept answer never shows a used window that has since reset (null when none is left). The
+    /// reply's `updatedAt` goes to the page as `readAt` (unix ms), so a row can say when it was read.
+    func limits(_ data: Data, now: Date = Date()) -> JSONValue {
+        guard let reply = try? JSONValue.parse(data), var fields = reply["usageLimits"]?.objectValue,
+              let windows = fields["windows"]?.arrayValue else { return .null }
+        let seconds = now.timeIntervalSince1970
+        let updated = reply["updatedAt"]?.doubleValue
         if isClaude {
             guard reply["id"]?.stringValue == id, reply["stale"]?.boolValue != true,
-                  reply["kept"]?.boolValue != true, let updated = reply["updatedAt"]?.doubleValue,
-                  (0.0...60.0).contains(Date().timeIntervalSince1970 - updated / 1000) else { return .null }
+                  reply["kept"]?.boolValue != true, let updated,
+                  (0.0...60.0).contains(seconds - updated / 1000) else { return .null }
         }
-        return limits
+        let open = windows.filter { window in window["resetsAt"]?.doubleValue.map { $0 > seconds } ?? true }
+        if open.isEmpty, !windows.isEmpty { return .null }
+        fields["windows"] = .array(open)
+        if let updated, updated > 0 { fields["readAt"] = .number(updated) }
+        return .object(fields)
     }
 }
 
@@ -103,7 +114,7 @@ extension SettingsHarnesses {
             for read in start where !read.isClaude && accountUsage[read.id] == nil {
                 group.addTask { [self] in
                     let data = try? await callAccounts(environment, .accountUsage, ["id": read.id, "keptOnly": true])
-                    return (read.id, data.map(read.limits))
+                    return (read.id, data.map { read.limits($0) })
                 }
             }
             for await (id, limits) in group {
@@ -115,7 +126,7 @@ extension SettingsHarnesses {
                 group.addTask { [self] in
                     let params = await read.parameters()
                     let data = try? await callAccounts(environment, .accountUsage, params)
-                    return (read.id, data.map(read.limits))
+                    return (read.id, data.map { read.limits($0) })
                 }
             }
             // A disconnect or login change can invalidate an outstanding read.

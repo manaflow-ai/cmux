@@ -56,8 +56,8 @@ import Testing
     """.utf8)
 
     private nonisolated static let usageReply = Data("""
-    {"id":"codex-login","usageLimits":{"windows":[{"id":"session","usedPercent":22,"windowMins":300},
-      {"id":"weekly","usedPercent":41,"windowMins":10080,"resetsAt":1790500000}],"plan":"pro"}}
+    {"id":"codex-login","updatedAt":1797000000000,"usageLimits":{"windows":[{"id":"session","usedPercent":22,"windowMins":300},
+      {"id":"weekly","usedPercent":41,"windowMins":10080,"resetsAt":4102444800}],"plan":"pro"}}
     """.utf8)
 
     private func make(missing: Bool = false, usageGate: UsageGate? = nil, refresh: Bool = true, reply: Data = accountsReply) async -> (harnesses: SettingsHarnesses, terminal: Terminal,
@@ -105,6 +105,14 @@ import Testing
         ["id": "codex-login"], ["id": "codex-login", "keptOnly": "true"],
     ]
 
+    /// What a row shows for a daemon reply: its `usageLimits`, with the reply's `updatedAt` as `readAt`.
+    private static func shown(_ reply: Data) throws -> JSONValue {
+        let value = try JSONValue.parse(reply)
+        var fields = try #require(value["usageLimits"]?.objectValue)
+        if let at = value["updatedAt"] { fields["readAt"] = at }
+        return .object(fields)
+    }
+
     private func gesture() -> PageCallContext {
         PageCallContext(page: "cmux.settings", origin: "page", confirmed: false, opid: "op", userGesture: true, gestureEvent: 1)
     }
@@ -133,7 +141,8 @@ import Testing
         let usage = try #require(accounts[0]["usage"])
         #expect(usage["plan"] == .string("pro"))
         #expect(usage["windows"]?.arrayValue?.map { $0["id"]?.stringValue } == ["session", "weekly"])
-        #expect(usage["windows"]?.arrayValue?.last?["resetsAt"] == .number(1_790_500_000))
+        #expect(usage["windows"]?.arrayValue?.last?["resetsAt"] == .number(4_102_444_800))
+        #expect(usage["readAt"] == .number(1_797_000_000_000))
         #expect(accounts[1]["usage"] == .null)
         #expect(AccountUsageRead(native: "x").limits(Data(#"{"id":"x","usageLimits":null,"skipped":"keychain"}"#.utf8)) == .null)
     }
@@ -177,8 +186,8 @@ import Testing
         func usage(_ id: String) -> JSONValue? {
             harnesses.state["accounts"]?.arrayValue?.first { $0["id"] == .string(id) }?["usage"]
         }
-        let studioLimits = try JSONValue.parse(studio)["usageLimits"]
-        let personalLimits = try JSONValue.parse(personal)["usageLimits"]
+        let studioLimits = try Self.shown(studio)
+        let personalLimits = try Self.shown(personal)
         await harnesses.refresh()
         #expect(usage("studio") == studioLimits)
         #expect(usage("claude-login") == personalLimits)
@@ -199,8 +208,90 @@ import Testing
         let resumed = reply("studio", 68, 14, now + 14400, current)
         answer.withLock { $0 = resumed }
         await harnesses.refresh()
-        let resumedLimits = try JSONValue.parse(resumed)["usageLimits"]
+        let resumedLimits = try Self.shown(resumed)
         #expect(usage("studio") == resumedLimits)
+    }
+
+    /// A follow-up report: Settings showed a 5-hour window at 50% whose reset had passed three days
+    /// before, taken from whichever chat answered last. Two Claude logins each show only their own
+    /// current read; a chat's saved windows (no reading time) never show, a window whose reset has
+    /// passed is dropped rather than shown as use, and each row carries the time it was read.
+    /// Synthetic numbers and folders only.
+    @Test func claudeRowsDropPassedWindowsAndSayWhenEachLoginWasRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let rows = Data("""
+        {"accounts":[
+          {"id":"claude-login","family":"claude","builtin":true,"signedIn":true},
+          {"id":"claude-2","family":"claude","home":"/fixture/home","signedIn":true}
+        ]}
+        """.utf8)
+        let now = Int(Date().timeIntervalSince1970)
+        let readAt = now * 1000 - 2000
+        func reply(_ id: String, _ metadata: String, _ session: Int, _ sessionReset: Int, _ weekly: Int) -> Data {
+            Data("""
+            {"id":"\(id)",\(metadata),"usageLimits":{"windows":[
+              {"id":"session","usedPercent":\(session),"windowMins":300,"resetsAt":\(sessionReset)},
+              {"id":"weekly","usedPercent":\(weekly),"windowMins":10080,"resetsAt":\(now + 400_000)}
+            ]}}
+            """.utf8)
+        }
+        // What the chats saved for the second login: no reading time, a reset three days gone.
+        let chatTail = reply("claude-2", #""stale":true,"error":"read failed""#, 50, now - 3 * 86_400, 17)
+        let personal = reply("claude-login", #""updatedAt":\#(readAt)"#, 35, now + 3 * 3600, 42)
+        // The daemon answers a read again for a minute, so a 5-hour reset can pass inside it.
+        let home = reply("claude-2", #""updatedAt":\#(readAt)"#, 6, now - 1, 17)
+        let answer = OSAllocatedUnfairLock(initialState: chatTail)
+        let harnesses = SettingsHarnesses(environment: { environment }, fetch: { _ in [] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[]}"#.utf8) }, openTerminal: { _ in false },
+            accountsCall: { _, method, params in
+                if method == .accounts { return rows }
+                guard method == .accountUsage else { return Data("{}".utf8) }
+                switch params["id"] as? String {
+                case "claude-login": return personal
+                case "claude-2": return answer.withLock { $0 }
+                default: return Data("{}".utf8)
+                }
+            })
+        func usage(_ id: String) -> JSONValue? {
+            harnesses.state["accounts"]?.arrayValue?.first { $0["id"] == .string(id) }?["usage"]
+        }
+        func used(_ id: String) -> [Double?]? { usage(id)?["windows"]?.arrayValue?.map { $0["usedPercent"]?.doubleValue } }
+
+        await harnesses.refresh()
+        #expect(usage("claude-2") == .null)
+        #expect(used("claude-login") == [35, 42])
+        #expect(usage("claude-login")?["readAt"] == .number(Double(readAt)))
+
+        answer.withLock { $0 = home }
+        await harnesses.refresh()
+        #expect(usage("claude-2")?["windows"]?.arrayValue?.map { $0["id"]?.stringValue } == ["weekly"])
+        #expect(used("claude-2") == [17])
+        #expect(usage("claude-2")?["readAt"] == .number(Double(readAt)))
+        #expect(used("claude-login") == [35, 42])
+    }
+
+    /// Another provider's kept answer may be hours old: it keeps its reading time, so the row can say
+    /// so, and loses its passed windows; with none left it shows nothing.
+    @Test func aKeptAnswerKeepsItsReadingTimeAndLosesPassedWindows() throws {
+        let read = AccountUsageRead(native: "antigravity-login")
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        let kept = Data("""
+        {"id":"antigravity-login","kept":true,"updatedAt":1796990000000,"usageLimits":{"windows":[
+          {"id":"session","usedPercent":64,"resetsAt":1796999000},
+          {"id":"weekly","usedPercent":30,"resetsAt":1797300000}]}}
+        """.utf8)
+        let shown = read.limits(kept, now: now)
+        #expect(shown["windows"]?.arrayValue?.map { $0["id"]?.stringValue } == ["weekly"])
+        #expect(shown["readAt"] == .number(1_796_990_000_000))
+        let passed = Data("""
+        {"id":"antigravity-login","kept":true,"updatedAt":1796990000000,"usageLimits":{"windows":[
+          {"id":"session","usedPercent":64,"resetsAt":1796999000}]}}
+        """.utf8)
+        #expect(read.limits(passed, now: now) == .null)
+        let noTime = Data(#"{"id":"antigravity-login","usageLimits":{"windows":[{"id":"weekly","usedPercent":3}]}}"#.utf8)
+        #expect(read.limits(noTime, now: now)["readAt"] == nil)
     }
 
     @Test func replacingAClaudeLoginDropsItsOutstandingUsageRead() async throws {
