@@ -4,7 +4,8 @@ import json
 import sys
 import time
 
-case, calls, model = sys.argv[1:]
+case, calls, model = sys.argv[-3:]
+effort_id = 'depth' if case.startswith('effort-depth-') else 'effort'
 base = "origin/current"
 session = "late"
 attempt = 0
@@ -19,7 +20,7 @@ def options(selected, ids, effort="low"):
              "options": [{"group": "cloud", "name": "Cloud",
                           "options": [{"value": item, "name": item} for item in ids]}]}]
     if case.startswith("effort"):
-        opts.append({"id": "effort", "type": "select", "name": "Effort", "currentValue": effort,
+        opts.append({"id": effort_id, "category": "thought_level", "type": "select", "name": "Effort", "currentValue": effort,
                      "options": [{"value": item, "name": item} for item in ("high", "low")]})
     return opts
 
@@ -53,9 +54,9 @@ for line in sys.stdin:
         attempt += 1
         if case == "before":
             advertise()
-        if req["params"].get("configId") == "effort":
+        if req["params"].get("configId") == effort_id:
             selected = base if case == "effort-reset" else model
-            level = "low" if case == "effort-wrong" else "high"
+            level = "low" if case.endswith("-wrong") else "high"
             send(id=rid, result={"configOptions": options(selected, [base, model], level)})
         elif case == "legacy-wrong":
             send(id=rid, result={"models": {"currentModelId": base}})

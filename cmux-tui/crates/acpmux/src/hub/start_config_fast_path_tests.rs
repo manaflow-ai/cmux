@@ -228,6 +228,27 @@ async fn delayed_catalog(
         "defaultHarness":harness,"permissionPolicy":"approve-all","pool":{"enabled":false},
         "defaults":if case=="soft"{json!({(harness):{"model":LATE}})}else{json!({})}
     })).unwrap();
+    #[cfg(unix)]
+    if matches!(harness, "opencode-v2" | "openrouter" | "github-copilot") {
+        use std::os::unix::fs::PermissionsExt;
+        let profile = cfg.harnesses.get_mut(harness).unwrap();
+        profile.family = Some(harness.into());
+        // The OpenRouter launch path requires a connection setting.
+        // Only the local scripted ACP child receives this placeholder.
+        if harness == "openrouter" {
+            profile.env.insert("OPENROUTER_API_KEY".into(), "offline-test".into());
+        }
+        let program = if harness == "opencode-v2" { "opencode2" } else { "opencode" };
+        let bin = dir.path().join(program);
+        std::fs::write(
+            &bin,
+            concat!("#!/usr/bin/env python3\n", include_str!("../../tests/late_model_agent.py")),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        profile.argv[0] = bin.to_string_lossy().into_owned();
+        profile.argv[1] = "acp".into();
+    }
     if harness == "team-kimi" {
         let argv = cfg.harnesses.remove(harness).unwrap().argv;
         folder_picker(&mut cfg, dir.path(), &argv);
@@ -260,6 +281,9 @@ async fn delayed_catalog(
     let answer = created
         .map(|s| {
             let m = s.meta();
+            if case == "effort-depth-ok" {
+                assert_eq!(s.applied.lock().unwrap().effort.as_deref(), Some("high"));
+            }
             if case == "soft" {
                 assert_ne!(s.applied.lock().unwrap().model.as_deref(), Some(LATE));
                 assert_eq!(m.models.as_ref().unwrap()["currentModelId"], "origin/current");
@@ -451,5 +475,27 @@ async fn opencode_folder_harness_validates_the_live_picker() {
     assert_eq!(calls.len(), 1, "{answer:?}");
     assert!(answer.is_err(), "{answer:?}");
     let (answer, calls) = delayed_catalog("team-kimi", "after").await;
+    assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_v2_and_provider_profiles_can_discover_a_late_catalog() {
+    for name in ["opencode-v2", "openrouter", "github-copilot"] {
+        let (answer, calls) = delayed_catalog(name, "after").await;
+        assert_eq!(answer, Ok(LATE.into()), "{name} {calls:?}");
+        assert_eq!(calls, vec![("model".to_owned(), LATE.to_owned()); 2]);
+        let (answer, calls) = delayed_catalog(name, "interactive-wrong").await;
+        assert!(answer.is_err(), "{name}: {answer:?}, {calls:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_depth_category_must_confirm_the_requested_effort() {
+    let (answer, calls) = delayed_catalog("opencode", "effort-depth-wrong").await;
+    assert_eq!(calls.last(), Some(&("depth".into(), "high".into())));
+    assert!(answer.is_err(), "{answer:?}, {calls:?}");
+    let (answer, calls) = delayed_catalog("opencode", "effort-depth-ok").await;
+    assert_eq!(calls.last(), Some(&("depth".into(), "high".into())));
     assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
 }

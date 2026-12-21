@@ -139,9 +139,9 @@ impl Hub {
         session: &Arc<Session>,
         cfg: StartConfig<'_>,
     ) -> Result<bool, RpcError> {
-        let opencode = super::super::policy_mode::is_opencode(&session.meta(), cfg.profile);
+        let opencode = super::super::tap::start_options::uses_picker(cfg.agent, cfg.profile);
         if opencode {
-            session.enable_picker();
+            session.remember_launch_picker(cfg.agent);
         }
         let mut model_changed = false;
         if let Some(m) = cfg.model

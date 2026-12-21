@@ -9,6 +9,7 @@ use std::sync::{Arc, Weak};
 /// write, but the order of a reply matters only to its own request.
 #[derive(Default)]
 pub(in crate::hub) struct Picker {
+    launch_harness: std::sync::OnceLock<String>,
     discovery: std::sync::OnceLock<Weak<StartModel>>,
     write: StdMutex<Weak<Write>>,
     pub(in crate::hub) serial: tokio::sync::Mutex<()>,
@@ -43,6 +44,12 @@ pub(in crate::hub) fn advertises(options: Option<&Value>, id: &str) -> bool {
     })
 }
 
+/// Provider profiles can have their own family while running OpenCode ACP.
+pub(in crate::hub) fn uses_picker(name: &str, profile: &crate::config::HarnessProfile) -> bool {
+    crate::config::derive_family(name, profile) == "opencode"
+        || crate::config::base_agent(name, profile) == "opencode"
+}
+
 impl Hub {
     /// Fallback can replace a harness in the same chat. A restored or
     /// forked chat can also miss the initial startup path altogether.
@@ -59,8 +66,11 @@ impl Hub {
             // Prefer the current harness on fallback: the chat may
             // still carry its original family.
             match cfg.harnesses.get(&m.harness) {
-                Some(profile) => crate::config::derive_family(&m.harness, profile) == "opencode",
-                None => m.family.as_deref() == Some("opencode"),
+                Some(profile) => uses_picker(&m.harness, profile),
+                None => {
+                    m.family.as_deref() == Some("opencode")
+                        || session.picker().and_then(|p| p.launch_harness.get()) == Some(&m.harness)
+                }
             }
         });
         active.then(|| session.enable_picker())
@@ -68,6 +78,24 @@ impl Hub {
 }
 
 impl Session {
+    pub(in crate::hub) fn remember_launch_picker(&self, name: &str) {
+        self.enable_picker().launch_harness.get_or_init(|| name.to_owned());
+    }
+
+    /// Match the same thought_level alias the portable effort setter
+    /// resolved, including a provider-specific ID such as depth.
+    pub(in crate::hub) fn picker_effort(&self, id: &str) -> bool {
+        id != "model"
+            && self.read_meta(|m| {
+                m.config_options
+                    .as_deref()
+                    .and_then(Value::as_array)
+                    .and_then(|options| crate::model_catalog::effort_option_id(options))
+                    .as_deref()
+                    == Some(id)
+            })
+    }
+
     pub(in crate::hub) fn enable_picker(&self) -> &Picker {
         self.inbound_channel().picker.get_or_init(Default::default)
     }
@@ -108,7 +136,10 @@ impl Picker {
 
     pub(in crate::hub) fn begin(&self, session: &Session, option: &Value) -> Option<Arc<Write>> {
         let id = option.get("id")?.as_str()?;
-        if id != "model" && !crate::hub::start_defaults::is_effort_id(id) {
+        if id != "model"
+            && !crate::hub::start_defaults::is_effort_id(id)
+            && !session.picker_effort(id)
+        {
             return None;
         }
         let write = Arc::new(Write {

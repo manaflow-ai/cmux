@@ -343,6 +343,9 @@ impl Hub {
         let _ = self.child_for(session).await?;
         let config_id = resolve_config_id(&session.meta(), config_id);
         let config_id = config_id.as_str();
+        let effort_alias = !super::start_defaults::is_effort_id(config_id)
+            && session.picker_effort(config_id)
+            && self.opencode_picker(session).await.is_some();
         // A model the option does not list exactly, as the catalog names it (`model_alias.rs`).
         let value = match value.as_str() {
             Some(model)
@@ -395,7 +398,8 @@ impl Hub {
         {
             let mut applied =
                 session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(effort) = super::start_defaults::effort_of(config_id, &value) {
+            let effort_id = if effort_alias { "effort" } else { config_id };
+            if let Some(effort) = super::start_defaults::effort_of(effort_id, &value) {
                 applied.effort = Some(effort.to_owned());
             }
         }
