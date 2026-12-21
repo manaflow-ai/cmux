@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-20",
+  "author": "msb-mac-measure lane (claude opus 5.5)",
+  "owner": "the author of 84cb0dd8 (the metal-sidebar prototype; lane msb-mac-metal)",
+  "receipt": "Review (claude opus subagent 28efd3d8, read-only): SHIP at 8aee938332bfea555abc271a6f9212d31c41df17",
+  "expiry": "2027-01-03",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "Counted because the metal-sidebar list bench links the CmuxMetalListCore product into CmuxNextSidebar (the shared ListFixture both benches load), in every configuration: the product is a plain dependency, and only the bench files that import it are under #if DEBUG || CMUX_BENCH_HOOKS, so this key is compiled into Release too. The count is ListText.swift's `public static let colorKey = NSAttributedString.Key(\"CmuxMetalListColor\")`: an attribute name, a string wrapper with no state, which the rule counts by the NSAttributedString in its type. It is the Metal list prototype's code (84cb0dd8 on feat-cmux-next-metal-sidebar); the bench adds no static of its own."
+}
