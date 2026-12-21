@@ -1,3 +1,4 @@
+#if canImport(SystemConfiguration)
 @testable import CmuxNextCompat
 import Testing
 
@@ -11,7 +12,7 @@ struct MacNameTests {
         #expect(MacName.isDefaultName(name))
     }
 
-    @Test(arguments: ["cosmic-gray", "air-blue", "Huge Blue", "big-red", "build-mini", "ops-mac", "Primacy", "macproxy"])
+    @Test(arguments: ["studio-gray", "sky-blue", "Silver Birch", "my-vm", "build-mini", "ops-mac", "Primacy", "macproxy"])
     func ownNamesAreKept(_ name: String) {
         #expect(!MacName.isDefaultName(name))
     }
@@ -64,3 +65,4 @@ struct MacNameCaptureTests {
         #expect(MacName.linkDeviceName(host: "") == "cmux-mac")
     }
 }
+#endif
