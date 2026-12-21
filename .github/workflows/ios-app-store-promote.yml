@@ -87,25 +87,55 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
           "$bin/asc" --version
 
+      - name: Verify the pinned upload run before consuming its artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          UPLOAD_RUN: ${{ inputs.upload_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          [[ "$UPLOAD_RUN" =~ ^[1-9][0-9]*$ ]] || { echo "::error::upload_run must be a positive integer"; exit 1; }
+          run_json="$RUNNER_TEMP/promotion-upload-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPLOAD_RUN" > "$run_json"
+          python3 -I - "$run_json" "$SOURCE_SHA" "$VERSION" "$BUILD_NUMBER" <<'PY'
+          import json
+          import re
+          import sys
+          run = json.load(open(sys.argv[1], encoding="utf-8"))
+          source_sha, version, build_number = sys.argv[2:]
+          title = re.fullmatch(r"cmux iOS (?P<version>\d+\.\d+\.\d+) \((?P<build>\d{14})\) at (?P<sha>[0-9a-f]{40})", str(run.get("display_title", "")))
+          if run.get("path") != ".github/workflows/ios-app-store.yml":
+              raise SystemExit("upload run is not the official iOS App Store upload workflow")
+          if run.get("event") != "workflow_dispatch" or run.get("head_branch") != "main":
+              raise SystemExit("upload run must be a workflow_dispatch on main")
+          if run.get("status") != "completed" or run.get("conclusion") != "success" or run.get("run_attempt") != 1:
+              raise SystemExit("upload run must be a successful first attempt")
+          if not title or (title["sha"], title["version"], title["build"]) != (source_sha, version, build_number):
+              raise SystemExit("upload run title does not match the pinned source, version, and build")
+          PY
+
       - name: Download the exact upload manifest
         env:
           GH_TOKEN: ${{ github.token }}
           UPLOAD_RUN: ${{ inputs.upload_run }}
         run: |
           set -euo pipefail
-          [[ "$UPLOAD_RUN" =~ ^[1-9][0-9]*$ ]] || { echo "::error::upload_run must be a positive integer"; exit 1; }
           mkdir -p "$RUNNER_TEMP/upload"
           gh run download "$UPLOAD_RUN" \
             --repo "$GITHUB_REPOSITORY" \
             --name "cmux-next-ios-appstore-$UPLOAD_RUN" \
             --dir "$RUNNER_TEMP/upload"
-          mapfile -t manifests < <(find "$RUNNER_TEMP/upload" -type f -name MANIFEST.md -print)
+          mapfile -d '' -t manifests < <(find "$RUNNER_TEMP/upload" -type f -name MANIFEST.md -print0)
           [[ "${#manifests[@]}" == 1 ]] || {
             echo "::error::expected exactly one MANIFEST.md in the pinned upload artifact"; exit 1;
           }
-          printf 'MANIFEST=%s\n' "${manifests[0]}" >> "$GITHUB_ENV"
+          manifest="$RUNNER_TEMP/ios-appstore-promotion-manifest.md"
+          cp -- "${manifests[0]}" "$manifest"
           printf '%s\n' "- upload artifact: \`cmux-next-ios-appstore-$UPLOAD_RUN\`" >> "$GITHUB_STEP_SUMMARY"
-          printf '%s\n' "- manifest: \`${manifests[0]}\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "- manifest: fixed path in RUNNER_TEMP" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Materialize shared App Store Connect key
         env:
@@ -150,6 +180,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
           VERSION: ${{ inputs.version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
+          MANIFEST: ${{ runner.temp }}/ios-appstore-promotion-manifest.md
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail

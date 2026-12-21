@@ -162,7 +162,8 @@ class PromotionTests(unittest.TestCase):
                     },
                 }]}
             if args[:2] == ["versions", "view"]:
-                return {"buildId": None, "buildVersion": None}
+                return {"data": {"type": "appStoreVersions", "id": "version-id",
+                                  "relationships": {"build": {"data": None}}}, "included": []}
             self.assertEqual(args[:2], ["review", "submit"])
             self.assertIn("--dry-run", args)
             return {}
@@ -212,7 +213,9 @@ class PromotionTests(unittest.TestCase):
                     },
                 }]}
             if args[:2] == ["versions", "view"]:
-                return {"buildId": "build-id", "buildVersion": BUILD}
+                return {"data": {"type": "appStoreVersions", "id": "version-id",
+                                  "relationships": {"build": {"data": {"type": "builds", "id": "build-id"}}}},
+                        "included": [{"type": "builds", "id": "build-id", "attributes": {"version": BUILD}}]}
             self.fail(f"unexpected ASC mutation during release preview: {args}")
 
         with tempfile.TemporaryDirectory() as directory:
@@ -220,15 +223,13 @@ class PromotionTests(unittest.TestCase):
             manifest.write_text(MANIFEST, encoding="utf-8")
             with patch.object(promoter, "_gh_api", side_effect=fake_gh), \
                  patch.object(promoter, "_json_command", side_effect=fake_json), \
-                 patch.object(promoter, "_asc", side_effect=fake_asc), \
-                 patch.object(promoter, "_validate") as validate:
+                 patch.object(promoter, "_asc", side_effect=fake_asc):
                 result = promoter.promote(
                     operation="release-preview", upload_run="50479399030", manifest=manifest,
                     source_sha=SOURCE_SHA, version=VERSION, build_number=BUILD, confirm="PREVIEW",
                 )
-        validate.assert_called_once_with("version-id")
         self.assertIn("release preview", result)
-        self.assertEqual(sum(call[:2] == ["versions", "view"] for call in asc_calls), 1)
+        self.assertEqual(sum(call[:2] == ["versions", "view"] for call in asc_calls), 2)
 
     def test_workflow_is_main_only_release_scoped_and_explicit(self) -> None:
         text = WORKFLOW_PATH.read_text(encoding="utf-8")
@@ -245,6 +246,11 @@ class PromotionTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertIn("workflow_dispatch", job["if"])
         self.assertIn("cmux-next-ios-appstore-$UPLOAD_RUN", text)
+        self.assertIn("Verify the pinned upload run before consuming its artifact", text)
+        self.assertLess(text.index("Verify the pinned upload run before consuming its artifact"),
+                        text.index("Download the exact upload manifest"))
+        self.assertIn("mapfile -d ''", text)
+        self.assertNotIn("printf 'MANIFEST=%s", text)
         self.assertIn("--operation \"$OPERATION\"", text)
         self.assertIn("asc auth status --validate", text)
         self.assertNotIn("--admin", text)

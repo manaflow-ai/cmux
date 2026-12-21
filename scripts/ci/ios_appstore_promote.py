@@ -185,11 +185,43 @@ def _resolve_build(version: str, build_number: str) -> dict[str, Any]:
 
 def _attached_build(version_id: str) -> dict[str, Any]:
     value = _asc(["versions", "view", "--version-id", version_id, "--include-build"])
+    # `asc` normally returns the App Store Connect JSON:API envelope. Keep the
+    # old flattened response as a compatibility fallback for older CLI builds.
+    if isinstance(value.get("data"), dict):
+        version_row = value["data"]
+        relationship = ((version_row.get("relationships") or {}).get("build") or {}).get("data")
+        if isinstance(relationship, dict):
+            build_id = relationship.get("id")
+            for item in value.get("included", []):
+                if isinstance(item, dict) and item.get("type") == relationship.get("type") and item.get("id") == build_id:
+                    attrs = _attrs(item)
+                    return {"buildId": build_id, "buildVersion": attrs.get("version") or attrs.get("buildNumber")}
+            return {"buildId": build_id, "buildVersion": None}
+        return {"buildId": None, "buildVersion": None}
     return {key: value.get(key) for key in ("buildId", "buildVersion")}
 
 
 def _validate(version_id: str) -> None:
     _asc(["validate", "--app", APP_ID, "--version-id", version_id, "--platform", "IOS", "--strict"])
+
+
+def _validate_release(version: str, version_id: str, build_id: str, build_number: str) -> None:
+    """Re-read the approved release state without applying pre-submission checks.
+
+    `asc validate` is a submission-readiness command. A version already in
+    PENDING_DEVELOPER_RELEASE has passed that gate, so strict validation would
+    ask Apple to validate the wrong lifecycle state. Re-reading the version and
+    JSON:API build relationship here catches a state or attachment race before
+    the release mutation.
+    """
+    row = _resolve_version(version)
+    if row.get("id") != version_id or row.get("appVersionState") != "PENDING_DEVELOPER_RELEASE":
+        _fail("the App Store version is no longer pending developer release")
+    if row.get("releaseType") != "MANUAL":
+        _fail("the App Store version no longer uses MANUAL release type")
+    attached = _attached_build(version_id)
+    if attached.get("buildId") != build_id or attached.get("buildVersion") != build_number:
+        _fail("the pending release no longer has the verified build attached")
 
 
 def _confirm(operation: str, confirm: str) -> None:
@@ -254,7 +286,7 @@ def promote(*, operation: str, upload_run: str, manifest: Path, source_sha: str,
     if attached.get("buildId") != build["id"] or attached.get("buildVersion") != build_number:
         _fail("the pending release does not have the verified build attached")
     _confirm("release-preview" if operation == "release-preview" else "release", confirm)
-    _validate(version_row["id"])
+    _validate_release(version, version_row["id"], build["id"], build_number)
     if operation == "release-preview":
         return f"release preview: {version} ({build_number}) from {source_sha}"
     _asc(["versions", "release", "--version-id", version_row["id"], "--confirm"])
