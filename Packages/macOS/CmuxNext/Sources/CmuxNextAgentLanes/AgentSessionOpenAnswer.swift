@@ -7,9 +7,12 @@ public import CmuxNextDaemon
 public struct AgentSessionOpenAnswer {
     public init() {}
     /// The answer's fields; a nil tab or pane (a keyed workspace whose first tab is still in flight) is left out.
+    /// `harness`: the agent acpmux says runs the session; `replaced`: the dead chat tab the new one took the slot of.
     @MainActor public static func fields(session: String, tab: TabModel?, tabID: String? = nil, pane: PaneModel?,
-                                         workspace: WorkspaceModel?) -> [String: ActionResultValue] {
+                                         workspace: WorkspaceModel?, harness: String? = nil, replaced: TabModel? = nil) -> [String: ActionResultValue] {
         var result: [String: ActionResultValue] = ["session": .string(session)]
+        if let harness { result["harness"] = .string(harness) }
+        if let replaced { result["replaced_tab"] = .string(replaced.resourceID?.rawValue ?? replaced.id) }
         if let tab = tab?.resourceID?.rawValue ?? tab?.id ?? tabID { result["tab"] = .string(tab) }
         if let pane { result["pane"] = .string(pane.resourceID?.rawValue ?? pane.id) }
         if let workspace {
