@@ -171,6 +171,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var confirmingCloseAll: CloseAllConfirmation?
     /// The page <-> grid transition (one interruptible progress value).
     @State private var zoomDriver = TabZoomDriver()
+    /// The active tab's live pages and every part of them the zoom moves, on the render server.
+    @State private var pageStage = PageStage()
     /// Swipe-to-close offsets of the grid's cards.
     @State private var cardSwipes = CardSwipeState()
     /// What the grid's cards and controls do, set again on every run of this body: the grid keeps
@@ -347,17 +349,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 swipeNeighbor
             }
 
+            // Into the grid's bars the page fades as the scroll edge softens the grid's own cards:
+            // the active card scrolled under the top row or the bottom bar goes soft like its
+            // neighbours, and a page zooming into a card that reaches the bar leaves (+) and the
+            // count on top (cmux-next re-audit 3 #11). The stage draws that fade (`PageStage`,
+            // `PageEdgeFade`'s stops); a cut-out band here drew a hard line through the active
+            // card at the bar (Aziz, 2026-12-05).
             pageLayer
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
-                // Into the grid's bars it fades as the scroll edge softens the grid's own cards:
-                // the active card scrolled under the top row or the bottom bar goes soft like its
-                // neighbours, and a page zooming into a card that reaches the bar leaves (+) and
-                // the count on top (cmux-next re-audit 3 #11). A cut-out band here drew a hard
-                // line through the active card at the bar (Aziz, 2026-12-05).
-                .mask {
-                    let layout = overviewLayout
-                    ZoomFrameReader(zoom: zoomDriver) { zoom in PageEdgeFade(layout: layout, shown: zoom.progress) }
-                }
                 // VoiceOver's three-finger swipe left or right: the tab beside it, as a page swipe.
                 .accessibilityScrollAction { edge in accessibilityPage(edge) }
 
@@ -658,6 +657,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     var body: some View {
         screenWithTabEvents
         .onAppear {
+            zoomDriver.renderer = pageStage
             zoomDriver.onSettle = { phase in
                 if phase == .page {
                     zoomTabId = nil
@@ -697,6 +697,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // past the screen, the driver, this screen's state (the dock's stills, its cards) and the
         // source would never be freed. Set again when the screen comes back.
         .onDisappear {
+            zoomDriver.renderer = nil
             zoomDriver.onSettle = nil
             zoomDriver.onHeadingToPage = nil
             zoomDriver.onTurnedBackToOverview = nil
@@ -954,6 +955,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         ZoomFrameReader(zoom: zoomDriver) { zoom in
             placedPage(rows, zoom: zoom, phase: phase, asCard: asCard)
         }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         // Hidden under its lifted long-press preview too.
         .opacity(asCard || (phase == .overview && gridDrawsActive) || (phase == .overview && activeID != nil && cardSwipes.menuCard == activeID) ? 0
                  : phase == .overview ? (activeID.map { cardSwipes.opacity($0) } ?? 1) : 1)
@@ -1020,60 +1022,44 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
     }
 
-    /// The page layer at the zoom's frame: the pages laid out at full size and scaled into the
-    /// zoom's rect, clipped to its corners, with its shadow and the card's close button.
+    /// The page layer: the pages in the stage (`PageStage`), which places and moves them, and on
+    /// the settled grid the card's close button. Read in a `ZoomFrameReader` for what a settled
+    /// place follows (a toolbar swipe, a card's swipe), never for a frame of the zoom: a flight's
+    /// frames are the render server's, a finger's the stage's.
     @ViewBuilder private func placedPage<Rows: View>(_ rows: Rows, zoom: TabZoomDriver, phase: TabZoomState.Phase,
                                                      asCard: Bool) -> some View {
-        let state = zoom.state
         let settled = phase == .page
-        // On the settled grid the rect is in the grid's content coordinates
-        // and `GridFollowOffset` moves it with the scroll.
-        // One value for every phase (`ZoomPresentation`), so the zoom's last
-        // frame and the settled card (or page) are the same rect, radius and
-        // shadow.
-        let g = phase == .animating || phase == .interactive ? zoomGeometry()
-            : ZoomPresentation.make(phase: phase, progress: state.progress, offset: .zero, full: fullRect,
-                                    card: activeCardContentRect.offsetBy(dx: activeID.map { cardSwipes.offset($0) } ?? 0, dy: 0),
-                                    gridOrigin: .zero, screenRadius: theme.metrics.screenRadius, cardRadius: overviewLayout.cardRadius,
-                                    settledPageRadius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0, variant: zoomState.motion)
-        // The page's span this rect shows (`OverviewLayout.pageSpan`): the whole page settled, what
-        // is seen of it as the zoom starts, the card's band on the card.
-        let span = phase == .page ? (minX: CGFloat(0), width: size.width) : overviewLayout.pageSpan(forWidth: g.rect.width)
-        let scale = span.width > 0 ? max(0.01, g.rect.width / span.width) : 1
-        // The card's content anchor, moving with the zoom's scale.
-        let anchor = overviewLayout.cardAnchorFraction(g.rect.width)
-        let contentOffset = anchor > 0 ? anchor * (activeID.map { source.zoomContentOffset(for: $0, visibleHeight: overviewLayout.cardPageHeight) } ?? 0) : 0
-        let close = phase == .overview ? zoom.chrome.closeOpacity
-            : CardChrome.zoomCloseOpacity(progress: state.progress, headingToOverview: phase == .interactive || state.headingToOverview)
+        // Without the card end: reading it reads the grid's scroll, and a scroll frame would run
+        // this again (the settled card follows the scroll in the stage, `GridScrollTracker`).
+        let geometry = pageFrameGeometry(withCardEnd: false)
+        let placement: PageStage.Placement
+        switch phase {
+        case .page:
+            placement = .settled(geometry.pageFrame(size: size, radius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0,
+                                                    offsetX: chrome.swiping ? chrome.swipeOffset : 0,
+                                                    spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
+        case .overview:
+            placement = .settled(geometry.cardFrame(settledCardRect))
+        case .animating, .interactive:
+            placement = .moving
+        }
         ZStack(alignment: .topLeading) {
-            theme.colors.pageBackground
-            rows.offset(y: -contentOffset)
-        }
-        .frame(width: size.width, height: size.height)
-        .scaleEffect(scale, anchor: .topLeading)
-        .offset(x: -span.minX * scale)
-        .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
-        // Live pages beside the active one draw outside its rect (`livePageTabs`).
-        .clipShape(PageClip(radius: g.radius, leadingRadius: g.leadingRadius,
-                            spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
-        // The grid cards' shadow, growing with the zoom: the card the page
-        // lands on has it, so it no longer appears in one frame at the
-        // hand-off (and vanishes in one when the page leaves the card).
-        // One image at the card's radius: an image per frame's radius
-        // would be drawn anew every frame.
-        .background {
-            if g.shadow > 0 { CardShadow(radius: overviewLayout.cardRadius).opacity(g.shadow) }
-        }
-        .allowsHitTesting(settled && !chrome.swiping && !chrome.editing && !asCard)
-        // The card's close button: it rides the zooming card's corner at full
-        // size (fading in with progress) and is the active card's close
-        // button on the settled grid (this layer covers that card).
-        .overlay(alignment: .topTrailing) {
-            // Not on a settled page: it is invisible there (opacity 0) and
-            // its `accessibilityHidden` did not keep it out of the page's
-            // accessibility tree (full verify 2026-10-19 D7, T-TABS-14).
-            // Nor in Select Tabs: a card has the mode's mark there, and no close button.
-            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, !selectingTabs, let id = activeID {
+            PageIsland(stage: pageStage, placement: placement,
+                       content: AnyView(ZStack(alignment: .topLeading) {
+                           theme.colors.pageBackground
+                           rows
+                       }.frame(width: size.width, height: size.height, alignment: .topLeading)),
+                       glyph: AnyView(CardCloseGlyph()), background: theme.colors.pageBackground, size: size,
+                       closeSize: theme.metrics.cardClose, cardRadius: overviewLayout.cardRadius,
+                       fadeLocations: geometry.fadeLocations, scroll: gridScroll, geometry: { pageFrameGeometry() })
+                .frame(width: size.width, height: size.height)
+                .allowsHitTesting(settled && !chrome.swiping && !chrome.editing && !asCard)
+            // The card's close button on the settled grid: the active card's, over the live page
+            // (the stage draws it in a flight, riding the zooming corner). Not in Select Tabs (a
+            // card has the mode's mark there), nor for a new tab growing from the screen's centre.
+            if phase == .overview, zoomTabId != TabsScreenSpace.newTabMarker, !selectingTabs, let id = activeID {
+                let close = geometry.cardFrame(settledCardRect).closeFrame(size: theme.metrics.cardClose)
+                let opacity = zoom.chrome.closeOpacity
                 Button {
                     if !UIAccessibility.isReduceMotionEnabled { cardSwipes.holdCountForTapClose(max(1, tabs.count)) }
                     Task { _ = await closeFromGrid(id) }
@@ -1081,18 +1067,35 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     CardCloseGlyph().padding(OverviewLayout.closeInset).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                // Where the grid card's is, concentric with the zooming corner on the way.
-                .padding([.top, .trailing], overviewLayout.closeInset(radius: g.radius, close: theme.metrics.cardClose)
-                         - OverviewLayout.closeInset)
-                .opacity(settled ? 0 : close)
-                .allowsHitTesting(phase == .overview && close > 0.5)
-                .accessibilityHidden(phase != .overview)
+                .opacity(opacity)
+                .allowsHitTesting(opacity > 0.5)
                 .accessibilityLabel("Close \(activeTab?.title ?? "")")
+                .modifier(GridFollowOffset(origin: CGPoint(x: close.minX - OverviewLayout.closeInset, y: close.minY - OverviewLayout.closeInset),
+                                           scroll: gridScroll))
+                // Under the bars it fades as the page does (`PageEdgeFade` on the grid).
+                .mask { PageEdgeFade(layout: overviewLayout, shown: 1).frame(width: size.width, height: size.height) }
             }
         }
-        .modifier(GridFollowOffset(origin: CGPoint(x: g.rect.minX + (chrome.swiping ? chrome.swipeOffset : 0), y: g.rect.minY),
-                                   scroll: phase == .overview ? gridScroll : nil))
     }
+
+    /// The active card on the settled grid (content coordinates), as a swipe moves it.
+    private var settledCardRect: CGRect {
+        activeCardContentRect.offsetBy(dx: (activeID.map { cardSwipes.offset($0) } ?? 0) + (chrome.swiping ? chrome.swipeOffset : 0), dy: 0)
+    }
+
+    /// What the zooming page's frames are made of now (`PageFrameGeometry`): read by the stage when
+    /// a flight starts or turns, so it aims at the card the screen aims at then.
+    private func pageFrameGeometry(withCardEnd: Bool = true) -> PageFrameGeometry {
+        let layout = overviewLayout
+        let end = withCardEnd ? zoomEndpointBase() : (rect: CGRect.zero, scalesWithGrid: false)
+        return PageFrameGeometry(layout: layout, full: layout.seenRect, card: end.rect, cardScalesWithGrid: end.scalesWithGrid,
+                                 screenRadius: theme.metrics.screenRadius, cardRadius: layout.cardRadius,
+                                 leadingScreenRadius: layout.coveredLeading > 0 ? 0 : nil, variant: zoomState.motion,
+                                 cardContentOffset: activeID.map { source.zoomContentOffset(for: $0, visibleHeight: layout.cardPageHeight) } ?? 0,
+                                 closeSize: theme.metrics.cardClose,
+                                 drawsClose: zoomTabId != TabsScreenSpace.newTabMarker && !selectingTabs && activeID != nil)
+    }
+
     /// The active tab's card in the grid's content coordinates.
     private var activeCardContentRect: CGRect {
         let index = activeIndex ?? 0
@@ -1155,7 +1158,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// changes mid-flight.
     private func zoomGeometry() -> ZoomPresentation {
         let layout = overviewLayout
-        return ZoomPresentation.make(phase: .animating, progress: zoomDriver.state.progress, offset: zoomDriver.state.offset, full: layout.seenRect,
+        let now = zoomDriver.current
+        return ZoomPresentation.make(phase: .animating, progress: now.progress, offset: now.offset, full: layout.seenRect,
                                      card: zoomEndpoint(), gridOrigin: .zero, screenRadius: theme.metrics.screenRadius,
                                      cardRadius: layout.cardRadius, settledPageRadius: 0,
                                      leadingScreenRadius: layout.coveredLeading > 0 ? 0 : nil, variant: zoomState.motion)
@@ -1180,6 +1184,23 @@ struct TabsScreen<Source: TabsDataSource>: View {
             index = zoomTabId.flatMap { id in tabs.firstIndex { $0.id == id } } ?? (activeIndex ?? 0)
         }
         return cardEndpoint(index)
+    }
+
+    /// `zoomEndpoint` before the grid's settle scale: the rect, and whether that scale applies to it.
+    private func zoomEndpointBase() -> (rect: CGRect, scalesWithGrid: Bool) {
+        if let id = newTabZoomID, id == zoomTabId {
+            guard newTabZoom.fromLoneSlot else { return (newTabZoom.rect(in: fullRect), false) }
+            let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
+            return (lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), true)
+        }
+        let index: Int
+        if zoomTabId == TabsScreenSpace.newTabMarker {
+            index = tabs.count
+        } else {
+            index = zoomTabId.flatMap { id in tabs.firstIndex { $0.id == id } } ?? (activeIndex ?? 0)
+        }
+        return (overviewLayout.holding(index).zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), true)
     }
 
     /// Card `index`'s frame on screen, as the grid draws it now (its settle scale included).
@@ -1523,7 +1544,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private func releasePinch(_ sample: PinchSample) {
         let v = pinchSession.velocity()
-        let toOverview = PinchTracker.releaseToOverview(progress: zoomDriver.state.progress, velocity: v.p,
+        let toOverview = PinchTracker.releaseToOverview(progress: zoomDriver.current.progress, velocity: v.p,
                                                         startedFromOverview: pinchSession.startedFromOverview, path: zoomPath())
         zoomDriver.release(toOverview: toOverview)
     }
@@ -1583,7 +1604,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private func releaseCancelledSwipeUp() {
         barSwipe = nil
         guard BarSwipe.releasesOnCancel(phase: zoomState.phase, pinchActive: zoomPinchActive) else { return }
-        let progress = zoomDriver.state.progress
+        let progress = zoomDriver.current.progress
         zoomDriver.updateInteraction(progress: progress, velocity: 0)
         zoomDriver.release(toOverview: BarSwipe.releaseToOverviewOnCancel(progress: progress))
     }

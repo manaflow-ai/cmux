@@ -119,9 +119,14 @@ enum TransitionProbe {
     }
 
     /// Appends one summary line to `Documents/tabs-zoom-frames.jsonl` and stdout.
-    static func write(_ summary: ZoomFrameLog.Summary) {
+    static func write(_ summary: ZoomFrameLog.Summary, extra: [String: Any] = [:]) {
         guard let data = try? JSONEncoder().encode(summary),
               var row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        row.merge(extra) { _, new in new }
+        // The wall clock as the row ends, for lining it up with a screen recording of the run
+        // (`ui-video.mp4`, whose start the run logs on the same clock).
+        row["wallEnd"] = (Date().timeIntervalSince1970 * 1000).rounded() / 1000
+        row["mediaEnd"] = (CACurrentMediaTime() * 1000).rounded() / 1000
         // The machine's load as the row ends (a simulator app reads its Mac's): a frame missed on a
         // Mac running hundreds of threads besides is read beside it.
         var load = [0.0, 0.0, 0.0]
@@ -154,6 +159,66 @@ extension UIApplication {
         cmuxTabsProbe_sendEvent(event)
         MainActor.assumeIsolated { TransitionProbe.dispatched(event, arrived: arrived) }
     }
+}
+
+/// The display's frames, counted off the main thread: a display link on a thread of its own, so
+/// a frame the render server showed is counted even while the main thread is busy (a zoom on the
+/// render server, `PageStage`, moves on every one of them). Each tick keeps its vsync and the time
+/// its frame is shown.
+final class RenderFrameClock: NSObject, @unchecked Sendable {
+    struct Tick: Sendable {
+        var vsync: Double
+        var target: Double
+    }
+
+    private let lock = NSLock()
+    private var ticks: [Tick] = []
+    private var thread: Thread?
+    private var link: CADisplayLink?
+    private var stopped = false
+
+    func start() {
+        let t = Thread { [weak self] in
+            guard let self else { return }
+            let l = CADisplayLink(target: self, selector: #selector(self.tick(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            l.add(to: .current, forMode: .common)
+            self.lock.lock()
+            self.link = l
+            let done = self.stopped
+            self.lock.unlock()
+            if done { l.invalidate(); return }
+            while true {
+                self.lock.lock()
+                let done = self.stopped
+                self.lock.unlock()
+                if done { break }
+                _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+            }
+            l.invalidate()
+        }
+        t.qualityOfService = .userInteractive
+        t.name = "tabs.render-frame-clock"
+        thread = t
+        t.start()
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        lock.lock()
+        if ticks.count < 2048 { ticks.append(Tick(vsync: link.timestamp, target: link.targetTimestamp)) }
+        lock.unlock()
+    }
+
+    /// Stops the clock and returns its ticks.
+    func stop() -> [Tick] {
+        lock.lock()
+        stopped = true
+        let out = ticks
+        lock.unlock()
+        return out
+    }
+
+    func cancel() { _ = stop() }
 }
 
 /// Frame times of a grid reflow after a close (a card's ✕ or a swipe), on its own display link:

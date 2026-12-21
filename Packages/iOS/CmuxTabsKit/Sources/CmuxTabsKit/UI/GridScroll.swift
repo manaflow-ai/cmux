@@ -39,10 +39,16 @@ final class GridScrollTracker {
     }
 
     func apply(_ r: Reading) {
+        let changed = offset != r.offset || insetTop != r.insetTop || offsetX != r.offsetX
         if offset != r.offset { offset = r.offset }
         if insetTop != r.insetTop { insetTop = r.insetTop }
         if offsetX != r.offsetX { offsetX = r.offsetX }
+        if changed { onOriginChange?(screenOrigin) }
     }
+
+    /// Called with `screenOrigin` in the scroll's own frame, for a view outside SwiftUI that follows
+    /// the grid (the settled card's live page, `PageStage`).
+    @ObservationIgnored var onOriginChange: ((CGPoint) -> Void)?
 }
 
 /// Places a view at `origin`: screen coordinates, or grid content

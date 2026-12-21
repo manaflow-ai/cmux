@@ -3,9 +3,12 @@ import Observation
 import QuartzCore
 import UIKit
 
-/// Runs `TabZoomState` on the display's frame clock. Views read `state`
-/// (progress drives every frame of the zoom); actions mutate it through the
-/// methods below, which retarget the running spring instead of queueing.
+/// Runs `TabZoomState`. A committed zoom (a tap, a released pinch) is a flight sampled ahead
+/// (`ZoomFlight`): the page's stage (`renderer`, `PageStage`) hands it to the render server once,
+/// and the display's frame clock here only reads the same flight at each frame's time for what the
+/// main thread still draws (the bars' fade, the grid's settle) and to settle it. A finger drives
+/// `state` directly. Actions mutate it through the methods below, which turn the running flight
+/// from where it is on screen instead of queueing.
 @MainActor
 @Observable
 final class TabZoomDriver {
@@ -52,6 +55,14 @@ final class TabZoomDriver {
     /// Reduce Motion: the zoom is about to be a cut. Called before the state changes, while the
     /// screen still shows what it leaves.
     @ObservationIgnored var onReducedMotionCut: (() -> Void)?
+    /// Draws the page's frames on the render server (`PageStage`); nil: the views draw `state`.
+    @ObservationIgnored weak var renderer: PageStage?
+    /// The committed flight running now (nil while settled or under a finger).
+    @ObservationIgnored private var flight: ZoomFlight?
+    @ObservationIgnored private var flights = 0
+    /// The zoom as the display shows it now (the running flight at this moment), for a gesture
+    /// that grabs it or measures from it; `state` is the last frame's.
+    var current: TabZoomState { flight.map { $0.state(at: CACurrentMediaTime()) } ?? state }
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private lazy var proxy = DisplayLinkProxy { [weak self] link in self?.tick(link) }
@@ -88,6 +99,7 @@ final class TabZoomDriver {
         if frameLog.isRunning { finishFrameLog(phase: "handoff") }
         startKind = "tap"
         #endif
+        syncFlight(at: CACurrentMediaTime())
         departing = state
         restarting = true
         mutate {
@@ -109,13 +121,9 @@ final class TabZoomDriver {
     }
     @ObservationIgnored private var endsOnArrival = false
 
-    /// A zoom from rest (the tabs button, Done, a card, (+)) takes its first step in the call that
-    /// starts it: the change (the grid shown, the zoom rect, a card standing in for its page) and the
-    /// first frame of motion reach the screen in one commit, at the first display frame after the
-    /// tap. It used to hold that frame still and move on the next (`ZoomStartHold`): the first
-    /// motion came 33 to 50 ms after the tap at 60 Hz, two frames or more, whatever the frames
-    /// cost. The frames now cost little (`ZoomCourse`, `OverviewInputs`), so none is held.
-    @ObservationIgnored private var frameDuration = 1.0 / 60
+    // A zoom from rest (the tabs button, Done, a card, (+)) begins with the commit that carries it
+    // (`PageStage.render`), `ZoomFlight.headStart` into its motion, so the first frame the display
+    // shows after the tap already moves; nothing waits for a frame of the main thread's clock.
 
     #if DEBUG
     /// Frame times of each zoom that runs on its own to a settle (`CMUX_TABS_FRAME_LOG=1`): one
@@ -128,10 +136,12 @@ final class TabZoomDriver {
     @ObservationIgnored private var nominalFrame = 1.0 / 60
     /// What the next zoom from rest is, when not a tap or a release (`newTab`).
     @ObservationIgnored private var startKind: String?
-    /// The zoom's first step was taken in the call that started it (`frameDuration`): the next
-    /// frame logs when that commit reached the screen.
-    @ObservationIgnored private var movedInCall = false
-    @ObservationIgnored private var movedAt = 0.0
+    /// The display's frames while a flight runs on the render server (`RenderFrameClock`), the
+    /// commit that carried it, and the inputs that turned it: what the display showed, beside the
+    /// main thread's frames (`frameLog`, the display link here).
+    @ObservationIgnored private var renderClock: RenderFrameClock?
+    @ObservationIgnored private var renderedFlight = false
+    @ObservationIgnored private var renderRetargets: [Double] = []
 
     init() {
         if Self.logsFrames { TransitionProbe.install() }
@@ -139,13 +149,57 @@ final class TabZoomDriver {
 
     private func finishFrameLog(phase: String) {
         let turns = TransitionProbe.longTurns(from: frameLog.windowStart, frame: nominalFrame)
-        if let summary = frameLog.end(maxFPS: Int((1 / max(0.001, nominalFrame)).rounded()), longTurns: turns, endPhase: phase) {
-            TransitionProbe.write(summary)
+        let maxFPS = Int((1 / max(0.001, nominalFrame)).rounded())
+        let vsyncs = renderClock?.stop() ?? []
+        renderClock = nil
+        let rendered = renderedFlight
+        renderedFlight = false
+        let retargets = renderRetargets
+        renderRetargets = []
+        guard var summary = frameLog.end(maxFPS: maxFPS, longTurns: turns, endPhase: phase) else { return }
+        var extra: [String: Any] = ["renderServer": rendered, "mainMissed": summary.missed, "mainMissedWorstMs": summary.missedWorstMs,
+                                    "mainInputMs": summary.inputMs, "mainFrames": summary.frames]
+        if rendered, let committed = renderer?.committedAt {
+            // The flight ran on the render server: its frames are the display's from the commit
+            // that carried it to its settle, whatever the main thread's were.
+            let r = RenderFrames(vsyncs: vsyncs.map { RenderFrames.Vsync(vsync: $0.vsync, target: $0.target) },
+                                 committed: committed, input: frameLog.windowStart, settled: CACurrentMediaTime(), retargets: retargets)
+            summary.missed = r.missed
+            summary.missedWorstMs = r.missedWorstMs
+            summary.inputMs = r.inputMs
+            summary.retargetMs = r.retargetMs
+            summary.motionWorstMs = r.worstMs
+            summary.motionOver16ms = r.over16
+            summary.motionOver8ms = r.over8
+            summary.firstMs = r.firstMs
+            if r.nominalMs > 0 { summary.nominalMs = r.nominalMs }
+            extra["renderFrames"] = r.frames
+            extra["committedMs"] = ((committed - frameLog.windowStart) * 10000).rounded() / 10
         }
+        TransitionProbe.write(summary, extra: extra)
+    }
+
+    /// Starts the logs of a zoom that begins now.
+    private func beginFrameLog(toOverview: Bool, kind: String, input: Double?) {
+        frameLog.begin(at: CACurrentMediaTime(), toOverview: toOverview, kind: kind, input: input)
+        renderClock?.cancel()
+        renderedFlight = false
+        renderRetargets = []
+        let clock = RenderFrameClock()
+        clock.start()
+        renderClock = clock
     }
     #endif
 
     private func mutate(_ change: (inout TabZoomState) -> Void) {
+        let now = CACurrentMediaTime()
+        // The zoom as the display shows it now: a turn starts from there, with its velocity.
+        if flight != nil {
+            syncFlight(at: now)
+            // It ran out before this frame's tick: it lands first.
+            if state.phase != .animating { landFlight() }
+        }
+        let synced = state
         let before = state.phase
         let targetBefore = state.target
         change(&state)
@@ -162,10 +216,13 @@ final class TabZoomDriver {
         if Self.logsFrames {
             if state.phase == .animating, before == .page || before == .overview || before == .interactive || restarting {
                 let kind = startKind ?? (before == .interactive ? "release" : "tap")
-                frameLog.begin(at: CACurrentMediaTime(), toOverview: state.target == 1, kind: kind, input: TransitionProbe.claimInput())
+                if frameLog.isRunning { finishFrameLog(phase: "aborted") }
+                beginFrameLog(toOverview: state.target == 1, kind: kind, input: TransitionProbe.claimInput())
             } else if state.phase == .animating, before == .animating, state.target != targetBefore, frameLog.isRunning {
                 // A reversal mid-flight: timed from its own input to the next frame.
-                frameLog.retargeted(input: TransitionProbe.claimInput() ?? CACurrentMediaTime())
+                let input = TransitionProbe.claimInput() ?? now
+                frameLog.retargeted(input: input)
+                renderRetargets.append(input)
             } else if state.phase != .animating, frameLog.isRunning {
                 // Settled from a call (a card tapped while the grid arrives ends it on arrival),
                 // or a pinch grabbed it or it jumped (`aborted`: not a zoom that ran to its settle).
@@ -174,12 +231,15 @@ final class TabZoomDriver {
         }
         startKind = nil
         #endif
-        if fromRest, state.phase == .animating {
-            state.step(min(frameDuration, 1.0 / 60))
-            #if DEBUG
-            movedInCall = frameLog.isRunning
-            movedAt = CACurrentMediaTime()
-            #endif
+        if state.phase == .animating {
+            // A new flight when it starts or turns; a call that changed nothing keeps the one running.
+            if fromRest || flight == nil || state != synced { fly(fromRest: fromRest, now: now) }
+        } else {
+            if flight != nil {
+                flight = nil
+                renderer?.end(state)
+            }
+            if state.phase == .interactive { renderer?.interactive(state) }
         }
         stepChrome(0)
         if UIAccessibility.isReduceMotionEnabled, state.phase != .animating {
@@ -195,6 +255,47 @@ final class TabZoomDriver {
         if Self.logsFrames { TransitionProbe.zoomPhase = "\(state.phase)>\(state.target)" }
         #endif
         if state.phase != .animating, before != state.phase, state.phase == .page || state.phase == .overview { onSettle?(state.phase) }
+    }
+
+    /// Samples the flight from `state` and hands it to the render server. A flight from rest
+    /// begins with the commit that carries it; a turn or a release begins now, from the frame on
+    /// screen.
+    private func fly(fromRest: Bool, now: Double) {
+        flights += 1
+        let f = ZoomFlight(id: flights, trajectory: ZoomTrajectory(from: state), begin: fromRest ? nil : now, fromRest: fromRest)
+        guard f.trajectory.duration > 0 else {
+            state = f.trajectory.end
+            flight = nil
+            renderer?.end(state)
+            return
+        }
+        // Nothing takes it to the render server: the frame clock's first frame begins it, and the
+        // views draw `state` on each.
+        let rendered = renderer?.render(f) ?? false
+        flight = f
+        state = f.state(at: now)
+        #if DEBUG
+        if rendered { renderedFlight = true }
+        #endif
+    }
+
+    /// `state` at media time `now` of the running flight.
+    private func syncFlight(at now: Double) {
+        guard var f = flight else { return }
+        if f.begin == nil, let begin = renderer?.resolvedBegin(of: f) { f.begin = begin; flight = f }
+        state = f.state(at: now)
+    }
+
+    /// The running flight is over (its time ran out, or it arrived and a tapped card ends it there).
+    private func landFlight() {
+        flight = nil
+        renderer?.end(state)
+        if state.phase != .animating || state.target != 1 { endsOnArrival = false }
+        #if DEBUG
+        if frameLog.isRunning { finishFrameLog(phase: state.phase == .overview ? "overview" : "page") }
+        if Self.logsFrames { TransitionProbe.zoomPhase = "\(state.phase)>\(state.target)" }
+        #endif
+        onSettle?(state.phase)
     }
 
     private func stepChrome(_ dt: Double) {
@@ -222,42 +323,40 @@ final class TabZoomDriver {
     }
 
     private func tick(_ link: CADisplayLink) {
-        // Step to the time this frame will be shown (targetTimestamp) so the
-        // first frame after a tap already moves.
+        // The frame this tick draws is shown at targetTimestamp: the flight is read at that time,
+        // as the render server draws it then.
         let now = link.targetTimestamp
         let interval = lastTimestamp.map { now - $0 } ?? (link.targetTimestamp - link.timestamp)
         lastTimestamp = now
-        frameDuration = link.targetTimestamp - link.timestamp
         #if DEBUG
         if frameLog.isRunning {
-            nominalFrame = frameDuration
-            if movedInCall {
-                // The call's commit (the change and the first step) is on screen at this frame's
-                // vsync when the turn that made it ended in time for it, else with this frame's.
-                movedInCall = false
-                let shown = TransitionInputs.shown(committed: max(TransitionProbe.inputs.lastTurnEnd ?? now, movedAt), vsync: link.timestamp, next: now)
-                frameLog.frame(at: shown, nominal: nominalFrame)
-                frameLog.moved()
-            }
+            nominalFrame = link.targetTimestamp - link.timestamp
             frameLog.frame(at: now, nominal: nominalFrame)
         }
         #endif
         stepDeparting(interval)
-        let wasAnimating = state.phase == .animating
-        let dt = interval
-        #if DEBUG
-        if wasAnimating, frameLog.isRunning { frameLog.moved() }
-        #endif
-        var settled = wasAnimating && state.step(dt)
-        if endsOnArrival, wasAnimating, !settled, state.settleIfArrivedAtOverview() { settled = true }
-        if state.phase != .animating || state.target != 1 { endsOnArrival = false }
-        stepChrome(dt)
-        if wasAnimating, settled || state.phase != .animating {
+        if var f = flight {
+            if f.begin == nil {
+                // The commit that carried it is behind this tick: the render server's own begin,
+                // or (nothing drew it there) this frame's vsync.
+                f.begin = renderer?.resolvedBegin(of: f) ?? (link.timestamp - ZoomFlight.headStart)
+                flight = f
+            }
             #if DEBUG
-            if frameLog.isRunning { finishFrameLog(phase: state.phase == .overview ? "overview" : "page") }
-            if Self.logsFrames { TransitionProbe.zoomPhase = "\(state.phase)>\(state.target)" }
+            if frameLog.isRunning { frameLog.moved() }
             #endif
-            onSettle?(state.phase)
+            let t = f.elapsed(at: now)
+            if endsOnArrival, let arrival = f.trajectory.arrival, t >= arrival {
+                var s = f.trajectory.state(at: arrival)
+                _ = s.settleIfArrivedAtOverview()
+                state = s
+            } else {
+                state = f.trajectory.state(at: t)
+            }
+            stepChrome(interval)
+            if state.phase != .animating { landFlight() }
+        } else {
+            stepChrome(interval)
         }
         if state.phase != .animating, !chrome.animating, departing == nil { stopLink() }
     }
@@ -265,7 +364,7 @@ final class TabZoomDriver {
     /// The cut-short flight's next frame; gone once it is on its card.
     private func stepDeparting(_ dt: Double) {
         guard var d = departing else { return }
-        d.step(dt)
+        d.step(dt, realTime: true)
         departing = d.phase == .animating && !d.arrivedAtOverview ? d : nil
     }
 }

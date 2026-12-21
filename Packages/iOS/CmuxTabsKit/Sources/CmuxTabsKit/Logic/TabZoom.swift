@@ -270,6 +270,25 @@ struct TabZoomState: Equatable, Sendable {
             && abs(offsetVelocity.dx) < 2 && abs(offsetVelocity.dy) < 2
     }
 
+    /// The flight at one of its sampled moments (`ZoomTrajectory.state(at:)`): where it is and how
+    /// fast it moves, still heading to `target` on `spring`. A replayed curve's own clock is not
+    /// kept: what follows from here is a retarget (`go`, `release`, `beginInteraction`), which
+    /// leaves the curve for a spring that keeps this position and velocity.
+    mutating func resume(progress: Double, velocity: Double, offset: CGVector, offsetVelocity: CGVector) {
+        guard phase == .animating else { return }
+        curve = nil
+        self.progress = progress
+        self.velocity = velocity
+        self.offset = offset
+        self.offsetVelocity = offsetVelocity
+    }
+
+    /// Settles where it heads now (a flight cut at its longest, `ZoomTrajectory.maxDuration`).
+    mutating func settleNow() {
+        curve = nil
+        settle()
+    }
+
     private mutating func settle() {
         progress = target
         velocity = 0
@@ -301,13 +320,20 @@ struct TabZoomState: Equatable, Sendable {
     }
 
     /// Advances the spring by `dt` seconds. Returns true when it settled in this step.
+    ///
+    /// `realTime`: the curve's clock is the time passed, with no frame-length correction. The
+    /// main thread's frames (`curveFirstFrame`, `curveWarmup`) cap the first steps of a replayed
+    /// curve at a 60 Hz frame because the frames that build the grid were long; a flight sampled
+    /// ahead for the render server (`ZoomTrajectory`) has no such frames.
     @discardableResult
-    mutating func step(_ dt: Double) -> Bool {
+    mutating func step(_ dt: Double, realTime: Bool = false) -> Bool {
         guard phase == .animating, dt > 0 else { return false }
         if let c = curve {
-            // The first frame of a curve advances one 60 Hz frame however long
-            // the frame that started it took (it built the grid).
-            if curveFirstFrame {
+            if realTime {
+                curveTime += dt
+            } else if curveFirstFrame {
+                // The first frame of a curve advances one 60 Hz frame however long
+                // the frame that started it took (it built the grid).
                 curveTime += 1.0 / 60
             } else if curveWarmup > 0 {
                 curveWarmup -= 1
