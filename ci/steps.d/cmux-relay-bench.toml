@@ -1,0 +1,39 @@
+# The relay at scale (1,100 daemons, 2,000 ready circuits): budget assertions on thread CPU per
+# frame and lock contention. Migrated off feat-cmux-next pull_request execution in
+# .github/workflows/cmux-relay-bench.yml so the step-table linux job runs it directly.
+[step.cmux-relay-bench]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+reads_diff = false
+timeout = 900
+title = "Relay forward at-scale budgets"
+about = "cargo test --locked --release -p cmux-relay --lib relay::forward_bench::at_scale_budgets"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-relay-bench.toml",
+  "cmux-tui/crates/cmux-relay/**",
+  "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-remote-protocol/**",
+  "cmux-tui/crates/cmux-scope/**",
+  "cmux-tui/crates/cmux-braid-class/**",
+  "cmux-tui/crates/cmux-wire-lockstep/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+source "$root/scripts/ci/cargo-mem-env.sh"
+export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CMUX_GHOSTTY_SRC=""
+cd "$root/cmux-tui"
+cargo test --locked --release -p cmux-relay --lib -- \
+  --exact relay::forward_bench::at_scale_budgets \
+  relay::forward_bench::cached_route_matches_locked_lookup_on_random_sequences \
+  --nocapture
+'''

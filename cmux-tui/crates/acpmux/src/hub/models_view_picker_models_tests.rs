@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn profile_models_cannot_reintroduce_disabled_or_refused_options() {
+    let mut models = vec![json!({"id":"cloud/one"}), json!({"id":"local/two"})];
+    let disabled = ["local/two".to_owned()];
+    drop_disabled(&mut models, &disabled);
+    assert_eq!(models, [json!({"id":"cloud/one"})]);
+    let mut refused = std::collections::HashMap::new();
+    assert!(!allows_profile_models("opencode", &disabled, &refused));
+    assert!(!allows_profile_models("pi", &[], &refused));
+    refused.insert(("pi".into(), "local/two".into()), "unsupported".into());
+    assert!(allows_profile_models("opencode", &[], &refused));
+    refused.insert(("opencode".into(), "local/two".into()), "unsupported".into());
+    assert!(!allows_profile_models("opencode", &[], &refused));
+}
+
+#[test]
 fn harness_picker_order_survives_catalog_order_and_aliases() {
     let models = vec![
         json!({"id": "release-b", "aliases": ["b"]}),

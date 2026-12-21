@@ -355,6 +355,17 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
       const rowsOf = (node: Element) => (rows ? Array.from(node.querySelectorAll(rows)) : []);
       const watchRows = (records?: MutationRecord[]) => {
         if (!sizes) return;
+        if (records?.length) {
+          const isLayer = (node: Node) =>
+            node instanceof view.Element && node.classList.contains("cv-annotation-layer");
+          if (
+            records.every(
+              (record) =>
+                Array.from(record.addedNodes).every(isLayer) && Array.from(record.removedNodes).every(isLayer),
+            )
+          )
+            return;
+        }
         // A row the page let go of is no longer watched (nor held).
         for (const record of records ?? [])
           for (const node of Array.from(record.removedNodes)) {

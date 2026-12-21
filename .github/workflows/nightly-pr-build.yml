@@ -350,6 +350,7 @@ jobs:
             /Native/OptChat/
             /Resources/sidebar-looks/
             /Resources/theme-files/
+            /cmux-next-ios/contract/telemetry/
             /cmux-next-ios/rust/
             /cmux-tui/
             /plans/cmux-next/spec-proposals/visuals/design-tokens.json

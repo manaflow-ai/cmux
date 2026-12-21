@@ -219,6 +219,17 @@ pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     if !crate::adopt::has_store(&family) && profile.kind == HarnessKind::ClaudeStdio {
         return "claude".into();
     }
+    // Numbered Antigravity accounts declare a separate family for routing.
+    // They use the same store layout. Never infer this from a launch argument.
+    if profile.kind == HarnessKind::Acp
+        && profile
+            .family
+            .as_deref()
+            .and_then(|id| id.strip_prefix("antigravity-"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return "antigravity".into();
+    }
     family
 }
 

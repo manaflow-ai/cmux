@@ -134,6 +134,7 @@ fn app_usage(scope: &str, messages: &crate::localization::AppControlMessages) ->
         "ghostty" => GHOSTTY_HELP,
         "errors" => ERRORS_HELP,
         "team" => TEAM_HELP,
+        "helper" => super::super::app::HELPER_USAGE,
         _ => return None,
     };
     Some(format!("{}\n", text.trim_end()))

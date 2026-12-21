@@ -115,6 +115,45 @@ import Testing
         #expect(retried == [try #require(person.messageID)])
     }
 
+    @Test func retryFollowsTheExplicitQuestionAcrossAnAgentReport() async throws {
+        let rig = try await HomeChatRig(history: 1)
+        defer { rig.stop() }
+        var retried: [MessageID] = []
+        rig.view.onChiefRetry = { retried.append($0) }
+        let conversation = HomeChatRig.conversation
+        let asked = "\(HomeChatRig.tag) did the tests pass?"
+        #expect(await rig.send(asked) == nil)
+        await HomeChatRig.until { rig.store.transcript(for: conversation).contains { $0.plainText == asked && $0.messageID != nil } }
+        let question = try #require(rig.store.transcript(for: conversation).first { $0.plainText == asked }?.messageID)
+        let reportKey = IdempotencyKey("agent~basil~result~~n1")
+        let posted = await rig.source.post("[from Basil] finished", from: rig.me, in: conversation, key: reportKey)
+        #expect(posted != nil)
+        await HomeChatRig.until { rig.store.transcript(for: conversation).contains { $0.key == reportKey && $0.messageID != nil } }
+        let report = try #require(rig.store.transcript(for: conversation).first { $0.key == reportKey }?.messageID)
+        let failure = [MessagePart.text("(turn failed on claude: fetch failed)")]
+        let key = IdempotencyKey("failed-question")
+        #expect(await rig.post(failure, key: key, threadRoot: question))
+        rig.view.projection.refresh()
+        rig.frame()
+        let (card, ref) = try #require(payload(try shown(key, in: rig)))
+        #expect(card.local.retry)
+        rig.view.projection.turnFailureAction(ref, .retry)
+        #expect(retried == [question])
+
+        // A failure answering the report must not retry the person's newer message.
+        let later = "\(HomeChatRig.tag) check again"
+        #expect(await rig.send(later) == nil)
+        await HomeChatRig.until { rig.store.transcript(for: conversation).contains { $0.plainText == later && $0.messageID != nil } }
+        let other = IdempotencyKey("failed-report")
+        #expect(await rig.post(failure, key: other, threadRoot: report))
+        rig.view.projection.refresh()
+        rig.frame()
+        let (otherCard, otherRef) = try #require(payload(try shown(other, in: rig)))
+        #expect(!otherCard.local.retry)
+        rig.view.projection.turnFailureAction(otherRef, .retry)
+        #expect(retried == [question])
+    }
+
     @Test func withNoRetryWiredTheCardOffersNoRetry() async throws {
         let rig = try await HomeChatRig(history: 1)
         defer { rig.stop() }

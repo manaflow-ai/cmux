@@ -29,6 +29,8 @@ on:
       - tests/test_ci_required_checks_drift.py
       - .github/workflows/required-checks-drift.yml
   pull_request:
+    # feat-cmux-next PRs run through ci/steps.d/required-checks-drift.toml (land_gate); other bases still run here.
+    branches-ignore: [feat-cmux-next]
     paths:
       - scripts/ci/required_status_checks.py
       - tests/test_ci_required_checks_drift.py
@@ -54,7 +56,7 @@ env:
 jobs:
   reconcile:
     name: Reconcile required checks with GitHub
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: matches main twin
     timeout-minutes: 10
     # A read waiting out a rate limit (scripts/ci/gh_http.py) gives up named, "rate limited until HH:MMZ",
     # before the runner's kill, never in it.

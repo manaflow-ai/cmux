@@ -1,0 +1,95 @@
+# Cloudflare Durable Object relay checks (wrangler config validation, cargo test, clippy,
+# npm audit, Worker build, Wrangler dry-run bundle + edge hash verification, and wrangler dev
+# end-to-end Router/DO behavior tests).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/cloudflare-relay.yml
+# so the step-table linux job and land gates run it directly.
+[step.cloudflare-relay]
+job = "linux"
+# reuse = false: runs npm audit against the live npm advisory registry, so the verdict can change on an identical tree.
+reuse = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 600
+title = "Cloudflare Durable Object relay (tests, clippy, bundle, behavior)"
+about = "cmux-tui/relays/cloudflare-do: validate_wrangler_config, cargo test/clippy, npm audit, build, wrangler dry-run + edge hashes, and wrangler dev behavior tests"
+needs = ["node", "rust"]
+inputs = [
+  "ci/steps.d/cloudflare-relay.toml",
+  "cmux-tui/relays/cloudflare-do/**",
+  "cmux-tui/crates/cmux-remote-protocol/**",
+  ".node-version-22",
+  ".cargo/config.toml",
+  "cmux-tui/rust-toolchain.toml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/check-edge-hashes.sh",
+  "scripts/ci/check-edge-hashes-test.sh",
+  "scripts/ci/warnings_policy.py",
+  ".github/workflows/cloudflare-relay.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+root="$PWD"
+export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+source "$root/scripts/ci/cargo-mem-env.sh"
+
+out="$(mktemp -d)"
+dev=""
+cleanup() {
+  if [ -n "$dev" ]; then
+    kill "$dev" 2>/dev/null || true
+    wait "$dev" 2>/dev/null || true
+  fi
+  rm -f "$root/cmux-tui/relays/cloudflare-do/.dev.vars"
+  rm -rf "$out"
+}
+trap cleanup EXIT
+
+cd "$root/cmux-tui/relays/cloudflare-do"
+rustup target add wasm32-unknown-unknown
+
+wb_root="${CI_TOOLS:-$out}/worker-build-0.8.5"
+mkdir -p "$wb_root"
+install_wb() {
+  if [ ! -x "$wb_root/bin/worker-build" ]; then
+    cargo install --locked --root "$wb_root" worker-build@0.8.5
+  fi
+}
+(
+  flock 9
+  install_wb
+) 9>"${CI_TOOLS:-$out}/worker-build.lock"
+export PATH="$wb_root/bin:$PATH"
+
+npm ci --no-audit --no-fund
+python3 tests/validate_wrangler_config.py
+cargo test --locked
+python3 "$root/scripts/ci/warnings_policy.py" run -- cargo clippy --locked --all-targets -- -D warnings
+npm audit --audit-level=high
+npm run build
+
+bundle_out="$out/cmux-cloudflare-relay"
+hashes_out="$out/edge-hashes"
+mkdir -p "$hashes_out"
+WRANGLER_SEND_METRICS=false npx --no-install wrangler deploy --dry-run --outdir "$bundle_out"
+(cd "$bundle_out" && find . -type f \( -name "*.js" -o -name "*.mjs" -o -name "*.wasm" \) -print0 | sort -z | xargs -0 sha256sum) > "$hashes_out/SHA256SUMS"
+test -s "$hashes_out/SHA256SUMS"
+bash "$root/scripts/ci/check-edge-hashes.sh" "$bundle_out" "$hashes_out/SHA256SUMS"
+bash "$root/scripts/ci/check-edge-hashes-test.sh"
+
+port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+key="$(openssl rand -hex 24)"
+printf "CMUX_RELAY_TICKET_KEY=%s
+" "$key" > .dev.vars
+WRANGLER_SEND_METRICS=false npx --no-install wrangler dev --port "$port" --ip 127.0.0.1 --local > "$out/relay-dev.log" 2>&1 &
+dev=$!
+for _ in $(seq 1 180); do
+  curl -fsS -m 2 "http://127.0.0.1:$port/healthz" >/dev/null 2>&1 && break
+  kill -0 "$dev" 2>/dev/null || { tail -50 "$out/relay-dev.log"; exit 1; }
+  sleep 1
+done
+curl -fsS -m 2 "http://127.0.0.1:$port/healthz" >/dev/null || { echo "::error::wrangler dev never answered /healthz"; tail -50 "$out/relay-dev.log"; exit 1; }
+node tests/relay_do_behavior.mjs "http://127.0.0.1:$port" "$key" || { tail -50 "$out/relay-dev.log"; exit 1; }
+'''

@@ -216,117 +216,7 @@ final class SplashOpeningTerminalView: NSView {
     }
 }
 
-/// Single source of truth for onboarding stage geometry, driven ONLY by `screenFrame` and hardware
-/// camera `notchTop` (`screen.safeAreaInsets.top`) — never `visibleFrame`, which mutates when
-/// `NSApp.presentationOptions` hides the menu bar and Dock. Guarantees 0.0 px alignment across
-/// `ImmersiveLaunchCurtain`, `ImmersiveBackdropContainerView`, `ImmersiveOnboardingController`,
-/// and `SplashBezelBounceStage.tsx` on every display.
-enum SplashStageGeometry {
-    struct StageMetrics {
-        let safeTop: CGFloat
-        let topBandRect: NSRect
-        let showcaseAppRect: NSRect
-        let bottomBandRect: NSRect
-        let splashWindowAppKitRect: NSRect
-        let splashWindowCSSRect: CGRect
-        let terminalRectAppKit: NSRect
-        let opticalScale: CGFloat
-    }
-
-    static func notchTop(for screen: NSScreen?) -> CGFloat {
-        max(0, screen?.safeAreaInsets.top ?? 0)
-    }
-
-    static func stageMetrics(screenFrame: NSRect, notchTop: CGFloat) -> StageMetrics {
-        let topMargin: CGFloat = max(12, notchTop - 6)
-        let bottomMargin: CGFloat = 10
-        let usable = NSRect(
-            x: screenFrame.minX,
-            y: screenFrame.minY + bottomMargin,
-            width: screenFrame.width,
-            height: max(480, screenFrame.height - topMargin - bottomMargin)
-        )
-        let topHeight: CGFloat = round(min(144, max(108, usable.height * 0.125)))
-        let bottomHeight: CGFloat = round(min(126, max(98, usable.height * 0.11)))
-        let verticalGap: CGFloat = 12
-        let rawAppH = max(440, usable.height - topHeight - bottomHeight - verticalGap * 2)
-        let sideMargin = max(24, min(140, round(usable.width * 0.06)))
-        let maxScreenW = max(920, usable.width - sideMargin * 2)
-        let maxAspectW = round(rawAppH * 2.02)
-        let appMaxWidth = round(min(2480, min(maxScreenW, max(min(maxScreenW, 1280), maxAspectW))))
-        let appMaxHeight = round(min(rawAppH, max(440, appMaxWidth / 1.48)))
-        let middleMinY = usable.minY + bottomHeight + verticalGap
-        let appY = round(middleMinY + (rawAppH - appMaxHeight) * 0.5)
-        let appRect = NSRect(
-            x: round(usable.minX + (usable.width - appMaxWidth) * 0.5),
-            y: appY,
-            width: appMaxWidth,
-            height: appMaxHeight
-        )
-        let topRect = NSRect(
-            x: usable.minX,
-            y: usable.maxY - topHeight,
-            width: usable.width,
-            height: topHeight
-        )
-        let bottomRect = NSRect(
-            x: usable.minX,
-            y: usable.minY,
-            width: usable.width,
-            height: bottomHeight
-        )
-
-        let aspect = appRect.width / max(1, appRect.height)
-        let safeTop = max(14, notchTop)
-        let safeBottom: CGFloat = 18
-        let sUsableH = max(480, screenFrame.height - safeTop - safeBottom)
-        let headerReserve: CGFloat = 178
-        let footerReserve: CGFloat = 112
-        let maxW = min(1680, max(760, appRect.width * 0.72))
-        let maxH = min(920, max(380, min(appRect.height * 0.74, sUsableH - headerReserve - footerReserve)))
-        let sw = round(min(maxW, maxH * aspect))
-        let sh = round(sw / aspect)
-        let minTopCSS = safeTop + headerReserve
-        let maxTopCSS = max(minTopCSS, screenFrame.height - safeBottom - sh - footerReserve)
-        let idealTopCSS = round(minTopCSS + (maxTopCSS - minTopCSS) * 0.50)
-        let winTopCSS = round(max(minTopCSS, min(maxTopCSS, idealTopCSS)))
-        let winLeftCSS = round((screenFrame.width - sw) * 0.5)
-        let splashAppKit = NSRect(
-            x: screenFrame.minX + winLeftCSS,
-            y: screenFrame.maxY - winTopCSS - sh,
-            width: sw,
-            height: sh
-        )
-        let splashCSS = CGRect(x: winLeftCSS, y: winTopCSS, width: sw, height: sh)
-
-        let introW = round(min(780, max(500, sw * 0.64)))
-        let introH = round(min(478, max(326, min(sh * 0.74, introW * 0.613))))
-        let introLeftCSS = round(winLeftCSS + (sw - introW) * 0.5)
-        let introTopCSS = round(winTopCSS + (sh - introH) * 0.5)
-        let termRect = NSRect(
-            x: introLeftCSS,
-            y: screenFrame.height - introTopCSS - introH,
-            width: introW,
-            height: introH
-        )
-
-        return StageMetrics(
-            safeTop: safeTop,
-            topBandRect: topRect,
-            showcaseAppRect: appRect,
-            bottomBandRect: bottomRect,
-            splashWindowAppKitRect: splashAppKit,
-            splashWindowCSSRect: splashCSS,
-            terminalRectAppKit: termRect,
-            opticalScale: sw / max(1, appRect.width)
-        )
-    }
-
-    static func terminalMetrics(screenFrame: NSRect, notchTop: CGFloat) -> (rect: NSRect, opticalScale: CGFloat) {
-        let m = stageMetrics(screenFrame: screenFrame, notchTop: notchTop)
-        return (m.terminalRectAppKit, m.opticalScale)
-    }
-}
+        // Stage geometry & surface chrome live in `TheaterStageGeometry.swift`.
 
 /// Instant studio launch curtain shown inside `applicationDidFinishLaunching` when
 /// `--immersive-onboarding` is set. Fades in over 240 ms ease-out using a GPU-side
@@ -359,21 +249,20 @@ public final class ImmersiveLaunchCurtain {
     public func show() {
         guard window == nil else { return }
         let screen = OnboardingScreen.preferred()
-        let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let notchTop = SplashStageGeometry.notchTop(for: screen)
-        let metrics = SplashStageGeometry.stageMetrics(screenFrame: frame, notchTop: notchTop)
+        let visibleFrame = screen?.visibleFrame ?? screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let metrics = SplashStageGeometry.stageMetrics(visibleFrame: visibleFrame)
+        let frame = metrics.stageFrame
         let curtain = ImmersiveStageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false, acceptsKey: false)
         let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         curtain.isOpaque = false
         curtain.backgroundColor = .clear
-        curtain.hasShadow = false
+        curtain.hasShadow = true
         curtain.ignoresMouseEvents = false
         curtain.hidesOnDeactivate = false
         curtain.isReleasedWhenClosed = false
-        curtain.collectionBehavior = OnboardingWindowLock.collectionBehavior
-        // Sit strictly above `StageLayer.overlay` (+5) during handoff so `backdropWindow` (+1)
-        // can order in underneath at alpha 1 while the GPU fade completes.
-        curtain.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 6)
+        curtain.title = "cmux"
+        curtain.collectionBehavior = OnboardingWindowLock.theaterCollectionBehavior
+        curtain.level = .normal
         curtain.appearance = NSAppearance(named: .darkAqua)
 
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
@@ -381,7 +270,7 @@ public final class ImmersiveLaunchCurtain {
         container.layer?.backgroundColor = studioDark.cgColor
 
         // Render the exact same `SplashStudioBackdropNSView` as `ImmersiveBackdropContainerView`
-        // so curtain dismissal has 0.00 luminance delta across the full display.
+        // so curtain dismissal has 0.00 luminance delta across the Theater Window.
         let studioHost = SplashStudioBackdropNSView(frame: container.bounds, winRectCSS: metrics.splashWindowCSSRect)
         studioHost.autoresizingMask = [.width, .height]
         container.addSubview(studioHost)
@@ -389,7 +278,9 @@ public final class ImmersiveLaunchCurtain {
         let termView = SplashOpeningTerminalView(frame: metrics.terminalRectAppKit, opticalScale: metrics.opticalScale)
         container.addSubview(termView)
 
+        let catchlight = CALayer()
         curtain.contentView = container
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: container, topCatchlight: catchlight)
         curtain.alphaValue = 1
         container.layer?.opacity = 1
         let fade = CABasicAnimation(keyPath: "opacity") // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
@@ -403,10 +294,9 @@ public final class ImmersiveLaunchCurtain {
         if savedPresentationOptions == nil {
             savedPresentationOptions = StagePresentation.personal(from: NSApp.presentationOptions)
         }
-        let targetOptions = StagePresentation.target(stageInFront: true, saved: savedPresentationOptions, current: NSApp.presentationOptions)
-        if NSApp.presentationOptions != targetOptions { NSApp.presentationOptions = targetOptions }
         curtain.displayIfNeeded()
-        curtain.orderFrontRegardless()
+        curtain.invalidateShadow()
+        curtain.orderFront(nil)
         FocusRoute(.person, "immersive launch curtain").activateApp()
         shownAt = CACurrentMediaTime()
         window = curtain
@@ -436,6 +326,7 @@ final class ImmersiveBackdropContainerView: NSView {
     private let studioView: SplashStudioBackdropNSView
     private let openingTerminalView: SplashOpeningTerminalView
     private let auroraView = NSView()
+    private let topCatchlight = CALayer()
     private var lastAuroraSize: CGSize = .zero
     private var auroraOpacityValue: CGFloat
     private var deferAuroraRender: Bool
@@ -473,6 +364,7 @@ final class ImmersiveBackdropContainerView: NSView {
         auroraView.layer?.contentsGravity = .resize
         auroraView.layer?.opacity = Float(auroraOpacityValue)
         addSubview(auroraView)
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: self, topCatchlight: topCatchlight)
         if !deferAuroraRender {
             renderStaticAuroraIfNeeded()
         }
@@ -486,11 +378,13 @@ final class ImmersiveBackdropContainerView: NSView {
     override func layout() {
         super.layout()
         auroraView.frame = bounds
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: self, topCatchlight: topCatchlight)
         renderStaticAuroraIfNeeded()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        SplashStageGeometry.applyTheaterSurfaceChrome(to: self, topCatchlight: topCatchlight)
         lastAuroraSize = .zero
         renderStaticAuroraIfNeeded()
     }

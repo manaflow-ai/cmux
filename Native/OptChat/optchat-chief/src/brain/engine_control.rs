@@ -73,6 +73,26 @@ impl Brain {
             );
         };
         let mut choice = crate::engine::load(&file);
+        let prepared = self.compactor_options.as_deref().unwrap_or_default();
+        let direct = crate::compactor::configured_models(
+            &*self.agents,
+            &crate::compactor::compactor_work(&self.file.mux_home()),
+            prepared,
+        );
+        // Every engine the picker can switch the next turn to (harness_offer.rs).
+        let harnesses = self
+            .agents
+            .harness_catalog()
+            .map(|answer| {
+                super::harness_offer::offered_harnesses(&answer, &self.settings.families, |h| {
+                    self.family_of(h)
+                })
+            })
+            .unwrap_or_else(|e| {
+                (self.log)(&format!("engine answer: acpmux harnesses: {e}"));
+                Vec::new()
+            });
+        let mut probe = Vec::new();
         if let EngineRequest::Set {
             harness,
             model,
@@ -114,9 +134,10 @@ impl Brain {
                     .filter(|h| !h.is_empty() && *h != "default")
                     .map(str::to_owned)
             };
-            let turn_harness = set(&harness)
-                .or_else(|| choice.harness.clone())
-                .unwrap_or_else(|| s.harness.clone());
+            if let Some(h) = &harness {
+                choice.set_turn_harness(h, &s.harness);
+            }
+            let turn_harness = choice.harness.as_deref().unwrap_or(&s.harness);
             // The compactor's family after this set: the set harness's, else
             // the turns' (compaction follows the turns' harness,
             // compactor_follow.rs).
@@ -124,9 +145,9 @@ impl Brain {
                 Some(_) => set(&compactor_harness),
                 None => choice.compactor_harness.clone(),
             }
-            .map_or_else(|| self.family_of(&turn_harness), |h| self.family_of(&h));
+            .map_or_else(|| self.family_of(turn_harness), |h| self.family_of(&h));
             for (value, family) in [
-                (&speed, self.family_of(&turn_harness)),
+                (&speed, self.family_of(turn_harness)),
                 (&compactor_speed, compactor_family),
             ] {
                 if let Some(v) = value.as_deref()
@@ -167,34 +188,93 @@ impl Brain {
             }
             // acpmux probed only the harnesses the Chief used at its start
             // (ACPMUX_PROBE_HARNESSES): a new turn harness is probed now.
-            let probe = set(&harness);
-            apply(&mut choice.harness, harness);
+            probe.extend(set(&harness));
+            let summary = set(&compactor_harness);
+            let editing_summary = compactor_harness.is_some() || compactor_model.is_some();
             apply(&mut choice.model, model);
             apply(&mut choice.effort, effort);
             apply(&mut choice.speed, speed);
             apply(&mut choice.compactor_speed, compactor_speed);
             apply(&mut choice.compactor_harness, compactor_harness);
             apply(&mut choice.compactor_model, compactor_model);
+            // A stale menu or an old client must not persist a route that
+            // cannot be used. Unrelated edits and clearing it still work.
+            if editing_summary
+                && let Some(model) = choice
+                    .compactor_model
+                    .as_deref()
+                    .and_then(|m| m.strip_prefix("direct:"))
+                && !choice
+                    .compactor_harness
+                    .as_ref()
+                    .and_then(|h| direct.get(h))
+                    .is_some_and(|rows| rows.iter().any(|(id, ..)| *id == model))
+            {
+                return error(
+                    "unavailable_compactor",
+                    "This summary model is unavailable on the Chief host. Choose a listed model or reset to default.",
+                );
+            }
+            if editing_summary
+                && let Some(selected) = &choice.compactor_harness
+                && !choice
+                    .compactor_model
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with("direct:"))
+            {
+                let row = harnesses
+                    .iter()
+                    .find(|h| h["id"].as_str() == Some(selected.as_str()));
+                if row.is_some_and(|h| h["summaryApiOnly"] == true) {
+                    return error(
+                        "unavailable_compactor",
+                        "Pi cannot run a tool-free agent session. Choose an available API summary model or another harness in Memory summaries.",
+                    );
+                }
+                // A custom Pi adapter can support agent summaries. A stale
+                // picker cannot establish that capability during an outage.
+                if selected == "pi" && !row.is_some_and(|h| h["unavailable"] == false) {
+                    return error(
+                        "unavailable_compactor",
+                        "Chief cannot verify the Pi adapter. Refresh Memory summaries or choose another harness.",
+                    );
+                }
+            }
             if let Err(e) = apply_reactions(&mut choice, *reactions) {
                 return e;
             }
+            let previous = self.summary_route.as_ref().map(|pick| pick());
             if let Err(e) = crate::engine::save(&file, &choice) {
                 return error("write_failed", format!("{}: {e}", file.display()));
+            }
+            if previous != self.summary_route.as_ref().map(|pick| pick()) {
+                self.chat.compactor_changed();
             }
             (self.log)(&format!(
                 "engine set: {}",
                 serde_json::to_string(&choice).unwrap_or_default()
             ));
-            if let Some(h) = probe.as_deref()
-                && let Err(e) = self.agents.probe_models(h)
+            // A newly chosen local summary harness may have no cached
+            // list yet. Never start a coding agent for a direct API pick.
+            if let Some(h) = summary
+                && choice.compactor_model.is_none()
+                && prepared.contains(&h)
+                && !h.contains('/')
+                && !probe.contains(&h)
             {
-                (self.log)(&format!("engine set: asking acpmux to probe {h}: {e}"));
+                probe.push(h);
             }
         }
-        self.engine_answer(&choice)
+        self.engine_answer(&choice, &probe, &direct, harnesses)
     }
 
-    fn engine_answer(&self, choice: &EngineChoice) -> Value {
+    fn engine_answer(
+        &self,
+        choice: &EngineChoice,
+        probe: &[String],
+        direct: &crate::compactor::DirectModels,
+        harnesses: Vec<Value>,
+    ) -> Value {
         // The reaction classifier this Chief runs now (its engine.json over
         // the user's cmux.json, reaction_wake.rs).
         let reactions = self.reaction_config_for(choice);
@@ -212,44 +292,73 @@ impl Brain {
         let recent: Vec<Value> = ends.iter().rev().take(RECENT).map(turn_summary).collect();
         // The picker's lists: acpmux's models for the turn harness (none
         // when it does not answer; the panel then keeps the current one).
-        let mut models = self
+        let catalog = self
             .agents
-            .offered_models(&engine.harness)
+            .model_catalog(&engine.harness, probe)
             .unwrap_or_else(|e| {
                 (self.log)(&format!("engine answer: acpmux models: {e}"));
-                Vec::new()
+                Default::default()
             });
-        with_default_row(&mut models, || self.agents.default_model(&engine.harness));
+        let mut models = catalog.offered(&engine.harness);
+        with_default_row(&mut models, || catalog.default_model(&engine.harness));
         // What the turns on this engine actually run: the model that answered the newest turn
         // asked for this same harness and model (Claude Code's own default for the account can be
         // Sonnet while acpmux's catalog guesses Opus). A pick since then names no served model
         // until a turn runs on it.
-        let served_model = served_model(&ends, &engine.harness, engine.model.as_deref(), &models);
+        let family = self.family_of(&engine.harness);
+        let codex_default = family == crate::acpmux::Family::Codex && engine.model.is_none();
+        let profile = s.codex_default_model.as_ref().filter(|_| codex_default);
+        // Each host installs a fresh private profile. A previous host's
+        // receipt or one before a model-less answer cannot name its default.
+        // Keep the full turn history in the recent list above.
+        let receipts = if codex_default {
+            ends.iter()
+                .rev()
+                .find(|end| {
+                    end["ts"].as_u64().is_some_and(|ts| ts >= self.born_ms)
+                        && end["harness"].as_str() == Some(&engine.harness)
+                        && end["model"].as_str().is_none()
+                })
+                .map(std::slice::from_ref)
+                .unwrap_or_default()
+        } else {
+            ends.as_slice()
+        };
+        let served_model =
+            served_model(receipts, &engine.harness, engine.model.as_deref(), &models);
+        let effective = served_model.as_ref().or(engine.model.as_ref()).or(profile);
         if choice.model.is_none()
-            && let Some(served) = served_model.as_deref()
+            && let Some(model) = effective
         {
-            follow_served_default(&mut models, served);
+            follow_served_default(&mut models, model);
+        }
+        if catalog.allows_profile_models(&engine.harness) {
+            include_profile_models(&mut models, &engine.harness, &harnesses, || {
+                crate::compactor::opencode_turn_models(&*self.agents, &s.session_dir)
+            });
         }
         // The speeds the turns' harness runs (Fast only on codex), as a set checks.
-        let family = self.family_of(&engine.harness);
         let speeds: Vec<&str> = crate::engine::SPEEDS
             .iter()
             .copied()
             .filter(|speed| crate::engine::check_speed(speed, family).is_ok())
             .collect();
-        // Every engine the picker can switch the next turn to (harness_offer.rs).
-        let harnesses = self
-            .agents
-            .harness_catalog()
-            .map(|answer| {
-                super::harness_offer::offered_harnesses(&answer, &self.settings.families, |h| {
-                    self.family_of(h)
-                })
-            })
-            .unwrap_or_else(|e| {
-                (self.log)(&format!("engine answer: acpmux harnesses: {e}"));
-                Vec::new()
-            });
+        // The summary picker follows its own selection. Expand just one
+        // harness's models: individual catalogs can contain hundreds.
+        let summary = choice
+            .compactor_harness
+            .as_deref()
+            .unwrap_or(&engine.harness);
+        let compactors = super::harness_offer::offered_compactors(
+            &harnesses,
+            self.compactor_options.as_deref().unwrap_or_default(),
+            direct,
+            summary,
+            catalog.models(summary),
+            catalog.bundled_only(summary),
+        );
+        let can_reset = self.compactor_options.is_some()
+            && (choice.compactor_harness.is_some() || choice.compactor_model.is_some());
         // What `/` lists in a Chief composer (slash_skills.rs): a phone or a
         // Mac whose Chief host runs elsewhere cannot read these folders.
         let skills = offered_skills(&crate::slash_skills::catalog(
@@ -261,11 +370,12 @@ impl Brain {
                 "harness": engine.harness,
                 // What the turns run: the model that answered the last turn on this engine,
                 // else the one asked for (none: the harness's default, the `default` row's).
-                "model": served_model.clone().or(engine.model.clone()),
+                "model": effective,
                 "served_model": served_model,
                 // The phone's flag: `model` is what the default runs (no model chosen).
-                "model_is_default": choice.model.is_none() && served_model.is_some(),
+                "model_is_default": choice.model.is_none() && effective.is_some(),
                 "effort": engine.effort,
+                "auxiliary_harness": self.auxiliary_harness.as_ref().map(|route| route()).or_else(|| self.compactor_harness()),
                 "compactor_harness": choice.compactor_harness,
                 "compactor_model": choice.compactor_model,
                 "speed": engine.speed.as_deref().unwrap_or("default"),
@@ -286,7 +396,7 @@ impl Brain {
             "choice": choice,
             "last_turn": recent.first().cloned().unwrap_or(Value::Null),
             "recent": recent,
-            "offered": {"models": models, "efforts": EFFORTS, "speeds": speeds, "harnesses": harnesses, "skills": skills},
+            "offered": {"models": models, "efforts": EFFORTS, "speeds": speeds, "harnesses": harnesses, "compactors": compactors, "canResetCompactor": can_reset, "skills": skills},
             // The open-source brains (brain_home.rs): `{family: {state, reason?, harness?,
             // base_url?, fallback?}}`, so a picker shows which one runs and why one does not.
             "brains": self.settings.brains.root.as_deref().map(crate::brain_home::load_states).unwrap_or_default(),
@@ -301,6 +411,12 @@ impl Brain {
     pub(super) fn owner_stop(&mut self) -> Value {
         let turn = self.phase == Phase::Running;
         if turn {
+            if let Some(active) = self.state.turn.as_mut() {
+                active.owner_stopped = true;
+                active.pending_steer.clear();
+                active.confirmed_steer.clear();
+            }
+            self.stop_turn_input();
             if self.turn_side().is_none() {
                 let answers = self
                     .state
@@ -318,11 +434,12 @@ impl Brain {
                         .collect(),
                     requires_approval: self.turn_ask,
                 });
-                self.save();
             }
+            self.save();
             self.owner_stopped = true;
             self.interrupt.request_hard();
             (self.log)("the owner stopped the running turn");
+            self.release_turn_end();
         }
         json!({"stopped": turn})
     }
@@ -399,6 +516,32 @@ fn served_model(
             .flatten()
     })?;
     Some(offered_row(served, models).unwrap_or(served).to_owned())
+}
+
+/// OpenCode's background probe can omit configured providers until the
+/// first session. Only offer models declared by this exact launcher. The
+/// model ID goes to OpenCode as usual. No direct API turns, effort guesses
+/// or changes to the default model and its receipts.
+fn include_profile_models(
+    models: &mut Vec<Value>,
+    harness: &str,
+    harnesses: &[Value],
+    read: impl FnOnce() -> Vec<(&'static str, String)>,
+) {
+    if harness != "opencode"
+        || !harnesses
+            .iter()
+            .any(|h| h["id"] == harness && h["unavailable"] == false)
+    {
+        return;
+    }
+    for (model, title) in read() {
+        if offered_row(model, models).is_none() {
+            models.push(
+                json!({"id": model, "name": format!("{title} · Morph Ultra (opencode.json)")}),
+            );
+        }
+    }
 }
 
 /// The offered row for a model id the API named: the row with that id or alias, else the row of
@@ -540,6 +683,41 @@ mod served_default_tests {
         assert_eq!(turn_summary(&end)["requested_model"], json!(null));
         let old = json!({"ev": "turn.end", "harness": "claude", "model": "claude-opus-5-5"});
         assert_eq!(turn_summary(&old)["model"], "claude-opus-5-5");
+    }
+}
+
+#[cfg(test)]
+mod profile_menu_tests {
+    use super::*;
+
+    const FLASH: &str = "morph-ultra/morph-dsv41flash";
+    const KIMI: &str = "morph-ultra/morph-kimik31";
+
+    #[test]
+    fn configured_opencode_models_fill_a_gap_without_changing_live_rows() {
+        let read = || vec![(FLASH, "My Flash".to_owned()), (KIMI, "Kimi".to_owned())];
+        let original = vec![
+            json!({"id":"default","resolvedModel":"cloud/one"}),
+            json!({"id":"cloud/one","efforts":["high"]}),
+            json!({"id":"canonical","aliases":[KIMI],"name":"Custom"}),
+        ];
+        let offer = |harness: &str, unavailable: bool| {
+            let mut rows = original.clone();
+            let hosts = [json!({"id":"opencode","unavailable":unavailable})];
+            include_profile_models(&mut rows, harness, &hosts, read);
+            rows
+        };
+        assert_eq!(offer("pi", false), original);
+        assert_eq!(offer("opencode", true), original);
+        let rows = offer("opencode", false);
+        assert_eq!(rows[..3], original);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[3]["id"], FLASH);
+        assert_eq!(rows[3]["name"], "My Flash · Morph Ultra (opencode.json)");
+        let mut again = rows.clone();
+        let hosts = [json!({"id":"opencode","unavailable":false})];
+        include_profile_models(&mut again, "opencode", &hosts, read);
+        assert_eq!(again, rows);
     }
 }
 

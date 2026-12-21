@@ -1,0 +1,29 @@
+# cmux-tui-spec.yml's router-replay job: replays merged PRs through the crate-graph router
+# when scripts/ci/affected_jobs*.py or affected-jobs.json changes.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/cmux-tui-spec.yml
+# so the step-table linux job runs it directly without spawning a separate router-replay job.
+[step.cmux-tui-router-replay]
+job = "linux"
+reads_diff = true
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "cmux-tui crate-graph router replay"
+about = "scripts/ci/affected_jobs_replay.py --base-ref HEAD^1 --limit 30 (cmux-tui-spec.yml router-replay)"
+inputs = [
+  "ci/steps.d/cmux-tui-router-replay.toml",
+  "scripts/ci/affected-jobs.json",
+  "scripts/ci/affected_jobs.py",
+  "scripts/ci/affected_jobs_replay.py",
+  ".github/workflows/cmux-tui-spec.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+if ! git rev-parse -q --verify HEAD^1 >/dev/null 2>&1; then
+  echo "::notice::no HEAD^1 in this checkout; skipping affected_jobs_replay history replay"
+  exit 0
+fi
+python3 scripts/ci/affected_jobs_replay.py --base-ref HEAD^1 --limit 30
+'''

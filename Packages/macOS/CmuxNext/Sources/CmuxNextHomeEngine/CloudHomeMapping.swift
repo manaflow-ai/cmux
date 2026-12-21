@@ -83,7 +83,7 @@ nonisolated enum CloudHomeMapping {
         }
         struct Reply: Decodable { let summary: HomeCoreMapping.SummaryRow }
         return HomeCoreMapping.mappingRule("cloudSummary", Request(summary: summary, identity: .init(identity)), fallback: Reply?.none)?
-            .summary.summary ?? HomeCoreMapping.plainSummary(summary, owner: .cloud)
+            .summary.mapped(from: summary) ?? HomeCoreMapping.plainSummary(summary, owner: .cloud)
     }
 
     /// The owner's conversation kind (`group`, `dm`, `chief`); nil for one it does not name.

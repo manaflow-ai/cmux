@@ -90,10 +90,24 @@ export function modelWordTable(catalog?: SearchWords): ReadonlyMap<string, reado
   const table = new Map<string, string[]>();
   const models = catalog?.models;
   if (!models || typeof models !== "object") return table;
-  for (const [id, words] of Object.entries(models)) {
-    if (!Array.isArray(words)) continue;
-    const kept = words.filter((word): word is string => typeof word === "string" && word.trim() !== "");
-    if (kept.length > 0) table.set(id.toLowerCase(), [...(table.get(id.toLowerCase()) ?? []), ...kept]);
+  for (const id in models) {
+    if (!Object.hasOwn(models, id)) continue;
+    const words = models[id];
+    if (!Array.isArray(words) || words.length === 0) continue;
+    let list: string[] | undefined;
+    for (let i = 0; i < words.length; i += 1) {
+      const word = words[i];
+      if (typeof word !== "string" || word.trim() === "") continue;
+      if (list === undefined) {
+        const key = id.toLowerCase();
+        list = table.get(key);
+        if (!list) {
+          list = [];
+          table.set(key, list);
+        }
+      }
+      list.push(word);
+    }
   }
   return table;
 }
@@ -106,19 +120,58 @@ export function modelWords(
 ): readonly string[] {
   if (table.size === 0) return NO_WORDS;
   const id = model.id.toLowerCase();
-  const bare = id.split("/").at(-1)!;
+  const slash = id.lastIndexOf("/");
+  const bare = slash >= 0 ? id.slice(slash + 1) : id;
   const release = model.release?.toLowerCase();
-  const found = [
-    ...(table.get(id) ?? NO_WORDS),
-    ...(bare !== id ? (table.get(bare) ?? NO_WORDS) : NO_WORDS),
-    ...(release && release !== id ? (table.get(release) ?? NO_WORDS) : NO_WORDS),
-  ];
+  const rawId = table.get(id);
+  const byId = rawId && rawId.length > 0 ? rawId : undefined;
+  const rawBare = bare !== id ? table.get(bare) : undefined;
+  const byBare = rawBare && rawBare.length > 0 ? rawBare : undefined;
+  const rawRelease = release && release !== id ? table.get(release) : undefined;
+  const byRelease = rawRelease && rawRelease.length > 0 ? rawRelease : undefined;
+  const count = (byId ? 1 : 0) + (byBare ? 1 : 0) + (byRelease ? 1 : 0);
+  if (count === 0) return NO_WORDS;
+  if (count === 1) return byId ?? byBare ?? byRelease!;
+  const found: string[] = [];
+  if (byId) for (let i = 0; i < byId.length; i += 1) found.push(byId[i]!);
+  if (byBare) for (let i = 0; i < byBare.length; i += 1) found.push(byBare[i]!);
+  if (byRelease) for (let i = 0; i < byRelease.length; i += 1) found.push(byRelease[i]!);
   return found.length > 0 ? found : NO_WORDS;
 }
 const NO_WORDS: readonly string[] = [];
+const COMPACT_RE = /[^\p{L}\p{N}]+/gu;
+const WHITESPACE_RE = /\s+/;
+const TRAILING_SPACE_RE = /\s$/;
 
 /// A word or name with only its letters and digits ("Opus 5.5" and "claude-opus-5-5" read "opus55").
-const compact = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+function compact(text: string): string {
+  const len = text.length;
+  let out = "";
+  let runStart = -1;
+  let dirty = false;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 128) return text.toLowerCase().replace(COMPACT_RE, "");
+    if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
+      if (runStart < 0) runStart = i;
+    } else if (code >= 65 && code <= 90) {
+      if (runStart >= 0) {
+        out += text.slice(runStart, i);
+        runStart = -1;
+      }
+      out += String.fromCharCode(code | 32);
+      dirty = true;
+    } else {
+      if (runStart >= 0) {
+        out += text.slice(runStart, i);
+        runStart = -1;
+      }
+      dirty = true;
+    }
+  }
+  if (!dirty) return text;
+  return runStart >= 0 ? out + text.slice(runStart) : out;
+}
 
 export type ParsedQuery = {
   /// The words a model must match (name, id or harness name), lowercased.
@@ -149,9 +202,10 @@ export function parseQuery(
   words: QueryWords = DEFAULT_QUERY_WORDS,
 ): ParsedQuery {
   const parsed: ParsedQuery = { words: [] };
-  const typed = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const open = !/\s$/.test(query);
-  const typing = typingWords(query, typed, efforts, words);
+  const trimmed = query.trim();
+  if (!trimmed) return parsed;
+  const typed = trimmed.toLowerCase().split(WHITESPACE_RE);
+  const open = !TRAILING_SPACE_RE.test(query);
   for (let index = 0; index < typed.length; index += 1) {
     const word = typed[index]!;
     // "extra high" and "x high" are one effort in two words, also as "extra hi", and while "high" is still being typed.
@@ -176,34 +230,44 @@ export function parseQuery(
   }
   // Only words the query kept as model words, after at least one other: a query of a half-typed
   // word alone searches as typed.
-  if (
-    typing.length > 0 &&
-    parsed.words.length > typing.length &&
-    parsed.words.slice(-typing.length).join(" ") === typing.join(" ")
-  )
-    parsed.typing = typing;
+  if (open && parsed.words.length > 1) {
+    const typing = typingWords(typed, efforts, words);
+    if (typing && parsed.words.length > typing.length) {
+      const base = parsed.words.length - typing.length;
+      let tailMatches = true;
+      for (let i = 0; i < typing.length; i += 1) {
+        if (parsed.words[base + i] !== typing[i]) {
+          tailMatches = false;
+          break;
+        }
+      }
+      if (tailMatches) parsed.typing = typing;
+    }
+  }
   return parsed;
 }
 
 /// The words a still-open query ends with (no space after them) that are the start of an effort,
 /// mode or fast word the catalog knows: the last word, or "extra" and the start of "high".
 function typingWords(
-  query: string,
   words: readonly string[],
   efforts: ReadonlySet<string>,
   vocabulary: QueryWords,
-): string[] {
-  if (/\s$/.test(query) || words.length === 0) return [];
-  const last = words.at(-1)!;
-  const forms = [
-    ...FAST_WORDS,
-    ...efforts,
-    ...[...vocabulary.efforts].filter(([, effort]) => efforts.has(effort)).map(([spelling]) => spelling),
-    ...[...vocabulary.modes].filter(([, mode]) => efforts.has(MODE_EFFORT[mode]!)).map(([spelling]) => spelling),
-  ];
-  if ((words.at(-2) === "extra" || words.at(-2) === "x") && efforts.has("xhigh") && "high".startsWith(last))
-    return [words.at(-2)!, last];
-  return forms.some((form) => form !== last && form.startsWith(last)) ? [last] : [];
+): string[] | undefined {
+  const len = words.length;
+  if (len === 0) return undefined;
+  const last = words[len - 1]!;
+  const prev = len >= 2 ? words[len - 2] : undefined;
+  if ((prev === "extra" || prev === "x") && efforts.has("xhigh") && "high".startsWith(last)) return [prev, last];
+  for (const form of FAST_WORDS) if (form !== last && form.startsWith(last)) return [last];
+  for (const form of efforts) if (form !== last && form.startsWith(last)) return [last];
+  for (const [spelling, effort] of vocabulary.efforts) {
+    if (efforts.has(effort) && spelling !== last && spelling.startsWith(last)) return [last];
+  }
+  for (const [spelling, mode] of vocabulary.modes) {
+    if (efforts.has(MODE_EFFORT[mode]!) && spelling !== last && spelling.startsWith(last)) return [last];
+  }
+  return undefined;
 }
 
 /// The models a query finds: those that fit it. When none fits and the query ends with an effort
@@ -220,7 +284,8 @@ export function matchingModels<Model>(
   if (found.length > 0 || !query.typing) return found;
   const words = query.words.slice(0, query.words.length - query.typing.length);
   const { typing: _typing, ...rest } = query;
-  return models.filter((model) => fits(model, { ...rest, words }));
+  const fallbackQuery: ParsedQuery = { ...rest, words };
+  return models.filter((model) => fits(model, fallbackQuery));
 }
 
 export type QueryModel = { id: string; name: string; efforts?: string[]; fast?: boolean };

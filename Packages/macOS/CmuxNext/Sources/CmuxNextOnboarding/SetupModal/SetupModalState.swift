@@ -33,11 +33,18 @@ public enum SetupModalStep: String, CaseIterable, Sendable, Identifiable {
 @Observable
 public final class SetupModalState {
     public internal(set) var upgradingClassic = false
+    /// Progress for the automatic Classic restore. It is shown in Lucas's welcome
+    /// while that modal is open, then the native continuation panel takes over if
+    /// the person dismisses the welcome before the restore finishes.
+    var classicRestoreProgress: ClassicRestoreDisplay?
     @ObservationIgnored var prepareClassicSetup: (@MainActor () async -> Void)?
     @ObservationIgnored var onSwitchToClassic: (@MainActor () async -> String?)?
     public private(set) var switchingToClassic = false
     public private(set) var classicMessage: String?
     public var step: SetupModalStep = .workStyle
+    // A rapid sequence can end on the original value. Acknowledge the last
+    // accepted click even when the coalesced settings snapshot looks unchanged.
+    var appearanceOpID: String?
     public var visitedSteps: Set<SetupModalStep> = [.workStyle]
     public var confirmedSteps: Set<SetupModalStep> = []
     public var isPeekingWorkspace = false
@@ -55,6 +62,7 @@ public final class SetupModalState {
     @ObservationIgnored private var didToggleLaunchAtLogin = false
     @ObservationIgnored public var onRequestClose: ((Bool) -> Void)?
     @ObservationIgnored public var onPeekChange: ((Bool) -> Void)?
+    @ObservationIgnored var onFullDiskAccessHelp: ((URL?) -> Void)?
 
     public init(model: OnboardingModel, mobileQRURL: String? = nil) {
         self.model = model
@@ -62,6 +70,7 @@ public final class SetupModalState {
         self.mobileQRDataURI = qrGenerator.dataURI(for: self.mobileQRURL)
 
         let images = self.images
+        model.importer.excludeBlockedProfiles = true
         model.importer.browserFilter = { browser, appURL in
             browser.listsForBookmarks && !browser.isFoundOnDisk
                 && images.installedBrowserURL(browser, appURL: appURL) != nil
@@ -110,6 +119,7 @@ public final class SetupModalState {
         guard !upgradingClassic else { return }
         liveBackgroundsTask?.cancel()
         liveBackgroundsTask = nil
+        if model.importer.requestingAccess { model.importer.cancel() }
         model.importer.stopDetecting()
         model.computerUse.stop()
         model.makeItYours.stop()
@@ -117,14 +127,21 @@ public final class SetupModalState {
 
     public func windowBecameKey() {
         guard !upgradingClassic else { return }
-        if step == .importData, model.importer.needsFullDiskAccess {
-            model.importer.redetect()
+        if step == .importData {
+            onFullDiskAccessHelp?(nil)
+            if model.importer.phase == .ready, model.importer.needsFullDiskAccess, !model.importer.requestingAccess {
+                model.importer.redetect()
+            }
         }
         model.windowBecameKey()
     }
 
     public func selectStep(_ target: SetupModalStep) {
         guard step != target else { return }
+        if step == .importData { onFullDiskAccessHelp?(nil) }
+        if step == .permissions, let pane = model.computerUse.helping {
+            model.computerUse.helperLost(pane)
+        }
         if target != .workStyle && target != .makeItYours && isPeekingWorkspace {
             setPeekingWorkspace(false)
         }
@@ -170,7 +187,11 @@ public final class SetupModalState {
     }
 
     public func openSafariFullDiskAccess() {
+        guard step == .importData, !model.importer.isImporting,
+              model.importer.sources.contains(where: { $0.browser == .safari && ($0.needsFullDiskAccess || $0.profiles.contains(where: \.needsFullDiskAccess)) }),
+              let helper = model.services.safariImportHelperURL, helper != Bundle.main.bundleURL else { return }
         model.importer.openFullDiskAccessSettings()
+        onFullDiskAccessHelp?(helper)
     }
 
     public func selectWorkStyle(_ style: WorkStyle) {
@@ -184,24 +205,14 @@ public final class SetupModalState {
         }
         if step == .importData {
             let importer = model.importer
-            if importer.explainingAccess != nil {
-                importer.continueAccess()
-                return
-            }
-            if importer.isConfirmingPasswords {
-                if importer.canStart {
-                    importer.start()
-                    confirmedSteps.insert(.importData)
-                    moveToNextOrFinish()
-                }
-                return
-            }
+            // Only the consent screen's explicit action can authorize passwords.
+            guard !importer.requestingAccess, !importer.isConfirmingPasswords else { return }
             if importer.canStart && !importer.isImporting && importer.summary == nil {
                 importer.start()
-                confirmedSteps.insert(.importData)
-                moveToNextOrFinish()
-                return
             }
+            // start() can ask for consent or begin authentication before importing.
+            // Keep the explanation and any authorization failure on screen.
+            guard !importer.isConfirmingPasswords else { return }
         }
         confirmedSteps.insert(step)
         moveToNextOrFinish()
@@ -209,10 +220,6 @@ public final class SetupModalState {
 
     public func skipStep() {
         if step == .importData {
-            if model.importer.explainingAccess != nil {
-                model.importer.cancelAccess()
-                return
-            }
             if model.importer.isConfirmingPasswords {
                 model.importer.skipPasswords()
                 return
@@ -223,10 +230,6 @@ public final class SetupModalState {
 
     public func goBack() {
         if step == .importData {
-            if model.importer.explainingAccess != nil {
-                model.importer.cancelAccess()
-                return
-            }
             if model.importer.isConfirmingPasswords {
                 model.importer.backFromConsent()
                 return

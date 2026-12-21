@@ -212,6 +212,10 @@ struct BrainsRequest {
     bundled_cli: Option<String>,
     #[serde(default)]
     harness: Option<String>,
+    #[serde(default)]
+    memory_review: Option<String>,
+    #[serde(default)]
+    memory_review_model: Option<String>,
 }
 
 /// `CMUX_TUI_CHIEF_BRAINS` (cmux-tui-core chief_brains.rs): the brain
@@ -234,6 +238,14 @@ fn brains_value(request: BrainsRequest) -> String {
     }
     if let Some(path) = request.path.filter(|path| !path.is_empty()) {
         app.insert("path", path);
+    }
+    for (key, value) in [
+        ("memory_review", request.memory_review),
+        ("memory_review_model", request.memory_review_model),
+    ] {
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            app.insert(key, value);
+        }
     }
     app.insert("user_name", request.user_name);
     json!({ "app": app, "executable": request.executable, "home": request.home }).to_string()
