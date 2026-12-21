@@ -18,9 +18,10 @@ use super::list_tee::TeeHandle;
 use super::session_pages::PageRow;
 use super::*;
 use cmux_json::JsonSet as _;
+#[cfg(test)]
+pub(crate) use control_bus::is_control_event;
 pub(crate) use control_bus::{
-    ControlBus, STREAM_TELL_EVERY, StreamedRows, is_control_event, reaches_other_rows,
-    streamed_chunk,
+    ControlBus, STREAM_TELL_EVERY, StreamedRows, reaches_other_rows, streamed_chunk,
 };
 use std::collections::HashSet;
 #[cfg(test)]
