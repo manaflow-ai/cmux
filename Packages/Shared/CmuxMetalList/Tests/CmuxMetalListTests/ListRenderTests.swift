@@ -23,6 +23,8 @@ final class GoldenRowPresenter: ListRowPresenter {
     static let dotColor = ListColor(hex: 0x0A84FF)
     let ink: ListColor
     let font = CTFontCreateUIFontForLanguage(.system, 13, nil)!
+    /// The text's left end, points (the offset sweep moves it by fractions of a pixel).
+    var textX: CGFloat = GoldenRowPresenter.textOrigin.x
 
     init(ink: ListColor = ListColor(hex: 0x1C1C1E)) { self.ink = ink }
 
@@ -30,7 +32,7 @@ final class GoldenRowPresenter: ListRowPresenter {
         builder.rect(Self.card, fill: Self.cardColor, radius: 6)
         builder.rect(Self.dot, fill: Self.dotColor, radius: 4)
         let line = builder.line(Self.text, font: font, maxWidth: Self.textWidth)
-        builder.text(line, at: Self.textOrigin, color: ink)
+        builder.text(line, at: CGPoint(x: textX, y: Self.textOrigin.y), color: ink)
         return 44
     }
 }
@@ -179,7 +181,7 @@ func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: 
     context.setShouldSubpixelPositionFonts(true)
     context.setAllowsFontSubpixelQuantization(quantize)
     context.setShouldSubpixelQuantizeFonts(quantize)
-    context.textPosition = CGPoint(x: GoldenRowPresenter.textOrigin.x, y: 44 - GoldenRowPresenter.textOrigin.y)
+    context.textPosition = CGPoint(x: presenter.textX, y: 44 - GoldenRowPresenter.textOrigin.y)
     CTLineDraw(line, context)
     return context.makeImage()!
 }
@@ -270,6 +272,32 @@ func goldenMatchesThisOS() -> Bool {
                 print("METALLIST-GOLDEN \(name) mean=\(againstGolden.mean) max=\(againstGolden.max)")
                 #expect(againstGolden.mean < 0.5)
             }
+        }
+    }
+
+    /// Text lands on the pixels CoreGraphics' own drawing puts it on at every fraction of a pixel: the row's text
+    /// moved by k/128 pixel for every k, at 2x and 3x, against CoreGraphics drawing it at the same place.
+    @MainActor @Test func textLandsOnThePlatformsPixelsAtEveryOffset() throws {
+        for scale in [CGFloat(2), 3] {
+            let presenter = GoldenRowPresenter()
+            let surface = try #require(ListSurface(presenter: presenter, motion: .none, scale: scale))
+            surface.engine.backgroundLayout = false
+            surface.fontSmoothing = false
+            surface.backgroundColor = .white
+            surface.engine.setViewport(width: 240, height: 44, scale: scale)
+            surface.engine.apply(ListSnapshot(sections: [ListSection(id: "s", rows: [ListRow(id: "golden", content: 0)])]),
+                                 animated: false)
+            var off: [String] = []
+            for k in 0..<128 {
+                presenter.textX = GoldenRowPresenter.textOrigin.x + CGFloat(k) / (128 * scale)
+                surface.engine.invalidateAllRows()
+                let frame = surface.engine.frame(at: Double(k + 1))
+                let metal = try #require(surface.renderImage(frame))
+                let result = diff(pixels(metal), pixels(referenceImage(presenter, scale: scale, smoothing: false)))
+                if result.over32 > 0 { off.append("\(k)/128:\(result.max)") }
+            }
+            print("METALLIST-SWEEP @\(Int(scale))x offsets that differ: \(off.count) \(off.prefix(40).joined(separator: " "))")
+            #expect(off.isEmpty, "text differs from CoreGraphics at \(off.count) of 128 offsets at \(scale)x")
         }
     }
 
