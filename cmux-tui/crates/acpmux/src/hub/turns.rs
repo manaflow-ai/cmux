@@ -283,8 +283,7 @@ impl Hub {
             || review_held
             || prompt_held
             || codex_held
-            || persons_held
-            || Hub::agy_reply_streaming_held(session, opts.send_now, opts.steer_only);
+            || persons_held;
         let steer_now =
             steer && running.is_some() && session.steering.load(Ordering::SeqCst) && !held_back;
         if steer && opts.steer_only && !steer_now {

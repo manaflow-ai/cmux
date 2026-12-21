@@ -241,19 +241,26 @@ fn fake_agy() -> &'static str {
 }
 
 fn agy_daemon(tag: &str) -> Daemon {
+    agy_daemon_with_env(tag, &[])
+}
+
+fn agy_daemon_with_env(tag: &str, extra_env: &[(&str, &str)]) -> Daemon {
     let mut daemon = Daemon::with_env(tag, "approve-all", &[]);
     daemon.sigterm();
     let record = daemon.home.join("agy-record");
     let logs = daemon.home.join("agy-logs");
-    let argv = vec![
+    let mut argv = vec![
         "/usr/bin/env".to_owned(),
         format!("FAKE_AGY_RECORD={}", record.display()),
         format!("FAKE_AGY_LOGS={}", logs.display()),
         "FAKE_AGY_NO_LOG=1".to_owned(),
         "FAKE_AGY_STEER=1".to_owned(),
-        "python3".to_owned(),
-        fake_agy().to_owned(),
     ];
+    for (k, v) in extra_env {
+        argv.push(format!("{k}={v}"));
+    }
+    argv.push("python3".to_owned());
+    argv.push(fake_agy().to_owned());
     std::fs::write(
         daemon.home.join("config.json"),
         json!({
@@ -555,5 +562,82 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
         steer_reads,
         vec!["p-steer-to-1", "p-steer-to-2"],
         "graceful takeover must preserve adopted steer promptId and emit steer_read once per handoff"
+    );
+}
+
+/// Default mid-stream steer (`_meta.acpmux.steer: true`, no `sendNow`) over daemon RPC must steer
+/// immediately into `agy acp` (no `queued` event) while keeping the in-flight streaming sentence in
+/// one unbroken `reply_segment` and deferring `steer_read` until `cuts_reply`.
+#[tokio::test]
+async fn antigravity_default_mid_stream_steer_steers_and_keeps_reply_unbroken() {
+    let daemon = agy_daemon_with_env(
+        "agy-midstream-steer",
+        &[("FAKE_AGY_STREAM_MODE", "midstream_handoff")],
+    );
+    let session = new_session(&daemon).await;
+
+    let mut base = daemon.rpc().await;
+    base.send(
+        "session/prompt",
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
+    )
+    .await;
+    daemon.wait_event(&session, "first streaming chunk", |e| {
+        e["kind"] == "agent_message_chunk"
+            && e["msg"]
+                .pointer("/params/update/content/text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("0 µs guest CPU over"))
+    });
+
+    let mut steer = daemon.rpc().await;
+    steer
+        .send(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{"type": "text", "text": "Annotation 1"}],
+                "_meta": {"acpmux": {"steer": true, "promptId": "p-midstream-steer"}}
+            }),
+        )
+        .await;
+    let ended = wait_turn_result(&daemon, &session);
+    assert_eq!(ended.len(), 1, "expected a single turn_result: {ended:#?}");
+    assert_eq!(ended[0]["msg"]["status"], "completed", "{:#?}", ended[0]);
+
+    let queued = kind_events(&daemon, &session, "queued");
+    assert!(queued.is_empty(), "default mid-stream steer must not queue: {queued:#?}");
+
+    let events = daemon.events(&session);
+    let chunks: Vec<(u64, String)> = events
+        .iter()
+        .filter(|e| e["dir"] == "in" && e["kind"] == "agent_message_chunk")
+        .map(|e| {
+            let seq = e["seq"].as_u64().unwrap();
+            let seg = e["msg"]
+                .pointer("/params/_meta/acpmux/segment")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            (seq, seg)
+        })
+        .collect();
+    let steer_reads: Vec<(u64, String)> = kind_events(&daemon, &session, "steer_read")
+        .into_iter()
+        .map(|e| {
+            (e["seq"].as_u64().unwrap(), e["msg"]["promptId"].as_str().unwrap_or("").to_owned())
+        })
+        .collect();
+    assert_eq!(chunks.len(), 3, "expected 2 pre-cut chunks + 1 post-cut chunk: {chunks:#?}");
+    assert_eq!(
+        chunks[0].1, chunks[1].1,
+        "in-flight sentence tail must keep the same reply_segment: {chunks:#?}"
+    );
+    assert_ne!(chunks[1].1, chunks[2].1, "post-cut steer reply must start a fresh reply_segment");
+    assert_eq!(steer_reads.len(), 1, "expected one deferred steer_read: {steer_reads:#?}");
+    assert_eq!(steer_reads[0].1, "p-midstream-steer");
+    assert!(
+        chunks[1].0 < steer_reads[0].0 && steer_reads[0].0 < chunks[2].0,
+        "deferred steer_read must land after sentence tail and before steer reply: {chunks:#?} {steer_reads:#?}"
     );
 }
