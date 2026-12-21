@@ -13,9 +13,7 @@
 //!   a session-only plugin named `cmux` (`--plugin-dir`) with the compiled-in skills from `skills/`, written
 //!   once per content hash under `<ACPMUX_HOME>/agent-tools/`. `agent_guidance.rs` also adds the person's
 //!   own skills as a `cmux-user` plugin when `agents.guidance.userSkills` is on.
-//!   Only the skill descriptions reach the prompt (progressive disclosure).
-//!   Each embedded skill file is covered by scripts/cmux-next/cmux-tui-tree-inputs.txt
-//!   (checked by scripts/ci/check_cmux_tui_tree_inputs.py).
+//!   Only skill descriptions reach the prompt; each file is covered by cmux-tui-tree-inputs.txt.
 //! - Computer Use (`computer_use/mcp.rs`): every session gets
 //!   `acpmux computer-use-mcp` (server `cmux-computer-use`), whatever
 //!   `computerUse.mode` says: tools are fixed when a chat spawns, and Computer
@@ -1601,14 +1599,6 @@ impl AgentTools {
     /// servers are final (after `scoped` and `without_off`, before `folded`). Each set of
     /// skills is its own content-hashed folder next to the full one; the chat skill stays
     /// in or out as the full folder has it. A folder that cannot be written keeps the full one.
-    /// Drop cmux's built-in skills plugin when `agents.guidance.claude` is off.
-    pub fn for_claude_guidance(mut self) -> Self {
-        if !guidance::Switches::current().claude {
-            self.plugin_dir = None;
-        }
-        self
-    }
-
     pub fn fit_skills(mut self) -> Self {
         let Some(dir) = &self.plugin_dir else { return self };
         if SKILL_FILES.iter().all(|(p, _)| self.lists_skill(skill_of(p))) {
