@@ -89,6 +89,8 @@ jobs:
           fi
 
   remote-daemon-tests:
+    # A pull request into feat-cmux-next runs remote-daemon-packaging (ci/steps.toml) and remote-daemon-behavior (ci/steps.d/) instead.
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     needs: remote-daemon-admission
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15

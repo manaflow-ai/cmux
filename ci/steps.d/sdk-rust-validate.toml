@@ -1,0 +1,30 @@
+# Rust SDK crate (cmux-tui/bindings/rust) unit and doc tests + published SDK version alignment.
+# Runs directly in the step-table linux job on PRs touching the Rust SDK bindings.
+[step.sdk-rust-validate]
+job = "linux"
+# reads_diff = false: pure-tree cargo test --locked -p cmux-sdk and SDK version check; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 300
+title = "cmux-tui Rust SDK crate tests"
+about = "cargo test --locked -p cmux-sdk and check-versions.py --published-only (cmux-tui/bindings/rust)"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/sdk-rust-validate.toml",
+  "cmux-tui/bindings/rust/**",
+  "cmux-tui/bindings/check-versions.py",
+  "scripts/ci/cargo-mem-env.sh",
+  ".github/workflows/sdk-publish-crates.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+root="$PWD"
+python3 cmux-tui/bindings/check-versions.py --published-only
+source "$root/scripts/ci/cargo-mem-env.sh"
+export CARGO_TERM_COLOR=never
+(cd "$root/cmux-tui" && cargo test --locked -p cmux-sdk)
+'''
