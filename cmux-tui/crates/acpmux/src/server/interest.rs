@@ -73,17 +73,18 @@ impl TargetList {
             match self {
                 Self::Inline { buf, len } => {
                     if dedup
-                        && buf[..*len]
+                        && buf
                             .iter()
+                            .take(*len)
                             .any(|existing| existing.as_ref().is_some_and(|e| e.id == inbox.id))
                     {
                         continue;
                     }
-                    if *len < INLINE_TARGETS {
-                        buf[*len] = Some(Arc::clone(inbox));
-                        *len += 1;
+                    if let Some(slot) = buf.get_mut(*len) {
+                        *slot = Some(Arc::clone(inbox));
+                        *len = len.saturating_add(1);
                     } else {
-                        let mut vec = Vec::with_capacity(INLINE_TARGETS + list.len());
+                        let mut vec = Vec::with_capacity(INLINE_TARGETS.saturating_add(list.len()));
                         for slot in buf.iter_mut() {
                             if let Some(existing) = slot.take() {
                                 vec.push(existing);
@@ -124,7 +125,7 @@ impl TargetList {
     fn for_each(self, mut f: impl FnMut(Arc<Inbox>)) {
         match self {
             Self::Inline { mut buf, len } => {
-                for slot in &mut buf[..len] {
+                for slot in buf.iter_mut().take(len) {
                     if let Some(inbox) = slot.take() {
                         f(inbox);
                     }
@@ -287,7 +288,7 @@ impl Router {
 
     /// A new connection's inbox, hearing nothing until it attaches, watches or opens chats.
     pub(crate) fn inbox(&self) -> Arc<Inbox> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         let inbox = Arc::new(Inbox {
             id,
             capacity: self.capacity,
@@ -306,23 +307,23 @@ impl Router {
     /// `broadcast(ev)`. Concurrent senders never serialize on `routes`, and slow/contended inbox
     /// pushes or broadcasts never block attach/detach/watch updates.
     pub(crate) fn send<R>(&self, ev: HubEvent, broadcast: impl FnOnce(HubEvent) -> R) -> R {
-        let send = self.sends.fetch_add(1, Ordering::Relaxed) + 1;
+        let send = self.sends.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         let targets = {
             let routes = read_lock(&self.routes);
             let mut targets = TargetList::new();
-            let mut sources = 0u8;
+            let mut has_source = false;
             if let Some(attached) = routes.by_session.get(ev.session_id.as_str())
                 && !attached.is_empty()
             {
                 targets.extend_source(attached, false);
-                sources += 1;
+                has_source = true;
             }
             if !routes.watchers.is_empty() && watch_hears(&ev) {
-                targets.extend_source(&routes.watchers, sources > 0);
-                sources += 1;
+                targets.extend_source(&routes.watchers, has_source);
+                has_source = true;
             }
             if !routes.activity.is_empty() && activity_hears(&ev) {
-                targets.extend_source(&routes.activity, sources > 0);
+                targets.extend_source(&routes.activity, has_source);
             }
             targets.finish()
         };

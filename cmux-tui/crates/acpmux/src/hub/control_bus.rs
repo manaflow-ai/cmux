@@ -1,5 +1,6 @@
 //! Control-plane event broadcast bus and streaming-row classification helpers for `list_guard`.
 
+#[cfg(test)]
 use super::Events;
 use crate::hub::HubEvent;
 use std::collections::{HashMap, HashSet};
