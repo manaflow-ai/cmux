@@ -156,6 +156,13 @@ public final class RemoteLayerPanes {
         return count
     }
 
+    /// A helper's notification as cmux posts it: its title (its name when it gave none), and its name above its body, as
+    /// a web notification names its site.
+    public nonisolated static func notification(name: String, title: String, body: String) -> (title: String, body: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines), body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (title.isEmpty ? name : title, body.isEmpty ? name : "\(name)\n\(body)")
+    }
+
     /// The badges of all tabs, added per helper path (``RemoteLayerBadges``): again after each change or close.
     func countBadges() {
         badges.byPath = Self.badgesByPath(sessions.values.map { ($0.source?.launchPath, $0.badge) })

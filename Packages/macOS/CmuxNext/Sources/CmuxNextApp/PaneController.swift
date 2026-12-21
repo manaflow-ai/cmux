@@ -332,9 +332,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
             item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
-        }
-        // A page tab's own count: a helper app's badge (PROTOCOL.md, "Notifications and badges").
-        if tab.page != nil { item.contentBadgeCount = services.pages.badgeCount(ofStoreTab: tab) }
+        }; if tab.page != nil { item.contentBadgeCount = services.pages.badgeCount(ofStoreTab: tab) } // a helper app's badge
         // `tabs.shellIconTheme` machine: a shell tab draws its machine's icon (a remote terminal's: the machine it runs on).
         let shellMachine = tab.kind == .remoteTerminal ? tab.remote.flatMap { services.machines.daemon(session: $0.sessionID)?.machineID } : daemon.machineID
         item.applyShellIconTheme(DesignSettings.shared.tabShellIconTheme, machineIcon: shellMachine.flatMap { services.machines.shellTabIcon(machine: $0) })

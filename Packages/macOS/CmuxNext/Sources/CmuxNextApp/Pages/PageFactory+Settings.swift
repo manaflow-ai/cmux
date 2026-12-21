@@ -48,10 +48,7 @@ extension PageFactory {
     private func configureSettingsHarnesses(provider: SettingsPageProvider, harnesses: SettingsHarnesses) { (provider.accountsState, provider.accountsRun) = services.accounts.github.accountsPage(services.accounts.model, agentKeys: services.accounts.agentKeys, signIn: harnesses)
         provider.harnessesState = { harnesses.state }
         // A helper's badge changed: Settings > Helper Apps reads its rows again (PROTOCOL.md, "Notifications and badges").
-        provider.helperBadges = { [weak services] in
-            let badges = (services?.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.badges.byPath ?? [:]
-            return .object(badges.mapValues { .number(Double($0)) })
-        }
+        provider.helperBadges = { [weak services] in .object(((services?.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.badges.byPath ?? [:]).mapValues { .number(Double($0)) }) }
         provider.harnessesRun = { params, context in try await harnesses.run(params, context: context) } }
     private func configureSettingsModels(provider: SettingsPageProvider, settings: SettingsController, native: AppPageNativeProvider, harnesses: SettingsHarnesses) { var returnFromModelSignIn: [String: @MainActor () -> Void] = [:]
         let opened: @MainActor (String, @escaping @MainActor () -> Void) -> Void = { owner, back in returnFromModelSignIn.updateValue(back, forKey: owner)?() }

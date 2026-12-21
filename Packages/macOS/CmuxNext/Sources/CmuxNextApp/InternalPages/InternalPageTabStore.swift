@@ -113,16 +113,11 @@ final class InternalPageTabStore {
     func stripItem(_ key: String) -> StripTabItem {
         let page = LocalPageTab.page(of: key), provider = page.flatMap { providers[$0] }
         var item = StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
-                                icon: Self.tabIcon(provider, key: key), isBusy: false)
-        item.contentBadgeCount = provider?.badgeCount(for: key)
-        return item
+                                icon: Self.tabIcon(provider, key: key), isBusy: false); item.contentBadgeCount = provider?.badgeCount(for: key); return item
     }
 
     /// The count store page tab `tab`'s content shows (a helper app's badge), nil for none.
-    func badgeCount(ofStoreTab tab: TabModel) -> Int? {
-        guard let key = shownKey(tab), let page = tab.page.map(InternalPageID.init(rawValue:)) else { return nil }
-        return providers[page]?.badgeCount(for: key)
-    }
+    func badgeCount(ofStoreTab tab: TabModel) -> Int? { shownKey(tab).flatMap { key in tab.page.flatMap { providers[InternalPageID(rawValue: $0)]?.badgeCount(for: key) } } }
 
     /// The one name of a page tab: what its page shows now (a followed link, a renamed file), else what its
     /// route names (restored, not shown yet); a path route never reads as the viewer's kind ("Markdown").

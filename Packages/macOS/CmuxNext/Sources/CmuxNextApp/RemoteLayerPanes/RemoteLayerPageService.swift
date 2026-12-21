@@ -23,9 +23,12 @@ final class RemoteLayerPageService: InternalPageProvider {
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
                                  ownCode: .of(.main))
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
-        // A helper's notification goes the way `cmux notify` does, on its tab (PROTOCOL.md, "Notifications and badges").
+        // A helper's notification goes the way `cmux notify` does, on its tab, on the daemon that holds it (PROTOCOL.md,
+        // "Notifications and badges"); the session posts none from a build in Preview. No rate limit: the person's own app.
         panes.onNotify = { [weak services] key, name, title, body in
-            services?.notifications.postHelperNotification(key: key, name: name, title: title, body: body)
+            guard let services else { return }; let pane = services.paneController(showingTab: key), note = RemoteLayerPanes.notification(name: name, title: title, body: body)
+            let surface = pane.flatMap { pane in services.pages.stripID(showing: key, in: pane).flatMap(pane.tab) }?.surface
+            (pane?.daemon ?? services.daemon).send("helper notification") { _ = try await $0.notify(title: note.title, body: note.body, surface: surface, source: "cli") }
         }
         // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
         panes.storeTabID = { [weak services] key in

@@ -83,3 +83,18 @@ struct RemoteLayerPaneAttentionTests {
         #expect(none.first?["badge"] as? Int == 0)
     }
 }
+
+/// A helper's notification as cmux posts it: its title, else its name; its name above its body.
+@Suite struct RemoteLayerHelperNotificationTextTests {
+    @Test func theNameLeadsTheBody() {
+        let note = RemoteLayerPanes.notification(name: "Clock", title: "Timer done", body: "Tea is ready")
+        #expect(note.title == "Timer done")
+        #expect(note.body == "Clock\nTea is ready")
+    }
+
+    @Test func anEmptyTitleOrBodyFallsBackToTheName() {
+        let note = RemoteLayerPanes.notification(name: "Clock", title: "  ", body: "\n")
+        #expect(note.title == "Clock")
+        #expect(note.body == "Clock")
+    }
+}
