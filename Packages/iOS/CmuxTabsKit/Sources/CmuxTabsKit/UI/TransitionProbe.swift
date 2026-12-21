@@ -44,8 +44,9 @@ enum TransitionProbe {
 
     /// After dispatch: each touch that went down or lifted, with the view it was given (the window's
     /// hit test) and the zoom's phase, one line each in `Documents/tabs-touches.jsonl`. The bench
-    /// reads them to tell a tap the grid took from one a page under it took.
-    fileprivate static func dispatched(_ event: UIEvent) {
+    /// reads them to tell a tap the grid took from one a page under it took. `arrived`: when the
+    /// event reached the app (`t` is the touch's own time), and `dispatchMs` the dispatch's length.
+    fileprivate static func dispatched(_ event: UIEvent, arrived: Double) {
         guard event.type == .touches, let touches = event.allTouches else { return }
         for touch in touches where touch.phase == .began || touch.phase == .ended {
             var chain: [String] = []
@@ -56,6 +57,8 @@ enum TransitionProbe {
             }
             let point = touch.location(in: touch.window)
             let row: [String: Any] = ["touch": touch.phase == .began ? "down" : "up", "t": (touch.timestamp * 1000).rounded() / 1000,
+                                      "arrived": (arrived * 1000).rounded() / 1000,
+                                      "dispatchMs": ((CACurrentMediaTime() - arrived) * 10000).rounded() / 10,
                                       "x": Int(point.x), "y": Int(point.y), "view": chain, "zoom": zoomPhase,
                                       "recognizers": (touch.gestureRecognizers ?? []).filter { $0.state != .possible && $0.state != .failed }
                                           .map { String(describing: type(of: $0)) }]
@@ -109,6 +112,8 @@ enum TransitionProbe {
         var load = [0.0, 0.0, 0.0]
         if getloadavg(&load, 3) == 3 { row["hostLoad"] = (load[0] * 10).rounded() / 10 }
         row["hostCores"] = ProcessInfo.processInfo.activeProcessorCount
+        // On the touch log's clock: the transition began about `durationMs` before this.
+        row["writtenAt"] = (CACurrentMediaTime() * 1000).rounded() / 1000
         guard let merged = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
               let line = String(data: merged, encoding: .utf8) else { return }
         print("TABZOOM_FRAMES \(line)")
@@ -129,9 +134,10 @@ extension UIApplication {
     /// Swapped with `sendEvent(_:)` by `TransitionProbe.install()`: notes a lifting touch's
     /// time, then dispatches the event.
     @objc dynamic func cmuxTabsProbe_sendEvent(_ event: UIEvent) {
+        let arrived = CACurrentMediaTime()
         MainActor.assumeIsolated { TransitionProbe.touches(event) }
         cmuxTabsProbe_sendEvent(event)
-        MainActor.assumeIsolated { TransitionProbe.dispatched(event) }
+        MainActor.assumeIsolated { TransitionProbe.dispatched(event, arrived: arrived) }
     }
 }
 
