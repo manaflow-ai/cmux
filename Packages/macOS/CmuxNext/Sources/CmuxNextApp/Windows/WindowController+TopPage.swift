@@ -2,18 +2,17 @@ import AppKit
 import CmuxNextDaemon
 
 extension WindowController {
-    /// Shows top page `route` in the content area (TOP-SECTION-ITEMS-ARE-PAGES).
-    /// The shown workspace parks and stays mounted, so selecting a workspace
-    /// swaps it back in the same frame. False when no provider serves the route.
+    /// Shows top page `route` in the content area (TOP-SECTION-ITEMS-ARE-PAGES):
+    /// the shown workspace parks and stays mounted, `state.workspaceID` stays,
+    /// so selecting a workspace swaps it back in the same frame. One
+    /// synchronous swap, like a workspace switch. False when no provider
+    /// serves the route (the window then shows its workspace).
     @discardableResult
     func showTopPage(_ route: TopPageRoute) -> Bool {
         guard let view = topPages.view(for: route, in: self) else { return false }
         if root.content === view { return true }
         parkContentForPage()
         root.show(view)
-        if route == .home, let home = services.home.homeWorkspace, state.workspaceID == home.id {
-            services.machines.daemon(forWorkspace: home.id)?.focusWorkspace(home.resourceID)
-        }
         // Pages draw in the room theme (the window's own scope).
         themeScope.show(nil)
         root.titlebar.title = topPages.title(for: route)
@@ -32,8 +31,9 @@ extension WindowController {
         return showTopPage(.home)
     }
 
-    /// The content of the workspace this window names, shown or parked under a
-    /// top page. A tab opened behind the page lands there.
+    /// The content of the workspace this window names: the shown one, else
+    /// the parked one under a top page (a tab opened behind the page lands
+    /// there).
     var workspaceContent: WorkspaceContentController? {
         content ?? state.workspaceID.flatMap { parked[$0] }
     }
