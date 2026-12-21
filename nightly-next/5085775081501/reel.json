@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "build": "5085775081501",
+  "notes": "notes/5085775081501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87664,
+      "title": "cmux-native-pane: trigger on helper app, helper SDK, embed as a tab",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87509,
+      "title": "build(rust): trim tokio, axum, futures-util, hyper, regex, and chrono default features across 12 crates (wave 37)",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87509/hv-b58343b8424d-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86809,
+      "title": "Let people and admins require Developer ID signing for pane helpers",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86809/hv-61dc619e12bf-flow-after.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    }
+  ]
+}
