@@ -3280,6 +3280,270 @@
         }
       }
     },
+    "remoteLayer.blocked.notAllowedSource": {
+      "comment": "Title of a pane status card when Helpers: Allowed Sources requires Developer ID code. %@ is the helper name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "value": "%@ is blocked by helper trust settings",
+            "state": "translated"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "value": "حظرت إعدادات الثقة بالتطبيقات المساعدة تشغيل %@",
+            "state": "translated"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "value": "Postavke povjerenja za pomoćne aplikacije blokiraju %@",
+            "state": "translated"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "value": "%@ er blokeret af tillidsindstillingerne for hjælpeprogrammer",
+            "state": "translated"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "value": "Die Vertrauenseinstellungen für Hilfsprogramme blockieren %@",
+            "state": "translated"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "value": "Los ajustes de confianza de las aplicaciones auxiliares bloquean %@",
+            "state": "translated"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "value": "Les réglages de confiance des applications auxiliaires bloquent %@",
+            "state": "translated"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "value": "Le impostazioni di attendibilità delle app ausiliarie bloccano %@",
+            "state": "translated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "value": "ヘルパーの信頼設定により %@ はブロックされました",
+            "state": "translated"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "value": "ការកំណត់ទំនុកចិត្តលើកម្មវិធីជំនួយបានរារាំង %@",
+            "state": "translated"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "value": "도우미 신뢰 설정에 따라 %@ 실행이 차단됨",
+            "state": "translated"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "value": "Tillitinnstillingene for hjelpeprogrammer blokkerer %@",
+            "state": "translated"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "value": "Ustawienia zaufania aplikacji pomocniczych blokują %@",
+            "state": "translated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "value": "Os ajustes de confiança dos apps auxiliares bloqueiam %@",
+            "state": "translated"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "value": "Настройки доверия к вспомогательным приложениям блокируют %@",
+            "state": "translated"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "value": "การตั้งค่าความเชื่อถือแอปตัวช่วยปิดกั้น %@",
+            "state": "translated"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "value": "Yardımcı uygulama güven ayarları %@ uygulamasını engelliyor",
+            "state": "translated"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "value": "Налаштування довіри до допоміжних програм блокують %@",
+            "state": "translated"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "value": "Cài đặt tin cậy ứng dụng trợ giúp đã chặn %@",
+            "state": "translated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "value": "辅助程序信任设置已阻止 %@",
+            "state": "translated"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "value": "輔助程式信任設定已阻擋 %@",
+            "state": "translated"
+          }
+        }
+      }
+    },
+    "remoteLayer.blocked.notAllowedSourceDetail": {
+      "comment": "Detail of a pane status card when Helpers: Allowed Sources requires Developer ID and sealed code.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "value": "Only sealed helpers signed with Developer ID can run.",
+            "state": "translated"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "value": "لا يمكن تشغيل سوى التطبيقات المساعدة المختومة والموقّعة باستخدام Developer ID.",
+            "state": "translated"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "value": "Mogu se pokrenuti samo zapečaćene pomoćne aplikacije potpisane certifikatom Developer ID.",
+            "state": "translated"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "value": "Kun forseglede hjælpeprogrammer signeret med Developer ID kan køre.",
+            "state": "translated"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "value": "Nur versiegelte, mit Developer ID signierte Hilfsprogramme können ausgeführt werden.",
+            "state": "translated"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "value": "Solo pueden ejecutarse aplicaciones auxiliares selladas y firmadas con Developer ID.",
+            "state": "translated"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "value": "Seules les applications auxiliaires scellées et signées avec Developer ID peuvent s’exécuter.",
+            "state": "translated"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "value": "Possono essere eseguite solo le app ausiliarie sigillate e firmate con Developer ID.",
+            "state": "translated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "value": "Developer ID で署名され、封印されたヘルパーのみ実行できます。",
+            "state": "translated"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "value": "មានតែកម្មវិធីជំនួយដែលបានបិទត្រា និងចុះហត្ថលេខាដោយ Developer ID ប៉ុណ្ណោះដែលអាចដំណើរការ។",
+            "state": "translated"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "value": "Developer ID로 서명되고 봉인된 도우미만 실행할 수 있습니다.",
+            "state": "translated"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "value": "Bare forseglede hjelpeprogrammer signert med Developer ID kan kjøre.",
+            "state": "translated"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "value": "Można uruchamiać tylko zapieczętowane aplikacje pomocnicze podpisane certyfikatem Developer ID.",
+            "state": "translated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "value": "Apenas apps auxiliares selados e assinados com Developer ID podem ser executados.",
+            "state": "translated"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "value": "Можно запускать только вспомогательные приложения с защищённым кодом и подписью Developer ID.",
+            "state": "translated"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "value": "เรียกใช้ได้เฉพาะแอปตัวช่วยที่ปิดผนึกและลงนามด้วย Developer ID เท่านั้น",
+            "state": "translated"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "value": "Yalnızca mühürlenmiş ve Developer ID ile imzalanmış yardımcı uygulamalar çalışabilir.",
+            "state": "translated"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "value": "Можна запускати лише допоміжні програми із захищеним кодом і підписом Developer ID.",
+            "state": "translated"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "value": "Chỉ có thể chạy ứng dụng trợ giúp đã niêm phong và ký bằng Developer ID.",
+            "state": "translated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "value": "只能运行已封印且使用 Developer ID 签名的辅助程序。",
+            "state": "translated"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "value": "只能執行已封印且使用 Developer ID 簽署的輔助程式。",
+            "state": "translated"
+          }
+        }
+      }
+    },
     "remoteLayer.blocked.showOnce": {
       "comment": "Button on that card: asks, on cmux's approval card, to show the helper for this one start.",
       "extractionState": "manual",

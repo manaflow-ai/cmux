@@ -221,4 +221,16 @@ struct RemoteLayerOpenableTests {
             "/Users/x/Library/Application Support/cmux-next/builds/"))
         #expect(RemoteLayerPanes.helpersFolder(build: tagged, applicationSupport: support).lastPathComponent == "helpers")
     }
+
+    /// When cmux cannot read its own signature, a team-less file named as the sample is not cmux's own: no team on
+    /// either side is not the app's team.
+    @Test func withNoAppSignerATeamlessSampleIsNotOwnCode() throws {
+        var sample = try RemoteLayerCode.file(Self.signed).get().signer
+        sample.identifier = RemoteLayerOwnCode.sampleIdentifier
+        sample.teamID = nil
+        #expect(!RemoteLayerOwnCode.sampleSigner(sample, app: nil))
+        var app = sample
+        app.identifier = "com.cmuxterm.app"
+        #expect(RemoteLayerOwnCode.sampleSigner(sample, app: app))
+    }
 }
