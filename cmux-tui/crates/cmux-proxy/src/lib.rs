@@ -8,9 +8,9 @@
 //!   environment elsewhere), with `CONNECT` or SOCKS5, so a network whose only
 //!   way out is its proxy still links. Loopback, link-local and tailnet
 //!   addresses are never proxied.
-//! - [`tls`]: TLS verifies against the OS trust store, so a network that
+//! - `tls` (`net`): TLS verifies against the OS trust store, so a network that
 //!   inspects TLS with a company root an MDM profile installed still links,
-//!   and [`tls::inspected`] (or [`tls::chain_inspected`] for a connection on
+//!   and `tls::inspected` (or `tls::chain_inspected` for a connection on
 //!   another trust) tells such a path apart (telemetry only).
 //!
 //! The outer TLS is never what authenticates the far end: the WireGuard,
@@ -20,19 +20,24 @@
 //! Moved from `cmux-mobile-link`'s `egress` module (cmux#53160), which
 //! re-exports it and keeps the link's WebSocket and gated HTTP client.
 
-#[cfg(target_vendor = "apple")]
+#[cfg(all(feature = "net", target_vendor = "apple"))]
 mod apple;
 pub mod proxy;
+#[cfg(feature = "net")]
 pub mod tls;
 
+#[cfg(feature = "net")]
 use std::time::Duration;
 
+#[cfg(feature = "net")]
 use tokio::net::TcpStream;
 
 pub use proxy::{Credentials, Hop, ProxyConfig, ProxyServer};
+#[cfg(feature = "net")]
 pub use tls::TlsTrust;
 
 /// How one connection leaves this device.
+#[cfg(feature = "net")]
 #[derive(Debug, Clone, Default)]
 pub struct Egress {
     pub proxy: ProxyConfig,
@@ -80,6 +85,7 @@ impl EgressError {
 
     /// The more telling of two failures (a proxy's refusal over a network
     /// error).
+    #[cfg(feature = "net")]
     fn rank(&self) -> u8 {
         match self {
             Self::Io(_) => 0,
@@ -95,6 +101,7 @@ impl EgressError {
 /// The network changed: the next connection asks the system for its proxy
 /// again (not the 30 s cached answer of the old network), and what was
 /// learned about TLS inspection on the old network is dropped.
+#[cfg(feature = "net")]
 pub fn network_changed() {
     proxy::forget();
     tls::forget_inspected();
@@ -106,7 +113,7 @@ pub fn network_changed() {
 static SEEN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// A link connection (signaling, the relay, TURN over TLS) went out on `path`
-/// (every [`connect_tls`] notes its own).
+/// (every `connect_tls` notes its own).
 pub fn note(path: PathKind) {
     let rank = match path {
         PathKind::Direct => 0,
@@ -127,6 +134,7 @@ pub fn seen() -> Option<PathKind> {
 }
 
 /// Bound on each hop's TCP connect and proxy handshake.
+#[cfg(feature = "net")]
 const HOP_WAIT: Duration = Duration::from_secs(10);
 
 /// How a connection went out.
@@ -140,6 +148,7 @@ pub enum Via {
 /// `https` URL): through the first hop of the proxy settings that connects,
 /// in order. The destination's name goes to the proxy unresolved (a proxy-only
 /// network often resolves outside names only at its proxy).
+#[cfg(feature = "net")]
 pub async fn connect_tcp(
     host: &str,
     port: u16,
@@ -160,6 +169,7 @@ pub async fn connect_tcp(
 /// [`connect_tcp`] whose direct hop is `direct` (the signaling socket's raced,
 /// remembered dial, `crate::signal_dial`); a proxy hop connects to the proxy
 /// itself as [`connect_tcp`] does.
+#[cfg(feature = "net")]
 pub async fn connect_tcp_with<F, Fut>(
     host: &str,
     port: u16,
@@ -214,6 +224,7 @@ where
     }))
 }
 
+#[cfg(feature = "net")]
 async fn connect_hop(hop: &Hop, host: &str, port: u16) -> Result<TcpStream, EgressError> {
     let tcp = |host: &str, port: u16| {
         let address = proxy::authority(host, port);
@@ -236,6 +247,7 @@ async fn connect_hop(hop: &Hop, host: &str, port: u16) -> Result<TcpStream, Egre
 
 /// A TLS stream to `host:port` the way `egress` says, verified against its
 /// trust for `host`.
+#[cfg(feature = "net")]
 pub async fn connect_tls(
     host: &str,
     port: u16,
@@ -265,6 +277,7 @@ pub enum PathKind {
 
 impl PathKind {
     /// The path a connection to `host` that went out `via` took.
+    #[cfg(feature = "net")]
     pub fn of(via: &Via, host: &str) -> Self {
         if tls::inspected(host) {
             Self::Inspected

@@ -13,10 +13,13 @@ loaded, fixture_env() for an env with another HOME, and the shell helper.
 """
 from __future__ import annotations
 
+import functools
+import multiprocessing
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -45,8 +48,96 @@ print(done.returncode, done.stdout.strip())
 """
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class GlobalConfigOrder(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is GlobalConfigOrder:
+            _run_cases_in_fork_pool(cls)
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = Path(tempfile.mkdtemp(prefix="git-fixture-xdg-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.tmp)], check=False)
         self.home = self.tmp / "home"
@@ -71,7 +162,7 @@ class GlobalConfigOrder(unittest.TestCase):
     def views(self, key: str, env: dict[str, str]) -> dict[str, str]:
         """`EXIT VALUE` of `git config --get KEY`: plain git, then git under each helper."""
         plain = subprocess.run(["git", "config", "--get", key], cwd=self.cwd, env=env, capture_output=True,
-                               text=True, stdin=subprocess.DEVNULL)
+                               text=True, stdin=subprocess.DEVNULL, timeout=60)
         import json
         # fixture_env from a parent whose HOME is elsewhere: the env's own HOME and XDG_CONFIG_HOME must count.
         parent = dict(env, HOME=str(self.tmp / "parent-home"))
@@ -91,6 +182,7 @@ class GlobalConfigOrder(unittest.TestCase):
         for name, seen in views.items():
             self.assertEqual(seen, expected, f"{name} reads {key} differently from plain git: {views}")
 
+    @_fork_case
     def test_gitconfig_wins_over_the_default_xdg_file(self):
         self.write(self.home / ".config/git/config", "[user]\n\tname = from-xdg\n\temail = xdg@example.invalid\n")
         self.write(self.home / ".gitconfig", "[user]\n\tname = from-gitconfig\n")
@@ -98,6 +190,7 @@ class GlobalConfigOrder(unittest.TestCase):
         # A key only the XDG file sets still comes through.
         self.assertAllMatchPlainGit("user.email", self.env, "0 xdg@example.invalid")
 
+    @_fork_case
     def test_xdg_config_home_names_the_xdg_file(self):
         self.write(self.home / ".config/git/config", "[user]\n\tname = from-default-xdg\n")
         self.write(self.tmp / "xdg/git/config", "[user]\n\tname = from-xdg-config-home\n")
@@ -106,10 +199,12 @@ class GlobalConfigOrder(unittest.TestCase):
         self.write(self.home / ".gitconfig", "[user]\n\tname = from-gitconfig\n")
         self.assertAllMatchPlainGit("user.name", env, "0 from-gitconfig")
 
+    @_fork_case
     def test_xdg_config_home_unset_falls_back_to_dot_config(self):
         self.write(self.home / ".config/git/config", "[user]\n\tname = from-default-xdg\n")
         self.assertAllMatchPlainGit("user.name", self.env, "0 from-default-xdg")
 
+    @_fork_case
     def test_neither_file_present(self):
         self.assertAllMatchPlainGit("user.name", self.env, "1")
         # The opt-out is still there under every helper.
@@ -117,11 +212,13 @@ class GlobalConfigOrder(unittest.TestCase):
         self.assertEqual(views.pop("plain git"), "1")
         self.assertEqual(set(views.values()), {"0 false"}, views)
 
+    @_fork_case
     def test_a_files_own_include_still_works(self):
         self.write(self.home / "more.gitconfig", "[user]\n\tname = from-include\n")
         self.write(self.home / ".gitconfig", "[include]\n\tpath = ~/more.gitconfig\n")
         self.assertAllMatchPlainGit("user.name", self.env, "0 from-include")
 
+    @_fork_case
     def test_a_relative_home_counts_from_the_callers_cwd(self):
         """git reads a relative HOME against its cwd; the fixture file's includes must name the same files
         (an [include] path resolves against the fixture file's own folder)."""
@@ -132,12 +229,14 @@ class GlobalConfigOrder(unittest.TestCase):
         self.assertAllMatchPlainGit("user.name", env, "0 from-gitconfig")
         self.assertAllMatchPlainGit("user.email", env, "0 xdg@example.invalid")
 
+    @_fork_case
     def test_a_relative_xdg_config_home_counts_from_the_callers_cwd(self):
         self.write(self.tmp / "xdg/git/config", "[user]\n\tname = from-relative-xdg\n")
         env = dict(self.env, XDG_CONFIG_HOME=os.path.relpath(self.tmp / "xdg", self.cwd))
         self.assertFalse(os.path.isabs(env["XDG_CONFIG_HOME"]))
         self.assertAllMatchPlainGit("user.name", env, "0 from-relative-xdg")
 
+    @_fork_case
     def test_the_shell_helper_prints_the_python_text(self):
         """One rule: the shell helper's GIT_CONFIG_GLOBAL holds what git_fixture_env.py --global-config-text prints."""
         self.write(self.home / ".config/git/config", "[user]\n\tname = from-xdg\n")

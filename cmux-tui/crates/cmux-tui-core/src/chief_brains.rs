@@ -143,6 +143,11 @@ fn config() -> Option<BrainsConfig> {
     }
 }
 
+/// Startup harness assigned by the app before any per-Chief override.
+pub(crate) fn configured_turn_harness() -> Option<String> {
+    config().and_then(|cfg| cfg.app.harness)
+}
+
 /// The Chief home of this daemon's brains config (`home`), when it runs
 /// brains: the default Chief's own brain home, and the root of the others'.
 pub(crate) fn configured_home() -> Option<PathBuf> {
@@ -621,25 +626,6 @@ pub fn start(mux: &Arc<Mux>, socket: &Path) -> Option<ChiefBrains> {
     Some(ChiefBrains { sender, thread: Some(thread), mux: Arc::downgrade(mux) })
 }
 
-/// The engine a Chief's record names (`cmux chief new --harness unii`, the
-/// `chiefs` tool's `harness`), as the brain's starting engine: the
-/// `OPTCHAT_CHIEF_*` values it reads before `MUX_HARNESS` and its defaults.
-/// The brain's own `engine.json` (`cmux chief engine`) still wins, so a
-/// switch made later is not undone at the next start.
-pub(crate) fn record_engine_env(engine: &crate::chief_registry::Engine) -> Vec<(String, String)> {
-    [
-        ("OPTCHAT_CHIEF_HARNESS", &engine.harness),
-        ("OPTCHAT_CHIEF_MODEL", &engine.model),
-        ("OPTCHAT_CHIEF_EFFORT", &engine.effort),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| {
-        let value = value.as_deref()?.trim();
-        (!value.is_empty() && value != "default").then(|| (key.to_owned(), value.to_owned()))
-    })
-    .collect()
-}
-
 /// The record fields the brain renders into its prompt or grant at start.
 fn prompt_key(record: &ChiefRecord) -> String {
     serde_json::json!([
@@ -771,6 +757,10 @@ impl Supervisor {
         let mux_home = brain_home(&self.config.home, &record.id);
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&mux_home)?;
         std::fs::write(mux_home.join("chief-id"), &record.id)?;
+        // Profile edits hot-reload from disk. Keeping the launch profile
+        // in OPTCHAT_CHIEF_* would resurrect it when the person resets a
+        // field to the application default without restarting the brain.
+        record.seed_current(&mux.chiefs().store, &mux_home)?;
         let token = mux.with_conversations(|store| store.mint_agent_token(&record.id))?;
         let token_file = mux_home.join("agent-token");
         let _ = std::fs::remove_file(&token_file);
@@ -797,7 +787,6 @@ impl Supervisor {
                 Some(&record.display_name),
                 &inherited,
             ))
-            .envs(record_engine_env(&record.engine))
             .current_dir(&mux_home)
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone()?)
@@ -944,29 +933,6 @@ fn remove_old_acpmux_homes(home: &Path, acpmux_bin: Option<&Path>) {
         if let Err(error) = std::fs::remove_dir_all(&old) {
             eprintln!("cmux-tui: removing {}: {error}", old.display());
         }
-    }
-}
-
-#[cfg(test)]
-mod record_engine_tests {
-    use super::record_engine_env;
-    use crate::chief_registry::Engine;
-
-    #[test]
-    fn a_record_harness_becomes_the_brains_starting_harness() {
-        let engine =
-            Engine { harness: Some("unii".into()), model: None, effort: Some("default".into()) };
-        assert_eq!(
-            record_engine_env(&engine),
-            vec![("OPTCHAT_CHIEF_HARNESS".to_owned(), "unii".to_owned())]
-        );
-        assert!(record_engine_env(&Engine::default()).is_empty());
-        let full = Engine {
-            harness: Some("codex".into()),
-            model: Some("gpt-5.5".into()),
-            effort: Some("high".into()),
-        };
-        assert_eq!(record_engine_env(&full).len(), 3);
     }
 }
 

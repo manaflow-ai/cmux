@@ -218,3 +218,45 @@ test("a TCP daemon serves only CLI requests, never a web page or a rebound host"
   expect(isCliRequest({ headers: { host: "127.0.0.1:9999" } }, 4100)).toBe(false);
   expect(isCliRequest({ headers: {} }, 4100)).toBe(false);
 });
+
+test("buildGalleryFrameUrl sets gallery/env.ts colorScheme for dark, light, and tinted themes", async () => {
+  const { buildGalleryFrameUrl } = await import("../scripts/visual-proof/daemon");
+  const lightUrl = new URL(
+    buildGalleryFrameUrl(
+      "http://127.0.0.1:4210",
+      "agent-pane.thread-minimap",
+      "src/agent-session/acpmux/threadMinimap/threadMinimap.gallery.ts",
+      "light",
+      "card-markdown",
+    ),
+  );
+  expect(lightUrl.pathname).toBe("/gallery/frame.html");
+  expect(lightUrl.searchParams.get("entry")).toBe("agent-pane.thread-minimap");
+  expect(lightUrl.searchParams.get("variant")).toBe("card-markdown");
+  expect(lightUrl.searchParams.get("colorScheme")).toBe("light");
+  expect(lightUrl.searchParams.get("background")).toBeNull();
+
+  const darkUrl = new URL(
+    buildGalleryFrameUrl(
+      "http://127.0.0.1:4210",
+      "agent-pane.thread-minimap",
+      "src/agent-session/acpmux/threadMinimap/threadMinimap.gallery.ts",
+      "dark",
+      "card-markdown",
+    ),
+  );
+  expect(darkUrl.searchParams.get("colorScheme")).toBe("dark");
+  expect(darkUrl.searchParams.get("background")).toBeNull();
+
+  const tintedUrl = new URL(
+    buildGalleryFrameUrl(
+      "http://127.0.0.1:4210",
+      "agent-pane.thread-minimap",
+      "src/agent-session/acpmux/threadMinimap/threadMinimap.gallery.ts",
+      "tinted",
+    ),
+  );
+  expect(tintedUrl.searchParams.get("colorScheme")).toBe("dark");
+  expect(tintedUrl.searchParams.get("background")).toBe("painting");
+  expect(tintedUrl.searchParams.get("variant")).toBeNull();
+});

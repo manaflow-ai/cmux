@@ -31,7 +31,45 @@ export type SentVideo = {
   poster?: PromptImage;
 };
 
+const NOTE_PREFIX = "Frames from the video ";
 const NOTE_HEAD = /^Frames from the video (.+) \((\d+(?::\d{2}){1,2}), (\d+)×(\d+)\), in order, at: /;
+
+function collectFramedFromText(
+  text: string,
+  row: Pick<AcpmuxRow, "images" | "inlineParts" | "retryAttachments">,
+  seen: Set<string>,
+  framed: SentVideo[],
+  getImages: () => PromptImage[],
+) {
+  let pos = text.indexOf(NOTE_PREFIX);
+  while (pos >= 0) {
+    if (pos === 0 || text.charCodeAt(pos - 1) === 10) {
+      const nl = text.indexOf("\n", pos);
+      const line = nl < 0 ? text.slice(pos) : text.slice(pos, nl);
+      const note = NOTE_HEAD.exec(line);
+      const name = note?.[1];
+      if (note && name && !seen.has(name)) {
+        const path = videoPath(row, name);
+        if (path) {
+          seen.add(name);
+          const posterPrefix = `${name} frame at `;
+          const poster = getImages().find((image) => image.name?.startsWith(posterPrefix));
+          framed.push({
+            name,
+            path,
+            length: note[2]!,
+            width: Number(note[3]),
+            height: Number(note[4]),
+            ...(poster ? { poster } : {}),
+          });
+        }
+      }
+      pos = nl < 0 ? -1 : text.indexOf(NOTE_PREFIX, nl + 1);
+    } else {
+      pos = text.indexOf(NOTE_PREFIX, pos + 1);
+    }
+  }
+}
 
 /// The videos `row` sent, in the order their notes come, then those that went without frames. Read
 /// from the row as acpmux recorded it, before the bubble leaves the notes and frames out
@@ -45,46 +83,86 @@ export function sentVideosOf(
   // needs to readjust and pop up for the video preview").
   const chips = composerVideos(row);
   if (chips.length && chips.every((chip) => chip.poster)) return chips;
-  const lines = [
-    ...(row.text?.split("\n") ?? []),
-    ...(row.inlineParts ?? []).flatMap((part) => (part.kind === "text" ? part.text.split("\n") : [])),
-  ];
-  const images: PromptImage[] = [
-    ...(row.images ?? []),
-    ...(row.inlineParts ?? []).filter((part): part is PromptContentPart & PromptImage => part.kind === "image"),
-  ];
-  const seen = new Set<string>();
-  const framed = lines.flatMap((line): SentVideo[] => {
-    if (!line.startsWith("Frames from the video ")) return [];
-    const note = NOTE_HEAD.exec(line);
-    const name = note?.[1];
-    if (!note || !name || seen.has(name)) return [];
-    const path = videoPath(row, name);
-    if (!path) return [];
-    seen.add(name);
-    const poster = images.find((image) => image.name?.startsWith(`${name} frame at `));
-    return [
-      {
-        name,
-        path,
-        length: note[2]!,
-        width: Number(note[3]),
-        height: Number(note[4]),
-        ...(poster ? { poster } : {}),
-      },
-    ];
-  });
+  const inlineParts = row.inlineParts;
+  const textHasNote = Boolean(row.text && row.text.includes(NOTE_PREFIX));
+  let partsHaveNote = false;
+  let partsHaveFile = false;
+  if (inlineParts) {
+    for (let i = 0; i < inlineParts.length; i += 1) {
+      const part = inlineParts[i]!;
+      if (part.kind === "text") {
+        if (!partsHaveNote && part.text.includes(NOTE_PREFIX)) partsHaveNote = true;
+      } else if (part.kind === "file") {
+        partsHaveFile = true;
+      }
+    }
+  }
+  if (!textHasNote && !partsHaveNote && !partsHaveFile) {
+    return chips;
+  }
+
+  let images: PromptImage[] | undefined;
+  const getImages = (): PromptImage[] => {
+    if (images !== undefined) return images;
+    const collected: PromptImage[] = row.images ? [...row.images] : [];
+    if (inlineParts) {
+      for (let i = 0; i < inlineParts.length; i += 1) {
+        const part = inlineParts[i]!;
+        if (part.kind === "image") collected.push(part as PromptContentPart & PromptImage);
+      }
+    }
+    images = collected;
+    return collected;
+  };
+
+  const framed: SentVideo[] = [];
+  if (textHasNote || partsHaveNote) {
+    const seen = new Set<string>();
+    if (textHasNote && row.text) collectFramedFromText(row.text, row, seen, framed, getImages);
+    if (partsHaveNote && inlineParts) {
+      for (let i = 0; i < inlineParts.length; i += 1) {
+        const part = inlineParts[i]!;
+        if (part.kind === "text" && part.text.includes(NOTE_PREFIX)) {
+          collectFramedFromText(part.text, row, seen, framed, getImages);
+        }
+      }
+    }
+  }
+
+  if (chips.length) {
+    // A chip the host never read takes what its note says, when it went with frames all the same; a
+    // second copy of one recording (another path, the same name) takes it too.
+    return chips.map((chip) => {
+      const note =
+        !chip.poster &&
+        (framed.find((video) => video.name === chip.name && video.path === chip.path) ??
+          framed.find((video) => video.name === chip.name));
+      // Its note's poster and length, in the box its chip had, at its own path.
+      return note ? { ...note, path: chip.path, ...(chip.shape ? { shape: chip.shape } : {}) } : chip;
+    });
+  }
+
+  if (!partsHaveFile || !inlineParts) return framed;
+
   // acpmux's record of a video that went as its link alone: its file part, a movie by its type or name.
   // Every file part is a video of its own path: the same recording attached twice went as two
   // uploads, one name at two paths, and only the first had a tile while the second drew as a
   // "Screen Recording ... .mov 179.9 MB" file chip under it (Leo, 2026-11-22: "what is this situation
   // with these attachments"). A copy takes its note's poster and length: one note names them both.
-  const found = [...framed];
-  const bare = (row.inlineParts ?? []).flatMap((part): SentVideo[] => {
-    if (part.kind !== "file" || !isVideoFile(part.name, part.mimeType)) return [];
+  const framedCount = framed.length;
+  const out: SentVideo[] = framedCount ? [...framed] : [];
+  for (let i = 0; i < inlineParts.length; i += 1) {
+    const part = inlineParts[i]!;
+    if (part.kind !== "file" || !isVideoFile(part.name, part.mimeType)) continue;
     const path = attachmentPath(part.uri);
-    if (!path || found.some((video) => video.name === part.name && video.path === path)) return [];
-    const note = framed.find((video) => video.name === part.name);
+    if (!path || out.some((video) => video.name === part.name && video.path === path)) continue;
+    let note: SentVideo | undefined;
+    for (let j = 0; j < framedCount; j += 1) {
+      if (framed[j]!.name === part.name) {
+        note = framed[j];
+        break;
+      }
+    }
     // Its size: its note's, else what acpmux kept with its part (the pane sends it,
     // hub/prompt_images.rs), else the host's read of its file this page made (`noteVideoSize`), so its
     // tile has its box at once.
@@ -94,21 +172,9 @@ export function sentVideosOf(
         : part.width && part.height
           ? { width: part.width, height: part.height }
           : readSizes.get(path);
-    const video = { ...(note ?? { name: part.name }), ...size, path };
-    found.push(video);
-    return [video];
-  });
-  if (!chips.length) return [...framed, ...bare];
-  // A chip the host never read takes what its note says, when it went with frames all the same; a
-  // second copy of one recording (another path, the same name) takes it too.
-  return chips.map((chip) => {
-    const note =
-      !chip.poster &&
-      (framed.find((video) => video.name === chip.name && video.path === chip.path) ??
-        framed.find((video) => video.name === chip.name));
-    // Its note's poster and length, in the box its chip had, at its own path.
-    return note ? { ...note, path: chip.path, ...(chip.shape ? { shape: chip.shape } : {}) } : chip;
-  });
+    out.push({ ...(note ?? { name: part.name }), ...size, path });
+  }
+  return out;
 }
 
 /// The videos the pane's own row sent, read from the composer's chips (their poster, length and
@@ -116,25 +182,28 @@ export function sentVideosOf(
 /// note (its text is what the bubble reads). A chip the host could not read, or whose frames were
 /// left off (`withoutFrames`), is still its tile, with what the chip knows.
 function composerVideos(row: Pick<AcpmuxRow, "retryAttachments">): SentVideo[] {
+  const attachments = row.retryAttachments;
+  if (!attachments || attachments.length === 0) return [];
   // The same recording attached twice is one video (`withoutRepeatedVideos`).
-  const seen = new Set<string>();
-  const once = (chip: ComposerAttachment) => {
+  let seen: Set<string> | undefined;
+  const out: SentVideo[] = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const chip = attachments[i]!;
+    if (chip.kind !== "link" || !chip.path || !isVideoFile(chip.path, chip.mimeType)) continue;
     const key = `${chip.name}\n${chip.size}`;
-    return !seen.has(key) && Boolean(seen.add(key));
-  };
-  return (row.retryAttachments ?? []).flatMap((chip): SentVideo[] => {
-    if (chip.kind !== "link" || !chip.path || !isVideoFile(chip.path, chip.mimeType) || !once(chip)) return [];
+    seen ??= new Set();
+    if (seen.has(key)) continue;
+    seen.add(key);
     const shape =
       chip[localDraftShape]?.forSend() ?? (chip.videoShape || chip.video ? chipVideoRatio(chip) : undefined);
-    return [
-      {
-        name: chip.name,
-        path: chip.path,
-        ...(chip.video ? chipVideo(chip, chip.video) : {}),
-        ...(shape ? { shape } : {}),
-      },
-    ];
-  });
+    out.push({
+      name: chip.name,
+      path: chip.path,
+      ...(chip.video ? chipVideo(chip, chip.video) : {}),
+      ...(shape ? { shape } : {}),
+    });
+  }
+  return out;
 }
 
 function chipVideo(chip: ComposerAttachment, video: NonNullable<ComposerAttachment["video"]>): Partial<SentVideo> {

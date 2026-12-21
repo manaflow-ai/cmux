@@ -7,7 +7,7 @@
 //! applies: a smaller picture after 6 s, a larger one after 3 s, and a larger
 //! one that undoes a step down taken in the last 30 s after 6 s. A pinch
 //! raises at once. Ported from Petal's `ViewerDemandResolutionState`
-//! (https://github.com/kiruna-labs/petal, Apache-2.0).
+//! (<https://github.com/kiruna-labs/petal>, Apache-2.0).
 
 use serde::{Deserialize, Serialize};
 

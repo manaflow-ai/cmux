@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAppTry
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextLiveCode
 import CmuxNextPages
 import CmuxNextSettings
@@ -18,8 +19,7 @@ enum LiveWebHandlers {
     static let stopID: ActionID = "liveWeb.stop"
     static let swiftStartID: ActionID = "liveSwift.start"
     static let swiftStopID: ActionID = "liveSwift.stop"
-    private static let toast = CLIRowToast(id: "live-web", category: "live-web", didNotFinish: { LiveWebStrings.didNotFinish },
-                                           failed: { LiveWebStrings.failed($0) })
+    private static let toast = CLIRowToast(id: "live-web", category: "live-web", didNotFinish: { LiveWebStrings.didNotFinish }, failed: { LiveWebStrings.failed($0) }) { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }
     /// `start` may install the checkout's webviews packages first, then waits up to 60 s for the server.
     private static let startTimeout: Duration = .seconds(300)
 

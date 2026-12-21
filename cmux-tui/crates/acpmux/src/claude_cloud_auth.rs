@@ -436,11 +436,80 @@ const MANAGED_SETTINGS: &str = "etc/claude-code/managed-settings.json";
 /// helper. Claude applies them over every other source, `--settings` included, so team mode
 /// could not clear one. A file that exists but does not read counts (fail safe: own mode).
 fn managed_credential(path: &Path) -> bool {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    provider_settings_at(path, false)
+}
+
+/// An app-issued model token may only reach that same app's endpoint.
+/// Managed settings outrank launch flags, including an injected auth
+/// header. Check both the main file and the managed JSON fragments.
+pub(crate) fn managed_model_override(
+    root: &Path,
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> bool {
+    let prefs = root.join("Library/Managed Preferences");
+    let plist = "com.anthropic.claudecode.plist";
+    let mut files = vec![prefs.join(plist)];
+    // A profile can change USER or HOME. Include the machine account's
+    // policy as well as any additional launch-local sources.
+    let user_home = dirs::home_dir();
+    for user in [
+        env.get("USER").cloned(),
+        std::env::var("USER").ok(),
+        user_home.as_deref().and_then(Path::file_name).and_then(|s| s.to_str()).map(str::to_owned),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !user.is_empty() && !user.contains('/') && user != "." && user != ".." {
+            files.push(prefs.join(user).join(plist));
+        }
+    }
+    for home in [
+        crate::harness_config::config_dir("CLAUDE_CONFIG_DIR", ".claude", &[env]),
+        crate::harness_config::config_dir("CLAUDE_CONFIG_DIR", ".claude", &[]),
+        user_home.map(|p| p.join(".claude")),
+        env.get("HOME").filter(|s| !s.is_empty()).map(|s| Path::new(s).join(".claude")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        files.push(cwd.join(home).join("remote-settings.json"));
+    }
+    files.sort();
+    files.dedup();
+    if files.iter().any(|path| provider_settings_at(path, true)) {
+        return true;
+    }
+
+    ["etc/claude-code", "Library/Application Support/ClaudeCode"].into_iter().any(|base| {
+        let dir = root.join(base);
+        if provider_settings_at(&dir.join("managed-settings.json"), true) {
+            return true;
+        }
+        let entries = match std::fs::read_dir(dir.join("managed-settings.d")) {
+            Ok(entries) => entries,
+            Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+        };
+        entries.into_iter().any(|entry| {
+            let Ok(entry) = entry else { return true };
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext == "json") && provider_settings_at(&path, true)
+        })
+    })
+}
+
+fn provider_settings_at(path: &Path, include_headers: bool) -> bool {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
         Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
     };
-    let Ok(Value::Object(settings)) = serde_json::from_str::<Value>(&text) else {
+    let value = if path.extension().is_some_and(|s| s == "plist") {
+        plist::from_bytes::<Value>(&bytes).ok()
+    } else {
+        serde_json::from_slice::<Value>(&bytes).ok()
+    };
+    let Some(Value::Object(settings)) = value else {
         return true;
     };
     let on = |v: &Value| match v {
@@ -454,7 +523,7 @@ fn managed_credential(path: &Path) -> bool {
     };
     let mut keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]
         .into_iter()
-        .chain(TEAM_CLEARS.into_iter().filter(|k| *k != HEADERS));
+        .chain(TEAM_CLEARS.into_iter().filter(|k| include_headers || *k != HEADERS));
     let env = settings.get("env").and_then(Value::as_object);
     keys.any(|k| env.and_then(|e| e.get(k)).is_some_and(on))
         || HELPERS.iter().any(|h| settings.get(*h).is_some_and(on))
@@ -753,7 +822,7 @@ fn contains_settings_secret(value: &Value, sensitive: bool) -> bool {
     }
 }
 
-fn team_settings_map(
+pub(crate) fn team_settings_map(
     flag: Option<&Map<String, Value>>,
     pair: &[(String, String); 2],
     headers: &str,

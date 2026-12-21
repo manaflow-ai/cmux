@@ -113,9 +113,11 @@ exec python3 -I -B - "$root" "$scripts_dir/check-main-actor-work.py" "$scripts_d
     "$scripts_dir/caller_isolation.py" "$scripts_dir/caller-isolated-blocking-pending.json" <<'PY'
 import importlib.util
 import json
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 root = sys.argv[1]
 # Lexical isolation scopes (nonisolated, @concurrent, actor, Task.detached,
@@ -608,246 +610,319 @@ _CALLER_NEEDLES = (
 
 failures = 0
 walk_paths = []
-texts = {}
 for dirpath, _, files in os.walk(sources):
     for filename in sorted(files):
         if filename.endswith(".swift"):
-            path = os.path.join(dirpath, filename)
-            walk_paths.append(path)
-            with open(path, encoding="utf-8") as handle:
-                texts[path] = handle.read()
-# The generic-class rule reads an extension's context: is its type declared generic anywhere in Sources,
-# and where ({type name: ["Sources/<path>:<line>", ...]}).
+            walk_paths.append(os.path.join(dirpath, filename))
+
+_root_norm = os.path.normpath(root)
+_root_prefix = _root_norm.rstrip(os.sep) + os.sep
+_root_prefix_len = len(_root_prefix)
+_sources_norm = os.path.normpath(sources)
+_sources_prefix = _sources_norm.rstrip(os.sep) + os.sep
+_sources_prefix_len = len(_sources_prefix)
+_want_generic = ONLY != "synchronization"
+_want_actors = not ONLY
+
+
+def _read_swift_utf8(path):
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    text = raw.decode("utf-8")
+    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+
+def _conc_pass1_chunk(paths):
+    generic_items = []
+    actor_names_found = set()
+    for path in paths:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        need_gen = _want_generic and b"<" in raw
+        need_act = _want_actors and b"actor" in raw
+        if not need_gen and not need_act:
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if need_gen:
+            decls = swift_scope.generic_declarations(text)
+            if decls:
+                site = (path[_root_prefix_len:] if path.startswith(_root_prefix) else os.path.relpath(path, root)).replace(os.sep, "/")
+                generic_items.append((site, decls))
+        if need_act:
+            masked_text = main_actor_scope.mask_code(text)
+            actor_names_found.update(caller_isolation.actor_names((masked_text,)))
+    return generic_items, actor_names_found
+
+
 generic_declared = {}
-if ONLY != "synchronization":
-    for path in sorted(texts):
-        text = texts[path]
-        if "<" not in text:
-            continue
-        for name, numbers in swift_scope.generic_declarations(text).items():
-            site = os.path.relpath(path, root).replace(os.sep, "/")
-            generic_declared.setdefault(name, []).extend(f"{site}:{number}" for number in numbers)
-masked_cache = {}
-if not ONLY:
-    for path, text in texts.items():
-        if "actor" in text:
-            masked_cache[path] = main_actor_scope.mask_code(text)
-    actors = caller_isolation.actor_names(masked_cache.values())
-else:
-    actors = set()
+actors = set()
+_workers = min(os.cpu_count() or 1, 8)
+_can_fork = (
+    len(walk_paths) >= 256
+    and _workers >= 2
+    and threading.active_count() == 1
+    and getattr(sys.modules.get(__name__), "_conc_pass1_chunk", None) is _conc_pass1_chunk
+)
+if _want_generic or _want_actors:
+    sorted_paths = sorted(walk_paths)
+    if _can_fork:
+        _chunk_size = max(64, (len(sorted_paths) + _workers * 4 - 1) // (_workers * 4))
+        _chunks = [sorted_paths[i:i + _chunk_size] for i in range(0, len(sorted_paths), _chunk_size)]
+        try:
+            _ctx = multiprocessing.get_context("fork")
+            with _ctx.Pool(processes=_workers) as _pool:
+                _p1_parts = _pool.map(_conc_pass1_chunk, _chunks)
+                _pool.close()
+                _pool.join()
+        except (OSError, ValueError):
+            _can_fork = False
+            _p1_parts = [_conc_pass1_chunk(sorted_paths)]
+    else:
+        _p1_parts = [_conc_pass1_chunk(sorted_paths)]
+    for _gen_items, _act_set in _p1_parts:
+        for _site, _decls in _gen_items:
+            for _name, _numbers in _decls.items():
+                generic_declared.setdefault(_name, []).extend(f"{_site}:{_n}" for _n in _numbers)
+        actors.update(_act_set)
 
-caller_counts = {}
-for path in walk_paths:
-    text = texts[path]
-    relative = os.path.relpath(path, sources)
-    rel_slash = relative.replace(os.sep, "/")
-    rel_root = os.path.relpath(path, root)
-    rel_root_slash = rel_root.replace(os.sep, "/")
-    module = relative.split(os.sep)[0]
 
-    check_sync_import = (
-        ONLY != "crash-class"
-        and module not in LOCK_PRIMITIVES_MODULES
-        and rel_slash not in SYNCHRONIZATION_PENDING_FILES
-        and "Synchronization" in text
-        and bool(SYNCHRONIZATION_IMPORT_M.search(text))
-    )
-    if ONLY == "synchronization":
-        if not check_sync_import:
-            continue
-        for index, line in enumerate(text.split("\n")):
-            if COMMENT_ONLY.match(line):
+def _conc_pass2_chunk(paths):
+    out_lines = []
+    chunk_failures = 0
+    chunk_caller_counts = {}
+    for path in paths:
+        text = _read_swift_utf8(path)
+        relative = path[_sources_prefix_len:] if path.startswith(_sources_prefix) else os.path.relpath(path, sources)
+        rel_slash = relative.replace(os.sep, "/")
+        rel_root = path[_root_prefix_len:] if path.startswith(_root_prefix) else os.path.relpath(path, root)
+        rel_root_slash = rel_root.replace(os.sep, "/")
+        module = relative.split(os.sep)[0]
+
+        check_sync_import = (
+            ONLY != "crash-class"
+            and module not in LOCK_PRIMITIVES_MODULES
+            and rel_slash not in SYNCHRONIZATION_PENDING_FILES
+            and "Synchronization" in text
+            and bool(SYNCHRONIZATION_IMPORT_M.search(text))
+        )
+        if ONLY == "synchronization":
+            if not check_sync_import:
                 continue
-            code = line.split("//", 1)[0] if "//" in line and '"' not in line else line
-            if SYNCHRONIZATION_IMPORT.match(code):
-                print(f"concurrency: {rel_root}:{index + 1}: {SYNCHRONIZATION_RULE}")
-                print(f"    {line.strip()}")
-                failures += 1
-        continue
-
-    default_main = swift_scope.default_isolation(rel_root_slash, TARGETS) is True
-    lines = None
-
-    if (
-        not ONLY
-        and ("async" in text or "MainActor.run" in text or "Task" in text)
-        and any(needle in text for needle in _CALLER_NEEDLES)
-    ):
-        masked = masked_cache.get(path)
-        if masked is None:
-            masked = main_actor_scope.mask_code(text)
-            masked_cache[path] = masked
-        lines = text.split("\n")
-        found = caller_isolation.hits(lines, masked, default_main, caller_blocking, actors)
-        if found:
-            caller_counts[rel_slash] = len(found)
-        if len(found) > CALLER_PENDING.get(rel_slash, 0):
-            for index in found:
-                print(f"concurrency: {rel_root}:{index + 1}: {caller_isolation.RULE}")
-                print(f"    {lines[index].strip()}")
-                failures += 1
-            if rel_slash in CALLER_PENDING:
-                print(f"    ({rel_slash} is pending with {CALLER_PENDING[rel_slash]}; it now has {len(found)})")
-
-    has_iso_deinit = "deinit" in text and "isolated" in text and bool(ISOLATED_DEINIT_M.search(text))
-    has_plain_deinit = default_main and "deinit" in text and bool(PLAIN_DEINIT_M.search(text))
-    has_class = "class" in text and bool(CLASS_DECL_M.search(text))
-    has_task_local = rel_slash != TASK_LOCAL_HELPER and ".withValue" in text and bool(TASK_LOCAL_BINDING.search(text))
-    has_ws_sync = rel_slash != WORKSPACE_HELPER and "NSWorkspace.shared." in text and bool(WORKSPACE_SYNC.search(text))
-    has_ws_app_open = (
-        rel_slash != WORKSPACE_HELPER
-        and "configuration" in text
-        and "open" in text
-        and bool(WORKSPACE_APP_OPEN_CALL.search(text))
-    )
-    has_handler = "readabilityHandler" in text and "availableData" in text
-    has_crash_class = (
-        has_iso_deinit or has_plain_deinit or has_class or has_task_local
-        or has_ws_sync or has_ws_app_open or has_handler
-    )
-
-    if ONLY == "crash-class":
-        if not has_crash_class:
+            for index, line in enumerate(text.split("\n")):
+                if COMMENT_ONLY.match(line):
+                    continue
+                code = line.split("//", 1)[0] if "//" in line and '"' not in line else line
+                if SYNCHRONIZATION_IMPORT.match(code):
+                    out_lines.append(f"concurrency: {rel_root}:{index + 1}: {SYNCHRONIZATION_RULE}")
+                    out_lines.append(f"    {line.strip()}")
+                    chunk_failures += 1
             continue
+
+        default_main = swift_scope.default_isolation(rel_root_slash, TARGETS) is True
+        lines = None
+
+        if (
+            not ONLY
+            and ("async" in text or "MainActor.run" in text or "Task" in text)
+            and any(needle in text for needle in _CALLER_NEEDLES)
+        ):
+            masked = main_actor_scope.mask_code(text)
+            lines = text.split("\n")
+            found = caller_isolation.hits(lines, masked, default_main, caller_blocking, actors)
+            if found:
+                chunk_caller_counts[rel_slash] = len(found)
+            if len(found) > CALLER_PENDING.get(rel_slash, 0):
+                for index in found:
+                    out_lines.append(f"concurrency: {rel_root}:{index + 1}: {caller_isolation.RULE}")
+                    out_lines.append(f"    {lines[index].strip()}")
+                    chunk_failures += 1
+                if rel_slash in CALLER_PENDING:
+                    out_lines.append(f"    ({rel_slash} is pending with {CALLER_PENDING[rel_slash]}; it now has {len(found)})")
+
+        has_iso_deinit = "deinit" in text and "isolated" in text and bool(ISOLATED_DEINIT_M.search(text))
+        has_plain_deinit = default_main and "deinit" in text and bool(PLAIN_DEINIT_M.search(text))
+        has_class = "class" in text and bool(CLASS_DECL_M.search(text))
+        has_task_local = rel_slash != TASK_LOCAL_HELPER and ".withValue" in text and bool(TASK_LOCAL_BINDING.search(text))
+        has_ws_sync = rel_slash != WORKSPACE_HELPER and "NSWorkspace.shared." in text and bool(WORKSPACE_SYNC.search(text))
+        has_ws_app_open = (
+            rel_slash != WORKSPACE_HELPER
+            and "configuration" in text
+            and "open" in text
+            and bool(WORKSPACE_APP_OPEN_CALL.search(text))
+        )
+        has_handler = "readabilityHandler" in text and "availableData" in text
+        has_crash_class = (
+            has_iso_deinit or has_plain_deinit or has_class or has_task_local
+            or has_ws_sync or has_ws_app_open or has_handler
+        )
+
+        if ONLY == "crash-class":
+            if not has_crash_class:
+                continue
+            if lines is None:
+                lines = text.split("\n")
+            main_lines = main_actor_scope.main_actor_lines(lines, default_main) if (has_plain_deinit or has_class) else None
+            handler_code = readability_handler_code(lines) if has_handler else None
+            for index, line in enumerate(lines):
+                if COMMENT_ONLY.match(line):
+                    continue
+                code = line.split("//", 1)[0] if "//" in line and '"' not in line else line
+                hits = []
+                if has_iso_deinit and ISOLATED_DEINIT.match(code):
+                    hits.append("isolated deinit (its hop traps inside an action's task-local scope, cx-t7hu; "
+                                "write nonisolated deinit with MainActor.assumeIsolated on the main thread)")
+                if has_plain_deinit and PLAIN_DEINIT.match(code) and main_lines[index]:
+                    hits.append("deinit of a main-actor class in a main-actor-default target is isolated (its hop traps "
+                                "inside an action's task-local scope, cx-t7hu); write nonisolated deinit")
+                if has_class and "class" in code:
+                    judged = swift_scope.judge(lines, index, generic_declared.__contains__, main_lines, default_main)
+                    if judged is not None and not swift_scope.escaped(lines, index, swift_scope.GENERIC_CLASS_ALLOW):
+                        context = "; ".join(f"generic context: {site}" for name in judged.extended for site in generic_declared[name])
+                        hits.append("generic main-actor class with no `nonisolated deinit` (generic by itself or by context; its "
+                                    "isolated deinit crashes the Release compile's optimizer, #23050 / #23233); declare "
+                                    "`nonisolated deinit {}`" + (f" ({context})" if context else ""))
+                if has_task_local and TASK_LOCAL_BINDING.search(code) and not allowed(lines, index):
+                    hits.append("task local bound with withValue (where no task is current the runtime frees a marker "
+                                "with free() that its task allocator made, cx-bpcj); use $local.withValueInTask")
+                if has_ws_sync and WORKSPACE_SYNC.search(code) and not allowed(lines, index):
+                    hits.append("synchronous NSWorkspace open or reveal (LaunchServices and Finder calls block the main "
+                                "thread until the watchdog fires, cx-050n); use openInBackground / revealInBackground")
+                if has_ws_app_open and workspace_app_open(code, lines, index) and not allowed(lines, index):
+                    hits.append(WORKSPACE_APP_OPEN_RULE)
+                if has_handler and handler_code[index] is not None and AVAILABLE_DATA.search(handler_code[index]) and not allowed(lines, index, PIPE_READ_ALLOW):
+                    hits.append("availableData in a readabilityHandler (a failed read raises an Objective-C exception Swift "
+                                "cannot catch, which aborts the app, cmuxterm-hq#4753); switch on handle.readReady(): "
+                                ".bytes, .retry (return), .end (clear the handler)")
+                for name in hits:
+                    out_lines.append(f"concurrency: {rel_root}:{index + 1}: {name}")
+                    out_lines.append(f"    {line.strip()}")
+                    chunk_failures += 1
+            continue
+
+        is_service = module in SERVICE_MODULES or SERVICE_APP_FILE.match(rel_slash) is not None
+        active_all = [
+            (name, rx) for name, rx, needles in rules_all
+            if not (module in LOCK_PRIMITIVES_MODULES and name == "os_unfair_lock")
+            and not (name == SIGNATURE_RULE and rel_slash in SIGNATURE_PENDING_FILES)
+            and (not needles or any(n in text for n in needles))
+            and rx.search(text)
+        ]
+        active_main = [
+            (name, rx) for name, rx, (n1, n2) in rules_main
+            if (not n1 or any(n in text for n in n1))
+            and (not n2 or any(n in text for n in n2))
+            and rx.search(text)
+        ]
+        active_wakeup = (
+            [
+                (name, rx) for name, rx, needles in rules_wakeup
+                if (not needles or any(n in text for n in needles)) and rx.search(text)
+            ]
+            if (module != WAKEUP_PRIMITIVES_MODULE and rel_slash not in WAKEUP_PENDING_FILES)
+            else []
+        )
+        has_pipe_alias = "fileHandleForWriting" in text
+        has_task_group = "TaskGroup" in text and bool(TASK_GROUP.search(text))
+        has_unowned_task = is_service and "Task" in text and bool(UNOWNED_TASK_M.search(text))
+
+        if not (
+            check_sync_import or has_crash_class or active_all or active_main
+            or active_wakeup or has_pipe_alias or has_task_group or has_unowned_task
+        ):
+            continue
+
         if lines is None:
             lines = text.split("\n")
-        main_lines = main_actor_scope.main_actor_lines(lines, default_main) if (has_plain_deinit or has_class) else None
+        need_main = has_plain_deinit or has_class or bool(active_main)
+        main_lines = main_actor_scope.main_actor_lines(lines, default_main) if need_main else None
         handler_code = readability_handler_code(lines) if has_handler else None
+        pipe_alias = pipe_write_alias_rule(lines) if has_pipe_alias else None
+
         for index, line in enumerate(lines):
             if COMMENT_ONLY.match(line):
                 continue
             code = line.split("//", 1)[0] if "//" in line and '"' not in line else line
+            if check_sync_import and SYNCHRONIZATION_IMPORT.match(code):
+                out_lines.append(f"concurrency: {rel_root}:{index + 1}: {SYNCHRONIZATION_RULE}")
+                out_lines.append(f"    {line.strip()}")
+                chunk_failures += 1
             hits = []
-            if has_iso_deinit and ISOLATED_DEINIT.match(code):
-                hits.append("isolated deinit (its hop traps inside an action's task-local scope, cx-t7hu; "
-                            "write nonisolated deinit with MainActor.assumeIsolated on the main thread)")
-            if has_plain_deinit and PLAIN_DEINIT.match(code) and main_lines[index]:
-                hits.append("deinit of a main-actor class in a main-actor-default target is isolated (its hop traps "
-                            "inside an action's task-local scope, cx-t7hu); write nonisolated deinit")
-            if has_class and "class" in code:
-                judged = swift_scope.judge(lines, index, generic_declared.__contains__, main_lines, default_main)
-                if judged is not None and not swift_scope.escaped(lines, index, swift_scope.GENERIC_CLASS_ALLOW):
-                    context = "; ".join(f"generic context: {site}" for name in judged.extended for site in generic_declared[name])
-                    hits.append("generic main-actor class with no `nonisolated deinit` (generic by itself or by context; its "
-                                "isolated deinit crashes the Release compile's optimizer, #23050 / #23233); declare "
-                                "`nonisolated deinit {}`" + (f" ({context})" if context else ""))
-            if has_task_local and TASK_LOCAL_BINDING.search(code) and not allowed(lines, index):
-                hits.append("task local bound with withValue (where no task is current the runtime frees a marker "
-                            "with free() that its task allocator made, cx-bpcj); use $local.withValueInTask")
-            if has_ws_sync and WORKSPACE_SYNC.search(code) and not allowed(lines, index):
-                hits.append("synchronous NSWorkspace open or reveal (LaunchServices and Finder calls block the main "
-                            "thread until the watchdog fires, cx-050n); use openInBackground / revealInBackground")
-            if has_ws_app_open and workspace_app_open(code, lines, index) and not allowed(lines, index):
-                hits.append(WORKSPACE_APP_OPEN_RULE)
-            if has_handler and handler_code[index] is not None and AVAILABLE_DATA.search(handler_code[index])                     and not allowed(lines, index, PIPE_READ_ALLOW):
-                hits.append("availableData in a readabilityHandler (a failed read raises an Objective-C exception Swift "
-                            "cannot catch, which aborts the app, cmuxterm-hq#4753); switch on handle.readReady(): "
-                            ".bytes, .retry (return), .end (clear the handler)")
+            if has_crash_class:
+                if has_iso_deinit and ISOLATED_DEINIT.match(code):
+                    hits.append("isolated deinit (its hop traps inside an action's task-local scope, cx-t7hu; "
+                                "write nonisolated deinit with MainActor.assumeIsolated on the main thread)")
+                if has_plain_deinit and PLAIN_DEINIT.match(code) and main_lines[index]:
+                    hits.append("deinit of a main-actor class in a main-actor-default target is isolated (its hop traps "
+                                "inside an action's task-local scope, cx-t7hu); write nonisolated deinit")
+                if has_class and "class" in code:
+                    judged = swift_scope.judge(lines, index, generic_declared.__contains__, main_lines, default_main)
+                    if judged is not None and not swift_scope.escaped(lines, index, swift_scope.GENERIC_CLASS_ALLOW):
+                        context = "; ".join(f"generic context: {site}" for name in judged.extended for site in generic_declared[name])
+                        hits.append("generic main-actor class with no `nonisolated deinit` (generic by itself or by context; its "
+                                    "isolated deinit crashes the Release compile's optimizer, #23050 / #23233); declare "
+                                    "`nonisolated deinit {}`" + (f" ({context})" if context else ""))
+                if has_task_local and TASK_LOCAL_BINDING.search(code) and not allowed(lines, index):
+                    hits.append("task local bound with withValue (where no task is current the runtime frees a marker "
+                                "with free() that its task allocator made, cx-bpcj); use $local.withValueInTask")
+                if has_ws_sync and WORKSPACE_SYNC.search(code) and not allowed(lines, index):
+                    hits.append("synchronous NSWorkspace open or reveal (LaunchServices and Finder calls block the main "
+                                "thread until the watchdog fires, cx-050n); use openInBackground / revealInBackground")
+                if has_ws_app_open and workspace_app_open(code, lines, index) and not allowed(lines, index):
+                    hits.append(WORKSPACE_APP_OPEN_RULE)
+                if has_handler and handler_code[index] is not None and AVAILABLE_DATA.search(handler_code[index]) and not allowed(lines, index, PIPE_READ_ALLOW):
+                    hits.append("availableData in a readabilityHandler (a failed read raises an Objective-C exception Swift "
+                                "cannot catch, which aborts the app, cmuxterm-hq#4753); switch on handle.readReady(): "
+                                ".bytes, .retry (return), .end (clear the handler)")
+            if active_all or (active_main and main_lines[index]):
+                line_allowed = None
+                for name, rx in (active_all + active_main if (active_main and main_lines[index]) else active_all):
+                    if rx.search(code):
+                        if line_allowed is None:
+                            line_allowed = allowed(lines, index)
+                        if not line_allowed:
+                            hits.append(name)
+            if pipe_alias is not None and PIPE_WRITE_RULE not in hits and pipe_alias.search(code) and not allowed(lines, index):
+                hits.append(PIPE_WRITE_RULE)
+            if has_task_group and TASK_GROUP.search(code) and not allowed(lines, index):
+                window = lines[index + 1:index + 1 + TASK_GROUP_WINDOW]
+                if any(GROUP_SLEEP.search(other) for other in window):
+                    hits.append("deadline raced in a task group (it waits for a loser that ignores cancellation; "
+                                "race with a continuation, as ControlDeadline does)")
+            if active_wakeup:
+                wakeup_hits = [name for name, rx in active_wakeup if rx.search(code)]
+                if wakeup_hits and not allowed(lines, index, WAKEUP_ALLOW):
+                    hits += wakeup_hits
+            if has_unowned_task and UNOWNED_TASK.search(code) and not allowed(lines, index, TASK_OWNER):
+                hits.append("unowned Task in service code (store and cancel the handle, or `// task-owner: <reason>`)")
             for name in hits:
-                print(f"concurrency: {rel_root}:{index + 1}: {name}")
-                print(f"    {line.strip()}")
-                failures += 1
-        continue
+                out_lines.append(f"concurrency: {rel_root}:{index + 1}: {name}")
+                out_lines.append(f"    {line.strip()}")
+                chunk_failures += 1
+    return out_lines, chunk_failures, chunk_caller_counts
 
-    is_service = module in SERVICE_MODULES or SERVICE_APP_FILE.match(rel_slash) is not None
-    active_all = [
-        (name, rx) for name, rx, needles in rules_all
-        if not (module in LOCK_PRIMITIVES_MODULES and name == "os_unfair_lock")
-        and not (name == SIGNATURE_RULE and rel_slash in SIGNATURE_PENDING_FILES)
-        and (not needles or any(n in text for n in needles))
-        and rx.search(text)
-    ]
-    active_main = [
-        (name, rx) for name, rx, (n1, n2) in rules_main
-        if (not n1 or any(n in text for n in n1))
-        and (not n2 or any(n in text for n in n2))
-        and rx.search(text)
-    ]
-    active_wakeup = (
-        [
-            (name, rx) for name, rx, needles in rules_wakeup
-            if (not needles or any(n in text for n in needles)) and rx.search(text)
-        ]
-        if (module != WAKEUP_PRIMITIVES_MODULE and rel_slash not in WAKEUP_PENDING_FILES)
-        else []
-    )
-    has_pipe_alias = "fileHandleForWriting" in text
-    has_task_group = "TaskGroup" in text and bool(TASK_GROUP.search(text))
-    has_unowned_task = is_service and "Task" in text and bool(UNOWNED_TASK_M.search(text))
 
-    if not (
-        check_sync_import or has_crash_class or active_all or active_main
-        or active_wakeup or has_pipe_alias or has_task_group or has_unowned_task
-    ):
-        continue
+caller_counts = {}
+if _can_fork and getattr(sys.modules.get(__name__), "_conc_pass2_chunk", None) is _conc_pass2_chunk:
+    _chunk_size = max(64, (len(walk_paths) + _workers * 4 - 1) // (_workers * 4))
+    _chunks = [walk_paths[i:i + _chunk_size] for i in range(0, len(walk_paths), _chunk_size)]
+    try:
+        _ctx = multiprocessing.get_context("fork")
+        with _ctx.Pool(processes=_workers) as _pool:
+            _p2_parts = _pool.map(_conc_pass2_chunk, _chunks)
+            _pool.close()
+            _pool.join()
+    except (OSError, ValueError):
+        _p2_parts = [_conc_pass2_chunk(walk_paths)]
+else:
+    _p2_parts = [_conc_pass2_chunk(walk_paths)]
 
-    if lines is None:
-        lines = text.split("\n")
-    need_main = has_plain_deinit or has_class or bool(active_main)
-    main_lines = main_actor_scope.main_actor_lines(lines, default_main) if need_main else None
-    handler_code = readability_handler_code(lines) if has_handler else None
-    pipe_alias = pipe_write_alias_rule(lines) if has_pipe_alias else None
-
-    for index, line in enumerate(lines):
-        if COMMENT_ONLY.match(line):
-            continue
-        code = line.split("//", 1)[0] if "//" in line and '"' not in line else line
-        if check_sync_import and SYNCHRONIZATION_IMPORT.match(code):
-            print(f"concurrency: {rel_root}:{index + 1}: {SYNCHRONIZATION_RULE}")
-            print(f"    {line.strip()}")
-            failures += 1
-        hits = []
-        if has_crash_class:
-            if has_iso_deinit and ISOLATED_DEINIT.match(code):
-                hits.append("isolated deinit (its hop traps inside an action's task-local scope, cx-t7hu; "
-                            "write nonisolated deinit with MainActor.assumeIsolated on the main thread)")
-            if has_plain_deinit and PLAIN_DEINIT.match(code) and main_lines[index]:
-                hits.append("deinit of a main-actor class in a main-actor-default target is isolated (its hop traps "
-                            "inside an action's task-local scope, cx-t7hu); write nonisolated deinit")
-            if has_class and "class" in code:
-                judged = swift_scope.judge(lines, index, generic_declared.__contains__, main_lines, default_main)
-                if judged is not None and not swift_scope.escaped(lines, index, swift_scope.GENERIC_CLASS_ALLOW):
-                    context = "; ".join(f"generic context: {site}" for name in judged.extended for site in generic_declared[name])
-                    hits.append("generic main-actor class with no `nonisolated deinit` (generic by itself or by context; its "
-                                "isolated deinit crashes the Release compile's optimizer, #23050 / #23233); declare "
-                                "`nonisolated deinit {}`" + (f" ({context})" if context else ""))
-            if has_task_local and TASK_LOCAL_BINDING.search(code) and not allowed(lines, index):
-                hits.append("task local bound with withValue (where no task is current the runtime frees a marker "
-                            "with free() that its task allocator made, cx-bpcj); use $local.withValueInTask")
-            if has_ws_sync and WORKSPACE_SYNC.search(code) and not allowed(lines, index):
-                hits.append("synchronous NSWorkspace open or reveal (LaunchServices and Finder calls block the main "
-                            "thread until the watchdog fires, cx-050n); use openInBackground / revealInBackground")
-            if has_ws_app_open and workspace_app_open(code, lines, index) and not allowed(lines, index):
-                hits.append(WORKSPACE_APP_OPEN_RULE)
-            if has_handler and handler_code[index] is not None and AVAILABLE_DATA.search(handler_code[index])                     and not allowed(lines, index, PIPE_READ_ALLOW):
-                hits.append("availableData in a readabilityHandler (a failed read raises an Objective-C exception Swift "
-                            "cannot catch, which aborts the app, cmuxterm-hq#4753); switch on handle.readReady(): "
-                            ".bytes, .retry (return), .end (clear the handler)")
-        if active_all or (active_main and main_lines[index]):
-            line_allowed = None
-            for name, rx in (active_all + active_main if (active_main and main_lines[index]) else active_all):
-                if rx.search(code):
-                    if line_allowed is None:
-                        line_allowed = allowed(lines, index)
-                    if not line_allowed:
-                        hits.append(name)
-        if pipe_alias is not None and PIPE_WRITE_RULE not in hits and pipe_alias.search(code) and not allowed(lines, index):
-            hits.append(PIPE_WRITE_RULE)
-        if has_task_group and TASK_GROUP.search(code) and not allowed(lines, index):
-            window = lines[index + 1:index + 1 + TASK_GROUP_WINDOW]
-            if any(GROUP_SLEEP.search(other) for other in window):
-                hits.append("deadline raced in a task group (it waits for a loser that ignores cancellation; "
-                            "race with a continuation, as ControlDeadline does)")
-        if active_wakeup:
-            wakeup_hits = [name for name, rx in active_wakeup if rx.search(code)]
-            if wakeup_hits and not allowed(lines, index, WAKEUP_ALLOW):
-                hits += wakeup_hits
-        if has_unowned_task and UNOWNED_TASK.search(code) and not allowed(lines, index, TASK_OWNER):
-            hits.append("unowned Task in service code (store and cancel the handle, or `// task-owner: <reason>`)")
-        for name in hits:
-            print(f"concurrency: {rel_root}:{index + 1}: {name}")
-            print(f"    {line.strip()}")
-            failures += 1
+for _out_lines, _cf, _cc in _p2_parts:
+    for _line in _out_lines:
+        print(_line)
+    failures += _cf
+    caller_counts.update(_cc)
 
 # Shared packages linked into the app run on the same main thread from AppKit callbacks
 # (Home's vendored MessagesLab draws there with no task): a task local bound there sits in the
@@ -907,6 +982,7 @@ if ONLY != "synchronization":
     _spec = importlib.util.spec_from_file_location(
         "check_closure_mutex", os.path.join(os.path.dirname(sys.argv[2]), "check-closure-mutex.py"))
     check_closure_mutex = importlib.util.module_from_spec(_spec)
+    sys.modules[_spec.name] = check_closure_mutex
     _spec.loader.exec_module(check_closure_mutex)
     closure_roots = [root] + ([shared_root] if os.path.isdir(shared_root) else [])
     for finding in check_closure_mutex.check(closure_roots):
@@ -919,6 +995,7 @@ if ONLY != "synchronization":
     _spec = importlib.util.spec_from_file_location(
         "check_per_call_temp_files", os.path.join(os.path.dirname(sys.argv[2]), "check-per-call-temp-files.py"))
     check_per_call_temp_files = importlib.util.module_from_spec(_spec)
+    sys.modules[_spec.name] = check_per_call_temp_files
     _spec.loader.exec_module(check_per_call_temp_files)
     for finding in check_per_call_temp_files.check([root]):
         print(f"concurrency: {finding}")

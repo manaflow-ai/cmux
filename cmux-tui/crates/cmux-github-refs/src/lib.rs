@@ -104,6 +104,10 @@ pub type ChatId = u32;
 #[derive(Default, Debug)]
 pub struct Store {
     repos: Vec<String>,
+    /// Largest PR/issue number observed for each repository (indexed by `RepoId`, 0 = none seen).
+    /// Used to prevent small bare list numbers (`#1`, `#2`) from linking as folder PRs in large
+    /// repositories even in brand-new chats that have not named a PR yet.
+    repo_largest: Vec<u64>,
     by_lower: HashMap<String, RepoId>,
     /// A repository's own name (`cmux-infra`), lowercase.
     names: HashMap<String, Alias>,
@@ -142,9 +146,6 @@ fn is_name_or_slash(c: u16) -> bool {
 /// What a reference never follows: a word, a path or URL (`x.com/#12`), an entity (`&#123;`).
 fn blocks_start(c: u16) -> bool {
     is_word(c) || matches!(ascii(c), Some(b'.' | b'/' | b'&' | b'-'))
-}
-fn is_space(c: u16) -> bool {
-    matches!(ascii(c), Some(b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 /// The unit at `at`, or NUL past the end: NUL is no name, word or `#`, so a scanner reads it as a
@@ -192,14 +193,52 @@ fn name_shaped(token: &str) -> bool {
         && token.bytes().any(|b| matches!(b, b'-' | b'_' | b'.' | b'0'..=b'9'))
 }
 
-/// Whether `between` ends a sentence or a list: a line break, a semicolon, or `.`, `!`, `?` before a
-/// space.
-fn breaks_sentence(between: &[u16]) -> bool {
-    between.iter().enumerate().any(|(at, &c)| match ascii(c) {
-        Some(b'\n' | b';') => true,
-        Some(b'.' | b'!' | b'?') => between.get(at + 1).is_none_or(|&next| is_space(next)),
-        _ => false,
-    })
+/// Base-10 digit magnitude (`0` for 1..=9, `1` for 10..=99, `4` for 10_000..=99_999).
+fn digits(n: u64) -> u32 {
+    n.checked_ilog10().unwrap_or(0)
+}
+
+/// Whether `between` directly joins two sibling references in one list (`cmux-infra #3580 and
+/// #3095`, `cmux#100, #101`, `cmux#100 / #101`, `cmux#100 & #101`, `cmux#100 + #101`,
+/// `cmux#100 and/or #101`). Any line break, prose word, or punctuation like `:`, `(`, `—` ends the
+/// list so `"PR cmux#87149: Fix #1 and #2"` or `"cmux#87149 (helpers: #2 foo, #3 bar)"` never
+/// attaches the earlier repository onto unrelated list items `#1`, `#2`, `#3`.
+fn continues_ref_list(between: &[u16]) -> bool {
+    let mut has_connector = false;
+    let mut at = 0;
+    while at < between.len() {
+        let Some(byte) = ascii(between[at]) else { return false };
+        match byte {
+            b' ' | b'\t' => at += 1,
+            b',' | b'/' | b'&' | b'+' => {
+                has_connector = true;
+                at += 1;
+            }
+            b'A'..=b'Z' | b'a'..=b'z' => {
+                let start = at;
+                while at < between.len()
+                    && ascii(between[at]).is_some_and(|b| b.is_ascii_alphabetic())
+                {
+                    at += 1;
+                }
+                let word = &between[start..at];
+                let eq = |target: &[u8]| {
+                    word.len() == target.len()
+                        && word
+                            .iter()
+                            .zip(target)
+                            .all(|(&u, &t)| ascii(u).is_some_and(|b| b.to_ascii_lowercase() == t))
+                };
+                if eq(b"and") || eq(b"or") {
+                    has_connector = true;
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    has_connector
 }
 
 /// The number after the `#` at `hash`, and where it ends: 1 to 10 digits, no leading zero, not
@@ -269,6 +308,7 @@ impl Store {
         let lower = repo.to_ascii_lowercase();
         let id = RepoId::try_from(self.repos.len()).ok()?;
         self.repos.push(repo.to_owned());
+        self.repo_largest.push(0);
         self.by_lower.insert(lower, id);
         Self::index(repo, id, &mut self.names, &mut self.derived);
         self.dirty = true;
@@ -389,6 +429,16 @@ impl Store {
     }
 
     fn remember_in(&mut self, chat: Option<ChatId>, repo: RepoId, number: u64) {
+        if let Some(largest) = self.repo_largest.get_mut(repo as usize)
+            && number > *largest
+        {
+            let old_digits = (*largest).checked_ilog10();
+            let new_digits = number.checked_ilog10();
+            *largest = number;
+            if old_digits != new_digits {
+                self.dirty = true;
+            }
+        }
         self.note(chat, repo);
         if let Some(state) = chat.and_then(|chat| self.state(chat)) {
             let at = state.at;
@@ -616,35 +666,60 @@ impl Store {
         lower_get(&self.by_lower, repo).copied()
     }
 
+    /// Whether `number` is plausible as a bare `#N` for `repo` given the largest PR/issue number
+    /// observed for `repo` across chats. Explicit `owner/repo#N` or a number named in the chat
+    /// still links; this only guards folder/fallback linking against small list-item numbers like
+    /// `#1` or `#2` in a repository with hundreds or thousands of pull requests.
+    pub fn in_repo_range(&self, repo: RepoId, number: u64) -> bool {
+        let largest = self.repo_largest.get(repo as usize).copied().unwrap_or(0);
+        largest == 0 || digits(number) + 1 >= digits(largest)
+    }
+
+    /// [`Store::in_repo_range`] by repository name (`owner/repo`). Repositories with no observed
+    /// PR numbers yet return `true`.
+    pub fn in_repo_range_name(&self, repo: &str, number: u64) -> bool {
+        self.known(repo).is_none_or(|id| self.in_repo_range(id, number))
+    }
+
     /// The references in `text`, in order, without a chat's evidence: a named one with its
-    /// repository, a bare `#N` with the repository the reference before it in the same sentence
-    /// or list named (`cmux-infra #3580 and #3095`), else `None` for [`Store::resolve`].
+    /// repository, a bare `#N` with the repository of the reference immediately before it in the
+    /// same conjoined list (`cmux-infra #3580 and #3095`) within the same order of magnitude,
+    /// else `None` for [`Store::resolve`].
     pub fn scan_text(&mut self, text: &[u16]) -> Vec<Link> {
         let found = self.scan(text);
         let mut out = Vec::with_capacity(found.len());
-        let mut before: Option<(RepoId, usize)> = None;
+        let mut before: Option<(RepoId, u64, usize)> = None;
         for (found, number, end) in found {
             let (start, repo, bare) = match found {
-                Found::Named { start, repo } => (start, Some(repo), false),
-                Found::Bare { start } => (
-                    start,
-                    before
-                        .filter(|&(_, at)| !breaks_sentence(span(text, at, start)))
-                        .map(|(repo, _)| repo),
-                    true,
-                ),
+                Found::Named { start, repo } => {
+                    before = Some((repo, number, end));
+                    (start, Some(repo), false)
+                }
+                Found::Bare { start } => {
+                    let carried = before.filter(|&(_, prev, at)| {
+                        continues_ref_list(span(text, at, start))
+                            && number.saturating_mul(10) >= prev
+                    });
+                    if let Some((repo, prev, _)) = carried {
+                        // Keep the high-water number so a descending chain (`#1000, #100, #10, #1`)
+                        // cannot telescope down to small list-item numbers.
+                        before = Some((repo, prev.max(number), end));
+                        (start, Some(repo), true)
+                    } else {
+                        before = None;
+                        (start, None, true)
+                    }
+                }
             };
-            if let Some(repo) = repo {
-                before = Some((repo, end));
-            }
             out.push(Link { start, end, number, repo, bare });
         }
         out
     }
 
-    /// The repository a bare `#N` no sentence named means in `chat`: the one the chat named `N`
-    /// with last, else the chat folder's remote when the chat named no other repository, else
-    /// `None` (text). Other chats are no evidence.
+    /// The repository a bare `#N` no list named means in `chat`: the one the chat named `N`
+    /// with last, else the chat folder's remote when the chat named no other repository and `N`
+    /// is in range of the folder's observed PR numbers, else `None` (text). Other chats are no
+    /// evidence of which repo a number belongs to.
     pub fn resolve(&self, chat: &str, number: u64) -> Option<RepoId> {
         self.resolve_upto(chat, number, u32::MAX)
     }
@@ -667,9 +742,9 @@ impl Store {
         }
         let elsewhere =
             state.named.iter().any(|&(repo, at)| at <= upto && Some(repo) != state.folder);
-        let digits = |n: u64| n.checked_ilog10().unwrap_or(0);
         let in_range = |folder: &RepoId| {
-            state.smallest.get(folder).is_none_or(|&least| digits(number) >= digits(least))
+            self.in_repo_range(*folder, number)
+                && state.smallest.get(folder).is_none_or(|&least| digits(number) >= digits(least))
         };
         state.folder.filter(|folder| !elsewhere && in_range(folder))
     }
@@ -704,15 +779,32 @@ impl Store {
         out
     }
 
-    /// The app-wide part, the repositories seen (their short names name across chats), one a line.
+    /// The app-wide part, the repositories seen (their short names name across chats) and each
+    /// repository's largest observed PR/issue number when non-zero, one a line.
     pub fn export(&self) -> String {
-        self.repos.join("\n")
+        self.repos
+            .iter()
+            .enumerate()
+            .map(|(i, repo)| match self.repo_largest.get(i).copied().unwrap_or(0) {
+                0 => repo.clone(),
+                largest => format!("{repo} {largest}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Adds what [`Store::export`] wrote; a line that is no repository is skipped.
     pub fn import(&mut self, saved: &str) {
         for line in saved.lines() {
-            self.add_repo(line.split(' ').next().unwrap_or(""));
+            let mut parts = line.split(' ');
+            let Some(repo) = parts.next().and_then(|name| self.add_repo(name)) else { continue };
+            if let Some(largest) =
+                parts.next().and_then(|s| s.parse::<u64>().ok()).filter(|&n| n > 0)
+                && let Some(slot) = self.repo_largest.get_mut(repo as usize)
+                && largest > *slot
+            {
+                *slot = largest;
+            }
         }
     }
 }

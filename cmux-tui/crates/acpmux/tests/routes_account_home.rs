@@ -393,5 +393,29 @@ async fn a_chat_on_a_second_claude_account_keeps_that_account() {
         format!("CLAUDE_CONFIG_DIR={}", work.display())
     );
 
+    // Add a second isolated account home and make it the family default.
+    let alt = root.join("claude-alt");
+    local
+        .ok(
+            "_acpmux/route/add",
+            json!({
+                "id": "claude-alt",
+                "kind": "direct-subscription",
+                "families": ["claude"],
+                "accountHome": alt,
+            }),
+        )
+        .await;
+    local
+        .ok("_acpmux/route/default.set", json!({"scope": "family:claude", "routeId": "claude-alt"}))
+        .await;
+
+    // route/list for `fork` (pinned to `work`, no explicit chat binding) must still report `claude-work`, not the new family default `claude-alt`.
+    let listed = local.ok("_acpmux/route/list", json!({"sessionId": fork})).await;
+    assert_eq!(listed["active"]["routeId"], "claude-work", "{listed}");
+    // route/list for `before` (started in the built-in CLI login) must report active: null, not `claude-alt`.
+    let listed_before = local.ok("_acpmux/route/list", json!({"sessionId": before})).await;
+    assert!(listed_before["active"].is_null(), "{listed_before}");
+
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -13,7 +13,16 @@ fn turns(daemon: &Daemon, session: &str, kind: &str) -> Vec<Value> {
 
 #[tokio::test]
 async fn a_carried_turn_cut_by_a_restart_before_its_prompt_goes_on() {
-    let mut daemon = Daemon::claude_router("carry-up", &[]);
+    restart_while_carried(false).await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_of_a_carried_turn_is_restored_before_its_waiter() {
+    restart_while_carried(true).await;
+}
+
+async fn restart_while_carried(stop: bool) {
+    let mut daemon = Daemon::claude_router(if stop { "carry-down" } else { "carry-up" }, &[]);
     // This daemon holds a carried turn before its prompt goes out; the next one does not.
     daemon.sigterm();
     daemon.env.push(("ACPMUX_TEST_CARRY_HOLD_MS".into(), "60000".into()));
@@ -53,11 +62,42 @@ async fn a_carried_turn_cut_by_a_restart_before_its_prompt_goes_on() {
 
     daemon.sigkill();
     drop((client, steerer));
-    daemon.env.clear();
+    if !stop {
+        daemon.env.clear();
+    }
     daemon.start();
     daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
     assert!(alive(harness_pid), "the agent died with the restart");
     until_turn_restored(&daemon, &session).await;
+    if stop {
+        let started = turns(&daemon, &session, "turn_started");
+        let current = &started[1]["msg"];
+        let prompt = current["promptId"].as_str().unwrap();
+        let mut controller = daemon.rpc().await;
+        let accepted = controller
+            .reply(
+                "session/cancel",
+                json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":prompt}}}),
+            )
+            .await;
+        assert_eq!(accepted["result"]["accepted"], true, "{accepted}");
+        assert!(
+            !turns(&daemon, &session, "turn_result")
+                .iter()
+                .any(|e| e["msg"]["turnId"] == current["turnId"])
+        );
+        daemon.sigkill();
+        drop(controller);
+        daemon.env.clear();
+        daemon.start();
+        let result = daemon.wait_event(&session, "carried stop", |e| {
+            e["kind"] == "turn_result" && e["msg"]["turnId"] == current["turnId"]
+        });
+        assert!(result.to_string().contains("cancelled"), "{result}");
+        assert_eq!(turns(&daemon, &session, "turn_started").len(), 2);
+        daemon.rpc().await.call("_acpmux/kill", json!({"sessionId":session})).await;
+        return;
+    }
     open(2, "read");
     let started = turns(&daemon, &session, "turn_started");
     assert_eq!(started.len(), 2, "{started:#?}");

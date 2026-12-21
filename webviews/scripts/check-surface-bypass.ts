@@ -1,18 +1,19 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import type * as ts from "typescript";
-
-const require = createRequire(import.meta.url);
-let tsModule: typeof import("typescript") | undefined;
-function getTs(): typeof import("typescript") {
-  tsModule ??= require("typescript") as typeof import("typescript");
-  return tsModule;
-}
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import {
+  createLineIndex,
+  forEachOxcChild,
+  parseOxc,
+  runInBoundedWorkers,
+  type OxcNode,
+  type Wave26WorkerData,
+} from "./oxcAstWalk";
 
 const JSX_BYPASS_HINT = /<(?:\s*button\b|\s*\/[/*])|(?:^|[\s"'}/])title(?=\s*(?:=|[/>{]|\/[/*])|\s+[^\s<])|\\u/;
 const CSS_BYPASS_HINT = /(?:--surface-|\.ui-surface|backdrop-filter|box-shadow|\/\*)/i;
+import { changedWebviewsFiles, filterBaselineForFiles } from "./changed-files-scope.mjs";
 import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
 
 /**
@@ -75,27 +76,27 @@ export function isThemeFile(file: string): boolean {
 /** Raw `<button` elements and `title=` attributes on intrinsic elements in one TSX source. */
 export function findJsxBypasses(file: string, text: string): Finding[] {
   if (!JSX_BYPASS_HINT.test(text)) return [];
-  const tsRuntime = getTs();
-  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, tsRuntime.ScriptKind.TSX);
+  const parsed = parseOxc(file, text, "tsx");
+  const lineIndex = createLineIndex(text);
   const out: Finding[] = [];
-  const line = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-  const visit = (node: ts.Node) => {
-    if (tsRuntime.isJsxOpeningElement(node) || tsRuntime.isJsxSelfClosingElement(node)) {
-      const tag = node.tagName;
-      if (tsRuntime.isIdentifier(tag) && /^[a-z]/.test(tag.text)) {
-        if (tag.text === "button") out.push({ file, line: line(node), kind: "raw-button" });
-        for (const attribute of node.attributes.properties)
-          if (
-            tsRuntime.isJsxAttribute(attribute) &&
-            tsRuntime.isIdentifier(attribute.name) &&
-            attribute.name.text === "title"
-          )
-            out.push({ file, line: line(attribute), kind: "title-attribute" });
+  const visit = (node: OxcNode) => {
+    if (node.type === "JSXOpeningElement") {
+      const tag = node.name as OxcNode;
+      if (tag.type === "JSXIdentifier" && /^[a-z]/.test(tag.name as string)) {
+        if (tag.name === "button") out.push({ file, line: lineIndex.lineOf1(node.start), kind: "raw-button" });
+        for (const attribute of node.attributes as OxcNode[]) {
+          if (attribute.type === "JSXAttribute") {
+            const attrName = attribute.name as OxcNode;
+            if (attrName.type === "JSXIdentifier" && attrName.name === "title") {
+              out.push({ file, line: lineIndex.lineOf1(attribute.start), kind: "title-attribute" });
+            }
+          }
+        }
       }
     }
-    tsRuntime.forEachChild(node, visit);
+    forEachOxcChild(node, visit);
   };
-  visit(source);
+  visit(parsed.program as unknown as OxcNode);
   return out;
 }
 
@@ -106,16 +107,37 @@ interface Rule {
   decls: { prop: string; value: string; line: number }[];
 }
 
+function isCssWhitespace(code: number, ch: string): boolean {
+  if (code <= 32) return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+  if (code < 127) return false;
+  return /\s/.test(ch);
+}
+
 /** Every rule that has declarations of its own, nesting and at-rules included; comments and strings are skipped. */
 export function parseRules(text: string): Rule[] {
   const rules: Rule[] = [];
   const stack: Rule[] = [];
-  let buf = "";
+  const parts: string[] = [];
+  const len = text.length;
+  let chunkStart = 0;
+  let hasNonWs = false;
   let line = 1;
   let bufLine = 1;
-  const flush = () => {
-    const decl = buf.trim();
-    buf = "";
+  const takeBuf = (end: number): string => {
+    let result: string;
+    if (parts.length === 0) {
+      result = text.slice(chunkStart, end);
+    } else {
+      if (end > chunkStart) parts.push(text.slice(chunkStart, end));
+      result = parts.join("");
+      parts.length = 0;
+    }
+    chunkStart = end + 1;
+    hasNonWs = false;
+    return result;
+  };
+  const flush = (end: number) => {
+    const decl = takeBuf(end).trim();
     const colon = decl.indexOf(":");
     const rule = stack.at(-1);
     if (rule && colon > 0)
@@ -125,38 +147,45 @@ export function parseRules(text: string): Rule[] {
         line: bufLine,
       });
   };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (ch === "/" && text[i + 1] === "*") {
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 47 && text.charCodeAt(i + 1) === 42) {
+      if (i > chunkStart) parts.push(text.slice(chunkStart, i));
       const end = text.indexOf("*/", i + 2);
-      const comment = text.slice(i, end < 0 ? text.length : end + 2);
-      line += comment.split("\n").length - 1;
-      i += comment.length - 1;
+      const stop = end < 0 ? len : end + 2;
+      let nl = text.indexOf("\n", i + 2);
+      while (nl !== -1 && nl < stop) {
+        line++;
+        nl = text.indexOf("\n", nl + 1);
+      }
+      i = stop - 1;
+      chunkStart = stop;
       continue;
     }
-    if (ch === '"' || ch === "'") {
-      const end = text.indexOf(ch, i + 1);
-      const quoted = text.slice(i, end < 0 ? text.length : end + 1);
-      if (!buf.trim()) bufLine = line;
-      buf += quoted;
-      i += quoted.length - 1;
+    if (code === 34 || code === 39) {
+      const end = text.indexOf(code === 34 ? '"' : "'", i + 1);
+      if (!hasNonWs) {
+        bufLine = line;
+        hasNonWs = true;
+      }
+      i = end < 0 ? len - 1 : end;
       continue;
     }
-    if (ch === "\n") line++;
-    if (ch === "{") {
-      const selector = buf.trim().replace(/\s+/g, " ");
+    if (code === 10) line++;
+    if (code === 123) {
+      const selector = takeBuf(i).trim().replace(/\s+/g, " ");
       const keyframes = /^@(?:-webkit-)?(?:keyframes|font-face)/.test(selector) || (stack.at(-1)?.keyframes ?? false);
       const rule: Rule = { selector, line: bufLine, keyframes, decls: [] };
-      buf = "";
       rules.push(rule);
       stack.push(rule);
-    } else if (ch === "}") {
-      flush();
+    } else if (code === 125) {
+      flush(i);
       stack.pop();
-    } else if (ch === ";") flush();
-    else {
-      if (!buf.trim()) bufLine = line;
-      buf += ch;
+    } else if (code === 59) {
+      flush(i);
+    } else if (!hasNonWs) {
+      bufLine = line;
+      if (!isCssWhitespace(code, text[i]!)) hasNonWs = true;
     }
   }
   return rules;
@@ -203,16 +232,63 @@ function walk(dir: string, accept: (name: string) => boolean): string[] {
   });
 }
 
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-surface-bypass.ts",
+  "webviews/scripts/surface-bypass-baseline.jsonl",
+  "webviews/scripts/oxcAstWalk.ts",
+  "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed non-exempt `.tsx`/`.css` targets, or null for full scan. */
+export function changedSurfaceBypassTargets(listPath: string | undefined): { path: string; file: string }[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  const targets: { path: string; file: string }[] = [];
+  for (const rel of changed) {
+    if (!rel.startsWith("src/") || !/\.(?:tsx|css)$/.test(rel)) continue;
+    const parts = rel.split("/");
+    if (parts.includes("node_modules") || parts.includes("generated")) continue;
+    const file = rel.slice("src/".length);
+    if (!exempt(file)) targets.push({ path: join(ROOT, rel), file });
+  }
+  return targets;
+}
+
 /** Every finding under `src` (relative paths use `/`), exempt files left out. */
-export function findBypasses(src: string = SRC): Finding[] {
-  const out: Finding[] = [];
+function collectBypassTargets(src: string): { path: string; file: string }[] {
+  const targets: { path: string; file: string }[] = [];
   for (const path of walk(src, (name) => /\.(?:tsx|css)$/.test(name))) {
     const file = relative(src, path).split("\\").join("/");
-    if (exempt(file)) continue;
+    if (!exempt(file)) targets.push({ path, file });
+  }
+  return targets;
+}
+
+function scanBypassSlice(targets: { path: string; file: string }[]): Finding[] {
+  const out: Finding[] = [];
+  for (const { path, file } of targets) {
     const text = readFileSync(path, "utf8");
     out.push(...(file.endsWith(".css") ? findCssBypasses(file, text) : findJsxBypasses(file, text)));
   }
   return out;
+}
+
+export function findBypasses(src: string = SRC): Finding[] {
+  return scanBypassSlice(collectBypassTargets(src));
+}
+
+export async function findBypassesAsync(
+  src: string = SRC,
+  scopedTargets?: readonly { path: string; file: string }[] | null,
+): Promise<Finding[]> {
+  const targets = scopedTargets ? [...scopedTargets] : collectBypassTargets(src);
+  if (targets.length === 0) return [];
+  const chunks = await runInBoundedWorkers("surface-bypass", fileURLToPath(import.meta.url), targets, (slice) =>
+    scanBypassSlice(slice),
+  );
+  return chunks.flat();
 }
 
 export function counts(findings: Finding[]): Map<string, number> {
@@ -275,10 +351,18 @@ function writeBaseline(current: Map<string, number>, previous: Map<string, numbe
   writeFileSync(BASELINE, `${rows.join("\n")}\n`);
 }
 
-if (import.meta.main) {
-  const findings = findBypasses();
+if (
+  !isMainThread &&
+  (workerData as Wave26WorkerData<{ path: string; file: string }> | null)?.__wave26Worker === "surface-bypass"
+) {
+  const { items } = workerData as Wave26WorkerData<{ path: string; file: string }>;
+  parentPort!.postMessage(scanBypassSlice(items));
+} else if (isMainThread && import.meta.main) {
+  const updateBaseline = process.argv.includes("--update-baseline");
+  const scopedTargets = updateBaseline ? null : changedSurfaceBypassTargets(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const findings = await findBypassesAsync(SRC, scopedTargets);
   const current = counts(findings);
-  const baseline = loadBaseline();
+  const fullBaseline = loadBaseline();
   const totals = (map: Map<string, number>) => {
     const sum: Record<string, number> = {};
     for (const [id, count] of map) {
@@ -287,23 +371,35 @@ if (import.meta.main) {
     }
     return JSON.stringify(sum);
   };
-  if (process.argv.includes("--update-baseline")) {
+  if (updateBaseline) {
     try {
-      writeBaseline(current, baseline);
+      writeBaseline(current, fullBaseline);
       console.log(`Surface bypass baseline updated: ${current.size} rows ${totals(current)}.`);
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
       process.exitCode = 1;
     }
-  } else if (!baseline.size) {
+  } else if (!fullBaseline.size) {
     console.error(`Missing ${relative(ROOT, BASELINE)}; run ${UPDATE} once.`);
     process.exitCode = 1;
   } else {
+    const baseline =
+      scopedTargets !== null
+        ? filterBaselineForFiles(
+            fullBaseline,
+            new Set(scopedTargets.map((target) => target.file)),
+            (id) => id.split("\t", 1)[0]!,
+          )
+        : fullBaseline;
     const errors = ratchetErrors(current, baseline, findings);
     for (const error of errors) console.error(error);
     // A shrink fails a PR, and only warns on a base run (ratchet-shrink.mjs).
     const { shrink, other } = splitShrink(errors);
     if (other.length || shrinkVerdict("check-surface-bypass", shrink)) process.exitCode = 1;
-    else console.log(`Surface bypass ratchet passed: ${totals(current)} on the baseline.`);
+    else if (scopedTargets !== null) {
+      console.log(
+        `Surface bypass ratchet passed (scoped: ${scopedTargets.length} file(s), ${totals(current)} on the baseline).`,
+      );
+    } else console.log(`Surface bypass ratchet passed: ${totals(current)} on the baseline.`);
   }
 }

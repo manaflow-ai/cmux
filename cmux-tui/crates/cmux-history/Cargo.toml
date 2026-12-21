@@ -6,11 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "History read model for cmux: entry wire model, query, journal folds, hidden ranges and the per-profile page visit store"
+autotests = false
+
+[features]
+# Default enables the SQLite visit store and FTS search index (`VisitStore`, `VisitStores`,
+# `SearchIndex`). Callers that only need the pure wire model, query filter, search syntax,
+# hidden ranges, and journal folds can opt out of `sqlite` to avoid compiling `libsqlite3-sys`
+# (C) and `rusqlite`.
+default = ["sqlite"]
+sqlite = ["dep:rusqlite"]
 
 [dependencies]
 getrandom = { workspace = true }
 icu_normalizer = { workspace = true }
-rusqlite = { workspace = true }
+rusqlite = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -21,3 +30,22 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "chat_search_fts_scale"
+path = "tests/chat_search_fts_scale.rs"
+required-features = ["sqlite"]
+
+[[test]]
+name = "search_index_scale"
+path = "tests/search_index_scale.rs"
+required-features = ["sqlite"]
+
+[[test]]
+name = "visits_search_scale"
+path = "tests/visits_search_scale.rs"
+required-features = ["sqlite"]
