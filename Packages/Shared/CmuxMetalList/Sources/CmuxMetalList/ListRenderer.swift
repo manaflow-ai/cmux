@@ -181,6 +181,7 @@ final class ListRenderer {
     // MARK: Building quads
 
     func build(_ frame: ListFrame, scale: Float) {
+        atlas.beginFrame()
         let generation = atlas.generation
         buildOnce(frame, scale: scale)
         // The atlas filled mid-frame and started over: entries placed before that point are stale.

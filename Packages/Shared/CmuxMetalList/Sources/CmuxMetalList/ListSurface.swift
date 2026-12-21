@@ -57,10 +57,32 @@ public final class ListSurface {
         set { renderer.atlas.symbolSource = newValue }
     }
 
-    /// A host image for `image(_:in:)` primitives by key (nil removes it).
+    /// A host image for `image(_:in:)` primitives by key (nil removes it). Host images are a least-recently-drawn
+    /// cache under `imageCacheLimits`: one no row has drawn for a while can be evicted, and is asked for again from
+    /// `imageProvider` when a row draws it.
     public func setImage(_ image: CGImage?, forKey key: String) {
         renderer.atlas.setImage(image, forKey: key)
         engine.setNeedsDisplay()
+    }
+
+    /// Makes the host image for a key the cache does not hold (never set, or evicted), on the main thread while a
+    /// frame is built; nil draws nothing. With a provider a host need not call `setImage` at all.
+    public var imageProvider: ((String) -> CGImage?)? {
+        get { renderer.atlas.imageProvider }
+        set { renderer.atlas.imageProvider = newValue }
+    }
+
+    /// The most bytes (decoded, `bytesPerRow * height`) and images the host image cache keeps (default 64 MB and
+    /// 1,024 images). Images the frame being drawn uses are never evicted.
+    public var imageCacheLimits: ListLRUCache<String, CGImage>.Limits {
+        get { renderer.atlas.hostImages.limits }
+        set { renderer.atlas.hostImages.limits = newValue }
+    }
+
+    /// What the host image cache holds now, and how many images it has evicted.
+    public var imageCacheUsage: (bytes: Int, count: Int, evictions: Int) {
+        let cache = renderer.atlas.hostImages
+        return (cache.totalCost, cache.count, cache.evictions)
     }
 
     func configure(_ layer: CAMetalLayer) { renderer.configure(layer) }
