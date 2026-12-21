@@ -2395,7 +2395,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
-    await client.setChatRoute(sessionId, routeId);
+    try {
+      await client.setChatRoute(sessionId, routeId);
+    } catch (error) {
+      const candidate =
+        error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
+      const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
+      if (reason !== "route.account_home_mismatch") throw error;
+      await client.forkToAccount(sessionId, routeId);
+    }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
     setChatRoute,
@@ -7793,6 +7801,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       canResume: Boolean(
         state.canSend &&
         current &&
+        current.summary?.status !== "closed" &&
         !current.isWorking &&
         !current.queue.some((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner) &&
         goal?.status !== "active" &&
@@ -7806,6 +7815,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     drawnSessionId: shownSessionId,
     canResume: Boolean(
       restartChat &&
+      snapshot.summary?.status !== "closed" &&
       !snapshot.isWorking &&
       !queueRunsNext &&
       snapshot.summary?.goal?.status !== "active" &&

@@ -27,7 +27,7 @@ zstd = { workspace = true, optional = true }
 zstd = { workspace = true, features = ["zdict_builder"] }
 flate2.workspace = true
 cmux-fault = { path = "../cmux-fault" }
-tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt-multi-thread", "macros"] }
 
 [[example]]
 name = "lte_bench"

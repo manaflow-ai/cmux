@@ -242,7 +242,10 @@ fn run_hook(command: &str, stale_socket: Option<&Path>, event: &str, terminal: &
     assert_eq!(context["hookEventName"], "SessionStart", "{printed}");
     let text = context["additionalContext"].as_str().unwrap_or_else(|| panic!("{printed}"));
     assert!(text.starts_with("cmux: you run in a cmux terminal"), "{text}");
-    assert!(text.contains(&format!("terminal {terminal}.")), "{text}");
+    assert!(
+        !text.contains(terminal),
+        "SessionStart context should stay static across panes: {text}"
+    );
     assert!(text.contains("`cmux skill show`"), "{text}");
 }
 

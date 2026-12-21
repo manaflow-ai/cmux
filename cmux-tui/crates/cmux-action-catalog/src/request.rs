@@ -42,6 +42,15 @@ pub static LIST_SOURCES: &[ListSource] = &[
         value: "id",
         title: "name",
     },
+    // The helpers Open Helper… opens by name: the sample helper this build carries, then the
+    // added ones (`remoteLayer.helpers.openable`).
+    ListSource {
+        lane: RequestLane::App,
+        operation: "remoteLayer.helpers.openable",
+        items: Some("helpers"),
+        value: "id",
+        title: "name",
+    },
 ];
 
 /// The list request a suggestion `source` names (`op:closed.list`), if it is one.

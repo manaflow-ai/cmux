@@ -31,24 +31,92 @@ export type ViewerAnnotationStore<A extends ViewerAnnotation<{ kind: string; pat
   subscribe(listener: () => void): () => void;
 };
 
-/** The same annotation in the parts the chat keeps (the host's JSON can reorder keys). */
-export function sameViewerAnnotation<A extends ViewerAnnotation<{ kind: string; path: string }>>(a: A, b: A): boolean {
-  const { number: _a, ...left } = a;
-  const { number: _b, ...right } = b;
-  return canonical(left) === canonical(right);
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
 }
 
-/** JSON with sorted keys and no empty comment: two copies of one value read the same. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    item && typeof item === "object" && !Array.isArray(item)
-      ? Object.fromEntries(
-          Object.entries(item as Record<string, unknown>)
-            .filter(([key, field]) => !(key === "annotation" && field === ""))
-            .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)),
-        )
-      : item,
-  );
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  let current = value;
+  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
+    const toJson = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") {
+      current = (toJson as (k: string) => unknown).call(current, key);
+    }
+  }
+  if (current instanceof Number) return current.valueOf();
+  if (current instanceof String) return current.valueOf();
+  if (current instanceof Boolean) return current.valueOf();
+  return current;
+}
+
+function sameNormalizedCanonical(a: unknown, b: unknown, inArray: boolean, skipTopNumber: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) {
+    // Still recurse into objects that might hold BigInt? No: JSON.stringify(x) === JSON.stringify(x)
+    // only throws if x contains BigInt; same-reference ViewerAnnotation objects have identical JSON.
+    return true;
+  }
+  if (!inArray) {
+    if (isOmittedJsonProp(a) || isOmittedJsonProp(b)) return isOmittedJsonProp(a) && isOmittedJsonProp(b);
+  } else {
+    const aNullish = a === null || isOmittedJsonProp(a) || (typeof a === "number" && !Number.isFinite(a));
+    const bNullish = b === null || isOmittedJsonProp(b) || (typeof b === "number" && !Number.isFinite(b));
+    if (aNullish || bNullish) return aNullish && bNullish;
+  }
+  if (typeof a === "number" && !Number.isFinite(a)) return b === null || (typeof b === "number" && !Number.isFinite(b));
+  if (typeof b === "number" && !Number.isFinite(b)) return a === null;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  const aArr = Array.isArray(a);
+  const bArr = Array.isArray(b);
+  if (aArr || bArr) {
+    if (!aArr || !bArr || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const idxKey = String(i);
+      if (!sameNormalizedCanonical(normalizeJsonValue(a[i], idxKey), normalizeJsonValue(b[i], idxKey), true, false)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const aKeys = Object.keys(ao);
+  let aCount = 0;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const k = aKeys[i]!;
+    if (skipTopNumber && k === "number") continue;
+    const rawA = ao[k];
+    if (k === "annotation" && rawA === "") continue;
+    const normA = normalizeJsonValue(rawA, k);
+    if (isOmittedJsonProp(normA)) continue;
+    aCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(bo, k)) return false;
+    const rawB = bo[k];
+    if (k === "annotation" && rawB === "") return false;
+    const normB = normalizeJsonValue(rawB, k);
+    if (isOmittedJsonProp(normB)) return false;
+    if (!sameNormalizedCanonical(normA, normB, false, false)) return false;
+  }
+  const bKeys = Object.keys(bo);
+  let bCount = 0;
+  for (let i = 0; i < bKeys.length; i += 1) {
+    const k = bKeys[i]!;
+    if (skipTopNumber && k === "number") continue;
+    const rawB = bo[k];
+    if (k === "annotation" && rawB === "") continue;
+    const normB = normalizeJsonValue(rawB, k);
+    if (isOmittedJsonProp(normB)) continue;
+    bCount += 1;
+  }
+  return aCount === bCount;
+}
+
+/** The same annotation in the parts the chat keeps (the host's JSON can reorder keys). */
+export function sameViewerAnnotation<A extends ViewerAnnotation<{ kind: string; path: string }>>(a: A, b: A): boolean {
+  if (a === b) return true;
+  return sameNormalizedCanonical(a, b, false, true);
 }
 
 export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: string; path: string }>, S>(
@@ -60,8 +128,14 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
   const listeners = new Set<() => void>();
   let snapshot: readonly A[] = [];
 
-  const recompute = () => {
-    const byId = new Map(fromChat.map((item) => [item.id, item]));
+  const publish = (baseById?: Map<string, A>) => {
+    const byId = baseById ?? new Map<string, A>();
+    if (!baseById) {
+      for (let i = 0; i < fromChat.length; i += 1) {
+        const item = fromChat[i]!;
+        byId.set(item.id, item);
+      }
+    }
     for (const [id, item] of pending) {
       if (item) byId.set(id, item);
       else byId.delete(id);
@@ -73,26 +147,48 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
   return {
     receive(value, scope) {
       const list = (value as { annotations?: unknown } | null)?.annotations;
-      const items = Array.isArray(list) ? list.flatMap((item) => accept(item, scope) ?? []) : [];
+      const items: A[] = [];
+      const byId = new Map<string, A>();
+      if (Array.isArray(list)) {
+        for (let i = 0; i < list.length; i += 1) {
+          const accepted = accept(list[i], scope);
+          if (accepted !== undefined) {
+            items.push(accepted);
+            if (!byId.has(accepted.id)) byId.set(accepted.id, accepted);
+          }
+        }
+      }
       if (scope !== shownScope) pending.clear();
       shownScope = scope;
       fromChat = items;
       // An echo that agrees with a pending change settles it.
-      for (const [id, item] of [...pending]) {
-        const echoed = items.find((one) => one.id === id);
-        if (item ? echoed && sameViewerAnnotation(echoed, item) : !echoed) pending.delete(id);
+      if (pending.size > 0) {
+        for (const [id, item] of pending) {
+          const echoed = byId.get(id);
+          if (item ? echoed !== undefined && sameViewerAnnotation(echoed, item) : echoed === undefined) {
+            pending.delete(id);
+          }
+        }
       }
-      recompute();
+      // Rebuild `byId` with last-wins semantics matching `new Map(fromChat.map(i => [i.id, i]))`
+      // only if duplicate ids were present in `items`.
+      if (byId.size < items.length) {
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i]!;
+          byId.set(item.id, item);
+        }
+      }
+      publish(byId);
     },
     change(id, item) {
       pending.set(id, item);
-      recompute();
+      publish();
     },
     settle(id) {
-      if (pending.delete(id)) recompute();
+      if (pending.delete(id)) publish();
     },
     refuse(id) {
-      if (pending.delete(id)) recompute();
+      if (pending.delete(id)) publish();
     },
     now: () => snapshot,
     subscribe(listener) {
