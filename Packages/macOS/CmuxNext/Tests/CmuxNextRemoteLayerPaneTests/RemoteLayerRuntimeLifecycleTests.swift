@@ -222,3 +222,22 @@ extension RemoteLayerRuntimeLifecycleTests {
 
     typealias StandReady = RemoteLayerPaneReadyTests
 }
+
+extension RemoteLayerRuntimeLifecycleTests {
+    /// Use This Build moves the running helper from its unapproved `launch:` key to the added helper's key, replacing an
+    /// older approved process, so later tabs join the accepted build (PR #86827 review).
+    @Test func acceptedBuildMovesToAddedKey() async throws {
+        let panes = RemoteLayerPanes()
+        let older = RemoteLayerHelperRuntime(source: Stand.source, launcher: Stand.StandInLauncher())
+        let accepted = RemoteLayerHelperRuntime(source: Stand.source, launcher: Stand.StandInLauncher())
+        panes.runtimes["added:watch"] = older
+        panes.runtimes["launch:/Applications/Stand In.app/Contents/MacOS/Stand In"] = accepted
+        panes.adopt(accepted, helperID: "watch")
+        #expect(panes.runtimes.count == 1)
+        #expect(panes.runtimes["added:watch"] === accepted)
+        #expect(accepted.helperID == "watch")
+        // Accepting again keeps the one entry.
+        panes.adopt(accepted, helperID: "watch")
+        #expect(panes.runtimes.count == 1 && panes.runtimes["added:watch"] === accepted)
+    }
+}

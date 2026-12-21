@@ -60,7 +60,7 @@ extension RemoteLayerPaneSession {
         case .failure(let error):
             lastError = "\(error)"
             let block = RemoteLayerHelperBlock(error)
-            set(block.map(Phase.blocked) ?? .ended(reason: "\(error)", crashed: true))
+            set(block.map(Phase.blocked) ?? .ended(reason: Self.endReason(error), crashed: true))
             return
         }
         if readySeen { sendHelloIfReady(); return }
@@ -69,6 +69,15 @@ extension RemoteLayerPaneSession {
             self.readyWaitEnded()
         }
         sendHelloIfReady()
+    }
+
+    /// The reason a pane shows when its helper could not take it: readable copy for the refusals cmux expects, the
+    /// error itself otherwise.
+    static func endReason(_ error: any Error) -> String {
+        switch error {
+        case RemoteLayerHelperRuntime.Failure.legacyHelperSupportsOneSurface: RemoteLayerStrings.legacyOneSurface
+        default: "\(error)"
+        }
     }
 
     private func launchedSharedState(_ registration: RemoteLayerHelperRuntime.SurfaceRegistration) {

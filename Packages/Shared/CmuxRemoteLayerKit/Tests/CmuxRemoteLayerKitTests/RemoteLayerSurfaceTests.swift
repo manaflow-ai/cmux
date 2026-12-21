@@ -113,3 +113,22 @@ struct RemoteLayerSurfaceTests {
         try #require(condition())
     }
 }
+
+extension RemoteLayerSurfaceTests {
+    /// Hiding a pane mid tracking loop (a menu open) ends tracking: the loop's end callback cannot reach a dropped
+    /// observer, so a pane shown again would keep hover frozen and keys raw (PR #86827 review).
+    @Test func hidingDuringTrackingLoopResetsTracking() {
+        guard !NSScreen.screens.isEmpty else { return }
+        _ = NSApplication.shared
+        let surface = RemoteLayerSurface(view: NSView())
+        surface.pause(false)
+        surface.input.tracking = true
+        #expect(surface.input.hover.frozen)
+        surface.pause(true)
+        #expect(!surface.input.tracking)
+        #expect(!surface.input.hover.frozen)
+        surface.pause(false)
+        #expect(!surface.input.tracking)
+        surface.close()
+    }
+}

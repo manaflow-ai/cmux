@@ -274,15 +274,35 @@ extension RemoteLayerPanes {
               event.timestamp - session.previewShownAt >= NSEvent.doubleClickInterval else { return }
         // task-owner: one write of the person's choice; the strip goes once it is kept.
         Task { [weak self, weak session] in
-            guard let self, await approvals.retrust(build) != nil, let session, session.preview == build else { return }
+            guard let self, let entry = await approvals.retrust(build), let session, session.preview == build else { return }
             if let runtime = session.runtime {
                 runtime.handle?.preview = nil
+                adopt(runtime, helperID: entry.id)
                 for sibling in sessions.values where sibling.runtime === runtime && sibling.preview == build {
                     sibling.setPreview(nil)
                 }
                 await runtime.refreshAccess()
             } else { session.usePreviewedBuild() }
         }
+    }
+
+    /// The running helper whose build the person just accepted moves to the added helper's key, so later tabs of it
+    /// join this process instead of starting another. An older approved process of that helper is stopped and its tabs
+    /// start again, joining the accepted build. The tabs started again.
+    @discardableResult
+    func adopt(_ runtime: RemoteLayerHelperRuntime, helperID: String) -> [String] {
+        let key = "added:" + helperID
+        runtime.helperID = helperID
+        for (old, held) in runtimes where held === runtime && old != key { runtimes[old] = nil }
+        guard let older = runtimes[key], older !== runtime else {
+            runtimes[key] = runtime
+            return []
+        }
+        let moved = sessions.filter { $0.value.runtime === older }.map(\.key).sorted()
+        runtimes[key] = runtime
+        older.stop()
+        for tab in moved { sessions[tab]?.start() }
+        return moved
     }
 
     /// `remoteLayer.tree`: the tab's mirrored accessibility nodes.

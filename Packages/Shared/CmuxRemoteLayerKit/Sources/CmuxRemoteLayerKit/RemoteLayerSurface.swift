@@ -114,7 +114,10 @@ public final class RemoteLayerSurface {
         drawingPaused = paused
         stage.isHidden = paused
         if paused {
+            // The loop's end callback dies with its observer: a menu still open when the pane hides would otherwise
+            // leave hover frozen and keys raw after the pane shows again.
             trackingLoops = nil
+            input.tracking = false
             frameSignal = nil
             pendingGeometry = nil
             motion = RemoteLayerMotionBurst()

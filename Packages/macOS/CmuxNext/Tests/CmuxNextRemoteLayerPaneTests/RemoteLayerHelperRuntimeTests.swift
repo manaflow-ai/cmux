@@ -145,3 +145,12 @@ extension RemoteLayerHelperRuntimeTests {
         #expect(helper.messages.contains(.surfaceState(.init(id: id, state: .focused))))
     }
 }
+
+extension RemoteLayerHelperRuntimeTests {
+    /// A version 1 helper's refusal of a second pane reads as copy, not a Swift case name (PR #86827 review).
+    @Test func legacyOneSurfaceRefusalReadsAsCopy() {
+        let reason = RemoteLayerPaneSession.endReason(RemoteLayerHelperRuntime.Failure.legacyHelperSupportsOneSurface)
+        #expect(reason == RemoteLayerStrings.legacyOneSurface)
+        #expect(!reason.contains("legacyHelperSupportsOneSurface"))
+    }
+}
