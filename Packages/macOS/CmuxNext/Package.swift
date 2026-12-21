@@ -2832,6 +2832,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CCmuxAppFFI",
                 "CmuxNextActions",
                 "CmuxNextCompat",
+                "CmuxNextControl",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
                 "CmuxNextPages",

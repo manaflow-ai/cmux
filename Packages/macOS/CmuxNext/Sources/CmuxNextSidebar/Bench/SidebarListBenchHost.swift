@@ -1,5 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
+public import CmuxNextControl
 public import CmuxNextSettings
 import Foundation
 
@@ -24,6 +25,16 @@ public final class SidebarListBenchHost {
         // actor (the app's control registration); the run waits on its own window's frames.
         Task { await host.current().runFromEnvironment(environment) }
         return host
+    }
+
+    /// `debug.list_bench` (``SidebarListBenchSession/handle(_:)``) on a host that starts the launch run
+    /// (``startingFromEnvironment(_:)``). Answers when a run ends: an hour at most.
+    public static func controlMethod() -> ControlMethod {
+        let host: SidebarListBenchHost = startingFromEnvironment()
+        let method: ControlMethod = ControlMethod.async("debug.list_bench") { (call: ControlCall) async -> CmuxNextSettings.JSONValue in
+            await host.handle(call.params)
+        }
+        return method.withDeadline(ControlMethod.Deadline.fixed(Duration.seconds(3_600)))
     }
 
     /// `debug.list_bench` (``SidebarListBenchSession/handle(_:)``).
