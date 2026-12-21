@@ -490,7 +490,7 @@ public final class BrowserChromeView: NSView {
     /// holes (`BrowserRoundedOcclusionHosting`) gets each bar's glass with its
     /// corner radius, so the page shows around the corners instead of a square
     /// of pane ground (Lawrence 2026-10-27, the save-password bar).
-    private func updateOcclusion() {
+    func updateOcclusion() {
         guard let occluded = tab as? any BrowserOcclusionHosting else { return }
         let bars = pageBars.shown
         var squares = pageStatus.shown
