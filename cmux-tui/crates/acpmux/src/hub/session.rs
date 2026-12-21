@@ -959,6 +959,16 @@ impl Session {
     pub(crate) fn has_pending_permissions(&self) -> bool {
         !self.permissions.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
     }
+    /// A pending ask the agent waits on: any but an async question
+    /// (`questions::is_async`), which leaves the agent working.
+    pub(crate) fn has_blocking_permissions(&self) -> bool {
+        self.permissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .values()
+            .any(|p| !crate::questions::is_async(&p.request))
+    }
     pub(crate) fn status(&self) -> SessionStatus {
         self.meta.lock().unwrap().status
     }

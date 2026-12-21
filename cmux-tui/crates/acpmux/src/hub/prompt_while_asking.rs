@@ -89,10 +89,12 @@ impl Hub {
     }
 
     /// Waits until `session` has no pending permission or question, so a new turn's prompt is
-    /// not written to an agent that still waits on an answer.
+    /// not written to an agent that still waits on an answer. An async question (Codex's
+    /// `request_user_input_async`) holds nothing: the agent does not wait on it, and the new
+    /// turn expires it (cmux-codex-acp withdraws its card).
     pub(super) async fn hold_while_asking(&self, session: &Session) {
         let mut logged = false;
-        while session.has_pending_permissions() {
+        while session.has_blocking_permissions() {
             if !logged {
                 tracing::info!(session = %session.id, "new prompt held until the pending ask is answered");
                 logged = true;

@@ -77,3 +77,44 @@ fn an_item_without_other_answers_takes_only_its_labels() {
     assert!(check("EU", "a, a").is_err());
     assert!(check("EU, US", "a").is_err());
 }
+
+/// The question card cmux-codex-acp raises for Codex's `request_user_input_async`.
+fn codex_async(delivery: Option<&str>) -> Value {
+    let mut meta = json!({"question": true, "itemId": "call_season"});
+    if let Some(d) = delivery {
+        meta["delivery"] = json!(d);
+    }
+    json!({
+        "toolCall": {
+            "toolCallId": "call_season", "kind": "other", "title": "Question: What's your favorite season?",
+            "rawInput": {"questions": [{"id": "q0", "question": "What's your favorite season?", "isOther": true,
+                "isSecret": false, "options": [{"label": "Spring"}, {"label": "Summer"}]}]},
+            "_meta": {"codexAppServer": meta},
+        },
+        "options": [
+            {"optionId": "answer", "name": "Answer", "kind": "allow_once"},
+            {"optionId": "skip", "name": "Skip", "kind": "reject_once"},
+        ],
+    })
+}
+
+#[test]
+fn a_codex_async_question_is_a_codex_question_the_agent_does_not_wait_on() {
+    let mut ask = codex_async(Some("async"));
+    normalize(&mut ask, PreviewFormat::Monospace);
+    let q = question(&ask).unwrap();
+    assert_eq!(q["harness"], "codex");
+    assert_eq!(q["delivery"], "async");
+    assert_eq!(q["items"][0]["id"], "q0");
+    assert_eq!(q["items"][0]["allowsOther"], true);
+    assert!(is_async(&ask));
+    // Answered like any Codex question: by item id, `{answers: [..]}`, with the allow option.
+    check_reply(&ask, Some("answer"), Some(&json!({"q0": {"answers": ["Summer"]}}))).unwrap();
+    // Only a person answers it, never a policy.
+    assert!(needs_person(&ask));
+
+    let mut blocking = codex_async(None);
+    normalize(&mut blocking, PreviewFormat::Monospace);
+    assert!(question(&blocking).unwrap().get("delivery").is_none());
+    assert!(!is_async(&blocking));
+}
