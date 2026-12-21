@@ -29,11 +29,15 @@ PI_VALUES = set('''--agent-dir --provider --model --api-key --system-prompt --ap
     --name -n --session --session-id --fork --session-dir --models --tools -t --exclude-tools -xt
     --thinking --extension -e --skill --prompt-template --theme --use-theme --mode --tui-mode'''.split())
 PI_EXTENSION = '''import { spawn } from "node:child_process";
-import { VERSION } from "@earendil-works/pi-coding-agent";
 
-export default function (pi) {
+export default async function (pi) {
   const context = process.env.CMUX_TMUX_PI_CONTEXT;
   if (!context) return;
+  // Older loaders expose only the original package name. Missing metadata
+  // must not prevent registration: agent_end is common to all versions.
+  const { VERSION } = await import("@earendil-works/pi-coding-agent")
+    .catch(() => import("@mariozechner/pi-coding-agent"))
+    .catch(() => ({}));
   let reporter, closed;
   const report = (state) => {
     if (reporter?.stdin.writable) reporter.stdin.write(state + "\\n");
@@ -57,9 +61,9 @@ export default function (pi) {
   });
   pi.on("agent_start", () => report("working"));
   // Before 0.80.4 agent_end was the only completion signal. On newer Pi it can precede retries.
-  const [major, minor, patch] = VERSION.split(".").map(Number);
-  const legacy = major === 0 && (minor < 80 || (minor === 80 && patch < 4));
-  pi.on(legacy ? "agent_end" : "agent_settled", () => report("idle"));
+  const [major, minor, patch] = String(VERSION).split(".").map(Number);
+  const settled = major > 0 || (major === 0 && (minor > 80 || (minor === 80 && patch >= 4)));
+  pi.on(settled ? "agent_settled" : "agent_end", () => report("idle"));
   pi.on("session_shutdown", async () => {
     if (!reporter) return;
     reporter.ref();
@@ -337,14 +341,19 @@ def main():
         return launch(sys.argv[2], sys.argv[3:])
     elif mode == '--pi-status':
         context = json.loads(base64.b64decode(sys.argv[2]))
-        while True:
-            line = sys.stdin.buffer.readline(16)
+        while line := sys.stdin.buffer.readline(16):
             try:
-                report(context, line.strip().decode() if line else 'clear')
+                report(context, line.strip().decode())
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass  # A transient tmux error must not disable later updates.
-            if not line:
-                break
+        # EOF has no later update to repair a failed clear. Each attempt rechecks ownership.
+        for _ in range(2):
+            try:
+                report(context, 'clear')
+                return 0
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return 1
     elif mode == '--hook':
         # Drain without copying prompt contents into status or files.
         while sys.stdin.buffer.read(65536):
