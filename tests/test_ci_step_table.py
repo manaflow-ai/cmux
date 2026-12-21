@@ -4918,5 +4918,19 @@ class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
         )
 
 
+class ReactAppsCheckBundleStepTest(unittest.TestCase):
+    """Webview test shards download prebuilt head bundles and never bundle the macOS app's native
+    cmux-cloud-v2-bridge binary; skip the redundant bridge compile and bound the bundle step."""
+
+    def test_react_apps_check_skips_cloud_v2_bridge_and_bounds_bundle_step(self) -> None:
+        wf = _safe_load_yaml((ROOT / ".github/workflows/ci-web.yml").read_text(encoding="utf-8"))
+        steps = wf["jobs"]["react-apps-check-shard"]["steps"]
+        step = next(s for s in steps if s.get("name") == "Build the web bundles")
+        self.assertEqual(step.get("timeout-minutes"), 10)
+        self.assertEqual(str((step.get("env") or {}).get("CMUX_SKIP_CLOUD_V2_BRIDGE")), "1")
+        script = (ROOT / "scripts/cmux-next/build-web-bundles.sh").read_text(encoding="utf-8")
+        self.assertIn('[ "${CMUX_SKIP_CLOUD_V2_BRIDGE:-0}" != 1 ]', script)
+
+
 if __name__ == "__main__":
     unittest.main()

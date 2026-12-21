@@ -246,7 +246,7 @@ fi
 # are current or restored. No bun here: the web build below reports that; the phase then says
 # the app has no Cloud.
 BRIDGE_BUILD="$ROOT/scripts/cmux-next/build-cloud-v2-bridge.sh"
-if [ -z "$OUT_ROOT" ] && [ -x "$BRIDGE_BUILD" ] && [ -f "$ROOT/cloud-ts/apps/cmux-bridge/src/main.ts" ]; then
+if [ "${CMUX_SKIP_CLOUD_V2_BRIDGE:-0}" != 1 ] && [ -z "$OUT_ROOT" ] && [ -x "$BRIDGE_BUILD" ] && [ -f "$ROOT/cloud-ts/apps/cmux-bridge/src/main.ts" ]; then
   if "$BRIDGE_BUILD" --verify >/dev/null 2>&1; then
     :
   elif command -v bun >/dev/null 2>&1; then
