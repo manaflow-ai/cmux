@@ -158,6 +158,7 @@ read_env_file_value() {
         found = 1
         exit 0
       }
+      exit 1
     }
     END { if (!found) exit 1 }
   ' "$file_path"
@@ -258,9 +259,33 @@ check_profile_conflicts() {
   done
 }
 
+check_production_auth_url_compatibility() {
+  local tag_profile="$1"
+  local global_env="$2"
+  local auth_env=""
+  if auth_env="$(read_env_file_value "$tag_profile" CMUX_AUTH_ENVIRONMENT 2>/dev/null)"; then
+    :
+  elif auth_env="$(read_env_file_value "$global_env" CMUX_AUTH_ENVIRONMENT 2>/dev/null)"; then
+    :
+  else
+    auth_env="${CMUX_AUTH_ENVIRONMENT:-}"
+  fi
+  auth_env="$(printf '%s' "$auth_env" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  if [[ "$auth_env" == "production" ]]; then
+    local normalized_url="${CMUX_VM_API_BASE_URL%/}"
+    if [[ "$normalized_url" != "https://cmux.com" ]]; then
+      echo "error: CMUX_AUTH_ENVIRONMENT=production pins AuthEnvironment.vmAPIBaseURL to https://cmux.com and ignores '$CMUX_VM_API_BASE_URL'." >&2
+      echo "       Use development auth for a local Cloud v3 bridge, or pass --vm-api-base-url https://cmux.com for production auth." >&2
+      exit 1
+    fi
+  fi
+}
+
 GLOBAL_DEV_ENV="${HOME}/.cmux-dev.env"
 TAG_PROFILE_DIR="${HOME}/.config/cmux/dev-profiles"
 TAG_PROFILE_FILE="${TAG_PROFILE_DIR}/${TAG_SLUG}.env"
+
+check_production_auth_url_compatibility "$TAG_PROFILE_FILE" "$GLOBAL_DEV_ENV"
 
 if [[ "$WRITE_TAG_PROFILE" -eq 1 ]]; then
   if [[ "$DRY_RUN" -eq 1 ]]; then
