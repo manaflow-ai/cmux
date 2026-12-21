@@ -1,0 +1,43 @@
+# Mobile-core Swift packages on Linux (migrated from test-ios.yml's mobile-core-linux job).
+# Runs CMUXMobileCore, CmuxMobilePairedMac, and CmuxMobileShellModel through package-test-lane.sh.
+[step.mobile-core-linux]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 1200
+title = "Mobile-core Swift packages (Linux)"
+about = "run CMUXMobileCore, CmuxMobilePairedMac, and CmuxMobileShellModel Swift tests on Linux"
+needs = []
+inputs = [
+  "ci/steps.d/mobile-core-linux.toml",
+  "Packages/Shared/CMUXMobileCore/**",
+  "Packages/Shared/CmuxEgress/**",
+  "Packages/Shared/CmuxTerminalSizing/**",
+  "Packages/iOS/CmuxMobilePairedMac/**",
+  "Packages/iOS/CmuxMobileShellModel/**",
+  "scripts/ci/ensure-swift.sh",
+  "scripts/ci/package-test-lane.sh",
+  "scripts/ci/swift-linux-packages.txt",
+  ".github/workflows/test-ios.yml",
+]
+run = '''
+set -euo pipefail
+bash scripts/ci/ensure-swift.sh
+status=0
+for want in Packages/Shared/CMUXMobileCore Packages/iOS/CmuxMobilePairedMac Packages/iOS/CmuxMobileShellModel; do
+  row="$(awk -v d="$want" '$1 == d' scripts/ci/swift-linux-packages.txt)"
+  if [ -z "$row" ]; then
+    echo "::error::$want is not listed in scripts/ci/swift-linux-packages.txt"
+    status=1
+    continue
+  fi
+  read -r dir targets _ <<< "$row"
+  echo "::group::$dir ($targets)"
+  bash scripts/ci/package-test-lane.sh suite "$dir" "$targets" || { echo "::error::$dir failed on Linux"; status=1; }
+  echo "::endgroup::"
+done
+exit "$status"
+'''
