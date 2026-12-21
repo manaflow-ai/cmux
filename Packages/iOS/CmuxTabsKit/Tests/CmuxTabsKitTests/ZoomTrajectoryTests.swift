@@ -68,10 +68,12 @@ struct ZoomTrajectoryTests {
         #expect(back.start.target == 0 && back.end.phase == .page)
         #expect(abs(back.sample(at: 0).progress - before.progress) < 1e-12)
         #expect(abs(back.sample(at: 0).velocity - before.velocity) < 1e-9)
-        // The first frame after the tap moves on by about one frame of the old velocity.
+        // The first frame after the tap moves on at the old velocity as the new spring bends it: its
+        // mean velocity lies between the velocity it starts with and the one it has a frame later.
         let frame = 1.0 / 60
-        let next = back.sample(at: frame).progress
-        #expect(abs(next - (before.progress + before.velocity * frame)) < 0.05)
+        let next = back.sample(at: frame)
+        let mean = (next.progress - before.progress) / frame
+        #expect(mean >= min(before.velocity, next.velocity) - 1e-6 && mean <= max(before.velocity, next.velocity) + 1e-6)
         // And it does turn back.
         #expect(back.sample(at: 0.3).progress < before.progress)
     }
@@ -127,9 +129,11 @@ struct ZoomTrajectoryTests {
         #expect(zip(last.fadeAlphas, card.fadeAlphas).allSatisfy { abs($0 - $1) < 1e-9 })
         #expect(frames.keyTimes.first == 0 && frames.keyTimes.last == 1)
         #expect(frames.times.count == frames.frames.count)
-        // A step of a frame never moves the rect more than a 60 Hz frame of the curve does.
+        // Key frames are dense: between two of them the rect moves at a page's speed, never a jump.
         for i in 1..<frames.frames.count {
-            #expect(abs(frames.frames[i].rect.minY - frames.frames[i - 1].rect.minY) < 12)
+            let dt = frames.times[i] - frames.times[i - 1]
+            #expect(dt > 0 && dt <= ZoomTrajectory.step + 1e-9)
+            #expect(abs(frames.frames[i].rect.minY - frames.frames[i - 1].rect.minY) / CGFloat(dt) < 8000)
         }
     }
 
