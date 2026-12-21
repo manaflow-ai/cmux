@@ -68,8 +68,8 @@ async fn a_stop_ends_what_an_mcp_server_daemonized_and_nothing_else() {
         &harness,
         &format!(
             "#!/bin/sh\npython3 {} {} </dev/null >/dev/null 2>&1 &\nexec python3 {}\n",
-            daemon_env::sh_quote(&server.to_string_lossy()),
-            daemon_env::sh_quote(&dir.to_string_lossy()),
+            daemon_env::sh_quote(server.to_string_lossy()),
+            daemon_env::sh_quote(dir.to_string_lossy()),
             daemon_env::sh_quote(FAKE)
         ),
     );
