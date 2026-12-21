@@ -107,11 +107,11 @@ struct LiveBuildScreen: View {
     private func voicePane(compact: Bool) -> some View {
         VStack(spacing: 8) {
             if compact {
-                LiveBuildAgentLine(model: model, close: close)
+                LiveBuildAgentLine(model: model, appShows: true, close: close)
                 voice.pane(model.voiceSource, true, close)
             } else {
                 voice.pane(model.voiceSource, false, close)
-                LiveBuildAgentLine(model: model, close: close)
+                LiveBuildAgentLine(model: model, appShows: layoutClass == .wide, close: close)
             }
         }
         .padding(.bottom, 8)
@@ -144,11 +144,14 @@ struct LiveBuildScreen: View {
 /// never stalls on a card in the chat behind this screen.
 private struct LiveBuildAgentLine: View {
     let model: LiveBuildModel
+    /// The app is on screen beside or above this line.
+    let appShows: Bool
     let close: @MainActor () -> Void
 
     var body: some View {
         if model.isOffline {
-            line(LiveBuildText.offline(model.source.macName), symbol: "wifi.slash")
+            // The dimmed app says it already where it shows.
+            if !appShows || model.shownTab == nil { line(LiveBuildText.offline(model.source.macName), symbol: "wifi.slash") }
         } else if let request = model.chat.pendingPermission?.request {
             VStack(spacing: 10) {
                 Text(request.heading ?? request.toolCall.title)

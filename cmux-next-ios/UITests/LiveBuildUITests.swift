@@ -50,7 +50,7 @@ final class LiveBuildUITests: XCTestCase {
     @MainActor
     func testStates() {
         for look in ["light", "dark"] {
-            for (scene, element) in [("empty", "liveBuild.app.empty"), ("slow", "liveBuild.app.loading"),
+            for (scene, element) in [("empty", "liveBuild.address"), ("slow", "liveBuild.app.loading"),
                                      ("server-down", "browser.native.problem"), ("offline", "liveBuild.app.offline")] {
                 let app = launch(scene, prompts: "", look: look)
                 showApp(app)
@@ -59,9 +59,9 @@ final class LiveBuildUITests: XCTestCase {
                 attach(app, "\(scene)-\(look)")
                 app.terminate()
             }
-            for (voice, name) in [("fail", "voice-failed"), (nil, "voice-no-key")] {
+            for (voice, name, button) in [("fail", "voice-failed", "voicePane.start"), (nil, "voice-no-key", "Open Settings")] {
                 let app = launch("demo", voice: voice, prompts: "", look: look)
-                XCTAssertTrue(app.descendants(matching: .any)["voicePane.problem"].firstMatch.waitForExistence(timeout: 25), name)
+                XCTAssertTrue(app.buttons[button].firstMatch.waitForExistence(timeout: 25), "\(name)\n\(app.debugDescription)")
                 pause(1)
                 attach(app, "\(name)-\(look)")
                 app.terminate()

@@ -38,6 +38,9 @@ struct LiveBuildAppPane: View {
                                 .padding(.vertical, 10)
                                 .cmuxMobileGlassEffect(.regular, in: .capsule)
                                 .accessibilityIdentifier("liveBuild.app.offline")
+                        } else if tab.kind == .browser, let page = model.source.nativeBrowser(tab), page.isLoading, page.title.isEmpty, page.problem == nil {
+                            // Its first load: nothing of the page to look at yet.
+                            CmuxSpinner().accessibilityHidden(true)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -194,8 +197,6 @@ private struct LiveBuildEmptyApp: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("liveBuild.app.empty")
     }
 
     private func open() {

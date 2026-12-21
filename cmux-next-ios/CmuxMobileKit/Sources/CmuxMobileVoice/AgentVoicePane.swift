@@ -159,8 +159,6 @@ public struct AgentVoicePane: View {
             }
         }
         .padding(.horizontal, compact ? 16 : 28)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("voicePane.problem")
     }
 }
 
