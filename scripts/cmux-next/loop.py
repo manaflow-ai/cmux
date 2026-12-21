@@ -214,6 +214,12 @@ PREBUILD_OWNER = "prebuild"
 # lease before the slot goes back to the tip.
 PREBUILD_HOLD_S = int(os.environ.get("LOOP_PREBUILD_HOLD_S", "3600"))
 
+# Keep probing a changing tip, but when every speculative compiler run fails, leave the slot and host available
+# for demanded work. A new commit alone is no evidence the host recovered. This never gates a requested build.
+KEEP_WARM_FAILURE_THRESHOLD = 3
+KEEP_WARM_FAILURE_COOLDOWN_S = 1800
+KEEP_WARM_FAILURE_MAX_COOLDOWN_S = 3600
+
 
 def yields(owner) -> bool:
     """A build no one waits on (keep-warm, prebuild): a lease or a person's push stops it and takes the slot."""
@@ -3892,12 +3898,14 @@ def _remote_apply(args) -> int:
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
         annotate_dev_build_receipt(out)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
+        previous = state.get("last") or {}
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         # Why the push took its rung (history had only the rung, so a day of rebuilds could not say why).
         state["last"].update({k: out[k] for k in ("files", "project_files", "fallback", "switched", "onto_base",
                                                   "pr_head") if out.get(k)})
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
+        record_keep_warm_failure(state["last"], previous)
         if marks := state.pop("_marks", None):
             state["last"]["marks"] = marks
         state["health"] = out.get("health")
@@ -4725,6 +4733,7 @@ def remote_keep_warm(args) -> int:
                 if (fresh.get("last") or {}).get("ok") is False:
                     fresh["last"]["ok"] = None
                     fresh["last"]["stopped"] = "disk"
+                    fresh["last"].pop("keep_warm_failure_count", None)
                     save_state(p, fresh)
                 row["disk_stopped_gb"] = round(watch.tripped, 1)
             report.append(row)
@@ -4774,6 +4783,47 @@ def resolve_target(p, exact_tip: bool) -> dict:
     return out
 
 
+def keep_warm_failure_count(last: dict) -> int:
+    """Only completed speculative app/Cargo build failures count. Disk stops, setup, health, and other errors do not."""
+    if last.get("owner") != KEEP_WARM_OWNER or last.get("ok") is not False:
+        return 0
+    error = last.get("error")
+    if not isinstance(error, str) or not error.startswith((
+            "cargo build exited ", "cargo build of the daemons still running after ",
+            "Debug build failed:", "live code build failed:")):
+        return 0
+    count = last.get("keep_warm_failure_count")
+    # Older loop versions recorded the failure but no streak.
+    return max(1, min(KEEP_WARM_FAILURE_THRESHOLD + 1, count)) if type(count) is int else 1
+
+
+def keep_warm_failure_age(last: dict, now: float) -> float:
+    ts = last.get("ts")
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts) and ts <= now:
+        return now - ts
+    # Missing, corrupt, or future timestamps must never hold the slot back.
+    return math.inf
+
+
+def record_keep_warm_failure(last: dict, previous: dict) -> None:
+    """Carry the recent streak only across consecutive speculative build failures."""
+    if not keep_warm_failure_count(last):
+        return
+    count = 1
+    if keep_warm_failure_age(previous, last["ts"]) <= 2 * KEEP_WARM_FAILURE_MAX_COOLDOWN_S:
+        count += keep_warm_failure_count(previous)
+    last["keep_warm_failure_count"] = min(KEEP_WARM_FAILURE_THRESHOLD + 1, count)
+
+
+def keep_warm_retry_after(last: dict, now: float) -> int:
+    count = keep_warm_failure_count(last)
+    if count < KEEP_WARM_FAILURE_THRESHOLD:
+        return 0
+    bound = min(KEEP_WARM_FAILURE_MAX_COOLDOWN_S,
+                KEEP_WARM_FAILURE_COOLDOWN_S * (count - KEEP_WARM_FAILURE_THRESHOLD + 1))
+    return math.ceil(max(0, bound - keep_warm_failure_age(last, now)))
+
+
 def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     """Move an unleased slot to latest-ish feat-cmux-next: an incremental build and a relaunch at the slot's normal
     priority (niced and capped at its cores while the Mac is busy; never `taskpolicy -b`, under which a loaded
@@ -4788,6 +4838,11 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     if owner == KEEP_WARM_OWNER and (state.get("last") or {}).get("sha") == sha and \
             (state.get("last") or {}).get("ok") is False:
         return {"slot": slot, "skipped": "target failed here", **target}
+    if owner == KEEP_WARM_OWNER:
+        last = state.get("last") or {}
+        if retry_after := keep_warm_retry_after(last, time.time()):
+            return {"slot": slot, "skipped": "background build failure cooldown",
+                    "keep_warm_failure_count": keep_warm_failure_count(last), "retry_after_s": retry_after, **target}
     os.environ.pop("LOOP_BACKGROUND", None)
     if state.get("build") != "live":
         # The slot's first Swift edit switched it to the live code build with a full rebuild, on the agent's clock

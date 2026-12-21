@@ -16,6 +16,8 @@ tests per directory) are generated per commit rather than committed, so they nev
 - `cmux.xcodeproj/` The Mac app's Xcode project.
 - `cmux.xcworkspace/` The Mac app's Xcode workspace.
 - `AppIcon.icon/` The app icon.
+- `AppIcon-Debug.icon/` The Debug channel app icon.
+- `AppIcon-Nightly.icon/` The Nightly channel app icon.
 - `AppIcon-RC.icon/` The release-candidate app icon.
 - `Assets.xcassets/` The app icon sets for each channel (Debug, Nightly, RC).
 - `ghostty-next/` Submodule: the Ghostty terminal engine cmux NEXT builds.

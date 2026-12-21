@@ -24,7 +24,10 @@ inputs = [
   "scripts/ci/visual_baseline.py",
   "scripts/ci/gallery_select.py",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"
@@ -33,6 +36,7 @@ work="$(mktemp -d)"
 trap "rm -rf \"$work\"" EXIT
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 
 (cd "$root/cmux-tui" && timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff)
 target_dir="${CARGO_TARGET_DIR:-$root/cmux-tui/target}"

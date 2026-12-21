@@ -25,8 +25,16 @@ inputs = [
   "cmux-next-ios/rust/crates/cmux-mobile-link/**",
   "cmux-next-ios/rust/crates/cmux-mobile-host/**",
   "cmux-next-ios/PROTOCOL.md",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 run = '''
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 cargo test --locked -p cmux-wire-lockstep
 wire_base="$(mktemp -d)"

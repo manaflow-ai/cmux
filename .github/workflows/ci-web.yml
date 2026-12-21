@@ -1749,6 +1749,7 @@ jobs:
         id: bundles
         if: ${{ steps.receipt.outputs.hit != 'true' }}
         continue-on-error: true
+        timeout-minutes: 10
         env:
           RESTORED: ${{ steps.non-pr-web-bundle-cache.outputs.cache-hit == 'true' && 'web-bundles-out' || '' }}
           # These bundles only feed this shard's webview tests and are never saved or shipped: a missing translation
@@ -1756,6 +1757,9 @@ jobs:
           # The strict strings verdict stays with `compile preflight / web bundle build` (pr-router, every head) and
           # the nightly and release builds.
           CMUX_STRINGS_BEST_EFFORT: "1"
+          # Webview shards never bundle the macOS app's native cmux-cloud-v2-bridge binary; skipping its `bun build --compile`
+          # avoids 12 redundant native compiles per PR and prevents stalls under memory pressure (job 156477170921).
+          CMUX_SKIP_CLOUD_V2_BRIDGE: "1"
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             if [ -n "$RESTORED" ] && [ -d "$RESTORED" ]; then

@@ -66,7 +66,35 @@ export type EnvironmentDraft = {
   network: CloudEnvironment["network"];
 };
 export const SETUP_SCRIPT_BYTES = 64 * 1024;
-export const scriptFits = (script: string) => new TextEncoder().encode(script).byteLength <= SETUP_SCRIPT_BYTES;
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+export const scriptFits = (script: string): boolean => {
+  if (script.length > SETUP_SCRIPT_BYTES) return false;
+  if (script.length * 3 <= SETUP_SCRIPT_BYTES) return true;
+  return utf8ByteLength(script) <= SETUP_SCRIPT_BYTES;
+};
 
 export const SECRET_HOSTS_MAX = 8;
 export const DEFAULT_SECRET_HEADER: SecretHeader = { name: "authorization", format: "Bearer {value}" };
@@ -84,16 +112,30 @@ export const RESERVED_SECRET_HEADERS = new Set([
   "upgrade",
 ]);
 
+const HOST_SPLIT = /[\s,]+/;
+const ENV_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 /** The host field's names: split on commas and spaces, lowercased (host names ignore case), deduplicated. */
 export function secretHosts(text: string | undefined): string[] {
-  return [
-    ...new Set(
-      (text ?? "")
-        .split(/[\s,]+/)
-        .map((host) => host.toLowerCase())
-        .filter(Boolean),
-    ),
-  ];
+  if (!text) return [];
+  const parts = text.split(HOST_SPLIT);
+  const out: string[] = [];
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < parts.length; i += 1) {
+    const raw = parts[i]!;
+    if (!raw) continue;
+    const host = raw.toLowerCase();
+    if (seen) {
+      if (seen.has(host)) continue;
+      seen.add(host);
+      out.push(host);
+    } else {
+      if (out.includes(host)) continue;
+      out.push(host);
+      if (out.length > SECRET_HOSTS_MAX) seen = new Set(out);
+    }
+  }
+  return out;
 }
 export function hostsValid(text: string | undefined): boolean {
   const hosts = secretHosts(text);
@@ -186,17 +228,65 @@ export function storedEnvironment(environment: CloudEnvironment): CloudEnvironme
 export function secretRoutesSupported(environment: CloudEnvironment): boolean {
   return environment.secret_routes === true || environment.secrets.some((secret) => (secret.hosts?.length ?? 0) > 0);
 }
-const routeKey = (route: Pick<SecretWrite, "hosts" | "header">) =>
-  JSON.stringify(secretDelivery({ hosts: [...(route.hosts ?? [])].sort().join(", "), header: route.header }));
+function normalizedRouteHosts(hosts: readonly string[] | undefined): string[] {
+  if (!hosts?.length) return [];
+  const out: string[] = [];
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < hosts.length; i += 1) {
+    const raw = hosts[i]!;
+    if (!raw) continue;
+    const parts = raw.split(HOST_SPLIT);
+    for (let j = 0; j < parts.length; j += 1) {
+      const token = parts[j]!;
+      if (!token) continue;
+      const host = token.toLowerCase();
+      if (seen) {
+        if (seen.has(host)) continue;
+        seen.add(host);
+        out.push(host);
+      } else {
+        if (out.includes(host)) continue;
+        out.push(host);
+        if (out.length > SECRET_HOSTS_MAX) seen = new Set(out);
+      }
+    }
+  }
+  if (out.length > 1) out.sort();
+  return out;
+}
+
+function normalizedRouteHeader(header: SecretHeader | undefined): SecretHeader | undefined {
+  if (!header) return undefined;
+  const name = header.name.toLowerCase();
+  if (name === DEFAULT_SECRET_HEADER.name && header.format === DEFAULT_SECRET_HEADER.format) return undefined;
+  return { name, format: header.format };
+}
+
+function sameRoute(a: Pick<SecretWrite, "hosts" | "header">, b: Pick<SecretWrite, "hosts" | "header">): boolean {
+  const hostsA = normalizedRouteHosts(a.hosts);
+  const hostsB = normalizedRouteHosts(b.hosts);
+  if (hostsA.length === 0 && hostsB.length === 0) return true;
+  if (!sameStringArray(hostsA, hostsB)) return false;
+  return sameSecretHeader(normalizedRouteHeader(a.header), normalizedRouteHeader(b.header));
+}
+
 /** The secrets a save sent to hosts that the reply did not keep there: each one is now a plain variable. */
 export function droppedRoutes(patch: EnvironmentPatch, reply: CloudEnvironment): string[] {
-  return (patch.set_secrets ?? [])
-    .filter((entry) => entry.hosts?.length)
-    .filter((entry) => {
-      const kept = reply.secrets.find((secret) => secret.name === entry.name);
-      return !kept || routeKey(kept) !== routeKey(entry);
-    })
-    .map((entry) => entry.name);
+  const writes = patch.set_secrets;
+  if (!writes?.length) return [];
+  const byName = new Map<string, EnvironmentSecret>();
+  for (let i = 0; i < reply.secrets.length; i += 1) {
+    const secret = reply.secrets[i]!;
+    if (!byName.has(secret.name)) byName.set(secret.name, secret);
+  }
+  const dropped: string[] = [];
+  for (let i = 0; i < writes.length; i += 1) {
+    const entry = writes[i]!;
+    if (!entry.hosts?.length) continue;
+    const kept = byName.get(entry.name);
+    if (!kept || !sameRoute(kept, entry)) dropped.push(entry.name);
+  }
+  return dropped;
 }
 
 let rows = 0;
@@ -243,25 +333,43 @@ export function environmentDraft(environment: CloudEnvironment): EnvironmentDraf
 /** The first thing that stops Save. `routes` is whether the service keeps where secrets go
  *  (`secretRoutesSupported`): there every secret needs a host, because its value goes only to its hosts
  *  through a vault edge grant and never to the machine. */
+function validUniqueNames(rows: readonly { name: string }[]): boolean {
+  const seen = new Set<string>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const name = rows[i]!.name;
+    if (seen.has(name) || !ENV_VAR_NAME.test(name)) return false;
+    seen.add(name);
+  }
+  return true;
+}
+
 export function validateEnvironment(
   draft: EnvironmentDraft,
   { routes = false }: { routes?: boolean } = {},
 ): "name" | "names" | "script" | "hosts" | "hostless" | "value" | "header" | "route" | undefined {
   if (!draft.name.trim()) return "name";
   if (draft.script !== null && !scriptFits(draft.script)) return "script";
-  for (const rows of [draft.variables, draft.secrets]) {
-    const names = rows.map((row) => row.name);
-    if (new Set(names).size !== names.length || names.some((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))
-      return "names";
+  if (!validUniqueNames(draft.variables) || !validUniqueNames(draft.secrets)) return "names";
+  let hostless = false;
+  let detailIssue: "value" | "header" | "route" | undefined;
+  for (let i = 0; i < draft.secrets.length; i += 1) {
+    const row = draft.secrets[i]!;
+    const hosts = secretHosts(row.hosts);
+    if (hosts.length > SECRET_HOSTS_MAX) return "hosts";
+    for (let j = 0; j < hosts.length; j += 1) {
+      if (!HOST.test(hosts[j]!)) return "hosts";
+    }
+    if (hosts.length === 0) {
+      if (routes) hostless = true;
+      continue;
+    }
+    if (!detailIssue) {
+      if (!headerText(row.value)) detailIssue = "value";
+      else detailIssue = headerIssue(row.header);
+    }
   }
-  if (draft.secrets.some((row) => !hostsValid(row.hosts))) return "hosts";
-  if (routes && draft.secrets.some((row) => !secretHosts(row.hosts).length)) return "hostless";
-  for (const row of draft.secrets) {
-    if (!secretHosts(row.hosts).length) continue;
-    if (!headerText(row.value)) return "value";
-    const issue = headerIssue(row.header);
-    if (issue) return issue;
-  }
+  if (hostless) return "hostless";
+  return detailIssue;
 }
 
 /** Send only changed fields, so viewing an auto-derived script does not pin it as a custom script. */
@@ -296,20 +404,33 @@ export function environmentPatch(original: CloudEnvironment, draft: EnvironmentD
     const secret = original.secrets[i]!;
     if (!storedSecrets.has(secret.name)) storedSecrets.set(secret.name, secret);
   }
-  const set = draft.secrets
-    .filter((row) => {
-      if (row.value !== "") return true;
-      const stored = storedSecrets.get(row.name);
-      return stored !== undefined && secretDeliveryChanged(row, stored);
-    })
-    .map((row): SecretWrite => ({
-      name: row.name,
-      ...(row.value ? { value: row.value } : {}),
-      ...secretDelivery(row),
-    }));
-  const remove = original.secrets.filter((row) => !draft.secrets.some((secret) => secret.name === row.name));
+  const draftSecretNames = new Set<string>();
+  const set: SecretWrite[] = [];
+  for (let i = 0; i < draft.secrets.length; i += 1) {
+    const row = draft.secrets[i]!;
+    draftSecretNames.add(row.name);
+    if (row.value !== "") {
+      set.push({ name: row.name, value: row.value, ...secretDelivery(row) });
+      continue;
+    }
+    const stored = storedSecrets.get(row.name);
+    if (stored === undefined) continue;
+    const nextDelivery = secretDelivery(row);
+    const prevDelivery = secretDelivery({ hosts: stored.hosts?.join(", "), header: stored.header });
+    if (
+      !sameStringArray(nextDelivery.hosts, prevDelivery.hosts) ||
+      !sameSecretHeader(nextDelivery.header, prevDelivery.header)
+    ) {
+      set.push({ name: row.name, ...nextDelivery });
+    }
+  }
+  const remove: string[] = [];
+  for (let i = 0; i < original.secrets.length; i += 1) {
+    const row = original.secrets[i]!;
+    if (!draftSecretNames.has(row.name)) remove.push(row.name);
+  }
   if (set.length) patch.set_secrets = set;
-  if (remove.length) patch.remove_secrets = remove.map((row) => row.name);
+  if (remove.length) patch.remove_secrets = remove;
   return patch;
 }
 

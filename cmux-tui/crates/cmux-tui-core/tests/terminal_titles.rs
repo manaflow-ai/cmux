@@ -1,8 +1,8 @@
 //! Terminal titles end to end (plans/cmux-next/osc-titles.md).
+use crate::support;
+use cmux_tui_core::{Mux, MuxEvent, SurfaceOptions};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-mod support;
-use cmux_tui_core::{Mux, MuxEvent, SurfaceOptions};
 use support::{DaemonMuxOps, wait_for};
 
 fn shell_opts(script: &str) -> SurfaceOptions {

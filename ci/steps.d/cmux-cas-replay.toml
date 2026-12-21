@@ -19,6 +19,8 @@ inputs = [
   "cmux-tui/crates/cmux-cas/**",
   "scripts/cmux-next/cas-replay-web.py",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
 set -euo pipefail
@@ -27,6 +29,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 (cd "$root/cmux-tui" && timeout 900 cargo build --locked --release -p cmux-cas --bin cas-replay)
 target_dir="${CARGO_TARGET_DIR:-$root/cmux-tui/target}"
 cas_replay="$target_dir/release/cas-replay"
