@@ -1168,3 +1168,57 @@ async fn a_fork_onto_another_harness_keeps_each_turns_harness_on_turn_result() {
     assert_eq!(harnesses, vec![Some("fake".to_owned()), Some("other".to_owned())]);
     hub.shutdown_all().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unfinished_fork_cannot_start_or_be_forked_until_complete() {
+    let hub = hub();
+    let child = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.detach_child(&child).await;
+    // The state of a published child while its history and account binding
+    // are still being copied (also retained on disk after an interrupted fork).
+    child.keep_fork_start(false);
+
+    let refused = hub.child_for(&child).await.err().expect("unfinished child must not start");
+    assert_eq!(
+        refused.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some("fork.incomplete")
+    );
+    assert!(child.child.lock().await.is_none());
+
+    let refused = hub
+        .fork_to(&child, to("other"), None, None, Default::default(), None, true)
+        .await
+        .err()
+        .expect("unfinished child must not acquire a descendant");
+    assert_eq!(
+        refused.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some("fork.incomplete")
+    );
+    assert!(child.child.lock().await.is_none());
+
+    // Clearing an explicit account is also a mutation. It cannot race with
+    // inheritance and then be silently undone by the unfinished fork.
+    let refused = hub.set_chat_route(&child, None, false).await.err()
+        .expect("unfinished child must not change its account");
+    assert_eq!(
+        refused.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some("fork.incomplete")
+    );
+
+    // The guard must not obstruct ordinary starts, sends or later forks.
+    child.fork_made();
+    hub.child_for(&child).await.unwrap();
+    hub.prompt(&child, vec![json!({"type": "text", "text": "AFTER"})], "test", false)
+        .await
+        .unwrap();
+    assert!(replies(&hub, &child).contains("AFTER"));
+    let fork = hub
+        .fork_to(&child, to("other"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(fork.meta().parent_id.as_deref(), Some(child.id.as_str()));
+    hub.shutdown_all().await;
+}
