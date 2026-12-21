@@ -61,7 +61,7 @@ final class ViewerService {
         let route = FilePageOpener.route(for: url, userChose: userChose, asText: asText)
         guard route != .preview, route != .quickLook, let window = owner.windows.active ?? owner.windows.controllersActingFirst.first,
               (route == .markdown ? markdownPages : editorPages).open(url, parkedIn: model, of: owner.daemon(for: model), window: window, userChose: userChose)
-        else { return FilePageStrings.noPane }
+        else { return route == .quickLook ? OfficeQuickLook.offScreenRefusal(url.lastPathComponent) : FilePageStrings.noPane }
         return nil
     }
 
