@@ -360,13 +360,19 @@ const QUEUED_WORD_RE = /\bqueued\b/i;
 const STEERED_LINE_RE = /^\s*steered\s*$/im;
 const DELIVERED_WORD_RE = /\bdelivered\b/i;
 
+function hasNonAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 0x7f) return true;
+  }
+  return false;
+}
+
 function toStripRegex(target: string): RegExp {
-  const key = target.toLowerCase();
-  let re = TO_STRIP_CACHE.get(key);
+  let re = TO_STRIP_CACHE.get(target);
   if (!re) {
     re = new RegExp(`\\bto\\s+${target.replace(ESCAPE_RE, "\\$&")}(?![\\w-])`, "gi");
     if (TO_STRIP_CACHE.size >= 64) TO_STRIP_CACHE.delete(TO_STRIP_CACHE.keys().next().value!);
-    TO_STRIP_CACHE.set(key, re);
+    TO_STRIP_CACHE.set(target, re);
   }
   return re;
 }
@@ -378,7 +384,7 @@ function receiptWords(text: string, message?: Pick<AgentMessage, "text" | "to">)
   const to = message?.to?.trim();
   if (to && rest.length >= to.length + 3) {
     const lowerRest = rest.toLowerCase();
-    if (lowerRest.includes("to") && lowerRest.includes(to.toLowerCase())) {
+    if (lowerRest.includes("to") && (hasNonAscii(to) || lowerRest.includes(to.toLowerCase()))) {
       rest = rest.replace(toStripRegex(to), "to");
     }
   }
@@ -455,13 +461,13 @@ function findHeredocEnd(command: string, from: number, delimiter: string): { sta
       let s = lineStart;
       while (s < lineEnd) {
         const c = command.charCodeAt(s);
-        if (c !== 32 && c !== 9) break;
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
         s += 1;
       }
       let e = lineEnd;
       while (e > s) {
         const c = command.charCodeAt(e - 1);
-        if (c !== 32 && c !== 9) break;
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
         e -= 1;
       }
       if (e - s === dLen && command.startsWith(delimiter, s)) {

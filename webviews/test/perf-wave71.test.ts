@@ -342,5 +342,40 @@ describe("perf-wave71: conversation/agentMessages", () => {
         { channel: "coordinator", to: "reviewer", text: "hello" },
       ),
     ).toBe("failed");
+
+    // CRLF heredoc delimiter handling: standalone parses body; trailing command disqualifies card.
+    const crlfSolo = agentMessage({
+      id: "t2",
+      kind: "execute",
+      title: "bash",
+      status: "completed",
+      command: "tell-coordinator --to reviewer <<'EOF'\r\nhello\r\nEOF\r\n",
+    });
+    expect(crlfSolo?.channel).toBe("coordinator");
+    expect(crlfSolo?.to).toBe("reviewer");
+    expect(crlfSolo?.text).toBe("hello");
+
+    const crlfCompound = agentMessage({
+      id: "t3",
+      kind: "execute",
+      title: "bash",
+      status: "completed",
+      command: "tell-coordinator --to reviewer <<'EOF'\r\nhello\r\nEOF\r\ngit push\r\n",
+    });
+    expect(crlfCompound).toBeUndefined();
+
+    // Non-ASCII recipient names bypass ASCII-only lowercase substring guard and avoid cache key collision.
+    expect(
+      messageDelivery(
+        { status: "completed", output: "Sent to \u0130 successfully" },
+        { channel: "coordinator", to: "\u0130", text: "hi" },
+      ),
+    ).toBe("sent");
+    expect(
+      messageDelivery(
+        { status: "completed", output: "Sent to i\u0307 successfully" },
+        { channel: "coordinator", to: "i\u0307", text: "hi" },
+      ),
+    ).toBe("sent");
   });
 });
