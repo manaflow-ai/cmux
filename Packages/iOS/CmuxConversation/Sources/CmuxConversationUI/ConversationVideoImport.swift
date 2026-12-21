@@ -387,7 +387,8 @@ extension ConversationVideoInfo {
 /// A movie file made ready for a conversation as a picked one is (``ConversationVideoImport``): its
 /// tracks copied without location, re-encoded at 720p when over the owner's 100 MB, refused when
 /// still over it. For a video that arrives from outside the composer (the Share extension's).
-public enum ConversationVideoPreparation {
+public struct ConversationVideoPreparation {
+    public init() {}
     public enum Failure: Error, Equatable, Sendable {
         case tooLarge
         case unreadable
