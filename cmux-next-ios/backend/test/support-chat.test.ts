@@ -9,7 +9,30 @@ import { call, register, token } from "./helpers.ts"
 
 // PROTOCOL.md "Support chat". Every test uses its own users (the memory store is shared per isolate).
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  routes.length = 0
+})
+
+/** One fetch spy for the file: each test adds the hosts it fakes (Resend, APNs); everything else is real. */
+type Handle = (req: Request, m: RegExpExecArray) => Promise<Response | null>
+/** A handle answering null passes the request to the next route. */
+const routes: Array<{ match: RegExp; handle: Handle }> = []
+const fakeFetch = (match: RegExp, handle: Handle) => {
+  if (routes.length === 0) {
+    const realFetch = globalThis.fetch
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const req = input instanceof Request ? input : new Request(String(input), init)
+      for (const r of routes) {
+        const m = r.match.exec(req.url)
+        const res = m ? await r.handle(req.clone(), m) : null
+        if (res) return res
+      }
+      return realFetch(input, init)
+    })
+  }
+  routes.push({ match, handle })
+}
 
 const SECRET = "test-reply-secret"
 const DOMAIN = "reply.example.test"
@@ -17,19 +40,24 @@ const AGENT = "agent@example.test"
 const BRIDGE = "bridge-secret-for-tests"
 
 type Mail = Record<string, any>
-/** The support Worker env: the flag on, a fake send_email binding that records each email, and fake addresses. */
+/** The support Worker env: the flag on, a fake Resend that records each email sent with this env's key, and fake addresses. */
 const supportEnv = (over: Record<string, unknown> = {}) => {
   const mails: Array<Mail> = []
+  const key = `re_test_${crypto.randomUUID().slice(0, 8)}`
+  fakeFetch(/^https:\/\/api\.resend\.com\/emails$/, async (req) => {
+    if (req.headers.get("authorization") !== `Bearer ${key}`) return null
+    mails.push((await req.json()) as Mail)
+    return Response.json({ id: "m" })
+  })
   const e = {
     ...env,
     SUPPORT_CHAT_ENABLED: "true",
     SUPPORT_REPLY_SECRET: SECRET,
     SUPPORT_REPLY_DOMAIN: DOMAIN,
     SUPPORT_FROM_ADDRESS: `support@${DOMAIN}`,
-    SUPPORT_AGENT_ADDRESS: AGENT,
+    RESEND_API_KEY: key,
     SUPPORT_AGENT_SENDERS: ` ${AGENT.toUpperCase()} , other-agent@example.test`,
     SUPPORT_BRIDGE_SECRET: BRIDGE,
-    SUPPORT_EMAIL: { send: async (m: Mail) => (mails.push(m), { messageId: "m" }) },
     ...over
   }
   return { env: e, mails }
@@ -106,15 +134,9 @@ const apns = async () => {
   const { privateKey } = await generateKeyPair("ES256", { extractable: true })
   const keys = { APNS_KEY_P8: await exportPKCS8(privateKey), APNS_KEY_ID: "KEY123", APNS_TEAM_ID: "TEAM123" }
   const sent: Array<{ token: string; headers: Headers; body: any }> = []
-  const realFetch = globalThis.fetch
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const req = input instanceof Request ? input : new Request(String(input), init)
-    const m = /^https:\/\/api(?:\.sandbox)?\.push\.apple\.com\/3\/device\/(.+)$/.exec(req.url)
-    if (m) {
-      sent.push({ token: m[1]!, headers: req.headers, body: await req.json() })
-      return new Response(null, { status: 200 })
-    }
-    return realFetch(input, init)
+  fakeFetch(/^https:\/\/api(?:\.sandbox)?\.push\.apple\.com\/3\/device\/(.+)$/, async (req, m) => {
+    sent.push({ token: m[1]!, headers: req.headers, body: await req.json() })
+    return new Response(null, { status: 200 })
   })
   return { keys, sent }
 }
@@ -176,11 +198,12 @@ describe("POST /v1/support/messages", () => {
 
     expect(mails).toHaveLength(1)
     const mail = mails[0]!
-    expect(mail.from).toEqual({ name: "cmux Support", email: `support@${DOMAIN}` })
-    expect(mail.to).toBe(AGENT)
-    expect(await verifyReplyAddress(SECRET, DOMAIN, mail.replyTo)).toBe(thread.json.thread.id)
-    expect(mail.replyTo).toMatch(/^support\+[0-9a-f]{32}-[a-z2-7]{22}@reply\.example\.test$/)
-    expect(mail.replyTo.split("@")[0].length).toBeLessThanOrEqual(64)
+    expect(mail.from).toBe(`cmux Support <support@${DOMAIN}>`)
+    // The feedback inbox the web feedback form sends to.
+    expect(mail.to).toEqual(["feedback@manaflow.com"])
+    expect(await verifyReplyAddress(SECRET, DOMAIN, mail.reply_to)).toBe(thread.json.thread.id)
+    expect(mail.reply_to).toMatch(/^support\+[0-9a-f]{32}-[a-z2-7]{22}@reply\.example\.test$/)
+    expect(mail.reply_to.split("@")[0].length).toBeLessThanOrEqual(64)
     expect(mail.subject).toBe("cmux support: Alice Example")
     expect(mail.text).toContain(body.body)
     expect(mail.text).toContain("Account: Alice Example")
@@ -188,7 +211,35 @@ describe("POST /v1/support/messages", () => {
     // Nothing that identifies the account beyond its display name.
     expect(mail.text).not.toContain(sub)
     expect(mail.text).not.toContain(thread.json.thread.id)
-    expect(mail.attachments).toEqual([{ disposition: "attachment", filename: "shot.png", type: "image/png", content: b64(PNG) }])
+    expect(mail.text).toContain("Reply to this email to answer in the app.")
+    expect(mail.attachments).toEqual([{ filename: "shot.png", content: b64(PNG), content_type: "image/png" }])
+  })
+
+  it("emails the inbox without a Reply-To when replies are not set up, and stores the message when Resend fails", async () => {
+    const tok = await token(user())
+    const { env: e, mails } = supportEnv({ SUPPORT_REPLY_SECRET: undefined, SUPPORT_REPLY_DOMAIN: undefined })
+    expect((await post(e, tok, msg("no reply domain yet"))).status).toBe(201)
+    expect(mails).toHaveLength(1)
+    expect(mails[0]!.to).toEqual(["feedback@manaflow.com"])
+    expect(mails[0]).not.toHaveProperty("reply_to")
+    expect(mails[0]!.text).toContain("Email replies do not reach the app yet")
+
+    const { env: other, mails: otherMails } = supportEnv({ SUPPORT_AGENT_ADDRESS: AGENT })
+    expect((await post(other, await token(user()), msg("another inbox"))).status).toBe(201)
+    expect(otherMails.at(-1)!.to).toEqual([AGENT])
+
+    const resendCalls = () => vi.mocked(globalThis.fetch).mock.calls.filter(([i]) => String(i instanceof Request ? i.url : i).startsWith("https://api.resend.com/")).length
+    const before = resendCalls()
+    const { env: unset } = supportEnv({ RESEND_API_KEY: undefined })
+    expect((await post(unset, await token(user()), msg("no key"))).status).toBe(201)
+    expect(resendCalls()).toBe(before)
+
+    routes.unshift({ match: /^https:\/\/api\.resend\.com\/emails$/, handle: async () => new Response("down", { status: 500 }) })
+    const failTok = await token(user())
+    const failed = await post(e, failTok, msg("resend is down"))
+    expect(failed.status).toBe(201)
+    const thread = await send(e, "GET", "/v1/support/thread", { tok: failTok })
+    expect(thread.json.messages.map((m: { body: string }) => m.body)).toEqual(["resend is down"])
   })
 
   it("refuses bodies, clientIds and attachments outside the limits", async () => {

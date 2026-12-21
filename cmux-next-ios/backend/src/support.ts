@@ -1,7 +1,8 @@
 /**
  * Support chat (PROTOCOL.md "Support chat"): a signed-in user's one thread per build space with the cmux support
- * agent. The user posts from the app; the agent is told by email (SUPPORT_EMAIL) and answers by replying to it
- * (this Worker's `email` handler) or through the bridge route; each answer is pushed to the user's phones with
+ * agent. The user posts from the app; the agent is told by email (Resend, to SUPPORT_INBOX, the address the app's
+ * feedback form has always used) and answers by replying to it (this Worker's `email` handler) or through the
+ * bridge route; each answer is pushed to the user's phones with
  * fixed text. Behind SUPPORT_CHAT_ENABLED. Errors here are `{"error": code, "message": text}`, the support
  * contract's own shape. Nothing here logs a message body, a name or an address.
  */
@@ -178,41 +179,53 @@ const toBase64 = (b: Uint8Array) => {
   return btoa(s)
 }
 
-/** The notification the agent gets for a user message: the message, the account's display name and app version. */
+/** Where a user message is emailed: the feedback inbox the web feedback form sends to (web/app/api/feedback/route.ts). */
+export const SUPPORT_INBOX = "feedback@manaflow.com"
+const RESEND_URL = "https://api.resend.com/emails"
+
+/**
+ * The notification the agent gets for a user message, as a Resend email: the message, the account's display name
+ * and app version. With a reply address, a reply to it lands in the user's chat; without one, it does not.
+ */
 export const agentNotification = (input: {
   from: string
   to: string
-  replyTo: string
+  replyTo: string | null
   displayName: string | null
   appVersion: string | null
   body: string
   attachments: ReadonlyArray<NewSupportAttachment>
 }) => {
   const who = (input.displayName ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80)
+  const footer = input.replyTo ? "Reply to this email to answer in the app." : "Email replies do not reach the app yet: answer through the support bridge."
   return {
-    from: { name: "cmux Support", email: input.from },
-    to: input.to,
-    replyTo: input.replyTo,
+    from: `cmux Support <${input.from}>`,
+    to: [input.to],
+    ...(input.replyTo ? { reply_to: input.replyTo } : {}),
     subject: `cmux support: ${who || "a cmux user"}`,
-    text: [input.body, "", "---", `Account: ${who || "(no display name)"}`, `App version: ${input.appVersion ?? "unknown"}`, "Reply to this email to answer in the app."].join("\n"),
+    text: [input.body, "", "---", `Account: ${who || "(no display name)"}`, `App version: ${input.appVersion ?? "unknown"}`, footer].join("\n"),
     ...(input.attachments.length
-      ? { attachments: input.attachments.map((a) => ({ disposition: "attachment" as const, filename: a.name, type: a.mime, content: toBase64(a.bytes) })) }
+      ? { attachments: input.attachments.map((a) => ({ filename: a.name, content: toBase64(a.bytes), content_type: a.mime })) }
       : {})
   }
 }
 
 const notifyAgent = async (env: Env, caller: Caller, thread: SupportThread, body: string, attachments: ReadonlyArray<NewSupportAttachment>, appVersion: string | null) => {
-  if (!env.SUPPORT_EMAIL || !env.SUPPORT_FROM_ADDRESS || !env.SUPPORT_AGENT_ADDRESS || !env.SUPPORT_REPLY_SECRET || !env.SUPPORT_REPLY_DOMAIN) {
+  if (!env.RESEND_API_KEY || !env.SUPPORT_FROM_ADDRESS) {
     console.log(JSON.stringify({ msg: "support email not configured" }))
     return
   }
   try {
     const displayName = await userDisplayName(env, caller).catch(() => null)
-    const replyTo = await replyAddress(env.SUPPORT_REPLY_SECRET, env.SUPPORT_REPLY_DOMAIN, thread.id)
-    await env.SUPPORT_EMAIL.send(
-      agentNotification({ from: env.SUPPORT_FROM_ADDRESS, to: env.SUPPORT_AGENT_ADDRESS, replyTo, displayName, appVersion, body, attachments, }) as unknown as EmailMessageBuilder
-    )
-    console.log(JSON.stringify({ msg: "support email sent", attachments: attachments.length }))
+    const replyTo = env.SUPPORT_REPLY_SECRET && env.SUPPORT_REPLY_DOMAIN ? await replyAddress(env.SUPPORT_REPLY_SECRET, env.SUPPORT_REPLY_DOMAIN, thread.id) : null
+    const mail = agentNotification({ from: env.SUPPORT_FROM_ADDRESS, to: env.SUPPORT_AGENT_ADDRESS || SUPPORT_INBOX, replyTo, displayName, appVersion, body, attachments })
+    const res = await fetch(RESEND_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify(mail)
+    })
+    if (!res.ok) throw new Error(`resend ${res.status}`)
+    console.log(JSON.stringify({ msg: "support email sent", attachments: attachments.length, reply: replyTo !== null }))
   } catch (e) {
     console.log(JSON.stringify({ msg: "support email failed", error: String(e).slice(0, 200) }))
   }

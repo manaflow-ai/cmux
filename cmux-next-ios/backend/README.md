@@ -188,23 +188,25 @@ the caller's personal space (`personal-<userId>`) instead of their first Stack t
 ## Support chat
 
 PROTOCOL.md "Support chat" is the contract. A prototype: on in dev (`SUPPORT_CHAT_ENABLED` in `wrangler.jsonc`),
-unset (off) in production. Nothing about the agent (addresses, domain, secrets) is in this repo: each is a Worker
-secret of the environment.
+unset (off) in production. A user message is emailed through Resend to `SUPPORT_INBOX` in `src/support.ts`, the
+feedback inbox the web feedback form (`web/app/api/feedback/route.ts`) sends to. Keys and the reply domain are
+Worker secrets of the environment.
 
 | Name | What | Needed for |
 | --- | --- | --- |
-| `SUPPORT_FROM_ADDRESS` | the notification's From, a sender address on the zone with Email Routing | the agent's email |
-| `SUPPORT_AGENT_ADDRESS` | the agent's inbox (a verified Email Routing destination) | the agent's email |
-| `SUPPORT_REPLY_DOMAIN` | the domain of `support+<token>@<domain>` | the agent's email and replies |
-| `SUPPORT_REPLY_SECRET` | HMAC key of the reply token (`openssl rand -hex 32`); rotating it voids every earlier Reply-To | the agent's email and replies |
+| `RESEND_API_KEY` | the web app's Resend key | the agent's email |
+| `SUPPORT_FROM_ADDRESS` | the notification's From, a Resend-verified sender (the web app's `CMUX_FEEDBACK_FROM_EMAIL`) | the agent's email |
+| `SUPPORT_AGENT_ADDRESS` | optional: another inbox instead of `SUPPORT_INBOX` | |
+| `SUPPORT_REPLY_DOMAIN` | the domain of `support+<token>@<domain>` | replies (the email's Reply-To) |
+| `SUPPORT_REPLY_SECRET` | HMAC key of the reply token (`openssl rand -hex 32`); rotating it voids every earlier Reply-To | replies (the email's Reply-To) |
 | `SUPPORT_AGENT_SENDERS` | comma list of the envelope senders whose replies are accepted | replies |
 | `SUPPORT_BRIDGE_SECRET` | bearer of `POST /v1/support/agent/replies` (`openssl rand -hex 32`) | the bridge |
 
-To turn the email path on for an environment: enable Email Routing on the reply domain's zone with subaddressing
-(so `support+<token>@` keeps its `+detail`), route `support@<domain>` to this Worker (Email Workers), verify the
-agent's inbox as a destination, set the secrets above, and uncomment the `send_email` binding `SUPPORT_EMAIL` in
-that environment of `wrangler.jsonc`. Without the binding a user message is stored and logged `support email not
-configured`.
+Emailing the inbox needs only `RESEND_API_KEY` and `SUPPORT_FROM_ADDRESS`; without them a user message is stored and
+logged `support email not configured`. Replies by email need more: enable Email Routing on the reply domain's zone
+with subaddressing (so `support+<token>@` keeps its `+detail`), route `support@<domain>` to this Worker (Email
+Workers) and set `SUPPORT_REPLY_DOMAIN`, `SUPPORT_REPLY_SECRET` and `SUPPORT_AGENT_SENDERS`. Until then the email has
+no Reply-To and the agent answers through the bridge.
 
 Attachments are stored in the database (`mediumblob` / `bytea`, at most 3 x 1.5 MiB per message): the Worker has no
 blob store. Move them to R2 before this leaves the prototype.

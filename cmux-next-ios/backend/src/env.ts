@@ -133,15 +133,15 @@ export interface Env {
   readonly TELEMETRY_IP_LIMIT?: RateLimit
   /** Support chat (src/support.ts, PROTOCOL.md "Support chat"): `true` turns it on; absent or anything else is off (404 support_disabled). */
   readonly SUPPORT_CHAT_ENABLED?: string
-  /** `send_email` binding that tells the support agent about a new user message; absent: nothing is sent (logged). */
-  readonly SUPPORT_EMAIL?: SendEmail
-  /** The notification's From address (a verified sender of the zone); a secret or var, never in the repo. */
+  /** Resend API key (the web app's RESEND_API_KEY) that emails the agent a new user message; absent: nothing is sent (logged). */
+  readonly RESEND_API_KEY?: string
+  /** The notification's From address, a Resend-verified sender (the web app's CMUX_FEEDBACK_FROM_EMAIL). */
   readonly SUPPORT_FROM_ADDRESS?: string
-  /** Where the notification goes (the support agent's inbox); a secret, never in the repo. */
+  /** Overrides where the notification goes; unset: SUPPORT_INBOX, the feedback inbox (src/support.ts). */
   readonly SUPPORT_AGENT_ADDRESS?: string
   /** The domain of the Reply-To address `support+<token>@<domain>`, routed to this Worker's `email` handler. */
   readonly SUPPORT_REPLY_DOMAIN?: string
-  /** HMAC key of the reply token (src/support-mail.ts); without it no notification is sent and every reply is refused. */
+  /** HMAC key of the reply token (src/support-mail.ts); without it the notification has no reply address and every reply is refused. */
   readonly SUPPORT_REPLY_SECRET?: string
   /** Comma list of envelope senders whose replies are accepted (the agent's own addresses). */
   readonly SUPPORT_AGENT_SENDERS?: string

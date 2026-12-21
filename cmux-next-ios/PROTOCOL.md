@@ -3942,12 +3942,15 @@ space); the agent's email names it. Without it, a `User-Agent` that starts with 
 
 ### The agent's email and replies
 
-After a new user message the Worker emails the agent through its `send_email` binding (`SUPPORT_EMAIL`): From
-`SUPPORT_FROM_ADDRESS`, To `SUPPORT_AGENT_ADDRESS`, subject `cmux support: <display name>`, the message text, the
-account's Stack display name and the app version, the attachments attached. Its Reply-To is
+After a new user message the Worker emails the agent through Resend (`POST https://api.resend.com/emails`,
+`RESEND_API_KEY`): From `cmux Support <SUPPORT_FROM_ADDRESS>`, To the feedback inbox (`SUPPORT_INBOX`, or
+`SUPPORT_AGENT_ADDRESS` when set), subject `cmux support: <display name>`, the message text, the account's Stack
+display name and the app version, the attachments attached. A failed send is logged; the message stays stored.
+When `SUPPORT_REPLY_SECRET` and `SUPPORT_REPLY_DOMAIN` are set its Reply-To is
 `support+<thread hex>-<mac>@<SUPPORT_REPLY_DOMAIN>`: the thread id without dashes and 22 base32 characters of
 HMAC-SHA256(`SUPPORT_REPLY_SECRET`, `cmux-support-reply:v1:<thread hex>`), 63 characters before the `@`. A reply
-cannot name a thread without the secret.
+cannot name a thread without the secret. Without them the email has no Reply-To and says email replies do not reach
+the app.
 
 The Worker's `email` handler takes the reply. It is stored only when the envelope recipient is such an address with a
 valid HMAC for the configured domain and the envelope sender is in `SUPPORT_AGENT_SENDERS` (comma list, case
