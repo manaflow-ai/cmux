@@ -27,6 +27,8 @@ public nonisolated struct SidebarNowPlaying: Hashable, Sendable {
     public var canPictureInPicture: Bool
     /// The video floats in Picture in Picture now; the button brings it back.
     public var isPictureInPicture: Bool
+    /// Clicking the card's source/header jumps directly to the tab playing this media.
+    public var canReveal: Bool
     public var labels: Labels
     /// The app that plays, for the New Tab player's Open in; nil for cmux's own player and tabs.
     public var app: App?
@@ -50,22 +52,24 @@ public nonisolated struct SidebarNowPlaying: Hashable, Sendable {
         public var next: String
         public var pictureInPicture: String
         public var exitPictureInPicture: String
+        public var reveal: String
 
         public init(play: String, pause: String, previous: String, next: String, pictureInPicture: String = "",
-                    exitPictureInPicture: String = "") {
+                    exitPictureInPicture: String = "", reveal: String = "") {
             self.play = play
             self.pause = pause
             self.previous = previous
             self.next = next
             self.pictureInPicture = pictureInPicture
             self.exitPictureInPicture = exitPictureInPicture
+            self.reveal = reveal
         }
     }
 
     public init(title: String, artist: String = "", artwork: Data? = nil, isPlaying: Bool, position: TimeInterval? = nil,
                 duration: TimeInterval? = nil, rate: Double = 1, positionDate: Date = Date(), canPrevious: Bool = false,
                 canNext: Bool = false, site: String = "", canPictureInPicture: Bool = false, isPictureInPicture: Bool = false,
-                labels: Labels, app: App? = nil) {
+                canReveal: Bool = false, labels: Labels, app: App? = nil) {
         self.title = title
         self.artist = artist
         self.artwork = artwork
@@ -79,6 +83,7 @@ public nonisolated struct SidebarNowPlaying: Hashable, Sendable {
         self.site = site
         self.canPictureInPicture = canPictureInPicture
         self.isPictureInPicture = isPictureInPicture
+        self.canReveal = canReveal
         self.labels = labels
         self.app = app
     }
@@ -107,4 +112,6 @@ public nonisolated enum SidebarNowPlayingCommand: Hashable, Sendable {
     case seek(TimeInterval)
     /// Floats the video in Picture in Picture, or brings it back (``SidebarNowPlaying/canPictureInPicture``).
     case pictureInPicture
+    /// Jumps directly to the tab/pane playing this media (``SidebarNowPlaying/canReveal``).
+    case reveal
 }
