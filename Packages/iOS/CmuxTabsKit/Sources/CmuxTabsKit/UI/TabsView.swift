@@ -196,8 +196,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// tab, not from its grid slot), and how.
     @State private var newTabZoomID: String?
     @State private var newTabZoom = NewTabZoom.plus
-    /// A card tapped while the zoom headed to the grid: opened once it settles.
+    /// A card tapped while the zoom headed to the grid: opened once it settles (when it could not
+    /// open at once: `openWhileArriving`).
     @State private var queuedOpen: String?
+    /// The page whose flight to the grid a tapped card cut short (`TabZoomDriver.departing`): which
+    /// tab, and a still of it as it was on screen then.
+    @State private var departingFlight = DepartingFlight()
     /// A card opened from the grid whose live page was not mounted (any card but the active
     /// tab's): its frozen card is what zooms, as Safari grows a tab's snapshot, and the live pages
     /// swap once the zoom has landed (`LandingPage`).
@@ -326,6 +330,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                scheme: overviewVisible ? nil : bandScheme)
                     }
                 }
+
+            // A flight a card tapped on the arriving grid cut short, landing on its card.
+            if let flight = zoomDriver.departing, let still = departingFlight.still, let id = departingFlight.id,
+               let index = tabs.firstIndex(where: { $0.id == id }) {
+                departingLayer(flight, still: still, from: departingFlight.rect, index: index)
+            }
 
             if chrome.swiping, showsStrip {
                 stripNeighbors
@@ -751,6 +761,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// building it on the first animation frame.
     @ViewBuilder private var overview: some View {
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
+        // The cut-short flight's still stands for its card until it lands.
+        let departing = zoomDriver.departing != nil ? departingFlight.id : nil
         let actions = bindOverviewActions()
         let pending = newTabSlot?.showsPlaceholder(in: tabs.map(\.id)) == true ? pendingNewTab : nil
         let swipeInteractive = zoomState.phase == .animating && zoomState.headingToOverview
@@ -758,7 +770,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // The grid runs again only when what it is given changed (`OverviewInputs`), not on
         // every frame of the zoom, which re-runs this body to move the page; while hidden it is
         // dormant: a change on the page (the toolbar collapsing, a tab's title) does not re-run it.
-        let inputs = OverviewInputs(source: ObjectIdentifier(source), layout: overviewLayout, hiddenTabId: hidden,
+        let inputs = OverviewInputs(source: ObjectIdentifier(source), layout: overviewLayout, hiddenTabId: hidden, departingTabId: departing,
                                     gridInteractive: zoomState.gridInteractive, swipeInteractive: swipeInteractive,
                                     controlsInteractive: controlsInteractive, pending: pending, selecting: selectingTabs,
                                     isVisible: overviewVisible, isSettled: zoomState.phase == .overview, transition: zoomState.motion)
@@ -771,6 +783,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     // card is not built (a streaming chat's card re-rendered
                     // every token under the page).
                     hiddenTabId: hidden,
+                    departingTabId: departing,
                     gridInteractive: zoomState.gridInteractive,
                     swipeInteractive: swipeInteractive,
                     controlsInteractive: controlsInteractive,
@@ -794,6 +807,55 @@ struct TabsScreen<Source: TabsDataSource>: View {
             .accessibilityHidden(!zoomState.gridInteractive)
     }
 
+    /// A card tapped while the zoom heads to the grid opens now (`TabZoomDriver.openWhileArriving`):
+    /// it zooms from its card at rest, as from the settled grid, while the page whose flight it cut
+    /// short lands on its own card as a still of itself (the window's picture of the flight's rect,
+    /// taken before anything changes). The tab already flying: the flight turns back. False when it
+    /// cannot (no window to take the still from, Reduce Motion): the card opens once the page lands.
+    private func openWhileArriving(_ id: String) -> Bool {
+        guard zoomState.phase == .animating, zoomState.headingToOverview, tabs.contains(where: { $0.id == id }) else { return false }
+        let flying = zoomTabId ?? activeID
+        if id == flying {
+            zoomDriver.go(toOverview: false)
+            return true
+        }
+        guard !UIAccessibility.isReduceMotionEnabled, let flying, let anchor = quickPreviews.screen, let window = anchor.window else { return false }
+        let rect = zoomGeometry().rect
+        guard rect.width > 1, rect.height > 1,
+              let still = window.resizableSnapshotView(from: anchor.convert(rect, to: window), afterScreenUpdates: false, withCapInsets: .zero)
+        else { return false }
+        still.isUserInteractionEnabled = false
+        still.accessibilityElementsHidden = true
+        departingFlight.id = flying
+        departingFlight.still = still
+        departingFlight.rect = rect
+        landingPage.open(id, active: activeID, reduceMotion: false)
+        if id != activeID { source.activate(id) }
+        zoomTabId = id
+        return zoomDriver.openWhileArriving()
+    }
+
+    /// The cut-short flight (`openWhileArriving`) on its way to its card: its still, from the rect
+    /// it was taken at to the card, on the flight's own progress, with the zoom's corner and shadow.
+    @ViewBuilder private func departingLayer(_ flight: TabZoomState, still: UIView, from: CGRect, index: Int) -> some View {
+        let layout = overviewLayout
+        let g = ZoomPresentation.make(phase: .animating, progress: flight.progress, offset: flight.offset, full: layout.seenRect,
+                                      card: cardEndpoint(index), gridOrigin: .zero, screenRadius: theme.metrics.screenRadius,
+                                      cardRadius: layout.cardRadius, settledPageRadius: 0,
+                                      leadingScreenRadius: layout.coveredLeading > 0 ? 0 : nil, variant: zoomState.motion)
+        StillView(view: still)
+            .frame(width: from.width, height: from.height)
+            .scaleEffect(from.width > 0 ? g.rect.width / from.width : 1, anchor: .topLeading)
+            .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
+            .clipShape(PageClip(radius: g.radius, leadingRadius: g.leadingRadius, spread: 0))
+            .background {
+                if g.shadow > 0 { CardShadow(radius: layout.cardRadius).opacity(g.shadow) }
+            }
+            .offset(x: g.rect.minX, y: g.rect.minY)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     /// This run's grid actions, in the box the grid forwards to (`overviewActions`).
     private func bindOverviewActions() -> OverviewActions {
         let actions = overviewActions
@@ -803,10 +865,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         actions.done = { closeOverview(selecting: activeID) }
         actions.closeAll = { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) }
         actions.scrolling = { source.overviewScrollingChanged($0) }
-        actions.queueSelect = {
-            // Opened when the page it leaves is on its card, not after the
-            // zoom's settling tail (Safari opens a card tapped here at once).
-            queuedOpen = $0
+        actions.queueSelect = { id in
+            // Safari opens a card tapped here at once.
+            if openWhileArriving(id) { return }
+            // Else when the page it leaves is on its card, not after the zoom's settling tail.
+            queuedOpen = id
             zoomDriver.endOnArrival()
         }
         actions.pressChanged = { pressedCard = $0 }
@@ -1073,7 +1136,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
                                       safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom, adaptiveColumns: UIDevice.current.userInterfaceIdiom == .pad)
-            return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
+            return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: zoomDriver.shown, variant: zoomState.motion)
         }
         let index: Int
         if zoomTabId == TabsScreenSpace.newTabMarker {
@@ -1081,8 +1144,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         } else {
             index = zoomTabId.flatMap { id in tabs.firstIndex { $0.id == id } } ?? (activeIndex ?? 0)
         }
-        return overviewLayout.zoomScaled(overviewLayout.holding(index).zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll),
-                                         shown: overviewShown, variant: zoomState.motion)
+        return cardEndpoint(index)
+    }
+
+    /// Card `index`'s frame on screen, as the grid draws it now (its settle scale included).
+    private func cardEndpoint(_ index: Int) -> CGRect {
+        overviewLayout.zoomScaled(overviewLayout.holding(index).zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll),
+                                  shown: zoomDriver.shown, variant: zoomState.motion)
     }
 
     // MARK: Address editing
@@ -2176,12 +2244,51 @@ final class OverviewActions {
     var pressChanged: (String?) -> Void = { _ in }
 }
 
+/// The page whose flight to the grid a tapped card cut short (`TabsScreen.openWhileArriving`): its
+/// tab, a still of it, and the rect the still was taken at. Read while `TabZoomDriver.departing`
+/// runs; never observed (the driver's frames re-run the screen).
+@MainActor
+final class DepartingFlight {
+    var id: String?
+    var still: UIView?
+    var rect: CGRect = .zero
+}
+
+/// A still of the screen (`UIView.resizableSnapshotView`), drawn at the size it was taken at.
+struct StillView: UIViewRepresentable {
+    let view: UIView
+
+    final class Coordinator {
+        weak var shown: UIView?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        host.isUserInteractionEnabled = false
+        host.clipsToBounds = false
+        return host
+    }
+
+    func updateUIView(_ host: UIView, context: Context) {
+        // Another still (another cut-short flight): the one shown goes.
+        if context.coordinator.shown !== view {
+            context.coordinator.shown?.removeFromSuperview()
+            host.addSubview(view)
+            context.coordinator.shown = view
+        }
+        view.frame = CGRect(origin: .zero, size: view.bounds.size)
+    }
+}
+
 /// What the grid is given besides its actions (`OverviewActions`) and the references it reads on
 /// its own (the zoom, the swipes, the scroll): the grid runs again when one of these changed.
 struct OverviewInputs: Equatable, Sendable {
     var source: ObjectIdentifier
     var layout: OverviewLayout
     var hiddenTabId: String?
+    var departingTabId: String?
     var gridInteractive: Bool
     var swipeInteractive: Bool
     var controlsInteractive: Bool

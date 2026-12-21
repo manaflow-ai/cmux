@@ -317,6 +317,8 @@ struct TabOverview<Source: TabsDataSource>: View {
     var swipes: CardSwipeState
     /// Card hidden while the zooming page stands in for it.
     var hiddenTabId: String?
+    /// Card hidden while a cut-short flight's still lands on it (`TabZoomDriver.departing`).
+    var departingTabId: String?
     /// Cards take taps (the grid is settled).
     var gridInteractive: Bool
     /// Cards take swipes (settled, or a zoom heading to the grid: Safari
@@ -528,7 +530,7 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     /// A card kept built outside the band: a gesture or the zoom owns it.
     private func holds(_ id: String) -> Bool {
-        id == hiddenTabId || id == dragging || id == swipes.menuCard || swipes.isRaised(id)
+        id == hiddenTabId || id == departingTabId || id == dragging || id == swipes.menuCard || swipes.isRaised(id)
     }
 
     /// One grid card with its tap, long press and swipe; pinned tabs are
@@ -570,7 +572,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
                 radius: layout.cardRadius, closeInset: closeInset, showsClose: !selecting,
                 selected: selecting ? selection.contains(tab.id) : nil, chrome: zoom,
-                contentHidden: tab.id == hiddenTabId,
+                contentHidden: tab.id == hiddenTabId || tab.id == departingTabId,
                 onOpen: { if selecting { selection.toggle(tab.id) } else { onSelect(tab.id) } },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
             source.card(for: tab)

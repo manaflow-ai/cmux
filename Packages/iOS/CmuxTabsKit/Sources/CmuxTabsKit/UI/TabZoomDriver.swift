@@ -14,8 +14,17 @@ final class TabZoomDriver {
     nonisolated static let variant = TabTransitionVariant.fromEnvironment()
     /// The cards' close buttons and titles (their own clock after 0.96).
     private(set) var chrome = CardChrome()
-    /// How far the grid shows: 0 on the page, 1 at rest (the spring may overshoot; clamped).
-    var shown: Double { min(1, max(0, state.progress)) }
+    /// How far the grid shows: 0 on the page, 1 at rest (the spring may overshoot; clamped). While a
+    /// cut-short flight finishes (`departing`) the grid is no further along than it is.
+    var shown: Double {
+        let page = min(1, max(0, state.progress))
+        guard let departing else { return page }
+        return min(page, min(1, max(0, departing.progress)))
+    }
+    /// A flight to the grid that a card tapped on the arriving grid cut short (`openWhileArriving`):
+    /// it keeps its own position and curve, stepped on the same frames as `state`, until it is on its
+    /// card (`TabZoomState.arrivedAtOverview`). The page it carried is drawn from a still of it.
+    private(set) var departing: TabZoomState?
     @ObservationIgnored var onSettle: ((TabZoomState.Phase) -> Void)?
     /// The zoom just turned toward the page (a tap, a reversal, a pinch
     /// released that way). Called in the same update as the change, before
@@ -52,6 +61,29 @@ final class TabZoomDriver {
         return toOverview
     }
     func jump(toOverview: Bool) { mutate { $0.jump(toOverview: toOverview) } }
+
+    /// A card was tapped while the zoom still headed to the grid: the tapped card opens now, from
+    /// rest on its card, and the flight it cut short goes on by itself (`departing`), so the tap
+    /// does not wait for the page to land (about 100 ms of the 270 ms flight are left 180 ms after
+    /// the tabs button). False when no zoom headed to the grid.
+    @discardableResult
+    func openWhileArriving() -> Bool {
+        guard state.phase == .animating, state.target == 1, !UIAccessibility.isReduceMotionEnabled else { return false }
+        #if DEBUG
+        if frameLog.isRunning { finishFrameLog(phase: "handoff") }
+        startKind = "tap"
+        #endif
+        departing = state
+        restarting = true
+        mutate {
+            $0.jump(toOverview: true)
+            $0.go(toOverview: false)
+        }
+        restarting = false
+        return true
+    }
+    /// `openWhileArriving` is starting a zoom from rest out of a running one.
+    @ObservationIgnored private var restarting = false
 
     /// A card was tapped while the grid was still arriving: the zoom to the grid ends as soon as
     /// the page is on its card (`TabZoomState.arrivedAtOverview`), now when it already is, so
@@ -111,6 +143,7 @@ final class TabZoomDriver {
             buildFrame = true
             startHold = ZoomStartHold()
         }
+        if UIAccessibility.isReduceMotionEnabled { departing = nil }
         if UIAccessibility.isReduceMotionEnabled, state.phase == .animating {
             // Before the cut: the screen as it is now is what dissolves (`ScreenDissolve`).
             onReducedMotionCut?()
@@ -118,7 +151,7 @@ final class TabZoomDriver {
         }
         #if DEBUG
         if Self.logsFrames {
-            if state.phase == .animating, before == .page || before == .overview || before == .interactive {
+            if state.phase == .animating, before == .page || before == .overview || before == .interactive || restarting {
                 let kind = startKind ?? (before == .interactive ? "release" : "tap")
                 frameLog.begin(at: CACurrentMediaTime(), toOverview: state.target == 1, kind: kind, input: TransitionProbe.claimInput())
             } else if state.phase == .animating, before == .animating, state.target != targetBefore, frameLog.isRunning {
@@ -136,7 +169,7 @@ final class TabZoomDriver {
         if UIAccessibility.isReduceMotionEnabled, state.phase != .animating {
             chrome.settle(onOverview: state.phase == .overview)
         }
-        if state.phase == .animating || chrome.animating {
+        if state.phase == .animating || chrome.animating || departing != nil {
             startLink()
         } else {
             stopLink()
@@ -179,6 +212,7 @@ final class TabZoomDriver {
             frameLog.frame(at: now, nominal: nominalFrame)
         }
         #endif
+        stepDeparting(interval)
         let wasAnimating = state.phase == .animating
         var dt = interval
         if buildFrame {
@@ -201,7 +235,14 @@ final class TabZoomDriver {
             #endif
             onSettle?(state.phase)
         }
-        if state.phase != .animating, !chrome.animating { stopLink() }
+        if state.phase != .animating, !chrome.animating, departing == nil { stopLink() }
+    }
+
+    /// The cut-short flight's next frame; gone once it is on its card.
+    private func stepDeparting(_ dt: Double) {
+        guard var d = departing else { return }
+        d.step(dt)
+        departing = d.phase == .animating && !d.arrivedAtOverview ? d : nil
     }
 }
 
