@@ -339,7 +339,7 @@ def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
     lines = text.splitlines()
     head = [lines[0][:limit // 4]]
     first = next((i for i, line in enumerate(lines) if i and
-                  (re.match(r"\s*error(\[E\d+\])?:", line) or SWIFT_DIAGNOSTIC.search(line))), None)
+                  (re.search(r"(^|\s)error(\[E\d+\])?:", line) or SWIFT_DIAGNOSTIC.search(line))), None)
     if first is not None:
         diagnostic = lines[first]
         if swift := SWIFT_DIAGNOSTIC.search(diagnostic):
@@ -357,11 +357,13 @@ def process_exit(code: int) -> str:
     return f"exited {code}" + (f" (signal {-code})" if code < 0 else "")
 
 
-def app_build_error(prefix: str, res: subprocess.CompletedProcess) -> RuntimeError:
+def app_build_error(prefix: str, res: subprocess.CompletedProcess, output: str | None = None) -> RuntimeError:
     detail = process_exit(res.returncode) if res.returncode else "no built app reported"
     # Bound once, including the stable category prefix: taking the last N lines first
     # discards early compiler errors before the slot history can retain them.
-    return RuntimeError(failure_text(f"{prefix}: {detail}\n{res.stderr or ''}\n{res.stdout or ''}"))
+    if output is None:
+        output = f"{res.stderr or ''}\n{res.stdout or ''}"
+    return RuntimeError(failure_text(f"{prefix}: {detail}\n{output}"))
 
 
 def run(argv, check=True, capture=True, env=None, cwd=None, timeout=None) -> subprocess.CompletedProcess:
@@ -2706,7 +2708,9 @@ def debug_build(p, state) -> str:
     if not app and keep.is_dir() and res.returncode == 0:
         app = str(keep)
     if not app or not Path(app).is_dir():
-        raise app_build_error("Debug build failed", res)
+        # Keep the Debug wrapper's error-only view so ordinary build output cannot
+        # displace a prefixed diagnostic from the bounded history.
+        raise app_build_error("Debug build failed", res, "\n".join(l for l in lines if "error" in l.lower()))
     log = next((l[len("==> log: "):].strip() for l in lines if l.startswith("==> log: ")), "") or next(
         (m.group(1).strip() for l in lines if (m := RELOAD_LOG.match(l))), "")
     if log:

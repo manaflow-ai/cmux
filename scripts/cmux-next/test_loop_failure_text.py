@@ -82,11 +82,11 @@ class AppBuildFailure(unittest.TestCase):
     SWIFT_ERROR = "View.swift:42:9: error: cannot find value"
     STDERR = WARN * 10 + "/nested" * 60 + "/" + SWIFT_ERROR + "\n" + WARN * 200
 
-    def run_build(self, builder, code=1, stdout=""):
+    def run_build(self, builder, code=1, stdout="", stderr=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             p = {"cache": root, "checkout": root, "build": root, "dd_debug": root}
-            result = CompletedProcess([], code, stdout=stdout, stderr=self.STDERR)
+            result = CompletedProcess([], code, stdout=stdout, stderr=self.STDERR if stderr is None else stderr)
             with patch.object(loop, "build_env", return_value={}), \
                     patch.object(loop, "low_priority", side_effect=lambda argv, _: argv), \
                     patch.object(loop, "run_marked", return_value=(result, [])):
@@ -107,6 +107,11 @@ class AppBuildFailure(unittest.TestCase):
         self.assertIn("exited 1", err)
         self.assertIn(self.SWIFT_ERROR, err)
         self.assertLessEqual(len(err), loop.FAILURE_CHARS)
+
+    def test_debug_keeps_prefixed_errors_among_unrelated_output(self):
+        diagnostic = "xcodebuild: error: code signing identity missing"
+        err = self.run_build(loop.debug_build, stderr=diagnostic + "\n" + WARN * 200)
+        self.assertIn(diagnostic, err)
 
     def test_direct_signal_exit_survives(self):
         err = self.run_build(loop.live_build_run, code=-9)
