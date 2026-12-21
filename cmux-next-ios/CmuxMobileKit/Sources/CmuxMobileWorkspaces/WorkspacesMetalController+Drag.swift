@@ -46,6 +46,11 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         return accepted?.proposal
     }
 
+    /// A group header's into band, the same as the UICollectionView list's (`WorkspaceDropGapNaming.intoBand`).
+    func listIntoBand(for row: ListItem, holding: Bool) -> ClosedRange<CGFloat> {
+        WorkspaceDropGapNaming.intoBand(holding: holding)
+    }
+
     func listPerformDrop(_ row: ListRow, at target: ListDropTarget) {
         showJoined(nil)
         guard var drag = rowDrag, drag.id == row.id, let gap = drag.gap,

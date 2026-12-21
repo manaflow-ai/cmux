@@ -2,6 +2,20 @@
 import SwiftUI
 import UIKit
 
+/// Lists that are not a UICollectionView (the Metal Workspaces list's scroll view): the search drawer tucks over
+/// them as it does over a UICollectionView.
+@MainActor
+public enum PullDownSearchLists {
+    private static let lists = NSHashTable<UIScrollView>.weakObjects()
+
+    /// Makes `scroll` a list the search drawer tucks over.
+    public static func register(_ scroll: UIScrollView) {
+        lists.add(scroll)
+    }
+
+    static func contains(_ scroll: UIScrollView) -> Bool { lists.contains(scroll) }
+}
+
 public extension View {
     /// The app's list search (Home and Workspaces alike): the native
     /// navigation-bar drawer, tucked under the bar on launch so it appears on
@@ -67,7 +81,7 @@ struct PullDownSearch: UIViewRepresentable {
         private func tuck() {
             guard !done, let controller = owningController(),
                   let search = PullDownSearch.searchBar(from: controller),
-                  let scroll = Self.firstCollectionView(in: controller.view) else { return }
+                  let scroll = Self.firstList(in: controller.view) else { return }
             done = true
             SearchDrawerLedger.watch(scroll)
             let height = search.frame.height
@@ -89,10 +103,12 @@ struct PullDownSearch: UIViewRepresentable {
             return nil
         }
 
-        private static func firstCollectionView(in view: UIView) -> UICollectionView? {
+        /// The screen's list: its first UICollectionView, or a registered list (`PullDownSearchLists`).
+        private static func firstList(in view: UIView) -> UIScrollView? {
             for subview in view.subviews {
                 if let match = subview as? UICollectionView { return match }
-                if let match = firstCollectionView(in: subview) { return match }
+                if let scroll = subview as? UIScrollView, PullDownSearchLists.contains(scroll) { return scroll }
+                if let match = firstList(in: subview) { return match }
             }
             return nil
         }

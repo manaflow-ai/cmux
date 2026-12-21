@@ -94,42 +94,89 @@ struct WorkspacesMetalContent: Hashable, Sendable {
 
 /// `WorkspacesListModel` as the Metal list's snapshot: one `ListSection` per model section, one `ListRow` per
 /// item, its content plain values (`WorkspacesMetalContent`). Converted once per item value: an item equal to the
-/// one converted before reuses its row (a Mac's row publication converts only the rows it changed).
+/// one converted before reuses its row. A model patched from the one shown (`WorkspacesListModel.patchedItems`)
+/// converts only the items it names (`patch`, or `snapshot(changed:)` when rows also moved): the rest of the list
+/// is not looked at beyond its ids.
 @MainActor
 final class WorkspacesMetalSnapshotBuilder {
-    private var converted: [String: (item: WorkspacesListItem, spacing: Double, minute: Date, row: ListRow)] = [:]
+    private struct Converted {
+        var item: WorkspacesListItem
+        var spacing: Double
+        var minute: Date
+        var row: ListRow
+    }
+
+    private var converted: [String: Converted] = [:]
     /// Measured heights of hosted items, by id.
     var hostedHeights: [String: Double] = [:]
+    /// Rows converted (a content built and hashed) since the list began: what an update cost, for the tests.
+    private(set) var rowsConverted = 0
     /// The rows a drag may lift (`isDraggable`): rows of Pinned and the list; the owner decides at the lift.
     static let draggableSections: Set<String> = ["pinned", "recent"]
 
-    func snapshot(_ sections: [ListSectionIDs], items: [String: WorkspacesListItem], now: Date) -> ListSnapshot {
-        var keep: [String: (item: WorkspacesListItem, spacing: Double, minute: Date, row: ListRow)] = [:]
-        keep.reserveCapacity(items.count)
+    /// The whole list. `changed`: the items that may differ from the ones converted (a patched model); every other
+    /// id reuses its row without comparing its item. Nil: every item is compared (a model built whole).
+    func snapshot(_ sections: [ListSectionIDs], items: [String: WorkspacesListItem], now: Date,
+                  changed: Set<String>? = nil) -> ListSnapshot {
         var out: [ListSection] = []
         out.reserveCapacity(sections.count)
+        var seen = 0
         for (sectionIndex, section) in sections.enumerated() {
             var rows: [ListRow] = []
             rows.reserveCapacity(section.items.count)
             for (index, id) in section.items.enumerated() {
                 guard let item = items[id] else { continue }
+                seen += 1
                 let spacing = sectionIndex > 0 && index == 0 ? Double(WorkspacesListController.sectionSpacing) : 0
-                // A row's time reads the minute: a row converted at another minute converts again.
-                let minute = item.isRow ? now : .distantPast
-                let row: ListRow
-                if let old = converted[id], old.spacing == spacing, old.minute == minute, old.item == item,
-                   !Self.isHosted(item) || old.row.content(as: WorkspacesMetalContent.self).map({ Self.height(of: $0) == hostedHeights[id] }) == true {
-                    row = old.row
-                } else {
-                    row = Self.row(id: id, item: item, section: section.id, spacing: spacing, now: now, hostedHeight: hostedHeights[id])
-                }
-                keep[id] = (item, spacing, minute, row)
-                rows.append(row)
+                rows.append(row(id, item: item, section: section.id, spacing: spacing, now: now,
+                                compare: changed?.contains(id) ?? true))
             }
             out.append(ListSection(id: section.id, rows: rows))
         }
-        converted = keep
+        // Items the model no longer has.
+        if converted.count > seen {
+            let shown = Set(sections.lazy.flatMap(\.items))
+            converted = converted.filter { shown.contains($0.key) }
+        }
         return ListSnapshot(sections: out)
+    }
+
+    /// The rows of `ids` converted again, for an update in place (`MetalListView.update(rows:)`): the model's
+    /// sections are the shown ones and only these items changed. Nil when that cannot be done row by row (an id
+    /// never converted, or the minute turned since: every row's time reads it).
+    func patch(_ ids: Set<String>, items: [String: WorkspacesListItem], now: Date) -> [ListRow]? {
+        var rows: [ListRow] = []
+        rows.reserveCapacity(ids.count)
+        for id in ids {
+            guard let item = items[id], let old = converted[id] else { return nil }
+            guard old.minute == (item.isRow ? now : .distantPast) else { return nil }
+            let row = row(id, item: item, section: nil, spacing: old.spacing, now: now, compare: true)
+            if row.contentHash != old.row.contentHash || row.isDraggable != old.row.isDraggable
+                || row.acceptsInto != old.row.acceptsInto {
+                rows.append(row)
+            }
+        }
+        return rows
+    }
+
+    /// One item's row: the one converted before when it still holds (`compare`: check the item is the same value;
+    /// otherwise trusted), else converted now.
+    private func row(_ id: String, item: WorkspacesListItem, section: String?, spacing: Double, now: Date,
+                     compare: Bool) -> ListRow {
+        // A row's time reads the minute: a row converted at another minute converts again.
+        let minute = item.isRow ? now : .distantPast
+        if let old = converted[id], old.spacing == spacing, old.minute == minute, !compare || old.item == item,
+           !Self.isHosted(item) || old.row.content(as: WorkspacesMetalContent.self).map({ Self.height(of: $0) == hostedHeights[id] }) == true {
+            return old.row
+        }
+        // A patch keeps the row's section, so its drag rules (`isDraggable`, a header's `acceptsInto`) are the ones
+        // converted before: both hold only in the list's sections.
+        let before = converted[id]?.row
+        let sectionID = section ?? (before?.isDraggable == true || before?.acceptsInto == true ? "recent" : "")
+        let row = Self.row(id: id, item: item, section: sectionID, spacing: spacing, now: now, hostedHeight: hostedHeights[id])
+        rowsConverted += 1
+        converted[id] = Converted(item: item, spacing: spacing, minute: minute, row: row)
+        return row
     }
 
     static func isHosted(_ item: WorkspacesListItem) -> Bool {
