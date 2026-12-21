@@ -138,6 +138,10 @@ struct WorkspacesCollectionActions {
     /// Whether the list moves too fast to read (the store's): the list says so as it scrolls, and
     /// holds a change of structure while it does (`holdsForFastScroll`).
     var motion: ListMotion? = nil
+    /// Drag to reorder: whether an item of a section lifts into a drag, and its drop at a gap
+    /// (the answer: false when the Mac refused it or it could not be sent).
+    var canDrag: ((String, WorkspacesListItem) -> Bool)? = nil
+    var drop: ((WorkspacesListItem, WorkspaceDropGap, @escaping @MainActor (Bool) -> Void) -> Void)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -545,14 +549,27 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// runs adds to it (it retargets from where the row is drawn) instead of replacing it.
     private var liveAnimationSerial = 0
     private(set) var collectionView: WorkspacesCollectionView?
-    private var dataSource: UICollectionViewDiffableDataSource<String, String>?
-    private var actions: WorkspacesCollectionActions?
+    var dataSource: UICollectionViewDiffableDataSource<String, String>?
+    var actions: WorkspacesCollectionActions?
     /// The shown items' values (what the cells were configured from).
-    private var items: [String: WorkspacesListItem] = [:]
-    private var shownSections: [ListSectionIDs] = []
+    var items: [String: WorkspacesListItem] = [:]
+    var shownSections: [ListSectionIDs] = []
     /// The latest model, applied once per run-loop turn.
-    private var pending: WorkspacesListModel?
-    private var pendingAnimated = false
+    var pending: WorkspacesListModel?
+    var pendingAnimated = false
+    /// Drag to reorder (WorkspacesCollection+Drag.swift): the row being dragged, the drop the list
+    /// shows until a model does, and the header that says a drop goes into its group.
+    var rowDrag: RowDrag?
+    var dropSettle: DropSettle?
+    var dropSettleTimer: Timer?
+    /// The last model applied, shown again when a drop the list made itself is refused.
+    var lastModel: WorkspacesListModel?
+    var intoHighlight: UIView?
+    /// The line between rows where a dragged row would land.
+    var dropLine: UIView?
+    /// Drags begun and drops made (tests).
+    var rowDragBegan = 0
+    var rowDropCount = 0
     private var applyScheduled = false
     private var membershipKey: Int?
     /// Pull to refresh under the search field (`ListPullToRefresh` says why not `UIRefreshControl`).
@@ -628,6 +645,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // A row is a button (its press fill); the cell itself does not select.
         view.allowsSelection = false
         view.delegate = self
+        enableRowDrag(view)
         view.accessibilityIdentifier = "workspaces.list"
         view.didLayout = { [weak self] in
             guard let self else { return }
@@ -909,8 +927,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
     }
 
-    private func applyPending() {
+    /// The order shown is no longer a model's (a drop the list made itself): the next model is
+    /// compared whole, never patched from it.
+    func forgetShownModel() {
+        shownVersion = -1
+        shownSerial = 0
+        pendingItems = nil
+        pendingMoves = []
+    }
+
+    func applyPending() {
         applyScheduled = false
+        // A drag on, or a drop no model shows yet: the model waits (WorkspacesCollection+Drag.swift).
+        if holdsForRowDrag() { return }
         if let next = pending, holdsForFastScroll(next, now: ProcessInfo.processInfo.systemUptime) {
             watchForSlow()
             return
@@ -925,6 +954,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         heights.textSize = collectionView?.traitCollection.preferredContentSizeCategory ?? .large
         guard let next = pending, let dataSource else { return }
         pending = nil
+        lastModel = next
         // The layout passes inside the apply see the new rows at the old offset (`applyingRows`):
         // the list asks for pages once the row being read is back in place.
         applyingRows = true
@@ -1736,7 +1766,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     /// The order a scroll held back (`applyPending`), applied when the scroll rests.
-    private var deferredSections: [ListSectionIDs]? {
+    var deferredSections: [ListSectionIDs]? {
         didSet { if deferredSections == nil { stopWatchingForRest() } }
     }
     /// Reorders held back while scrolling, and the applies that caught up at rest (tests).
@@ -1923,7 +1953,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func askForPages() {
         // (A model that waits for a fast scroll to slow shows the pages the list shows now: the
         // list still asks for the pages the scroll reaches, and that model never waits.)
-        guard let collectionView, let dataSource, collectionView.window != nil, pending == nil || heldForFastSince != nil, !applyingRows,
+        guard rowDrag.map({ $0.began || $0.dropped }) != true, let collectionView, let dataSource, collectionView.window != nil, pending == nil || heldForFastSince != nil, !applyingRows,
               let pages = pageWindow, actions?.page != nil else { return }
         let screen = collectionView.bounds.height
         guard screen > 0 else { return }
