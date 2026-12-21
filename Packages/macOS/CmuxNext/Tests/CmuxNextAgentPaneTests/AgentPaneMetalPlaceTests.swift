@@ -46,6 +46,42 @@ struct AgentPaneMetalPlaceTests {
         #expect(AgentPaneMetalPlace.find(AgentPaneScrollAnchor(rowId: "concluding-user-40", offset: 0, seq: 40), in: items) == .notYet)
     }
 
+    /// A Claude chat's reply rows are named by the segment acpmux stamps on their chunks (`params._meta`), and the place
+    /// React keeps is that name (`assistant-01a2944a-….2`, cold-real on cmux23): Metal's item has it, so the place is
+    /// found by its row, not by the record before it (verify on 7ca739a: pk-code restored by `seq`, lower than React).
+    @Test func aStampedReplyIsFoundByItsRow() throws {
+        let segment = "01a2944a-4952-748c-a1d0-9b99bda7a7f0.1a2944a4957.2"
+        let first = String(segment.dropLast()) + "1"
+        func chunk(_ seq: Int, _ text: String, segment: String?) -> [String: Any] {
+            let update: [String: Any] = ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]]
+            var params: [String: Any] = ["update": update]
+            if let segment { params["_meta"] = ["acpmux": ["seq": seq, "segment": segment] as [String: Any]] }
+            return ["seq": seq, "dir": "in", "kind": "agent_message_chunk", "at": Double(seq), "msg": ["params": params]]
+        }
+        let records: [[String: Any]] = [
+            ["seq": 1, "dir": "mux", "kind": "user_message", "at": 1.0, "msg": ["text": "Lay out the atlas"]],
+            ["seq": 2, "dir": "mux", "kind": "turn_started", "at": 2.0],
+            chunk(3, "First run. ", segment: first),
+            chunk(4, "Second run starts", segment: segment),
+            chunk(5, " and goes on.", segment: segment),
+            ["seq": 7, "dir": "mux", "kind": "turn_result", "at": 9.0, "msg": ["status": "completed"]],
+        ]
+        let items = Self.items(records)
+        // Each segment is its own item, as React starts a row per segment; the chunks of one stream into it.
+        let reply = try #require(items.firstIndex { $0.id == "a" + segment })
+        #expect(String(decoding: items[reply].text, as: UTF8.self) == "Second run starts and goes on.")
+        #expect(items.contains { $0.id == "a" + first })
+        let kept = AgentPaneScrollAnchor(rowId: "assistant-" + segment, offset: 40, seq: 4)
+        #expect(AgentPaneMetalPlace.find(kept, in: items) == .row(reply))
+        // The same segment again after another item is a new row named by its seq (React: the name is taken).
+        #expect(AgentPaneMetalReply.id(chunk(8, "x", segment: segment), seq: "8", items: items) == "a8")
+        // Text between turns (`-.`) is keyed with its message id (replyRowKey.ts).
+        var between = chunk(9, "y", segment: "-.1a2.3")
+        between["msg"] = ["params": ["_meta": ["acpmux": ["segment": "-.1a2.3"]],
+                                     "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1"]] as [String: Any]]
+        #expect(AgentPaneMetalReply.key(between) == "-.1a2.3~m1")
+    }
+
     /// The newer page holding the reader's row comes first, then the older rows above it: the row at the top of the
     /// view and how far into it the reader is stay the same (fold ids by the turn's end record, not their index:
     /// `fold-<index>` named an older turn's fold once older rows came in, and the reader jumped to it).

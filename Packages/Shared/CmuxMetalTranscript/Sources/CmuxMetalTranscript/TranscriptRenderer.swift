@@ -108,6 +108,8 @@ final class TranscriptRenderer {
         /// The control under the pointer, and whether it is held down (its hover or pressed fill).
         var control: TranscriptControlRef?
         var controlPressed = false
+        /// The item under the pointer: its icons that reveal on hover draw.
+        var hoveredItem: Int?
         var scrollIndicator: CGRect?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
@@ -258,6 +260,7 @@ final class TranscriptRenderer {
                 }
             }
             for icon in block.block.icons {
+                if !icon.isDrawn(item: Int(document.blocks[block.index].item), hovered: overlay.hoveredItem) { continue }
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
                 instances.append(QuadInstance(
                     origin: SIMD2((Float(icon.rect.minX) * scale).rounded(), ((top + Float(icon.rect.minY)) * scale).rounded()),

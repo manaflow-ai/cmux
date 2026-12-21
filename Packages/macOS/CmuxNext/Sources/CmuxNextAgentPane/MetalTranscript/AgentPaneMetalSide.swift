@@ -49,12 +49,20 @@ final class AgentPaneMetalSide {
     private(set) var placeHow: String?
     private static let placeWait: Duration = .seconds(3)
     private let placeDeadline = DemandTimer(owner: "agent-pane.metal.place")
-    /// Whether the first frame at the reader's place was logged, and whether a blank frame was.
+    /// Whether the first frame at the reader's place was logged; how long the half showed nothing a reader saw.
     private var loggedPlace = false
-    private var loggedBlank = false
+    private var blank = AgentPaneMetalBlankClock()
+    /// The pane, for whether its page drew (``AgentPaneModel/hasPainted``): before it, nothing on either half.
+    private weak var pane: AgentPaneView?
+    /// What happened since the last seed, ms after it (`place_steps`): the tail, the reset, the place, the frame.
+    private var seedTime = Date()
+    private(set) var steps: [String] = []
+    /// How long making the view took (its shaders compile then), ms: the first seed's steps start with it.
+    private var made: Int?
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
 
     private init?() {
+        let began = Date()
         Self.registerIcons()
         let presenter = MacAgentPanePresenter()
         guard let view = MetalTranscriptNSView(presenter: presenter) else { return nil }
@@ -66,6 +74,7 @@ final class AgentPaneMetalSide {
         }
         // Never white before the first frame: the layer clears to the presenter's page (dark in dark).
         view.layer?.backgroundColor = view.surface.palette.background.cgColor
+        made = Int(Date().timeIntervalSince(began) * 1000)
         let accessibility = view.surface.onFrame
         view.surface.onFrame = { [weak self] in
             accessibility?()
@@ -132,11 +141,13 @@ final class AgentPaneMetalSide {
         if side.view.superview !== pane { pane.addSubview(side.view) }
         if side.cover.superview !== pane { pane.addSubview(side.cover, positioned: .above, relativeTo: side.view) }
         if side.windowShown == nil, pane.window?.isVisible == true { side.windowShown = Date() }
+        side.pane = pane
         side.seed(pane)
         if side.matchSelection(pane) { side.view.refreshPalette() }
+        if let half = AgentPaneMetalResize.half(of: frame, current: side.view.frame) {
+            AgentPaneMetalResize.move(side.view, cover: side.cover, to: half)
+        }
         let half = (frame.width / 2).rounded(.down)
-        side.view.frame = NSRect(x: frame.minX + half, y: frame.minY, width: frame.width - half, height: frame.height)
-        side.cover.frame = side.view.frame
         return NSRect(x: frame.minX, y: frame.minY, width: half, height: frame.height)
     }
 
@@ -221,49 +232,37 @@ final class AgentPaneMetalSide {
         seeded = session
         place = AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
         placeHow = nil
+        seedTime = Date()
+        steps = (made.map { ["made in \($0)"] } ?? []) + [place == nil ? "seed" : "seed \(place?.rowId ?? "")"]
+        made = nil
         hold(session)
+        // The page drawing starts a cover's blank stretch (no frame of the covered half comes to note it).
+        pane.model.whenPainted { [weak self] in self?.step("page"); self?.noteBlank() }
         if let tail = AgentPaneTailCache.shared.tail(for: session) {
+            step("tail memory")
             take(tail, session: session)
             return
         }
+        let file = AgentPaneTailCache.shared.disk?.url(for: session)
         Task { [weak self] in
-            guard let tail = await AgentPaneTailCache.shared.diskTail(for: session) else { return }
-            self?.take(tail, session: session)
+            let kept = await Self.keptTail(session, file: file)
+            guard let self, seeded == session else { return }
+            step(kept.how)
+            if let tail = kept.tail { take(tail, session: session) }
         }
-    }
-
-    private func take(_ tail: some Encodable, session: String) {
-        guard let data = try? JSONEncoder().encode(tail),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let batch = Self.tailBatch(object) else { return }
-        feed?.take([batch.frame], session: session, harness: batch.harness)
-    }
-
-    /// A kept tail (webviews tailCache.ts `KeptTail`) as one page of records, and its chat's harness (its summary's),
-    /// which comes with the records so a failure card's first frame names it (verify on 7ca739a: a switch drew "The
-    /// provider refused The agent's credentials" a frame before "Claude Code's").
-    nonisolated static func tailBatch(_ object: [String: Any]) -> (frame: String, harness: String?)? {
-        var events = object["events"] as? [[String: Any]] ?? []
-        if let opener = object["turnOpener"] as? [String: Any] { events.insert(opener, at: 0) }
-        guard !events.isEmpty, let frame = try? JSONSerialization.data(withJSONObject: ["result": ["events": events]])
-        else { return nil }
-        return (String(decoding: frame, as: UTF8.self), (object["summary"] as? [String: Any])?["harness"] as? String)
     }
 
     /// The verifier's launch marks: the first frame that drew any of the chat and the first at the reader's kept
     /// place, after its window was shown; and any frame after content showed whose view drew nothing.
     private func frameDrawn() {
+        let drew = view.surface.lastVisible.contains { !$0.block.glyphs.isEmpty || !$0.block.rects.isEmpty }
+        noteBlank()
         // A covered frame is not seen: the marks count from the first the reader sees.
         guard cover.isHidden else { return }
-        let drew = view.surface.lastVisible.contains { !$0.block.glyphs.isEmpty || !$0.block.rects.isEmpty }
         let now = Date()
         let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
         let launched = NSRunningApplication.current.launchDate.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
-        if loggedFirstContent, !drew, !loggedBlank {
-            loggedBlank = true
-            blankFrame = shown
-            Self.logger.error("blank Metal frame at \(shown, privacy: .public)ms after window shown, after content showed")
-        }
+        if drew, steps.last?.hasPrefix("decide") == true { step("frame") }
         if loggedFirstContent, !loggedPlace, place == nil, drew {
             loggedPlace = true
             firstAtPlace = shown
@@ -276,9 +275,28 @@ final class AgentPaneMetalSide {
         Self.logger.notice("first Metal frame with content at \(shown, privacy: .public)ms after window shown (\(launched, privacy: .public)ms after launch)")
     }
 
-    /// The first frame at the reader's kept place and the first blank one after content, ms after the window showed.
+    /// The first frame at the reader's kept place, ms after the window showed.
     private(set) var firstAtPlace: Int?
-    private(set) var blankFrame: Int?
+
+    /// Times the half showing nothing a reader sees (``AgentPaneMetalBlankClock``): covered, or no row drawn, on screen,
+    /// once the React half shows the chat (its page drew, or a relaunch's picture of it stands in).
+    private func noteBlank() {
+        let drew = view.surface.lastVisible.contains { !$0.block.glyphs.isEmpty || !$0.block.rects.isEmpty }
+        let seen = view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor
+            && view.bounds.width >= AgentPaneMetalResize.minimum
+            && (pane?.model.hasPainted == true || pane?.ground.standsOverPicture == true)
+        blank.note(blank: !cover.isHidden || !drew, seen: seen, why: {
+            if !self.cover.isHidden { return "covered: " + self.steps.joined(separator: ", ") }
+            let size = self.view.bounds.size, viewport = self.view.surface.viewport
+            return "\(Int(size.width))x\(Int(size.height)) at \(Int(viewport.offset)) of "
+                + "\(Int(self.view.surface.document.totalHeight)), \(self.view.surface.document.items.count) items"
+        }())
+    }
+
+    /// A step of the seed's first 24 (a live chat resets on every history page; the first ones are the launch's).
+    private func step(_ what: String) {
+        if steps.count < 24 { steps.append("\(what) \(Int(Date().timeIntervalSince(seedTime) * 1000))") }
+    }
 
     /// Covers the view until the place for `session` is decided, for at most ``placeWait``: then the reader goes to
     /// the bottom, once.
@@ -286,6 +304,7 @@ final class AgentPaneMetalSide {
         awaitingReset = true
         cover.match()
         cover.isHidden = false
+        noteBlank()
         placeDeadline.schedule(after: Self.placeWait) { @MainActor [weak self] in
             guard let self, self.seeded == session, !self.cover.isHidden else { return }
             self.decide(at: nil, how: self.place == nil ? "end" : "bottom")
@@ -315,14 +334,17 @@ final class AgentPaneMetalSide {
         placeDeadline.cancel()
         placeHow = how
         cover.isHidden = true
+        step("decide " + how)
         view.setNeedsRedraw()
     }
 
     /// The first frame with content: ms after the window was shown and after launch (`debug.metal_transcript` state).
     private(set) var firstContent: (shown: Int, launched: Int)?
     static var firstContent: [(shown: Int, launched: Int)] { panes.compactMap { side(of: $0, create: false)?.firstContent } }
-    static var placeMarks: [(atPlace: Int?, blank: Int?, how: String?)] {
-        panes.compactMap { side(of: $0, create: false) }.map { ($0.firstAtPlace, $0.blankFrame, $0.placeHow) }
+    static var placeMarks: [(atPlace: Int?, blank: Int?, how: String?, why: String?, steps: [String])] {
+        panes.compactMap { side(of: $0, create: false) }.map {
+            ($0.firstAtPlace, $0.blank.value?.ms, $0.placeHow, $0.blank.value?.why, $0.steps)
+        }
     }
 
     private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int) {
@@ -332,6 +354,7 @@ final class AgentPaneMetalSide {
             if items.isEmpty { imagesSet = [] }
             view.setItemsKeepingPlace(items)
             awaitingReset = false
+            step("reset \(items.count)")
             for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
             if place != nil { restorePlace() } else if !cover.isHidden { decide(at: nil, how: "end") }
         case .ops(let ops):

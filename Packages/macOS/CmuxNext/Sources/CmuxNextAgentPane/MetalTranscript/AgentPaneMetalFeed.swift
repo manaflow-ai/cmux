@@ -193,7 +193,9 @@ actor AgentPaneMetalFeed {
             let meta = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
             guard let seq = meta?["seq"] as? Int, let update = params["update"] as? [String: Any] else { return [] }
             return [["sessionId": params["sessionId"] ?? NSNull(), "seq": seq, "dir": "in",
-                     "kind": update["sessionUpdate"] ?? "", "msg": ["method": "session/update", "params": ["update": update]] as [String: Any]]]
+                     "kind": update["sessionUpdate"] ?? "",
+                     "msg": ["method": "session/update",
+                             "params": ["update": update, "_meta": params["_meta"] ?? NSNull()] as [String: Any]] as [String: Any]]]
         case nil:
             // A reply to the page's `_acpmux/events` or `_acpmux/attach`: a page of the chat's records.
             let result = object["result"] as? [String: Any]

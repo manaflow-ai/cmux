@@ -9,7 +9,7 @@ import Foundation
 /// | --- | --- |
 /// | `user_message` (mux), `user_message_chunk` | user `.text` (`msg.text`); each of `msg.images` an `.image` (size only) |
 /// | `user_message` with `_meta.provenance.kind: agent_message` or `inbox_notice` | other agents' messages: lines in its turn's fold, each opening to its words (``AgentPaneMetalReceived``) |
-/// | `agent_message_chunk` | assistant `.text`; a chunk of the same reply segment streams into the newest item |
+/// | `agent_message_chunk` | assistant `.text`, named as React names its row (``AgentPaneMetalReply``); a chunk of the same reply segment streams into the newest item |
 /// | `agent_thought_chunk` | assistant `.thought`, streamed the same way |
 /// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; an image it returned is the row's chip (`imageSize`), opening to the picture; a shell call (`kind: execute`) says what it did (``AgentPaneMetalCommandLabel``) and opens to its Shell card |
 /// | `tool_call_update` | the same item, merged (status, title, content) and replaced |
@@ -18,7 +18,6 @@ import Foundation
 ///   text; `.completed` when it hides more than thoughts, drawn with a chevron), then the turn's last reply if it ended
 ///   on one, then an `Edited <file>` card (the `.diff` item, counts from its line diff) for each completed edit, then
 ///   its footer (Copy, Fork, Timeline when it ran tools, Read aloud with a reply, More) |
-///
 /// | `turn_result` `status: failed` | the fold reads `Failed after Ns` (no chevron when it hides nothing), then the
 ///   error card (``AgentPaneMetalFailure``: sentence, actions, Details, ×) and the failed turn's footer (Retry, its
 ///   model menu, Fork), as the turn stands: the next prompt draws them again as an older turn's |
@@ -129,7 +128,8 @@ nonisolated struct AgentPaneMetalRecords {
         case "user_message_chunk":
             return chunk(update, role: .user, kind: .text, id: "u\(seq)")
         case "agent_message_chunk":
-            var ops = chunk(update, role: .assistant, kind: .text, id: "a\(seq)")
+            let id = AgentPaneMetalReply.id(record, seq: seq, items: items)
+            var ops = chunk(AgentPaneMetalReply.stamped(update, record), role: .assistant, kind: .text, id: id)
             if ops.contains(where: { if case .append = $0 { true } else { false } }) { replyAt = record["at"] as? Double }
             // The agent answering shows whatever cut an earlier turn is gone (turns.ts `wentOn`).
             if let text = (update?["content"] as? [String: Any])?["text"] as? String,

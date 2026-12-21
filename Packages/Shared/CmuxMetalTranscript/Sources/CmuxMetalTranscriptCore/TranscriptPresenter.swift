@@ -95,9 +95,11 @@ public struct InlineCodeStyle: Sendable {
 public enum TextLayoutEngine {
     /// Breaks `builder`'s string into lines of at most `width` (no wrapping: one line per newline), from `top`, and
     /// reads back the glyphs CoreText chose (fallback fonts included). The shared text path of every presenter.
+    /// `hanging`: each wrapped line after the first starts that far in and is that much narrower (CSS
+    /// `padding-inline-start: 2ch; text-indent: -2ch`).
     public static func layout(_ builder: DisplayBuilder, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
-                              inlineCode: InlineCodeStyle? = nil) -> TextLayout {
+                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0) -> TextLayout {
         let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.padX ?? 0) as CFAttributedString
         var result = TextLayout(bottom: top, string: builder.string, links: builder.links)
         let length = CFAttributedStringGetLength(attributed)
@@ -106,7 +108,8 @@ public enum TextLayoutEngine {
         var start = 0
         var cursorY = top
         while start < length {
-            let count = wrap ? CTTypesetterSuggestLineBreak(typesetter, start, Double(max(20, width)))
+            let indent = result.lines.isEmpty ? 0 : hanging
+            let count = wrap ? CTTypesetterSuggestLineBreak(typesetter, start, Double(max(20, width - indent)))
                 : BlockLayout.forcedBreak(builder.string.string as NSString, from: start)
             let lineRange = CFRange(location: start, length: max(1, count))
             let line = CTTypesetterCreateLine(typesetter, lineRange)
@@ -115,10 +118,10 @@ public enum TextLayoutEngine {
                 - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
             let height = lineHeight.height(ascent: ascent, descent: descent)
             let baseline = cursorY + (height - (ascent + descent)) / 2 + ascent
-            let laid = LaidLine(origin: CGPoint(x: left, y: baseline), ascent: ascent, descent: descent, top: cursorY,
+            let laid = LaidLine(origin: CGPoint(x: left + indent, y: baseline), ascent: ascent, descent: descent, top: cursorY,
                                 bottom: cursorY + height, line: line, range: NSRange(location: start, length: max(1, count)))
             result.lines.append(laid)
-            result.maxLineWidth = max(result.maxLineWidth, lineWidth)
+            result.maxLineWidth = max(result.maxLineWidth, lineWidth + indent)
             BlockLayout.appendGlyphs(of: line, origin: laid.origin, fonts: fonts, into: &result.glyphs,
                                      rects: &result.rects, lineTop: cursorY, lineHeight: inlineCode == nil ? 0 : height,
                                      inlineCode: inlineCode)

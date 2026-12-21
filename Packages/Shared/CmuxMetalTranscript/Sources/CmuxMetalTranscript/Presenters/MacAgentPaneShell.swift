@@ -9,7 +9,9 @@ import Foundation
 /// program blue and flags purple (ShellCommand); a 1 px rule 9 under the command; the output 8 under the rule, 12/18
 /// muted, 12 above the card's bottom. The row's header block draws the card down to the output; each output line is
 /// one slice of it (``shellOutputLine``). Wrap lines (`WrapButton kind="output"`) sits left of Copy, as on a code
-/// card, undrawn at rest (React shows it on hover): the output wraps unless it is a table (blockWrap.ts `outputWraps`), and the button flips that.
+/// card, drawn only while the pointer is over the card (`.cv-shell:hover .cv-shell__wrap`): the output wraps unless
+/// it is a table (blockWrap.ts `outputWraps`), and the button flips that. Unwrapped, a line longer than the card
+/// fades out over its last 32 px (`.cv-shell__body[data-more-right]`'s mask) and stops at the padding.
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
     func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, col: Column, context: BlockLayoutContext)
@@ -25,7 +27,7 @@ extension MacAgentPanePresenter {
             line.append(word, font: code, color: (role.map(MacAgentPanePalette.syntax) ?? .text).index)
         }
         let commandLine = TextLayoutEngine.layout(line, fonts: context.fonts, left: left, top: cardTop + 39, width: width,
-                                                  lineHeight: .fixed(18), wrap: true)
+                                                  lineHeight: .fixed(18), wrap: true, hanging: Self.hanging(code))
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         // Copy takes the output (`CopyButton text={raw.text}`), drawn only when there is some.
         if hasOutput {
@@ -33,8 +35,8 @@ extension MacAgentPanePresenter {
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
             controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
-            // React reveals Wrap lines only while the card is hovered; this view draws no hover reveal, so at rest
-            // only its hit region stays (a click flips it, as React's revealed button).
+            icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"), color: MacColor.codeActions.index,
+                                    revealsOnHover: true))
             controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
         }
@@ -51,7 +53,18 @@ extension MacAgentPanePresenter {
     /// One output line of a Shell card: 12/18 mono muted, 12 in; the last closes the card 12 under it and keeps 8
     /// below, as a row's own room.
     func shellOutputLine(_ text: TextLayout, last: Bool, col: Column) -> LaidBlock {
+        var text = text
         let bottom = text.bottom + (last ? 12 : 0)
+        // Wider than the body: its last 32 px fade to the card (`linear-gradient(to left, transparent, #000 32px)`),
+        // in the palette's steps of the muted ink over the card, and nothing runs past the padding.
+        let edge = Float(col.right - 12)
+        if text.maxLineWidth > col.right - col.left - 24 {
+            text.glyphs.removeAll { $0.x >= edge - 2 }
+            for index in text.glyphs.indices where text.glyphs[index].x > edge - 32 {
+                let left = (edge - text.glyphs[index].x - 3.6) / 32
+                text.glyphs[index].color = MacColor.outputFade(Double(left))
+            }
+        }
         let rects = shellSlice(CGRect(x: col.left, y: 0, width: col.right - col.left, height: bottom), top: false, bottom: last)
         return finish(text, height: bottom + (last ? 8 : 0), rects: rects)
     }
@@ -96,8 +109,17 @@ extension MacAgentPanePresenter {
                 PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : 11, corners: corners)]
     }
 
+    /// A wrapped command or output line's hang (`.cv-line`: `padding-inline-start: 2ch; text-indent: -2ch`): two of
+    /// the mono font's `0` advances.
+    static func hanging(_ font: CTFont) -> CGFloat {
+        var character: UniChar = 0x30, glyph: CGGlyph = 0
+        guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) else { return 0 }
+        return 2 * CGFloat(CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1))
+    }
+
     /// The command's words by role, as ShellCommand colours them: each command's program (first word, and the first
-    /// after `|`, `&&`, `||` or `;`) a function, a flag a keyword, a quoted word a string, the rest plain.
+    /// after `|`, `&&`, `||` or `;`) a function, a flag an attribute (shellHighlight.ts: ANSI slot 3, the constants'
+    /// yellow), an operator a keyword, a quoted word a string, the rest plain.
     static func shellWords(_ command: String) -> [(String, MacAgentPaneSyntax.Role?)] {
         var out: [(String, MacAgentPaneSyntax.Role?)] = []
         var program = true
@@ -130,7 +152,7 @@ extension MacAgentPanePresenter {
                 out.append((word, .function))
                 program = false
             } else {
-                out.append((word, word.hasPrefix("-") ? .keyword : nil))
+                out.append((word, word.hasPrefix("-") ? .constant : nil))
             }
             index = end
         }

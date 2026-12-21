@@ -146,10 +146,11 @@ extension MacAgentPanePresenter {
     /// line, 32 under a Shell card), `fold` under its closed fold (40 under the fold's line), `card` under an `Edited`
     /// card (the icons' middle 30 under the card's bottom, verify 9fd0e4ac inj-diff-dark).
     /// A row with no buttons (a turn that only took another agent's message, which React gives no footer) keeps only
-    /// the room to the next turn's fold: 48 from its line's middle to the fold's, open or closed (measured at 1x).
+    /// the room to the next turn's fold: 48 from its line's middle to the fold's, open or closed (measured at 1x). A
+    /// failed turn that said nothing keeps 16 under its "Failed after" row (`quiet`, verify on ea00197 fail-older-gap).
     private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
         let bare = buttons.dropFirst().allSatisfy(\.isEmpty)
-        let rooms: [String: CGFloat] = bare ? ["pad": -0.5, "fold": 8] : ["pad": 19, "fold": 27, "card": 25]
+        let rooms: [String: CGFloat] = bare ? ["pad": -0.5, "fold": 8, "quiet": -5] : ["pad": 19, "fold": 27, "card": 25]
         let room = buttons.first.flatMap { rooms[$0] } ?? 0
         let top = top + room
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []

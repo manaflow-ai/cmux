@@ -136,7 +136,9 @@ nonisolated enum AgentPaneMetalFailure {
 
     /// The chat went on past these failed turns (a turn completed, or the agent answered): their cards are history
     /// (turns.ts `markRecovered`) and go, their "Failed after" rows stay. A turn that showed only its prompt keeps no
-    /// footer either; one with work keeps its Fork, shown on hover like any older turn's (TurnRows.tsx `liveFailure`).
+    /// footer buttons, only the room React keeps under its row (`quiet`: 57 from its line to the next prompt, Metal drew
+    /// 41; verify on ea00197 fail-older-gap); one with work keeps its Fork, shown on hover like any older turn's
+    /// (TurnRows.tsx `liveFailure`).
     static func recover(_ failures: [Turn], in items: inout [TranscriptItem]) -> [AgentPaneMetalRecords.Op] {
         var ops: [AgentPaneMetalRecords.Op] = []
         let mark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
@@ -151,7 +153,7 @@ nonisolated enum AgentPaneMetalFailure {
             }
             guard let index = items.firstIndex(where: { $0.id == "footer-\(failure.seq)" }) else { continue }
             if failure.quiet {
-                hide(index)
+                items[index].title = mark + ["footer-rest", "quiet"].joined(separator: field)
             } else {
                 let fork = items[index].title.components(separatedBy: field).filter { $0.hasPrefix("fork:") }
                 items[index].title = mark + (["footer-rest"] + fork).joined(separator: field)

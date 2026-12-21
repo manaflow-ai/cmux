@@ -28,6 +28,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         if pressedControl == nil {
             let control = surface.viewport.control(at: point(event))
             if control != surface.hoveredControl { surface.hoveredControl = control }
+            surface.hoveredItem = surface.viewport.item(at: point(event))
         }
         if let dragging = dragPointer { surface.extendSelection(to: dragging) }
         setNeedsRedraw()
@@ -243,9 +244,10 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func cursorUpdate(with event: NSEvent) { updateCursor(at: point(event)) }
     override public func mouseMoved(with event: NSEvent) {
         let point = point(event)
-        let control = surface.viewport.control(at: point)
-        if control != surface.hoveredControl {
+        let control = surface.viewport.control(at: point), item = surface.viewport.item(at: point)
+        if control != surface.hoveredControl || item != surface.hoveredItem {
             surface.hoveredControl = control
+            surface.hoveredItem = item
             setNeedsRedraw()
         }
         updateCursor(at: point)
@@ -254,6 +256,10 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseExited(with event: NSEvent) {
         if surface.hoveredControl != nil, !surface.controlPressed {
             surface.hoveredControl = nil
+            setNeedsRedraw()
+        }
+        if surface.hoveredItem != nil {
+            surface.hoveredItem = nil
             setNeedsRedraw()
         }
     }

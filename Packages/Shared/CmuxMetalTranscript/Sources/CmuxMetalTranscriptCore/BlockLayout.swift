@@ -44,12 +44,16 @@ public struct PlacedRect: Sendable {
     }
 }
 
-/// A one-color icon (an SF Symbol by name, or any name the host's icon source knows), tinted.
+/// A one-color icon (an SF Symbol by name, or any name the host's icon source knows), tinted. `revealsOnHover`: drawn
+/// only while the pointer is over its item (a web pane's button shown on its block's `:hover`).
 public struct PlacedIcon: Sendable {
     public var rect: CGRect
     public var name: String
     public var color: ColorIndex
-    public init(rect: CGRect, name: String, color: ColorIndex) { self.rect = rect; self.name = name; self.color = color }
+    public var revealsOnHover: Bool
+    public init(rect: CGRect, name: String, color: ColorIndex, revealsOnHover: Bool = false) {
+        self.rect = rect; self.name = name; self.color = color; self.revealsOnHover = revealsOnHover
+    }
 }
 
 /// A laid-out line: where it sits, and its CoreText line for hit testing and selection.
