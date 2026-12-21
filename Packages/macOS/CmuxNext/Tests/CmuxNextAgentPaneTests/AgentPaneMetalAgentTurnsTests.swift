@@ -194,11 +194,12 @@ struct AgentPaneMetalAgentTurnsTests {
         #expect(!records.items.contains { $0.id == "u1-details" })
         var wrapped = Self.turns([Self.agentMessage(text, msgID: "msg_v1")])
         #expect(wrapped.items.contains { $0.id == "u1-details" })
-        #expect(wrapped.items.contains { $0.id == "u1-body" && $0.text == Array("## Planning the layout\n- thought text r1".utf8) })
         // Opened, Details is the prompt as the agent got it in its own card, its top edge on the first line (verify
         // cb5ef7b env-details: Metal ran the lines on from the Details line with no top edge); the error card under it
         // keeps its fold's room.
         _ = wrapped.toggle("u1")
+        // Opened (a closed line's rows are stubs), the body is the message without acpmux's envelope.
+        #expect(wrapped.items.contains { $0.id == "u1-body" && $0.text == Array("## Planning the layout\n- thought text r1".utf8) })
         _ = wrapped.toggle("u1-details")
         document.setItems(wrapped.items)
         let details = try #require(document.items.firstIndex { $0.id == "u1-details" })
