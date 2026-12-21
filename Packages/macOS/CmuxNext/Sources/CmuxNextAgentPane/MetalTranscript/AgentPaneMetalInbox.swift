@@ -8,12 +8,14 @@ import Foundation
 /// pane draws the messages its threads carry, each another agent's received line (``AgentPaneMetalReceived``): one
 /// message is its own line, several are one "Received N messages" row that opens to their lines. A thread that holds
 /// its messages whole (`messages`) gives a line each; one that does not, a line for its newest (`newest`, else
-/// `preview`). A tool's notice thread gives only its newest. A notice naming no thread draws nothing.
+/// `preview`). A tool's notice thread gives only its newest. A notice naming no thread draws nothing. Each line is
+/// the notice's record's time `at` (laneNoticeBatches.ts `inboxChildren`: `at: row.at`), so pointed at it shows its
+/// age, grouped or not, as React's lines do (each one a MessageRow with ReceivedActions).
 ///
 /// Not ported: a tool notice's own look (its detector, severity and title), notices next to each other joined into one
 /// row (`mergeInboxNotices`), and leaving out a message the chat already drew (`keepDelivery`).
 nonisolated enum AgentPaneMetalInbox {
-    static func rows(_ provenance: [String: Any], text: String, id: String) -> AgentPaneMetalReceived.Rows {
+    static func rows(_ provenance: [String: Any], text: String, id: String, at: Double? = nil) -> AgentPaneMetalReceived.Rows {
         var deliveries: [(sender: String, text: String)] = []
         for thread in provenance["threads"] as? [[String: Any]] ?? [] {
             let threadID = thread["threadId"] as? String ?? ""
@@ -40,7 +42,7 @@ nonisolated enum AgentPaneMetalInbox {
             // A delivery's words are its prompt as the agent got them: no Details.
             AgentPaneMetalReceived.message(delivery.sender, body: delivery.text.trimmingCharacters(in: .whitespacesAndNewlines),
                                            raw: delivery.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                           tone: AgentPaneMetalReceived.tone(delivery.sender), id: id, into: &rows)
+                                           tone: AgentPaneMetalReceived.tone(delivery.sender), id: id, at: at, into: &rows)
         }
         if deliveries.count == 1 {
             message(deliveries[0], id: id)

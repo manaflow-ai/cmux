@@ -122,4 +122,31 @@ struct AgentPaneMetalFoldAgeTests {
         #expect(MacAgentPanePresenter.nextMessageAge(at: later - 6.5 * 86_400_000, now: later)
             == later - 6.5 * 86_400_000 + 7 * 86_400_000)
     }
+
+    /// `cmux acp send` delivers through acpmux's inbox notice (mta-age on de9b550: React's line read "6 minutes ago"
+    /// pointed at, Metal's nothing). Each line, one message's or a group's, is the notice record's time
+    /// (laneNoticeBatches.ts `inboxChildren`, `at: row.at`), so each shows its age while pointed at, as React's do.
+    @Test func anInboxNoticesLinesShowTheirAge() throws {
+        let at = 1_797_877_989_688.0, now = 1_797_878_400_000.0 // 18:33:09Z, pointed at 18:40:00Z
+        for (messages, lines) in [(["Which step failed first?"], ["u1"]),
+                                  (["Which step failed first?", "And the second?"], ["u1-m0", "u1-m1"])] {
+            var records = AgentPaneMetalRecords(harness: "claude")
+            for record: [String: Any] in [
+                ["seq": 1, "dir": "mux", "kind": "user_message", "at": at, "msg": AgentPaneMetalAgentTurnsTests.inbox(messages)],
+                ["seq": 2, "dir": "mux", "kind": "turn_started", "at": at + 1],
+                ["seq": 3, "dir": "mux", "kind": "turn_result", "at": at + 100, "msg": ["status": "completed"]],
+            ] { _ = records.take(record) }
+            if lines.count > 1 { _ = records.toggle("u1") }
+            for id in lines {
+                let item = try #require(records.items.first { $0.id == id })
+                #expect(AgentPaneMetalReceived.isReceived(item) && item.title != MacAgentPaneMarks.hidden)
+                let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
+                document.clock = { now }
+                document.setItems([item])
+                let block = document.laidBlock(0).block
+                #expect(block.glyphs.contains(where: \.revealsOnHover), "\(id) shows no age")
+                #expect(block.changesAt == MacAgentPanePresenter.nextMessageAge(at: at, now: now))
+            }
+        }
+    }
 }
