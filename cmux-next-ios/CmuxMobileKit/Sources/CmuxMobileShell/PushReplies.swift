@@ -4,6 +4,7 @@ import CmuxMobileAuth
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileNotifications
+import CmuxMobileSurfaces
 import CmuxMobileTransport
 import Foundation
 import Observation
@@ -239,6 +240,54 @@ public final class PushReplies {
             return opensApp ? .open(payload) : .nothing
         }
         return opensApp ? .foreground(reply, open: payload) : .background(reply)
+    }
+
+    // MARK: Live Activity buttons
+
+    /// What a Live Activity button does (pure, tested): the reply the same button on the ask's
+    /// delivered notification would make, read through the same trust gate (`Response`). The
+    /// intent behind the button runs only on an unlocked phone (`requiresAuthentication`), like an
+    /// `authenticationRequired` notification action, so an Allow or an option that a notification
+    /// sends from the opened app is sent from here without opening it. A notification the gate
+    /// does not trust to act (an unsealed push from a Mac that seals, a stale one) only opens the
+    /// app, as its own buttons would.
+    enum LiveActivityOutcome: Equatable {
+        case send(PushReply)
+        case open(PushPayload?)
+    }
+
+    static func liveActivityOutcome(_ response: Response) -> LiveActivityOutcome {
+        switch outcome(response, requireFaceID: false) {
+        case .background(let reply), .foreground(let reply, _): .send(reply)
+        case .open(let payload): .open(payload)
+        case .nothing: .open(response.payload.map(PushPayload.routeOnly))
+        }
+    }
+
+    /// The notification button a Live Activity's answer stands for, and its text.
+    static func liveActivityButton(_ action: SurfaceAction) -> (identifier: String, text: String?)? {
+        switch action {
+        case .allow(_, let always): ((always ? PushAction.allowAlways : PushAction.allowOnce).identifier, nil)
+        case .deny: (PushAction.deny.identifier, nil)
+        case .answer(_, let option): option >= 0 ? (PushAction.option(option).identifier, nil) : nil
+        case .reply(_, let text, _): SurfaceAction.cleaned(text).map { (PushAction.reply.identifier, $0) }
+        case .messageChief, .open: nil
+        }
+    }
+
+    /// A Live Activity button's reply (`AppSurfacePerformer`): delivered as a notification's
+    /// background reply is, over the Mac's link or the mailbox, without opening the app. With
+    /// Settings → Require Face ID on it waits for the unlocked app instead, as Reply and Deny do.
+    /// - Returns: false when it waits for the app (the caller opens it).
+    func handleFromLiveActivity(_ reply: PushReply, open payload: PushPayload) async -> Bool {
+        if requireFaceID {
+            NotificationRouter.shared.open(payload)
+            enqueueForeground(reply)
+            return false
+        }
+        log.info("push reply: live activity \(reply.kind.rawValue, privacy: .public)")
+        await deliverInBackground(reply)
+        return true
     }
 
     /// What the long look staged for the notification `requestID`'s Reply (off the main thread).

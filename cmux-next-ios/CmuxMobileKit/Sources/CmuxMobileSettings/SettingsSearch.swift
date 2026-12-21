@@ -147,6 +147,8 @@ enum SettingsSearchIndex {
         add("notifications", notifications, [.notifications], Self.notifications, ["push", "alerts", "badges"])
         add("notifications.allow", String(localized: "Allow notifications"), in: notifications, [.notifications], Self.notifications, ["permission"])
         add("notifications.previews", String(localized: "Show previews"), in: notifications, [.notifications], Self.notifications, ["lock screen"])
+        add("notifications.liveActivities", String(localized: "mobile.settings.liveActivities", defaultValue: "Live Activities", bundle: .module),
+            in: notifications, [.notifications], Self.notifications, ["lock screen", "dynamic island"])
 
         add("privacy", privacy, [.privacy], Self.privacy, ["security", "lock"])
         add("privacy.faceID", String(localized: "Require Face ID"), in: privacy, [.privacy], Self.privacy, ["passcode", "lock", "biometric", "touch id"])

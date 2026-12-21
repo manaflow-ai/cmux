@@ -100,6 +100,8 @@ public struct RootView: View {
         }
         _store = State(initialValue: store)
         self.options = options
+        // A Live Activity's tap opens a tab by its workspace (AppSurfacePerformer).
+        AppSurfacePerformer.workspaces = { [store] in store.workspaces }
         #if DEBUG
         // `-cmux-mobile-mac-appearance NAME`: a Mac's appearance frame as a fixture (the chat's look).
         CmuxMobileMacTheme.shared.applyLaunchFixture()
@@ -234,7 +236,11 @@ public struct RootView: View {
         }
         .task(id: auth.isResolved) {
             guard auth.isResolved, !launchFinished else { return }
-            if !auth.isSignedIn, !auth.isMock { AccountSignOut().settleLaunchSignedOut() }
+            if !auth.isSignedIn, !auth.isMock {
+                AccountSignOut().settleLaunchSignedOut()
+                // An activity left from before (a sign-out while the app was not running) ends.
+                MacActivityController.shared.signedOut()
+            }
             syncTeams()
             if destination == .welcome {
                 // Welcome draws the launch mark itself on its first frame and
@@ -365,6 +371,15 @@ public struct RootView: View {
             machineInvite = invite
         case .link(let link):
             NotificationRouter.shared.open(link: link)
+        case .surface(let route):
+            // A Live Activity's (or widget's) tap.
+            AppSurfacePerformer.open(route)
+        case .devLiveActivity(let fixture):
+            #if DEBUG
+            MacActivityDemo.step(fixture)
+            #else
+            _ = fixture
+            #endif
         case .devSwitch(let command):
             // Only the stored value changes; views reading `devswitch.<name>` redraw in place.
             #if DEBUG
@@ -602,6 +617,8 @@ public struct RootView: View {
         // A pending approval/reply or notification route belongs to the old
         // account, including if sign-out came from an expired server session.
         PushReplies.shared.signedOut()
+        // Its Live Activities end, and their push tokens are not sent for the next account.
+        MacActivityController.shared.signedOut()
         let ending = live
         live = nil
         if reviewDemoChief {
@@ -699,6 +716,8 @@ public struct RootView: View {
         // The incident watch follows the app in front from UIKit, starting with its state now.
         coordinator.followApplicationState()
         PushReplies.shared.attach(live: coordinator)
+        // The Live Activities: one per Mac with agents at work or an ask, from this account's stores.
+        MacActivityController.shared.start(MacActivitySource(store: store, feed: .shared, chief: ChiefSources.shared.mac, settings: settings))
         // Before the session ends: stop pushes to this phone. The Macs keep
         // their approval of it (verify/persistence.md).
         auth.willSignOut = AccountSignOut().willSignOut { [weak coordinator] in
