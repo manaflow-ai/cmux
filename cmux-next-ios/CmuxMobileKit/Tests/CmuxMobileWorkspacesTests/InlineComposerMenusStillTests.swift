@@ -38,6 +38,14 @@ import UIKit
         window.rootViewController = controller
         window.makeKeyAndVisible()
         settle(1.5)
+        // Opening ends when the row stops running (a first frame can land late on a busy simulator):
+        // the counts start from there.
+        let place = "\(InlineTaskComposer.probe(creator)).place"
+        var last = -1
+        for _ in 0 ..< 20 where MenuBuildProbe.count(place) != last {
+            last = MenuBuildProbe.count(place)
+            settle(0.3)
+        }
         return (store, creator, window)
     }
 
