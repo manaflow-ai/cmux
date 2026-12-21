@@ -1,5 +1,6 @@
 import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
+import CmuxNextBridge
 import CmuxNextSidebar
 import Foundation
 import Testing

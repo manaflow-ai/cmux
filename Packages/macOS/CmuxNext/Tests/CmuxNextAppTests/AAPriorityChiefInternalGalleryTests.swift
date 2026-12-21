@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
+import CmuxNextBridge
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
@@ -57,7 +58,7 @@ import Testing
     }
 
     /// The watch, the lane store and the Priority feed one window's sidebar reads.
-    final class Rig {
+    @MainActor final class Rig {
         let lanes = AgentLaneStore()
         let watch: AgentTurnStateFeed
         let priority: SidebarPriorityFeed
