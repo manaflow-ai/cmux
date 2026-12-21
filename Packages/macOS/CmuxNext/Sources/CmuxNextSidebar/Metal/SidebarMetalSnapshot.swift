@@ -6,7 +6,12 @@ import CmuxMetalListCore
 /// group lines that cross each row's slot.
 enum SidebarMetalSnapshot {
     @MainActor static func make(_ list: SidebarListView) -> ListSnapshot {
-        let layout = list.displayed
+        // One read of the row geometry for every row's frame: read per row, it was 70 % of the main thread while
+        // 5,000 rows streamed or a row was carried (the list bench's n5000 profile on cmux21).
+        list.withRowGeometry { make(list, layout: list.displayed) }
+    }
+
+    @MainActor private static func make(_ list: SidebarListView, layout: SidebarLayout) -> ListSnapshot {
         let rows = layout.rows
         var slices = [[SidebarMetalLineSlice]](repeating: [], count: rows.count)
         for line in list.groupLines(layout) {
