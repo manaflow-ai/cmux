@@ -664,7 +664,10 @@ public struct WorkspacesList: View {
     private func list(_ inbox: WorkspaceInbox) -> some View {
         Group {
             if metalSwitch == "on" || WorkspacesMetalList.isOn {
-                WorkspacesMetalCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, metal: metalActions,
+                // The renderer holds every row, so its model is every page's: one stable input for the model's memo,
+                // which then patches each update's rows (`memoizedListModel`) instead of building 5000 rows twice.
+                WorkspacesMetalCollection(model: listModel(inbox, pages: 0..<WorkspacesListPages.wholeListPages),
+                                          actions: collectionActions, metal: metalActions,
                                           control: listControl, membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
             } else {
                 WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
