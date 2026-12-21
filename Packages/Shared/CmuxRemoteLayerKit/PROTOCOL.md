@@ -235,7 +235,7 @@ and the call waits for their answer (see [Which helpers cmux shows](#which-helpe
 | --- | --- |
 | `path` (+ `args`) | Start this executable or `.app` bundle (its `CFBundleExecutable`) with these arguments. `~` is expanded. |
 | `socket` | Connect to a helper listening on this Unix socket. `~` is expanded. |
-| `sample: true` | Start the sample helper. Only development builds carry it. |
+| `sample: true` | Start the sample helper every build carries. |
 | `empty: true` | An empty pane with a "Choose Helper..." button. |
 | `pane` | The pane to open in (optional; default the focused pane of the active window). |
 | `focus` | Whether to focus the new tab (optional; default false: a program never moves the person's focus unasked). |
@@ -324,7 +324,7 @@ can move without telling the pane), so anything the helper opens on input lands 
 | Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |
 | Crashed | The helper ended any way but a clean exit, cmux ended it, or it couldn't start. | The reason, and "Reopen". |
 | Quit | The helper exited with status 0, or an attached helper closed its socket. | "Reopen". |
-| Blocked | cmux does not show this code (`remoteLayer.state`'s `phase` is `blocked: not_added`, `not_sealed` or `not_signed`; see [Which helpers cmux shows](#which-helpers-cmux-shows)). | "Add..." for code the person has not added, "Show Once..." for an added helper whose code is not sealed (both ask on cmux's approval card), "Choose Helper..." for unsigned code. |
+| Blocked | cmux does not show this code (`remoteLayer.state`'s `phase` is `blocked: not_added`, `not_sealed`, `not_signed` or `not_allowed_source`; see [Which helpers cmux shows](#which-helpers-cmux-shows)). | "Add..." for code the person has not added, "Show Once..." for an added helper whose code is not sealed (both ask on cmux's approval card), "Choose Helper..." for unsigned code, or a trust-settings explanation when the source policy rejects it. |
 
 "Crashed" covers: a signal or nonzero exit status, a launch failure (for example, the path isn't executable or no
 helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, a fatal
@@ -373,6 +373,12 @@ any of them add itself.
 - **Unsigned code and scripts are never shown.** A script's process is its interpreter, whose signature says nothing
   about the script. `codesign --sign - --options runtime PATH` signs a helper on this Mac (sealed, as above);
   `remoteLayer.helpers.check` says what cmux would do with a file.
+- **The helper source policy can require distribution signing.** `helpers.allowedSources` defaults to `any`, which
+  keeps the approval and Preview flow for unsealed code. `developerID` permits only sealed helpers whose leaf
+  certificate is a Developer ID Application certificate. The forced managed policy key `HelpersAllowedSources` can
+  set either value. A helper rejected by this rule is blocked in its pane, and Show Once cannot bypass it. The rule
+  comes before every exemption, cmux's own code included: a build whose sample is not Developer ID signed (a
+  development build) refuses it under `developerID`.
 - **cmux's approval card** asks the person. It comes in at the top right of the cmux window, under the title bar,
   belongs to that window (never over other apps) and never takes the keyboard. It names the helper with its icon, who
   signed it, who asked (by the kernel's pid of the program on the control socket, past cmux's CLI, shells and terminal
@@ -397,9 +403,11 @@ any of them add itself.
   (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with
   **Use This Build**, which takes only the person's own click. Any program running as the person could have replaced
   the file; Preview gives such a build nothing it did not already have.
-- cmux's own code (cmux itself, and the sample a DEV build carries) is part of cmux and needs no adding. cmux knows
-  it by its code signature, as it knows an added helper: a file swapped in at the sample's path is any other code,
-  and the running process is checked as any helper's is.
+- cmux's own code (cmux itself, and the sample every build carries) is part of cmux and needs no adding. cmux knows
+  it by its code signature, as it knows an added helper: the sample is own code only when it is signed with the
+  identifier `cmux-remote-layer-sample` by cmux's own team, and only when cmux could read its own signature. A file
+  swapped in at the sample's path is any other code, and the running process is checked as any helper's is. Own code
+  skips the person's list, never the helper source policy above.
 - **Own code with the hardened runtime must run from cmux's own bundle, whole.** cmux's Release and Nightly builds
   turn library validation off (`com.apple.security.cs.disable-library-validation`), so a check of a running copy's
   executable says nothing of the frameworks it loaded. When the kernel runs the code with the hardened runtime, cmux
@@ -800,7 +808,8 @@ the other controls:
 - "Hang Helper" blocks the main thread forever, to show the not-responding state.
 - "Quit Helper" exits with status 0, to show the quit state.
 
-Development builds of cmux carry it inside the app and open it with `remoteLayer.open {"sample": true}`.
+Every build of cmux carries it inside the app and opens it with `remoteLayer.open {"sample": true}` or
+`remoteLayer.open {"helper": "cmux.sample"}`.
 
 ## Performance
 

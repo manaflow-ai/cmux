@@ -447,3 +447,13 @@ Views:
   change. Details: the SDK's `PROTOCOL.md`, "Performance".
 - **One copy per tab.** A helper cmux starts serves one tab; each `helper open`
   starts another copy.
+
+## Performance and functionality
+
+- Draw only when visible and dirty. Pause display links and timers when hidden.
+  Sleep between events when idle. Bound caches and release old frames on resize.
+- Honor each resize fence. Draw, attach the fence, commit and flush, then send
+  `resized`. If you cannot commit in time, release it and send `fenceReleased`.
+- Answer `ping` on the main thread with `ack` and the same `seq` within 3 seconds,
+  even when hidden. On `quit` or EOF, stop work and exit cleanly within 2 seconds.
+- Run `cmux helper doctor` to check the helper before handing it off.
