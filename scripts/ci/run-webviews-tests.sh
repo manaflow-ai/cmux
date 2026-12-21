@@ -84,6 +84,14 @@
 # CMUX_WEB_TEST_DURATIONS_OUT: optional file to write each file's first-run seconds into, as JSON,
 # for the next manifest (webviews_test_shards.py merge).
 # CMUX_WEB_TEST_LIST_ONLY: 1 prints the files this run (this shard) would test, one a line, and runs none.
+# CMUX_WEBVIEWS_NO_PURE_BATCH: 1 disables pure non-DOM unit test batching (runs every plain file in
+# its own bun process). Otherwise, plain files statically verified to be pure non-DOM `bun:test`
+# unit tests (no JSX, React, Testing Library, jsdom/happy-dom, DOM globals, module mocks, env/global
+# mutations, or custom timeout/alone directives) run in bounded batches (CMUX_WEB_TEST_PURE_BATCH_SIZE,
+# default 16); any batch that exits non-zero automatically falls back to running every file in that
+# batch individually so diagnostics, retries, and isolation remain identical.
+# CMUX_WEB_TEST_R2_TRANSFORM_CACHE: 0 disables best-effort R2 restore of CMUX_VITE_TRANSFORM_CACHE
+# when CMUX_VITE_TRANSFORM_CACHE is unset on entry.
 #
 # Files that start a Vite dev server run after the rest: the agent pane and gallery configs
 # (vite.config.acpmux-pane.mjs, vite.config.gallery-dev.ts), and files that spawn `vp dev`
@@ -222,6 +230,193 @@ with open(path, "rb") as stream:
 PY
 }
 
+# copy_dir_cow SRC DST: copy a warm Vite dependency cache using copy-on-write reflinks when the
+# filesystem supports them (APFS `cp -cR` on macOS, GNU `cp --reflink=auto -R` on Linux), falling
+# back cleanly to ordinary `cp -R` on filesystems or `cp` builds without reflink support.
+copy_dir_cow() {
+  local src="${1:-}" dst="${2:-}"
+  [ -n "$src" ] && [ -n "$dst" ] && [ "$dst" != "/" ] && [ "$dst" != "." ] || return 1
+  if [ "$(uname -s 2> /dev/null || true)" = Darwin ]; then
+    cp -cR "$src" "$dst" 2> /dev/null && return 0
+  else
+    cp --reflink=auto -R "$src" "$dst" 2> /dev/null && return 0
+  fi
+  if [ -e "$dst" ]; then
+    rm -rf "$dst" || return 1
+  fi
+  cp -R "$src" "$dst"
+}
+
+if [ "${1:-}" = --plain-work ]; then
+  # xargs -0 -n 2 appends KIND TARGET after RESULTS TIMEOUT_SECONDS.
+  results="$2" timeout_seconds="$3" kind="$4" target="$5"
+  if [ "$kind" = batch ]; then
+    exec bash "$0" --batch "$target" "$results" "$timeout_seconds"
+  fi
+  exec bash "$0" --one "$target" "$results" "$timeout_seconds"
+fi
+if [ "${1:-}" = --batch ]; then
+  # Worker: run a bounded batch of pure non-DOM unit test files in a single `bun test` process.
+  # If the batch exits non-zero (failure, timeout, crash, or unexpected cross-file state), fall
+  # back automatically to running every file in the batch individually via --one so failure
+  # diagnostics, retry handling, and isolation are identical to per-file execution.
+  batch_list="$2" results="$3" timeout_seconds="$4"
+  batch_files=()
+  batch_args=()
+  while IFS= read -r -d '' f; do
+    [ -n "$f" ] || continue
+    batch_files+=("$f")
+    batch_args+=("./$f")
+  done < "$batch_list"
+  if [ "${#batch_files[@]}" -eq 0 ]; then exit 0; fi
+  if [ "${#batch_files[@]}" -eq 1 ]; then
+    exec bash "$0" --one "${batch_files[0]}" "$results" "$timeout_seconds"
+  fi
+  maximum="${CMUX_WEB_TEST_MAX_FILE_TIMEOUT:-900}"
+  [[ "$maximum" =~ ^[1-9][0-9]*$ ]] || maximum=900
+  batch_timeout="$timeout_seconds"
+  if [ "$batch_timeout" -gt "$maximum" ]; then batch_timeout="$maximum"; fi
+  stop_at="${CMUX_WEB_TEST_STOP_AT:-}" cut=0
+  if [[ "$stop_at" =~ ^[1-9][0-9]*$ ]]; then
+    left=$((stop_at - $(date +%s)))
+    if [ "$left" -lt 1 ]; then
+      for f in "${batch_files[@]}"; do
+        echo "NOT RUN $f: past CMUX_WEB_TEST_STOP_AT"
+        printf '%s\n' "$f" >> "$results/not-run"
+      done
+      exit 0
+    fi
+    if [ "$left" -lt "$batch_timeout" ]; then batch_timeout="$left" cut=1; fi
+  fi
+  batch_name="$(basename "$batch_list")"
+  batch_log="$results/$batch_name.log"
+  status=0
+  started=$SECONDS
+  echo "START pure batch $batch_name (${#batch_files[@]} files, hard limit ${batch_timeout}s)"
+  run_with_timeout "$batch_timeout" bun test --timeout "$test_timeout_ms" "${batch_args[@]}" > "$batch_log" 2>&1 < /dev/null || status=$?
+  elapsed=$((SECONDS - started))
+  if [ "$status" -eq 0 ]; then
+    # Fail closed: only accept a passing batch when bun printed a complete closing summary
+    # (`P pass` with P > 0, `0 fail`, `Ran N tests across M files.` with N > 0 and M == batch size)
+    # AND every file in the batch appeared as a file header with at least one `(pass)` line.
+    # Otherwise fall back to running every file individually via --one (catches early process.exit(0)
+    # skipping remaining files, all-skipped files needing ran-none detection, or truncated output).
+    batch_verified=0
+    if command -v python3 > /dev/null 2>&1 && python3 - "$batch_log" "${batch_files[@]}" <<'PY'
+import pathlib
+import re
+import sys
+
+log_path = pathlib.Path(sys.argv[1])
+expected_files = sys.argv[2:]
+expected_set = set(expected_files)
+if not expected_files:
+    raise SystemExit(1)
+
+try:
+    raw_lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+except OSError:
+    raise SystemExit(1)
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+PASS_COUNT_RE = re.compile(r"^\s*(\d+)\s+pass\s*$")
+FAIL_COUNT_RE = re.compile(r"^\s*(\d+)\s+fail\s*$")
+RAN_RE = re.compile(r"^Ran\s+(\d+)\s+tests?\s+across\s+(\d+)\s+files?\.")
+PASS_LINE_RE = re.compile(r"^\(pass\)\s+")
+FAIL_LINE_RE = re.compile(r"^\(fail\)\s+")
+
+pass_count = None
+fail_count = None
+ran_tests = None
+ran_files = None
+current_file = None
+passed_per_file = {}
+any_fail_line = False
+
+for raw in raw_lines:
+    line = ANSI_RE.sub("", raw).rstrip("\r")
+    stripped = line.strip()
+
+    m = PASS_COUNT_RE.match(line)
+    if m:
+        pass_count = int(m.group(1))
+        current_file = None
+        continue
+    m = FAIL_COUNT_RE.match(line)
+    if m:
+        fail_count = int(m.group(1))
+        current_file = None
+        continue
+    m = RAN_RE.match(stripped)
+    if m:
+        ran_tests = int(m.group(1))
+        ran_files = int(m.group(2))
+        current_file = None
+        continue
+
+    header = stripped
+    if header.startswith("::group::"):
+        header = header[len("::group::"):].strip()
+    if header.endswith(":"):
+        candidate = header[:-1]
+        if candidate.startswith("./"):
+            candidate = candidate[2:]
+        if candidate in expected_set:
+            current_file = candidate
+            passed_per_file.setdefault(current_file, 0)
+            continue
+
+    if FAIL_LINE_RE.match(stripped):
+        any_fail_line = True
+    elif PASS_LINE_RE.match(stripped) and current_file is not None:
+        passed_per_file[current_file] += 1
+
+ok = (
+    not any_fail_line
+    and pass_count is not None and pass_count > 0
+    and fail_count == 0
+    and ran_tests is not None and ran_tests > 0
+    and ran_files == len(expected_files)
+    and all(passed_per_file.get(f, 0) >= 1 for f in expected_files)
+)
+raise SystemExit(0 if ok else 1)
+PY
+    then
+      batch_verified=1
+    fi
+    if [ "$batch_verified" -ne 1 ]; then
+      rm -f "$batch_log"
+      echo "BATCH FALLBACK $batch_name (unverified batch summary/file coverage): rerunning ${#batch_files[@]} pure files individually"
+      for f in "${batch_files[@]}"; do
+        bash "$0" --one "$f" "$results" "$timeout_seconds" < /dev/null
+      done
+      exit 0
+    fi
+    per_file=$((elapsed / ${#batch_files[@]}))
+    for f in "${batch_files[@]}"; do
+      printf 'PASS %s %s\n' "$f" "$batch_log" >> "$results/summary"
+      if [ -n "${CMUX_WEB_TEST_PASSED_OUT:-}" ]; then printf '%s\n' "$f" >> "$CMUX_WEB_TEST_PASSED_OUT"; fi
+      printf '%s %s\n' "$per_file" "$f" >> "$results/durations"
+      printf '%s PASS %s\n' "$per_file" "$f" >> "$results/timed"
+    done
+    echo "PASS pure batch $batch_name (${#batch_files[@]} files in ${elapsed}s)"
+    exit 0
+  fi
+  if { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; } && [ "$cut" -eq 1 ]; then
+    rm -f "$batch_log"
+    for f in "${batch_files[@]}"; do
+      echo "NOT RUN $f: stopped at CMUX_WEB_TEST_STOP_AT after ${elapsed}s"
+      printf '%s\n' "$f" >> "$results/not-run"
+    done
+    exit 0
+  fi
+  rm -f "$batch_log"
+  echo "BATCH FALLBACK $batch_name (exit $status after ${elapsed}s): rerunning ${#batch_files[@]} pure files individually"
+  for f in "${batch_files[@]}"; do
+    bash "$0" --one "$f" "$results" "$timeout_seconds" < /dev/null
+  done
+  exit 0
+fi
 if [ "${1:-}" = --one-cached ]; then
   # xargs -n 3 appends FILE CACHE SEED after the fixed arguments.
   exec bash "$0" --one "$4" "$2" "$3" "$5" "${6:-}"
@@ -251,7 +446,7 @@ if [ "${1:-}" = --one ]; then
     # must still leave this file's result in the summary, not stop the lane under set -e.
     rm -rf "$cache" || true
     mkdir -p "$(dirname "$cache")"
-    if [ -n "$seed" ] && [ -d "$seed" ]; then cp -R "$seed" "$cache" || true; fi
+    if [ -n "$seed" ] && [ -d "$seed" ]; then copy_dir_cow "$seed" "$cache" || true; fi
     mkdir -p "$cache"
     CMUX_VITE_CACHE_DIR="$cache" run_with_timeout "$timeout_seconds" bun test --timeout "$test_timeout_ms" "./$file" > "$log" 2>&1 < /dev/null ||
       status=$?
@@ -381,7 +576,12 @@ trap 'stop_shared_servers; netmon_done; rm -rf "$results"' EXIT
 # One React Compiler output cache for every file of this run (webviews/reactCompiler.mjs): without it
 # each dev server file compiled the agent pane again in its own Vite (App.tsx alone took 33 s), and
 # that start put dev server files past their limits on a busy shard.
-export CMUX_VITE_TRANSFORM_CACHE="${CMUX_VITE_TRANSFORM_CACHE:-$results/vite-transforms}"
+transform_cache_was_unset=0
+if [ -z "${CMUX_VITE_TRANSFORM_CACHE:-}" ]; then
+  transform_cache_was_unset=1
+  CMUX_VITE_TRANSFORM_CACHE="$results/vite-transforms"
+fi
+export CMUX_VITE_TRANSFORM_CACHE
 
 # bun test's default file names, from the git index so the list is the same everywhere. Outside
 # GitHub Actions (`bun run test` on a checkout, a fleet step) untracked files that git does not
@@ -634,6 +834,102 @@ if [ -s "$results/parallel" ]; then
   xargs -0 grep -LE --null -- "$browser_files" < "$results/parallel" > "$results/plain" || true
 fi
 browser="$(tr -cd '\0' < "$results/browser" | wc -c | tr -d ' ')"
+# Statically partition plain files into strictly conservative pure non-DOM unit tests (batched in
+# bounded chunks, with automatic per-file fallback on any non-zero exit) vs plain-dom files (1
+# process per file). CMUX_WEBVIEWS_NO_PURE_BATCH=1 disables batching.
+pure_batch_size="${CMUX_WEB_TEST_PURE_BATCH_SIZE:-16}"
+[[ "$pure_batch_size" =~ ^[0-9]+$ ]] || pure_batch_size=16
+if [ "${CMUX_WEBVIEWS_NO_PURE_BATCH:-0}" = 1 ]; then
+  pure_batch_size=1
+fi
+: > "$results/plain-work"
+plain_dom_count=0
+plain_pure_count=0
+plain_pure_batches=0
+if [ "$pure_batch_size" -gt 1 ] && [ -s "$results/plain" ] && command -v python3 > /dev/null 2>&1; then
+  mkdir -p "$results/pure-batches"
+  python3 - "$results/plain" "$results/plain-work" "$results/pure-batches" "$pure_batch_size" > "$results/pure-counts" <<'PY'
+import pathlib
+import re
+import sys
+
+plain_path = pathlib.Path(sys.argv[1])
+work_path = pathlib.Path(sys.argv[2])
+batch_dir = pathlib.Path(sys.argv[3])
+batch_size = int(sys.argv[4])
+
+files = [item.decode() for item in plain_path.read_bytes().split(b"\0") if item]
+
+BUN_TEST_RE = re.compile(r'from\s+["\']bun:test["\']')
+# Strictly conservative exclusion list: any file touching React, JSX, Testing Library,
+# DOM/jsdom/happy-dom globals, module mocks, spies, global/env/process/console mutation,
+# filesystem writes, SQLite, timers, network, dynamic import, child processes/servers,
+# custom timeouts/alone directives, or workflow annotations stays in 1-process-per-file isolation.
+IMPURE_RE = re.compile(
+    r'from\s+["\']react(?:["\'/])|from\s+["\']react-dom|require\s*\(\s*["\']react|@testing-library|'
+    r'jsdom|happy-dom|linkedom|'
+    r'\bdocument\b|\bwindow\b|\bnavigator\b|\blocation\b|\bhistory\b|\blocalStorage\b|\bsessionStorage\b|'
+    r'\brender\s*\(|\bact\s*\(|mock\.module\s*\(|vi\.mock\s*\(|jest\.mock\s*\(|spyOn\s*\(|'
+    r'\bglobalThis\b|\bglobal\b|Object\.defineProperty\s*\(|'
+    r'\bcreateRoot\b|\bhydrateRoot\b|\brenderToString\b|\brenderToStaticMarkup\b|'
+    r'\bHTMLElement\b|\bSVGElement\b|\bElement\b|\bCustomEvent\b|'
+    r'MutationObserver|ResizeObserver|IntersectionObserver|matchMedia|requestAnimationFrame|getComputedStyle|DOMParser|'
+    r'installDom|setupDom|setupJsdom|withDom|withJsdom|createDom|domEnv|domTeardown|testDom|'
+    r'\bprocess\.(?:env|cwd|chdir|exit|on|once|off|kill|stdout|stderr|argv)\b|\bBun\.env\b|'
+    r'bun:sqlite|'
+    r'\b(?:writeFile|writeFileSync|appendFile|appendFileSync|mkdir|mkdirSync|rmSync|rmdir|unlink|unlinkSync|rename|renameSync|mkdtemp|mkdtempSync)\b|Bun\.write\s*\(|'
+    r'\b(?:setTimeout|setInterval|setImmediate)\b|'
+    r'\bfetch\s*\(|\bWebSocket\b|\bEventSource\b|'
+    r'\bconsole\.(?:log|warn|error|info|debug)\s*=|'
+    r'\bimport\s*\(|'
+    r'child_process|Bun\.spawn|Bun\.serve|node:http|node:net|node:https|agentPairDaemon|'
+    r'setDefaultTimeout|useFakeTimers|cmux-web-test-alone|cmux-web-test-timeout|prScope|::warning|::notice'
+)
+
+
+def is_pure_unit_test(rel: str) -> bool:
+    if rel.endswith((".tsx", ".jsx")):
+        return False
+    try:
+        text = pathlib.Path(rel).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    if not BUN_TEST_RE.search(text):
+        return False
+    return IMPURE_RE.search(text) is None
+
+
+pure = []
+dom = []
+for rel in files:
+    if is_pure_unit_test(rel):
+        pure.append(rel)
+    else:
+        dom.append(rel)
+
+# Only emit a batch when it has >= 2 files; a trailing singleton runs directly via --one.
+batches = []
+for start in range(0, len(pure), batch_size):
+    chunk = pure[start : start + batch_size]
+    if len(chunk) < 2:
+        dom.extend(chunk)
+    else:
+        batches.append(chunk)
+
+work = bytearray()
+for rel in dom:
+    work.extend(b"one\0" + rel.encode() + b"\0")
+for index, chunk in enumerate(batches, 1):
+    batch_file = batch_dir / f"pure-batch-{index:04d}"
+    batch_file.write_bytes(b"".join(rel.encode() + b"\0" for rel in chunk))
+    work.extend(b"batch\0" + str(batch_file).encode() + b"\0")
+work_path.write_bytes(bytes(work))
+
+pure_batched = sum(len(chunk) for chunk in batches)
+print(f"{len(dom)} {pure_batched} {len(batches)}")
+PY
+  read -r plain_dom_count plain_pure_count plain_pure_batches < "$results/pure-counts"
+fi
 shard_note=""
 if [ -n "$shard" ]; then shard_note=", shard $shard/$shard_count"; fi
 if [ "$browser" -eq 0 ]; then
@@ -651,6 +947,9 @@ else
   pool_note="$plain_alone_jobs at a time, then $browser browser files $browser_alone_jobs at a time"
 fi
 echo "running $count webviews test files${shard_note}, $pool_note ($serial dev server files after, $dev_jobs at a time), ${timeout_seconds}s each"
+if [ "$plain_pure_batches" -gt 0 ]; then
+  echo "pure unit test batching: $plain_pure_count pure files in $plain_pure_batches batches (up to $pure_batch_size/batch), $plain_dom_count plain files isolated per-file"
+fi
 : > "$results/summary"
 : > "$results/not-run"
 : > "$results/ran-none"
@@ -703,6 +1002,79 @@ prep_limit() {
   fi
   echo "$limit"
 }
+# restore_r2_transform_cache: when CMUX_VITE_TRANSFORM_CACHE was unset on entry and this run has
+# Vite consumers (browser or dev-server files), best-effort restore the pre-warmed Babel/React
+# Compiler transform cache from R2 (using the same lockfile-keyed buckets published by cmux-next.yml
+# and cmux-tui-build-package.yml) before any test pool starts. Always fails open to a cold directory.
+restore_r2_transform_cache() {
+  [ "$transform_cache_was_unset" -eq 1 ] || return 0
+  [ "${CMUX_WEB_TEST_R2_TRANSFORM_CACHE:-1}" != 0 ] || return 0
+  { [ -s "$results/browser" ] || [ -s "$results/serial" ]; } || return 0
+  [ -f bun.lock ] || return 0
+  command -v python3 > /dev/null 2>&1 || return 0
+  local r2_helper="${CMUX_WEB_TEST_R2_CACHE_HELPER:-}"
+  if [ -z "$r2_helper" ]; then
+    if [ -r "$ci_dir/r2-cache.sh" ]; then
+      r2_helper="$ci_dir/r2-cache.sh"
+    else
+      local repo_root
+      repo_root="$(git rev-parse --show-toplevel 2> /dev/null || true)"
+      if [ -n "$repo_root" ] && [ -r "$repo_root/scripts/ci/r2-cache.sh" ]; then
+        r2_helper="$repo_root/scripts/ci/r2-cache.sh"
+      fi
+    fi
+  fi
+  if [ -z "$r2_helper" ] || [ ! -r "$r2_helper" ]; then
+    mkdir -p "$CMUX_VITE_TRANSFORM_CACHE"
+    return 0
+  fi
+  local restore_timeout="${CMUX_WEB_TEST_R2_RESTORE_TIMEOUT:-30}"
+  [[ "$restore_timeout" =~ ^[1-9][0-9]*$ ]] || restore_timeout=30
+  local limit
+  limit="$(prep_limit "$restore_timeout")"
+  if [ "$limit" -lt 1 ]; then
+    mkdir -p "$CMUX_VITE_TRANSFORM_CACHE"
+    return 0
+  fi
+  # Match GitHub Actions hashFiles('webviews/bun.lock'): sha256 of the file's raw sha256 digest.
+  local lock_hash
+  lock_hash="$(python3 -c 'import hashlib, pathlib, sys; d = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).digest(); print(hashlib.sha256(d).hexdigest())' bun.lock 2> /dev/null || true)"
+  if [ -z "$lock_hash" ]; then
+    mkdir -p "$CMUX_VITE_TRANSFORM_CACHE"
+    return 0
+  fi
+  local r2_os="${RUNNER_OS:-}" r2_arch="${RUNNER_ARCH:-}"
+  if [ -z "$r2_os" ]; then
+    case "$(uname -s 2> /dev/null || true)" in
+      Darwin) r2_os=macOS ;;
+      *) r2_os=Linux ;;
+    esac
+  fi
+  if [ -z "$r2_arch" ]; then
+    case "$(uname -m 2> /dev/null || true)" in
+      arm64 | aarch64) r2_arch=ARM64 ;;
+      *) r2_arch=X64 ;;
+    esac
+  fi
+  local bucket=$(( $(date +%s) / 21600 ))
+  local web_prefix="web-bundles-compiler-v1-${lock_hash}-"
+  local pane_prefix="agent-pane-compiler-v1-${lock_hash}-"
+  local key="${web_prefix}${bucket}"
+  local r2_url="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
+  if GITHUB_OUTPUT="" \
+     CI_CACHE_R2_PUBLIC_URL="$r2_url" \
+     CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS="$limit" \
+     RUNNER_OS="$r2_os" RUNNER_ARCH="$r2_arch" \
+     run_with_timeout "$limit" bash "$r2_helper" restore "$CMUX_VITE_TRANSFORM_CACHE" "$key" "$web_prefix" "$pane_prefix" \
+     > "$results/r2-transform-cache.log" 2>&1 < /dev/null; then
+    grep '^r2-cache:' "$results/r2-transform-cache.log" || true
+  else
+    echo "r2-transform-cache: restore unavailable (exit $?); falling back to cold transform cache"
+  fi
+  mkdir -p "$CMUX_VITE_TRANSFORM_CACHE"
+  return 0
+}
+restore_r2_transform_cache
 # warm_transforms: once per run, before the first browser or dev server file, compile the agent pane's
 # modules into the run's React Compiler cache (webviews/scripts/warm-react-compiler-cache.mjs, about
 # 35 s), so the files that start together read it instead of each compiling App.tsx at once. A base
@@ -785,7 +1157,11 @@ if [ "$plain_jobs" -ge 1 ] && [ -s "$results/browser" ] && [ -s "$results/plain"
   browser_pool=$!
   # A failed plain pool still waits for the browser pool, so no worker outlives the results directory.
   plain_status=0
-  xargs -0 -P "$plain_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain" &
+  if [ "$plain_pure_batches" -gt 0 ]; then
+    xargs -0 -n 2 -P "$plain_jobs" bash "$self" --plain-work "$results" "$timeout_seconds" < "$results/plain-work" &
+  else
+    xargs -0 -P "$plain_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain" &
+  fi
   plain_xargs=$!
   plain_grower=""
   if [ "$xargs_grows" = 1 ] && [ "$plain_alone_jobs" -gt "$plain_jobs" ]; then
@@ -808,7 +1184,11 @@ if [ "$plain_jobs" -ge 1 ] && [ -s "$results/browser" ] && [ -s "$results/plain"
   [ "$plain_status" -eq 0 ] || exit "$plain_status"
 else
   if [ -s "$results/plain" ]; then
-    xargs -0 -P "$plain_alone_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain"
+    if [ "$plain_pure_batches" -gt 0 ]; then
+      xargs -0 -n 2 -P "$plain_alone_jobs" bash "$self" --plain-work "$results" "$timeout_seconds" < "$results/plain-work"
+    else
+      xargs -0 -P "$plain_alone_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain"
+    fi
   fi
   if [ -s "$results/browser" ]; then
     warm_transforms
@@ -1254,6 +1634,7 @@ while read -r result file log; do
   # A passing file's workflow annotations (prScope.ts warns about base-branch findings) still reach the run.
   if [ "$result" = PASS ]; then
     annotations="$results/$(basename "$log").annotations"
+    [ -e "$annotations" ] && continue
     grep -E '^::(warning|notice)( |::)' "$log" > "$annotations" || true
     if [ -s "$annotations" ]; then print_bounded_log "$annotations"; fi
     continue

@@ -36,6 +36,8 @@ SUDO = re.compile(r"(?<![\w./-])sudo(?![\w-])")
 RUN_PATH = re.compile(r"(?<![\w./$-])(?:\./)?((?:scripts|tests|tools|Native|cmux-tui|webviews)/[\w./-]+\.(?:py|sh|ts|js|mjs|rb))\b")
 
 ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
+    ("cmux-tui-build-package.yml", "build"): (
+        6, "safe: the disk cleanup and swap step runs only on GitHub-hosted Linux, verified below"),
     ("cmux-tui-artifacts.yml", "macos-cross-runtime-x86_64"): (
         1, "safe: `sudo -n` installs Rosetta only when x86_64 code cannot run, which an owned mini never hits"),
     ("macos-cross-parity.yml", "runtime-x86_64"): (
@@ -48,6 +50,10 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
 }
 
 SCRIPTS: dict[str, tuple[int, str]] = {
+    "scripts/ci/apt-ensure.sh": (
+        4, "safe: checks dpkg-query first and only uses non-interactive sudo -n after a successful privilege probe; "
+        "the other mentions are command -v and an error message"),
+    "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
     "scripts/select-ci-xcode.sh": (
         3, "safe: `sudo -n xcode-select` only after DEVELOPER_DIR is set and plain xcode-select failed; warns and goes on"),
     "scripts/install-zig-ci.sh": (
@@ -174,6 +180,35 @@ class OwnedMacJobsNoSudo(unittest.TestCase):
         self.assertNotIn("tests/relay_tls/system_keychain.py", SCRIPTS)
         job["steps"] = [{"run": "sudo xcode-select -s /Applications/Xcode_16.2.app"}]
         self.assertEqual(job_sudo_count(job), 1)
+
+    def test_tui_package_sudo_remains_github_hosted_linux_only(self) -> None:
+        document = workflow_jobs.document(WORKFLOWS / "cmux-tui-build-package.yml")
+        job = workflow_jobs.jobs(document)["build"]
+        candidates = [step for step in job.get("steps") or [] if sudo_count(step.get("run") or "")]
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].get("if"),
+                         "${{ (runner.os == 'Linux' && runner.environment == 'github-hosted') "
+                         "&& steps.stored.outputs.hit != 'true' }}")
+        self.assertEqual(sudo_count(candidates[0]["run"]), 6)
+
+    def test_apt_ensure_sudo_remains_noninteractive(self) -> None:
+        path = ROOT / "scripts/ci/apt-ensure.sh"
+        sudo_lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+                      if sudo_count(line)]
+        self.assertEqual(sudo_lines, [
+            "elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then",
+            "as_root=(sudo -n)",
+            'fail "${missing[*]} and $(id -un) has no passwordless sudo to install them; provision them on that machine (apt-get install -y ${missing[*]})"',
+        ])
+
+    def test_nightly_architecture_apt_is_linux_only(self) -> None:
+        # Exception for the single distro-specific install; never exempt the whole script or job.
+        path = ROOT / "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh"
+        sudo_lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+                      if sudo_count(line)]
+        self.assertEqual(sudo_lines, [
+            'command -v file >/dev/null || { [ "$RUNNER_OS" = Linux ] && sudo apt-get install -y -qq file >/dev/null; } || true'
+        ])
 
     def test_route_patterns(self) -> None:
         for runs_on in ("${{ vars.CI_OVERFLOW_MAC || 'cmux-mac' }}", "${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}",
