@@ -14,7 +14,8 @@ import paneTable from "../src/pages/home-channels/generated/pane-strings.json";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { Timeline, requestHomeJumpToLatest } = await importWithDom(() => import("../src/pages/home-channels/Timeline"));
+const { Timeline } = await importWithDom(() => import("../src/pages/home-channels/Timeline"));
+const { requestHomeJumpToLatest } = await import("../src/pages/home-channels/jumpToLatest");
 const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
 
 const strings = createStrings(table, ["en"]);

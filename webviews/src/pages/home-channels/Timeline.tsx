@@ -11,16 +11,11 @@ import { PENDING_PREFIX, type TimelineRow } from "./model";
 import type { ThreadObject } from "./threads";
 import { ThreadRow } from "./ThreadRow";
 import type { HomeMessage, HomeParticipant } from "./types";
+import { HOME_JUMP_TO_LATEST } from "./jumpToLatest";
 import { useKeepInView } from "./useKeepInView";
 import { useTimelineWindow } from "./useTimelineWindow";
 import { intl } from "../../ui/intl";
 import { SHOWN_SCROLLER_ATTRIBUTE } from "../../scrollers";
-
-const HOME_JUMP_TO_LATEST = "cmux-home-jump-to-latest";
-
-export function requestHomeJumpToLatest(): void {
-  window.dispatchEvent(new Event(HOME_JUMP_TO_LATEST));
-}
 
 export interface TimelineProps {
   conversation?: string;
