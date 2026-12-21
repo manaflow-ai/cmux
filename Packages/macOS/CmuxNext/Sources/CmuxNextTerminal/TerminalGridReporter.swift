@@ -35,6 +35,9 @@ final class TerminalGridReporter {
 
     /// Whether a drag's grid waits in the coalescer's window.
     var isWaiting: Bool { coalescer.isWaiting }
+    /// A reveal is sizing the view to its predicted frame (``TerminalSurfaceReveal/prepare(_:targetRect:scale:)``): a
+    /// grid reported meanwhile is that prediction, and waits for the reveal's layout like a revealed grid.
+    var preparesReveal = false
     /// The pointer let go (a drag's mouse-up, in its turn): the newest grid goes to the program now, not when the
     /// window or the release's landing ends (the RESIZE OWNER's film of px-col-drag-2, STATUS 15707: the program was
     /// whole only 4 refreshes after its pane rested). Sizes a release spring moves through after this coalesce again.

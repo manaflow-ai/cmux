@@ -13,7 +13,7 @@ extension TerminalSurfaceView {
     /// (``TerminalGridReporter/atRest(_:)``: nothing when the PTY has it) and the host's layout sends a prediction no
     /// layout corrected (``revealLayoutEnded()``), so a real size change still reaches the program in the same pass.
     func sendGrid(_ report: TerminalGridSize, force: Bool, live: Bool, justShown: Bool, revealed: Bool, replacingAhead: Bool) {
-        if !live, justShown, revealed {
+        if !live, (justShown && revealed) || gridReports.preparesReveal {
             // A reveal that owes a forced report (a new surface, an ownership change while hidden) waits too: the
             // layout's grid goes as that report, never the prediction (a dev build bounced every reveal of one
             // workspace this way, 0.8-2.3 ms each).

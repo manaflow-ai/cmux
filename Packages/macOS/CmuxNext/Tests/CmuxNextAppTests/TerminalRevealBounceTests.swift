@@ -102,6 +102,27 @@ import Testing
         #expect(sent == [fit], "the reveal at a new size sent \(sent), not its grid \(fit) once")
     }
 
+    /// A reveal prepared while the terminal is still shown (its workspace shown again before it hid): the predicted
+    /// frame reaches the surface while it is shown, and its grid waits for the layout too. A dev build with an injected
+    /// misprediction bounced every reveal this way (88x103, 87x100, 88x103 in 1-3 ms).
+    @Test func aRevealPreparedWhileShownSendsThePTYNothing() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        _ = await rig.grids()
+        let had = try #require(rig.session.diagnostics.fitGrid)
+        let cell = rig.session.model.cellPixelSize
+        try #require(cell.width > 0 && cell.height > 0, "no cell size")
+        rig.commitShownFrame()
+
+        let predicted = NSRect(x: 0, y: 0, width: 900 - 3 * cell.width / 2 - 2, height: 600 - cell.height / 2 - 1)
+        rig.session.view.prepareForReveal(targetRect: predicted, scale: 2)
+        rig.session.view.frame = rig.workspace.bounds
+        rig.workspace.layoutSubtreeIfNeeded()
+        let sent = await rig.grids()
+        #expect(sent.isEmpty, "a reveal prepared while shown sent the PTY \(sent)")
+        #expect(rig.session.diagnostics.fitGrid == had)
+    }
+
     /// A reveal whose layout lands at a third size sends only that size: never the predicted grid.
     @Test func aRevealWhoseLayoutLandsElsewhereSendsOnlyTheLayoutsGrid() async throws {
         let rig = try Rig()
