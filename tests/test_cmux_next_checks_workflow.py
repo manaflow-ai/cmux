@@ -11,7 +11,9 @@ so it can never mask the Swift god-type check.
 """
 from __future__ import annotations
 
+import copy
 import fnmatch
+import functools
 import importlib.util
 import json
 import os
@@ -34,8 +36,37 @@ import yaml
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-def load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_LOADER)
+@functools.lru_cache(maxsize=16)
+def _parsed_yaml(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def load_yaml(text: str):
+    # A workflow (including inlined step bodies) is read hundreds of times by
+    # independent assertions. Cache by exact content, not path or mtime, and
+    # hand each caller a fresh document so mutations and YAML aliases retain
+    # the same semantics as a new load. Bound memory on tests with variants.
+    return copy.deepcopy(_parsed_yaml(text))
+
+
+class WorkflowYamlCacheTest(unittest.TestCase):
+    def test_same_content_reuses_parse_without_sharing_mutable_objects(self):
+        source = "shared: &a [first]\nsecond: *a\n"
+        _parsed_yaml.cache_clear()
+        try:
+            first = load_yaml(source)
+            self.assertIs(first["shared"], first["second"])
+            first["shared"].append("changed")
+            second = load_yaml(source)
+            self.assertEqual(second["shared"], ["first"])
+            self.assertIs(second["shared"], second["second"])
+            self.assertIsNot(first["shared"], second["shared"])
+            self.assertEqual(_parsed_yaml.cache_info().hits, 1)
+            self.assertEqual(_parsed_yaml.cache_info().misses, 1)
+            self.assertEqual(load_yaml(source.replace("first", "new"))["second"], ["new"])
+            self.assertEqual(_parsed_yaml.cache_info().misses, 2)
+        finally:
+            _parsed_yaml.cache_clear()
 
 
 ROOT = Path(__file__).resolve().parents[1]
