@@ -60,6 +60,7 @@ extension AppOnboardingServices {
         guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
         let notice: String
         var done = false
+        var retry = false
         do {
             let accept: @MainActor (ClassicImportPreview) async -> ClassicImportAnswer = { _ in .accepted }
             let seam = owner.classicMigrationConfirmation ?? (asks ? nil : accept)
@@ -70,17 +71,28 @@ extension AppOnboardingServices {
                     self.owner.classicRestoreProgress.publish(update)
                 })
             }
-            owner.classicRestoreProgress.finish(); let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
-            // An update from classic restores quietly: no "imported" toast over the person's own work.
-            guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil) else { return ended }
+            let warning = owner.classicRestoreProgress.finish(
+                outcome, failure: ClassicImportStrings.failed, summarize: ClassicImportStrings.notice)
+            done = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
+            // A quiet automatic import still reports anything left behind.
+            let usual = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil)
+            guard owner.setup.classicAnswer != .declined, let said = warning ?? usual else { return done }
             notice = said
-            done = ended
+            retry = !outcome.failures.isEmpty || outcome.summary.leftSSH
         } catch {
-            owner.classicRestoreProgress.finish(); services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
-            guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
-            (notice, owner.classicImportNotice) = (ClassicImportStrings.failed, ClassicImportStrings.failed)
+            owner.classicRestoreProgress.finish(nil, failure: ClassicImportStrings.failed, summarize: ClassicImportStrings.notice)
+            services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
+            if !FirstLaunchOnboarding(defaults: owner.firstLaunchDefaults).classicRestorePending {
+                guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
+            }
+            notice = ClassicImportStrings.failed
         }
-        ClassicImportStrings.toast(notice, in: services.windows.active?.window, importAgain: [ClassicImportPreviewStrings.notImported, ClassicImportStrings.failed].contains(notice) ? { [registry = services.registry] in _ = registry.perform("workspace.importClassic") } : nil)
+        owner.classicImportNotice = notice
+        guard !owner.classicRestoreProgress.waitingForWelcome, !services.environment.noActivate else { return done }
+        retry = retry || notice == ClassicImportPreviewStrings.notImported || notice == ClassicImportStrings.failed
+        ClassicImportStrings.toast(notice, in: services.windows.active?.window, importAgain: retry ? { [registry = services.registry] in
+            _ = registry.perform("workspace.importClassic")
+        } : nil)
         return done
     }
 

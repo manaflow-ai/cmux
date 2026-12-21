@@ -1,0 +1,71 @@
+@testable import CmuxNextOnboarding
+import Testing
+
+@MainActor
+struct ClassicRestoreProgressCoordinatorTests {
+    private func result(_ outcome: ClassicMigrationOutcome?, total: Int = 2) -> ClassicRestoreDisplay? {
+        ClassicRestoreProgressCoordinator.conclusion(outcome, total: total, failure: "retry") { _ in "left in Classic" }
+    }
+
+    @Test func onlyTheConfirmedPlanCanShowSuccess() {
+        let complete = result(.init(opened: ["workspace", "dock"]))
+        #expect(complete?.restored == true)
+        #expect(complete?.fraction == 1)
+        #expect(complete?.notice == nil)
+        #expect(result(.init(), total: 0) == nil)
+        #expect(result(.init(opened: ["workspace"]))?.notice == "retry")
+        #expect(result(.init(confirmed: false, opened: ["one", "two"]))?.restored == false)
+    }
+
+    @Test func partialAndThrownFailuresKeepTheRecoveryNotice() {
+        let partial = result(.init(opened: ["workspace"], failures: ["dock": "failed"]))
+        #expect(partial?.handled == 1)
+        #expect(partial?.restored == false)
+        #expect(partial?.notice == "retry")
+        #expect(result(nil)?.notice == "retry")
+        #expect(result(nil, total: 0)?.notice == "retry")
+    }
+
+    @Test func workLeftBehindIsReportedEvenWhenEveryWorkspaceOpened() {
+        let summaries: [ClassicImportSummary] = [
+            .init(leftCloudVMs: true), .init(leftSSH: true), .init(leftSSHScrollback: true), .init(leftTabs: true)
+        ]
+        for summary in summaries {
+            let final = result(.init(summary: summary, opened: ["one", "two"]))
+            #expect(final?.restored == false)
+            #expect(final?.notice == "left in Classic")
+        }
+        let skipped = result(.init(summary: .init(leftCloudVMs: true)), total: 0)
+        #expect(skipped?.notice == "left in Classic")
+    }
+
+    @Test func silentUpdateKeepsFailureUntilTheWelcomeIsVisible() {
+        let coordinator = ClassicRestoreProgressCoordinator(
+            waitingForWelcome: true, modal: { nil }, showPanel: { _ in Issue.record("Unexpected background panel") },
+            updatePanel: { _ in Issue.record("Unexpected background update") }, dismissPanel: {})
+        coordinator.publish(.init(fraction: 0, handled: 0, total: 2))
+        coordinator.finish(nil, failure: "retry") { _ in "left in Classic" }
+        let state = SetupModalState(model: OnboardingModel(services: MockOnboardingServices(), step: .makeItYours))
+        defer { state.stop() }
+        coordinator.welcomeDidOpen(in: state)
+        #expect(state.classicRestoreProgress?.notice == "retry")
+        #expect(!coordinator.waitingForWelcome)
+    }
+
+    @Test func closingDuringTheFinalLedgerWriteDoesNotShowPrematureSuccessOrLoseTheFailure() {
+        var shown: [Int] = []
+        var dismissed = 0
+        let coordinator = ClassicRestoreProgressCoordinator(
+            modal: { nil }, showPanel: { shown.append($0.handled) }, updatePanel: { _ in },
+            dismissPanel: { dismissed += 1 })
+        coordinator.publish(.init(fraction: 0.5, handled: 1, total: 2))
+        coordinator.publish(.init(fraction: 1, handled: 2, total: 2))
+        coordinator.modalDidClose()
+        #expect(shown == [1, 1])
+        let issue = coordinator.finish(nil, failure: "retry") { _ in "left in Classic" }
+        #expect(issue == "retry")
+        #expect(dismissed == 1)
+        coordinator.modalDidClose()
+        #expect(shown == [1, 1])
+    }
+}
