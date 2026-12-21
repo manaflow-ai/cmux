@@ -95,7 +95,7 @@ subsecond = { workspace = true, optional = true }
 # and each read parses them back to the same values, at any depth (resource_api/committed_snapshot.rs
 # `CompactJson`). cmux-layout-reducer already turns both on for this build.
 serde_json = { workspace = true, features = ["float_roundtrip", "unbounded_depth"] }
-uuid.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
 toml.workspace = true
 anyhow.workspace = true
 base64.workspace = true
@@ -165,14 +165,14 @@ acpmux-list-types = { path = "../acpmux-list-types" }
 cmux-cloud-api.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # The Forum page's hosted forum (server/forum_routed.rs): the /v1/forum client and its times.
 cmux-forum-hosted = { path = "../cmux-forum-hosted", features = ["http"] }
 time.workspace = true
 # The link share bridge's room socket (agent_session_share_room.rs), the
 # client the cmux-tui binary already links for cmux.wire/1.
 tokio-tungstenite.workspace = true
-futures-util.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # The app's language packs (language_packs.rs): a zstd tar, the reader the cmux-tui binary
 # already links for `cmux customize use pr:N`, and git installs: the archive of a repository at a
 # commit (apps/git_source.rs).
