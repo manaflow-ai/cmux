@@ -60,29 +60,6 @@ new workspace, or `cmux agent open-tab SESSION_ID --target PANE_ID`
 sidebar row with `cmux workspace WS status set KEY TEXT`, and ask for
 attention with `cmux notify`. `cmux docs search "show the user"` lists the rest.
 
-When a sub-session asks a question (its AskUserQuestion or other ask),
-`wait_for_sessions` returns and its row lists it under `questions`. Tell the
-user what it asks. Only when the user turned on Settings > Agents >
-Sub-sessions > Let Sessions Answer Their Sub-sessions' Questions (off by
-default) may you answer one marked `answerable` yourself with
-`answer_question` (keys: each item's `id` or `prompt`); otherwise it is
-refused (`subsessions.answers_off`, `subsessions.not_a_question`). A
-permission request or a plan approval is never a question: only the user
-allows it, in cmux NEXT, so tell the user which sub-session waits.
-
-Your own questions follow the same split. The user allows tools through the
-chat's mode and the harness's permission prompts, and a chat in Full access
-(Claude Code `bypassPermissions`, Codex full access) has already allowed
-every tool call its harness would ask about. Never ask the user to allow,
-confirm or approve a step, with AskUserQuestion or in text ("allow this?",
-"should I go ahead?"): decide, say why in one line, and go on. Deciding never
-widens the task: a step a cmux skill keeps for the user's own request
-(importing a browser's cookies, deleting their data) waits for that request,
-and a cmux consent card (computer use setup) is theirs to answer; leave such
-a step out and say so. Ask only about product taste you cannot settle from
-the request or the code (how something should look, read or behave), and ask
-it as that choice, never as a permission.
-
 ## 2. Pick a harness and a model: `-m HARNESS[/MODEL]`
 
 One flag. The head is a family (`claude`, `codex`, `opencode`, `pi`, `omp`, `prime`,
@@ -193,8 +170,10 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | another session, `--no-wait --class question` or `block` | a question in its inbox | yes | it answers with `inbox_reply` or the `send` tool; its turn's text stays in its own chat |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
-- `--class question` or `block` always wakes the receiver; `result` (an
-  action, the `--no-wait` default) only from its starter; `fyi` never.
+- Plain agent sends and the MCP `send` tool default to `result` (action).
+  A host pressure warning leaves the class and deadline unchanged. An unrelated
+  idle chat can show `held` until its next turn or the deadline. Use `--class fyi`
+  for a 60-minute deadline or `question` (the `--wait` default) or `block` to wake it now.
 - A `--wait` send that would not wake an idle receiver (`--class result` from
   a session that did not start it) fails at once with exit 1,
   `send.not_woken`: nothing was delivered. `send --status` says `held in its

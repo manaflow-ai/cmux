@@ -7,7 +7,7 @@ import Testing
 /// workspace row at rest (not hovered, selected, pinned, playing audio or holding sessions) shows its title and status
 /// marks, never a control: close, menu and unpin come with hover, pin or selection, audio and the tree fold with their
 /// state. Any new control that a plain row shows at rest fails here, whatever it is called. A control that should
-/// show at rest needs a design reference and gallery variants first, then the exception goes below with Leo's words.
+/// show at rest needs a design reference and gallery variants first, then the exception goes below with the design-propose PR that chose it.
 @MainActor @Suite(.serialized) struct SidebarRowAtRestChromeTests {
     /// Every control in the row's subtree that draws: not hidden itself or through an ancestor, not clear, not empty.
     static func visibleControls(in row: NSView) -> [NSView] {

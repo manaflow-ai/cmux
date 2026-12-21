@@ -122,9 +122,11 @@ fn capped(state: &mut State, mut e: Event, now_ms: u64) -> Option<Event> {
 pub struct Usage {
     pub turns: u64,
     pub compactor_nodes: u64,
+    pub auxiliary_calls: u64,
     pub subagent_prompts: u64,
     pub turn_usd: f64,
     pub compactor_usd: f64,
+    pub auxiliary_usd: f64,
     pub subagent_usd: f64,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -134,7 +136,7 @@ pub struct Usage {
 
 impl Usage {
     pub fn is_empty(&self) -> bool {
-        self.turns + self.compactor_nodes + self.subagent_prompts == 0
+        self.turns + self.compactor_nodes + self.auxiliary_calls + self.subagent_prompts == 0
     }
 
     /// Adds one usage ledger line (`usage::Line`).
@@ -147,6 +149,10 @@ impl Usage {
             "turn" => {
                 self.turns += 1;
                 self.turn_usd += usd;
+            }
+            "compactor" if line.purpose.is_some() => {
+                self.auxiliary_calls += 1;
+                self.auxiliary_usd += usd;
             }
             "compactor" => {
                 self.compactor_nodes += 1;
@@ -174,11 +180,13 @@ impl Usage {
             "day": day,
             "turns": self.turns,
             "compactor_nodes": self.compactor_nodes,
+            "auxiliary_calls": self.auxiliary_calls,
             "subagent_prompts": self.subagent_prompts,
             "turn_cost_usd": cents(self.turn_usd),
             "compactor_cost_usd": cents(self.compactor_usd),
+            "auxiliary_cost_usd": cents(self.auxiliary_usd),
             "subagent_cost_usd": cents(self.subagent_usd),
-            "cost_usd": cents(self.turn_usd + self.compactor_usd + self.subagent_usd),
+            "cost_usd": cents(self.turn_usd + self.compactor_usd + self.auxiliary_usd + self.subagent_usd),
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "cache_read_tokens": read,
@@ -389,7 +397,7 @@ pub fn map(trace: &Value, state: &mut State, now_ms: u64) -> Vec<Event> {
         "node" if trace.get("ok") == Some(&Value::Bool(false)) => out.push(event(
             "chief_compactor_failed",
             json!({
-                "reason": "node_failed",
+                "reason": if crate::trace::auxiliary(trace).is_some() { "auxiliary_failed" } else { "node_failed" },
                 "error_class": error_class(
                     trace.get("error").and_then(|e| e.get("prefix")).and_then(Value::as_str).unwrap_or("")
                 ),

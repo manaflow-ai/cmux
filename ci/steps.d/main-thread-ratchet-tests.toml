@@ -3,6 +3,8 @@
 # ratchet or the tests change, not on every Swift change (the ratchet step itself does that).
 [step.main-thread-ratchet-tests]
 job = "linux"
+# reads_diff = false: pure-tree Python unit tests for main-thread-ratchet and guardrails; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 600
 title = "Main-thread ratchet rule tests"
 about = "tests/test_cmux_next_main_thread_ratchet.py and tests/test_cmux_next_guardrails_perf_classes.py: each session-scale rule refuses its snippet and passes the right pattern, and the ratchet only shrinks"

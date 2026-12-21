@@ -66,6 +66,7 @@ import { keptPrefix, keptSuffix } from "./conversation/prefixFlatMap";
 import { LayoutCarry, layoutWork } from "./conversation/layoutCarry";
 import { disclosureRevision } from "./conversation/disclosureStore";
 import { outputTail, stripAnsi } from "./conversation/toolOutputModel";
+import { callPreviewLines } from "./conversation/callPreviewLines";
 import type { WatchedAsk } from "./needsYou/model";
 import type { PermissionDecision } from "./permissions/record";
 import type { HandoffClientState } from "./handoff/client";
@@ -1233,6 +1234,7 @@ export type AcpmuxPermission = {
 export type AcpmuxCatalogModel = {
   id: string;
   name?: string;
+  isDefault?: boolean;
   /** Daemon catalog metadata is not proof the account reported this model. */
   curated?: boolean;
   declared?: boolean;
@@ -1643,6 +1645,9 @@ export type AcpmuxSnapshot = {
   isWorking: boolean;
   /// Current turn's daemon start time, session clock. Unset when no turn runs.
   turnStartedAtMs?: number;
+  /// Latest daemon timestamp when acpmux heard the model answer in the running turn (`turn_alive`
+  /// with `progress: "modelAnswered"` or `turn_heard`), session clock. Unset before heard or idle.
+  turnModelHeardAtMs?: number;
   /**
    * Agent's guess at the next prompt (acpmux `prompt_suggestion`, Claude Code's prompt
    * suggestions), for composer ghost text: set only between turns, with no newer prompt or turn
@@ -1772,7 +1777,12 @@ export type AcpmuxSnapshot = {
       effortUnfit?: { effort: string; model: string };
       /** New Tab's own start model when it differs from `model`: same chain without the saved default a chat
        * pick rewrites (Leo 2026-11-27: "it should purely just be new tab"). Empty when nothing names one. */
-      newTab?: { model?: string; modelSource?: StartSource };
+      newTab?: {
+        model?: string;
+        modelSource?: StartSource;
+        effort?: string;
+        effortUnfit?: { effort: string; model: string };
+      };
     };
     /** Profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`) and its state: enabled, awaiting
      * Enable, awaiting Trust, or broken (`diagnostic`: first problem). Global harnesses have none. */
@@ -2328,11 +2338,8 @@ const SHELL_LINE = 18;
 /// Closed, or with nothing to show: nothing. Before, an opened read, search, fetch or edit was its line alone, so a
 /// Verbose run of them (each drawn open) was estimated a few hundred px short.
 function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: string): number {
-  const text = tool.diffs?.length
-    ? tool.diffs.map((diff) => `${diff.oldText ?? ""}${diff.newText ?? ""}`).join("")
-    : (tool.output ?? "");
-  if (!text.trim() || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
-  const lines = Math.min(PREVIEW_LINES, text.replace(/\n$/, "").split("\n").length);
+  const lines = callPreviewLines(tool, lineOpen(sessionId, callDisclosureKey(tool.id), false, true), PREVIEW_LINES);
+  if (!lines) return 0;
   return (gridLength("base") + 4 + 8) * chromeScale + 12 + lines * SHELL_LINE + 12;
 }
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
@@ -5347,4 +5354,4 @@ export function paneHeader(
 }
 
 /** Source of acpmux's start model or effort: `saved` (acpmux defaults or the person's pick), `profile` (harness profile), `catalog` (model catalog default). */
-export type StartSource = "saved" | "profile" | "catalog";
+export type StartSource = "saved" | "profile" | "harness" | "catalog";

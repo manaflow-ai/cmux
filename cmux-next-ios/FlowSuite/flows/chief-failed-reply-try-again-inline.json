@@ -1,0 +1,22 @@
+{
+  "id": "chief-failed-reply-try-again-inline",
+  "title": "A failed Chief reply says so once, in its transcript row (\"Chief couldn't finish this reply.\"), with Try Again right under it; no top toast repeats it; Try Again sends the message again and goes",
+  "source": ["regression:chief-failed-reply-try-again-inline", "aziz:2026-12-17"],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefEngineRecoveryTests",
+    "CmuxMobileChiefTests/ChiefFailedTurnBeforeAckTests"
+  ],
+  "ui": ["ChiefFailedReplyTryAgainUITests"],
+  "swift": [{"package": "Packages/iOS/CmuxConversation", "filter": "ConversationMessageActionTests"}],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefFailure.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationMessageAction.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/MessageCell+Action.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/MessageCellLayout.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationRows.swift",
+    "cmux-next-ios/UITests/ChiefFailedReplyTryAgainUITests.swift"
+  ]
+}

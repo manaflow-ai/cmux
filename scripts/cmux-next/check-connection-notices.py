@@ -48,7 +48,9 @@ any button passes, so the check catches a new state drawn with nothing to do, no
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
+import os
 import re
 import subprocess
 import sys
@@ -96,13 +98,22 @@ WORD_STEMS = ("connect", "attaching", "retrying", "restoring", "handshak", "gett
 KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]+")
 
 
+_WORD_STEMS_B = tuple(s.encode("ascii") for s in WORD_STEMS)
+_DOTTED_KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]*[.\-][A-Za-z0-9_.\-]*")
+_OPAQUE_IMPORT_RE = re.compile(r"""(?:\bfrom\s*|\b(?:import|require)\s*\(\s*)["']([^"']+)["']""")
+_TIME_GATE_STEMS = (
+    "Quiet", "QUIET", "Lasting", "LASTING", "Delay", "DELAY", "Retry", "Notice", "notice",
+    "DEADLINE", "host", "stillTrying", "LinkDown", "LINK_DOWN", "Hold", "connectionChip",
+)
+_TIME_GATE_STEMS_RE = re.compile("|".join(re.escape(s) for s in _TIME_GATE_STEMS))
+
+
 def may_say_words(text: str) -> bool:
-    """False only when CONNECTION_WORDS cannot match: ASCII text (where its case-blind read is `lower()`) holding
-    none of WORD_STEMS."""
+    """False only when CONNECTION_WORDS cannot match: ASCII text holding none of WORD_STEMS."""
     if not text.isascii():
         return True
     low = text.lower()
-    return any(stem in low for stem in WORD_STEMS)
+    return any(s in low for s in WORD_STEMS)
 
 
 # A string literal that is UI copy, not a state tag, an identifier or a log reason: it starts with a capital (or an
@@ -177,6 +188,7 @@ PERSON_ACTIONS = re.compile(
 # A literal piece of every PERSON_ACTIONS match: text with none of them skips its (slow, unanchored) search.
 PERSON_ACTION_STEMS = ("onClick", "onPress", "onSubmit", "Button", "button", "Action", "action", "#selector(",
                        ".onTapGesture", "activate", "run:")
+_PERSON_ACTION_STEMS_RE = re.compile("|".join(re.escape(s) for s in PERSON_ACTION_STEMS))
 # Lines that are not UI text: logs, errors, assertions.
 NOT_UI_LINE = re.compile(
     r"\b(log(?:ger)?\.\w+|Logger|os_log|NSLog|print|debugPrint|console\.\w+|fatalError|precondition\w*|assert\w*"
@@ -191,9 +203,18 @@ BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 TS_TOP = re.compile(
     r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+(\w+)|(?:const|let|var)\s+(\w+)|class\s+(\w+))"
 )
+TS_TOP_ML = re.compile(
+    r"^(?:export[^\S\n]+)?(?:default[^\S\n]+)?(?:async[^\S\n]+)?(?:function\*?[^\S\n]+(\w+)|(?:const|let|var)[^\S\n]+(\w+)|class[^\S\n]+(\w+))",
+    re.M,
+)
 SWIFT_TOP = re.compile(
     r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|package|open|final|nonisolated|"
     r"indirect)\s+)*(?:struct|class|enum|actor|extension|protocol|func)\s+([\w.]+)"
+)
+SWIFT_TOP_ML = re.compile(
+    r"^(?:@\w+(?:\([^)\n]*\))?[^\S\n]+)*(?:(?:public|private|fileprivate|internal|package|open|final|nonisolated|"
+    r"indirect)[^\S\n]+)*(?:struct|class|enum|actor|extension|protocol|func)[^\S\n]+([\w.]+)",
+    re.M,
 )
 # A map property a hit sits on: `disconnected: "page.disconnected",`.
 MAP_PROP = re.compile(r"^\s*[\"']?(\w+)[\"']?\s*:")
@@ -245,8 +266,12 @@ class Tree:
         # string tables, a deletion not yet staged): their units, and the strings other units read from them, are
         # unseen, so no verdict on this tree holds (a review read 19 listed rows as stale this way at dec7b89e9efc).
         self.missing: list[str] = []
+        self._files_cache: list[str] | None = None
+        self._text_cache: dict[str, str] = {}
 
     def files(self) -> list[str]:
+        if self._files_cache is not None:
+            return self._files_cache
         prefixes = [p for p, _ in SURFACES]
         try:
             out = subprocess.run(
@@ -258,11 +283,26 @@ class Tree:
             names = [str(p.relative_to(self.root)) for pre in prefixes for p in (self.root / pre).rglob("*")
                      if p.is_file()]
         checked = [n for n in names if is_checked_file(n)]
-        self.missing = sorted(n for n in checked if not (self.root / n).exists())
-        return sorted(n for n in checked if (self.root / n).is_file())
+        root_str = str(self.root)
+        missing: list[str] = []
+        present: list[str] = []
+        for n in checked:
+            full = os.path.join(root_str, n)
+            if os.path.isfile(full):
+                present.append(n)
+            elif not os.path.exists(full):
+                missing.append(n)
+        self.missing = sorted(missing)
+        self._files_cache = sorted(present)
+        return self._files_cache
 
     def read(self, path: str) -> str:
-        return (self.root / path).read_text(encoding="utf-8", errors="replace")
+        cached = self._text_cache.get(path)
+        if cached is not None:
+            return cached
+        text = (self.root / path).read_text(encoding="utf-8", errors="replace")
+        self._text_cache[path] = text
+        return text
 
 
 def surface_of(path: str) -> str | None:
@@ -310,11 +350,27 @@ def bound_drift(tree: Tree) -> list[str]:
 def connection_keys(tree: Tree, files: list[str]) -> set[str]:
     """Every string-table key whose English value says a connection state."""
     keys: set[str] = set()
+    fast_tree = type(tree) is Tree
+    root_str = str(tree.root) if fast_tree else ""
     for path in files:
         if not path.endswith(STRING_TABLE_SUFFIX):
             continue
         try:
-            table = json.loads(tree.read(path))
+            if fast_tree and path not in tree._text_cache:
+                with open(os.path.join(root_str, path), "rb") as handle:
+                    raw_b = handle.read()
+                # Safe without isascii(): _WORD_STEMS_B are pure ASCII lowercase bytes (never matching inside UTF-8
+                # multibyte bytes 0x80..0xFF), and connection_keys only inspects ASCII KEY_SHAPE keys and "en" copy.
+                if b"\\u" not in raw_b:
+                    low_b = raw_b.lower()
+                    if not any(s in low_b for s in _WORD_STEMS_B):
+                        continue
+                raw = raw_b.decode("utf-8", errors="replace")
+            else:
+                raw = tree.read(path)
+                if "\\u" not in raw and not may_say_words(raw):
+                    continue
+            table = json.loads(raw)
         except (OSError, ValueError):
             continue
         strings = table.get("strings") if isinstance(table, dict) else None
@@ -331,9 +387,34 @@ def connection_keys(tree: Tree, files: list[str]) -> set[str]:
     return keys
 
 
+LINE_COMMENT_ML = re.compile(r"(^|[^:\"'\\\n])//[^\n]*", re.M)
+_NO_COMMENT_PREV = frozenset(":\"'\\")
+
+
 def strip_comments(source: str) -> str:
-    source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
-    return "\n".join(LINE_COMMENT.sub(lambda m: m.group(1), line) for line in source.split("\n"))
+    if "/*" in source:
+        source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
+    pos = source.find("//")
+    if pos < 0:
+        return source
+    out: list[str] = []
+    last = 0
+    n = len(source)
+    no_prev = _NO_COMMENT_PREV
+    while pos >= 0:
+        if pos == 0 or source[pos - 1] not in no_prev:
+            out.append(source[last:pos])
+            nl = source.find("\n", pos + 2)
+            if nl < 0:
+                last = n
+                break
+            last = nl
+            pos = source.find("//", nl + 1)
+        else:
+            pos = source.find("//", pos + 1)
+    if last < n:
+        out.append(source[last:])
+    return "".join(out)
 
 
 def says_connection(text: str, keys: set[str]) -> bool:
@@ -356,26 +437,56 @@ def resolve_spec(importer: str, spec: str) -> str:
     return re.sub(r"\.(tsx?|js)$", "", "/".join(parts))
 
 
-def units_of(path: str, source: str) -> list[tuple[str, int, int]]:
+def _match_line_indices(source: str, pattern: re.Pattern[str]) -> set[int]:
+    out: set[int] = set()
+    prev = 0
+    lineno = 0
+    for m in pattern.finditer(source):
+        pos = m.start()
+        lineno += source.count("\n", prev, pos)
+        prev = pos
+        out.add(lineno)
+    return out
+
+
+def _key_line_indices(source: str, matched_keys: set[str]) -> set[int]:
+    out: set[int] = set()
+    for key in matched_keys:
+        prev = 0
+        lineno = 0
+        pos = source.find(key)
+        while pos >= 0:
+            lineno += source.count("\n", prev, pos)
+            prev = pos
+            out.add(lineno)
+            pos = source.find(key, pos + len(key))
+    return out
+
+
+def units_of(path: str, source: str, *, _line_count: int | None = None) -> list[tuple[str, int, int]]:
     """(name, first line, last line) of each top-level declaration; Swift extensions merge into their type."""
-    lines = source.split("\n")
-    top = SWIFT_TOP if path.endswith(".swift") else TS_TOP
+    is_swift = path.endswith(".swift")
+    top_ml = SWIFT_TOP_ML if is_swift else TS_TOP_ML
+    last_line = (_line_count - 1) if _line_count is not None else source.count("\n")
     starts: list[tuple[int, str]] = []
-    for i, line in enumerate(lines):
-        m = top.match(line)
-        if m:
-            name = next(g for g in m.groups() if g)
-            if path.endswith(".swift"):
-                # `extension Credentials.Failure` is the Failure type, not Credentials: its words answer something
-                # the person did (ERROR_TYPE), so it keeps its own name instead of merging into its outer type.
-                name = name if ERROR_TYPE.search(name) else name.split(".")[0]
-            starts.append((i, name))
+    prev = 0
+    lineno = 0
+    for m in top_ml.finditer(source):
+        pos = m.start()
+        lineno += source.count("\n", prev, pos)
+        prev = pos
+        name = next(g for g in m.groups() if g)
+        if is_swift:
+            # `extension Credentials.Failure` is the Failure type, not Credentials: its words answer something
+            # the person did (ERROR_TYPE), so it keeps its own name instead of merging into its outer type.
+            name = name if ERROR_TYPE.search(name) else name.split(".")[0]
+        starts.append((lineno, name))
     spans = []
     for n, (i, name) in enumerate(starts):
-        end = starts[n + 1][0] - 1 if n + 1 < len(starts) else len(lines) - 1
+        end = starts[n + 1][0] - 1 if n + 1 < len(starts) else last_line
         spans.append((name, i, end))
     if not starts or starts[0][0] > 0:
-        spans.insert(0, ("<file>", 0, (starts[0][0] - 1) if starts else len(lines) - 1))
+        spans.insert(0, ("<file>", 0, (starts[0][0] - 1) if starts else last_line))
     return spans
 
 
@@ -417,6 +528,33 @@ def module_of(path: str) -> str:
     return m.group(1) if m else str(Path(path).parent) + "/"
 
 
+def _compile_key_regex(keys: set[str]) -> tuple[re.Pattern[str] | None, tuple[str, ...]]:
+    """Compile string-table keys into a single bounded prefix-trie regex so each source file is scanned once in C."""
+    token_keys = sorted(k for k in keys if KEY_TOKEN.fullmatch(k))
+    other_keys = tuple(sorted(k for k in keys if not KEY_TOKEN.fullmatch(k)))
+    if not token_keys:
+        return None, other_keys
+    trie: dict[str, dict] = {}
+    for k in token_keys:
+        node = trie
+        for ch in k:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+
+    def _emit_trie(node: dict[str, dict]) -> str:
+        if "" in node and len(node) == 1:
+            return ""
+        parts = [re.escape(ch) + _emit_trie(sub) for ch, sub in sorted((c, s) for c, s in node.items() if c != "")]
+        body = parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+        if "" in node:
+            is_single_atom = len(body) == 1 or (len(body) == 2 and body[0] == "\\")
+            return f"{body}?" if (len(parts) > 1 or is_single_atom) else f"(?:{body})?"
+        return body
+
+    key_re = re.compile(r"(?<![A-Za-z0-9_.\-])" + _emit_trie(trie) + r"(?![A-Za-z0-9_.\-])")
+    return key_re, other_keys
+
+
 def scan(tree: Tree) -> list[Unit]:
     files = tree.files()
     keys = connection_keys(tree, files)
@@ -426,80 +564,250 @@ def scan(tree: Tree) -> list[Unit]:
     presenter_imports: dict[str, list[tuple[str, str, str]]] = {}
     opaque_modules: set[str] = set()
     unresolved_exports: set[str] = set()
+    key_re, other_keys = _compile_key_regex(keys)
+
+    file_sources: dict[str, str] = {}
+    is_base_tree = type(tree) is Tree
     # A hit is a literal that is a key in `keys` or says CONNECTION_WORDS. A key literal is a whole KEY_TOKEN of its
     # line (it sits between quotes, `>` or spaces) and CONNECTION_WORDS needs one of WORD_STEMS, so a file or line with
     # neither can say nothing and skips the per-literal reads below.
     for path in files:
+        if not path.endswith(SOURCE_SUFFIXES):
+            continue
         surface = surface_of(path)
-        if surface is None or not path.endswith(SOURCE_SUFFIXES) or SKIP.search(path):
+        if surface is None or (not is_base_tree and SKIP.search(path)):
             continue
         source = strip_comments(tree.read(path))
+        file_sources[path] = source
         lines = source.split("\n")
-        file_words = may_say_words(source)
-        file_keys = bool(keys) and not keys.isdisjoint(KEY_TOKEN.findall(source))
-        if path.endswith((".ts", ".tsx")):
+        hit_lines: list[int] = []
+        hit_set: set[int] = set()
+        if may_say_words(source):
+            hit_set.update(_match_line_indices(source, CONNECTION_WORDS))
+        if key_re is not None and ("." in source or "-" in source):
+            hit_set.update(_match_line_indices(source, key_re))
+        if other_keys:
+            matched_other = {k for k in other_keys if k in source}
+            if matched_other:
+                hit_set.update(_key_line_indices(source, matched_other))
+        if hit_set:
+            hit_lines = sorted(hit_set)
+        is_tsx = path.endswith(".tsx")
+        if is_tsx or path.endswith(".ts"):
             imports[path] = []
-            for match in TS_IMPORT.finditer(source):
-                target = resolve_spec(path, match[2]) if match[2].startswith(".") else None
-                for binding in match[1].split(","):
-                    binding = binding.strip()
-                    if binding and binding != "type":
-                        exported, _, local = binding.partition(" as ")
-                        local = local.strip() or exported
-                        if target is None:
-                            # Bundler aliases or bare specifiers are not relative module paths. An
-                            # unresolved import of this export can hide another JSX consumer.
-                            unresolved_exports.add(exported.strip())
-                        else:
-                            imports[path].append((local, target))
-                            if not exported.startswith("type "):
-                                presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
-            # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
-            other_imports = TS_IMPORT.sub("", source)
-            for match in re.finditer(r"""(?:\bfrom\s*|\b(?:import|require)\s*\(\s*)["']([^"']+)["']""", other_imports):
-                if match[1].startswith("."):
-                    opaque_modules.add(resolve_spec(path, match[1]))
-                else:
-                    # Only the filename survives an unknown namespace/default/dynamic alias.
-                    opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
-        for name, first, last in units_of(path, source):
+            if "import" in source or "from" in source or "require" in source:
+                had_ts_import = False
+                for match in TS_IMPORT.finditer(source):
+                    had_ts_import = True
+                    target = resolve_spec(path, match[2]) if match[2].startswith(".") else None
+                    for binding in match[1].split(","):
+                        binding = binding.strip()
+                        if binding and binding != "type":
+                            exported, _, local = binding.partition(" as ")
+                            local = local.strip() or exported
+                            if target is None:
+                                # Bundler aliases or bare specifiers are not relative module paths. An
+                                # unresolved import of this export can hide another JSX consumer.
+                                unresolved_exports.add(exported.strip())
+                            else:
+                                imports[path].append((local, target))
+                                if not exported.startswith("type "):
+                                    presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
+                # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
+                other_imports = TS_IMPORT.sub("", source) if had_ts_import else source
+                for match in _OPAQUE_IMPORT_RE.finditer(other_imports):
+                    if match[1].startswith("."):
+                        opaque_modules.add(resolve_spec(path, match[1]))
+                    else:
+                        # Only the filename survives an unknown namespace/default/dynamic alias.
+                        opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
+        for name, first, last in units_of(path, source, _line_count=len(lines)):
             uid = f"{path}::{name}"
             unit = units.setdefault(uid, Unit(path, name, surface))
             body = lines[first:last + 1]
             base = len(unit.lines)
             unit.lines.extend(body)
             unit.numbers.extend(range(first + 1, last + 2))
-            for offset, line in enumerate(body if file_words or file_keys else ()):
-                if not ((file_words and may_say_words(line) and CONNECTION_WORDS.search(line))
-                        or (file_keys and not keys.isdisjoint(KEY_TOKEN.findall(line)))):
-                    continue
-                if NOT_UI_LINE.search(line):
-                    continue
-                said = [g for m in STRING_LITERAL.finditer(line) for g in m.groups() if g is not None]
-                if path.endswith(".tsx"):
-                    said += [m.group(1).strip() for m in JSX_TEXT.finditer(line)]
-                if any(KEY_SHAPE.match(s) and OUTCOME_KEY.search(s) for s in said):
-                    continue  # an outcome key and its default English (`defaultValue:`)
-                hit = next((s for s in said if says_connection(s, keys)), None)
-                if hit is not None:
-                    unit.hits.append(Hit(first + offset + 1, hit, base + offset, 0, path))
+            if hit_lines:
+                lo = bisect.bisect_left(hit_lines, first)
+                hi = bisect.bisect_right(hit_lines, last, lo)
+                for idx_pos in range(lo, hi):
+                    line_idx = hit_lines[idx_pos]
+                    offset = line_idx - first
+                    line = lines[line_idx]
+                    if NOT_UI_LINE.search(line):
+                        continue
+                    said = [g for m in STRING_LITERAL.finditer(line) for g in m.groups() if g is not None]
+                    if is_tsx:
+                        said += [m.group(1).strip() for m in JSX_TEXT.finditer(line)]
+                    if any(KEY_SHAPE.match(s) and OUTCOME_KEY.search(s) for s in said):
+                        continue  # an outcome key and its default English (`defaultValue:`)
+                    hit = next((s for s in said if says_connection(s, keys)), None)
+                    if hit is not None:
+                        unit.hits.append(Hit(line_idx + 1, hit, base + offset, 0, path))
+
+    unit_texts: dict[int, str] = {}
+    acted_checked: set[int] = set()
+    gated_checked: set[int] = set()
+    drawn_checked: set[int] = set()
+
+    def text_of_unit(unit: Unit) -> str:
+        uid_int = id(unit)
+        t = unit_texts.get(uid_int)
+        if t is None:
+            t = unit_texts[uid_int] = "\n".join(unit.lines)
+        return t
+
+    def ensure_acted_direct(unit: Unit) -> None:
+        uid_int = id(unit)
+        if uid_int in acted_checked:
+            return
+        acted_checked.add(uid_int)
+        text = text_of_unit(unit)
+        unit.acted = _PERSON_ACTION_STEMS_RE.search(text) is not None and bool(PERSON_ACTIONS.search(text))
+
+    # Precompute acted closure over DRAWN_ACTION units only (buttons wrapping buttons; non-DRAWN_ACTION units
+    # can never lend actions to other units, so their own acted/gated status is only needed if they receive hits).
     for unit in units.values():
-        text = "\n".join(unit.lines)
-        unit.gated = bool(TIME_GATES.search(text))
-        unit.acted = any(stem in text for stem in PERSON_ACTION_STEMS) and bool(PERSON_ACTIONS.search(text))
-        unit.literal_grace = [m.group(0) for m in LITERAL_GRACE.finditer(text)
-                              if int(m.group(2).replace("_", "")) < bound]
-        unit.literal_grace += [m.group(0) + ")" for m in SWIFT_LITERAL_GRACE.finditer(text)
-                               if int(m.group(2).replace("_", "")) * (1000 if m.group(1) == "seconds" else 1) < bound]
-    for unit in units.values():
-        if outcome_unit(unit):
+        if unit.hits and outcome_unit(unit):
             # An error type's or failure helper's copy is the outcome of a request wherever it is drawn
             # (`deviceFailure` drawn by `ChatGPTDeviceForm`): it shows no connection state to pass on.
             unit.hits = []
-    drawn_actions(units, imports)
-    swift_drawn_actions(units)
-    propagate(units, imports)
-    attribute_presenters(units, presenter_imports, opaque_modules, unresolved_exports)
+        if DRAWN_ACTION.match(unit.name):
+            ensure_acted_direct(unit)
+
+    # 1. TSX DRAWN_ACTION closure (3 rounds)
+    tsx_path_of: dict[str, str] = {}
+    tsx_action_units: list[Unit] = []
+    for unit in units.values():
+        if unit.path.endswith(".tsx"):
+            stem = unit.path[:-len(".tsx")]
+            tsx_path_of[stem] = unit.path
+            tsx_path_of.setdefault(stem.rsplit("/index", 1)[0], unit.path)
+            if DRAWN_ACTION.match(unit.name):
+                tsx_action_units.append(unit)
+    acted_by_file: dict[str, set[str]] = {}
+    for _round in range(2):
+        acted_by_file = {}
+        for unit in tsx_action_units:
+            if unit.acted:
+                acted_by_file.setdefault(unit.path, set()).add(unit.name)
+        moved = False
+        for unit in tsx_action_units:
+            if unit.acted:
+                continue
+            names = set(acted_by_file.get(unit.path, set())) - {unit.name}
+            for local, target in imports.get(unit.path, []):
+                if local in acted_by_file.get(tsx_path_of.get(target, ""), set()):
+                    names.add(local)
+            if names and re.search(r"<(?:%s)\b" % "|".join(sorted(map(re.escape, names))), text_of_unit(unit)):
+                unit.acted = True
+                moved = True
+        if not moved:
+            break
+    acted_by_file = {}
+    for unit in tsx_action_units:
+        if unit.acted:
+            acted_by_file.setdefault(unit.path, set()).add(unit.name)
+    # Round 3 updates DRAWN_ACTION units themselves without changing what lends to non-DRAWN_ACTION callers.
+    for unit in tsx_action_units:
+        if unit.acted:
+            continue
+        names = set(acted_by_file.get(unit.path, set())) - {unit.name}
+        for local, target in imports.get(unit.path, []):
+            if local in acted_by_file.get(tsx_path_of.get(target, ""), set()):
+                names.add(local)
+        if names and re.search(r"<(?:%s)\b" % "|".join(sorted(map(re.escape, names))), text_of_unit(unit)):
+            unit.acted = True
+
+    # 2. Swift DRAWN_ACTION closure (3 rounds)
+    swift_declared: dict[tuple[str, str], dict[str, list[Unit]]] = {}
+    swift_action_units: list[Unit] = []
+    for unit in units.values():
+        if unit.path.endswith(".swift") and unit.name != "<file>" and DRAWN_ACTION.match(unit.name):
+            swift_declared.setdefault((unit.surface, unit.name), {}).setdefault(module_of(unit.path), []).append(unit)
+            swift_action_units.append(unit)
+
+    def swift_lends(surface: str, name: str, module: str, acted_ids: set[int] | None = None) -> bool:
+        modules = swift_declared.get((surface, name))
+        if not modules:
+            return False
+        scope = [modules[module]] if module in modules else list(modules.values())
+        if acted_ids is None:
+            return all(any(u.acted for u in group) for group in scope)
+        return all(any(id(u) in acted_ids for u in group) for group in scope)
+
+    def swift_drawn_names(unit: Unit) -> list[str]:
+        drawn: list[str] = []
+        for line in unit.lines:
+            if "Button" not in line and "Action" not in line:
+                continue
+            for m in SWIFT_DRAWN.finditer(line):
+                nm = m[1]
+                if nm != unit.name and DRAWN_ACTION.match(nm) and not SWIFT_DECLARES.search(line[:m.start()]):
+                    drawn.append(nm)
+        return drawn
+
+    swift_action_cands = [
+        (u, module_of(u.path), d)
+        for u in swift_action_units
+        if not u.acted and (d := swift_drawn_names(u))
+    ]
+    for _round in range(2):
+        moved = False
+        for unit, module, drawn in swift_action_cands:
+            if unit.acted:
+                continue
+            if any(swift_lends(unit.surface, name, module) for name in drawn):
+                unit.acted = True
+                moved = True
+        if not moved:
+            break
+    # Snapshot which DRAWN_ACTION units can lend to non-DRAWN_ACTION callers on round 3 (exact 3-hop bound).
+    swift_lending_acted = {id(u) for u in swift_action_units if u.acted}
+    for unit, module, drawn in swift_action_cands:
+        if unit.acted:
+            continue
+        if any(swift_lends(unit.surface, name, module, swift_lending_acted) for name in drawn):
+            unit.acted = True
+
+    def ensure_status(unit: Unit) -> None:
+        uid_int = id(unit)
+        ensure_acted_direct(unit)
+        if not unit.acted and uid_int not in drawn_checked:
+            drawn_checked.add(uid_int)
+            if unit.path.endswith(".tsx"):
+                names = set(acted_by_file.get(unit.path, set())) - {unit.name}
+                for local, target in imports.get(unit.path, []):
+                    if local in acted_by_file.get(tsx_path_of.get(target, ""), set()):
+                        names.add(local)
+                if names and re.search(r"<(?:%s)\b" % "|".join(sorted(map(re.escape, names))), text_of_unit(unit)):
+                    unit.acted = True
+            elif unit.path.endswith(".swift") and unit.name != "<file>":
+                drawn = swift_drawn_names(unit)
+                if drawn:
+                    mod = module_of(unit.path)
+                    if any(swift_lends(unit.surface, name, mod, swift_lending_acted) for name in drawn):
+                        unit.acted = True
+        if uid_int not in gated_checked:
+            gated_checked.add(uid_int)
+            text = text_of_unit(unit)
+            unit.gated = _TIME_GATE_STEMS_RE.search(text) is not None and bool(TIME_GATES.search(text))
+            if "useLasting" in text or "useAfterDelay" in text:
+                unit.literal_grace = [m.group(0) for m in LITERAL_GRACE.finditer(text)
+                                      if int(m.group(2).replace("_", "")) < bound]
+            if "seconds" in text or "milliseconds" in text:
+                unit.literal_grace += [m.group(0) + ")" for m in SWIFT_LITERAL_GRACE.finditer(text)
+                                       if int(m.group(2).replace("_", "")) * (1000 if m.group(1) == "seconds" else 1) < bound]
+
+    for unit in units.values():
+        if unit.hits:
+            ensure_status(unit)
+    propagate(units, imports, _ensure_status=ensure_status, _texts=unit_texts, _file_sources=file_sources)
+    attribute_presenters(units, presenter_imports, opaque_modules, unresolved_exports, _ensure_status=ensure_status)
+    for unit in units.values():
+        if unit.hits:
+            ensure_status(unit)
     tree.unit_ids = set(units)  # every declaration read, connection words or not
     for unit in units.values():
         unit.lines = []
@@ -572,24 +880,34 @@ def swift_drawn_actions(units: dict[str, Unit]) -> None:
         scope = [modules[module]] if module in modules else list(modules.values())
         return all(any(u.acted for u in group) for group in scope)
 
+    candidates: list[tuple[Unit, str, list[str]]] = []
+    for unit in swift:
+        if unit.acted:
+            continue
+        drawn: list[str] = []
+        for line in unit.lines:
+            if "Button" not in line and "Action" not in line:
+                continue
+            for m in SWIFT_DRAWN.finditer(line):
+                name = m[1]
+                if name != unit.name and DRAWN_ACTION.match(name) and not SWIFT_DECLARES.search(line[:m.start()]):
+                    drawn.append(name)
+        if drawn:
+            candidates.append((unit, module_of(unit.path), drawn))
+
     for _round in range(3):
         moved = False
-        for unit in swift:
+        for unit, module, drawn in candidates:
             if unit.acted:
                 continue
-            module = module_of(unit.path)
-            for line in unit.lines:
-                drawn = [m[1] for m in SWIFT_DRAWN.finditer(line)
-                         if m[1] != unit.name and not SWIFT_DECLARES.search(line[:m.start()])]
-                if any(DRAWN_ACTION.match(name) and lends(unit.surface, name, module) for name in drawn):
-                    unit.acted = True
-                    moved = True
-                    break
+            if any(lends(unit.surface, name, module) for name in drawn):
+                unit.acted = True
+                moved = True
         if not moved:
             break
 
 
-def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]]) -> None:
+def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]], *, _ensure_status=None, _texts=None, _file_sources=None) -> None:
     """Move a provider's unbounded hits to the units that draw them, up to a few hops. A provider with a bound or an
     action keeps its hits (it passes). A map or strings member no unit draws, or a word set read only to drop what it
     names, shows nothing and is dropped; a helper
@@ -598,7 +916,15 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]])
     for unit in units.values():
         by_file.setdefault(unit.path, []).append(unit)
     swift_units = [u for u in units.values() if u.path.endswith(".swift")]
-    texts: dict[int, str] = {}  # a unit's joined lines; propagate only adds hits, so they hold for every round
+    swift_by_module: dict[str, list[Unit]] = {}
+    for u in swift_units:
+        swift_by_module.setdefault(module_of(u.path), []).append(u)
+    swift_file_sources = (
+        tuple((p, src) for p, src in _file_sources.items() if p.endswith(".swift"))
+        if _file_sources is not None
+        else None
+    )
+    texts: dict[int, str] = _texts if _texts is not None else {}  # a unit's joined lines; propagate only adds hits, so they hold for every round
 
     def text_of(u: Unit) -> str:
         t = texts.get(id(u))
@@ -632,9 +958,26 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]])
             named = re.compile(rf"\b{name}\b")
             if unit.path.endswith(".swift"):
                 module = module_of(unit.path)
-                pool = [u for u in swift_units if u is not unit and u.path.startswith(module)]
-                if not any(unit.name in text_of(u) and use.search(text_of(u)) for u in pool):
-                    pool = [u for u in swift_units if u is not unit]
+                if "/Sources/" in module:
+                    pool = [u for u in swift_by_module.get(module, ()) if u is not unit]
+                else:
+                    pool = [u for u in swift_units if u is not unit and u.path.startswith(module)]
+                if not any(
+                    (_file_sources is None or unit.name in _file_sources.get(u.path, unit.name))
+                    and unit.name in text_of(u)
+                    and use.search(text_of(u))
+                    for u in pool
+                ):
+                    if swift_file_sources is not None:
+                        pool = [
+                            u
+                            for p, src in swift_file_sources
+                            if unit.name in src
+                            for u in by_file.get(p, ())
+                            if u is not unit
+                        ]
+                    else:
+                        pool = [u for u in swift_units if u is not unit]
             else:
                 stem = re.sub(r"\.(tsx?)$", "", unit.path)
                 pool = [u for u in by_file.get(unit.path, []) if u is not unit]
@@ -650,6 +993,8 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]])
             for other in pool:
                 if other.name == "<file>":
                     continue  # its imports, not a drawing
+                if _file_sources is not None and unit.name not in _file_sources.get(other.path, unit.name):
+                    continue
                 if unit.name not in text_of(other):
                     continue  # `use`, `drop` and the by-value read all need the provider's name in the text
                 by_value = instance is not None and bool(named.search(text_of(other)))
@@ -674,6 +1019,8 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]])
                 hops = min(h.hops for h in unit.hits) + 1
                 other.hits.append(Hit(other.numbers[i], f"{unit.name}: {said.text}", i, hops, said.origin,
                                       None not in members))
+                if _ensure_status is not None:
+                    _ensure_status(other)
             unit.hits = []
             moved = True
         if not moved:
@@ -715,7 +1062,7 @@ def slot_presenter(unit: Unit) -> bool:
 
 
 def attribute_presenters(units: dict[str, Unit], imports: dict[str, list[tuple[str, str, str]]],
-                         opaque_modules: set[str], unresolved_exports: set[str]) -> None:
+                         opaque_modules: set[str], unresolved_exports: set[str], *, _ensure_status=None) -> None:
     """Follow known JSX mounts of passive inline copy to each drawing. A value use, orphan,
     recursive mount or unresolved import keeps the leaf finding. A slot such as pill={<Pill />}
     belongs to the caller composing that card and its controls."""
@@ -762,6 +1109,8 @@ def attribute_presenters(units: dict[str, Unit], imports: dict[str, list[tuple[s
                     for hit in unit.hits:
                         other.hits.append(Hit(other.numbers[index], f"{local}: {hit.text}", index,
                                               hit.hops + 1, hit.origin))
+                    if _ensure_status is not None:
+                        _ensure_status(other)
                 unit.hits = []
                 moved = True
         if not moved:
@@ -809,8 +1158,8 @@ def base_allowlist(root: Path, rev: str) -> dict[str, tuple[str, str, str]] | No
     return read_allowlist(proc.stdout.decode("utf-8", errors="replace"))
 
 
-def check(root: Path, base: str | None, *, list_all: bool = False, out=sys.stdout) -> int:
-    tree = Tree(root)
+def check(root: Path, base: str | None, *, list_all: bool = False, out=sys.stdout, tree: Tree | None = None) -> int:
+    tree = tree if tree is not None else Tree(root)
     units = scan(tree)
     if tree.missing:
         print(f"connection notices: cannot judge this tree: {len(tree.missing)} tracked file(s) are not on disk "
@@ -884,7 +1233,7 @@ def check(root: Path, base: str | None, *, list_all: bool = False, out=sys.stdou
 # the entire thing is somehow grayed out and I can't interact with anything at all." The same class as above, one
 # step worse: the screen does not only say a connection state, it takes the person's input away (disabled, no hit
 # testing, dimmed or grayed) until the link is back. This pass reports each place a control or a screen is disabled
-# or dimmed on a connection condition. It reports; it does not fail a run (a blocking check needs Leo's word).
+# or dimmed on a connection condition. It reports; it does not fail a run (making it blocking is its own PR).
 # A finding is fixed when input is accepted while the link comes back (queued or sent when it is up) and the screen
 # stays as drawn; one that must stay (a send that cannot be queued) says why with an action.
 
@@ -971,8 +1320,14 @@ def input_blocks(tree: Tree) -> list[InputBlock]:
             continue
         swift = path.endswith(".swift")
         blocks = SWIFT_BLOCKS if swift else WEB_BLOCKS
-        lines = strip_comments(tree.read(path)).split("\n")
-        for name, first, last in units_of(path, "\n".join(lines)):
+        raw = tree.read(path)
+        if not blocks.search(raw) or not LINK_CONDITION.search(raw):
+            continue
+        stripped = strip_comments(raw)
+        if not blocks.search(stripped) or not LINK_CONDITION.search(stripped):
+            continue
+        lines = stripped.split("\n")
+        for name, first, last in units_of(path, stripped):
             body = lines[first:last + 1]
             derived: set[str] = set()
             for _round in range(2):
@@ -1007,8 +1362,8 @@ def input_blocks(tree: Tree) -> list[InputBlock]:
     return found
 
 
-def report_input_blocks(root: Path, *, as_json: bool = False, out=sys.stdout) -> int:
-    tree = Tree(root)
+def report_input_blocks(root: Path, *, as_json: bool = False, out=sys.stdout, tree: Tree | None = None) -> int:
+    tree = tree if tree is not None else Tree(root)
     found = input_blocks(tree)
     if as_json:
         print(json.dumps({"schema": "cmux.input-blocked-while-connecting.v1", "missing": len(tree.missing),
@@ -1036,6 +1391,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--input-block", action="store_true",
                         help="report each view disabled or dimmed while the link connects (exits 0: a report)")
+    parser.add_argument("--with-input-block", action="store_true",
+                        help="run the non-blocking --input-block report before the check, sharing one tree read")
     parser.add_argument("--json", action="store_true", help="with --input-block, the findings as JSON")
     args = parser.parse_args(argv)
     if args.input_block:
@@ -1051,7 +1408,15 @@ def main(argv: list[str] | None = None) -> int:
         write_allowlist(path, rows)
         print(f"wrote {len(rows)} rows to {ALLOWLIST}")
         return 0
-    return check(args.root, args.base, list_all=args.list)
+    shared = Tree(args.root)
+    if args.with_input_block:
+        try:
+            rc = report_input_blocks(args.root, tree=shared)
+            if rc != 0:
+                print(f"input-block report did not run (exit {rc})")
+        except Exception:
+            print("input-block report did not run (exit 1)")
+    return check(args.root, args.base, list_all=args.list, tree=shared)
 
 
 if __name__ == "__main__":

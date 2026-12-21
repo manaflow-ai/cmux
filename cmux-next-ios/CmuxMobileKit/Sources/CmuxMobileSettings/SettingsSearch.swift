@@ -113,6 +113,8 @@ enum SettingsSearchIndex {
         add("appearance", appearance, [.appearance], Self.appearance, ["light", "dark", "system", "mode", "theme", "look"])
         add("appearance.accent", String(localized: "Accent color"), in: appearance, [.appearance, .accentColor], Self.appearance,
             ["tint", "colour", "color"])
+        add("appearance.appIcon", String(localized: "App Icon"), in: appearance, [.appearance], Self.appearance,
+            ["home screen", "alternate", "logo", "tinted", "clear", "mono"])
         if available.matchMacTheme {
             add("appearance.matchMac", String(localized: "Match Mac theme"), in: appearance, [.appearance], Self.appearance, ["theme", "mac"])
         }
@@ -133,6 +135,8 @@ enum SettingsSearchIndex {
         add("composer", composer, [.composer], Self.composer, ["message", "send", "keyboard"])
         add("composer.dismissKeyboard", String(localized: "Dismiss keyboard after sending"), in: composer, [.composer], Self.composer, ["keyboard"])
         add("composer.followUp", String(localized: "Follow-up while running"), in: composer, [.composer], Self.composer, ["queue", "steer"])
+        add("composer.newTaskLaunch", String(localized: "New tasks start"), in: composer, [.composer], Self.composer,
+            ["agent chat", "terminal", "task", "workspaces"])
 
         if available.chiefCalls {
             add("chiefCalls", String(localized: "Chief Calls"), [.chiefCalls], chiefCalls, ["voice", "openai", "api key", "call"])

@@ -324,7 +324,7 @@ export function ComposerPickers({
   );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
-  // The model button is the row's one model control (Leo 2026-10-20): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
+  // The model button names the model and opens the compact menu (More models, Account, and Fast mode when freely toggleable); paid or non-toggleable Fast stays in the model menu. Effort is its own chip after it (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers; Leo 2026-10-20 had the button name both, "Opus 5.5  Medium").
   const { showContextUsage, harnessSwitch, reasoningSlider, reasoningSliderStyle } = useComposerSettings();
   const studio = useComposerLook() === "studio";
   const chatAccounts = useChatAccounts();
@@ -1255,13 +1255,19 @@ export function ComposerPickers({
       : undefined;
   // A harness no chat has shown here yet names the level acpmux starts it on (`_acpmux/harnesses`
   // start). An opened chat that ran before names its listed row's level, never a start level.
+  const start = snapshot.catalog.find((entry) => entry.id === chipHarness)?.start;
+  const tabStart = start?.newTab;
+  const effortStart =
+    onNewTab && tabStart?.model && tabStart.model === shown && (tabStart.effort || tabStart.effortUnfit)
+      ? tabStart
+      : start;
   const startEffort =
     summary?.pendingEffort ??
     (!effortAwaited
       ? undefined
       : opensListed
         ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
-        : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
+        : effortStart?.effort);
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
   const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
@@ -1285,7 +1291,7 @@ export function ComposerPickers({
     if (isCloudV2Chat({ harness })) rememberCloudV2Model(keptId);
   }, [summary?.sessionId, summary?.confirmedModel, harness, keptId, keptEffort, switching]);
   // Before the session reports its effort option, the menu's Effort is a live pick, never a picture
-  // (P0 #8): levels are this harness's last session's (harnessProfiles.ts), else the chip model's
+  // (P0 #8): use the last session's levels only for the same model, else the chip model's
   // catalog levels under acpmux's generic `effort` id, which it resolves to the harness's own option
   // (model_options.rs). A pick goes through `onEffort`; the pane holds it for the session it starts
   // (harnessSwitch.ts pickConfig).
@@ -1294,8 +1300,12 @@ export function ComposerPickers({
     if (!effortAwaited) setHeldPick(undefined);
   }, [effortAwaited]);
   const reported = effort !== undefined && efforts.length > 1;
+  const previousProfile = !reported && effortAwaited ? harnessProfiles.get(chipHarness) : undefined;
+  const heldModelId = shown ?? listedModel ?? predictedId;
   const heldOption =
-    !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+    previousProfile && (!heldModelId || previousProfile.model === heldModelId)
+      ? previousProfile.configOptions?.find(isEffortOption)
+      : undefined;
   // One of the plan's included models carries its own levels (the offer's): no agent's catalog lists it, and the
   // agent's stand-in row would lend that agent's levels instead.
   const heldModel =
@@ -1306,7 +1316,7 @@ export function ComposerPickers({
         catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
-          shown ?? listedModel ?? predictedId,
+          heldModelId,
         ))
       : undefined;
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
@@ -1797,19 +1807,12 @@ export function ComposerPickers({
     // "always" is the menu's own default, so it adds nothing.
     ...(menuSearchField !== "always" ? { searchField: menuSearchField } : {}),
   };
-  // The button names the effort after the model ("Opus 5.5  Medium"), short for a narrow row ("Med");
-  // before the session reports, the held pick. Studio's look (composerLook.ts) draws effort as its own
-  // chip, so the model chip names only the model there.
-  const studioEffort = studio && !held ? quickEffort : undefined;
   // The person's level (Settings row, else saved pick) that the starting model does not offer (acpmux
   // `start.effortUnfit`, hub/start_defaults.rs): the chip keeps naming it, marked, its title naming
   // the level the chat starts on, until they pick or the chat reports (Leo 2026-11-28: "Never silently
   // change the model when reasoning effort is unsupported; show the incompatibility and keep the
   // human's choice."). Cloud's chip names Cloud's level, never this Mac's.
-  const startUnfit =
-    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort
-      ? snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effortUnfit
-      : undefined;
+  const startUnfit = awaiting && !opensListed && !effortLabel && !cloudStartChip ? effortStart?.effortUnfit : undefined;
   const unfitShown =
     startUnfit &&
     named.id === startUnfit.model &&
@@ -1828,20 +1831,31 @@ export function ComposerPickers({
           start: heldChoice?.name ?? pendingEffort ?? startEffort ?? "",
         })
       : undefined;
-  const quickDetail = studioEffort
-    ? undefined
-    : (unfitName ?? effortLabel ?? (effortAwaited ? (heldChoice?.name ?? pendingEffort) : undefined));
-  const quickShort = studioEffort
-    ? undefined
-    : unfitName
-      ? unfitShortKey
-        ? t(unfitShortKey)
-        : undefined
-      : effortLabel
-        ? effortShort
-        : effortAwaited
-          ? heldShort
-          : undefined;
+  // The level the row names, short for a narrow row ("Med"); before the session reports, the held pick.
+  const effortText = unfitName ?? effortLabel ?? (effortAwaited ? (heldChoice?.name ?? pendingEffort) : undefined);
+  const effortTextShort = unfitName
+    ? unfitShortKey
+      ? t(unfitShortKey)
+      : undefined
+    : effortLabel
+      ? effortShort
+      : effortAwaited
+        ? heldShort
+        : undefined;
+  // Effort is its own chip right after the model, the level alone in quieter ink with no chevron, and
+  // the model chip names the model alone (Aziz, 2026-12-15: match the iPhone composer's model and
+  // effort pickers; this overturns Leo 2026-10-20's one model button naming "Opus 5.5  Medium"). A
+  // model with no levels (Haiku) draws no effort chip. A held pick of another harness's model keeps
+  // its level on the model chip (the chip names what the next message runs, and these levels are the
+  // chat's own), and so does a start level the model lacks (the marked unfit name above), as does a
+  // level named before any levels are known. While the chip names a harness being switched to, its
+  // levels are the harness being left's, so no effort chip shows (the model chip names no level then).
+  const chipSwitching = Boolean(setup && setupStrip) || (switching && snapshot.switching?.phase !== "failed");
+  // A level not known yet draws no chip (it would say Reasoning, which no chip says, Leo 2026-10-20): the
+  // model menu keeps its Effort row then.
+  const effortChip = !held && !unfitShown && !chipSwitching && effortText ? quickEffort : undefined;
+  const quickDetail = effortChip ? undefined : effortText;
+  const quickShort = effortChip ? undefined : effortTextShort;
   const usageNote =
     showContextUsage && contextPercent !== undefined
       ? t(PICKER_LABELS.context, { percent: contextPercent })
@@ -1987,12 +2001,15 @@ export function ComposerPickers({
               : undefined
           }
           usage={usageNote}
-          // Studio's look draws effort as its own chip (studioEffort below); a profile's separate reasoning
-          // menu would draw a second ("Medium Medium").
+          // Effort is its own chip (effortChip below): a profile's separate reasoning menu would draw a
+          // second ("Medium Medium"), and the compact menu's own Effort row would repeat it. The menu keeps
+          // the levels for its model rows' effort column and for the level a model switch carries.
           quick={
-            reasoningMenu && (held || switching || (reasoningMenu === "separate" && studioEffort))
+            reasoningMenu && (held || switching || (reasoningMenu === "separate" && effortChip))
               ? { ...quick, effort: undefined }
-              : quick
+              : effortChip
+                ? { ...quick, effortChip: true }
+                : quick
           }
           reasoningMenu={reasoningMenu}
           {...(held
@@ -2016,16 +2033,21 @@ export function ComposerPickers({
           </span>
         )
       )}
-      {studioEffort && (
+      {/* The Add harness chip stands alone: with no harness there is no level to name. */}
+      {picksModel && effortChip && (
         <EffortPicker
           label={t(PICKER_LABELS.effort)}
-          efforts={studioEffort.levels}
-          {...(studioEffort.current ? { current: studioEffort.current } : {})}
-          onPick={studioEffort.onPick}
+          efforts={effortChip.levels}
+          {...(effortChip.current ? { current: effortChip.current } : {})}
+          onPick={effortChip.onPick}
           defaulted={effortDefaulted}
-          chevron={<ChevronIcon />}
-          {...(effortShort ? { short: effortShort } : {})}
-          {...(studioEffort.slider ? { slider: true, sliderStyle: reasoningSliderStyle } : {})}
+          markDefault
+          // Studio's look (composerLook.css) keeps its reference's chevron; every other look draws the
+          // level alone (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers).
+          {...(studio ? { chevron: <ChevronIcon /> } : {})}
+          {...(effortText ? { name: effortText } : {})}
+          {...(effortTextShort && effortTextShort !== effortText ? { short: effortTextShort } : {})}
+          {...(effortChip.slider ? { slider: true, sliderStyle: reasoningSliderStyle } : {})}
         />
       )}
       {/* With no harness installed (the Add harness chip above) there is nothing to set a mode for:

@@ -1,11 +1,14 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextAppCore
 @testable import CmuxNextApp
+import CmuxNextBridge
 import CmuxNextDaemon
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
+import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -166,9 +169,9 @@ struct ClassicMigrationTests {
 
     private static let classicNames = ["split api", "pinned one", "second window"]
 
-    /// Cancel on the launch's preview makes nothing and is kept: a relaunch does not ask again, even after
-    /// classic saved again. Import Workspaces from Classic cmux still brings everything, and clears the No.
-    @Test func aCancelledLaunchPreviewIsKeptAndTheActionStillImports() async throws {
+    /// A No an earlier build kept from the launch's preview does not hold classic's save back: the launch
+    /// imports without asking, so the next automatic run brings every workspace and clears the No.
+    @Test func aRecordedNoDoesNotHoldTheLaunchsImportBack() async throws {
         let mac = try Mac()
         let tree = try await launch(mac, answer: .declined) { services in
             #expect(Self.read(services).names.allSatisfy { !Self.classicNames.contains($0) })
@@ -178,16 +181,12 @@ struct ClassicMigrationTests {
             // Declining records no session metadata derived from its contents.
             #expect(declined.source == nil && declined.workspaces.isEmpty, "\(declined.workspaces)")
             #expect(!FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
-            #expect(services.onboarding.classicImportNotice == ClassicImportPreviewStrings.notImported)
-            try mac.write { root in root["createdAt"] = 1_891_728_605.0 }
-            let again = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in
-                Issue.record("a declined preview was asked again")
-                return .accepted
-            }
-            #expect(again.decision == .skip("declined") && again.opened.isEmpty, "\(again)")
-            let manual = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.manual) { _ in .accepted }
+            let again = try await Self.relaunch(services)
+            #expect(again.decision == .merge && again.opened.count >= Self.classicNames.count, "\(again)")
             #expect(mac.settingsImportCalls == 1)
-            #expect(manual.opened.count >= Self.classicNames.count, "\(manual)")
+            // A launch after that makes nothing again.
+            let after = try await Self.relaunch(services)
+            #expect(after.decision == .skip("unchanged") && after.opened.isEmpty, "\(after)")
         }
         for name in Self.classicNames { #expect(tree.names.contains(name), "\(tree.names)") }
         let imported = try mac.readLedger()
@@ -216,12 +215,18 @@ struct ClassicMigrationTests {
         _ = try await launch(mac, answer: .unanswered) { services in
             services.onboarding.importClassicSettings = { throw CocoaError(.fileReadNoPermission) }
             await #expect(throws: CocoaError.self) { try await Self.relaunch(services) }
+            let interrupted = try mac.readLedger()
+            #expect(interrupted.state == "inProgress")
             let names = Self.read(services).names
             for name in Self.classicNames { #expect(names.filter { $0 == name }.count == 1) }
 
             services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
             let retried = try await Self.relaunch(services)
             #expect(mac.settingsImportCalls == 1 && retried.opened.isEmpty)
+            let completed = try mac.readLedger()
+            #expect(completed.state == "completed")
+            let next = try await Self.relaunch(services)
+            #expect(next.opened.isEmpty && mac.settingsImportCalls == 1)
             #expect(Self.read(services).names.sorted() == names.sorted())
         }
     }
@@ -263,6 +268,55 @@ struct ClassicMigrationTests {
         // The classic session file is never written; a copy is kept in the migration's folder.
         #expect(try Data(contentsOf: mac.session) == before)
         #expect(FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
+    }
+
+    /// A person who already set NEXT up by hand (classic's workspaces never came over, so they made their own) still
+    /// gets every classic workspace at the next launch, without being asked (Aziz, 2026-12-17: "we migrate their
+    /// workspaces regardless"). Their own keep their place on top; classic's join the bottom of the sidebar, its pin
+    /// kept, classic's selected workspace shown, and the toast says where they went. Before, the upgrade feedback of
+    /// 2026-12-16 found a tree with a workspace of its own recorded classic's save as a baseline and never imported it.
+    @Test func aSettledNextSetupGetsClassicsWorkspacesBelowItsOwn() async throws {
+        let mac = try Mac()
+        var own: [String] = []
+        var shownAfter: String?
+        var order: [String] = []
+        var ids: [String: String] = [:]
+        let tree = try await launch(mac, answer: .unanswered) { services in
+            // Two workspaces of the person's own, and a tree the migration never saw (no ledger), as on a 2.0 Mac.
+            let window = services.windows.active?.state.id
+            for name in ["mine one", "mine two"] {
+                own.append(try await services.windows.createWorkspace(WorkspaceSpawn(cwd: mac.root.path, name: name), into: window))
+            }
+            try FileManager.default.removeItem(at: mac.ledger)
+            let first = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic, firstWorkspace: nil) { _ in .accepted }
+            #expect(first.decision != .skip("in_use_before") && first.opened.count >= Self.classicNames.count, "\(first)")
+            #expect(services.onboarding.classicImportNotice?.hasPrefix(ClassicImportStrings.importedBelow) == true,
+                    "\(services.onboarding.classicImportNotice ?? "no toast")")
+            let again = try await Self.relaunch(services)
+            #expect(again.opened.isEmpty, "\(again)")
+            await services.placementsSettled()
+            shownAfter = services.windows.active?.state.workspaceID
+            ids = Dictionary(services.daemon.store.workspaces.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
+            // The first window's sidebar rows in the order shown (groups in place, the Pinned band left out).
+            if let state = services.windows.active?.state, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
+                let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: ProfileID.defaultProfile.rawValue)
+                order = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: members, profile: .defaultProfile, top: top)
+                    .flatMap(\.nodes).flatMap { node -> [String] in
+                        switch node {
+                        case .workspace(let workspace): [workspace.id.rawValue]
+                        case .group(let group): group.workspaces.map(\.id.rawValue)
+                        case .item: []
+                        }
+                    }
+            }
+        }
+        for name in Self.classicNames + ["mine one", "mine two"] { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
+        #expect(tree.pinned.contains("pinned one"), "\(tree.pinned)")
+        let imported = order.filter { !own.contains($0) }
+        let lastOwn = own.compactMap { order.firstIndex(of: $0) }.max()
+        #expect(lastOwn != nil && !imported.isEmpty && imported.allSatisfy { order.firstIndex(of: $0)! > lastOwn! },
+                "the person's own workspaces are not all above classic's: \(order) own \(own)")
+        #expect(shownAfter != nil && shownAfter == ids["split api"], "classic's selected workspace is not shown: \(String(describing: shownAfter))")
     }
 
     /// Relaunching makes nothing again, and Import Workspaces from Classic

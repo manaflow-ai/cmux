@@ -53,6 +53,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var query = ""
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// `wide` lays the root out beside its page, as the system Settings app on iPhone Duo's inner display.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
     @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var chiefCallsSwitch = ""
     @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
@@ -80,9 +82,108 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         let _ = SettingsScrollProbe.noteBody()
         #endif
         let _ = path
+        Group {
+            if layoutClass == .wide { split } else { stack }
+        }
+        .cmuxMobileNeutralControlTint()
+    }
+
+    /// The phone layout: the root list, its pages pushed over it.
+    private var stack: some View {
         NavigationStack(path: pathAccess.binding) {
+            root(selection: nil)
+                .navigationDestination(for: SettingsRoute.self) { route in
+                    destination(route)
+                }
+        }
+    }
+
+    /// The wide layout (iPhone Duo's inner display, a regular × regular window), as the system
+    /// Settings app lays out there: the root rows in the list column, the chosen page beside it in
+    /// its own stack. The path stays the one source: its first route is the list's selection, the
+    /// rest the detail's pushes, so search, links and a fold or unfold land on the same page.
+    private var split: some View {
+        let shown = SettingsSplitPath.shown(path)
+        return NavigationSplitView {
+            root(selection: Binding(get: { shown }, set: { path = SettingsSplitPath.selecting($0) }))
+                .environment(\.settingsRowValuesHidden, true)
+                // The list stays beside its page, as the system Settings app's does: no toggle to hide it.
+                .toolbar(removing: .sidebarToggle)
+        } detail: {
+            NavigationStack(path: Binding(get: { SettingsSplitPath.pushes(path) },
+                                          set: { path = SettingsSplitPath.path(shown: shown, pushes: $0) })) {
+                destination(shown)
+                    .navigationDestination(for: SettingsRoute.self) { route in
+                        destination(route)
+                    }
+            }
+            // Another row is a new page, as a push is.
+            .id(shown)
+        }
+    }
+
+    /// The root rows: a selection list in the split, plain rows that push in the stack.
+    @ViewBuilder private func rootList(selection: Binding<SettingsRoute?>?) -> some View {
+        if let selection {
+            List(selection: selection) { rootRows }
+        } else {
+            List { rootRows }
+        }
+    }
+
+    private func root(selection: Binding<SettingsRoute?>?) -> some View {
             ScrollViewReader { proxy in
-            List {
+            rootList(selection: selection)
+            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
+            // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
+            // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
+            .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
+                            for: .scrollContent)
+            .onChange(of: scrollRequest) { _, target in
+                guard let target else { return }
+                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
+            }
+            #if DEBUG
+            .background { SettingsScrollProbe.Attach() }
+            #endif
+            // The list column is the system's sidebar list, as the Settings app's on iPhone Duo's inner
+            // display: plain rows and a selection pill, not the phone's cards.
+            .settingsRootListStyle(sidebar: selection != nil)
+            .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
+            .scrollContentBackground(.hidden)
+            .settingsListWidth()
+            // The list column on the plain background beside the page's grouped one, as the system Settings app.
+            .background((selection != nil ? theme.colors.bg : theme.colors.bgGrouped).color.ignoresSafeArea())
+            .navigationTitle(MobileNavigationText.settings)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { leading() }
+            .sheet(item: $editingTeam) { team in
+                TeamAppearanceEditor(team: team) { saveAppearance($0, team) }
+            }
+            // The count follows the account's Macs as discovery finds them.
+            .task(id: store.accountMacCount) { await deviceList.load(directory) }
+            // Screen Sharing hidden while its page shows (its DEV switch, UnfinishedFeature): the
+            // page goes rather than stand empty.
+            .onChange(of: screenSharing == nil) { _, gone in
+                if gone { path.removeAll { $0 == .screenSharing } }
+            }
+            // The same for the other v1-hidden pages.
+            .onChange(of: showsChiefCalls) { _, shows in
+                if !shows { path.removeAll { $0 == .chiefCalls } }
+            }
+            .onChange(of: showsLongPressMenus) { _, shows in
+                if !shows { path.removeAll { $0 == .longPressMenus } }
+            }
+            .onAppear { Task { notificationPermission = await NotificationPermission.current() } }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { notificationPermission = await NotificationPermission.current() }
+            }
+            }
+    }
+
+    /// The root's sections, or the search results while a query is typed.
+    @ViewBuilder private var rootRows: some View {
               if searchText.isEmpty {
                 accountSection.id("top")
                 // Plan: the current plan and the App Store plans screen; nothing
@@ -223,55 +324,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     path = entry.path
                 }
               }
-            }
-            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
-            // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
-            // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
-            .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
-                            for: .scrollContent)
-            .onChange(of: scrollRequest) { _, target in
-                guard let target else { return }
-                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
-            }
-            #if DEBUG
-            .background { SettingsScrollProbe.Attach() }
-            #endif
-            .listStyle(.insetGrouped)
-            .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
-            .scrollContentBackground(.hidden)
-            .settingsListWidth()
-            .background(theme.colors.bgGrouped.color.ignoresSafeArea())
-            .navigationTitle(MobileNavigationText.settings)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { leading() }
-            .navigationDestination(for: SettingsRoute.self) { route in
-                destination(route)
-            }
-            .sheet(item: $editingTeam) { team in
-                TeamAppearanceEditor(team: team) { saveAppearance($0, team) }
-            }
-            // The count follows the account's Macs as discovery finds them.
-            .task(id: store.accountMacCount) { await deviceList.load(directory) }
-            // Screen Sharing hidden while its page shows (its DEV switch, UnfinishedFeature): the
-            // page goes rather than stand empty.
-            .onChange(of: screenSharing == nil) { _, gone in
-                if gone { path.removeAll { $0 == .screenSharing } }
-            }
-            // The same for the other v1-hidden pages.
-            .onChange(of: showsChiefCalls) { _, shows in
-                if !shows { path.removeAll { $0 == .chiefCalls } }
-            }
-            .onChange(of: showsLongPressMenus) { _, shows in
-                if !shows { path.removeAll { $0 == .longPressMenus } }
-            }
-            .onAppear { Task { notificationPermission = await NotificationPermission.current() } }
-            .onChange(of: scenePhase) { _, phase in
-                guard phase == .active else { return }
-                Task { notificationPermission = await NotificationPermission.current() }
-            }
-            }
-        }
-        .cmuxMobileNeutralControlTint()
     }
 
     /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
@@ -402,6 +454,30 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             if let page = SettingsFeatureRows.page(id)?.destination { page(rowContext) }
         }
     }
+}
+
+private extension View {
+    @ViewBuilder func settingsRootListStyle(sidebar: Bool) -> some View {
+        if sidebar { listStyle(.sidebar) } else { listStyle(.insetGrouped) }
+    }
+}
+
+/// How the wide layout reads and writes ``SettingsScreen``'s one path: its first route is the
+/// list's selection, the rest the detail's pushes. An empty path shows General, as the system
+/// Settings app opens on it beside its list, without writing it, so a fold back to the phone layout
+/// still opens on the root.
+enum SettingsSplitPath {
+    /// The page beside the list.
+    static func shown(_ path: [SettingsRoute]) -> SettingsRoute { path.first ?? .general }
+
+    /// What the detail's stack pushed over that page.
+    static func pushes(_ path: [SettingsRoute]) -> [SettingsRoute] { Array(path.dropFirst()) }
+
+    /// The path once the list picks a row: that page alone, nothing pushed over it.
+    static func selecting(_ route: SettingsRoute?) -> [SettingsRoute] { route.map { [$0] } ?? [] }
+
+    /// The path once the detail's stack changes.
+    static func path(shown: SettingsRoute, pushes: [SettingsRoute]) -> [SettingsRoute] { [shown] + pushes }
 }
 
 /// ``SettingsScreen``'s path binding, wrapped so SwiftUI doesn't treat it as one of the view's

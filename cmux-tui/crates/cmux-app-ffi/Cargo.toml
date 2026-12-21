@@ -2,6 +2,7 @@
 name = "cmux-app-ffi"
 version = "0.1.0"
 edition = "2024"
+autotests = false
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
 publish = false
@@ -131,6 +132,7 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+codegen-units = 16
 
 [profile.release]
 # Size first, like the cmux-tui workspace: the FFI doubled 23 -> 44 MB in two
@@ -178,3 +180,13 @@ opt-level = 3
 
 [profile.release.build-override]
 strip = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false

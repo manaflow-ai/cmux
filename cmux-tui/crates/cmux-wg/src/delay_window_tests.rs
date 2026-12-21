@@ -202,17 +202,37 @@ fn a_longer_path_nobody_reports_is_learned_within_a_few_rounds() {
     assert_eq!(delay.base(), Some(short));
     let grown = delay.window;
     assert!(grown > INITIAL_WINDOW, "the short path grew the window: {grown}");
-    // The first rounds on the longer path read as a queue and cut the window.
+    // Each round's first segment left with nothing else on the wire, so its round trip is the
+    // path's: learned from the first, with no cut (a sender that never has the wire empty
+    // waits the rounds out: `a_few_samples_far_under_the_path_do_not_pin_the_window`).
     rounds(&mut delay, &mut now, &mut seq, long, 3);
-    assert!(delay.window < grown, "150 ms over the base cuts the window: {}", delay.window);
-    // It never drains, so it is the path: learned, and the window grows on it again.
-    rounds(&mut delay, &mut now, &mut seq, long, 2 * REBASE_ROUNDS as usize + 24);
     assert_eq!(delay.base(), Some(long), "the longer path is the base now");
+    assert!(delay.window >= grown, "150 ms of path cuts no window: {}", delay.window);
+    rounds(&mut delay, &mut now, &mut seq, long, 4);
     assert!(
         delay.window > 8 * INITIAL_WINDOW,
         "the window grows on the longer path: {}",
         delay.window
     );
+}
+
+/// A keystroke, or a transfer's first segment, leaves with nothing else on the wire: a round
+/// trip far over the base is the path's, and the base moves before a round cuts the window.
+#[test]
+fn a_lone_segment_far_over_the_base_moves_the_base_and_cuts_nothing() {
+    let (near, far) = (Duration::from_millis(4), Duration::from_millis(300));
+    let mut now = Instant::now();
+    let mut seq = 0u32;
+    let mut delay = DelayWindow::default();
+    rounds(&mut delay, &mut now, &mut seq, near, 2);
+    assert_eq!(delay.base(), Some(near));
+    let window = delay.window;
+    seq = seq.wrapping_add(SEGMENT);
+    delay.departed(seq, SEGMENT, now);
+    now += far;
+    delay.acked(seq, seq, now);
+    assert_eq!(delay.base(), Some(far));
+    assert_eq!(delay.window, window);
 }
 
 /// A few samples far under the path's round trip on a live connection, then the path as it was:
@@ -242,6 +262,10 @@ fn a_few_samples_far_under_the_path_do_not_pin_the_window() {
             rounds(&mut delay, &mut now, &mut seq, path, 1);
             if learned.is_none() && delay.base() == Some(path) {
                 learned = Some((round, now - since));
+            }
+            // A few rounds past it: this sender meets no bottleneck, and its window doubles.
+            if learned.is_some_and(|(at, _)| round >= at + 4) {
+                break;
             }
         }
         let Some((round, took)) = learned else {

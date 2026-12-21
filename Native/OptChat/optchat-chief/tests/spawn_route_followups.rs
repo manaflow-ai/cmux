@@ -4,7 +4,7 @@
 //! - #31164: a queued subagent keeps the model its spawn chose in its saved
 //!   launch, so a host restart starts it on that model.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

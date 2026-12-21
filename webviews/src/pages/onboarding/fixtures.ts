@@ -191,6 +191,7 @@ const PROFILES: Extract<ImportRow, { kind: "profile" }>[] = [
   {
     kind: "profile",
     id: "meridian/Default",
+    browser: "safari",
     browserName: "Meridian",
     profileName: null,
     icon: appIcon("#0f9d9a", "M"),

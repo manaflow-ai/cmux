@@ -421,6 +421,7 @@ pub(super) const SLIM_WORKSPACE: &[&str] = &[
     "resource_id",
     "name",
     "title",
+    "label",
     "color",
     "icon",
     "group",
@@ -618,6 +619,14 @@ fn workspace_json(
         "color": presentation.and_then(|presentation| presentation.color.as_deref()),
         "icon": presentation.and_then(|presentation| presentation.icon.as_deref()),
         "title": presentation.and_then(|presentation| presentation.title.as_deref()),
+        // `workspace-label-v1`: the name the workspace's sidebar row shows.
+        // Left out once a rename or a title change made it stale.
+        "label": notifications.workspace_labels.get(&workspace.key).and_then(|label| {
+            label.current(
+                &workspace.name,
+                presentation.and_then(|presentation| presentation.title.as_deref()),
+            )
+        }),
         "pinned": presentation.is_some_and(|presentation| presentation.pinned),
         "marked_unread": presentation.is_some_and(|presentation| presentation.marked_unread),
         "keep_awake": presentation.is_some_and(|presentation| presentation.keep_awake),

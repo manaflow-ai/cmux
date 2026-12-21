@@ -32,6 +32,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "scripts" / "ci" / "api_call_log"
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -60,7 +67,7 @@ def bootstrap_inventory(root: Path) -> tuple[dict[str, list[str]], list[str]]:
     for path in sorted(root.glob("*.y*ml")):
         if path.name in OWN_FORM or path.name in LEO_GATED:
             continue
-        doc = yaml.safe_load(path.read_text())
+        doc = _safe_load_yaml(path.read_text())
         value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
         # Preserve the original behavior: .yml values are driven, while both extensions
         # are checked for missing bootstrap declarations.
@@ -259,7 +266,7 @@ class InventoryTests(unittest.TestCase):
             }
             for name, body in workflows.items():
                 (root / name).write_text(body)
-            with patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+            with patch(__name__ + "._safe_load_yaml", wraps=_safe_load_yaml) as parse:
                 values, missing = bootstrap_inventory(root)
             self.assertEqual(parse.call_count, 5)
             self.assertEqual(values, {value: ["a.yml", "b.yml"]})

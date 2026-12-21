@@ -21,9 +21,9 @@
 //! line is written to its copy once, not once per [`COPY_AFTER`] bytes of log: a chat whose
 //! prompts were megabytes each rewrote its whole copy, every prompt in it, on every scan
 //! (cmuxterm-hq#9263: `logged_inbox_answer` → `scan_kinds`, 131 of 757 samples of 549 GB of
-//! writes in a day). Copies are materialized lazily by the first indexed scan or read-back that
-//! needs them, so a chat never scanned does not pay to write them; a chat's folder is deleted
-//! with its copies.
+//! writes in a day). The append path writes one copy per segment, of the segment a rotation just
+//! filled (`store/segment_writer.rs`), so a chat never scanned still has a copy of every segment
+//! but the open one; a chat's folder is deleted with its copies.
 //!
 //! A strict scan ([`Store::scan_kinds_strict`], the transfer authority's) fails on a line that
 //! does not read, as one of the whole log would: a copy says whether every line it covers read,
@@ -180,12 +180,12 @@ pub(crate) fn names_subagent(line: &[u8]) -> bool {
             kind,
             b"tool_call" | b"tool_call_update" | b"tool_call.replay" | b"tool_call_update.replay"
         )
-    }) && (super::SPAWN_AGENT.in_line(line) || super::SUBAGENT_OBJECT.in_line(line))
+    }) && super::line_names_subagent(line)
 }
 
 /// The folder of a chat's copies, beside its `events`.
 pub const DIR: &str = "events-index";
-const SCHEMA: &str = "acpmux.kind-index.v6";
+const SCHEMA: &str = "acpmux.kind-index.v7";
 
 /// A copy's first line, its header, padded with spaces to this many bytes and a newline, so an
 /// addition writes it again in place ([`LocalStore::append_kind_index`]).

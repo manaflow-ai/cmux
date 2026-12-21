@@ -45,7 +45,7 @@ use crate::store::LinePos;
 use crate::subagents::SubagentTree;
 
 /// The checkpoint's format and the folds' meaning. Another one is not read.
-const VERSION: u32 = 6;
+const VERSION: u32 = 14;
 
 /// The most a chat's turn-end checkpoint writes on average, bytes a second. A checkpoint is the
 /// whole fold state written whole (`write_atomic`), tens of MB for a long chat, and a turn-end
@@ -105,6 +105,7 @@ mod write_budget_tests {
             own: None,
             roots: Vec::new(),
             remote_claude: false,
+            requires_steer_read: false,
             sandbox_profile: "p".into(),
             env_policy: "e".into(),
         };
@@ -246,6 +247,9 @@ pub(super) struct FoldInputs {
     roots: Vec<String>,
     /// A remote chain's Claude chat (`remote_sandbox.rs` `remote_claude`).
     pub(super) remote_claude: bool,
+    /// Older steer records rely on the adapter's acknowledgment policy.
+    #[serde(default)]
+    pub(super) requires_steer_read: bool,
     /// This build's sandbox profile (`remote_sandbox::profile_id`) and remote env policy.
     pub(super) sandbox_profile: String,
     env_policy: String,
@@ -339,6 +343,8 @@ impl Hub {
             own: meta.agent_session_id.clone(),
             roots: meta.retired_agent_session_ids.clone(),
             remote_claude: self.remote_claude(session),
+            requires_steer_read: super::super::steer_end::steer_wire(meta.agent_info.as_ref())
+                == super::super::steer_end::SteerWire::OpenCode,
             sandbox_profile: super::super::remote_sandbox::profile_id(),
             env_policy: crate::agent::REMOTE_ENV_POLICY_ID.to_owned(),
         }

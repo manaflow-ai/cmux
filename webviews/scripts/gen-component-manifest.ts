@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseGalleryFileEntries, runInBoundedWorkers, type GalleryEntry } from "./oxcAstWalk";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -71,71 +72,140 @@ const firstSentence = (s: string) => {
   return sentence.length > 220 ? `${sentence.slice(0, 217).trimEnd()}...` : sentence;
 };
 
-function galleryEntries(): (Entry & { covers: string[] })[] {
-  const out: (Entry & { covers: string[] })[] = [];
-  for (const file of walk(SRC).filter((f) => /\.gallery\.tsx$/.test(f))) {
-    const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "componentEntry") {
-        const arg = node.arguments[0];
-        if (arg && ts.isObjectLiteralExpression(arg)) out.push(readEntry(arg, file, sf));
+const GALLERY_WORKER = join(HERE, "oxcAstWalk.ts");
+
+function walkGalleryFiles(dir: string): string[] {
+  const out: string[] = [];
+  const visit = (cur: string) => {
+    for (const d of readdirSync(cur, { withFileTypes: true })) {
+      if (d.isDirectory()) {
+        if (d.name !== "node_modules" && d.name !== "generated") visit(join(cur, d.name));
+      } else if (d.name.endsWith(".gallery.tsx")) {
+        out.push(join(cur, d.name));
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
-  }
-  return out;
+    }
+  };
+  visit(dir);
+  return out.sort();
 }
 
-const keyName = (p: ts.ObjectLiteralElementLike) =>
-  p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null;
-const field = (o: ts.ObjectLiteralExpression, key: string) =>
-  o.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && keyName(p) === key)?.initializer;
+async function galleryEntries(): Promise<GalleryEntry[]> {
+  const files = walkGalleryFiles(SRC);
+  const chunks = await runInBoundedWorkers<string, GalleryEntry[], string>(
+    "gallery",
+    GALLERY_WORKER,
+    files,
+    (slice, srcRoot) => slice.flatMap((file) => parseGalleryFileEntries(file, readFileSync(file, "utf8"), srcRoot)),
+    { payload: SRC, minItemsPerWorker: 64 },
+  );
+  return chunks.flat();
+}
 
-function readEntry(o: ts.ObjectLiteralExpression, file: string, sf: ts.SourceFile): Entry & { covers: string[] } {
-  const str = (e?: ts.Expression) => (e && ts.isStringLiteralLike(e) ? e.text : "");
-  const covers = field(o, "covers");
-  const variants = field(o, "variants");
-  const vs: Variant[] = [];
-  if (variants && ts.isObjectLiteralExpression(variants)) {
-    for (const p of variants.properties) {
-      const name = keyName(p);
-      if (!name || !ts.isPropertyAssignment(p) || !ts.isObjectLiteralExpression(p.initializer)) continue;
-      const props = field(p.initializer, "props");
-      const note = field(p.initializer, "note");
-      vs.push({
-        name,
-        props: props && ts.isObjectLiteralExpression(props) ? oneLine(props.getText(sf)) : null,
-        note: str(note) || null,
-      });
-    }
+let cachedCompilerOptions: ts.CompilerOptions | undefined;
+function compilerOptions(): ts.CompilerOptions {
+  if (cachedCompilerOptions) return cachedCompilerOptions;
+  const configPath = join(ROOT, "tsconfig.json");
+  const read = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (read.error) {
+    throw new Error(ts.flattenDiagnosticMessageText(read.error.messageText, "\n"));
   }
-  vs.sort((a, b) => a.name.localeCompare(b.name));
+  const parsed = ts.parseJsonConfigFileContent(
+    read.config,
+    {
+      ...ts.sys,
+      // Only compilerOptions are needed; `build()` passes the explicit UI/kit root file list.
+      readDirectory: () => [],
+    },
+    ROOT,
+    { noEmit: true },
+    configPath,
+  );
+  // UI/kit components are browser React modules; skip ambient Node/Bun/Vite global types (`types: []`)
+  // so ts.createProgram does not parse 160+ unused `@types/node`, `undici-types`, and `bun-types` `.d.ts` files.
+  cachedCompilerOptions = { ...parsed.options, noEmit: true, types: [] };
+  return cachedCompilerOptions;
+}
+
+function createCachedCompilerHost(options: ts.CompilerOptions): ts.CompilerHost {
+  const base = ts.createCompilerHost(options);
+  const sfCache = new Map<string, ts.SourceFile | undefined>();
+  const fileExistsCache = new Map<string, boolean>();
+  const dirExistsCache = new Map<string, boolean>();
+  const realpathCache = new Map<string, string>();
   return {
-    id: str(field(o, "id")),
-    title: str(field(o, "title")),
-    file: rel(file),
-    experimental: field(o, "experimental")?.kind === ts.SyntaxKind.TrueKeyword,
-    variants: vs,
-    covers: covers && ts.isArrayLiteralExpression(covers) ? covers.elements.map((e) => str(e)).filter(Boolean) : [],
+    ...base,
+    getSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) {
+      if (!shouldCreateNewSourceFile && sfCache.has(fileName)) return sfCache.get(fileName);
+      const sf = base.getSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
+      sfCache.set(fileName, sf);
+      return sf;
+    },
+    fileExists(fileName) {
+      let cached = fileExistsCache.get(fileName);
+      if (cached === undefined) {
+        cached = base.fileExists(fileName);
+        fileExistsCache.set(fileName, cached);
+      }
+      return cached;
+    },
+    directoryExists: base.directoryExists
+      ? (dir) => {
+          let cached = dirExistsCache.get(dir);
+          if (cached === undefined) {
+            cached = base.directoryExists!(dir);
+            dirExistsCache.set(dir, cached);
+          }
+          return cached;
+        }
+      : undefined,
+    realpath: base.realpath
+      ? (p) => {
+          let cached = realpathCache.get(p);
+          if (cached === undefined) {
+            cached = base.realpath!(p);
+            realpathCache.set(p, cached);
+          }
+          return cached;
+        }
+      : undefined,
   };
 }
 
-function build(): Component[] {
-  const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
-  const config = ts.getParsedCommandLineOfConfigFile(
-    join(ROOT, "tsconfig.json"),
-    {},
-    {
-      ...ts.sys,
-      onUnRecoverableConfigFileDiagnostic: (d) => {
-        throw new Error(ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-      },
-    },
-  );
-  const program = ts.createProgram(files, { ...config!.options, noEmit: true });
-  const checker = program.getTypeChecker();
-  const entries = galleryEntries();
+type BuildContext = { host?: ts.CompilerHost; program?: ts.Program };
+
+async function build(ctx?: BuildContext): Promise<Component[]> {
+  // Overlap bounded-worker gallery AST parsing with main-thread TypeScript program creation.
+  const entriesPromise = galleryEntries();
+  entriesPromise.catch(() => {});
+  let program: ts.Program;
+  let checker: ts.TypeChecker;
+  let entries: GalleryEntry[];
+  try {
+    const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
+    const options = compilerOptions();
+    const host = ctx?.host ?? createCachedCompilerHost(options);
+    program = ts.createProgram(files, options, host, ctx?.program);
+    if (ctx) {
+      ctx.host = host;
+      ctx.program = program;
+    }
+    checker = program.getTypeChecker();
+    entries = await entriesPromise;
+  } catch (err) {
+    await entriesPromise.catch(() => {});
+    throw err;
+  }
+  const entriesByCover = new Map<string, (Entry & { covers: string[] })[]>();
+  for (const entry of entries) {
+    for (const cover of new Set(entry.covers)) {
+      let bucket = entriesByCover.get(cover);
+      if (!bucket) {
+        bucket = [];
+        entriesByCover.set(cover, bucket);
+      }
+      bucket.push(entry);
+    }
+  }
   const isOwn = (f: string) => !f.includes("/node_modules/");
 
   const kitBarrel = program.getSourceFile(join(KIT, "index.ts"))!;
@@ -147,6 +217,7 @@ function build(): Component[] {
   }
 
   const found = new Map<string, Component>();
+  const foundNames = new Set<string>();
   const add = (decl: ts.Node, sym: ts.Symbol, name: string) => {
     const sf = decl.getSourceFile();
     const file = rel(sf.fileName);
@@ -208,8 +279,9 @@ function build(): Component[] {
       ts.forEachChild(n, scan);
     };
     scan(stmt);
-    const covering = entries.filter((e) => e.covers.includes(`${file}#${name}`));
+    const covering = entriesByCover.get(`${file}#${name}`) ?? [];
     const explicit = status && typeof status.comment === "string" ? status.comment.trim() : "";
+    foundNames.add(name);
     found.set(`${file}#${name}`, {
       name,
       file,
@@ -236,10 +308,14 @@ function build(): Component[] {
     }
   }
   // Barrel re-exports that live outside src/ui and src/kit (Icon, Spinner) are listed from where they are defined.
+  let kitExportSymbols: Map<string, ts.Symbol> | undefined;
   for (const name of kitNames) {
-    if (![...found.values()].some((c) => c.name === name) && /^[A-Z]/.test(name)) {
-      const mod = checker.getSymbolAtLocation(kitBarrel)!;
-      const ex = checker.getExportsOfModule(mod).find((s) => s.name === name);
+    if (!foundNames.has(name) && /^[A-Z]/.test(name)) {
+      if (!kitExportSymbols) {
+        const mod = checker.getSymbolAtLocation(kitBarrel)!;
+        kitExportSymbols = new Map(checker.getExportsOfModule(mod).map((s) => [s.name, s]));
+      }
+      const ex = kitExportSymbols.get(name);
       let real = ex;
       if (real && real.flags & ts.SymbolFlags.Alias) real = checker.getAliasedSymbol(real);
       const d = real?.declarations?.[0];
@@ -263,7 +339,8 @@ function build(): Component[] {
       ts.forEachChild(n, scan);
     };
     scan(stmt);
-    const covering = entries.filter((e) => e.covers.includes(`${file}#${name}`));
+    const covering = entriesByCover.get(`${file}#${name}`) ?? [];
+    foundNames.add(name);
     found.set(`${file}#${name}`, {
       name,
       file,
@@ -349,8 +426,8 @@ function page(c: Component): string {
   return out.join("\n") + "\n";
 }
 
-function render(): Map<string, string> {
-  const all = build();
+async function render(ctx?: BuildContext): Promise<Map<string, string>> {
+  const all = await build(ctx);
   const files = new Map<string, string>();
   const names = new Map<Component, string>(all.map((c) => [c, pageName(c, all)]));
   files.set(
@@ -382,11 +459,14 @@ function render(): Map<string, string> {
   return files;
 }
 
-const files = render();
+const buildContext: BuildContext = {};
+const files = await render(buildContext);
 if (process.argv.includes("--check")) {
   // The outputs are gitignored (no committed generated files), so there is nothing on disk to compare:
-  // the check is that the source still generates, and generates the same bytes twice.
-  const again = render();
+  // the check is that the source still generates, and generates the same bytes twice. Reusing the
+  // compiler host and parsed SourceFiles via `ts.createProgram(..., oldProgram)` keeps a fresh
+  // type-checker and full render pass while avoiding re-parsing unchanged library `.d.ts` files.
+  const again = await render(buildContext);
   const problems: string[] = [];
   for (const [f, text] of files) if (again.get(f) !== text) problems.push(`${rel(f)} differs between two runs`);
   if (![...files.keys()].some((f) => f.startsWith(DOCS))) problems.push("no component was found");

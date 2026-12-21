@@ -86,7 +86,6 @@ fn classic_settings_come_over_on_the_update() {
         ("notifications.attention.flashOnTyping", json!(false)),
         ("workspaces.newPlacement", json!("bottom")),
         ("layout.splitSizing", json!("even")),
-        ("window.titlebar", json!("standard")),
         ("navigation.history.scope", json!("everything")),
         ("notifications.desktop", json!("whenInactive")),
         ("diff.layout", json!("split")),
@@ -103,7 +102,7 @@ fn classic_settings_come_over_on_the_update() {
     for (path, value) in expected {
         assert_eq!(at(&root, path), Some(&value), "{path}");
     }
-    // Moved keys are gone; one next can't express (the ring on: next's default) stays.
+    // Moved keys are gone; the unread ring is not carried, so it stays.
     assert_eq!(at(&root, "app.newWorkspacePlacement"), None);
     assert_eq!(at(&root, "app.globalFontMagnification"), Some(&json!(120)));
     assert_eq!(at(&root, "diffViewer.defaultLayout"), None);
@@ -122,9 +121,16 @@ fn approximate_classic_values_stay() {
     let root = applied(&file, &rename_edits(&file));
     assert_eq!(at(&root, "app.uiScale"), None);
     assert_eq!(at(&root, "app.globalFontMagnification"), Some(&json!(200)));
-    assert_eq!(at(&root, "browser.searchEngine"), None);
-    assert_eq!(at(&root, "browser.defaultSearchEngine"), Some(&json!("custom")));
-    assert_eq!(at(&root, "notifications.attention.persist"), Some(&json!(false)));
+    // A custom engine comes over with its template, `{query}` spelled `%s`.
+    assert_eq!(at(&root, "browser.searchEngine"), Some(&json!("custom")));
+    assert_eq!(
+        at(&root, "browser.customSearchEngine.search"),
+        Some(&json!("https://search.example/?q=%s"))
+    );
+    assert_eq!(at(&root, "browser.defaultSearchEngine"), None);
+    // The unread ring is left to next's default.
+    assert_eq!(at(&root, "notifications.attention.persist"), None);
+    assert_eq!(at(&root, "notifications.unreadPaneRing"), Some(&json!(false)));
     assert_eq!(at(&root, "notifications.attention.style"), None);
     assert_eq!(at(&root, "sidebar.workspaceRow.branch"), Some(&json!(true)));
     assert_eq!(at(&root, "sidebar.workspaceRow.directory"), Some(&json!(true)));
@@ -208,7 +214,7 @@ fn the_file_and_defaults_win() {
     let import = preference_edits(&BTreeSet::new(), &file, &[source]);
     // openLinks true and enabled true are next's defaults; the hosts are set.
     assert!(import.edits.is_empty(), "{:?}", import.edits);
-    assert_eq!(import.done.len(), 4);
+    assert!(!preferences_pending(&import.done.iter().cloned().collect()));
     // The older key set in the file counts as imported.
     let file = json!({ "browser": { "openTerminalLinksInCmuxBrowser": true } });
     let import = preference_edits(
@@ -238,4 +244,303 @@ fn defaults_bool_reads_like_user_defaults() {
     assert!(defaults_bool(Some(&json!("007"))));
     assert!(!defaults_bool(Some(&json!("no"))));
     assert!(!defaults_bool(None));
+}
+
+#[test]
+fn a_custom_engine_without_a_template_stays() {
+    let file = json!({ "browser": { "defaultSearchEngine": "custom" } });
+    let root = applied(&file, &rename_edits(&file));
+    assert_eq!(at(&root, "browser.searchEngine"), None);
+    assert_eq!(at(&root, "browser.defaultSearchEngine"), Some(&json!("custom")));
+}
+
+#[test]
+fn more_classic_file_keys_come_over() {
+    let file = json!({
+      "app": { "appearance": "dark", "preferredEditor": "code --wait", "warnBeforeQuit": false,
+               "systemWideHotkeyEnabled": true },
+      "automation": { "claudeBinaryPath": "/opt/claude", "workspaceAutoNaming": false,
+                      "agentAutoResume": false },
+      "terminal": { "autoResumeAgentSessions": false },
+      "integrations": { "claudeCode": { "customClaudePath": "/usr/local/bin/claude" } },
+      "sidebar": { "activeTabIndicatorStyle": "solidFill" },
+      "markdown": { "fontSize": 18 },
+      "fileEditor": { "wordWrap": true, "lineNumbers": false, "currentLineHighlight": false, "tabWidth": 2 }
+    });
+    let root = applied(&file, &rename_edits(&file));
+    let expected = [
+        ("appearance.mode", json!("dark")),
+        ("app.warnBeforeQuitShortcut", json!(false)),
+        ("app.globalHotKey", json!(true)),
+        // The first classic key for a next key wins.
+        ("agents.providers.claude.path", json!("/usr/local/bin/claude")),
+        ("sessions.resumeAgents", json!(false)),
+        ("workspaceColors.indicatorStyle", json!("fill")),
+        ("markdown.font.size", json!(18)),
+        ("editor.wordWrap", json!("on")),
+        ("editor.lineNumbers", json!("off")),
+        ("editor.renderLineHighlight", json!("none")),
+        ("editor.tabSize", json!(2)),
+    ];
+    for (path, value) in expected {
+        assert_eq!(at(&root, path), Some(&value), "{path}");
+    }
+    for gone in [
+        "app.appearance",
+        "automation.claudeBinaryPath",
+        "fileEditor.wordWrap",
+        "markdown.fontSize",
+        "terminal.autoResumeAgentSessions",
+    ] {
+        assert_eq!(at(&root, gone), None, "{gone}");
+    }
+    // Different in effect, so they stay classic's: an editor command is not an app name,
+    // AI naming is not naming from tabs, resume after errors is not resume after a restart.
+    assert_eq!(at(&root, "files.textEditor"), None);
+    assert_eq!(at(&root, "app.preferredEditor"), Some(&json!("code --wait")));
+    assert_eq!(at(&root, "workspaces.autoName"), None);
+    assert_eq!(at(&root, "automation.agentAutoResume"), Some(&json!(false)));
+}
+
+/// A classic user who changed settings in classic's Settings window: every
+/// value lands on the next setting with the same effect, once.
+#[test]
+fn classic_settings_window_choices_come_over() {
+    // One entry each: a single `json!` object this big passes serde_json's macro recursion limit.
+    let own: Value = Value::Object(
+        [
+            ("appIconMode", json!("dark")),
+            ("appearanceMode", json!("light")),
+            ("newWorkspacePlacement", json!("end")),
+            ("workspacePresentationMode", json!("minimal")),
+            ("focusHistoryIncludesPanesAndTabs", json!(true)),
+            ("equalizeSplitsOnCreate", json!(false)),
+            ("preferredEditorCommand", json!("code")),
+            // As classic stores it: off and notifications are bools, agentActivity a string.
+            ("workspaceAutoReorderOnNotification", json!(false)),
+            ("confirmQuit", json!("never")),
+            ("warnBeforeQuitShortcut", json!(false)),
+            ("warnBeforeClosingTabShortcut", json!(false)),
+            ("warnBeforeClosingAgentSession", json!(0)),
+            ("systemWideHotkey.enabled", json!(true)),
+            ("showMenuBarExtra", json!(false)),
+            ("showModifierHoldHints", json!(false)),
+            ("claudeCodeCustomClaudePath", json!("/opt/bin/claude")),
+            ("workspaceAutoNamingEnabled", json!(false)),
+            ("agentAutoResumeEnabled", json!(false)),
+            ("terminal.autoResumeAgentSessions", json!(false)),
+            ("notificationSound", json!("custom_file")),
+            ("notificationSoundCustomFilePath", json!("/Users/me/Sounds/ding.aiff")),
+            ("browserSearchEngine", json!("custom")),
+            ("browserCustomSearchEngineURLTemplate", json!("https://s.example/?q={query}")),
+            ("browserSearchSuggestionsEnabled", json!(false)),
+            ("browserHiddenWebViewDiscardEnabled", json!(false)),
+            ("notificationDockBadgeEnabled", json!(false)),
+            ("notificationPaneRingEnabled", json!(false)),
+            ("notificationPaneFlashEnabled", json!(false)),
+            ("notificationPaneFlashOnTyping", json!(false)),
+            ("notificationPaneFlashColorHex", json!("#FF0000")),
+            ("notificationsSuppressWhenAppFocused", json!(true)),
+            ("paneBorderColor", json!("#112233")),
+            ("activePaneBorderColor", json!("#445566")),
+            ("sidebarShowPorts", json!(true)),
+            ("sidebarShowBranchDirectory", json!(true)),
+            ("sidebarShowAgentActivity", json!(false)),
+            ("sidebarActiveTabIndicatorStyle", json!("rail")),
+            ("terminal.beta.predictedEcho.enabled", json!(false)),
+            ("markdown.fontSize", json!(20)),
+            ("fileEditor.wordWrap", json!(true)),
+            ("fileEditor.indentGuides", json!(false)),
+            ("fileEditor.tabWidth", json!(2)),
+            ("sendAnonymousTelemetry", json!(true)),
+        ]
+        .into_iter()
+        .map(|(key, value): (&str, Value)| (key.to_owned(), value))
+        .collect(),
+    );
+    let import = preference_edits(&BTreeSet::new(), &json!({}), &[own.clone()]);
+    let mut root = json!({});
+    for (path, value) in &import.edits {
+        root = crate::value::with_value(&root, value.clone(), path);
+    }
+    let expected = [
+        ("app.appIcon", json!("dark")),
+        ("appearance.mode", json!("light")),
+        ("workspaces.newPlacement", json!("bottom")),
+        ("navigation.history.scope", json!("everything")),
+        ("layout.splitSizing", json!("halve")),
+        ("notifications.attention.moveToTop", json!(false)),
+        ("app.warnBeforeQuitShortcut", json!(false)),
+        ("app.warnBeforeClosingAgentSession", json!(false)),
+        ("app.globalHotKey", json!(true)),
+        ("app.showMenuBarIcon", json!(false)),
+        ("shortcuts.showModifierHoldHints", json!(false)),
+        ("agents.providers.claude.path", json!("/opt/bin/claude")),
+        ("sessions.resumeAgents", json!(false)),
+        ("notifications.sound", json!("/Users/me/Sounds/ding.aiff")),
+        ("browser.searchEngine", json!("custom")),
+        ("browser.customSearchEngine.search", json!("https://s.example/?q=%s")),
+        ("browser.omnibar.remoteSuggestions", json!(false)),
+        ("browser.hibernation", json!("off")),
+        ("notifications.dockBadge", json!(false)),
+        ("notifications.attention.flash", json!(false)),
+        ("notifications.attention.flashOnTyping", json!(false)),
+        ("notifications.attention.color", json!("#FF0000")),
+        ("notifications.desktop", json!("whenInactive")),
+        ("layout.paneBorderColor", json!("#112233")),
+        ("focusRing.color", json!("#445566")),
+        ("sidebar.workspaceRow.ports", json!(true)),
+        ("sidebar.workspaceRow.directory", json!(true)),
+        ("sidebar.workspaceRow.branch", json!(true)),
+        ("workspaceColors.indicatorStyle", json!("leftRail")),
+        ("terminal.predictiveLocalEcho", json!(false)),
+        ("markdown.font.size", json!(20)),
+        ("editor.wordWrap", json!("on")),
+        ("editor.guides.indentation", json!(false)),
+        ("editor.tabSize", json!(2)),
+    ];
+    for (path, value) in expected {
+        assert_eq!(at(&root, path), Some(&value), "{path}");
+    }
+    assert_eq!(at(&root, "sidebar.workspaceRow.working"), Some(&json!(false)));
+    // Classic's titlebar preference is intentionally not carried. cmux v2 keeps
+    // its own default for every upgrade.
+    assert_eq!(at(&root, "window.titlebar"), None);
+    // Consent is never carried: telemetry stays off until the person turns it on here.
+    assert_eq!(at(&root, "app.sendAnonymousTelemetry"), None);
+    // Different in effect: not read.
+    assert_eq!(at(&root, "files.textEditor"), None);
+    assert_eq!(at(&root, "workspaces.autoName"), None);
+    // Left to next's defaults by decision.
+    for path in ["app.confirmQuit", "app.warnBeforeClosingTab", "notifications.attention.persist"] {
+        assert_eq!(at(&root, path), None, "{path}");
+    }
+    let unread = [
+        "confirmQuit",
+        "warnBeforeClosingTabShortcut",
+        "notificationPaneRingEnabled",
+        "sendAnonymousTelemetry",
+        "preferredEditorCommand",
+        "workspaceAutoNamingEnabled",
+        "agentAutoResumeEnabled",
+        "workspacePresentationMode",
+    ];
+    // Every key the table reads is one the app is told to read.
+    let keys = preference_keys();
+    for key in own.as_object().into_iter().flat_map(|members| members.keys()) {
+        assert!(unread.contains(&key.as_str()) || keys.contains(&key.as_str()), "{key}");
+    }
+    // Once: the next run writes nothing.
+    let recorded: BTreeSet<String> = import.done.iter().cloned().collect();
+    assert!(!preferences_pending(&recorded));
+    assert!(preference_edits(&recorded, &json!({}), &[own]).edits.is_empty());
+}
+
+#[test]
+fn values_next_refuses_or_cannot_use_stay() {
+    let import = preference_edits(
+        &BTreeSet::new(),
+        &json!({}),
+        &[json!({
+            // A custom sound with no file.
+            "notificationSound": "custom_file",
+            "notificationSoundCustomFilePath": "",
+            "appearanceMode": "sepia",
+            // A custom engine whose template is not a URL next takes.
+            "browserSearchEngine": "custom",
+            "browserCustomSearchEngineURLTemplate": "search?q={query}",
+            "confirmQuit": "maybe",
+        })],
+    );
+    assert!(import.edits.is_empty(), "{:?}", import.edits);
+}
+
+#[test]
+fn a_custom_engine_needs_a_template_in_the_end() {
+    let source = json!({
+        "browserSearchEngine": "custom",
+        "browserCustomSearchEngineURLTemplate": "https://s.example/?q={query}",
+    });
+    // The file's own empty template wins, so the engine would search with Google: it stays unset.
+    let file = json!({ "browser": { "customSearchEngine": { "search": "" } } });
+    assert!(preference_edits(&BTreeSet::new(), &file, &[source.clone()]).edits.is_empty());
+    // The file's own template serves the classic engine.
+    let file =
+        json!({ "browser": { "customSearchEngine": { "search": "https://mine.example/?q=%s" } } });
+    let import = preference_edits(&BTreeSet::new(), &file, &[source]);
+    assert_eq!(import.edits, vec![(owned(&["browser", "searchEngine"]), json!("custom"))]);
+    // In cmux.json: a template next refuses keeps both classic keys.
+    let file = json!({ "browser": { "defaultSearchEngine": "custom",
+                                    "customSearchEngineURLTemplate": "search?q={query}" } });
+    let root = applied(&file, &rename_edits(&file));
+    assert_eq!(at(&root, "browser.searchEngine"), None);
+    assert_eq!(at(&root, "browser.defaultSearchEngine"), Some(&json!("custom")));
+}
+
+#[test]
+fn reorder_reads_classics_bool_and_string() {
+    let read = |stored: Value| {
+        preference_edits(
+            &BTreeSet::new(),
+            &json!({}),
+            &[json!({ "workspaceAutoReorderOnNotification": stored })],
+        )
+        .edits
+    };
+    let off = vec![(owned(&["notifications", "attention", "moveToTop"]), json!(false))];
+    assert_eq!(read(json!(false)), off);
+    // On is next's default: nothing to write.
+    assert!(read(json!(true)).is_empty());
+    assert!(read(json!("agentActivity")).is_empty());
+}
+
+/// Classic choices that turned an alert, a sound or a link route away from
+/// classic's default come over, from the Settings window and from cmux.json;
+/// classic's defaults leave next's defaults alone.
+#[test]
+fn notification_and_link_opener_choices_come_over() {
+    let own = json!({
+        "notificationSoundWhenFocused": true,
+        "notificationAgentPermissionPromptEnabled": false,
+        "notificationAgentTurnComplete": "never",
+        "browserInterceptTerminalOpenCommandInCmuxBrowser": false,
+    });
+    let import = preference_edits(&BTreeSet::new(), &json!({}), &[own]);
+    let root = applied(
+        &json!({}),
+        &import
+            .edits
+            .iter()
+            .map(|(path, value)| (path.clone(), Some(value.clone())))
+            .collect::<Vec<_>>(),
+    );
+    let expected = [
+        ("notifications.sounds.when", json!("always")),
+        ("notifications.delivery.permissionRequest", json!("off")),
+        ("notifications.delivery.taskComplete", json!("off")),
+        ("terminal.linkOpener.default", json!("system")),
+    ];
+    for (path, value) in &expected {
+        assert_eq!(at(&root, path), Some(value), "{path}");
+    }
+
+    let file = json!({
+        "notifications": { "soundWhenFocused": true, "agentPermissionPrompt": false,
+                           "agentTurnComplete": "never" },
+        "browser": { "interceptTerminalOpenCommandInCmuxBrowser": false },
+    });
+    let root = applied(&file, &rename_edits(&file));
+    for (path, value) in &expected {
+        assert_eq!(at(&root, path), Some(value), "{path}");
+    }
+
+    // Classic's defaults: nothing written, next's defaults apply.
+    let defaults = json!({
+        "notificationSoundWhenFocused": false,
+        "notificationAgentPermissionPromptEnabled": true,
+        "notificationAgentTurnComplete": "whenIdle",
+        "browserInterceptTerminalOpenCommandInCmuxBrowser": true,
+    });
+    let import = preference_edits(&BTreeSet::new(), &json!({}), &[defaults]);
+    assert!(import.edits.is_empty(), "{:?}", import.edits);
 }

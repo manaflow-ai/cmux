@@ -77,7 +77,7 @@ pub(crate) const PEER_LAGGED: &str = "peer_lagged";
 /// (`purged`); None for a summary with no `sessionId`.
 fn remote_row_event(peer: &str, summary: impl Into<PeerRow>, kind: &str) -> Option<HubEvent> {
     let summary: PeerRow = summary.into();
-    let id = summary.session_id().map(str::to_owned)?;
+    let id = summary.session_id().map(SharedSessionId::from)?;
     Some(HubEvent {
         session_id: id,
         record: Arc::new(EventRecord {
@@ -1185,7 +1185,7 @@ impl Hub {
                         };
                         self.save_peer_cache(&peer, generation, false);
                         let _ = self.events.send_remote(HubEvent {
-                            session_id: mux_id.clone(),
+                            session_id: mux_id.as_str().into(),
                             record: Arc::new(EventRecord {
                                 seq,
                                 at: now_ms(),
@@ -1250,7 +1250,7 @@ impl Hub {
                 {
                     let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id.to_owned(),
+                        session_id: id.into(),
                         record: Arc::new(EventRecord {
                             seq: 0,
                             at: now_ms(),
@@ -1282,7 +1282,7 @@ impl Hub {
                         .collect();
                     for id in ids {
                         let _ = self.events.send_remote(HubEvent {
-                            session_id: id,
+                            session_id: id.into(),
                             record: Arc::new(EventRecord {
                                 seq: 0,
                                 at: now_ms(),
@@ -1307,7 +1307,7 @@ impl Hub {
                     let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
                     let Some(last) = params.get("lastSeq").and_then(Value::as_u64) else { return };
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id.to_owned(),
+                        session_id: id.into(),
                         record: Arc::new(EventRecord {
                             seq: 0,
                             at: now_ms(),
@@ -1505,7 +1505,7 @@ impl Hub {
                         &record,
                     );
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id,
+                        session_id: id.into(),
                         record: Arc::new(record),
                         remote: Some(RemoteRef { peer: peer.clone(), summary }),
                         update_line: Default::default(),

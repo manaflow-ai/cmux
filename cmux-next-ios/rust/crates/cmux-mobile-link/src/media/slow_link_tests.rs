@@ -8,6 +8,13 @@
 //! lane's target, it skips a frame while the lane says `congested` (the held
 //! ack closes the host's frame gate) and it answers a keyframe request with
 //! a keyframe.
+//!
+//! With `real_host` the source is also the host as it is on the pair (the rd
+//! page host behind hostd's `TrackBridge`, pair check M4 on B8): the bridge
+//! acks a frame as it hands it to the lane, before the lane's state says what
+//! the frame cost, so one more frame follows every frame the lane took while
+//! it was not congested; and a host whose newest frame stays unacked for
+//! [`HOST_TAIL_KEYFRAME_US`] answers with a keyframe (its tail probe).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, VecDeque};
@@ -28,6 +35,11 @@ const FRAME_US: u64 = 16_667;
 const GIVE_UP_US: u64 = 400_000;
 const KEYFRAME_BYTES: usize = 80_000;
 const SSRC: u32 = 7;
+/// The rd host's tail probe: a frame unacked this long is answered with a
+/// keyframe (`cmux_rd_engine`: `TAIL_PROBES` + 1 times `TAIL_PROBE_US`).
+const HOST_TAIL_KEYFRAME_US: u64 = 1_000_000;
+/// How long hostd's bridge holds one ack while the lane says `congested`.
+const BRIDGE_HOLD_MAX_US: u64 = ACK_HOLD_MAX_US;
 
 /// One direction of the link: a rate, a delay and a tail-drop queue counted
 /// in packets (dummynet's `queue 100`).
@@ -140,6 +152,11 @@ struct Measured {
     /// Packets the resend guard let out again, and keyframes sent.
     resent_packets: u64,
     keyframes: u64,
+    /// From when the link turned slow: how long until the first second in
+    /// which the phone showed 30 frames or more (`None`: never), and the
+    /// longest run of seconds in which it showed 2 or fewer.
+    recovered_after_us: Option<u64>,
+    longest_stall_us: u64,
 }
 
 struct Scenario {
@@ -163,6 +180,8 @@ struct Scenario {
     /// When the link turns slow (never: `u64::MAX`).
     slow_at_us: u64,
     loss_permille: u64,
+    /// The host as it is on the pair (see the module's head).
+    real_host: bool,
     from_us: u64,
     to_us: u64,
 }
@@ -194,6 +213,12 @@ fn run(scenario: &Scenario) -> Measured {
     let mut frame_no = 0u64;
     let mut next_frame_us = 0u64;
     let mut held_frames = 0usize;
+    // The bridge acked the last frame (the lane was not congested when it
+    // took it), and since when it has held an ack.
+    let mut acked_last = false;
+    let mut held_since_us: Option<u64> = None;
+    // Frames the phone showed, by second.
+    let mut shown_by_second: Vec<u64> = vec![0; (scenario.to_us / 1_000_000 + 2) as usize];
     // Frames whose packets have not all left the lane yet, oldest first.
     let mut leaving: VecDeque<u64> = VecDeque::new();
 
@@ -211,6 +236,8 @@ fn run(scenario: &Scenario) -> Measured {
         min_target_bps: u64::MAX,
         resent_packets: 0,
         keyframes: 0,
+        recovered_after_us: None,
+        longest_stall_us: 0,
     };
     let (mut waits, mut wait_sum) = (0u64, 0u64);
     let mut start = (0u64, 0u64, 0u64);
@@ -252,8 +279,11 @@ fn run(scenario: &Scenario) -> Measured {
                             if frame.keyframe && packet.frame >= broke_at_frame {
                                 waits_for_keyframe = false;
                             }
-                            if !waits_for_keyframe && measuring {
-                                measured.shown_frames += 1;
+                            if !waits_for_keyframe {
+                                shown_by_second[(due / 1_000_000) as usize] += 1;
+                                if measuring {
+                                    measured.shown_frames += 1;
+                                }
                             }
                         }
                     }
@@ -349,13 +379,30 @@ fn run(scenario: &Scenario) -> Measured {
             next_frame_us += FRAME_US;
             core.expire(now);
             let state = core.state();
-            if !want_keyframe && state.congested {
+            // What the pair's host does with a held ack.
+            let mut forced_keyframe = false;
+            let mut released = false;
+            if scenario.real_host && !want_keyframe && state.congested {
+                if acked_last {
+                    released = true;
+                } else {
+                    let since = *held_since_us.get_or_insert(now);
+                    if now - since >= BRIDGE_HOLD_MAX_US {
+                        released = true;
+                    } else if now - since >= HOST_TAIL_KEYFRAME_US {
+                        forced_keyframe = true;
+                    }
+                }
+            }
+            if !want_keyframe && state.congested && !released && !forced_keyframe {
                 held_frames += 1;
                 if measuring {
                     measured.skipped_frames += 1;
                 }
             } else {
-                let keyframe = want_keyframe;
+                acked_last = !state.congested;
+                held_since_us = state.congested.then_some(now);
+                let keyframe = want_keyframe || forced_keyframe;
                 let rate = if scenario.encoder_follows {
                     state.target_bps.min(scenario.page_bps)
                 } else {
@@ -423,8 +470,10 @@ fn run(scenario: &Scenario) -> Measured {
         if now.is_multiple_of(1_000_000) {
             let state = core.state();
             eprintln!(
-                "t={:>2}s target_kbps={:>5} congested={} offered_kbps={:>5} packets={:>4} dropped={:>4} wait_ms={:>3} loss={:.2} delay_ms={}",
+                "t={:>2}s shown={:>2} refused={:>4} target_kbps={:>5} congested={} offered_kbps={:>5} packets={:>4} dropped={:>4} wait_ms={:>3} loss={:.2} delay_ms={}",
                 now / 1_000_000,
+                shown_by_second[(now / 1_000_000).saturating_sub(1) as usize],
+                state.frames_refused,
                 state.target_bps / 1000,
                 state.congested,
                 (link.offered_bytes - second.0) * 8 / 1000,
@@ -442,6 +491,18 @@ fn run(scenario: &Scenario) -> Measured {
     measured.offered_packets = link.offered_packets - start.1;
     measured.dropped_packets = link.dropped_packets - start.2;
     measured.mean_wait_us = wait_sum / waits.max(1);
+    if scenario.slow_at_us != u64::MAX {
+        let first = (scenario.slow_at_us / 1_000_000) as usize;
+        let last = (scenario.to_us / 1_000_000) as usize;
+        let mut stalled = 0u64;
+        for (second, &shown) in shown_by_second.iter().enumerate().take(last).skip(first) {
+            if shown >= 30 && measured.recovered_after_us.is_none() {
+                measured.recovered_after_us = Some((second + 1 - first) as u64 * 1_000_000);
+            }
+            stalled = if shown <= 2 { stalled + 1_000_000 } else { 0 };
+            measured.longest_stall_us = measured.longest_stall_us.max(stalled);
+        }
+    }
     eprintln!("{measured:?}");
     measured
 }
@@ -463,6 +524,7 @@ fn a_heavy_page_fits_a_link_that_turned_slow() {
         keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
+        real_host: false,
         from_us: slow_at + 3_000_000,
         to_us: slow_at + 13_000_000,
     });
@@ -501,6 +563,7 @@ fn a_heavy_page_fits_a_slow_link_that_also_loses_packets() {
         keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 20,
+        real_host: false,
         from_us: slow_at + 3_000_000,
         to_us: slow_at + 13_000_000,
     });
@@ -532,6 +595,7 @@ fn a_heavy_page_on_a_fast_link_keeps_every_frame() {
         keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: u64::MAX,
         loss_permille: 0,
+        real_host: false,
         from_us: 3_000_000,
         to_us: 13_000_000,
     });
@@ -552,6 +616,7 @@ fn a_light_page_on_a_slow_lossy_link_is_not_held_back() {
         keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 20,
+        real_host: false,
         from_us: slow_at + 3_000_000,
         to_us: slow_at + 13_000_000,
     });
@@ -574,6 +639,7 @@ fn a_heavy_page_whose_encoder_keeps_its_rate_still_fits_the_slow_link() {
         keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
+        real_host: false,
         from_us: slow_at + 3_000_000,
         to_us: slow_at + 13_000_000,
     });
@@ -622,6 +688,7 @@ fn a_capped_lane_whose_frames_turn_as_large_as_keyframes_is_still_raised() {
         keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
+        real_host: false,
         from_us: slow_at + 6_000_000,
         to_us: slow_at + 16_000_000,
     });
@@ -657,6 +724,7 @@ fn sparse_large_frames_on_a_slow_link_do_not_freeze_the_controller() {
         keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
+        real_host: false,
         from_us: slow_at + 19_000_000,
         to_us: slow_at + 34_000_000,
     });
@@ -689,6 +757,7 @@ fn a_keyframe_larger_than_the_links_queue_arrives_whole() {
         keyframe_bytes: 190_000,
         slow_at_us: slow_at,
         loss_permille: 0,
+        real_host: false,
         from_us: slow_at + 5_000_000,
         to_us: slow_at + 25_000_000,
     });
@@ -708,4 +777,84 @@ fn a_keyframe_larger_than_the_links_queue_arrives_whole() {
         m.max_target_bps / 1000
     );
     assert!(m.shown_frames >= 200, "the phone showed {} frames in 20 s", m.shown_frames);
+}
+
+/// The pair's page and host (pair check M4 on B8, cmuxterm-hq
+/// reports/latency-20261211/verify/B8): a page that uses `page_bps` on a
+/// fast link, keyframes of 190 KB, the host as it is on the pair. The link
+/// turns slow 6 s in; measured from then for `secs`.
+fn pair(page_bps: u64, from_s: u64, secs: u64) -> Measured {
+    let slow_at = 6_000_000;
+    run(&Scenario {
+        page_bps,
+        encoder_follows: true,
+        coalesces: false,
+        full_frames_from_us: u64::MAX,
+        keyframe_bytes: 190_000,
+        slow_at_us: slow_at,
+        loss_permille: 0,
+        real_host: true,
+        from_us: slow_at + from_s * 1_000_000,
+        to_us: slow_at + (from_s + secs) * 1_000_000,
+    })
+}
+
+/// B8, the first stall: after the link turned slow the phone was frozen or at
+/// 1 to 3 fps for 14 to 21 s in five runs, 30 s and 63 s in two. The bar: 30
+/// fps again within 30 s, and never 10 s in a row at 2 fps or under.
+#[test]
+fn the_first_stall_after_the_link_turns_slow_is_short() {
+    let m = pair(3_000_000, 0, 60);
+    assert!(
+        m.recovered_after_us.is_some_and(|after| after <= 30_000_000),
+        "30 fps came back after {:?} s ({} keyframes, {} frames refused)",
+        m.recovered_after_us.map(|us| us / 1_000_000),
+        m.keyframes,
+        m.refused_frames
+    );
+    assert!(
+        m.longest_stall_us <= 10_000_000,
+        "the phone showed 2 fps or less for {} s in a row ({} keyframes, {} frames refused)",
+        m.longest_stall_us / 1_000_000,
+        m.keyframes,
+        m.refused_frames
+    );
+}
+
+/// B8, the steady state: with the picture back at 60 fps the lane's target
+/// stood at 4.1 to 4.9 Mbit/s, not congested, on the 1.5 Mbit/s link, and
+/// every later dip started from there. The page used less than the link
+/// carries, so no queue formed and nothing told the controller: it probed up
+/// to its bound for a quiet screen (twice what arrives plus 2 Mbit/s). From
+/// 30 s after the change, for 30 s, the target stays near what the link was
+/// shown to carry.
+#[test]
+fn a_page_lighter_than_the_slow_link_does_not_raise_the_target_far_over_it() {
+    let m = pair(1_300_000, 30, 30);
+    assert!(
+        m.max_target_bps <= LINK_BPS * 5 / 4,
+        "the target reached {} kbit/s on a {} kbit/s link",
+        m.max_target_bps / 1000,
+        LINK_BPS / 1000
+    );
+    assert!(m.shown_frames >= 1500, "the phone showed {} frames in 30 s", m.shown_frames);
+}
+
+/// B8, run 6: 50 s at 1 fps with nothing lost. Every frame the phone got was a
+/// keyframe: at a target under about 1.2 Mbit/s a 190 KB keyframe leaves the
+/// lane more than a second of its target in debt, so the frame behind it was
+/// refused, and so was the keyframe the host forced a second later; the
+/// stream could then only start again at another keyframe, which cost the
+/// same. From 20 s after the change, for 40 s: the lane refuses next to
+/// nothing and keyframes are the exception.
+#[test]
+fn a_keyframe_on_a_low_target_is_not_followed_by_another() {
+    let m = pair(3_000_000, 20, 40);
+    assert!(
+        m.refused_frames <= 4 && m.keyframes <= 4,
+        "{} frames refused and {} keyframes sent in 40 s (the phone showed {} frames)",
+        m.refused_frames,
+        m.keyframes,
+        m.shown_frames
+    );
 }

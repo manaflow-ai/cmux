@@ -12,6 +12,12 @@ import tempfile
 import unittest
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -160,9 +166,52 @@ class OverlayBins(unittest.TestCase):
             self.assertEqual(code, 0)
 
 
+class SupersededVariant(unittest.TestCase):
+    def test_only_a_newer_feed_retires_the_push_variant(self) -> None:
+        jobs = _safe_load_yaml((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())["jobs"]
+        job = jobs["nightly-next-one"]
+        upload = next(s for s in job["steps"] if s.get("id") == "one-up-variant")
+        retry = next(s for s in job["steps"] if s.get("name") == "Upload nightly variant artifacts (retry)")
+        for case, changes in {
+            "superseded": {},
+            "equal": {"verdict": {"already_published": "true"}},
+            "no verdict": {"verdict": {}},
+            "manual": {"event": "workflow_dispatch"},
+            "rerun": {"attempt": "2"},
+            "other ref": {"ref": "refs/heads/main"},
+            "RC": {"track": "rc"},
+            "recovered": {"source": "recovered"},
+            "no publish": {"publish": "false"},
+            "feed handoff": {"written": "true"},
+        }.items():
+            with self.subTest(case=case):
+                steps = {
+                    "source": {"outputs": {"source": changes.get("source", "own")}},
+                    "recheck": {"outputs": changes.get("verdict", {"already_published": "true", "superseded": "true"})},
+                    "upload_next_appcasts": {"outputs": {"feed_written": changes.get("written", "")}},
+                }
+                ctx = {
+                    "github": {"event_name": changes.get("event", "push"), "run_attempt": changes.get("attempt", "1"),
+                               "ref": changes.get("ref", "refs/heads/nightly-next")},
+                    "needs": {"decide": {"outputs": {"track": changes.get("track", "nightly-next"),
+                                                     "should_publish": changes.get("publish", "true")}}},
+                    "steps": steps,
+                }
+                ev = expr.Evaluator(ctx, {"cancelled": lambda: False})
+                run = expr.check_condition(upload["if"], ev)
+                self.assertEqual(run, case != "superseded")
+                steps["one-up-variant"] = {"outcome": "failure" if run else "skipped"}
+                self.assertEqual(expr.check_condition(retry["if"], ev), run)
+                if not run:
+                    self.assertTrue(expr.render(job["outputs"]["refused"], ev))
+                    ctx["needs"]["nightly-next-one"] = {"result": "success", "outputs": {"refused": "true"}}
+                    for reader in ("published-build", "nightly-next-variant-from-r2", "nightly-next-deltas-prebuild"):
+                        self.assertFalse(expr.check_condition(jobs[reader]["if"], ev), reader)
+
+
 class RcArtifactDownloadBudget(unittest.TestCase):
     def test_rc_range_budget_fits_step_and_job_deadlines(self) -> None:
-        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        workflow = _safe_load_yaml((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
         handoffs = (
             ("verify-signed-nightly", "fetch-signed-app", 40),
             ("verify-final-dmg-nightly", "fetch-final-dmg", 30),
@@ -190,7 +239,7 @@ class RcArtifactDownloadBudget(unittest.TestCase):
 
 class RcPreparationRecovery(unittest.TestCase):
     def test_required_rc_primary_success_skips_noop_fallback_jobs(self) -> None:
-        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        workflow = _safe_load_yaml((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
         fallback = workflow["jobs"]["prepare-nightly-variant"]
         signer = workflow["jobs"]["build-sign-notarize-nightly"]
         self.assertIn("prepare-nightly-variant-primary", signer["needs"])
@@ -234,7 +283,7 @@ class RcPreparationRecovery(unittest.TestCase):
 
 class RcInputsLocalSource(unittest.TestCase):
     def test_exact_local_rc_input_source_avoids_pack_transfer(self) -> None:
-        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        workflow = _safe_load_yaml((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
         steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
         by_id = {s["id"]: s for s in steps if "id" in s}
         names = [s.get("name") for s in steps]
@@ -281,7 +330,7 @@ class RcInputsLocalSource(unittest.TestCase):
 
 
     def test_shared_inputs_mirror_is_trusted_and_requires_both_sha_matches(self) -> None:
-        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        workflow = _safe_load_yaml((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
         steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
         seed = next(s for s in steps if s.get("id") == "mirror-action")
         verify = next(s for s in steps if s.get("name") == "Confirm the exact shared input source")
@@ -335,7 +384,7 @@ if __name__ == "__main__":
 
 class DeferDuplicateDmgVerify(unittest.TestCase):
     def test_notarize_steps_with_verify_final_dmg_defer_mounted_verify(self) -> None:
-        jobs = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml((HERE.parents[1] / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
         for job_name in ("nightly-next-one", "build-sign-notarize-nightly"):
             with self.subTest(job=job_name):
                 step = next(

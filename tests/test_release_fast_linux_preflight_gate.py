@@ -12,14 +12,24 @@ import tempfile
 import unittest
 import urllib.error
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
 
-import release_tui_slice_preflight as preflight
+import release_tui_slice_preflight as preflight  # noqa: E402
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
+
+
+@lru_cache(maxsize=1)
+def _release_workflow_doc() -> dict:
+    return yaml.load(RELEASE_WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
+
+
 COMMIT = "a" * 40
 UNIVERSAL_COMMIT = "c" * 40
 KEY = "b" * 40
@@ -387,7 +397,7 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
         self.assertFalse(budget_fail.within_budget)
 
     def test_release_workflow_gates_mac_jobs_and_exports_universal_commit(self) -> None:
-        doc = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+        doc = _release_workflow_doc()
         jobs = doc["jobs"]
 
         resolve_job = jobs["resolve-release-cmux-tui-client"]
@@ -599,7 +609,7 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
         self.assertEqual(result.manifest, "manifest-universal.json")
 
     def test_release_workflow_wires_resolved_manifest_name_and_replays_rc3_install_step(self) -> None:
-        doc = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+        doc = _release_workflow_doc()
         jobs = doc["jobs"]
         resolve_job = jobs["resolve-release-cmux-tui-client"]
         self.assertEqual(
@@ -732,6 +742,7 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
             )
             self.assertNotEqual(res_miss.returncode, 0)
             self.assertFalse(args_log.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

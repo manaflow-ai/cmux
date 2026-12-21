@@ -119,7 +119,7 @@
   {
    "id": "RC04",
    "title": "A default a person gets changes",
-   "check": "Does this change a default a person gets (a setting's default, a toggle, a debug flag that ships on)? Quote Leo's words for it in the PR, and when it removes a behaviour, add the test that fails if it comes back.",
+   "check": "Does this change a default a person gets (a setting's default, a toggle, a debug flag that ships on)? Say in the PR why the default changes (quoting the ask if there is one), and when it removes a behaviour, add the test that fails if it comes back.",
    "trigger": {
     "diff": [
      "\\\"default\\\"\\s*:\\s*(true|false|\\\"|-?\\d)",

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { PendingSteer } from "./PendingSteer";
-import { markSentNow, NewestSteerContext, SteerChatContext, takesSteersBack } from "./pendingSteerModel";
+import { markSentNow, NewestSteerContext, sendPromptNow, SteerChatContext, takesSteersBack } from "./pendingSteerModel";
 import { TurnActionsContext } from "./turnActions";
 import type { AcpmuxRow } from "../model";
 import { settleReact } from "../../../../test/support/domTeardown";
@@ -409,4 +409,66 @@ test("a waiting steer's controls mark their prompt while drawn, cleared as they 
   await act(async () => root!.unmount());
   root = undefined;
   expect(container.hasAttribute("data-steer-pending")).toBe(false);
+});
+
+// Harnesses without Claude Code's steer controls (`backgroundsWork === false`, e.g. Antigravity,
+// Codex, OpenCode) cannot withdraw a waiting steer or stop the current step (`_acpmux/step_now`).
+// Fall through to the normal sent footer instead of drawing a no-op Send now with no Edit/Delete.
+test("a waiting steer on a harness with canStepNow=false and no unsteer draws its normal sent footer", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      <TurnActionsContext.Provider value={{ canStepNow: false }}>
+        <PendingSteer row={{ ...waiting, steerPromptId: "p-agy-waiting" }} send={async () => true} queued={{}}>
+          <span className="cv-test-footer">sent footer</span>
+        </PendingSteer>
+      </TurnActionsContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-user__pending")).toBeNull();
+  expect(container.querySelector(".cv-user__send-now")).toBeNull();
+  expect(container.querySelector(".cv-test-footer")).not.toBeNull();
+});
+
+test("canStepNow=false still shows Sending while a queue-to-steer handoff is in flight, then falls through", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  let resolveSend!: (ok: boolean) => void;
+  const inflight = sendPromptNow("p-agy-handoff", () => new Promise<boolean>((resolve) => (resolveSend = resolve)));
+  await act(async () =>
+    root!.render(
+      <TurnActionsContext.Provider value={{ canStepNow: false }}>
+        <PendingSteer row={{ ...waiting, steerPromptId: "p-agy-handoff" }} send={async () => true} queued={{}}>
+          <span className="cv-test-footer">sent footer</span>
+        </PendingSteer>
+      </TurnActionsContext.Provider>,
+    ),
+  );
+  const btn = container.querySelector<HTMLButtonElement>(".cv-user__send-now");
+  expect(btn).not.toBeNull();
+  expect(btn!.disabled).toBe(true);
+  expect(btn!.dataset.pendingState).toBe("sending");
+  await act(async () => {
+    resolveSend(true);
+    await inflight;
+  });
+  expect(container.querySelector(".cv-user__pending")).toBeNull();
+  expect(container.querySelector(".cv-test-footer")).not.toBeNull();
+});
+
+test("canStepNow=false still shows the pending row for slow-sending and auto-retrying prompts", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      <TurnActionsContext.Provider value={{ canStepNow: false }}>
+        <PendingSteer row={sending(Date.now() - 5_000)} send={async () => true} queued={{}}>
+          <span className="cv-test-footer">sent footer</span>
+        </PendingSteer>
+      </TurnActionsContext.Provider>,
+    ),
+  );
+  expect(container.querySelector(".cv-user__send-now")).not.toBeNull();
+  expect(container.querySelector(".cv-test-footer")).toBeNull();
 });

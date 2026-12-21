@@ -23,7 +23,7 @@ use super::inbox_digest;
 
 /// How long another agent's message that would start a turn in an idle chat waits, from its
 /// arrival, for the agent messages that come right after it (module docs): the inbox's burst
-/// window (`inbox.rs` `WAKE_DEBOUNCE_MS`). Not longer without Leo's say.
+/// window (`inbox.rs` `WAKE_DEBOUNCE_MS`). Raising it is its own PR with the measured wait.
 pub(in crate::hub) const AGENT_GATHER_MS: u64 = super::super::inbox::WAKE_DEBOUNCE_MS;
 
 /// Whether the prompt `p`, about to start a turn in an idle chat, waits [`AGENT_GATHER_MS`] for

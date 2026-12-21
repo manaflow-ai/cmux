@@ -10,14 +10,19 @@ description = "Sans-I/O logic shared by the cmux iOS and Android apps (plans/cmu
 [lints]
 workspace = true
 
+[features]
+default = ["relay-snapshot"]
+# Sealed relay catch-up (`catch_up::relay` via `cmux-relay-snapshot`, `p256`, `aes-gcm`, `hkdf`).
+relay-snapshot = ["dep:cmux-relay-snapshot"]
+
 [dependencies]
 cmux-cloud-wire.workspace = true
 cmux-terminal-sizing.workspace = true
 # The `catch-up` service's request and reply (src/catch_up/service.rs).
 serde_json.workspace = true
 # Catch-up from the relay cache with the Mac asleep (src/catch_up/relay.rs).
-cmux-relay-snapshot.workspace = true
+cmux-relay-snapshot = { workspace = true, optional = true }
 
 [dev-dependencies]
-p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }

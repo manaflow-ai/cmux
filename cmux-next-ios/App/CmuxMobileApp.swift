@@ -140,6 +140,8 @@ struct CmuxMobileApp: App {
                 TabHistoryDemoRoot()
             } else if BrowserPlacementDemoRoot.isRequested {
                 BrowserPlacementDemoRoot()
+            } else if BrowserOpenDefaultLiveDemoRoot.isRequested {
+                BrowserOpenDefaultLiveDemoRoot()
             } else if BrowserSignInDemoRoot.isRequested {
                 BrowserSignInDemoRoot()
             } else if PermissionsOnboardingDemoRoot.isRequested {

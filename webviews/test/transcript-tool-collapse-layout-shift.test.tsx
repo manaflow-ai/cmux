@@ -184,9 +184,11 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
+const { setChatDisplay, SEND_SCROLLS_TO_TOP_KEY } = await import("../src/agent-session/acpmux/chatDisplay");
 
 afterEach(() => {
   observedEntries.length = 0;
+  setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: false });
 });
 
 afterAll(async () => {
@@ -289,6 +291,8 @@ function trackShiftsDuring(el: HTMLElement, nodes: HTMLElement[]) {
 }
 
 test("Scenario 1 (live sent turn + Working for + queued follow-up): expand/collapse Run update_steps has 0.00px shift on every commit", async () => {
+  // The sent turn's floor is the opt-in `agentPane.display.sendScrollsToTop` (off by default).
+  setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: true });
   const base = historyTurns(10);
   let sends = 0;
   let expanded = new Set<string>();
@@ -516,6 +520,8 @@ test("Scenario 2 (live running turn without sendTopRoom): collapsing an expanded
 });
 
 test("Scenario 3 (sent turn crossing sendTopRoom 0 <-> >0 boundary): collapsing a tall tool call while following at bottom has 0.00px shift", async () => {
+  // The sent turn's floor is the opt-in `agentPane.display.sendScrollsToTop` (off by default).
+  setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: true });
   const base = historyTurns(10);
   let sends = 0;
   let expanded = new Set<string>();

@@ -148,6 +148,7 @@ fn request(
         branch,
         base: p.values.remove("--base"),
         issue,
+        head: None,
         title: p.values.remove("--title"),
         body,
         // Only a `token` ask names permissions; `acpmux gh` never sends one.

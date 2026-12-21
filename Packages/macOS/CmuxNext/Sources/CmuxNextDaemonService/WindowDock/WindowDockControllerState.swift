@@ -58,8 +58,8 @@ public struct WindowDockControllerState {
     }
 
     /// Registers `id` to dock at `edge` once alive, optionally starting hidden.
-    public mutating func dockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool = false) {
-        pending[id] = Pending(edge: edge, hidden: hidden)
+    public mutating func dockWhenReported(_ id: String, at edge: DockEdge, hidden: Bool = false, isSidebarPanel: Bool = false) {
+        pending[id] = Pending(edge: edge, hidden: hidden, isSidebarPanel: isSidebarPanel)
     }
 
     /// Removes a pre-registered workspace `id` whose create failed.

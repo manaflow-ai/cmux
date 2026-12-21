@@ -84,6 +84,18 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// against 154 and 478 MB without it (chat-pages-memory, 3 runs a side). Leo, 2026-11-12: a god chat shows
     /// "no perceivable difference" from a small one (within 1.2x).
     static let youngGeneration = "js-flags=--min-semi-space-size=32"
+
+    /// Chromium's own spare renderer is off: cmux keeps its own spares. `CEFShim` merges every
+    /// `disable-features=` entry into one list (`CEFShim/src/command_line_switches.h`).
+    static let spareRendererOff = "disable-features=SpareRendererForSitePerProcess"
+    /// Background services cmux does not use, which wake and write to the profile at idle. Component updates
+    /// stay on: they deliver the CRLSet and the Certificate Transparency log list, and Chromium stops
+    /// enforcing CT once that list is 10 weeks old (docs: chrome-parity, Component Updater row).
+    static let idleDiskWriteOffSwitches = [
+        "disable-domain-reliability", "disable-sync",
+        "disable-default-apps", "no-pings", "metrics-recording-only",
+        "disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,LiveCaption,GlobalMediaControls,HardwareMediaKeyHandling,BackgroundTracing",
+    ]
     /// Chromium keeps every histogram's counts in a memory-mapped file under the profile
     /// (`BrowserMetrics/*.pma`, PersistentHistograms with its default MappedFile storage), so a
     /// histogram add on Chromium's UI thread, which is the app's main thread, is a store into a
@@ -155,6 +167,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
         result.append(Self.noPerformanceDetection)
         result.append(Self.youngGeneration)
+        result.append(Self.spareRendererOff)
+        result.append(contentsOf: Self.idleDiskWriteOffSwitches)
         // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by
         // default, since it also lets an animating page draw frames the display never shows.
         if noFrameRateLimit { result.append(contentsOf: CEFFramePacing.switches) }
