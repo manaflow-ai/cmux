@@ -90,6 +90,7 @@ import WebKit
                          checksExpected: page.checksExpected, files: 0, filesExpected: page.expected)
         }
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        MacFilePageTests.show(web)
         web.loadHTMLString(html, baseURL: nil)
         await until { !web.isLoading && web.url != nil }
         let loaded = try await MacFilePageTests.loaded(web)
@@ -101,6 +102,7 @@ import WebKit
     func after(_ file: URL, _ page: Index.Page) async throws -> (Result.Side, Set<String>) {
         let reader = CountingReader(base: DirectoryMacFileReader(root: URL(filePath: "/")), delay: .zero)
         let model = BrowserTabModel(url: nil, guardsMacAddresses: true, macFiles: (reader: reader, macID: nil))
+        MacFilePageTests.show(model.webView)
         model.load(file)
         await until(seconds: 60) { model.problem != nil || (!model.isLoading && model.webView.url != nil) }
         guard model.problem == nil else {
@@ -127,9 +129,9 @@ import WebKit
             let line = try String(decoding: JSONEncoder().encode(results.last), as: UTF8.self)
             print("LOCALFILES-CORPUS \(line)")
             if page.optional == true { continue }
-            let failures = page.failures?.count ?? 0
             #expect(now.opened, "\(page.path) opens")
-            #expect(now.imagesOK == page.images - failures, "\(page.path): pictures \(now.imagesOK)/\(page.images)")
+            // `images` counts the pictures that load: a page's `failures` are already left out.
+            #expect(now.imagesOK == page.images, "\(page.path): pictures \(now.imagesOK)/\(page.images)")
             #expect(now.mediaOK == page.media, "\(page.path): media \(now.mediaOK)/\(page.media)")
             #expect(now.checks >= page.checksExpected, "\(page.path): script checks \(now.checks)/\(page.checksExpected)")
             #expect(files.count == page.expected, "\(page.path): files read \(files.sorted())")

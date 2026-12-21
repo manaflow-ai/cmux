@@ -40,8 +40,27 @@ import WebKit
     static func write(_ text: String, _ path: String, in root: URL) throws { try write(Data(text.utf8), path, in: root) }
 
     func page(_ reader: any MacFileReading) -> BrowserTabModel {
-        BrowserTabModel(url: nil, guardsMacAddresses: true, macFiles: (reader: reader, macID: nil))
+        let model = BrowserTabModel(url: nil, guardsMacAddresses: true, macFiles: (reader: reader, macID: nil))
+        Self.show(model.webView)
+        return model
     }
+
+    /// Puts `web` on screen, as a tab is: WebKit starts no media (no `<video>` reads its file) in a
+    /// page that is in no window.
+    static func show(_ web: WKWebView) {
+        let window = Self.window
+        window.subviews.forEach { $0.removeFromSuperview() }
+        web.frame = window.bounds
+        window.addSubview(web)
+    }
+
+    static let window: UIWindow = {
+        let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: .zero)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.isHidden = false
+        return window
+    }()
 
     func until(seconds: Double = 15, _ check: () -> Bool) async {
         let end = ContinuousClock.now.advanced(by: .milliseconds(Int(seconds * 1000)))
@@ -51,7 +70,8 @@ import WebKit
     /// Loads `file` and waits for the page to finish (or show its card).
     func open(_ model: BrowserTabModel, _ file: URL) async {
         model.load(file)
-        await until { model.problem != nil || (!model.isLoading && model.webView.url != nil) }
+        // A loaded simulator host took 15-30 s for a page (2026-12-21).
+        await until(seconds: 60) { model.problem != nil || (!model.isLoading && model.webView.url != nil) }
     }
 
     /// What the page loaded, read from the page: its pictures (scrolled through, so lazy ones
@@ -70,6 +90,7 @@ import WebKit
     static func loaded(_ web: WKWebView) async throws -> Loaded {
         let script = """
         const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        for (let i = 0; i < 600 && document.readyState !== 'complete'; i++) await sleep(50);
         // At most 120 steps and 30 s: a tall page is walked in bigger steps. An off-screen web view
         // throttles its timers, so a walk of 400 px steps down a very tall page never ended (the
         // 25 MiB corpus page held a slot for 10 hours, 2026-12-21).
@@ -137,7 +158,7 @@ import WebKit
         #expect(model.title == "Run 1")
         #expect(model.url == file, "the bar keeps the Mac's file: address")
         let page = try await loaded(model)
-        #expect(page.images == 4 && page.imagesOK == 4, "\(page)")
+        #expect(page.images == 4 && page.imagesOK == 4, "\(page) \(String(describing: model.macFiles?.counts))")
         #expect(Set(page.checks) == ["module:42", "fetch:3", "xhr:200"], "\(page)")
         let background = try await evaluate(model, "return getComputedStyle(document.querySelector('.hero')).backgroundImage")
         #expect(background.contains("cmux-mac-file://mac/") && background.contains("shared/bg.png"), "\(background)")

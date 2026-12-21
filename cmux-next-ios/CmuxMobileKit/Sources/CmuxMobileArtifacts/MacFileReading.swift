@@ -176,7 +176,8 @@ public struct DirectoryMacFileReader: MacFileReading {
     }
 
     public func open(path: String, macID: String?, offset: Int64, length: Int64?, modified: Int64?) async throws -> any MacFileBody {
-        let url = root.appendingPathComponent(String(path.drop { $0 == "/" }))
+        // The file a link names: a symlink's own attributes are the link's (its 14 bytes), not the file's.
+        let url = root.appendingPathComponent(String(path.drop { $0 == "/" })).resolvingSymlinksInPath()
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             throw MacFileRefusal(code: "not_found", message: "\((path as NSString).lastPathComponent) isn't on the Mac anymore.")

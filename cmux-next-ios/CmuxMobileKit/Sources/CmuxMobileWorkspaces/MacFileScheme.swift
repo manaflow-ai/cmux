@@ -160,10 +160,20 @@ public enum MacFileScheme {
     /// Whether `data` is UTF-8, allowing a character cut at its end (a first chunk).
     static func isUTF8Prefix(_ data: Data) -> Bool {
         if String(data: data, encoding: .utf8) != nil { return true }
-        for cut in 1...3 where data.count > cut {
-            if String(data: data.dropLast(cut), encoding: .utf8) != nil { return true }
+        // Only a real cut: a lead byte near the end followed by fewer continuation bytes than it
+        // needs. Dropping any 1-3 bytes would call `<p>\u{E9}\u{E8} ` (Latin-1) UTF-8.
+        let bytes = [UInt8](data.suffix(4))
+        guard let lead = bytes.lastIndex(where: { $0 & 0xC0 != 0x80 }) else { return false }
+        let needs: Int
+        switch bytes[lead] {
+        case 0xC2...0xDF: needs = 2
+        case 0xE0...0xEF: needs = 3
+        case 0xF0...0xF4: needs = 4
+        default: return false
         }
-        return false
+        let tail = bytes.count - lead
+        guard tail < needs else { return false }
+        return String(data: data.dropLast(tail), encoding: .utf8) != nil
     }
 
     // MARK: localhost

@@ -158,4 +158,35 @@ import Testing
         #expect(MacFileRefusal(code: MacFileRefusal.stalled, message: "").isTransient)
         #expect(!MacFileRefusal(code: "privacy", message: "").isTransient)
     }
+
+    // MARK: Links
+
+    /// A symlink reads as the file it names, all of it: its own attributes are the link's few bytes,
+    /// and a picture cut to them did not show (corpus `symlink/`, 2026-12-21).
+    @Test func aSymlinkReadsAsTheFileItNames() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "mac-link-\(UUID().uuidString.prefix(6))", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root.appending(path: "img"), withIntermediateDirectories: true)
+        let bytes = Data((0 ..< 5000).map { UInt8($0 % 251) })
+        try bytes.write(to: root.appending(path: "img/red.png"))
+        try FileManager.default.createSymbolicLink(atPath: root.appending(path: "link.png").path, withDestinationPath: "img/red.png")
+        try FileManager.default.createSymbolicLink(atPath: root.appending(path: "dir").path, withDestinationPath: "img")
+        let reader = DirectoryMacFileReader(root: root, chunk: 1024)
+        for path in ["/link.png", "/dir/red.png"] {
+            let body = try await reader.open(path: path, macID: nil, offset: 0, length: nil, modified: nil)
+            var read = Data()
+            while let chunk = try await body.next() { read.append(chunk) }
+            await body.cancel()
+            #expect(body.size == 5000, "\(path)")
+            #expect(read == bytes, "\(path)")
+        }
+    }
+
+    /// Bytes cut inside a character are still UTF-8; bytes no UTF-8 text has are not, wherever they are.
+    @Test func onlyARealCutCountsAsUTF8() {
+        #expect(Scheme.isUTF8Prefix(Data("caf\u{e9}".utf8).dropLast()))
+        #expect(Scheme.isUTF8Prefix(Data("\u{1F600}".utf8).dropLast(2)))
+        #expect(!Scheme.isUTF8Prefix(Data([0x3C, 0x70, 0x3E, 0xE9, 0xE8, 0x20])))
+        #expect(Scheme.isUTF8Prefix(Data([0x3C, 0x70, 0x3E, 0xE9])))
+        #expect(!Scheme.isUTF8Prefix(Data([0x61, 0xFF])))
+    }
 }
