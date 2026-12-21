@@ -104,15 +104,17 @@ def _ensure_fork_pool():
         return
     if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
         return
-    workers = min(len(_FORK_METHODS), _usable_cpus())
+    workers = min(len(_FORK_METHODS), _usable_cpus(), 6)
     if workers <= 1:
         return
     _FORK_STARTED = True
+    priority = {"LossyRunTests": 0, "CampaignTests": 1, "StreamingCampaignTests": 2, "TaskFileTests": 3}
+    ordered = sorted(_FORK_METHODS, key=lambda item: priority.get(item[0], 4))
     try:
         ctx = multiprocessing.get_context("fork")
         pool = ctx.Pool(processes=workers)
         try:
-            results = pool.map(_run_fork_case, _FORK_METHODS)
+            results = pool.map(_run_fork_case, ordered, chunksize=1)
         except BaseException:
             pool.terminate()
             pool.join()
