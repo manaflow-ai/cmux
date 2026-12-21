@@ -269,18 +269,17 @@ fn copy_locked(
     drop(held);
     if !entries.is_empty() {
         let path = home.join(RECORD);
-        let mut record: Value = std::fs::read(&path)
+        let mut record: serde_json::Map<String, Value> = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({"sessions": []}));
-        if !record.get("sessions").is_some_and(Value::is_array) {
-            record["sessions"] = Value::Array(Vec::new());
-        }
-        if let Some(list) = record.get_mut("sessions").and_then(Value::as_array_mut) {
-            list.extend(entries);
-        }
-        if let Err(error) = super::write_record(&path, &record) {
+            .unwrap_or_default();
+        let mut list = match record.remove("sessions") {
+            Some(Value::Array(list)) => list,
+            _ => Vec::new(),
+        };
+        list.extend(entries);
+        record.insert("sessions".into(), Value::Array(list));
+        if let Err(error) = super::write_record(&path, &Value::Object(record)) {
             steps.step(format!("record not written: {error}"));
         }
     }

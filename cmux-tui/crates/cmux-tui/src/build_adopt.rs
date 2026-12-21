@@ -270,17 +270,19 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if !applies(&build) {
         // A build that runs the shared `cmux-app` session gets the chats its restored tabs name
         // (shared_session.rs); every other build has nothing to adopt.
-        let mut answer = serde_json::json!({"acpmux": "not-next", "chief": "not-next"});
+        let mut answer = serde_json::Map::new();
+        answer.insert("acpmux".into(), "not-next".into());
+        answer.insert("chief".into(), "not-next".into());
         // A DEBUG stand-in names test roots only: it never reads the person's homes.
         if !debug && shared_session::applies(&build, &user_home) {
             let home = build.acpmux_home(&user_home);
             let (outcome, report) =
                 shared_session::adopt(&user_home, &home, exe.as_deref(), "app launch");
-            answer["sessions"] = outcome.label().into();
-            answer["sessions_copied"] = report.copied.len().into();
-            answer["sessions_unknown"] = serde_json::json!(report.unknown);
+            answer.insert("sessions".into(), outcome.label().into());
+            answer.insert("sessions_copied".into(), report.copied.len().into());
+            answer.insert("sessions_unknown".into(), serde_json::json!(report.unknown));
         }
-        println!("{answer}");
+        println!("{}", serde_json::Value::Object(answer));
         return 0;
     }
     let acpmux_home = match env("CMUX_NEXT_ACPMUX_ROOT").filter(|_| debug) {

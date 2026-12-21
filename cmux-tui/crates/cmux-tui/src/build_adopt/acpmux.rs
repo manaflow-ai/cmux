@@ -320,11 +320,23 @@ fn move_host_records(aside: &Path, home: &Path, id: &str) {
 /// A new UUID-shaped session id (version 4).
 fn new_session_id() -> String {
     let hex = super::random_hex(16);
-    let mut chars: Vec<char> = hex.chars().collect();
-    chars[12] = '4';
-    chars[16] = ['8', '9', 'a', 'b'][(chars[16].to_digit(16).unwrap_or(0) % 4) as usize];
-    let s: String = chars.into_iter().collect();
-    format!("{}-{}-{}-{}-{}", &s[0..8], &s[8..12], &s[12..16], &s[16..20], &s[20..32])
+    let mut out = String::with_capacity(36);
+    for (i, c) in hex.chars().take(32).enumerate() {
+        if matches!(i, 8 | 12 | 16 | 20) {
+            out.push('-');
+        }
+        out.push(match i {
+            12 => '4',
+            16 => match c.to_digit(16).unwrap_or(0) % 4 {
+                0 => '8',
+                1 => '9',
+                2 => 'a',
+                _ => 'b',
+            },
+            _ => c,
+        });
+    }
+    out
 }
 
 fn set_session_id(path: &PathBuf, id: &str) {
