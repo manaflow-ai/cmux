@@ -1,0 +1,89 @@
+#if DEBUG || CMUX_BENCH_HOOKS
+public import AppKit
+public import CmuxMetalListCore
+
+/// The sidebar list drawn with Metal under the list bench (renderer `metal`): the same list, model, document drag and
+/// inputs as today's (``SidebarListBenchSubject``, which every change goes through), so the two runs differ only in
+/// what draws the rows. What is on screen comes from the Metal list's last frame: a visible row the engine had no
+/// drawing for is a blank slot (`ListFrame.blankRows`), a placed row is a drawn one.
+@MainActor
+public final class SidebarMetalListBenchSubject: ListBenchSubject {
+    let base: SidebarListBenchSubject
+    private var engineSeen = ListEngineCounters()
+
+    /// The Metal subject over `base`'s list, or nil when that list draws with views.
+    public static func wrapping(_ base: SidebarListBenchSubject) -> SidebarMetalListBenchSubject? {
+        base.list.metal == nil ? nil : SidebarMetalListBenchSubject(base)
+    }
+
+    init(_ base: SidebarListBenchSubject) {
+        self.base = base
+        if let metal = base.list.metal { engineSeen = metal.view.engine.counters }
+    }
+
+    public var renderer: String { "metal" }
+    public var hostView: NSView { base.hostView }
+
+    public func load(_ fixture: ListFixture) { base.load(fixture) }
+    public func apply(_ changes: [ListUpdateScript.Change]) { base.apply(changes) }
+
+    public var contentHeight: CGFloat { base.contentHeight }
+    public var viewportHeight: CGFloat { base.viewportHeight }
+    public var scrollOffset: CGFloat {
+        get { base.scrollOffset }
+        set { base.scrollOffset = newValue }
+    }
+
+    public func visibleGroups() -> [(id: String, collapsed: Bool)] { base.visibleGroups() }
+    public func setGroup(_ id: String, collapsed: Bool) { base.setGroup(id, collapsed: collapsed) }
+    public func visibleWorkspaces() -> [(id: String, pinned: Bool)] { base.visibleWorkspaces() }
+    public func setPinned(_ id: String, pinned: Bool) { base.setPinned(id, pinned: pinned) }
+    public func insert(_ workspace: ListFixture.Workspace, after: String?) { base.insert(workspace, after: after) }
+    public func remove(_ id: String) { base.remove(id) }
+
+    public func dragLift(_ id: String) -> Bool { base.dragLift(id) }
+    public func dragMove(viewportY y: CGFloat) { base.dragMove(viewportY: y) }
+    public func dragDrop() { base.dragDrop() }
+    public func dragFinish() { base.dragFinish() }
+
+    /// Visible rows the Metal list's last frame had no drawing for. The rows the views keep (hover, selection, rename,
+    /// pinned tiles, the card) draw as views and count in today's subject's terms.
+    public func blankSlots() -> Int {
+        guard let metal = base.list.metal else { return base.blankSlots() }
+        return metal.view.engine.lastFrame.blankRows
+    }
+
+    public func drawnRows() -> Int {
+        guard let metal = base.list.metal else { return base.drawnRows() }
+        return metal.view.engine.lastFrame.rows.reduce(0) { $0 + ($1.index == nil ? 0 : 1) }
+    }
+
+    /// Today's subject's counters (the list's own work, the views it still realizes) with the Metal list's: its flushes
+    /// and template compiles, and the engine's layouts and frames since the last call.
+    public func takeCounters() -> [String: Double] {
+        var counters = base.takeCounters()
+        guard let metal = base.list.metal else { return counters }
+        let own = metal.counters
+        metal.counters = SidebarMetalList.Counters()
+        counters["metal.flushes"] = Double(own.flushes)
+        counters["metal.rowsDrawn"] = Double(own.rowsDrawn)
+        counters["metal.linesDrawn"] = Double(own.linesDrawn)
+        counters["metal.rects"] = Double(own.rects)
+        counters["metal.texts"] = Double(own.texts)
+        counters["metal.pictures"] = Double(own.pictures)
+        counters["metal.spinners"] = Double(own.spinners)
+        counters["metal.dropped"] = Double(own.dropped)
+        let engine = metal.view.engine.counters
+        counters["metal.engine.rowsLaidOut"] = Double(engine.rowsLaidOut - engineSeen.rowsLaidOut)
+        counters["metal.engine.syncLayouts"] = Double(engine.syncLayouts - engineSeen.syncLayouts)
+        counters["metal.engine.backgroundLayouts"] = Double(engine.backgroundLayouts - engineSeen.backgroundLayouts)
+        counters["metal.engine.blankFrames"] = Double(engine.blankFrames - engineSeen.blankFrames)
+        counters["metal.engine.frames"] = Double(engine.frames - engineSeen.frames)
+        counters["metal.engine.snapshotsApplied"] = Double(engine.snapshotsApplied - engineSeen.snapshotsApplied)
+        counters["metal.imagesAdded"] = Double(metal.images.added)
+        counters["metal.imagesOversize"] = Double(metal.images.oversize)
+        engineSeen = engine
+        return counters
+    }
+}
+#endif

@@ -49,7 +49,8 @@ public final class SidebarListBenchSession {
     private func run(_ options: ListBenchDriver.Options) async -> [String] {
         var options = options
         options.host = Self.host(subject.hostView.window)
-        return await ListBenchDriver(subject: subject, options: options).runLines()
+        let measured: any ListBenchSubject = SidebarMetalListBenchSubject.wrapping(subject) ?? subject
+        return await ListBenchDriver(subject: measured, options: options).runLines()
     }
 
     private func setAppearance(_ appearance: String) {
