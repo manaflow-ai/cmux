@@ -106,16 +106,35 @@ pub(super) struct Order {
     leads: i64,
     /// Restart continuations are restored ahead of every ordinary prompt, in log order.
     restart_priority: u64,
+    /// Original acceptance order survives a checkpoint between two
+    /// refusal receipts. A later explicit queue_order still wins.
+    #[serde(default)]
+    recoveries: HashMap<String, u64>,
 }
 
 impl Order {
     /// A reorder (`queue_order`): these prompts, in this order.
-    pub(super) fn set<'a>(&mut self, ids: impl Iterator<Item = &'a Value>) {
+    pub(super) fn set<'a>(&mut self, ids: impl Iterator<Item = &'a Value>, waiting: &Waiting) {
+        self.recoveries.retain(|name, _| waiting.by_prompt.contains_key(name));
         self.place.clear();
         for (i, id) in ids.enumerate() {
             if let Some(id) = id.as_str() {
-                self.place.entry(id.to_owned()).or_insert((i as i64, 0));
+                let seq = self.recoveries.get(id).copied().unwrap_or_default();
+                self.place.entry(id.to_owned()).or_insert((i as i64, seq));
             }
+        }
+        // A move can be written after a refusal is journalled but
+        // before it joins the live queue. Replay that insertion against
+        // the exact siblings that the move could see.
+        let mut omitted: Vec<_> = self
+            .recoveries
+            .iter()
+            .filter(|(id, _)| !self.place.contains_key(*id))
+            .map(|(id, seq)| (*seq, id.clone()))
+            .collect();
+        omitted.sort_unstable();
+        for (seq, id) in omitted {
+            self.recover_steer(&id, seq, waiting);
         }
     }
 
@@ -142,6 +161,7 @@ impl Order {
     pub(super) fn remove(&mut self, prompt_id: &Value) {
         if let Some(id) = prompt_id.as_str() {
             self.place.remove(id);
+            self.recoveries.remove(id);
         }
     }
 
@@ -159,6 +179,21 @@ impl Order {
         self.place.insert(id.to_owned(), (i64::MIN, priority));
     }
 
+    /// Recovered steers go before ordinary waiting prompts. Restore
+    /// the relative order even across older per-receipt order records.
+    pub(super) fn recover_steer(&mut self, id: &str, seq: u64, waiting: &Waiting) {
+        self.recoveries.retain(|name, _| waiting.by_prompt.contains_key(name));
+        // A late refusal joins its closest recovered sibling in its
+        // current slot. Never move an existing row past a manual reorder.
+        let neighbors = self.recoveries.iter().filter_map(|(name, accepted)| {
+            let &(slot, _) = self.place.get(name)?;
+            (name != id).then_some((*accepted, slot))
+        });
+        let slot = recovery_slot(neighbors, seq).map_or(i64::MIN, |(slot, _)| slot);
+        self.recoveries.insert(id.to_owned(), seq);
+        self.place.insert(id.to_owned(), (slot, seq));
+    }
+
     /// The sort key of the prompt `prompt_id`.
     pub(super) fn key(&self, prompt_id: Option<&Value>) -> (i64, u64) {
         prompt_id
@@ -167,6 +202,24 @@ impl Order {
             .copied()
             .unwrap_or((i64::MAX, 0))
     }
+}
+
+/// The nearest earlier correction, or the first later one when this is
+/// the oldest. The bool says whether to follow that slot in a live queue.
+pub(super) fn recovery_slot<T: Copy>(
+    entries: impl Iterator<Item = (u64, T)>,
+    seq: u64,
+) -> Option<(T, bool)> {
+    let mut before = None;
+    let mut after = None;
+    for (accepted, at) in entries {
+        if accepted < seq && before.is_none_or(|(s, _)| accepted > s) {
+            before = Some((accepted, at));
+        } else if accepted > seq && after.is_none_or(|(s, _)| accepted < s) {
+            after = Some((accepted, at));
+        }
+    }
+    before.map(|(_, at)| (at, true)).or_else(|| after.map(|(_, at)| (at, false)))
 }
 
 fn str_field<'a>(e: &'a EventRecord, key: &str) -> Option<&'a str> {
