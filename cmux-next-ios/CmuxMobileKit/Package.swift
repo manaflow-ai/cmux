@@ -76,6 +76,8 @@ let package = Package(
         // The Mac chrome's colors from a terminal theme (ThemeTokens.derive): the phone derives the
         // same palette from the theme its Mac sends, or from its cached copy offline (ask-87d30da8e5).
         .package(path: "../../Packages/Shared/CmuxTheme"),
+        // msb-metal-core verification side branch only: links the Metal list so the iPhone compile builds it.
+        .package(path: "../../Packages/Shared/CmuxMetalList"),
     ],
     targets: [
         // The small shared list kit (cmux-next-ios/docs/infinite-lists.md): window math, the anchor ledger
@@ -165,6 +167,7 @@ let package = Package(
         // Workspaces list and the per-workspace TabsKit navigation (last tab first).
         .target(name: "CmuxMobileWorkspaces", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+            .product(name: "CmuxMetalList", package: "CmuxMetalList"),
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileBrowserStream",
             // The + menu's Screen Sharing: the account's Macs and the viewer.
