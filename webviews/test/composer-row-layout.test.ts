@@ -89,8 +89,10 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
     left.sort((a, b) => a.rect.left - b.rect.left);
     // A label is cut when its text overflows its box, or when it is laid out outside its chip
     // (wrapped away) or not drawn while the chip still is.
+    // The chips sit in the quiet row under the box (ComposerFoot.tsx), a bar of their own.
+    const chipsRow = bar.closest(".acpmux-composer") ?? document;
     const label = (chip: string, text: string, item: string) => {
-      const button = bar.querySelector(chip);
+      const button = chipsRow.querySelector(chip);
       if (!visible(button)) return undefined;
       const span = button.querySelector(text);
       const shown =
@@ -103,7 +105,7 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
         span.getBoundingClientRect().bottom <= button.getBoundingClientRect().bottom + 0.5 &&
         span.getBoundingClientRect().width > 0;
       const overflow = shown && span.scrollWidth > span.clientWidth + 0.5;
-      const host = bar.querySelector(item) ?? button;
+      const host = chipsRow.querySelector(item) ?? button;
       const min = parseFloat(getComputedStyle(host).minWidth) || 0;
       // The width the whole label would take back: an ellipsis's overflow, or a label dropped
       // for its icon with the gap beside it.
@@ -155,7 +157,7 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       // A lock's shackle path: the row draws none (the mode menu no longer holds grants).
       locks: bar.querySelectorAll('svg path[d^="M5.5 7V5.6"]').length,
       status: bar.querySelector(".acpmux-permission-status") !== null,
-      effortChip: [...bar.querySelectorAll(".acpmux-model .acpmux-model-detail")].some(
+      effortChip: [...chipsRow.querySelectorAll(".acpmux-model .acpmux-model-detail")].some(
         (detail) => detail.getClientRects().length > 0 && getComputedStyle(detail).visibility === "visible",
       ),
       send: bar.querySelector(".acpmux-send:not(.acpmux-cancel)")

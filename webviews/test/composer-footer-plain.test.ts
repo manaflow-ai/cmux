@@ -41,6 +41,8 @@ type Chip = {
   chevron: boolean;
   /** The model's name color. */
   nameColor?: string;
+  /** The ink of the label the button draws (its first shown span): the effort chip's level. */
+  labelColor?: string;
   /** The model's effort detail color (its own --agent-muted ink). */
   detailColor?: string;
   /** The leading icon's paint (an SVG's computed fill), and which provider's logo it is. */
@@ -91,6 +93,7 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
         [...element.querySelectorAll(".acpmux-model-name, .acpmux-model-short")].find(shown) ??
         element.querySelector(".acpmux-model-name");
       const detail = [...element.querySelectorAll(".acpmux-model-detail")].find(shown);
+      const labelSpan = [...element.querySelectorAll(":scope > span")].find(shown);
       return [
         {
           name,
@@ -106,6 +109,7 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
           chevron: !!chevron && shown(chevron),
           ...(modelName ? { nameColor: getComputedStyle(modelName).color } : {}),
           ...(detail ? { detailColor: getComputedStyle(detail).color } : {}),
+          ...(labelSpan ? { labelColor: getComputedStyle(labelSpan).color } : {}),
           ...(leading ? { iconFill: getComputedStyle(leading).fill, iconAgent: leading.dataset.agent ?? "" } : {}),
         },
       ];
@@ -345,8 +349,11 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
         if (model?.nameColor !== muted) problems.push(`the model name ${model?.nameColor} is not muted (${muted})`);
         const effort = chip(row, "effort");
         if (!effort) problems.push("no effort chip after the model");
-        if (effort && effort.color === model?.nameColor)
-          problems.push(`the effort ${effort.color} is not one step back of the model name`);
+        // The effort chip rests in the row's one ink; its level draws the step back (Aziz, 2026-12-15:
+        // match the iPhone composer's model and effort pickers).
+        const effortInk = effort?.labelColor ?? effort?.color;
+        if (effort && effortInk === model?.nameColor)
+          problems.push(`the effort ${effortInk} is not one step back of the model name`);
         // The provider's logo left of the model's name (cmux#38053): the fixture is Claude Opus 5.5, so
         // Claude's logo, in its brand color (not the chip's grey ink), before the name, at every width.
         if (!model?.leadingIcon) problems.push("the model chip draws no provider logo");

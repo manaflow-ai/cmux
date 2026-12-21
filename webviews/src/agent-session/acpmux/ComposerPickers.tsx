@@ -2035,7 +2035,8 @@ export function ComposerPickers({
           </span>
         )
       )}
-      {effortChip && (
+      {/* The Add harness chip stands alone: with no harness there is no level to name. */}
+      {picksModel && effortChip && (
         <EffortPicker
           label={t(PICKER_LABELS.effort)}
           efforts={effortChip.levels}

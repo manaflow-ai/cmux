@@ -240,7 +240,7 @@ const shownEffort = (popup: HTMLElement) => checked(popup)[0];
 
 // The profile's probed Opus 5.5 row names no default level; the catalog's Opus 5.5 does (Medium).
 // Inline effort controls use the catalogued level when the model is resolved.
-test("a profile chat on the agent's default effort names the model's own level in its effort chip", async () => {
+test("a profile chat on the agent's default effort names the model's own level on the button", async () => {
   await mount({ harness: "claude-sr2", family: "claude-sr2", effort: "default" });
   const face = modelButton().textContent ?? "";
   expect(face).toContain("Opus 5.5");

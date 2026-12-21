@@ -55,7 +55,8 @@ await requireBrowserLane("reasoning-own-control.test.ts", async () => {
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 120_000,
     });
-    await page.locator(".acpmux-chips .acpmux-model .acpmux-picker-button").waitFor();
+    // `:visible`: New Tab keeps the pane's dock composer, its own model chip, beside the card's.
+    await page.locator(".acpmux-chips .acpmux-model .acpmux-picker-button:visible").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     return page;
   };
@@ -69,30 +70,38 @@ await requireBrowserLane("reasoning-own-control.test.ts", async () => {
 
   // `inline`: the caller picks model and effort together (New Tab and a live chat), so the running
   // model's effort is also a side dropdown beside its row in the model menu (#27948).
-  const cases: [string, string, string, boolean][] = [
-    ["New Tab", "agent-pane.new-tab", "reasoning-chip", true],
-    ["new chat", "agent-pane.composer", "new-chat-reasoning", false],
-    ["live chat", "agent-pane.composer-row", "claude-auto", true],
+  // `root`: the composer whose row is read; the New Tab stage also lays out the pane's dock composer.
+  const cases: [string, string, string, boolean, string][] = [
+    ["New Tab", "agent-pane.new-tab", "reasoning-chip", true, ".nt-foot"],
+    ["new chat", "agent-pane.composer", "new-chat-reasoning", false, "body"],
+    ["live chat", "agent-pane.composer-row", "claude-auto", true, "body"],
   ];
-  // `:visible`: New Tab keeps a premounted chat view laid out of the page (an <Activity mode="hidden">).
-  const MODEL_CHIP = ".acpmux-chips .acpmux-model .acpmux-picker-button:visible";
-  const EFFORT_CHIP = ".acpmux-chips .acpmux-effort .acpmux-picker-button:visible";
-  for (const [where, entry, variant, inline] of cases)
+  for (const [where, entry, variant, inline, root] of cases)
     for (const width of [760, 400, 300]) {
+      // `:visible`: New Tab keeps a premounted chat view laid out of the page (an <Activity mode="hidden">).
+      const MODEL_CHIP = `${root} .acpmux-chips .acpmux-model .acpmux-picker-button:visible`;
+      const EFFORT_CHIP = `${root} .acpmux-chips .acpmux-effort .acpmux-picker-button:visible`;
       test(`${where} at ${width} px: the model chip names the model; effort is its own chip after it`, async () => {
         const page = await open(entry, variant, width);
         expect(await page.locator(".acpmux-fast").count()).toBe(0);
-        expect(await page.getByRole("button", { name: "Model", exact: true }).count()).toBe(1);
+        expect(await page.locator(root).getByRole("button", { name: "Model", exact: true }).count()).toBe(1);
         expect(await page.locator(`${MODEL_CHIP} .acpmux-model-detail`).count()).toBe(0);
         const face = await page.locator(MODEL_CHIP).innerText();
         expect(face).not.toContain("Reasoning");
         // One effort chip, right after the model's, naming a level and drawing no chevron.
         expect(await page.locator(EFFORT_CHIP).count()).toBe(1);
         const next = await page
-          .locator(".acpmux-chips .acpmux-model:visible")
+          .locator(`${root} .acpmux-chips .acpmux-model:visible`)
           .evaluate((model) => model.nextElementSibling?.classList.contains("acpmux-effort") ?? false);
         expect(next).toBe(true);
-        const level = (await page.locator(EFFORT_CHIP).innerText()).trim();
+        // The level as drawn: its full name, or its short form ("Med"), a label drawn from `data-label`.
+        const level = await page.locator(EFFORT_CHIP).evaluate((chip) =>
+          [...chip.querySelectorAll<HTMLElement>("span")]
+            .filter((span) => span.getClientRects().length > 0 && getComputedStyle(span).visibility === "visible")
+            .map((span) => (span.dataset.label ?? span.textContent ?? "").trim())
+            .join(" ")
+            .trim(),
+        );
         expect(level.length).toBeGreaterThan(0);
         expect(level).not.toContain("Reasoning");
         // No chevron on either chip (ChevronIcon's path).
