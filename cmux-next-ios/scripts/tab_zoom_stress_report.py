@@ -81,9 +81,12 @@ def matched(source: Path, pattern: re.Pattern) -> list[dict]:
     return list(seen.values())
 
 
-def coverage(all_rows: list[dict], configs: list[dict]) -> list[str]:
-    """The transitions of the matrix with fewer than REPS measured repetitions, per fixture and shape run."""
-    runs = OrderedDict(((c.get("fixture"), c.get("shape")), None) for c in configs)
+def coverage(all_rows: list[dict], configs: list[dict], expected: list[tuple[str, str]] = ()) -> list[str]:
+    """The transitions of the matrix with fewer than REPS measured repetitions, per fixture and shape run, and per
+    fixture and shape `expected` (the tests the run asked for: one that crashed before it printed anything is short
+    every transition, not left out)."""
+    runs = OrderedDict(((f, s), None) for f, s in expected)
+    runs.update(((c.get("fixture"), c.get("shape")), None) for c in configs)
     for r in all_rows:
         runs.setdefault((r.get("fixture"), r.get("shape")), None)
     short = []
@@ -137,7 +140,9 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("source", type=Path)
     p.add_argument("--out", type=Path)
+    p.add_argument("--expect", default="", help="FIXTURE/SHAPE[,...] the run asked for (tab-zoom-stress.sh: from --only)")
     a = p.parse_args()
+    expected = [tuple(e.split("/", 1)) for e in a.expect.split(",") if "/" in e]
     all_rows = rows(a.source)
     if not all_rows:
         print(f"tab-zoom-stress: no TABZOOM_BENCH lines in {a.source}", file=sys.stderr)
@@ -145,7 +150,7 @@ def main() -> int:
     lines = [f"TABZOOM_BENCH {json.dumps(r, sort_keys=True)}" for r in all_rows]
     table, bar1_fail, bar2_fail = summary(all_rows)
     undriven = matched(a.source, UNDRIVEN)
-    short = coverage(all_rows, matched(a.source, CONFIG))
+    short = coverage(all_rows, matched(a.source, CONFIG), expected)
     driven = not undriven and not short
     rates = sorted({int(r.get("maxFPS", 0)) for r in all_rows})
     nominal = sorted({float(r.get("nominalMs", 0)) for r in all_rows})
