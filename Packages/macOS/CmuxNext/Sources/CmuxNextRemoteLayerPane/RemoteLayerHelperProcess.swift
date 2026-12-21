@@ -96,6 +96,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     let sourcePolicy: RemoteLayerHelperSourcePolicy
     /// Automatic starts must still match this approval before the process can run.
     var backgroundID: String?
+    /// A headless diagnostic follows the same admission path, with no socket or daemon grants.
+    var diagnosing = false
 
     public init(running: RemoteLayerHelperPIDs, approvals: RemoteLayerHelperApprovals? = nil, ownCode: RemoteLayerOwnCode = .none,
                 sourcePolicy: RemoteLayerHelperSourcePolicy = .init()) {

@@ -76,7 +76,8 @@ nonisolated struct RemoteLayerCode {
     /// card shows it, and the person's Add grants it.
     var statedAccess: ControlHelperAccess?
     /// The signed helper opts into a process that stays alive without a pane.
-    var background: Bool
+    var background = false
+    var invalidAccessDeclaration = false
     private let check: (SecRequirement) -> Bool
     private let checkFiles: () -> Bool
 
@@ -221,10 +222,13 @@ nonisolated struct RemoteLayerCode {
             return SecStaticCodeCheckValidity(onDisk, strict, sameBuild) == errSecSuccess
         }
         let plist = fields.object(forKey: kSecCodeInfoPList) as? [String: Any] ?? [:]
-        let stated = (plist[accessKey] as? String).flatMap(ControlHelperAccess.init(rawValue:))
+        let declaration = plist[accessKey]
+        let stated = (declaration as? String).flatMap(ControlHelperAccess.init(rawValue:))
         let background = (plist[backgroundKey] as? Bool) ?? false
         return .success(RemoteLayerCode(signer: signer, hardenedRuntime: flags.map { $0 & runtimeFlag != 0 } ?? true, sealed: sealed,
-                                        statedAccess: stated, background: background, check: check, checkFiles: checkFiles))
+                                        statedAccess: stated, background: background,
+                                        invalidAccessDeclaration: declaration != nil && stated == nil,
+                                        check: check, checkFiles: checkFiles))
     }
 
     /// The name on the leaf certificate: "Developer ID Application: Jane Doe (TEAM)" reads "Jane Doe".
