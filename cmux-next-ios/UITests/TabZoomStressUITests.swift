@@ -322,6 +322,9 @@ final class TabZoomStressUITests: XCTestCase {
         guard let row = got.last else {
             XCTFail("\(t) \(variant) rep \(rep): no log row")
             shot("\(t)-\(variant)-no-row")
+            // No zoom ran (or none settled in time): where the screen is, for the next reset.
+            pause(1.0)
+            state = onGrid() ? "overview" : "page"
             return
         }
         let ended = row["endPhase"] as? String ?? ""
@@ -336,15 +339,26 @@ final class TabZoomStressUITests: XCTestCase {
     }
 
     /// Back to `want` (`page` or `overview`) with Done or Tabs when the last transition ended elsewhere.
+    /// A reset tap that logs no row ran no zoom: the screen was not where `state` said (a
+    /// transition that logged nothing), so it reads where it is from the tree (between measured
+    /// windows) and goes again, instead of tapping Done on a page or Tabs on the grid every rep.
     @MainActor
     private func settle(to want: String) {
-        guard state != want else { return }
-        consumed = rows().count
-        tap(want == "page" ? donePoint : tabsPoint)
-        _ = waitRows(1, timeout: 8)
-        pause(0.5)
-        print("TABZOOM_BENCH_RESET to=\(want) now=\(state)")
+        var tries = 0
+        while state != want, tries < 3 {
+            tries += 1
+            consumed = rows().count
+            tap(want == "page" ? donePoint : tabsPoint)
+            if waitRows(1, timeout: 8).isEmpty { state = onGrid() ? "overview" : "page" }
+            pause(0.5)
+            print("TABZOOM_BENCH_RESET to=\(want) now=\(state) try=\(tries)")
+        }
+        if state != want { XCTFail("reset to \(want): still on \(state)") }
     }
+
+    /// The settled grid is on screen (its Done is in the tree only there). Never inside a measured window.
+    @MainActor
+    private func onGrid() -> Bool { app.buttons["tabs.overview.done"].firstMatch.exists }
 
     @MainActor
     private func measureRows(_ t: String, _ variant: String, _ rep: Int, count: Int, _ action: () -> Void) -> [[String: Any]] {
