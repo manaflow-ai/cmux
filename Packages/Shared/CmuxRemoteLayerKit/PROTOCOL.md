@@ -671,7 +671,16 @@ and cmux sets no rate on them: a helper the person added is their own app.
 {"t":"notify","title":"Build finished","body":"3 warnings"}
 ```
 
-In Swift:
+Under protocol 2 (see [Helper runtime and surfaces](#helper-runtime-and-surfaces)) both are a pane's: send them inside
+that pane's `surface.message`, and they reach that tab. A bare `notify` from a version 2 helper goes on its first open
+tab, and is dropped with none open; a bare `badge` reaches no tab and is ignored.
+
+```json
+{"t":"surface.message","id":"a","message":{"t":"badge","count":3}}
+```
+
+In Swift (`RemoteLayerHelper`; a factory helper's `setBadge` sets every open pane's and each later one's, and its
+`notify` is the bare one; `RemoteLayerSurface` has the same three calls for its own pane):
 
 | Call | What it does |
 | --- | --- |

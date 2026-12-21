@@ -281,6 +281,11 @@ public final class RemoteLayerHelperRuntime {
         case .accessRequest(let request): if !quitting { onAccessRequest?(request) }
         case .surfaceRequest(let request):
             if ready?.version == 2, handle?.preview == nil, !quitting { onSurfaceRequest?(request) }
+        case .notify where ready?.version == 2:
+            // A process-level notification (the SDK's `helper.notify` with several panes) marks the helper's first
+            // open tab; with no tab open there is nothing to mark or show, so it is dropped. Badges are per tab: a v2
+            // helper sends them inside `surface.message`, and a bare one has no tab to land on.
+            if let firstID, let surface = surfaces[firstID], surface.open != nil { surface.onMessage(message) }
         default:
             if ready?.version == 1, let firstID, let surface = surfaces[firstID] { surface.onMessage(message) }
             else if case .title = message, ready?.version != 2 { earlyTitle = message }

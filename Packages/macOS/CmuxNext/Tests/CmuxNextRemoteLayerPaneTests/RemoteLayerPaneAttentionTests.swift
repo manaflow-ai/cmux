@@ -64,6 +64,35 @@ struct RemoteLayerPaneAttentionTests {
         try await Fakes.until { notes == 1 }
     }
 
+    /// Protocol 2: one helper process, two tabs. A badge or notification inside a tab's `surface.message` reaches that
+    /// tab only; a bare notification goes on the first open tab; a bare badge has no tab and changes none.
+    @Test func aVersion2HelpersBadgeAndNotificationReachTheirTab() async throws {
+        let launcher = Fakes.StandInLauncher()
+        let runtime = RemoteLayerHelperRuntime(source: Fakes.source, launcher: launcher)
+        defer { runtime.stop() }
+        var left: [RemoteLayerMessage] = []
+        var right: [RemoteLayerMessage] = []
+        let greeting = RemoteLayerMessage.hello(.init(geometry: .init(width: 320, height: 200, screenX: 0, screenY: 0, scale: 2),
+                                                      appearance: .init(dark: false, background: "#ffffff", foreground: "#000000",
+                                                                        accent: "#0a84ff"),
+                                                      focused: false, active: true))
+        let a = try await runtime.registerSurface(id: "left", onMessage: { if $0.type != "ready" { left.append($0) } }, onClose: { _ in })
+        let b = try await runtime.registerSurface(id: "right", onMessage: { if $0.type != "ready" { right.append($0) } }, onClose: { _ in })
+        a.channel.send(greeting)
+        b.channel.send(greeting)
+        let helper = try #require(launcher.helpers.first)
+        try await Fakes.until { helper.messages.contains { $0.type == "hello" } }
+        helper.send(.ready(.init(version: 2, pid: 0, name: "Watch")))
+        try await Fakes.until { helper.messages.filter { $0.type == "surface.open" }.count == 2 }
+        helper.send(.surface(id: "right", message: .badge(.init(count: 4))))
+        helper.send(.surface(id: "left", message: .notify(.init(title: "Left", body: "done"))))
+        helper.send(.badge(.init(count: 9)))
+        helper.send(.notify(.init(title: "Process")))
+        try await Fakes.until { left.count == 2 }
+        #expect(right == [.badge(.init(count: 4))])
+        #expect(left == [.notify(.init(title: "Left", body: "done")), .notify(.init(title: "Process"))])
+    }
+
     @Test func aHelpersRowAddsTheBadgesOfItsTabs() {
         let badges = RemoteLayerPanes.badgesByPath([("/A.app/a", 2), ("/B.app/b", 0), ("/A.app/a", 3), (nil, 9)])
         #expect(badges == ["/A.app/a": 5])
