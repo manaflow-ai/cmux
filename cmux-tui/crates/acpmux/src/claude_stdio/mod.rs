@@ -1460,6 +1460,16 @@ pub(super) fn context_breakdown(usage: &Value) -> Option<Value> {
         "totalTokens": count(usage, "totalTokens"),
         "maxTokens": count(usage, "maxTokens"),
     });
+    // What set `maxTokens`, Claude Code's own word: `settings` (an `autoCompactWindow` in a
+    // settings file, or `--autocompact`), `env` (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which cmux's
+    // `agents.claudeAutocompactWindow` also sets), `auto` or `model-default` (Claude Code's own
+    // window for the model). Measured on Claude Code 2.1.353 with `opus[1m]`: 1M on its own,
+    // 400K with `"source": "settings"` or `"env"` once either names 400000. The pane says where a
+    // window under the model's comes from (cmux feedback: "I've set the model to 1M in my
+    // Claude settings, but the chat view still caps the context window at 400K").
+    if let Some(source) = usage.get("autocompactSource").filter(|s| s.is_string()) {
+        breakdown.set("autocompactSource", source.clone());
+    }
     // Claude Code names its skills only when they take context.
     if let Some(skills) = usage.pointer("/skills/skillFrontmatter").filter(|s| s.is_array()) {
         breakdown.set("skills", json!(rows(Some(skills), &["name"])));

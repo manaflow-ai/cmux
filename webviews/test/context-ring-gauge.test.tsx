@@ -99,25 +99,19 @@ test("before usage is known the ring is the inert track alone", async () => {
   expect(container.querySelector(".acpmux-context-caption")).toBeNull();
 });
 
-for (const [family, percent] of [
-  ["claude", 16],
-  ["codex", 40],
-] as const) {
-  test(`a reopened ${family} chat reads ${percent}% from saved usage before any live update`, async () => {
-    const usage = compactingUsage({
-      family,
-      usageStats: {
-        autocompact: "capped",
-        autocompactCap: 400_000,
-        contextTokens: 160_000,
-        contextWindow: 1_000_000,
-        updatedAt: 1,
-      },
-    });
-    const { container, used } = await ring(usage?.used, usage?.size);
-    const button = container.querySelector<HTMLButtonElement>(".acpmux-context-ring")!;
-    expect(used).toBeDefined();
-    expect(button.getAttribute("aria-disabled")).toBeNull();
-    expect(button.getAttribute("aria-label")).toBe(translate("picker.context", { percent }));
+test("a reopened chat's saved usage lights the context ring before any live usage update", async () => {
+  const usage = compactingUsage({
+    usageStats: {
+      autocompact: "capped",
+      autocompactCap: 400_000,
+      contextTokens: 160_000,
+      contextWindow: 1_000_000,
+      updatedAt: 1,
+    },
   });
-}
+  const { container, used } = await ring(usage?.used, usage?.size);
+  const button = container.querySelector<HTMLButtonElement>(".acpmux-context-ring")!;
+  expect(used).toBeDefined();
+  expect(button.getAttribute("aria-disabled")).toBeNull();
+  expect(button.getAttribute("aria-label")).toBe(translate("picker.context", { percent: 40 }));
+});

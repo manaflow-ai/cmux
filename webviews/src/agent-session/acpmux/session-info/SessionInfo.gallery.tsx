@@ -1149,7 +1149,7 @@ const sharedRows = [
 ];
 /// A Claude Code chat with its /context breakdown, Context open and the long sections folded so the
 /// card shows whole. It compacts at 400k (its acpmux cap and /context agree), so Context reads the
-/// window /context names: the smaller of the two (usageStats.ts `compactingUsage`, #32665), never
+/// window /context names (usageStats.ts `compactingUsage`, #32665: its report wins over the cap), never
 /// the 200k cap of this file's other chat.
 const breakdownUsage: SessionUsageStats = { ...ownUsage, autocompactCap: 400_000 };
 const breakdownProps: Props = {

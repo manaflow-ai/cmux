@@ -116,6 +116,35 @@ test("keyboard focus opens the compact tooltip at once", async () => {
   expect(shown!.querySelector<HTMLProgressElement>(".acpmux-context-card-bar")!.value).toBe(23);
 });
 
+// cmux feedback: a 1M Claude chat read "/ 400K" with nothing saying why. The share stays of the
+// window it compacts at (Leo, 2026-11-02); the card names the model's window and the setting.
+test("a chat that compacts below its model's window names both windows and the setting", async () => {
+  const ring = await mount({ used: 339_900, size: 400_000, modelWindow: 1_000_000, compactSource: "settings" });
+  await act(async () => ring.focus());
+  await wait();
+  const line = card()!.querySelector(".acpmux-context-card-line")!.textContent!;
+  expect(line).toBe(translate("context.cardLine", { percent: 85, used: "339.9K", size: "400K" }));
+  expect(card()!.querySelector(".acpmux-context-card-compacts-at")!.textContent).toBe(
+    `${translate("context.compactsAt", { size: "400K", window: "1M" })} · ${translate("context.compactSetBy", { setting: "autoCompactWindow" })}`,
+  );
+});
+
+test("an unnamed source still names both windows", async () => {
+  const ring = await mount({ used: 339_900, size: 400_000, modelWindow: 1_000_000 });
+  await act(async () => ring.focus());
+  await wait();
+  expect(card()!.querySelector(".acpmux-context-card-compacts-at")!.textContent).toBe(
+    translate("context.compactsAt", { size: "400K", window: "1M" }),
+  );
+});
+
+test("a chat that compacts at its model's window shows one window", async () => {
+  const ring = await mount({ used: 339_900, size: 1_000_000 });
+  await act(async () => ring.focus());
+  await wait();
+  expect(card()!.querySelector(".acpmux-context-card-compacts-at")).toBeNull();
+});
+
 test("the compact card does not expose an inferred setup split", async () => {
   const ring = await mount({ used: 60_000, size: 200_000 });
   await act(async () => ring.focus());

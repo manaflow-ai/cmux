@@ -149,7 +149,7 @@ import { planUsedFraction } from "./usageLimits";
 import { contextBreakdown } from "./session-info/contextSectionModel";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { useComposerSettings } from "./composerSettings";
-import { compactingUsage } from "./usageStats";
+import { compactingUsage, type CompactSource } from "./usageStats";
 import {
   Menu,
   MenuButton,
@@ -2492,7 +2492,7 @@ export function LiveContextRing({
   ...props
 }: { summary: AcpmuxSnapshot["summary"] } & Omit<
   Parameters<typeof ContextRing>[0],
-  "used" | "size" | "setup" | "cacheExpiresAt" | "breakdown"
+  "used" | "size" | "modelWindow" | "compactSource" | "setup" | "cacheExpiresAt" | "breakdown"
 >) {
   const summary = useLiveSummary(drawn);
   const usage = compactingUsage(summary);
@@ -2501,6 +2501,8 @@ export function LiveContextRing({
       {...props}
       used={usage?.used}
       size={usage?.size}
+      modelWindow={usage?.modelWindow}
+      compactSource={usage?.compactSource}
       setup={usage?.setup}
       cacheExpiresAt={usage?.cacheExpiresAt}
       breakdown={summary?.contextBreakdown}
@@ -2513,6 +2515,8 @@ export function ContextRing({
   chat,
   used,
   size,
+  modelWindow,
+  compactSource,
   setup,
   cacheExpiresAt,
   now,
@@ -2525,7 +2529,11 @@ export function ContextRing({
   /// The chat the reading is of: a new chat's ring shows its value at once.
   chat?: string;
   used?: number;
+  /// The window the chat compacts at (`compactingUsage`).
   size?: number;
+  /// The model's window, when the chat compacts below it; the card names both.
+  modelWindow?: number;
+  compactSource?: CompactSource;
   /// Tokens the agent took before the conversation; the card splits it out when known.
   setup?: number;
   /// When the prompt cache lapses (unix ms, acpmux); the card counts down.
@@ -2758,6 +2766,8 @@ export function ContextRing({
             <ContextCardBody
               used={used}
               size={size}
+              modelWindow={modelWindow}
+              compactSource={compactSource}
               setup={setup}
               cacheExpiresAt={cacheExpiresAt}
               now={now}

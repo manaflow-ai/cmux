@@ -1300,7 +1300,11 @@ export type AcpmuxContextBreakdown = {
   /// Only when skills take context.
   skills?: { name: string; tokens: number }[];
   totalTokens: number;
+  /// The window Claude Code compacts at: the model's, or a lower `autoCompactWindow` /
+  /// `--autocompact` / `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.
   maxTokens: number;
+  /// What set `maxTokens`, Claude Code's word: `settings`, `env`, `auto`, `model-default`, ...
+  autocompactSource?: string;
 };
 
 /// A chat's plan usage limits from acpmux (claude_stdio `usage_limits`): `id` is `session` (5 hours),

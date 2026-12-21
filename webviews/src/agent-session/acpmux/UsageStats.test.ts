@@ -8,28 +8,74 @@ const stats = (over: Partial<SessionUsageStats> = {}): SessionUsageStats => ({
   ...over,
 });
 
-const usage = { used: 213_100, size: 1_000_000, setup: 9_000 };
-const claude = { family: "claude", usage, usageStats: stats() };
+const usage = { used: 339_900, size: 1_000_000, setup: 9_000 };
 
-test("a Claude 1M model window stays visible with a separate 400K autocompact cap", () => {
-  expect(compactingUsage(claude)).toBe(usage);
-  expect(compactingUsage({ ...claude, usage: { ...usage, size: 0 } })).toEqual({ ...usage, size: 400_000 });
-  expect(compactingUsage({ harness: "claude-work", usage, usageStats: stats() })).toBe(usage);
-  expect(compactingUsage({ usage, usageStats: stats({ launcher: "claude" }) })).toBe(usage);
+test("the context reads against the autocompact window, keeping the model's beside it (Leo: 400K, not 1M)", () => {
+  expect(compactingUsage({ usage, usageStats: stats() })).toEqual({ ...usage, size: 400_000, modelWindow: 1_000_000 });
 });
 
-test("other and unidentified harnesses retain their configured compaction window", () => {
-  const capped = { ...usage, size: 400_000 };
-  expect(compactingUsage({ ...claude, family: "codex", harness: "claude" })).toEqual(capped);
-  expect(compactingUsage({ usage, usageStats: stats() })).toEqual(capped);
+// Claude Code 2.1.353, `opus[1m]`: `get_context_usage` answers maxTokens 1000000 with nothing set,
+// 400000 with `"autocompactSource": "settings"` (autoCompactWindow, --autocompact) or `"env"`.
+test("Claude Code's /context window and its source are the reading, as /context reads it", () => {
+  expect(compactingUsage({ usage, contextBreakdown: { maxTokens: 400_000, autocompactSource: "settings" } })).toEqual({
+    ...usage,
+    size: 400_000,
+    modelWindow: 1_000_000,
+    compactSource: "settings",
+  });
+  expect(compactingUsage({ usage, contextBreakdown: { maxTokens: 400_000, autocompactSource: "env" } })).toEqual({
+    ...usage,
+    size: 400_000,
+    modelWindow: 1_000_000,
+    compactSource: "env",
+  });
+  // Claude Code's own window (or a word this pane does not know) names no setting.
+  for (const autocompactSource of ["auto", "model-default", "served", 7, undefined]) {
+    expect(compactingUsage({ usage, contextBreakdown: { maxTokens: 400_000, autocompactSource } })).toEqual({
+      ...usage,
+      size: 400_000,
+      modelWindow: 1_000_000,
+    });
+  }
 });
 
-test("a reopened Claude chat reads persisted context counts before a live usage event arrives", () => {
+// The verifier's finding 3: the ring read 34% of 1M, then 85% of 400K once a breakdown came. Now
+// a report replaces acpmux's own reading of the settings, whichever is smaller.
+test("Claude Code's report replaces acpmux's cap, so one chat never reads two windows", () => {
+  // Claude Code compacts at the model's 1M though acpmux read a 400K cap
+  // (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40, which Claude Code 2.1.353 does not apply to this window).
+  expect(compactingUsage({ usage, usageStats: stats(), contextBreakdown: { maxTokens: 1_000_000 } })).toBe(usage);
   expect(
-    compactingUsage({ family: "claude", usageStats: stats({ contextTokens: 160_000, contextWindow: 1_000_000 }) }),
-  ).toEqual({
+    compactingUsage({
+      usage,
+      usageStats: stats({ autocompactCap: 411_150 }),
+      contextBreakdown: { maxTokens: 400_000 },
+    }),
+  ).toEqual({ ...usage, size: 400_000, modelWindow: 1_000_000 });
+  expect(compactingUsage({ usage, usageStats: stats(), contextBreakdown: { maxTokens: 980_000 } })).toEqual({
+    ...usage,
+    size: 980_000,
+    modelWindow: 1_000_000,
+  });
+  // A report that is no number is no report: acpmux's cap stands.
+  for (const maxTokens of ["400000", 0, -1, NaN, Infinity, undefined]) {
+    expect(compactingUsage({ usage, usageStats: stats(), contextBreakdown: { maxTokens } })).toEqual({
+      ...usage,
+      size: 400_000,
+      modelWindow: 1_000_000,
+    });
+  }
+  // At or over the model's window: the model's, the same object.
+  for (const maxTokens of [1_000_000, 2_000_000]) {
+    expect(compactingUsage({ usage, contextBreakdown: { maxTokens } })).toBe(usage);
+  }
+});
+
+test("a reopened chat reads persisted context counts before a live usage event arrives", () => {
+  expect(compactingUsage({ usageStats: stats({ contextTokens: 160_000, contextWindow: 1_000_000 }) })).toEqual({
     used: 160_000,
-    size: 1_000_000,
+    size: 400_000,
+    modelWindow: 1_000_000,
   });
 });
 
@@ -44,7 +90,14 @@ test("a live reading, including zero after a reset, wins over older stored count
   const live = { used: 0, size: 200_000, setup: 0 };
   expect(
     compactingUsage({ usage: live, usageStats: stats({ contextTokens: 160_000, contextWindow: 1_000_000 }) }),
-  ).toBe(live);
+  ).toEqual({ ...live, size: 200_000 });
+});
+
+test("a model window not yet known takes the cap and names no model window", () => {
+  expect(compactingUsage({ usage: { used: 10_000, size: 0 }, usageStats: stats() })).toEqual({
+    used: 10_000,
+    size: 400_000,
+  });
 });
 
 test("missing or invalid source counts stay unknown instead of becoming a synthetic zero", () => {
@@ -55,7 +108,7 @@ test("missing or invalid source counts stay unknown instead of becoming a synthe
   expect(compactingUsage({ contextBreakdown: { maxTokens: 200_000 } })).toBeUndefined();
 });
 
-test("no smaller cap keeps the model's window and the original object", () => {
+test("no smaller cap keeps the model's window, the same object", () => {
   const usage = { used: 50_000, size: 200_000, setup: 9_000 };
   expect(compactingUsage({ usage, usageStats: stats() })).toBe(usage);
   expect(compactingUsage({ usage, usageStats: stats({ autocompact: "none", autocompactCap: undefined }) })).toBe(usage);
@@ -63,17 +116,4 @@ test("no smaller cap keeps the model's window and the original object", () => {
   expect(compactingUsage({ usage, usageStats: stats({ autocompactCap: undefined }) })).toBe(usage);
   expect(compactingUsage({ usage })).toBe(usage);
   expect(compactingUsage({ usageStats: stats() })).toBeUndefined();
-});
-
-test("Claude Code's explicit /context window takes precedence over compaction metadata", () => {
-  const contextBreakdown = { maxTokens: 400_000 };
-  expect(compactingUsage({ usage, contextBreakdown })).toEqual({ ...usage, size: 400_000 });
-  expect(compactingUsage({ ...claude, contextBreakdown, usageStats: stats({ autocompactCap: 411_150 }) })).toEqual({
-    ...usage,
-    size: 400_000,
-  });
-  expect(compactingUsage({ ...claude, contextBreakdown: { maxTokens: 980_000 } })).toEqual({ ...usage, size: 980_000 });
-  for (const maxTokens of [1_000_000, 2_000_000, "400000", 0, -1, NaN, Infinity]) {
-    expect(compactingUsage({ ...claude, contextBreakdown: { maxTokens } })).toBe(usage);
-  }
 });
