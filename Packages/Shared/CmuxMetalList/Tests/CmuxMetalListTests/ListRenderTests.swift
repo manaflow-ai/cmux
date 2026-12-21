@@ -126,6 +126,28 @@ func bestShift(_ a: [UInt8], _ b: [UInt8], width: Int, height: Int) -> String {
     return "dx=\(best.dx) dy=\(best.dy) mean=\(best.mean)"
 }
 
+/// Every glyph's pen in pixels, from the list's line and from the reference's own CTLine: which glyph a
+/// difference map points at, and whether the two lay it out alike.
+func printGlyphPens(_ presenter: GoldenRowPresenter, scale: CGFloat) {
+    let line = ListTextLine.make(GoldenRowPresenter.text, font: presenter.font, maxWidth: GoldenRowPresenter.textWidth,
+                                 fonts: ListFontRegistry())
+    let ours = line.glyphs.map { (Double(GoldenRowPresenter.textOrigin.x) + $0.x) * Double(scale) }
+    let attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): presenter.font]
+    let full = CTLineCreateWithAttributedString(NSAttributedString(string: GoldenRowPresenter.text, attributes: attributes))
+    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
+    let reference = CTLineCreateTruncatedLine(full, Double(GoldenRowPresenter.textWidth), .end, token) ?? full
+    var theirs: [Double] = []
+    for run in (CTLineGetGlyphRuns(reference) as? [CTRun]) ?? [] {
+        var positions = [CGPoint](repeating: .zero, count: CTRunGetGlyphCount(run))
+        CTRunGetPositions(run, CFRange(location: 0, length: positions.count), &positions)
+        theirs += positions.map { (Double(GoldenRowPresenter.textOrigin.x) + Double($0.x)) * Double(scale) }
+    }
+    for index in 0..<max(ours.count, theirs.count) {
+        let a = index < ours.count ? ours[index] : .nan, b = index < theirs.count ? theirs[index] : .nan
+        print("METALLIST-PEN @\(Int(scale))x \(index) ours=\(a) floor=\(a.rounded(.down)) frac=\(a - a.rounded(.down)) reference=\(b)")
+    }
+}
+
 /// The same row drawn by CoreGraphics and CoreText (the platform's own drawing), at `scale`.
 func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: Bool, quantize: Bool = true) -> CGImage {
     let width = Int(240 * scale), height = Int(44 * scale)
@@ -186,16 +208,22 @@ func goldenImage(_ name: String) -> CGImage? {
     return CGImageSourceCreateImageAtIndex(source, 0, nil)
 }
 
-/// The OS the golden images were made on (`Golden/golden.json`): text rasterization changes between OS releases,
-/// so a golden is compared only on the release that made it.
+/// The platform and OS release the golden images were made on (`Golden/golden.json`, `{"platform": "macOS",
+/// "osMajor": 27}`): text rasterization changes between releases, so a golden is compared only where it was made.
 func goldenMatchesThisOS() -> Bool {
     var url = URL(fileURLWithPath: #filePath)
     url.deleteLastPathComponent()
     url.appendPathComponent("Golden/golden.json")
     guard let data = try? Data(contentsOf: url),
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let platform = json["platform"] as? String,
           let major = json["osMajor"] as? Int else { return false }
-    return ProcessInfo.processInfo.operatingSystemVersion.majorVersion == major
+    #if os(macOS)
+    let here = "macOS"
+    #else
+    let here = "iOS"
+    #endif
+    return platform == here && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == major
 }
 
 @Suite struct ListRenderTests {
@@ -233,6 +261,7 @@ func goldenMatchesThisOS() -> Bool {
                 let unquantized = diff(pixels(metal), pixels(exact))
                 print("METALLIST-PIXELS \(name) against-unquantized mean=\(unquantized.mean) max=\(unquantized.max) over32=\(unquantized.over32)")
                 print("METALLIST-SHIFT \(name) \(bestShift(pixels(metal), pixels(reference), width: metal.width, height: metal.height))")
+                printGlyphPens(presenter, scale: scale)
             }
             #expect(result.mean < 1.0, "mean channel difference \(result.mean) at \(scale)x")
             #expect(result.over32 < 0.003, "\(result.over32) of pixels differ by more than 32/255 at \(scale)x")
