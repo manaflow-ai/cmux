@@ -18,7 +18,7 @@
 import { useId } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/Spinner";
 import { Button } from "../../../ui/Button";
-import { useRowState, useSettingsState, useStore } from "../context";
+import { deepEqual, useRowState, useSettingsSelector, useStore } from "../context";
 import type {
   IPhoneUseApproval,
   IPhoneUseCamera,
@@ -387,16 +387,17 @@ function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | unde
 
 export function IPhoneUseCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  const { host } = useSettingsState();
+  // Only iPhone Use's part of the host state: a write elsewhere on the page does not render the card.
+  const iphoneUse = useSettingsSelector((s) => s.host?.iphone_use, deepEqual);
   const mode = useRowState(IPHONE_USE_MODE);
-  const approvals = host?.iphone_use?.approvals ?? [];
+  const approvals = iphoneUse?.approvals ?? [];
   const forget = (phone: string) => void store.runAction("phone.approval.forget", { phone });
   return (
     <section className="group" data-card="iphone-use" data-iphone-mode-value={String(mode.value ?? "")}>
       <div className="rows">
         <ModePicker focused={focus === IPHONE_USE_MODE} />
         <ConnectionPicker focused={focus === IPHONE_USE_CONNECTION} />
-        <StatusRow status={host?.iphone_use?.status} disabled={!mode.connected} />
+        <StatusRow status={iphoneUse?.status} disabled={!mode.connected} />
         <Approvals approvals={approvals} forget={forget} disabled={!mode.connected} />
       </div>
     </section>
