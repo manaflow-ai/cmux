@@ -25,6 +25,8 @@ struct SidebarMetalRealRowTests {
 
         SidebarMetalList.force(list, true)
         let metal = try #require(list.metal, "the Metal list did not attach")
+        // The Metal view takes its viewport in its own layout pass, which the app's run loop runs after the attach.
+        subject.hostView.layoutSubtreeIfNeeded()
         metal.flush()
         let template = metal.template(for: row.key, in: list)
         let frame = list.frame(for: row)
@@ -37,7 +39,7 @@ struct SidebarMetalRealRowTests {
                                                                     fonts: ListFontRegistry()))
         compiler.compile(template, into: &builder)
         _ = metal.view.surface.renderImage()
-        print("METALREALROW compile rects=\(compiler.rects) texts=\(compiler.texts) pictures=\(compiler.pictures) spinners=\(compiler.spinners) dropped=\(compiler.dropped) list rows=\(metal.counters.rowsDrawn) texts=\(metal.counters.texts) pictures=\(metal.counters.pictures)")
+        print("METALREALROW compile rects=\(compiler.rects) texts=\(compiler.texts) pictures=\(compiler.pictures) spinners=\(compiler.spinners) dropped=\(compiler.dropped) viewport=\(metal.view.engine.viewportSize) clip=\(list.enclosingScrollView?.contentView.frame ?? .zero) visited=\(metal.view.engine.lastFrame.visitedRows) placed=\(metal.view.engine.lastFrame.rows.count) list rows=\(metal.counters.rowsDrawn) texts=\(metal.counters.texts) pictures=\(metal.counters.pictures)")
         #expect(compiler.texts > 0, "a mounted row's template compiles to no text")
         #expect(metal.counters.texts > 0, "the Metal list drew no row text")
     }
