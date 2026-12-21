@@ -36,7 +36,9 @@ describe("AccountUsageCells", () => {
   });
 
   test("no reading time, no line", () => {
-    const html = renderToStaticMarkup(<AccountUsageCells usage={{ windows: usage.windows }} nowMs={readAt + 2 * 3600_000} />);
+    const html = renderToStaticMarkup(
+      <AccountUsageCells usage={{ windows: usage.windows }} nowMs={readAt + 2 * 3600_000} />,
+    );
     expect(html).not.toContain("models-usage-updated");
   });
 });

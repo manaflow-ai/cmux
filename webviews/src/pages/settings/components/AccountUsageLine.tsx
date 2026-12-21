@@ -15,7 +15,8 @@ export function AccountUsageCells({ usage, nowMs }: { usage: AcpmuxUsageLimits |
   const cells = usageCells(usage?.windows as UsageWindow[] | undefined, now);
   if (!cells.length) return null;
   const at = readAt(usage);
-  const updated = at === undefined ? undefined : t("settingsWindow.models.usage.updated", readingTime(at, nowMs, locale()));
+  const updated =
+    at === undefined ? undefined : t("settingsWindow.models.usage.updated", readingTime(at, nowMs, locale()));
   const old = at !== undefined && nowMs - at >= OLD_READING_MS;
   return (
     <div className="models-usage-cells" data-old={old || undefined}>

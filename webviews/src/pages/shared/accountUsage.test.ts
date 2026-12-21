@@ -135,7 +135,9 @@ describe("usageOut", () => {
     ];
     expect(usageOut({ windows }, nowMs)).toBe(false);
   });
+});
 
+describe("reading time", () => {
   test("a reading's time: only a real one, the time of day today, the day too before today", () => {
     expect(readAt(undefined)).toBeUndefined();
     expect(readAt({ readAt: 0 })).toBeUndefined();
