@@ -425,6 +425,7 @@ inputs = [
   "scripts/cmux-next/build-web-bundles.sh",
   "tests/test_ci_compile_preflight.py",
 ]
+ignore = ["**/*.md"]
 run = "python3 -I tests/test_ci_compile_preflight.py"
 
 # Packages/Shared/CmuxAgentCursor is vendored verbatim from manaflow-ai/cmux-cua at CMUX_CUA_PINNED_SHA
@@ -577,6 +578,8 @@ job = "linux"
 timeout = 300
 title = "CI tooling guards (timing readout, repo variables, iOS fast verdict, proof record and UI proof, routed jobs, pair scope)"
 about = "the ci guard group's quick unit tests: the CI timing readout, the repository variable check, the iOS fast verdict, the proof record and UI proof verdict, routed job dependencies and pair-run attachment selection"
+# reads_diff = false: runs 10 pure-tree CI guard test scripts against the checked-out workflows and scripts.
+reads_diff = false
 inputs = [
   ".github/workflows/*",
   "scripts/ci/ci_timing_readout.py",
@@ -608,7 +611,11 @@ inputs = [
   "tests/test_ci_routed_jobs_check_needs.py",
   "scripts/ci/cmux_next_pair_e2e.py",
   "tests/test_cmux_next_pair_e2e_guards.py",
+  "scripts/ci/pr_router.py",
+  "scripts/ci/base_red_excuse.py",
+  "scripts/ci/cmux_next_pair_start_on_send.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 status=0
 python3 tests/test_ci_timing_readout.py || status=1
@@ -971,6 +978,7 @@ inputs = [
   "tests/test_ci_cache_restore_receipt.py",
   "tests/test_ci_pull_request_caches_are_read_only.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 tests/test_ci_cache_restore_receipt.py
 python3 scripts/check-test-determinism.py --roots tests/test_ci_cache_restore_receipt.py --strict
@@ -1149,6 +1157,7 @@ inputs = [
   "scripts/ci/swift-acpmux-protocol-allowlist.txt",
   "tests/test_check_swift_acpmux_protocol.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 rc=0
 # Red on a planted drifted method, pane method and param key, and on a stale allowlist entry.
@@ -1195,12 +1204,21 @@ inputs = [
   "cmux-tui/spec/*.json",
   "cmux-tui/crates/*/spec/*.json",
   "cmux-next-ios/rust/crates/*/*.json",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "cmux-tui/.cargo/**",
 ]
 ignore = [
   "cmux-tui/crates/cmux-api-compat/**/*.md",
 ]
 run = '''
 rc=0
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
@@ -1236,6 +1254,7 @@ inputs = [
   "scripts/ci/libc_windows_gnu.txt",
   "tests/test_ci_unix_only_on_windows.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
@@ -1274,6 +1293,7 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "cmux-tui/spec/resource-operations-v2.json",
 ]
+ignore = ["**/*.md"]
 run = "bash scripts/cmux-next/check-app-platform.sh"
 
 [step.mux]
@@ -1412,6 +1432,7 @@ inputs = [
   "scripts/ci/pr_merge_diff.py",
   "tests/test_ci_step_table.py",
 ]
+ignore = ["**/*.md"]
 run = 'python3 tests/test_ci_step_table.py'
 
 # ci-artifact-transport.yml's two halves. Its Python tests ran on every change to its list; its Worker half
@@ -1448,6 +1469,7 @@ inputs = [
   "scripts/ci/measure-r2-artifact-run.py",
   "tests/git_fixture_env.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 tests/test_node_product_cache.py
 python3 tests/test_lan_product_source.py
@@ -1634,6 +1656,7 @@ inputs = [
   "tests/git_fixture_env.py",
   "scripts/ci/new_red_only.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
@@ -1829,7 +1852,9 @@ inputs = [
   "tests/test_xcode_build_timeline.py",
   "tests/test_dev_landing_place.py",
   "tests/test_dev_build_stop.py",
+  "docs/ci/cmux-next-workflow-notes.md",
 ]
+ignore = [".github/*.md", "scripts/ci/*.md"]
 run = '''
 group() { awk -v g=checks-structure '/^\[/ { on = ($0 == "[" g "]"); next } on' scripts/ci/cmux-next-slow-checks.txt; }
 scripts/ci/new_red_only.sh "Checks job structure" -- bash -c "$(declare -f group); group | scripts/ci/run-checks-concurrently.sh"
@@ -2010,8 +2035,14 @@ inputs = [
   "webviews/src/diff/**",
   ".github/workflows/ci-web.yml",
   "scripts/ci/web_subareas.py",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt
 cd webviews
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -2625,6 +2656,7 @@ inputs = [
   "scripts/cmux-next/check_app_crate_licenses.py",
   "scripts/cmux-next/cargo-locks.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 # Every check runs after a red one, as the job's `!cancelled()` steps did.
 rc=0
@@ -3301,10 +3333,15 @@ inputs = [
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/playwright-apt-cache/**",
   ".github/workflows/ci-web.yml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
 python3 -I scripts/ci/web_subareas.py has agent_pane || exit 0
 root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 (cd webviews && flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile)
 cd cmux-tui
 # The last feat-cmux-next push's daemon-tests build (read only; a miss builds cold): its dependencies are acpmux's.
@@ -3442,6 +3479,7 @@ inputs = [
   "scripts/cmux-next/check-removed-ui.py",
   "tests/test_check_removed_ui.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 status=0
 python3 -I scripts/cmux-next/check-removed-ui.py || status=1
@@ -3484,6 +3522,7 @@ inputs = [
   ".github/workflows/cmux-next-web-lint.yml",
   "scripts/ci/fast_gate_webviews_checks.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 cd webviews
 if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] && git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
@@ -3565,6 +3604,7 @@ inputs = [
   "cmux-tui/crates/acpmux/spec/**",
   "scripts/ci/fast_gate_webviews_checks.py",
 ]
+ignore = ["webviews/**/*.md"]
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
@@ -3602,12 +3642,19 @@ inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
 ]
 run = '''
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0 CARGO_PROFILE_GATE_INCREMENTAL=false
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 cargo bench --profile gate -p acpmux --bench icount --locked -- check
 '''
 
@@ -3774,13 +3821,23 @@ inputs = [
   "cmux-tui/crates/cmux-tui-platform/src/process_resources/*",
   "cmux-tui/crates/cmux-unix-socket/*",
   "cmux-tui/crates/cmux-unix-socket/src/*",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "cmux-tui/.cargo/*",
+  ".cargo/*",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 -I tests/test_ci_daemon_pr_crate_steps.py
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 log="$(mktemp)"
 status=0
 # Each run must pass at least one test: a filter that matches nothing is red, as in the gate.
@@ -4639,16 +4696,26 @@ inputs = [
   "scripts/cmux-next/linux-exports/*.py",
   "scripts/cmux-next/settings-exports.txt",
   "scripts/ci/new_red_only.sh",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
 ]
+ignore = ["**/*.md"]
 run = '''
 status=0
 scripts/ci/new_red_only.sh "Settings export fresh" -- bash -c '
   rc=0; bash scripts/cmux-next/export-settings-linux.sh --check || rc=$?
   if [ "$rc" = 2 ]; then echo "::notice::the Linux settings export cannot decide; the Mac export decides"; exit 0; fi
   exit "$rc"' || status=1
+root="$PWD"
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/cmux-tui/target}"
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 scripts/ci/new_red_only.sh "Settings keys published" -- \
   bash -c 'cd cmux-tui && cargo test -p cmux-config --locked --test published_keys cmux_next_' || status=1
 exit "$status"
@@ -4817,11 +4884,15 @@ inputs = [
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -z "${GITHUB_BASE_REF:-}" ] || export CI_WARNINGS=soft
 status=0
 cargo fmt -p cmux-cloud-cli -p cmux-cloud-wire --check || status=1
@@ -4957,10 +5028,12 @@ if grep -rIil freestyle workers/cmux-vm/cli workers/cmux-vm/sdk --exclude-dir=ta
   echo "::error::the cmux VM clients must not name the upstream provider"
   status=1
 fi
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd workers/cmux-vm/cli
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -z "${GITHUB_BASE_REF:-}" ] || export CI_WARNINGS=soft
 if ! cargo fmt --all --check; then
   echo "::warning title=cmux-vm cli rustfmt::not rustfmt-clean; run cargo fmt --all in workers/cmux-vm/cli"
@@ -5019,12 +5092,17 @@ inputs = [
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
   "cmux-tui/crates/cmux-api-compat/**",
   "scripts/ci/ios_reliability_matrix.py",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 root="$PWD"
 out="${RUNNER_TEMP:-$CI_TOOLS}/matrix"
 mkdir -p "$out"
-export CARGO_TERM_COLOR=never
+export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-next-ios/rust
 rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal
 # Every suite, no early stop: the report decides what gates. The matrix cells time themselves, so they run one at a
@@ -5940,11 +6018,17 @@ inputs = [
   "cmux-tui/vendor/crossterm/**",
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 
+ignore = ["**/*.md"]
 run = '''
+root="$PWD"
+export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-next-ios/rust
-export CARGO_TERM_COLOR=never
 # Held while the tree has no such test (#73277 put the link back to the 11-22 code, from before #63083); it gates
 # again by itself once a replay brings the test back.
 if [ ! -f crates/cmux-mobile-link/tests/roaming_gate.rs ]; then
@@ -5974,9 +6058,16 @@ inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 python3 scripts/bench/phone-speed/check_lock.py
 export CARGO_TARGET_DIR="$PWD/scripts/bench/phone-speed/target"
 if [ -d "$CI_TOOLS/valgrind-root/usr/include" ]; then
