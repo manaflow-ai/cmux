@@ -28,7 +28,7 @@ struct SidebarMetalDragParityTests {
 
         /// The fixture's rows (`fixture`), or `nodes` instead.
         static func fixture(loose: Int = 24, edit: (String, inout SidebarWorkspace) -> Void = { _, _ in }) -> [SidebarNode] {
-            let ws = { (id: String) -> SidebarWorkspace in
+            func ws(_ id: String) -> SidebarWorkspace {
                 var workspace = SidebarWorkspace(id: WorkspaceID(id), title: id)
                 edit(id, &workspace)
                 return workspace
