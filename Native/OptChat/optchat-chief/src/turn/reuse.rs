@@ -130,6 +130,15 @@ impl Between {
         Self(TurnFold::after(after))
     }
 
+    pub(super) fn pending_after(&self) -> Option<u64> {
+        self.0
+            .reply_after()
+            .into_iter()
+            .chain(self.0.active_after())
+            .chain(self.0.terminal_after())
+            .min()
+    }
+
     fn notes(out: &mut Vec<Entry>, entries: Vec<Entry>) {
         for e in entries {
             out.push(match e.kind {

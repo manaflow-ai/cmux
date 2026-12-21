@@ -2005,7 +2005,7 @@ fn a_kept_report_read_failure_survives_the_next_question_before_its_retry() {
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
 }
 
-fn kept_report_on_final_page(restart_before_registration: bool) {
+fn held_final_page() -> (Harness, Input) {
     use serde_json::json;
     let base = default_script();
     let mut h = harness(Box::new(move |turn, blocks| {
@@ -2029,7 +2029,70 @@ fn kept_report_on_final_page(restart_before_registration: bool) {
         }
         h.brain.step(input);
     };
-    let log = h.agents.inner.lock().unwrap().events.clone();
+    (h, foreground)
+}
+
+#[test]
+fn a_slow_foreground_receipt_does_not_strand_an_advanced_background_cursor() {
+    let (mut h, mut foreground) = held_final_page();
+    let Input::TurnEnded { outcome, .. } = &mut foreground else {
+        unreachable!()
+    };
+    let kept = outcome.kept.as_mut().unwrap();
+    kept.context = Some(1_000_000);
+    let after = kept.after;
+    let session = kept.session.clone();
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    h.brain.step(Input::BetweenPrompts {
+        queued: None,
+        session: session.clone(),
+        after,
+        conversation: h.brain.state().conversation.clone(),
+        completed: None,
+    });
+    // A catch-up reader saved and posted the report before the older
+    // foreground receipt reached the brain. The first close raced work.
+    loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        if let Input::DrainingClosed {
+            after: advanced,
+            result: Ok(false),
+            ..
+        } = &input
+        {
+            assert!(*advanced > after);
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+    }
+    h.agents.inner.lock().unwrap().conditional_busy = false;
+    h.brain.step(foreground);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while !h.brain.is_idle()
+        || h.brain.next_timer().is_some()
+        || h.brain.state().moved_reports.contains_key(&session)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "foreground rearmed an obsolete cursor: {:?}",
+            h.brain.state().moved_reports
+        );
+        tick(&mut h);
+    }
+    h.settle_posts();
+    assert_eq!(posted(&h, "One early report."), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, vec![session]);
+}
+
+fn kept_report_on_final_page(restart_before_registration: bool) {
+    let (mut h, foreground) = held_final_page();
+    // Reconnect to the same daemon. The next prompt must get a fresh
+    // session ID even when the first report hasn't been retired yet.
+    let (log, specs, turn_over) = {
+        let old = h.agents.inner.lock().unwrap();
+        (old.events.clone(), old.specs.clone(), old.turn_over.clone())
+    };
     if restart_before_registration {
         assert!(
             h.chat.state("fold-background/s1").unwrap().is_some(),
@@ -2063,7 +2126,12 @@ fn kept_report_on_final_page(restart_before_registration: bool) {
         Arc::new(|_: &str| {}),
         chat,
     );
-    next.agents.inner.lock().unwrap().events = log;
+    {
+        let mut daemon = next.agents.inner.lock().unwrap();
+        daemon.events = log;
+        daemon.specs = specs;
+        daemon.turn_over = turn_over;
+    }
     next.connect();
     reported(&mut next, "One early report.");
     // Registration can race a scheduled orphan retry. The production

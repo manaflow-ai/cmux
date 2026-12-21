@@ -180,7 +180,13 @@ impl super::TurnFold {
         {
             self.routes.changes.push((self.last_seq, active));
         }
-        self.pi = self.routes.active(self.last_seq).then(Retry::default);
+        // Switching between Pi profiles is still the same turn. Keep
+        // progress, tool boundaries and unanswered retry markers intact.
+        if self.routes.active(self.last_seq) {
+            self.pi.get_or_insert_with(Retry::default);
+        } else {
+            self.pi = None;
+        }
     }
 
     pub(crate) fn profile_revision(&self) -> u64 {

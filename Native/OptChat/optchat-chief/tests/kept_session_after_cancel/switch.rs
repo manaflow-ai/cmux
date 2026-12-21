@@ -2989,3 +2989,88 @@ fn dequeue_with_receipt(crash: bool) {
     assert_eq!(posted(&h, "After removal 341."), 0);
     assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
 }
+
+#[test]
+fn a_partial_gap_page_keeps_pre_admission_text_exactly_once() {
+    for extra in 0..=3 {
+        lose_gap_page(extra);
+    }
+}
+
+fn lose_gap_page(extra: u64) {
+    let h = queued_reuse();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    let chunk = |text: &str| {
+        update(
+            "agent_message_chunk",
+            serde_json::json!({"content":{"type":"text","text":text}}),
+        )
+    };
+    h.agents.append_events("s1",vec![
+        chunk("Closed earlier update."),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"user_message","msg":{"promptId":"unrelated","text":"Look at the other list."}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"unrelated","turnId":"earlier"}}),
+        chunk("Apricot prefix "),
+    ]);
+    let cut = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq
+        + extra;
+    h.agents.append_events("s1",vec![
+        chunk("fig suffix."),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"earlier","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        chunk("New answer 508."),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
+    ]);
+    h.agents.hold(false);
+    let mut h = reopen(h, true);
+    h.agents.inner.lock().unwrap().fail_fold_after = Some(cut);
+    h.connect();
+    assert_eq!(optchat_chief::state::folded(&h.chat, "s1"), cut);
+    assert_eq!(posted(&h, "Apricot prefix"), 0);
+    let h = restart_at(h, true);
+    let log = h.log();
+    for expected in ["Closed earlier update.", "Apricot prefix fig suffix."] {
+        let count = log
+            .iter()
+            .filter(|(k, t)| k == "note" && t.contains("[between turns]") && t.contains(expected))
+            .count();
+        assert_eq!(
+            count,
+            1,
+            "{expected}: {:?}",
+            log.iter().rev().take(10).collect::<Vec<_>>()
+        );
+    }
+    // As with the intact replay, the continuation reads the admitted
+    // answer once and owns the only delivery to the question.
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 1);
+    let view = texts(&inner.prompts[0]).join("\n");
+    assert_eq!(view.matches("New answer 508.").count(), 1, "{view}");
+    drop(inner);
+    let owner = h.owner.lock().unwrap();
+    let question = owner
+        .messages
+        .iter()
+        .find(|m| {
+            m.parts
+                .iter()
+                .any(|p| matches!(p, Part::Text{text,..} if text=="two"))
+        })
+        .unwrap();
+    let mut replies = owner.ops.iter().filter_map(|(_, op)| match op {
+        Op::MessageSend { answers, parts, .. } if answers.contains(&question.id) => Some(parts),
+        _ => None,
+    });
+    assert!(
+        matches!(replies.next().map(|parts|parts.as_slice()),Some([Part::Text{text,..}]) if text=="answer 0")
+    );
+    assert!(replies.next().is_none());
+    drop(owner);
+    assert_eq!(posted(&h, "Apricot prefix"), 0);
+    assert_eq!(posted(&h, "fig suffix"), 0);
+}

@@ -800,7 +800,7 @@ impl Brain {
                     && r.live_contiguous != Some(seq)
                     && (seq > r.after.saturating_add(1) || r.unbound_notification)
                 {
-                    self.check_moved(session, r.after);
+                    self.check_moved(session);
                 }
             }
             return;
@@ -832,17 +832,16 @@ impl Brain {
         let Some(k) = self.kept.take() else { return };
         let reports = Reports::retiring(&k);
         let session = k.kept.session;
-        let after = k.kept.after;
         self.state.kept_session = None;
         self.state.kept_turn = None;
         self.state.moved_reports.insert(session.clone(), reports);
         self.save();
-        self.check_moved(&session, after);
+        self.check_moved(&session);
     }
 
     pub(super) fn read_background(&mut self, session: &str) {
-        if let Some(r) = self.state.moved_reports.get(session) {
-            self.check_moved(session, r.after);
+        if self.state.moved_reports.contains_key(session) {
+            self.check_moved(session);
             return;
         }
         let Some((after, read_after, conversation)) = self
@@ -920,7 +919,7 @@ impl Brain {
 
     /// The route can deliver an end or a reconnect while a read is
     /// outstanding. Coalesce them, but always read again in that case.
-    pub(super) fn check_moved(&mut self, session: &str, after: u64) {
+    pub(super) fn check_moved(&mut self, session: &str) {
         if self.state.orphans.iter().any(|o| o.session == session) {
             return;
         }
@@ -931,6 +930,10 @@ impl Brain {
             reports.again = true;
             return;
         }
+        // A foreground receipt may arrive after this reader advanced.
+        // Bind each read to the cursor that owns it now. A stale caller
+        // cursor would discard the callback and leave reading set forever.
+        let after = reports.after;
         reports.reading = true;
         let mut read_after = reports.asks_after.map_or(after, |cursor| cursor.min(after));
         // A process can start after its prompt was admitted. Read the
@@ -1031,8 +1034,7 @@ impl Brain {
             self.forget_report(session);
         } else if again && let Some(report) = self.state.moved_reports.get_mut(session) {
             report.again = false;
-            let cursor = report.after;
-            self.check_moved(session, cursor);
+            self.check_moved(session);
         }
     }
 
@@ -1050,10 +1052,10 @@ impl Brain {
             .moved_reports
             .iter()
             .filter(|(_, r)| r.retry_at.is_some_and(|at| at <= now))
-            .map(|(s, r)| (s.clone(), r.after))
+            .map(|(s, _)| s.clone())
             .collect();
-        for (session, after) in due {
-            self.check_moved(&session, after);
+        for session in due {
+            self.check_moved(&session);
         }
     }
 

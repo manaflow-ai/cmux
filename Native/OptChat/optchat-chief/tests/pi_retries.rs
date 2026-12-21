@@ -714,3 +714,46 @@ fn a_pi_warning_crash_before_the_brain_commits_cannot_recover_a_refused_live_fin
         "the refusal must survive purge: {durable:?}"
     );
 }
+
+fn pi_handoff_before_answer(tail: Vec<Value>) -> (String, String) {
+    let mut events = vec![
+        chunk("Checking now."),
+        update(
+            "tool_call",
+            json!({"toolCallId":"check","status":"in_progress","title":"Bash","rawInput":{"command":"date"}}),
+        ),
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"check","status":"completed","rawOutput":{"exit_code":0}}),
+        ),
+        json!({"dir":"mux","kind":"failover","msg":{"from":"preferred","to":"replacement"}}),
+    ];
+    events.extend(tail);
+    drive("pi-acp", events)
+}
+
+#[test]
+fn a_pi_to_pi_failover_does_not_promote_pre_tool_text() {
+    let (post, memory) = pi_handoff_before_answer(vec![]);
+    assert!(
+        post.contains("without an answer") && !post.contains("Checking now."),
+        "{post}"
+    );
+    assert_eq!(memory.matches("date").count(), 1, "{memory}");
+}
+
+#[test]
+fn a_pi_to_pi_failover_accepts_the_replacement_answer() {
+    let (post, _) = pi_handoff_before_answer(vec![chunk("The report was filed.")]);
+    assert_eq!(post, "The report was filed.");
+}
+
+#[test]
+fn a_pi_to_pi_failover_does_not_forget_an_unanswered_retry() {
+    let mut events = exhausted();
+    events
+        .push(json!({"dir":"mux","kind":"failover","msg":{"from":"preferred","to":"replacement"}}));
+    let (post, memory) = drive("pi-acp", events);
+    assert!(post.contains("Pi") && post.contains("no answer"), "{post}");
+    assert!(!memory.contains(START));
+}

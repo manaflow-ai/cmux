@@ -157,9 +157,7 @@ impl Brain {
             AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
             AgentEvent::MovedProcessEnded(session) => {
-                if let Some(r) = self.state.moved_reports.get(&session) {
-                    self.check_moved(&session, r.after);
-                }
+                self.check_moved(&session);
             }
             AgentEvent::BackgroundTurn {
                 session_id,
@@ -221,8 +219,8 @@ impl Brain {
                 if self.follows(&session_id) {
                     // Permission events carry no prompt id. Replay the same
                     // journal boundary as the report before answering one.
-                    if let Some(r) = self.state.moved_reports.get(&session_id) {
-                        self.check_moved(&session_id, r.after);
+                    if self.state.moved_reports.contains_key(&session_id) {
+                        self.check_moved(&session_id);
                         return;
                     }
                     if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session_id)
@@ -982,7 +980,7 @@ impl Brain {
                         }
                         reports.after = reports.after.min(after);
                         reports.drain_idle |= cursor.ordinary;
-                        follow.push((orphan.session.clone(), reports.after));
+                        follow.push(orphan.session.clone());
                         gone.extend(crate::state::hand_off_fold(&orphan.session));
                     } else {
                         gone.extend(crate::state::forget_fold(&orphan.session));
@@ -1102,8 +1100,8 @@ impl Brain {
         if failed_reply {
             self.flush_outbox();
         }
-        for (session, after) in follow {
-            self.check_moved(&session, after);
+        for session in follow {
+            self.check_moved(&session);
         }
         // Adoption can itself encounter a fatal write failure. Save
         // the remaining sessions before asking the host to reopen.

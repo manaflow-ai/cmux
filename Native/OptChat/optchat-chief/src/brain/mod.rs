@@ -2361,10 +2361,9 @@ impl Brain {
                         reports.queued_scan = Some(prompt);
                         reports.queued_from = Some(after);
                     }
-                    let cursor = reports.after;
                     self.state.moved_reports.insert(session.clone(), reports);
                     self.save();
-                    self.check_moved(&session, cursor);
+                    self.check_moved(&session);
                 }
             }
             Input::EarlierWork {
@@ -2399,8 +2398,7 @@ impl Brain {
                     && reports.wait_for_prompt
                 {
                     reports.wait_for_prompt = false;
-                    let after = reports.after;
-                    self.check_moved(&session, after);
+                    self.check_moved(&session);
                 }
             }
             Input::DrainingClosed {

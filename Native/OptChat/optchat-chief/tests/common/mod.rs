@@ -645,6 +645,8 @@ pub struct Agents {
     pub lose_always: bool,
     /// `events` fails with this error while set.
     pub events_error: Option<String>,
+    /// Commit a prefix in the orphan fold before the next page fails.
+    pub fail_fold_after: Option<u64>,
     pub failed_event_reads: usize,
     pub history_reads: Vec<(String, u64)>,
     /// Sessions whose turn was cancelled, in order.
@@ -1158,6 +1160,26 @@ impl AgentPort for FakeAgents {
             .finished_output
             .get(&(session.into(), start, path.into()))
             .cloned()
+    }
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        pass: optchat_chief::acpmux::HistoryPass,
+        progress: &mut optchat_chief::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut optchat_chief::fold::TurnFold, &[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        let events = self.events(session, after)?;
+        let cut = self.inner.lock().unwrap().fail_fold_after;
+        if matches!(pass, optchat_chief::acpmux::HistoryPass::Fold)
+            && let Some(cut) = cut
+        {
+            let n = events.partition_point(|e| e.seq <= cut);
+            visit(progress, &events[..n]);
+            return Err("events: lost the next recovery page".to_owned());
+        }
+        visit(progress, &events);
+        Ok(())
     }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         let successor = {

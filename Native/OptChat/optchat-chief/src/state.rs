@@ -73,6 +73,12 @@ pub(crate) fn reply_key(session: &str) -> String {
     format!("fold-reply/{session}")
 }
 
+/// Replay only the unfinished history note before a queued admission.
+/// It must never be published as a draft for the foreground prompt.
+pub(crate) fn between_key(session: &str) -> String {
+    format!("fold-between/{session}")
+}
+
 pub(crate) fn draft_key(session: &str) -> String {
     format!("fold-draft/{session}")
 }
@@ -108,7 +114,7 @@ pub(crate) fn pending_profile_key(session: &str) -> String {
     format!("fold-pending-profile/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 13] {
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 14] {
     [
         (fold_key(session), None),
         (pi_key(session), None),
@@ -119,6 +125,7 @@ pub(crate) fn forget_fold(session: &str) -> [StateWrite; 13] {
         (observed_work_key(session), None),
         (completed_key(session), None),
         (reply_key(session), None),
+        (between_key(session), None),
         (partial_key(session), None),
         (draft_key(session), None),
         (moved_key(session), None),

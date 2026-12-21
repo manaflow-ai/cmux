@@ -861,12 +861,11 @@ impl Brain {
                 // without a background_turn until it finishes. Register
                 // the reader before the old session can be released.
                 let session = k.kept.session.clone();
-                let after = k.kept.after;
                 let mut reports = super::MovedReports::retiring(k);
                 reports.wait_for_prompt = true;
                 self.state.moved_reports.insert(session.clone(), reports);
                 self.save();
-                self.check_moved(&session, after);
+                self.check_moved(&session);
                 Some(turn::Retiring::new(session, Some(self.tx.clone())))
             }
             _ => stale.map(|session| turn::Retiring::new(session, None)),
@@ -3599,7 +3598,7 @@ impl Brain {
             // Foreground receipt recovery must commit before the
             // follower can close this session.
             if outcome.orphan.is_none() {
-                self.check_moved(&kept.session, kept.after);
+                self.check_moved(&kept.session);
             }
             return;
         }
