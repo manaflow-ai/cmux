@@ -1461,3 +1461,49 @@ fn w7a_chat_state_shows_the_messages_a_chat_s_claude_code_holds() {
     prompt(json!({"state": "dropped", "message_uuid": "m-1", "outcome": "expired"}));
     state_until(&|held| held == &json!([]));
 }
+
+#[test]
+fn chat_read_tail_returns_the_latest_items_and_a_forward_cursor() {
+    let daemon = machine("chat-tail");
+    let workspace = workspace(&daemon);
+    let target = chat(&daemon, Some(&workspace));
+    let read = |flags: &[&str]| {
+        let mut args = vec!["read", target.as_str()];
+        args.extend_from_slice(flags);
+        let (code, page) = agents_chat(&daemon, None, &args);
+        assert_eq!(code, Some(0), "{page}");
+        page
+    };
+    let mut person = Acp::connect(&daemon);
+    let mut prompt = |text: &str| {
+        let result = person.call(
+            "session/prompt",
+            json!({"sessionId": target, "prompt": [{"type": "text", "text": text}]}),
+        );
+        assert!(result.get("error").is_none(), "{result}");
+    };
+    for n in 1..=18 {
+        prompt(&format!("batch {n}"));
+    }
+    // One answer spans two pages of events. Its first chunk and id must survive the join.
+    prompt("chunks: 550");
+    let first = read(&[]);
+    assert_eq!(first["items"][0]["text"], "batch 1");
+    assert_eq!(first["has_more"], true);
+
+    let latest = read(&["--tail", "--limit", "3"]);
+    let items = latest["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["text"], "chunks: 550");
+    assert_eq!(items[1]["text"], (0..550).map(|n| format!("w{n} ")).collect::<String>());
+    assert_eq!(items[2]["role"], "turn_end");
+    assert_eq!(latest["older_not_read"], true);
+    assert_eq!(latest["has_more"], false);
+
+    prompt("one more");
+    let next = read(&["--after", &latest["next_after"].to_string()]);
+    assert_eq!(next["items"][0]["text"], "one more");
+    let (code, error) = agents_chat(&daemon, None, &["read", &target, "--after=0", "--tail"]);
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(error_of(&error)["code"], "usage.invalid");
+}
