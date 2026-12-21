@@ -260,6 +260,9 @@ targets:
     platform: iOS
     sources:
       - App
+      # The Live Activity's button intents, also compiled into its widget extension so
+      # `Button(intent:)` there names the same types the app performs.
+      - SurfaceIntents
       - path: ../AppIcon.icon
         buildPhase: resources
       # Settings > Appearance > App Icon's alternate icons (AppIconChoice.swift), each pinned to one
@@ -300,6 +303,9 @@ targets:
       - package: CmuxMobileKit
         product: CmuxMobileChief
       - package: CmuxChiefVoiceCore
+      # The Live Activity's snapshot, plan and actions (shared with its widget extension).
+      - package: CmuxMobileKit
+        product: CmuxMobileSurfaces
       # Long-press view of every cmux notification (verify/rich-push.md).
       - target: CmuxMobileNotificationContent
       # Opens sealed pushes (verify/notifications-trust.md).
