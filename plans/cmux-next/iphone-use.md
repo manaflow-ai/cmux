@@ -52,7 +52,7 @@ default when it is one of them, else the call asks which), `observe` (an acting 
    render `ip_*` calls with their screenshots (`webviews/.../computerUseCalls.ts` beside `cu_`).
 5. **Backends**: simulators through SimulatorKit HID (exists) and a new accessibility tree from CoreSimulator's
    private accessibility bridge (`AccessibilityPlatformTranslation`, as idb does). Real phones through
-   `IPhoneDeviceDriver` (`CmuxNextPhone/IPhoneDeviceDriver.swift`), three drivers built side by side:
+   `IPhoneDeviceDriver` (`CmuxNextPhone/IPhoneDeviceDriver.swift`; registry: `IPhoneDriverRegistry.swift`), three drivers built side by side:
    - **xctest**: a UI-test runner app cmux installs on a phone in Developer Mode; XCTest's event synthesis
      (`XCUIDevice`, `XCSynthesizedEventRecord`) for touches and keys, `XCUIScreen` for screenshots, the
      snapshot API for the tree; the Mac talks to it over USB (usbmux / CoreDevice tunnel).

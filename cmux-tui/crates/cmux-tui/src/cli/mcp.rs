@@ -38,6 +38,7 @@ mod customize_library_tool;
 mod customize_tools;
 mod device_tools;
 mod exec_listing;
+mod history_text;
 mod iphone_screen;
 mod iphone_target;
 mod iphone_tools;
@@ -86,6 +87,7 @@ use super::command::RequestPlan;
 use super::{GlobalArgs, OutputMode};
 use action_tools::ActionTool;
 use code_mode::computer_use::TERMINAL_AGENT_ENV;
+use history_text::history_text;
 use transport::Prefix;
 pub(super) use transport::{CallFailure, FailureKind};
 
@@ -798,29 +800,6 @@ fn list_tools(global: GlobalArgs) -> i32 {
 fn typed_key(call: &v2_tools::CallPlan) -> Option<(Option<String>, String)> {
     let terminal = call.plan.params.get("terminal")?.as_str()?;
     Some((call.session.clone(), terminal.to_owned()))
-}
-
-/// A history answer's rows as one `text` of lines (`{start, next, text}`): each unstyled
-/// row is one run, so the row's text is its runs joined.
-fn history_text(mut value: Value) -> Value {
-    let Some(rows) = value.get("rows").and_then(Value::as_array) else { return value };
-    let text = rows
-        .iter()
-        .map(|row| {
-            row.get("runs")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|run| run.get("text").and_then(Value::as_str))
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if let Some(object) = value.as_object_mut() {
-        object.remove("rows");
-        object.insert("text".into(), json!(text));
-    }
-    value
 }
 
 /// The stdio JSON-RPC server: one request per line, answered in order, but for a proxied

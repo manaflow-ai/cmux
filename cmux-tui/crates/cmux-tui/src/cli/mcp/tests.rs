@@ -1796,7 +1796,6 @@ fn render_shows_a_page_in_the_chat_without_reaching_an_owner() {
 
 mod agent_events;
 mod agent_wait;
-
 mod caller_scope;
 mod catalog;
 mod cloud_agent_tools;
