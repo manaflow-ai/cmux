@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Pure core of the cmux overlay transport: datagram classes, STUN, relay frames, probes and the path selector"
+autotests = false
 
 [features]
 default = ["hub-seal"]
@@ -34,3 +35,19 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "hub_scoreboard"
+path = "tests/hub_scoreboard.rs"
+
+[[test]]
+name = "hub_vectors"
+path = "tests/hub_vectors.rs"
+
+[[test]]
+name = "wire_lockstep"
+path = "tests/wire_lockstep.rs"

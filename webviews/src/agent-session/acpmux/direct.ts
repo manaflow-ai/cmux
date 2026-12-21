@@ -15289,13 +15289,22 @@ export class AcpmuxDirectClient {
     const rows = await this.harnessHealthRows(options);
     return rows.find((row) => (row as { id?: unknown } | null)?.id === id);
   }
+  private inFlightHarnessHealth?: Promise<unknown[]>;
   /// All health rows (last check unless `refresh`); picker shows signed-out (cx-ae9eb).
   async harnessHealthRows(options: { refresh?: boolean; rescan?: boolean } = {}): Promise<unknown[]> {
-    const reply = await this.request("_acpmux/harness/health", {
+    const coalesce = !options.refresh && !options.rescan;
+    if (coalesce && this.inFlightHarnessHealth) return this.inFlightHarnessHealth;
+    const read = this.request("_acpmux/harness/health", {
       ...(options.refresh ? { refresh: true } : {}),
       ...(options.rescan ? { rescan: true } : {}),
-    });
-    return Array.isArray(reply?.harnesses) ? reply.harnesses : [];
+    }).then((reply) => (Array.isArray(reply?.harnesses) ? reply.harnesses : []));
+    if (!coalesce) return read;
+    this.inFlightHarnessHealth = read;
+    try {
+      return await read;
+    } finally {
+      if (this.inFlightHarnessHealth === read) this.inFlightHarnessHealth = undefined;
+    }
   }
   /// `_acpmux/forum/rules` (hq#2570).
   async forumRules(): Promise<unknown> {
@@ -15393,6 +15402,15 @@ export class AcpmuxDirectClient {
   /// acpmux restarts the harness and resumes the same agent session: now if idle, else after the turn.
   async setChatRoute(sessionId: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
+  }
+  /// Forks an active chat live onto another account route when its conversation lives in a
+  /// separate account home (e.g. Antigravity or Claude isolated homes) and cannot resume in place.
+  async forkToAccount(sessionId: string, routeId: string | null): Promise<string> {
+    if (!this.canFork || !sessionId || this.actingSessionId !== sessionId) {
+      // l10n-allow: composer's promise only; never shown.
+      throw new Error("chat cannot fork");
+    }
+    return this.forkTo({ routeId });
   }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
   /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
@@ -17544,7 +17562,7 @@ export class AcpmuxDirectClient {
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened
   /// another chat meanwhile (fork taken back), so the composer keeps the message.
-  async forkTo(target: { harness: string; model?: string }): Promise<string> {
+  async forkTo(target: { harness?: string; model?: string; routeId?: string | null }): Promise<string> {
     const sessionId = this.actingSessionId;
     // l10n-allow: composer's promise only; never shown.
     if (!this.canFork || !sessionId) throw new Error("chat cannot fork");
@@ -17563,8 +17581,9 @@ export class AcpmuxDirectClient {
       const result = await this.request(FORK_OP, {
         sessionId,
         live: true,
-        harness: target.harness,
+        ...(target.harness ? { harness: target.harness } : {}),
         ...(target.model ? { model: target.model } : {}),
+        ...(target.routeId !== undefined ? { routeId: target.routeId } : {}),
         ...this.forkRequestId(),
         cancelToken,
       });

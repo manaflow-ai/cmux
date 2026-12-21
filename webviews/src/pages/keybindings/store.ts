@@ -140,13 +140,18 @@ export class KeybindingsStore {
     if (!this.client || this.started) return;
     this.started = true;
     try {
-      await this.tolerate(() => this.client!.subscribe(KeybindingOps.changed, () => void this.reload()));
-      await this.tolerate(() =>
-        this.client!.subscribe<RecordedEvent>(KeybindingOps.recorded, (event) => this.onRecorded(event)),
-      );
-      this.stops.push(
-        await subscribePageStreams(this.client, { onConnection: (connected) => this.onConnection(connected) }),
-      );
+      await Promise.all([
+        this.tolerate(() => this.client!.subscribe(KeybindingOps.changed, () => void this.reload())),
+        this.tolerate(() =>
+          this.client!.subscribe<RecordedEvent>(KeybindingOps.recorded, (event) => this.onRecorded(event)),
+        ),
+        subscribePageStreams(this.client, { onConnection: (connected) => this.onConnection(connected) }).then(
+          (stop) => {
+            if (this.started) this.stops.push(stop);
+            else stop();
+          },
+        ),
+      ]);
     } catch (error) {
       this.set({ loading: false, ...failure(error) });
       return;
