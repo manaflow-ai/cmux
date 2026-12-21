@@ -4,6 +4,8 @@
 # (the bash32-syntax job) so the step-table linux job and land gates run it directly.
 [step.bash32-parse]
 job = "linux"
+# reads_diff = false: pure-tree --every GNU bash 3.2.57 syntax check across **/*.sh; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 land_gate = true
 pr_scope = false
