@@ -1,6 +1,8 @@
+import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 @testable import CmuxNextAgentPane
+import CoreText
 import Foundation
 import Testing
 
@@ -95,6 +97,40 @@ struct AgentPaneMetalParityTests {
         #expect(!fading.isEmpty && fading.allSatisfy { $0.color != ink })
         #expect(Set(fading.map(\.color)).count >= 3)
         #expect(glyphs.filter { $0.x < edge - 40 }.allSatisfy { $0.color == ink })
+    }
+
+    /// A wrapped Shell line hangs under its start (`.cv-line`: `padding-inline-start: 2ch; text-indent: -2ch`): its
+    /// next rows start two `0`s in (verify on ea00197: Metal's continuation rows had no indent).
+    @Test func aWrappedShellLineHangs() throws {
+        let long = String(repeating: "warning: unused variable in the transcript layout ", count: 12)
+        let records = AgentPaneMetalShellTests.shellTurn(output: long, opened: ["crun-1"])
+        let blocks = Self.laid([try #require(records.items.first { $0.id == "crun-1" })])
+        let lines = try #require(blocks.dropFirst().first).lines
+        #expect(lines.count > 2)
+        let ch = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(
+            string: "00", attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)])), nil, nil, nil))
+        #expect(abs(lines[1].origin.x - lines[0].origin.x - ch) < 0.5)
+        #expect(lines.dropFirst().allSatisfy { $0.origin.x == lines[1].origin.x })
+    }
+
+    /// A Shell flag is an attribute (shellHighlight.ts, ANSI slot 3: the constants' yellow), not a keyword's pink.
+    @Test func aShellFlagIsYellow() throws {
+        let update: [String: Any] = [
+            "sessionUpdate": "tool_call", "toolCallId": "run-1", "kind": "execute", "status": "completed",
+            "rawInput": ["command": "grep -e x | head"],
+            "content": [["type": "content", "content": ["type": "text", "text": "x"]]],
+        ]
+        var records = AgentPaneMetalRecords(opened: ["crun-1"])
+        _ = records.take(["seq": 3, "dir": "agent", "kind": "session_update", "msg": ["params": ["update": update]]])
+        let head = try #require(Self.laid([try #require(records.items.first { $0.id == "crun-1" })]).first)
+        let constant = try #require(Self.laid([TranscriptItem(id: "a1", role: .assistant, kind: .text,
+                                                              string: "```rust\ntrue\n```\n")])
+            .first { $0.text.contains("true") }?.glyphs.first).color
+        // The command's line: `$ grep -e x | head`, one glyph a character.
+        let command = head.glyphs.filter { abs($0.y - (head.glyphs.last?.y ?? 0)) < 1 }.sorted { $0.x < $1.x }
+        #expect(command.count == 18)
+        #expect(command[7].color == constant && command[8].color == constant) // `-e`
+        #expect(command[12].color != constant) // `|`, an operator: a keyword
     }
 
     /// The row's left edge: inset + lead, reaching 8 further out under 297.5 of content (`--cv-lead-outset`): a 327

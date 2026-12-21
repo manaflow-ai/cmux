@@ -258,12 +258,15 @@ public final class AgentPaneMetalDebug {
         out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {
             .object(["after_window_shown": .number(Double($0.shown)), "after_launch": .number(Double($0.launched))])
         })
-        // The first frame at the reader's kept place, and the first that drew nothing after content showed (-1: none).
+        // The first frame at the reader's kept place; the longest the half showed nothing on screen once its page drew
+        // (ms, -1: none), and what it was then.
         out["first_place_ms"] = .array(AgentPaneMetalSide.placeMarks.map { .number(Double($0.atPlace ?? -1)) })
         out["blank_frame_ms"] = .array(AgentPaneMetalSide.placeMarks.map { .number(Double($0.blank ?? -1)) })
         out["blank_why"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.why ?? "") })
         // How each pane's place was decided: its row, the anchor's record, or the bottom when the row never came.
         out["place_how"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.how ?? "") })
+        // Since each pane's last seed, ms: its tail (memory, disk, none), the reset, the page drawing, the place, the frame.
+        out["place_steps"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.steps.joined(separator: ", ")) })
         if let screen, screen.window.isVisible {
             let frame = screen.window.frame
             out["window"] = .object([
