@@ -26,7 +26,10 @@ subclass = re.compile(r"\b(?:class|actor)\s+\w+\s*(?:<[^>]*>)?\s*:\s*(?:[\w.]+\s
 allow = re.compile(r"//\s*webview-allow:\s*\S")
 failures = []
 for path in sorted(sources.rglob("*.swift")):
-    lines = path.read_text(encoding="utf-8").splitlines()
+    raw = path.read_bytes()
+    if b"WKWebView" not in raw:
+        continue
+    lines = raw.decode("utf-8").splitlines()
     for index, line in enumerate(lines):
         code = line.split("//", 1)[0]
         if not (made.search(code) or subclass.search(code)):

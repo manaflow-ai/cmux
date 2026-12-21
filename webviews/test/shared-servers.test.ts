@@ -8,10 +8,14 @@
 // (a bare `bun test` of this file has no pools, so its one test skips).
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
-type Stats = { chromium: { asks: number; started: number }; lent: number };
+type Stats = {
+  chromium: { asks: number; started: number };
+  webkit: { asks: number; started: number };
+  lent: number;
+};
 
 await requireBrowserLane("shared-servers.test.ts", async () => {
   /** run-webviews-tests.sh exports CMUX_WEB_TEST_TIMEOUT_MS to every file it runs. */
@@ -82,6 +86,18 @@ await requireBrowserLane("shared-servers.test.ts", async () => {
         await theirTab.goto(`http://127.0.0.1:${port}/`, { waitUntil: "commit" });
         expect(await theirTab.evaluate(() => localStorage.getItem("shared-servers"))).toBeNull();
         await after.close();
+
+        // WebKit launches pool and reuse the same way Chromium launches do.
+        const wkOne = await webkit.launch({ headless: true });
+        expect(wkOne.contexts()).toEqual([]);
+        await wkOne.close();
+        const wkLent = await returned();
+        const wkTwo = await webkit.launch({ headless: true });
+        expect((await stats()).webkit.started, "a returned WebKit browser was started again, not lent").toBe(
+          wkLent.webkit.started,
+        );
+        expect(wkTwo.contexts()).toEqual([]);
+        await wkTwo.close();
 
         // A launch with flags of its own (BeginFrame control) still gets a browser of its own.
         const asked = (await stats()).chromium.asks;

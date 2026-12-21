@@ -70,8 +70,18 @@ export type Splice = {
 /// Scripts written without spaces between words: no space goes next to them.
 const unspaced =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}、。，．！？「」『』（）]/u;
-const startsWord = (text: string) => /^[^\s.,;:!?)\]}'"’”]/u.test(text) && !unspaced.test(text[0] ?? "");
-const endsWord = (text: string) => /[^\s([{<"'‘“/\\@#-]$/u.test(text) && !unspaced.test(text.at(-1) ?? "");
+const STARTS_WORD_RE = /^[^\s.,;:!?)\]}'"’”]/u;
+const ENDS_WORD_RE = /[^\s([{<"'‘“/\\@#-]$/u;
+const LEAD_WS_U_RE = /^\s+/u;
+const FIRST_WS_U_RE = /^\s/u;
+const LAST_WORD_RE = /[\p{L}\p{N}]+$/u;
+const LEAD_WORD_RE = /^[\p{L}\p{N}]+/u;
+const WS_SPLIT_U_RE = /\s+/u;
+const ANY_WS_U_RE = /\s/u;
+const NON_WORD_RE = /[^\p{L}\p{N}]/gu;
+
+const startsWord = (text: string) => text.length > 0 && STARTS_WORD_RE.test(text) && !unspaced.test(text[0]!);
+const endsWord = (text: string) => text.length > 0 && ENDS_WORD_RE.test(text) && !unspaced.test(text[text.length - 1]!);
 const wordChar = /[\p{L}\p{N}]/u;
 
 /// Starts a session at the prompt's selection. The selection is replaced, like system dictation.
@@ -80,6 +90,7 @@ export function anchorAt(prompt: PromptState, handed = ""): DictationAnchor {
   const end = Math.max(prompt.selectionStart, prompt.selectionEnd);
   const before = prompt.value.slice(0, start);
   const after = prompt.value.slice(end);
+  const tailWord = handed ? lastWord(handed) : "";
   return {
     start,
     length: 0,
@@ -88,7 +99,7 @@ export function anchorAt(prompt: PromptState, handed = ""): DictationAnchor {
     handed,
     seen: handed,
     tail: 0,
-    continues: !!handed && !!lastWord(handed) && before.endsWith(lastWord(handed)),
+    continues: Boolean(tailWord) && before.endsWith(tailWord),
     leadingSpace: endsWord(before),
     trailingSpace: startsWord(after),
   };
@@ -111,7 +122,7 @@ export function applyDictation(
     anchor = moved(anchor, prompt.value) ?? handOver(anchor, prompt);
   }
   const { rest, glued } = remainder(update.text, anchor);
-  const own = glued ? rest : rest.replace(/^\s+/u, "");
+  const own = glued ? rest : rest.replace(LEAD_WS_U_RE, "");
   const keep = { selectionStart: prompt.selectionStart, selectionEnd: prompt.selectionEnd };
   // A cancel drops the text; a session that ends with no words (denied, failed, or nothing new
   // after the user took the words over) leaves the prompt and its selection alone.
@@ -136,7 +147,7 @@ export function applyDictation(
     };
   }
   // After a spaced word: a space before a word, and before another script when the engine put one there.
-  const spaced = startsWord(own) || (/^\s/u.test(rest) && unspaced.test(own[0] ?? ""));
+  const spaced = startsWord(own) || (FIRST_WS_U_RE.test(rest) && own.length > 0 && unspaced.test(own[0]!));
   const lead = own && !glued && anchor.leadingSpace && spaced ? " " : "";
   const trail = own && anchor.trailingSpace && endsWord(own) ? " " : "";
   const inserted = lead + own + trail;
@@ -160,11 +171,14 @@ export function applyDictation(
   };
 }
 
-const lastWord = (text: string) => /[\p{L}\p{N}]+$/u.exec(text)?.[0] ?? "";
-const words = (text: string) => text.trim().split(/\s+/u).filter(Boolean);
+const lastWord = (text: string) => LAST_WORD_RE.exec(text)?.[0] ?? "";
+function words(text: string): string[] {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(WS_SPLIT_U_RE) : [];
+}
 
 /// A word as the engine might respell it: case, punctuation and spacing aside.
-const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const plain = (text: string) => text.toLowerCase().replace(NON_WORD_RE, "");
 
 /// The session text past what the user took over. A word the engine was still spelling when they
 /// took it continues it (`glued`) if they left that word as it was, and is dropped if they changed
@@ -180,10 +194,10 @@ function remainder(text: string, anchor: DictationAnchor): { rest: string; glued
     // Scripts without spaces have no half-spelled words: what follows is new.
     const midWord = wordChar.test(last) && wordChar.test(next) && !unspaced.test(last) && !unspaced.test(next);
     if (!midWord) return { rest, glued: false };
-    return anchor.continues ? { rest, glued: true } : { rest: rest.replace(/^[\p{L}\p{N}]+/u, ""), glued: false };
+    return anchor.continues ? { rest, glued: true } : { rest: rest.replace(LEAD_WORD_RE, ""), glued: false };
   }
   // Scripts without spaces: by character (grapheme), after the handed text's last characters.
-  if (unspaced.test(handed) && !/\s/u.test(handed.trim())) {
+  if (unspaced.test(handed) && !ANY_WS_U_RE.test(handed.trim())) {
     const characters = graphemes(text);
     const at = anchorAfter(graphemes(handed), characters, (a, b) => a === b);
     return { rest: at < 0 ? "" : characters.slice(at + 1).join(""), glued: false };
@@ -223,23 +237,47 @@ const graphemes = (text: string) =>
 /// handed text (the latest); else its last item when that appears exactly once on both sides ("I'm
 /// going" as "I am going"). An anchor short of half the handed text is a copy, not its end.
 function anchorAfter(handed: string[], next: string[], same: (a: string, b: string) => boolean): number {
-  const last = handed.at(-1),
-    before = handed.at(-2);
-  if (last === undefined) return -1;
-  const pairs = (items: string[]) =>
-    items.flatMap((item, index) =>
-      index > 0 && before !== undefined && same(item, last) && same(items[index - 1]!, before) ? [index] : [],
-    );
-  const mine = pairs(handed),
-    theirs = pairs(next);
+  const hLen = handed.length;
+  if (hLen === 0) return -1;
+  const last = handed[hLen - 1]!;
+  const before = hLen >= 2 ? handed[hLen - 2] : undefined;
+  let theirsCount = 0;
+  let theirsLast = -1;
+  if (before !== undefined) {
+    for (let i = 1; i < next.length; i += 1) {
+      if (same(next[i]!, last) && same(next[i - 1]!, before)) {
+        theirsCount += 1;
+        theirsLast = i;
+      }
+    }
+  }
   let at = -1;
-  if (theirs.length > 0) {
-    if (theirs.length === mine.length) at = theirs.at(-1)!;
+  if (theirsCount > 0) {
+    let mineCount = 0;
+    for (let i = 1; i < hLen; i += 1) {
+      if (same(handed[i]!, last) && same(handed[i - 1]!, before!)) mineCount += 1;
+    }
+    if (theirsCount === mineCount) at = theirsLast;
   } else {
-    const once = (items: string[]) => items.flatMap((item, index) => (same(item, last) ? [index] : []));
-    const lastMine = once(handed),
-      lastTheirs = once(next);
-    if (lastMine.length === 1 && lastTheirs.length === 1) at = lastTheirs[0]!;
+    let mineCount = 0;
+    for (let i = 0; i < hLen; i += 1) {
+      if (same(handed[i]!, last)) {
+        mineCount += 1;
+        if (mineCount > 1) break;
+      }
+    }
+    if (mineCount === 1) {
+      let nCount = 0;
+      let nIdx = -1;
+      for (let i = 0; i < next.length; i += 1) {
+        if (same(next[i]!, last)) {
+          nCount += 1;
+          nIdx = i;
+          if (nCount > 1) break;
+        }
+      }
+      if (nCount === 1) at = nIdx;
+    }
   }
   if (at < 0 || plain(next.slice(0, at + 1).join("")).length * 2 < plain(handed.join("")).length) return -1;
   return at;

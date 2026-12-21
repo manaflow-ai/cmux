@@ -843,10 +843,7 @@ impl Hub {
         // running turn and is reported separately as `loopEpisode`.
         let stuck =
             (m.status != SessionStatus::Closed).then(|| m.harness_failures.stuck()).flatten();
-        let stopping = turn.as_ref().is_some_and(|t| {
-            session.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
-                == Some(t.turn_id.as_str())
-        });
+        let stopping = turn.as_ref().is_some_and(|t| session.marked_stopping(&t.turn_id));
         let summary = SessionSummary {
             session_id: m.id.clone(),
             name: m.name.clone(),

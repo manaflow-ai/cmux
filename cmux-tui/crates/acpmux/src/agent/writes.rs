@@ -12,6 +12,34 @@ impl ChildAgent {
         }
     }
 
+    /// Snapshot this before draining inbound. The hosted reader only
+    /// advances it after both the tap and the inbound handoff.
+    pub(crate) fn logged_for_interrupt(&self) -> Option<u64> {
+        self.hosted.as_ref().map(|h| *h.logged.borrow())
+    }
+
+    pub(crate) fn can_interrupt(&self) -> bool {
+        self.retired.try_lock().is_ok_and(|retired| !*retired)
+            && !self.is_stopped()
+            && !self.replay_pending()
+    }
+
+    /// The caller holds the host link lease until the host replies.
+    pub(crate) async fn interrupt_text(
+        &self,
+        sid: String,
+        turn_id: String,
+        logged: Option<u64>,
+        budget: std::time::Duration,
+    ) -> Result<bool> {
+        // Direct stdio has no host cursor. A tool can already be
+        // waiting in its translator when the daemon sees only text.
+        let (Some(h), Some(through)) = (&self.hosted, logged) else {
+            return Ok(false);
+        };
+        h.link().interrupt_text(sid, turn_id, through, budget).await
+    }
+
     pub async fn is_alive(&self) -> bool {
         if let Some(h) = &self.hosted {
             return !h.exit_seen.load(Ordering::SeqCst)

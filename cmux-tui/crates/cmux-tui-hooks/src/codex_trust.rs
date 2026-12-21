@@ -17,16 +17,7 @@ pub(super) const CODEX_CONFIG_FILE: &str = "config.toml";
 /// `find_codex_home`), and its trust keys embed that resolved path. Mirror the
 /// resolution so the keys match what the codex process computes.
 pub(super) fn codex_state_key_hooks_path(path: &Path, from_env_override: bool) -> PathBuf {
-    if !from_env_override {
-        return path.to_path_buf();
-    }
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-        return path.to_path_buf();
-    };
-    match fs::canonicalize(parent) {
-        Ok(parent) => parent.join(name),
-        Err(_) => path.to_path_buf(),
-    }
+    codex_hook_state_key_path(path, from_env_override)
 }
 
 /// The cmux-owned handler as (group index, hook index, group, handler). codex

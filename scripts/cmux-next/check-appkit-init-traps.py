@@ -46,6 +46,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -245,6 +246,8 @@ INIT_DECL = re.compile(
     r"(?<![.\w])(?P<mods>(?:@[\w.]+(?:\([^)]*\))?\s+|(?:public|package|internal|private|fileprivate|open|final|override|required|convenience|nonisolated)\s+)*)"
     r"\binit(?:\?|!)?\s*\("
 )
+_INIT_HEAD = re.compile(r"init(?:\?|!)?\s*\(")
+_CONVENIENCE_RE = re.compile(r"\bconvenience\b")
 INIT_POST_PAREN = re.compile(r"^\s*(?:(?:async|throws(?:\s*\([^)]*\))?|rethrows)\s*)*(?:where\b[^{;]*)?$")
 SUPER_INIT = re.compile(r"\bsuper\s*\.\s*init\s*\(")
 ARG_LABEL = re.compile(r"^\s*([A-Za-z_]\w*)\s*:")
@@ -359,21 +362,28 @@ def find_matching(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
 
 def blank_nested_types(body: str) -> str:
     """Replace nested class/struct/enum/actor bodies with spaces (preserving newlines) so they don't bleed."""
-    out = list(body)
+    if "class" not in body and "struct" not in body and "enum" not in body and "actor" not in body:
+        return body
+    m = NESTED_TYPE.search(body)
+    if not m:
+        return body
+    parts: list[str] = []
     pos = 0
-    while True:
-        m = NESTED_TYPE.search(body, pos)
-        if not m:
-            break
+    while m is not None:
         open_brace = m.end() - 1
         close_brace = find_matching(body, open_brace, "{", "}")
         if close_brace < 0:
             break
-        for k in range(m.start(), close_brace + 1):
-            if out[k] != "\n":
-                out[k] = " "
+        if m.start() > pos:
+            parts.append(body[pos:m.start()])
+        parts.append(_blank_span(body[m.start():close_brace + 1]))
         pos = close_brace + 1
-    return "".join(out)
+        m = NESTED_TYPE.search(body, pos)
+    if not parts:
+        return body
+    if pos < len(body):
+        parts.append(body[pos:])
+    return "".join(parts)
 
 
 def first_superclass(bases: str) -> str | None:
@@ -439,19 +449,22 @@ def iter_designated_inits(own_body: str) -> list[tuple[str, int, str]]:
     results: list[tuple[str, int, str]] = []
     i, n = 0, len(own_body)
     while i < n:
-        m = INIT_DECL.search(own_body, i)
-        if not m:
+        km = _INIT_HEAD.search(own_body, i)
+        if not km:
             break
-        next_brace = own_body.find("{", i, m.start())
+        ks = km.start()
+        next_brace = own_body.find("{", i, ks)
         if next_brace != -1:
             close = find_matching(own_body, next_brace, "{", "}")
             i = n if close < 0 else close + 1
             continue
-        mods = m.group("mods") or ""
-        paren_open = m.end() - 1
+        if ks > 0 and (own_body[ks - 1].isalnum() or own_body[ks - 1] in "._"):
+            i = ks + 4
+            continue
+        paren_open = km.end() - 1
         paren_close = find_matching(own_body, paren_open, "(", ")")
         if paren_close < 0:
-            i = m.end()
+            i = km.end()
             continue
         brace_open = own_body.find("{", paren_close + 1)
         if brace_open < 0:
@@ -464,7 +477,12 @@ def iter_designated_inits(own_body: str) -> list[tuple[str, int, str]]:
         brace_close = find_matching(own_body, brace_open, "{", "}")
         if brace_close < 0:
             break
-        if not re.search(r"\bconvenience\b", mods):
+        is_convenience = False
+        if "convenience" in own_body[i:ks]:
+            m = INIT_DECL.search(own_body, i, km.end())
+            if m and m.end() == km.end():
+                is_convenience = bool(_CONVENIENCE_RE.search(m.group("mods") or ""))
+        if not is_convenience:
             param_text = own_body[paren_open + 1 : paren_close]
             init_body = own_body[brace_open + 1 : brace_close]
             results.append((param_text, brace_open + 1, init_body))
@@ -627,11 +645,14 @@ def tracked_macos_swift_files(root: Path) -> list[tuple[Path, str]] | None:
         ).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.CalledProcessError):
         return None
+    root_str = str(root)
+    join = os.path.join
+    isfile = os.path.isfile
     files: list[tuple[Path, str]] = []
     for rel in sorted(p for p in out.split("\0") if p.endswith(".swift")):
-        abs_path = root / rel
-        if abs_path.is_file():
-            files.append((abs_path, rel))
+        full = join(root_str, rel)
+        if isfile(full):
+            files.append((Path(full), rel))
     return files
 
 
@@ -683,6 +704,27 @@ def changed_files_in_range(root: Path, changed_range: str) -> set[str]:
     return {p for p in out.split("\0") if p.endswith(".swift") and p.startswith(tuple(f"{r}/" for r in SCAN_ROOTS))}
 
 
+def _scan_class_chunk(
+    items: list[tuple[Path, str]],
+) -> tuple[list[tuple[str, str, str]], list[ClassInfo]]:
+    kept: list[tuple[str, str, str]] = []
+    infos: list[ClassInfo] = []
+    for path, rel in items:
+        with open(path, "rb") as handle:
+            raw_b = handle.read()
+        if b"class" not in raw_b or b":" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        code = strip_comments_and_strings(text)
+        file_infos = extract_class_infos(text, code=code)
+        if file_infos:
+            infos.extend(file_infos)
+            kept.append((rel, text, code))
+    return kept, infos
+
+
 def check_root(
     root: Path,
     explicit: list[str] | None = None,
@@ -698,14 +740,49 @@ def check_root(
         targets = all_files
 
     # Build transitive class map across all scanned Swift files when any target has a non-AppKit superclass.
+    # Both extract_class_infos and hits_in_source require ASCII `class` and `:`, so skip files lacking them in bytes.
+    same_file_set = targets is all_files
+    workers = min(os.cpu_count() or 1, 8)
+    can_fork = (
+        workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_class_chunk", None) is _scan_class_chunk
+    )
+    if same_file_set and len(targets) >= 256 and can_fork:
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(targets) + workers * 2 - 1) // (workers * 2))
+            chunks = [targets[i:i + chunk_size] for i in range(0, len(targets), chunk_size)]
+            target_items: list[tuple[str, str, str]] = []
+            class_map: dict[str, list[ClassInfo]] = {}
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for chunk_items, chunk_infos in pool.map(_scan_class_chunk, chunks):
+                    target_items.extend(chunk_items)
+                    for info in chunk_infos:
+                        class_map.setdefault(info.name, []).append(info)
+            findings: list[str] = []
+            for rel, text, code in target_items:
+                findings.extend(hits_in_source(text, rel, class_map=class_map, code=code))
+            return findings
+        except (OSError, ValueError):
+            pass
+
     target_texts: list[tuple[str, str]] = []
     text_by_rel: dict[str, str] = {}
     needs_transitive = False
     for path, rel in targets:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        with open(path, "rb") as handle:
+            raw_b = handle.read()
+        if b"class" not in raw_b or b":" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         target_texts.append((rel, text))
         text_by_rel[rel] = text
-        if not needs_transitive and "super" in text and "class" in text:
+        if not needs_transitive and "super" in text:
             for m in CLASS_DECL.finditer(text):
                 sup = first_superclass(m.group("bases"))
                 if sup and sup not in ALL_SUPERCLASSES:
@@ -713,14 +790,18 @@ def check_root(
                     break
 
     stripped_by_rel: dict[str, str] = {}
-    class_map: dict[str, list[ClassInfo]] = {}
-    if needs_transitive:
+    class_map = {}
+    if needs_transitive and not same_file_set:
         for path, rel in all_files:
             text = text_by_rel.get(rel)
             if text is None:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            if "class" not in text or ":" not in text:
-                continue
+                with open(path, "rb") as handle:
+                    raw_b = handle.read()
+                if b"class" not in raw_b or b":" not in raw_b:
+                    continue
+                text = raw_b.decode("utf-8", errors="replace")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
             code = strip_comments_and_strings(text)
             if rel in text_by_rel:
                 stripped_by_rel[rel] = code
@@ -728,14 +809,12 @@ def check_root(
                 class_map.setdefault(info.name, []).append(info)
     else:
         for rel, text in target_texts:
-            if "class" not in text or ":" not in text:
-                continue
             code = strip_comments_and_strings(text)
             stripped_by_rel[rel] = code
             for info in extract_class_infos(text, code=code):
                 class_map.setdefault(info.name, []).append(info)
 
-    findings: list[str] = []
+    findings = []
     for rel, text in target_texts:
         findings.extend(hits_in_source(text, rel, class_map=class_map, code=stripped_by_rel.get(rel)))
     return findings
