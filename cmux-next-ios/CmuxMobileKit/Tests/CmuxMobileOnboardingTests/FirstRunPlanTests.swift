@@ -29,6 +29,21 @@ import Testing
         #expect(SetupFlow.step(after: .plan, in: plan) == nil)
     }
 
+    /// Linux on this iPhone (`devswitch.onboarding.ondeviceLinux`): its own page right before Connect your Mac,
+    /// only while that page is planned, never counted in the progress bar.
+    @Test func linuxOnThisIPhoneComesRightBeforeConnectYourMac() {
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, linux: true)
+            == [.intro, .team, .linux, .pairMac, .notifications])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: true, linux: true) == [.intro, .notifications])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, linux: true).isEmpty)
+        let plan = SetupFlow.plan(teamCount: 1, macReady: false, asksNotifications: false, linux: true)
+        #expect(SetupFlow.step(after: .intro, in: plan) == .linux)
+        #expect(SetupFlow.step(after: .linux, in: plan) == .pairMac)
+        #expect(SetupFlow.progress(of: .linux, in: plan) == nil)
+        #expect(SetupFlow.progress(of: .pairMac, in: plan)?.count == 2)
+        #expect(SetupFlow.captureSteps(sellsPlans: false, permissions: false, linux: true) == [.intro, .team, .linux, .pairMac, .notifications])
+    }
+
     @Test func nothingToAskMeansNoSetup() {
         #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false).isEmpty)
     }

@@ -115,6 +115,11 @@ let package = Package(
         .target(name: "CmuxMobileMarkdown", dependencies: ["CmuxMobileDesign", "CmuxMobileModel"], resources: [.copy("Resources/web")]),
         // Diff model (line + word diff, unified parser) and the GitHub-mobile-style viewer.
         .target(name: "CmuxMobileDiff", dependencies: ["CmuxMobileDesign"]),
+        // Linux on this iPhone (the `onboarding.ondeviceLinux` experiment): v86 boots a Buildroot guest in a hidden
+        // WKWebView; its console is a terminal tab's session and its hidden shell runs the on-device agent's
+        // commands (the model is cmux Cloud's router). The guest (Resources/linux, NOTICE.md) ships in DEV builds only.
+        .target(name: "CmuxMobileSandbox", dependencies: ["CmuxMobileAgentChat", "CmuxMobileModel", "CmuxMobileTerminal"],
+                resources: [.copy("Resources/linux")]),
         // Session artifacts: the reference model and extractor, sources (mock, inline, the Mac's `file`
         // link service), the browser and previews. Shared by the terminal and agent sessions.
         .target(name: "CmuxMobileArtifacts", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"), "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime",
@@ -282,6 +287,7 @@ let package = Package(
                 "CmuxMobileNotifications",
                 "CmuxMobileOnboarding",
                 "CmuxMobileRealtime",
+                "CmuxMobileSandbox",
                 "CmuxMobileScreenSharing",
                 "CmuxMobileSentry",
                 "CmuxMobileSettings",
@@ -319,6 +325,7 @@ let package = Package(
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ]),
         .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
+        .testTarget(name: "CmuxMobileSandboxTests", dependencies: ["CmuxMobileSandbox"]),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileVoiceTests", dependencies: [
             "CmuxMobileVoice", "CmuxMobileChief", "CmuxMobileModel",

@@ -265,3 +265,6 @@ cmux-tui/build-support/notices/texts/** -text -whitespace
 # them is not UTF-8, which the changed-line clippy and fmt gates read as text).
 cmux-tui/crates/*/fuzz/corpus/** binary
 cmux-tui/crates/*/tests/fuzz_regressions/** binary
+
+# The on-device Linux guest (v86, SeaBIOS, a Buildroot kernel): vendored binaries, see its NOTICE.md.
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSandbox/Resources/linux/** linguist-vendored
