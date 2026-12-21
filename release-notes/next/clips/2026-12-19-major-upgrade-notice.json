@@ -1,5 +1,5 @@
 {
-  "caption": "Read what may change for tabs, shortcuts and themes before downloading or restarting.",
+  "caption": "See that defaults, shortcuts and themes can change before downloading or restarting.",
   "frameInterval": 0.25,
   "steps": [
     {"title": "Launch", "wait": 3},

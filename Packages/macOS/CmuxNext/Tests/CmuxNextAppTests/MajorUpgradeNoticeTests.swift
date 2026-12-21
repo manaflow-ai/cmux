@@ -25,6 +25,28 @@ import Testing
         #expect(SidebarCardFeed.updateCard(updater) == nil)
     }
 
+    /// The trigger fires on any major bump, so a later major (2.x to 3.0) must not carry one release's changes.
+    @Test func aLaterMajorUpgradeShowsOnlyTheGenericWarning() throws {
+        let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.debug.major-upgrade-generic", shortVersion: "2.4.0",
+                                           build: "200", minimumSystemVersion: nil,
+                                           infoFeedURL: "https://files-next.cmux.com/nightly-next/appcast-arm64.xml", hasPublicKey: false)
+        let updater = UpdaterService(identity: identity, policy: ManagedUpdatePolicy { false }, prober: UpdateProber(fetcher: UpdateCardHideTests.EmptyFeed()),
+                                     defaults: UpdateCardHideTests.defaults(), enableSparkle: false, recordsUpdates: false)
+        updater.announcementsFetch = false
+        updater.start()
+        updater.debugShowFound(version: "2.9.0", asked: true)
+        #expect(try #require(SidebarCardFeed.noticeCard(updater, registry: nil)).title == UpdaterStrings.noticeAvailable)
+        updater.debugShowFound(version: "3.0.0", asked: true)
+        let offer = try #require(SidebarCardFeed.noticeCard(updater, registry: nil))
+        #expect(offer.title == UpdaterStrings.majorUpgrade)
+        updater.debugStage(version: "3.0.0", notes: nil)
+        let notice = try #require(SidebarCardFeed.updateCard(updater)?.workflowNotice)
+        #expect(notice == UpdaterStrings.majorUpgradeDetail)
+        for word in ["agent", "Terminals", "2.0"] {
+            #expect(!notice.contains(word) && offer.detail?.contains(word) != true, "release-specific copy: \(word)")
+        }
+    }
+
     @Test func ordinaryOffersAndFailedChecksDoNotKeepAnEarlierWarning() throws {
         let updater = UpdateCardHideTests.updater(defaults: UpdateCardHideTests.defaults())
         for version in ["1.0.1", "1.9.0", "0.99.0", "117", "unknown", ""] {

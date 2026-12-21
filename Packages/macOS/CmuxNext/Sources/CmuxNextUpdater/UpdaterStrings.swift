@@ -231,8 +231,9 @@ nonisolated enum UpdaterStrings {
     static var noticeDismiss: String { text("updater.notice.dismiss", "Dismiss") }
     // Short notice titles; the version goes in the detail line.
     static var majorUpgrade: String { text("updater.notice.majorUpgrade", "Major Upgrade") }
+    /// Shown on every major upgrade, so it names nothing one release changed (that belongs in Release Notes).
     static var majorUpgradeDetail: String {
-        text("updater.notice.majorUpgradeDetail", "New tabs may open an agent. For a shell, choose Terminals in Settings → General. Shortcuts and themes may change.")
+        text("updater.notice.majorUpgradeGeneric", "A major version can change defaults, shortcuts and themes. Check Release Notes before updating.")
     }
     static var noticeAvailable: String { text("updater.notice.available", "Update Available") }
     // The newest build replaces a stale or pulled one (UpdateCard.gettingNewest)

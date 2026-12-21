@@ -16115,133 +16115,133 @@
         }
       }
     },
-    "updater.notice.majorUpgradeDetail": {
+    "updater.notice.majorUpgradeGeneric": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New tabs may open an agent. For a shell, choose Terminals in Settings → General. Shortcuts and themes may change."
+            "value": "A major version can change defaults, shortcuts and themes. Check Release Notes before updating."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新しいタブでエージェントが開く場合があります。シェルを開くには「設定」→「一般」で「ターミナル」を選択してください。ショートカットやテーマも変わる場合があります。"
+            "value": "メジャーバージョンでは、デフォルト設定、ショートカット、テーマが変わる場合があります。アップデートの前に「リリースノート」を確認してください。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "قد تفتح علامات التبويب الجديدة وكيلًا. لفتح سطر الأوامر، اختر «الطرفيات» في «الإعدادات» ← «عام». قد تتغير الاختصارات والسمات."
+            "value": "قد يغيّر الإصدار الرئيسي الإعدادات الافتراضية والاختصارات والسمات. راجع «ملاحظات الإصدار» قبل التحديث."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nove kartice mogu otvoriti agenta. Za komandnu ljusku odaberite Terminali u Postavke → Općenito. Prečice i teme se mogu promijeniti."
+            "value": "Glavna verzija može promijeniti zadane postavke, prečice i teme. Prije ažuriranja pogledajte Napomene o izdanju."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nye faner kan åbne en agent. Vælg Terminaler under Indstillinger → Generelt for at åbne en shell. Genveje og temaer kan ændre sig."
+            "value": "En ny hovedversion kan ændre standardindstillinger, genveje og temaer. Læs Noter til udgivelse, før du opdaterer."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Neue Tabs können einen Agenten öffnen. Für eine Shell wähle „Terminals“ unter „Einstellungen“ → „Allgemein“. Kurzbefehle und Designs können sich ändern."
+            "value": "Eine neue Hauptversion kann Standardeinstellungen, Kurzbefehle und Designs ändern. Lies vor dem Update die Versionshinweise."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Las pestañas nuevas pueden abrir un agente. Para abrir un shell, elige Terminales en Ajustes → General. Los atajos y los temas pueden cambiar."
+            "value": "Una versión principal puede cambiar los valores predeterminados, los atajos y los temas. Consulta las Notas de la versión antes de actualizar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les nouveaux onglets peuvent ouvrir un agent. Pour ouvrir un shell, choisissez Terminaux dans Réglages → Général. Les raccourcis et les thèmes peuvent changer."
+            "value": "Une version majeure peut modifier les réglages par défaut, les raccourcis et les thèmes. Consultez les Notes de version avant de mettre à jour."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le nuove schede possono aprire un agente. Per aprire una shell, scegli Terminali in Impostazioni → Generali. Le scorciatoie e i temi potrebbero cambiare."
+            "value": "Una versione principale può cambiare le impostazioni predefinite, le scorciatoie e i temi. Leggi le Note di rilascio prima di aggiornare."
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ផ្ទាំងថ្មីអាចបើកភ្នាក់ងារ។ ដើម្បីបើកសែល សូមជ្រើសរើស «ទែមីណាល់» ក្នុងការកំណត់ → ទូទៅ។ ផ្លូវកាត់ និងរូបរាងអាចផ្លាស់ប្តូរ។"
+            "value": "កំណែធំអាចផ្លាស់ប្តូរការកំណត់លំនាំដើម ផ្លូវកាត់ និងរូបរាង។ សូមពិនិត្យ «កំណត់ចំណាំការចេញផ្សាយ» មុនពេលធ្វើបច្ចុប្បន្នភាព។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "새 탭에서 에이전트가 열릴 수 있습니다. 셸을 열려면 설정 → 일반에서 터미널을 선택하세요. 단축키와 테마가 변경될 수 있습니다."
+            "value": "주요 버전에서는 기본 설정, 단축키, 테마가 변경될 수 있습니다. 업데이트하기 전에 릴리스 노트를 확인하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nye faner kan åpne en agent. Velg Terminaler under Innstillinger → Generelt for å åpne et skall. Snarveier og temaer kan endres."
+            "value": "En ny hovedversjon kan endre standardinnstillinger, snarveier og temaer. Les versjonsmerknadene før du oppdaterer."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nowe karty mogą otwierać agenta. Aby otwierać powłokę, wybierz Terminale w Ustawienia → Ogólne. Skróty i motywy mogą się zmienić."
+            "value": "Nowa wersja główna może zmienić ustawienia domyślne, skróty i motywy. Przed aktualizacją przeczytaj Informacje o wersji."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Novas abas podem abrir um agente. Para abrir um shell, escolha Terminais em Ajustes → Geral. Os atalhos e temas podem mudar."
+            "value": "Uma versão principal pode mudar padrões, atalhos e temas. Confira as Notas da Versão antes de atualizar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В новых вкладках может открываться агент. Чтобы открывать оболочку, выберите «Терминалы» в разделе «Настройки» → «Основные». Сочетания клавиш и темы могут измениться."
+            "value": "Новая основная версия может изменить настройки по умолчанию, сочетания клавиш и темы. Перед обновлением прочитайте «Примечания к выпуску»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แท็บใหม่อาจเปิดเอเจนต์ หากต้องการเปิดเชลล์ ให้เลือกเทอร์มินัลในการตั้งค่า → ทั่วไป ปุ่มลัดและธีมอาจเปลี่ยนไป"
+            "value": "เวอร์ชันหลักอาจเปลี่ยนค่าเริ่มต้น ปุ่มลัด และธีม โปรดอ่านบันทึกประจำรุ่นก่อนอัปเดต"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yeni sekmeler bir aracı açabilir. Kabuk açmak için Ayarlar → Genel bölümünde Terminaller seçeneğini seçin. Kısayollar ve temalar değişebilir."
+            "value": "Ana sürüm varsayılanları, kısayolları ve temaları değiştirebilir. Güncellemeden önce Sürüm Notları'na göz atın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У нових вкладках може відкриватися агент. Щоб відкривати оболонку, виберіть «Термінали» в розділі «Параметри» → «Загальні». Сполучення клавіш і теми можуть змінитися."
+            "value": "Нова основна версія може змінити типові налаштування, сполучення клавіш і теми. Перед оновленням прочитайте «Примітки до випуску»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tab mới có thể mở tác tử. Để mở shell, hãy chọn Terminal trong Cài đặt → Cài đặt chung. Phím tắt và giao diện có thể thay đổi."
+            "value": "Phiên bản chính có thể thay đổi cài đặt mặc định, phím tắt và giao diện. Hãy xem Ghi chú phát hành trước khi cập nhật."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新标签页可能会打开智能体。若要打开 Shell，请在“设置”→“通用”中选择“终端”。快捷键和主题可能会更改。"
+            "value": "主要版本可能会更改默认设置、快捷键和主题。更新前请查看“发行说明”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "新分頁可能會開啟代理程式。若要開啟 Shell，請在「設定」→「一般」中選擇「終端機」。快速鍵和主題可能會變更。"
+            "value": "主要版本可能會變更預設設定、快速鍵和主題。更新前請查看「版本附註」。"
           }
         }
       }
