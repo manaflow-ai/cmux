@@ -57,8 +57,12 @@ elif args[2] == 'if-shell':
     current = owner.read_text() if owner.exists() else os.environ['TMUX_OWNER']
     if args[6] == '#{==:#{@cmux_agent_owner},' + current + '}':
         update = shlex.split(args[7])
-        if 'FAIL_FIRST_CLEAR' in os.environ and not update[-1] and not Path(os.environ['PROVIDER_LOG']).exists():
-            sys.exit(1)
+        if 'FAIL_FIRST_CLEAR' in os.environ and not update[-1]:
+            if not owner.with_suffix('.failed').exists():
+                owner.with_suffix('.failed').touch()
+                if 'REPLACE_ON_FAILURE' in os.environ:
+                    owner.write_text(os.environ['REPLACE_ON_FAILURE'])
+                sys.exit(1)
         with open(log, 'a') as f: f.write(json.dumps(args[:2] + update) + '\\n')
         if 'PI_EXIT_PIPE' in os.environ and not update[-1] and Path(os.environ['PROVIDER_LOG']).exists():
             with open(os.environ['PI_EXIT_PIPE'], 'wb') as pipe: pipe.write(b'0')
@@ -102,7 +106,7 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
         path.write_text(source)
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def _run(self, *args, owner=OWNER, extra_env=None, executable=None):
+    def _run(self, *args, owner=OWNER, extra_env=None, executable=None, input_text=None):
         env = os.environ.copy()
         env.update(
             PATH=str(self.bin) + os.pathsep + os.defpath,
@@ -120,7 +124,7 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
         (self.root / "home").mkdir(exist_ok=True)
         return subprocess.run(
             [executable or sys.executable, *([] if executable else [str(HELPER)]), *args],
-            env=env, capture_output=True, text=True, timeout=10,
+            env=env, input=input_text, capture_output=True, text=True, timeout=10,
         )
 
     def _tmux_calls(self):
@@ -373,19 +377,39 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
                     self.assertEqual(argv[0], "-e")
                     self.assertEqual(claims, ["%7", "%8"])
 
-    def _drive_pi(self, script, version="1.8.0", **env):
+    def test_pi_retries_final_clear_only_while_it_still_owns_the_pane(self):
+        context = dict(agent="pi", pane="%7", socket=str(self.root / "server"),
+                       tmux=str(self.bin / "tmux"), owner=OWNER)
+        encoded = base64.b64encode(json.dumps(context).encode()).decode()
+        for replacement in (None, REPLACEMENT_OWNER):
+            with self.subTest(replacement=replacement):
+                self.tmux_log.write_text("")
+                (self.root / "owner.failed").unlink(missing_ok=True)
+                env = {"FAIL_FIRST_CLEAR": "1"}
+                if replacement:
+                    env["REPLACE_ON_FAILURE"] = replacement
+                result = self._run("--pi-status", encoded, extra_env=env, input_text="working\n")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = ['{"agent":"pi","state":"working"}']
+                if not replacement:
+                    expected.append("")
+                self.assertEqual(self._pane_status_values(), expected)
+                self.assertEqual(len([c for c in self._tmux_calls() if "if-shell" in c]), 3)
+
+    def _drive_pi(self, script, version="1.8.0", scope="@earendil-works", **env):
         shim = self._installed_pi()
-        package = self.root / "node_modules/@earendil-works/pi-coding-agent"
-        package.mkdir(parents=True, exist_ok=True)
-        (package / "package.json").write_text(json.dumps({"type": "module", "exports": "./index.js"}))
-        (package / "index.js").write_text(f"export const VERSION = {json.dumps(version)};")
+        if scope:
+            package = self.root / "node_modules" / scope / "pi-coding-agent"
+            package.mkdir(parents=True, exist_ok=True)
+            (package / "package.json").write_text(json.dumps({"type": "module", "exports": "./index.js"}))
+            (package / "index.js").write_text(f"export const VERSION = {json.dumps(version)};")
         driver = """
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, writeFileSync } from 'node:fs';
 copyFileSync(process.argv[1], process.argv[1] + '.mjs');
 const { default: extension } = await import(process.argv[1] + '.mjs');
 const handlers = new Map();
-extension({
+await extension({
     on: (event, handler) => handlers.set(event, handler),
     exec: async (command, args) => execFileSync(command, args, { stdio: 'ignore' }),
 });
@@ -424,6 +448,23 @@ await emit('session_shutdown');
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self._pane_status_values()[1:-1], [
             '{"agent":"pi","state":"idle"}', '{"agent":"pi","state":"working"}', '{"agent":"pi","state":"idle"}',
+        ])
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
+    def test_pi_0731_with_only_the_original_package_registers_lifecycle(self):
+        result = self._drive_pi("await emit('agent_end'); await emit('session_shutdown');",
+                                version="0.73.1", scope="@mariozechner")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._pane_status_values()[-3:], [
+            '{"agent":"pi","state":"working"}', '{"agent":"pi","state":"idle"}', "",
+        ])
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
+    def test_missing_pi_package_still_registers_lifecycle(self):
+        result = self._drive_pi("await emit('agent_end'); await emit('session_shutdown');", scope=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._pane_status_values()[-3:], [
+            '{"agent":"pi","state":"working"}', '{"agent":"pi","state":"idle"}', "",
         ])
 
     @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
