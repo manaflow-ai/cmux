@@ -27,4 +27,9 @@ public struct TerminalDefaultColors: Sendable, Hashable {
         self.cursor = cursor
         self.palette = palette
     }
+
+    /// Sends these colors, ANSI palette included, to `connection` (`set-default-colors`).
+    public func send(on connection: DaemonConnection) async throws {
+        try await connection.setDefaultColors(fg: foreground, bg: background, cursor: cursor, palette: palette)
+    }
 }

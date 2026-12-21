@@ -5,7 +5,7 @@ import CmuxNextTerminal
 import Foundation
 
 /// Gives every daemon the app shows (``MachineRegistry/daemons``) the colors
-/// the app paints terminals with, so the daemon's answers to OSC 4/10/11/12
+/// the app paints terminals with, so the daemon's answers to OSC 10/11/12
 /// color queries match the screen. Codex reads the background that way to
 /// tint its composer row; without it the daemon answered from its own read of
 /// the Ghostty config files (which never sees cmux-next's default theme or
