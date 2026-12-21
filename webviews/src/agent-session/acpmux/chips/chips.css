@@ -252,7 +252,7 @@
   max-width: 100%;
 }
 .cv-media__external-controls {
-  margin-top: 6px;
+  margin-top: var(--ds-space-fixed-2);
 }
 .cv-media__poster {
   appearance: none;
