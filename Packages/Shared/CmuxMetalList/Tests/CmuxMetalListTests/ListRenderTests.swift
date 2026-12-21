@@ -160,6 +160,8 @@ func goldenMatchesThisOS() -> Bool {
     /// glyph shapes and positions) and rounded rectangles, within a few levels of antialiasing.
     @MainActor @Test func aRowMatchesThePlatformsOwnDrawing() throws {
         let presenter = GoldenRowPresenter()
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        print("METALLIST-OS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)")
         for scale in [CGFloat(2), 3] {
             let metal = try render(presenter, scale: scale, smoothing: false)
             let reference = referenceImage(presenter, scale: scale, smoothing: false)

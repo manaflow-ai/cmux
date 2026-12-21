@@ -131,7 +131,12 @@ final class ListRotorSearch: NSObject, NSAccessibilityCustomRotorItemSearchDeleg
             guard info.rotors.contains(self.rotor) else { continue }
             if !filter.isEmpty, !info.label.lowercased().contains(filter) { continue }
             guard let element = host.element(forRow: items[index].row.id) else { return nil }
-            let result = NSAccessibilityCustomRotor.ItemResult(targetElement: element)
+            // NSAccessibilityElement answers every NSAccessibilityElement protocol
+            // requirement (frame, parent, identifier) at runtime; Swift only refuses
+            // the static conformance because the two SDK headers disagree on the
+            // identifier's nullability. Objective-C passes it as id<NSAccessibilityElement>.
+            let target = unsafeBitCast(element as NSObject, to: (any NSAccessibilityElementProtocol).self)
+            let result = NSAccessibilityCustomRotor.ItemResult(targetElement: target)
             result.customLabel = info.label
             return result
         }
