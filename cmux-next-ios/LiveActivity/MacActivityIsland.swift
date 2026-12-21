@@ -3,8 +3,9 @@ import SwiftUI
 import WidgetKit
 
 /// The Dynamic Island: compact (the agent and its count, then a timer or the phase's mark),
-/// minimal (the phase's mark with a count badge), and expanded (agent and Mac, timer or
-/// progress, the headline, then the detail and the same answers as the Lock Screen).
+/// minimal (the phase's mark with a count badge), and expanded (the agent's mark, the headline
+/// over the Mac and workspace, a timer or the phase, then the detail and the same answers as the
+/// Lock Screen).
 enum MacActivityIsland {
     static func make(look: ActivityLook, isStale: Bool) -> DynamicIsland {
         DynamicIsland {
@@ -15,9 +16,7 @@ enum MacActivityIsland {
                 ExpandedTrailing(look: look)
             }
             DynamicIslandExpandedRegion(.center) {
-                Text(look.headline)
-                    .font(.headline)
-                    .lineLimit(1)
+                ExpandedCenter(look: look)
             }
             DynamicIslandExpandedRegion(.bottom) {
                 ExpandedBottom(look: look, isStale: isStale)
@@ -34,25 +33,34 @@ enum MacActivityIsland {
     }
 }
 
+/// The agent's mark only: the leading region is too narrow for a name beside it (the name
+/// was cut to "Clau…"), so the name and the Mac sit under the headline in the center.
 private struct ExpandedLeading: View {
     let look: ActivityLook
 
     var body: some View {
-        HStack(spacing: 8) {
-            ActivityMark(look: look, size: 30)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(look.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                if look.state.agent != nil {
-                    Text(look.attributes.macName)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+        ActivityMark(look: look, size: 34)
+            .frame(maxHeight: .infinity)
+            .padding(.leading, 4)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The headline, then where it runs ("Studio · cmux"), as the Lock Screen shows them.
+private struct ExpandedCenter: View {
+    let look: ActivityLook
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(look.headline)
+                .font(.headline)
+                .lineLimit(1)
+            Text(look.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .padding(.leading, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }

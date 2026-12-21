@@ -42,6 +42,7 @@ final class LiveActivityTourUITests: XCTestCase {
                 XCUIDevice.shared.press(.home)
                 sleep(1)
                 openNotificationCenter()
+                acceptLiveActivitiesPrompt(appearance)
                 capture("lock-\(fixture)", appearance)
                 closeNotificationCenter()
             }
@@ -51,7 +52,14 @@ final class LiveActivityTourUITests: XCTestCase {
             sleep(4)
             XCUIDevice.shared.press(.home)
             sleep(3)
-            capture("island-minimal-several", appearance)
+            capture("island-compact-several", appearance)
+            // iOS draws the minimal presentation only beside another app's activity: a Clock timer.
+            if startClockTimer() {
+                XCUIDevice.shared.press(.home)
+                sleep(3)
+                capture("island-minimal-beside-timer", appearance)
+                stopClockTimer()
+            }
             openNotificationCenter()
             capture("lock-several", appearance)
             closeNotificationCenter()
@@ -122,6 +130,42 @@ final class LiveActivityTourUITests: XCTestCase {
     private func unlock() {
         XCUIDevice.shared.press(.home)
         sleep(2)
+    }
+
+    /// The first activity brings iOS's own "Allow Live Activities from …?" under it: captured once
+    /// (what a person sees the first time), then allowed. Its Allow is the lowest "Allow" on screen
+    /// (the activity's own Allow button sits above it).
+    @MainActor
+    private func acceptLiveActivitiesPrompt(_ appearance: XCUIDevice.Appearance) {
+        let prompt = springboard.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Allow Live Activities")).firstMatch
+        guard prompt.exists else { return }
+        capture("lock-first-run-prompt", appearance)
+        let allows = springboard.buttons.matching(identifier: "Allow").allElementsBoundByIndex
+        allows.max { $0.frame.minY < $1.frame.minY }?.tap()
+        sleep(2)
+    }
+
+    @MainActor
+    private func startClockTimer() -> Bool {
+        let clock = XCUIApplication(bundleIdentifier: "com.apple.mobiletimer")
+        clock.launch()
+        let timers = clock.buttons["Timers"].firstMatch
+        guard timers.waitForExistence(timeout: 8) else { return false }
+        timers.tap()
+        let start = clock.buttons["Start"].firstMatch
+        guard start.waitForExistence(timeout: 5) else { return false }
+        start.tap()
+        sleep(1)
+        return true
+    }
+
+    @MainActor
+    private func stopClockTimer() {
+        let clock = XCUIApplication(bundleIdentifier: "com.apple.mobiletimer")
+        clock.activate()
+        let cancel = clock.buttons["Cancel"].firstMatch
+        if cancel.waitForExistence(timeout: 5) { cancel.tap() }
+        clock.terminate()
     }
 
     @MainActor
