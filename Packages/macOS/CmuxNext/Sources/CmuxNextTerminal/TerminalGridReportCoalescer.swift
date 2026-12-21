@@ -57,12 +57,14 @@ final class TerminalGridReportCoalescer {
 
     /// The grid the open window will send when it fires; nil while no window is open.
     private(set) var pending: TerminalGridSize? {
-        didSet { if pending == nil { pendingIsJustShown = false } }
+        didSet { if pending == nil { pendingIsJustShown = false; pendingWaitsForLayout = false } }
     }
 
     /// The waiting grid is a just-shown view's (``viewSized(_:waitsForRefresh:)``): the next grid of a size that shows
     /// replaces it and goes at once when this refresh sent nothing.
     private var pendingIsJustShown = false
+    /// The waiting grid is a revealed view's predicted grid (``viewRevealed(_:)``): a refresh does not end it.
+    private var pendingWaitsForLayout = false
 
     /// The last grid handed to `send`; nil before the first send.
     private(set) var lastSent: TerminalGridSize?
@@ -153,6 +155,10 @@ final class TerminalGridReportCoalescer {
             spent = false
             return false
         }
+        // A revealed view's predicted grid waits for its layout, which runs before the window's next commit; a refresh
+        // between the two sent it, and the layout's grid 2 ms later (one reveal in 18 on a dev build). The backstop
+        // still ends it.
+        if pendingWaitsForLayout { return true }
         windowEnded(window, ticking: true)
         return true
     }
@@ -185,6 +191,13 @@ final class TerminalGridReportCoalescer {
         guard pendingIsJustShown else { return reportNow(grid) }
         close()
         deliver(grid)
+    }
+
+    /// A revealed view's grid of its predicted size: it waits as a just-shown grid, but only its view's layout
+    /// (``reportAtRest(_:)``), ``flush()`` or the backstop ends it, never a refresh.
+    func viewRevealed(_ grid: TerminalGridSize) {
+        viewSized(grid, waitsForRefresh: true)
+        pendingWaitsForLayout = pending != nil && pendingIsJustShown
     }
 
     /// A just-shown grid waits for its view's layout (``reportAtRest(_:)``) or the next refresh.

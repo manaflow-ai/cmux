@@ -36,6 +36,8 @@ def main():
     mode.add_argument("--tui", action="store_true", default=True)
     mode.add_argument("--record", action="store_true")
     parser.add_argument("--ready", help="a file made once the first screen is drawn")
+    parser.add_argument("--debounce-ms", type=int, default=REPEAT_MS,
+                        help="how long after a SIGWINCH it reads its size again (a bounce shorter than this is no change)")
     opts = parser.parse_args()
     fd = sys.stdout.fileno()
     out = open(opts.log, "a", buffering=1)
@@ -90,7 +92,7 @@ def main():
         log("sigwinch", size)
         if pending[0] is not None:
             pending[0].cancel()
-        pending[0] = threading.Timer(REPEAT_MS / 1000, check_after_debounce)
+        pending[0] = threading.Timer(opts.debounce_ms / 1000, check_after_debounce)
         pending[0].daemon = True
         pending[0].start()
 

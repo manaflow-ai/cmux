@@ -97,6 +97,8 @@ def main():
     parser.add_argument("--cycles", type=int, default=6)
     parser.add_argument("--dwell-ms", type=int, default=400)
     parser.add_argument("--split", action="store_true")
+    parser.add_argument("--probe-debounce-ms", type=int, default=80,
+                        help="the probe's SIGWINCH debounce: a bounce held for less leaves its screen unrepainted")
     parser.add_argument("--analyze", action="store_true", help="read the logs of an earlier run in --out")
     opts = parser.parse_args()
     os.makedirs(opts.out, exist_ok=True)
@@ -133,7 +135,8 @@ def main():
             if os.path.exists(path):
                 os.remove(path)
         made = cli_json("workspace", "create", "--name", f"reveal-winsize {index}", "--",
-                        sys.executable, "-I", PROBE, log, "--ready", ready)
+                        sys.executable, "-I", PROBE, log, "--ready", ready,
+                        "--debounce-ms", str(opts.probe_debounce_ms))
         value = made.get("value") if isinstance(made.get("value"), dict) else made
         workspace = value.get("workspace_id") or value.get("id")
         if not workspace:

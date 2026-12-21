@@ -496,7 +496,7 @@ struct TerminalGridReportCoalescerTests {
         rig.clock.advance(by: Self.frame)
         ticks.refresh()
         ticks.refresh()
-        rig.coalescer.viewSized(predicted, waitsForRefresh: true)
+        rig.coalescer.viewRevealed(predicted)
         #expect(rig.sent.grids == [had], "the predicted grid went before its layout: \(rig.sent.grids)")
         rig.coalescer.reportAtRest(had)
         #expect(!rig.coalescer.isWaiting, "the predicted grid still waits after the layout's grid")
@@ -513,7 +513,7 @@ struct TerminalGridReportCoalescerTests {
         let rig = Rig()
         let had = Self.grid(208, 54), predicted = Self.grid(205, 53)
         rig.coalescer.reportNow(had)
-        rig.coalescer.viewSized(predicted, waitsForRefresh: true)
+        rig.coalescer.viewRevealed(predicted)
         rig.coalescer.reportAtRest(had)
         rig.clock.advance(by: .milliseconds(100))
         await rig.drain()
@@ -545,6 +545,44 @@ struct TerminalGridReportCoalescerTests {
         rig.clock.advance(by: .milliseconds(100))
         await rig.drain()
         #expect(rig.sent.grids == [had, grown, laidOut], "the layout's grid did not replace the predicted one: \(rig.sent.grids)")
+    }
+
+    /// A refresh between a reveal and its layout does not send the predicted grid: the layout's grid replaces it
+    /// (a dev build sent 87x100 then 88x103 2 ms apart on one reveal in 18 when a refresh ended the reveal's window).
+    @Test func aRefreshBeforeTheRevealsLayoutDoesNotSendThePrediction() async throws {
+        let rig = Rig(ticking: true)
+        let ticks = try #require(rig.ticks)
+        let had = Self.grid(103, 88), predicted = Self.grid(100, 87)
+        rig.coalescer.reportNow(had)
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        ticks.refresh()
+        rig.coalescer.viewRevealed(predicted)
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        #expect(rig.sent.grids == [had], "a refresh sent the predicted grid before its layout: \(rig.sent.grids)")
+        rig.coalescer.reportAtRest(had)
+        rig.clock.advance(by: .milliseconds(100))
+        await rig.drain()
+        #expect(rig.sent.grids == [had], "the PTY saw a bounce: \(rig.sent.grids)")
+    }
+
+    /// A predicted grid no layout replaces still goes: the backstop sends it once.
+    @Test func aRevealedGridNoLayoutReplacesGoesAtTheBackstop() async throws {
+        let rig = Rig(ticking: true)
+        let ticks = try #require(rig.ticks)
+        let had = Self.grid(103, 88), grown = Self.grid(110, 90)
+        rig.coalescer.reportNow(had)
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        ticks.refresh()
+        rig.coalescer.viewRevealed(grown)
+        ticks.refresh()
+        #expect(rig.sent.grids == [had])
+        if rig.coalescer.isWaiting, rig.clock.sleeperCount == 0 { try await rig.clock.waitForSleeper() }
+        rig.clock.advance(by: TerminalGridReportCoalescer.defaultInterval)
+        await rig.settle()
+        #expect(rig.sent.grids == [had, grown], "the revealed grid never reached the PTY: \(rig.sent.grids)")
     }
 
     /// The case the coalescer's at-once rule protects stays: a size that shows (a key spring) bouncing inside one
