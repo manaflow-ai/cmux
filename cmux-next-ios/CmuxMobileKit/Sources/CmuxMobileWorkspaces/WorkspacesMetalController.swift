@@ -82,13 +82,15 @@ final class WorkspacesMetalContainerView: UIView {
         onWindowChange?()
         guard window != nil, let scroll = list?.scrollView else { return }
         var responder: UIResponder? = self
-        while let next = responder?.next {
-            if let controller = next as? UIViewController {
-                controller.setContentScrollView(scroll, for: .top)
-                controller.setContentScrollView(scroll, for: .bottom)
-                break
-            }
-            responder = next
+        while let next = responder?.next, !(next is UIViewController) { responder = next }
+        // The navigation bar reads its top view controller's content scroll view; SwiftUI hosts this view in
+        // controllers under it, so every one up to the navigation controller's child names the list.
+        var controller = responder?.next as? UIViewController
+        while let current = controller {
+            current.setContentScrollView(scroll, for: .top)
+            current.setContentScrollView(scroll, for: .bottom)
+            if current.parent is UINavigationController { break }
+            controller = current.parent
         }
     }
 }
