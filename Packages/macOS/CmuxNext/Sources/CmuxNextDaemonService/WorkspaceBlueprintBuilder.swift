@@ -18,8 +18,8 @@ public nonisolated struct WorkspaceBlueprintBuilder: Sendable {
     let defaultEngine: BrowserEngine
     /// Target terminal size derived from the destination window when known.
     public var targetSize: CellSize?
-    /// The environment a terminal with a replay file starts with, plus that
-    /// file; its own `env` replaces the daemon's default one.
+    /// The environment a terminal with a replay file or a classic history
+    /// starts with, plus those; its own `env` replaces the daemon's default one.
     public var replayEnvironment: [String: String] = [:]
 
     public init(daemon: DaemonService, connection: DaemonConnection, key: WorkspaceKey, browsers: Bool,
@@ -70,10 +70,10 @@ public nonisolated struct WorkspaceBlueprintBuilder: Sendable {
             var closeInitial = false
             for (index, tab) in tabs.enumerated() {
                 switch tab {
-                case .terminal(let cwd, let replay):
+                case .terminal(let cwd, let replay, let history):
                     // The pane's first terminal is the one it was made with.
                     if index == 0 { continue }
-                    try await connection.newTab(in: pane, options: options(cwd: cwd, replay: replay))
+                    try await connection.newTab(in: pane, options: options(cwd: cwd, replay: replay, history: history))
                 case .browser(let url, let engine, let profile):
                     guard browsers else { continue }
                     // The copy opens in the page's own browser profile.
@@ -89,22 +89,29 @@ public nonisolated struct WorkspaceBlueprintBuilder: Sendable {
 
     /// New terminal options for a pane whose tabs are `node`'s first leaf.
     private func options(for node: WorkspaceBlueprint.Node) -> SpawnOptions {
-        if case .terminal(let cwd, let replay)? = node.tabs.first { return options(cwd: cwd, replay: replay) }
+        if case .terminal(let cwd, let replay, let history)? = node.tabs.first { return options(cwd: cwd, replay: replay, history: history) }
         return SpawnOptions(size: targetSize, workspace: key)
     }
 
-    private func options(cwd: String?, replay: String?) -> SpawnOptions {
+    private func options(cwd: String?, replay: String?, history: String?) -> SpawnOptions {
         var options = SpawnOptions(cwd: cwd, size: targetSize, workspace: key)
-        if let replay { options.env = Self.replaying(replay, in: replayEnvironment) }
+        if replay != nil || history != nil { options.env = Self.replaying(replay, history: history, in: replayEnvironment) }
         return options
     }
 
-    /// `environment` with the replay file a new shell prints once.
-    public static func replaying(_ file: String, in environment: [String: String]) -> [String: String] {
-        environment.merging([Self.replayKey: file]) { _, file in file }
+    /// `environment` with the replay file a new shell prints once and the
+    /// classic panel whose history the new terminal starts with.
+    public static func replaying(_ file: String?, history: String? = nil, in environment: [String: String]) -> [String: String] {
+        var added: [String: String] = [:]
+        if let file { added[Self.replayKey] = file }
+        if let history { added[Self.classicHistoryKey] = history }
+        return environment.merging(added) { _, new in new }
     }
 
     public static let replayKey = "CMUX_RESTORE_SCROLLBACK_FILE"
+    /// A classic panel id: the daemon copies that panel's own shell history into the new terminal's
+    /// (cmux-tui `terminal_history.rs`) and never passes the key to the shell.
+    public static let classicHistoryKey = "CMUX_CLASSIC_HISTORY_PANEL"
 
     private func pane(holding surface: SurfaceID) async throws -> PaneID {
         try await daemon.pane(holding: surface, in: key, after: connection)

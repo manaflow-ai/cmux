@@ -21,6 +21,8 @@ public final class GhosttyRuntime {
 
     /// Where a BEL's audio file loads and plays, off the main thread (``GhosttyBellSettings/ring(on:)``, #79960).
     public let bellSounds = SoundLane()
+    /// macOS secure keyboard entry for this app's terminal views (one switch per process).
+    let secureInput = TerminalSecureInput()
 
     /// Nil when libghostty failed to initialize; surfaces then stay blank.
     private(set) var app: ghostty_app_t?
@@ -378,6 +380,7 @@ public final class GhosttyRuntime {
 
     /// Forward app activation so Ghostty can dim unfocused cursors.
     public func setAppFocused(_ focused: Bool) {
+        secureInput.setAppActive(focused) // yielded while inactive, as Ghostty does
         guard let app else { return }
         ghostty_app_set_focus(app, focused)
     }

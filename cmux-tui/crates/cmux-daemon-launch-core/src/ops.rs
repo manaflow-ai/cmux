@@ -5,6 +5,7 @@
 
 use crate::failure::{self, ErrorInput, Outcome, StartFailure};
 use crate::fs::{FakeFs, Fs};
+use crate::ghostty_launch::{Launch, Settings};
 use crate::launch_gate::{self, FailureClass, FileIdentity, Gate};
 use crate::shell_integration::{BundledCli, Integration, shell_arguments};
 use crate::{
@@ -216,8 +217,19 @@ struct SpawnRequest {
     integration: Option<Integration>,
     #[serde(default)]
     cli: Option<BundledCli>,
+    /// The user's Ghostty `command`, `initial-command`, `env`, `input` and
+    /// `wait-after-command` (`ghostty_launch::Launch`).
+    #[serde(default)]
+    launch: Option<Launch>,
     #[serde(default)]
     fs: Option<FakeFs>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchFiles {
+    #[serde(default)]
+    config_files: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -576,9 +588,14 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
                 term,
                 r.integration.as_ref(),
                 r.cli.as_ref(),
+                r.launch.as_ref(),
                 &r.home,
                 &fs,
             ))
+        }
+        "ghostty_launch_settings" => {
+            let r: LaunchFiles = de(request)?;
+            to_value(&Settings::from_config_files(&r.config_files))
         }
         "shell_integration_apply" => {
             let r: IntegrationRequest = de(request)?;

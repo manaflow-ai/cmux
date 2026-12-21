@@ -47,7 +47,7 @@ public final class TerminalHostView: NSView {
     /// and a hidden chip's constraints conflict at its zero frame, all in a split's first frame.
     private var restartButton: TerminalRestartButton?
     /// The dimensions chip ("54×44" after the device's glyph), top-trailing, while another view sets the grid.
-    var sizedForChip: TerminalSizedForChip?
+    var sizedForChip: TerminalSizedForChip?, passwordInputBadge: TerminalPasswordInputBadge?
     /// The App's Connected Devices for this tab (`terminal.connectedDevices`): the chip's click runs it.
     public var onOpenConnectedDevices: (@MainActor () -> Void)?
     /// Classic's hatch over the pane space the grid does not use while the chip shows.
@@ -198,7 +198,7 @@ public final class TerminalHostView: NSView {
         if view === bottomAccessory { return .accessory }
         if view === statusLabel.banner { return .statusLabel }
         if view === topOverlay || view === computerUsePreview || view === restartButton || view === sizedForChip
-            || view is TerminalFindBarView { return .overlay }
+            || view === passwordInputBadge || view is TerminalFindBarView { return .overlay }
         return nil
     }
 
@@ -441,7 +441,7 @@ public final class TerminalHostView: NSView {
             layoutStatus(buttons: buttons)
         }
         let inset = Metrics.panelInset
-        layoutSizeHatch()
+        layoutSizeHatch(); layoutPasswordInputBadge()
         if let topOverlay, !topOverlay.isHidden {
             _ = place(topOverlay, maxWidth: bounds.width - inset * 2) { size in
                 CGPoint(x: inset, y: self.bounds.height - inset - size.height)

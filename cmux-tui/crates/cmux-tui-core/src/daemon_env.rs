@@ -25,7 +25,7 @@
 //! Warnings name the dropped key only; a caller value is never logged.
 
 /// Keys the daemon always owns. A caller value for one of them is dropped.
-pub const DAEMON_OWNED_ENV_KEYS: [&str; 17] = [
+pub const DAEMON_OWNED_ENV_KEYS: [&str; 18] = [
     "CMUX_TUI_SOCKET",
     "CMUX_BROWSER_HOST_SOCKET",
     "CMUX_MUX_SOCKET",
@@ -52,6 +52,10 @@ pub const DAEMON_OWNED_ENV_KEYS: [&str; 17] = [
     // (`shell_state::SHELL_STATE_ENV`): a caller value would point the
     // shell's save and restore at another terminal's files.
     "CMUX_TUI_SHELL_STATE",
+    // The terminal's own shell history file (`terminal_history::HISTORY_FILE_ENV`):
+    // a caller value would point the shell at another terminal's history (an app
+    // started from a classic terminal inherits classic's).
+    "CMUX_HISTORY_FILE",
 ];
 
 /// Ghostty shell-integration keys. The daemon owns them only when it

@@ -45,6 +45,7 @@ const SCRIPTS: &[Script] = &[
             include_str!("../../../../Resources/cmux-cli-path/zsh/agent-shims.zsh"),
             include_str!("shell_integration/shell-state.zsh"),
             include_str!("shell_integration/incognito-history.zsh"),
+            include_str!("../../../../Resources/cmux-cli-path/zsh/terminal-history.zsh"),
             include_str!("../../../../Resources/cmux-cli-path/zsh/omz-update.zsh"),
         ),
     },
@@ -55,6 +56,7 @@ const SCRIPTS: &[Script] = &[
             include_str!("../../../../Resources/cmux-cli-path/bash/agent-shims.bash"),
             include_str!("shell_integration/shell-state.bash"),
             include_str!("shell_integration/incognito-history.bash"),
+            include_str!("../../../../Resources/cmux-cli-path/bash/terminal-history.bash"),
         ),
     },
     Script {
@@ -78,6 +80,11 @@ const SCRIPTS: &[Script] = &[
     Script {
         path: "fish/vendor_conf.d/cmux-tui-incognito-history.fish",
         contents: include_str!("shell_integration/cmux-tui-incognito-history.fish"),
+    },
+    // Each terminal's own history (`CMUX_HISTORY_FILE`, terminal_history.rs).
+    Script {
+        path: "fish/vendor_conf.d/cmux-tui-terminal-history.fish",
+        contents: include_str!("../../../../Resources/cmux-cli-path/fish/terminal-history.fish"),
     },
     // Neovim's half of OSC 7577 (docs/program-resume.md, "Neovim"): every
     // `nvim` started from an integrated shell loads it from
@@ -743,6 +750,9 @@ mod incognito_history_tests;
 
 #[cfg(all(test, unix))]
 mod shell_state_tests;
+
+#[cfg(all(test, unix))]
+mod terminal_history_tests;
 
 #[cfg(all(test, unix))]
 mod omz_update_tests;

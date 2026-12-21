@@ -260,7 +260,8 @@ impl MuxEventFilter {
             Self::Where(accepts) => accepts(event),
             Self::AttachedSurface(surface) => match event {
                 MuxEvent::Notification(notification) => notification.surface == Some(*surface),
-                MuxEvent::ScrollChanged { surface: event_surface, .. } => {
+                MuxEvent::ScrollChanged { surface: event_surface, .. }
+                | MuxEvent::PasswordInputChanged { surface: event_surface, .. } => {
                     *event_surface == *surface
                 }
                 _ => false,
@@ -283,6 +284,7 @@ impl SurfaceSessionScope {
             | MuxEvent::AgentPresenceChanged { surface, .. }
             | MuxEvent::TitleChanged { surface, .. }
             | MuxEvent::ScrollChanged { surface, .. }
+            | MuxEvent::PasswordInputChanged { surface, .. }
             | MuxEvent::SizeStateChanged { surface, .. } => *surface == self.surface,
             MuxEvent::Notification(notification) => {
                 notification.surface.is_none_or(|surface| surface == self.surface)

@@ -361,6 +361,8 @@ impl PtySurface {
         // need every output.
         if let Some(mux) = self.mux.upgrade() {
             mux.note_terminal_output_for_echo(self.event_surface_id);
+            // A program turns echo off and then prints its prompt (`mux/password_input.rs`).
+            mux.note_password_input_output(self.event_surface_id);
             if crate::mux::journal_plugin_demand_tapped() {
                 mux.note_journal_plugin_demand_output(self.event_surface_id);
             }

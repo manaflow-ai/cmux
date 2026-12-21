@@ -7,6 +7,7 @@ fn tab(dir: &str) -> Tab {
         url: None,
         agent: None,
         scrollback: None,
+        panel_id: None,
     }
 }
 

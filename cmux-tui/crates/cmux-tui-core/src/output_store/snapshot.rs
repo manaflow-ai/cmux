@@ -986,14 +986,23 @@ pub(super) fn prune(mux: &Mux, store: &OutputStore, policy: PersistencePolicy) {
     );
 }
 
-/// Removes the saved shell states (`crate::shell_state`) of terminals no
-/// longer in the session: a closed tab's, and any a crash left behind.
+/// Removes the saved shell states (`crate::shell_state`) and the own shell
+/// histories (`crate::terminal_history`) of terminals no longer in the
+/// session: a closed tab's, and any a crash left behind.
 fn remove_unowned_shell_states(mux: &Mux, live: &HashSet<TerminalPublicId>) {
     let Some(dir) = mux.shell_state_dir() else { return };
     let removed = dir.remove_unowned(live);
     if removed > 0 {
         eprintln!(
             "cmux-tui: removed {removed} shell-state file(s) of terminals that left the session"
+        );
+    }
+    // A terminal closed for good loses its own shell history (`terminal_history`).
+    let Some(history) = mux.terminal_history_dir() else { return };
+    let removed = history.remove_unowned(live);
+    if removed > 0 {
+        eprintln!(
+            "cmux-tui: removed {removed} terminal history file(s) of terminals that left the session"
         );
     }
 }

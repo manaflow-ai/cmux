@@ -73,6 +73,12 @@ fi
     if [[ -o 'interactive' ]]; then
         'builtin' 'source' '--' "${${(%):-%x}:h}/omz-update.zsh"
     fi
+    # Each terminal's own history (CMUX_HISTORY_FILE, set by the daemon; none
+    # in an incognito workspace): the daemon's own integration carries the
+    # same file; registering twice leaves one hook.
+    if [[ -o 'interactive' && -n "${CMUX_HISTORY_FILE-}" ]]; then
+        'builtin' 'source' '--' "${${(%):-%x}:h}/terminal-history.zsh"
+    fi
     # A command that macOS refused a protected folder (Desktop, Documents, Downloads) prints only "Operation not
     # permitted"; the person who answered Don't Allow to macOS's prompt has no way to tell why or how to undo it
     # (first-run findings row 18). After a command line that failed (one of its pipeline's commands, not one the shell

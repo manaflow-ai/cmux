@@ -47,9 +47,11 @@ public nonisolated struct WorkspaceBlueprint: Hashable, Sendable, Codable {
 
     public nonisolated enum Tab: Hashable, Sendable, Codable {
         /// `replay`: a file of saved output the new shell prints once above
-        /// its first prompt (`CMUX_RESTORE_SCROLLBACK_FILE`); only the
-        /// classic import sets it.
-        case terminal(cwd: String?, replay: String? = nil)
+        /// its first prompt (`CMUX_RESTORE_SCROLLBACK_FILE`); `history`: the
+        /// classic panel whose own shell history the new terminal starts with
+        /// (`CMUX_CLASSIC_HISTORY_PANEL`, copied by the daemon). Only the
+        /// classic import sets them.
+        case terminal(cwd: String?, replay: String? = nil, history: String? = nil)
         /// `profile`: the tab's browser profile (nil: `default`); a
         /// duplicate reopens the page in the same profile.
         case browser(url: String, engine: BrowserEngine?, profile: String? = nil)
@@ -63,7 +65,7 @@ public nonisolated struct WorkspaceBlueprint: Hashable, Sendable, Codable {
     /// The first terminal's directory: where the new workspace starts.
     public var firstDirectory: String? {
         for tab in screens.lazy.flatMap({ $0.columns }).flatMap({ $0.root.tabs }) {
-            if case .terminal(let cwd?, _) = tab { return cwd }
+            if case .terminal(let cwd?, _, _) = tab { return cwd }
         }
         return nil
     }

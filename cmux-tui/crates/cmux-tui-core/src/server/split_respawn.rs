@@ -159,9 +159,48 @@ pub(super) fn placement_spawn_options(
     frontend_shell: bool,
 ) -> anyhow::Result<crate::TerminalSpawnOptions> {
     let mut env = env.map(crate::mux::validate_terminal_env).transpose()?.unwrap_or_default();
-    let argv = shell_argv(&env, shell_args, frontend_shell);
+    let argv = launch_argv(&mut env, shell_args, frontend_shell);
     crate::login_shell::mark(&mut env, argv.as_deref());
     Ok(crate::TerminalSpawnOptions { cwd, env, terminal_id, argv, ..Default::default() })
+}
+
+/// The env key carrying the program a frontend resolved for a new terminal
+/// from the user's Ghostty `command`, `initial-command` and
+/// `wait-after-command` (cmux-daemon-launch-core `ghostty_launch`): a JSON
+/// array of strings, the whole argv, its shell-integration arguments included.
+/// Launch-only: the spawn takes it out of `env`, so the child never sees it.
+pub(crate) const FRONTEND_ARGV_KEY: &str = "CMUX_TUI_ARGV";
+/// The env key carrying the bytes Ghostty's `input` sends once after the
+/// spawn (base64). The frontend writes them by terminal id after the create
+/// and takes the key out; a daemon only drops it, so it never reaches a child.
+pub(crate) const FRONTEND_INPUT_KEY: &str = "CMUX_TUI_STARTUP_INPUT";
+
+/// Takes the frontend's launch keys out of `env` and returns the argv
+/// [`FRONTEND_ARGV_KEY`] names, if it is a non-empty array of strings.
+pub(super) fn take_frontend_argv(env: &mut Vec<(String, String)>) -> Option<Vec<String>> {
+    let mut argv = None;
+    env.retain(|(key, value)| match key.as_str() {
+        FRONTEND_ARGV_KEY => {
+            argv = serde_json::from_str::<Vec<String>>(value)
+                .ok()
+                .filter(|argv| !argv.is_empty() && !argv[0].is_empty());
+            false
+        }
+        FRONTEND_INPUT_KEY => false,
+        _ => true,
+    });
+    argv
+}
+
+/// The argv a terminal created with `env` and `shell_args` runs: the
+/// frontend's resolved program ([`take_frontend_argv`], which also removes the
+/// launch keys from `env`), else [`shell_argv`].
+pub(super) fn launch_argv(
+    env: &mut Vec<(String, String)>,
+    shell_args: Option<Vec<String>>,
+    frontend_shell: bool,
+) -> Option<Vec<String>> {
+    take_frontend_argv(env).or_else(|| shell_argv(env, shell_args, frontend_shell))
 }
 
 /// `terminal-shell-args-v1`: the shell the terminal would run with no

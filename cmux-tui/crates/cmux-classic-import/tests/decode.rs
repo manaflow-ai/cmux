@@ -93,6 +93,24 @@ fn browser_tabs_agents_and_ended_agents_come_over() {
     assert_eq!(tabs[2].agent.as_ref().unwrap().working_directory.as_deref(), Some("/x"));
     assert!(!tabs[2].agent.as_ref().unwrap().auto_resume);
     assert!(tabs[3..].iter().all(|tab| tab.agent.is_none()));
+    // A terminal names its classic panel, whose history file it inherits; a page none.
+    assert_eq!(tabs[0].panel_id, None);
+    assert_eq!(tabs[1].panel_id.as_deref(), Some("c"));
+}
+
+/// A terminal's classic panel id rides in the plan for its history file
+/// (`cmux_classic_import::history`); an old plan without it reads as none.
+#[test]
+fn a_terminal_carries_its_panel_id_for_its_history() {
+    let snapshot = decode_one(json!({"stableId": "w", "panels": [terminal(PANEL_A, json!({}))]}));
+    let tab = snapshot.windows[0].workspaces[0].layout.tabs()[0].clone();
+    assert_eq!(tab.panel_id.as_deref(), Some(PANEL_A));
+    let json = serde_json::to_value(&tab).unwrap();
+    assert_eq!(json["panel_id"], PANEL_A);
+    let mut old = json;
+    old.as_object_mut().unwrap().remove("panel_id");
+    let read: cmux_classic_import::model::Tab = serde_json::from_value(old).unwrap();
+    assert_eq!(read.panel_id, None);
 }
 
 /// The names shown in Classic's sidebar are part of the import contract:
