@@ -1472,6 +1472,13 @@ pub fn run_with_drafts(
         let carries = fold.carries();
         let waiting_for_end = fold.carry_before_end();
         let fetched = fetch(fold);
+        // turn_end and turn_result are separate journal writes. One
+        // read can cross an entire prompt, so a visible end can belong
+        // to a new prompt even if the previous read also saw an end.
+        let new_prompt = fold.carries() > carries;
+        if new_prompt {
+            *ended_at = None;
+        }
         if let Err(e) = &fetched {
             log(&format!("turn {}: {e}", start.key));
         }
@@ -1518,8 +1525,7 @@ pub fn run_with_drafts(
                 // A newly observed start owns its own interval. The
                 // status cache may still describe the previous prompt,
                 // or fetching it may time out on this very read.
-                let advanced =
-                    fold.carries() > carries || (waiting_for_end && fold.ended().is_some());
+                let advanced = new_prompt || (waiting_for_end && fold.ended().is_some());
                 let by = if advanced { receipt::deadline() } else { by };
                 receipt::carry_deadline(agents, &session, fetched.is_ok(), by)
             };

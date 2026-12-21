@@ -518,7 +518,19 @@ fn a_stale_idle_probe_cannot_expire_a_newly_observed_carry() {
     carry_at_expiry(Some(Probe::Idle));
 }
 
+#[test]
+fn a_carry_observed_at_the_deadline_waits_for_its_own_result() {
+    carry_at_expiry(Some(Probe::Result));
+}
+
+#[test]
+fn a_carry_observed_at_the_deadline_waits_for_its_own_successor() {
+    carry_at_expiry(Some(Probe::Successor));
+}
+
 enum Probe {
+    Result,
+    Successor,
     Running,
     Timeout,
     Idle,
@@ -533,9 +545,16 @@ fn carry_at_expiry(probe: Option<Probe>) {
         ..Owner::default()
     }));
     let (tx, rx) = std::sync::mpsc::channel();
+    let first_ended = matches!(probe, Some(Probe::Result | Probe::Successor));
     let mut h = Harness::configured(
         dir,
-        Box::new(|_, _| vec![json!({"dir":"mux","kind":"turn_started","msg":{}})]),
+        Box::new(move |_, _| {
+            let mut page = vec![json!({"dir":"mux","kind":"turn_started","msg":{}})];
+            if first_ended {
+                page.push(json!({"dir":"mux","kind":"turn_end","msg":{}}));
+            }
+            page
+        }),
         owner,
         cfg,
         Arc::new(move |s| {
@@ -561,7 +580,24 @@ fn carry_at_expiry(probe: Option<Probe>) {
     }
     let first = h.agents.inner.lock().unwrap().events["s1"].len() as u64;
     let mut events = carried_events();
-    let later = probe.is_some().then(|| events.split_off(2));
+    let later = match probe {
+        Some(Probe::Successor) => {
+            events.pop();
+            events.push(json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed","carriedTo":{"turnId":"t3"}}}));
+            Some(vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{"carried":["optchat-steer:x:2"]}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"Third answer."}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{}}),
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+            ])
+        }
+        Some(Probe::Result) => Some(events.split_off(4)),
+        Some(_) => Some(events.split_off(2)),
+        None => None,
+    };
     {
         let mut a = h.agents.inner.lock().unwrap();
         if matches!(probe, Some(Probe::Idle)) {
@@ -569,7 +605,10 @@ fn carry_at_expiry(probe: Option<Probe>) {
         }
         a.fail_status_once = matches!(probe, Some(Probe::Timeout));
     }
-    events.insert(0, json!({"dir":"mux","kind":"turn_end","msg":{}}));
+    if !first_ended {
+        events.insert(0, json!({"dir":"mux","kind":"turn_end","msg":{}}));
+    }
+    let through = first + events.len() as u64;
     // No notification. Only the worker's deadline read can see T2.
     h.agents.append_events("s1", events);
     if let Some(later) = later {
@@ -581,7 +620,7 @@ fn carry_at_expiry(probe: Option<Probe>) {
             .state()
             .turn
             .as_ref()
-            .is_some_and(|t| t.after < first + 3)
+            .is_some_and(|t| t.after < through)
         {
             assert!(start.elapsed() < WAIT + Duration::from_secs(4));
             h.poll_step();
@@ -610,7 +649,13 @@ fn carry_at_expiry(probe: Option<Probe>) {
     }
     assert!(h.brain.state().orphans.is_empty(), "lost a running carry");
     h.settle_posts();
-    assert_eq!(posts(&h), ["Corrected: 418."]);
+    if matches!(probe, Some(Probe::Successor)) {
+        let replies = posts(&h);
+        assert_eq!(replies.len(), 1, "{replies:?}");
+        assert!(replies[0].ends_with("Third answer."), "{replies:?}");
+    } else {
+        assert_eq!(posts(&h), ["Corrected: 418."]);
+    }
     let agent = h.agents.inner.lock().unwrap();
     assert!(agent.cancels.is_empty(), "{:?}", agent.cancels);
     assert_eq!(agent.prompts.len(), 1);
