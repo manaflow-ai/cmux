@@ -727,8 +727,11 @@ class DigestCache:
 
     @staticmethod
     def _specifiers_code_key():
+        path = globals().get("__file__")
+        if not path:
+            return None
         try:
-            return _read_digest(__file__)
+            return _read_digest(path)
         except OSError:
             return None
 

@@ -374,6 +374,14 @@ class SpecifierCacheTests(unittest.TestCase):
         data = json.loads(cache_files[0].read_text(encoding="utf-8"))
         self.assertIn(entry_key, data.get("specifiers", {}))
 
+    def test_exec_without_dunder_file_in_globals_succeeds(self):
+        ns = {"__name__": "web_bundle_key_exec_no_file"}
+        with open(SPEC.origin, encoding="utf-8") as fh:
+            source = fh.read()
+        exec(compile(source, "<web-bundle-key>", "exec"), ns)
+        self.assertIsNone(ns["DigestCache"]._specifiers_code_key())
+        self.assertIsNone(ns["DIGESTS"].specifiers_key)
+
 
 if __name__ == "__main__":
     unittest.main()
