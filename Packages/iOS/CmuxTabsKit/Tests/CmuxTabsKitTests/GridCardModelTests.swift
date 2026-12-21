@@ -8,7 +8,7 @@ import Testing
 /// (new closures), so all of them ran again: 150 in a 150-tab workspace, on the tap's own turn.
 struct GridCardModelTests {
     private let layout = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 150)
-    private let tabs = (0..<150).map { TabsKitTab(id: "t\($0)", kind: .web, title: "Tab \($0)") }
+    private let tabs = (0..<150).map { TabsKitTab(id: "t\($0)", kind: .web, title: "Tab \($0)", address: .placeholder("Tab")) }
 
     private func models(hidden: String? = nil, dragging: String? = nil, selecting: Bool = false,
                         selection: TabSelection = TabSelection()) -> [GridCardModel] {
