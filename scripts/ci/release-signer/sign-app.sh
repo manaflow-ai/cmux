@@ -271,6 +271,14 @@ if [[ -d "$APP_PATH/$share_extension_rel/Contents" ]]; then
   ent["$exe"]="$SCRIPTS_DIR/cmux-next/share-extension.entitlements"
 fi
 
+# 2b. The Screen Sharing helper (Contents/Library), as sign-cmux-bundle.sh step 2: its own
+# entitlements, the camera (an iPhone's live screen; the hardened runtime refuses Camera without
+# it) and pages' location. Its Screen Recording, Accessibility and Bluetooth grants need none.
+if [[ -n "$screen_share" ]]; then
+  exe_of "$screen_share"
+  ent["$exe"]="$SCRIPTS_DIR/cmux-next/screen-sharing-helper.entitlements"
+fi
+
 # 3. The Chromium engine (feat-cmux-next scripts/cmux-next/sign-cef.sh, blob
 # 42525cf0): the framework, its Libraries and the shim get no entitlements;
 # of the "<product> Helper*.app" apps, the plain one, GPU and Renderer get

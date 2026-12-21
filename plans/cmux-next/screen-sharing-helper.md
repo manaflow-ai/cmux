@@ -38,8 +38,10 @@ cmux NIGHTLY.app/Contents/Library/cmux NIGHTLY Screen Sharing.app
     and the stamp gives the helper the final bundle id and name. The script then signs the helper
     with the app's Developer ID, hardened runtime and a timestamp, before the app's own signature
     seals it. Notarization covers it as part of the app.
-  - It needs no entitlements. The hardened runtime does not gate ScreenCaptureKit, CGEvent posting
-    or AX.
+  - Its Screen Recording, Accessibility and Bluetooth grants need no entitlements: the hardened
+    runtime does not gate ScreenCaptureKit, CGEvent posting, AX or CoreBluetooth. It does gate the
+    camera (an iPhone's live screen is a capture device) and pages' location, so every signer gives
+    the helper `scripts/cmux-next/screen-sharing-helper.entitlements`.
 - **A grant survives updates.** TCC keys a grant to the designated requirement, which is bundle id
   plus team (Developer ID). Ad-hoc dev builds key it to the cdhash, so a dev build asks again after
   every rebuild, as the app itself does today.

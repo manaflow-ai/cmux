@@ -53,7 +53,8 @@
 #      The macOS cmux-tui SSH payloads under Resources/bin/cmux-tui-ssh/ are
 #      signed the same way (scripts/sign-cmux-tui-ssh-payloads.sh).
 #   2. The Screen Sharing helper app under Contents/Library, stamped for the
-#      app's final bundle id and name, hardened runtime, no entitlements.
+#      app's final bundle id and name, hardened runtime, with
+#      scripts/cmux-next/screen-sharing-helper.entitlements (camera, location).
 #   3. Each nested plugin under Contents/PlugIns/* with --deep.
 #   4. The embedded Chromium engine (CEF framework, its libraries, the shim
 #      and the five helper apps with their own entitlements) through
@@ -119,6 +120,7 @@ SYSTEM_EXTENSIONS_DIR="$APP_PATH/Contents/Library/SystemExtensions"
 CEF_FRAMEWORK_NAME="Chromium Embedded Framework.framework"
 SHARE_EXTENSION=CmuxShare.appex
 SHARE_EXTENSION_ENTITLEMENTS="$SCRIPT_DIR/cmux-next/share-extension.entitlements"
+SCREEN_SHARING_HELPER_ENTITLEMENTS="$SCRIPT_DIR/cmux-next/screen-sharing-helper.entitlements"
 
 # Effective app entitlements: the desired file reconciled against the embedded
 # provisioning profile. Deterministic, so every CMUX_SIGN_MODE pass agrees.
@@ -192,13 +194,16 @@ if [[ "$SIGN_MODE" == "all" ]]; then
 
   # 2. The Screen Sharing helper app ("<app> Helper.app" in Contents/Library, bundle-screen-sharing-helper.sh;
   # plans/cmux-next/screen-sharing-helper.md): stamped above for this app's final bundle id and name,
-  # then signed as its own app with the hardened runtime and no entitlements. Its bundle id and team are what
-  # macOS keeps its Screen Recording and Accessibility grants under, so a grant survives every update.
+  # then signed as its own app with the hardened runtime and its own entitlements: the camera (a
+  # plugged-in iPhone's live screen is a capture device, and the hardened runtime refuses Camera
+  # without the entitlement, so macOS never asks) and pages' location. Its bundle id and team are
+  # what macOS keeps its Screen Recording, Accessibility and Bluetooth grants under (none of them
+  # needs an entitlement), so a grant survives every update.
   for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
     [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
     echo "==> signing the Screen Sharing helper $(basename "$screen_helper")"
     cmux_codesign_parallel_run "screen-helper:$(basename "$screen_helper")" \
-      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" "$screen_helper"
+      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$SCREEN_SHARING_HELPER_ENTITLEMENTS" "$screen_helper"
   done
 
   # 3. Plugins. The Share extension (bundle-share-extension.sh) was stamped above for this app's
@@ -303,6 +308,13 @@ done
 for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
   [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
   /usr/bin/codesign --verify --strict --verbose=2 "$screen_helper"
+  # Without the camera entitlement the hardened runtime refuses Camera, and an iPhone's live screen never shows.
+  # Read whole, then match (as the Share extension's check below).
+  if [[ "$SIGN_MODE" == "all" ]] && \
+    [[ "$(/usr/bin/codesign -d --entitlements :- "$screen_helper" 2>/dev/null || true)" != *com.apple.security.device.camera* ]]; then
+    echo "error: $(basename "$screen_helper") is not signed with screen-sharing-helper.entitlements; Camera would be refused" >&2
+    exit 1
+  fi
 done
 # One Screen Recording holder whose bundle id and requirement stay the same between builds, so a
 # grant survives every update (an ad-hoc signing's requirement is a cdhash by design).
