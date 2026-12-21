@@ -31,17 +31,20 @@ struct AgentPaneMetalBlankClock {
     var value: (ms: Int, why: String)? {
         var best = longest.map { ($0, why ?? "") }
         if let since, let lastSeen {
-            let ms = Int(lastSeen.timeIntervalSince(since) * 1000)
+            let ms = Self.ms(since, lastSeen)
             if ms > (best?.0 ?? -1) { best = (ms, sinceWhy) }
         }
         return best
     }
 
     private mutating func end(_ start: Date, at stop: Date) {
-        let ms = Int(stop.timeIntervalSince(start) * 1000)
+        let ms = Self.ms(start, stop)
         if ms > (longest ?? -1) { longest = ms; why = sinceWhy }
         since = nil
         lastSeen = nil
     }
+
+    /// Whole ms from `start` to `stop`, rounded: a `Date` carries seconds as a Double, so 0.3 s reads 299.99 ms.
+    private static func ms(_ start: Date, _ stop: Date) -> Int { Int((stop.timeIntervalSince(start) * 1000).rounded()) }
 }
 #endif

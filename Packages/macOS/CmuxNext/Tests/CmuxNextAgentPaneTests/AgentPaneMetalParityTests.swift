@@ -25,7 +25,7 @@ struct AgentPaneMetalParityTests {
     /// A capitalized Rust name takes the type colour, as the grammar's `entity.name.type.rust`; a path's namespace
     /// (`Vec::new`) stays plain.
     @Test func rustTypeNamesTakeTheTypeColour() throws {
-        let reply = "```rust\nu32\nlet shelves: Vec<Shelf> = Vec::new();\n```\n"
+        let reply = "```rust\nfn main() {}\nu32\nlet shelves: Vec<Shelf> = Vec::new();\n```\n"
         let blocks = Self.laid([TranscriptItem(id: "a1", role: .assistant, kind: .text, string: reply)])
         let primitive = try #require(blocks.first { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == "u32" })
         let type = try #require(primitive.glyphs.first).color

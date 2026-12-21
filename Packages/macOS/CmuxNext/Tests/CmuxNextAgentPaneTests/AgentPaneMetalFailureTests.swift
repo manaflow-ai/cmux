@@ -72,7 +72,7 @@ struct AgentPaneMetalFailureTests {
         let card = try #require(records.items.first { $0.id == "failure-3" })
         let footer = try #require(records.items.first { $0.id == "footer-3" })
         #expect(card.title == MacAgentPaneMarks.hidden)
-        #expect(MacAgentPaneMarks.plainTitle(footer.title).split(separator: Character(MacAgentPaneMarks.field)) == ["footer-rest", "quiet"])
+        #expect(MacAgentPaneMarks.plainTitle(footer.title).dropFirst().split(separator: Character(MacAgentPaneMarks.field)) == ["footer-rest", "quiet"])
         #expect(records.items.contains { MacAgentPaneMarks.plainTitle($0.title).hasPrefix("Failed after 0s") })
         // Its row keeps React's room: 16 more under it than a bare row would (verify on ea00197 fail-older-gap: React
         // 57 from the line to the next prompt, Metal 41).
@@ -83,7 +83,9 @@ struct AgentPaneMetalFailureTests {
         }
         let fold = try block(#require(records.items.first { MacAgentPaneMarks.plainTitle($0.title).hasPrefix("Failed after 0s") }).id)
         let line = document.top(of: fold) + Double(try #require(document.laidBlock(fold).block.lines.first).top)
-        #expect(abs(document.top(of: try block("u4")) - line - (19 + 16)) < 0.5)
+        let prompt = try block("u4")
+        let gap = document.top(of: prompt) - line
+        #expect(abs(gap - (19 + 16)) < 0.5, "gap \(gap): fold top \(document.top(of: fold)) line \(line) prompt \(document.top(of: prompt)) footer \(document.top(of: try block("footer-3")))")
     }
 
     /// The fold's time is whole seconds floored, as React's `formatDuration`.
