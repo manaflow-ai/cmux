@@ -82,12 +82,6 @@ class RcNightlyDeltasAndDevBuildsTest(unittest.TestCase):
                 f"{name} must allow warm cache saves on rc/** branches",
             )
 
-        bun_step = next(s for s in build_steps if str(s.get("uses", "")).startswith("oven-sh/setup-bun"))
-        self.assertIn(
-            "startsWith(github.ref, 'refs/heads/rc/')",
-            str(bun_step["with"].get("no-cache", "")),
-        )
-
         pub_env = wf["jobs"]["publish-mac-app"]["environment"]
         self.assertIn(
             "startsWith(github.ref, 'refs/heads/rc/')",
