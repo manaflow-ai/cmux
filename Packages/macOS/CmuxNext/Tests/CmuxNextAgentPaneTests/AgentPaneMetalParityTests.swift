@@ -48,8 +48,8 @@ struct AgentPaneMetalParityTests {
     }
 
     /// A tool call's picture chip has the loaded picture's corners (`--cv-media-radius` 8) and its 1 px outline over
-    /// it, the text at 12%, on the picture's own pixels; 6 under the row's top (verify on 558bb23: Metal's ring under the
-    /// picture drew a pixel larger and rounder with no line, and the chip sat 2 px higher).
+    /// it, the text at 12%, on the picture's own pixels (verify on 558bb23: Metal's ring under the picture drew the chip
+    /// a pixel larger, rounder and higher, with no line). 2 over the row's line, as React's sits 6 over the name's ink.
     @Test func theChipPictureHasThePicturesCorners() throws {
         var png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]
         png += [0, 0, 1, 0x40, 0, 0, 0, 0xC8]
@@ -62,9 +62,8 @@ struct AgentPaneMetalParityTests {
         #expect(row.imageRadius == 8)
         #expect(row.imageOutline != TranscriptPalette.clear)
         #expect(!row.rects.contains { $0.rect == frame })
-        // The row's line sits 6 under its top too: the chip's top is the line's.
         let line = try #require(row.lines.first)
-        #expect(frame.minY == line.top)
+        #expect(frame.minY == line.top - 2)
         let presenter = MacAgentPanePresenter()
         #expect(presenter.palette(dark: false).colors[Int(row.imageOutline)] == RGBA(0, 0, 0, 0.12))
         #expect(presenter.palette(dark: true).colors[Int(row.imageOutline)] == RGBA(1, 1, 1, 0.12))

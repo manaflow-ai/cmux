@@ -468,9 +468,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             // `.cv-tool-visual`: the picture covers the whole 34 x 24 chip (`object-fit: cover`), not inset by its ring
             // (verify 9fd0e4ac chip-zoom); its corners are the loaded picture's own `--cv-media-radius` 8, inside the
             // chip's 4 (chips.css `.cv-thumb--sized .cv-thumb__img`; verify 7ca739aa chip-image-zoom: Metal drew 4),
-            // its 1 px outline over it (`mediaOutline`), 6 under the row's top (verify on 558bb23: Metal sat 2 px
-            // higher, and its ring under the picture drew it a pixel larger and rounder, unlined).
-            imageFrame = CGRect(x: col.right - 34, y: rowTop + 6, width: 34, height: 24)
+            // its 1 px outline over it (`mediaOutline`; verify on 558bb23: the ring under the picture drew the chip a
+            // pixel larger, rounder and higher, unlined). 4 under the row's top: 6 over the name's ink, as React (cmux23).
+            imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
         }
         if context.itemLength > 0 || picture || shell != nil, detail == .normal {
             let open = MacAgentPaneMarks.isOpen(item)
