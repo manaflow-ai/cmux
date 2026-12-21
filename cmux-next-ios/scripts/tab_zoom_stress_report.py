@@ -3,8 +3,11 @@
 TabZoomStressUITests printed (an evidence.zip, or a folder holding its console logs), prints the
 lines, a summary table per fixture, shape and transition, and the verdict on bars 1 and 2.
 
-Exit 0: every repetition passed both bars. 1: a repetition missed a frame or started late.
-2: no measurement found.
+Exit 0: every transition of the matrix ran its repetitions and every repetition passed both bars.
+1: a repetition missed a frame or started late, or the bench could not drive one (a
+`TABZOOM_BENCH_UNDRIVEN` line: no card to tap, a second tap that did not turn the zoom) or a
+transition has fewer than its repetitions: a transition the bench cannot drive fails the run, it
+is not skipped. 2: no measurement found.
 """
 
 from __future__ import annotations
@@ -18,11 +21,23 @@ from collections import OrderedDict
 from pathlib import Path
 
 LINE = re.compile(r"TABZOOM_BENCH (\{.*\})\s*$")
+UNDRIVEN = re.compile(r"TABZOOM_BENCH_UNDRIVEN (\{.*\})\s*$")
+CONFIG = re.compile(r"TABZOOM_BENCH_CONFIG (\{.*\})\s*$")
+REPS = 10
+# Every transition of the matrix, per fixture and shape (TabZoomStressUITests.bench): S adds a card deep in the grid.
+MATRIX = [("T1", "tabs"), ("T2", "done"), ("T4", "pinch-to-grid"), ("T2", "done-after-pinch"), ("T4", "pinch-back"),
+          ("T5", "reverse-to-page"), ("T5", "reverse-to-grid"), ("T5", "card-while-arriving"),
+          ("T3", "terminal"), ("T3", "chat"), ("T3", "web"), ("T7", "new-terminal"), ("T6", "x"), ("T6", "swipe"),
+          ("T8", "cold-grid")]
+MATRIX_S = [("T3", "deep")]
 LIMITS = {"T1": 34.0, "T2": 34.0, "T4": 34.0, "T5": 34.0, "T3": 67.0, "T6": 67.0, "T7": 67.0, "T8": 67.0}
 
 
 def texts(source: Path):
-    """Every text file in the evidence (zip members, or files under a folder), as (name, text)."""
+    """Every text file in the evidence (zip members, files under a folder, or one log), as (name, text)."""
+    if source.is_file() and not zipfile.is_zipfile(source):
+        yield str(source), source.read_text(errors="replace")
+        return
     if source.is_dir():
         for path in sorted(source.rglob("*")):
             if path.is_file() and path.suffix in (".log", ".txt", ".md", ".jsonl", ""):
@@ -51,6 +66,35 @@ def rows(source: Path) -> list[dict]:
     return list(seen.values())
 
 
+def matched(source: Path, pattern: re.Pattern) -> list[dict]:
+    """The JSON of every line matching `pattern`, once each."""
+    seen: OrderedDict[str, dict] = OrderedDict()
+    for _, text in texts(source):
+        for line in text.splitlines():
+            m = pattern.search(line)
+            if not m:
+                continue
+            try:
+                seen[m.group(1)] = json.loads(m.group(1))
+            except json.JSONDecodeError:
+                continue
+    return list(seen.values())
+
+
+def coverage(all_rows: list[dict], configs: list[dict]) -> list[str]:
+    """The transitions of the matrix with fewer than REPS measured repetitions, per fixture and shape run."""
+    runs = OrderedDict(((c.get("fixture"), c.get("shape")), None) for c in configs)
+    for r in all_rows:
+        runs.setdefault((r.get("fixture"), r.get("shape")), None)
+    short = []
+    for fixture, shape in runs:
+        for t, variant in MATRIX + (MATRIX_S if fixture == "S" else []):
+            n = sum(1 for r in all_rows if (r.get("fixture"), r.get("shape"), r.get("t"), r.get("variant")) == (fixture, shape, t, variant))
+            if n < REPS:
+                short.append(f"{fixture} {shape} {t} {variant}: {n} of {REPS} repetitions")
+    return short
+
+
 def judge(row: dict) -> tuple[bool, bool]:
     """(bar 1 holds, bar 2 holds) for one repetition."""
     limit = LIMITS.get(row.get("t", ""), 67.0)
@@ -63,8 +107,8 @@ def summary(all_rows: list[dict]) -> tuple[list[str], int, int]:
     for r in sorted(all_rows, key=lambda r: (r.get("fixture", ""), r.get("shape", ""), r.get("t", ""), r.get("variant", ""))):
         groups.setdefault((r.get("fixture"), r.get("shape"), r.get("t"), r.get("variant")), []).append(r)
     out = [
-        "| fixture | shape | T | variant | reps | missed frames (reps) | start worst ms | start median ms | limit | over 8.3 ms | long turns (worst ms) | fps | bar 1 | bar 2 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| fixture | shape | T | variant | reps | missed frames (reps) | start worst ms | start median ms | limit | over 8.3 ms | long turns (worst ms) | fps | host load (cores) | bar 1 | bar 2 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     bar1_fail = bar2_fail = 0
     for (fixture, shape, t, variant), group in groups.items():
@@ -77,10 +121,14 @@ def summary(all_rows: list[dict]) -> tuple[list[str], int, int]:
         bar2_fail += sum(1 for r in group if not judge(r)[1])
         turns = sum(int(r.get("longTurns", 0)) for r in group)
         worst_turn = max(float(r.get("longTurnWorstMs", 0)) for r in group)
+        # The simulator's Mac's 1-minute load at each row's end (rows from before the app logged it say "?").
+        loads = sorted(float(r["hostLoad"]) for r in group if "hostLoad" in r)
+        cores = max((int(r.get("hostCores", 0)) for r in group), default=0)
+        load = f"{loads[len(loads) // 2]:.0f} median, {loads[-1]:.0f} max ({cores})" if loads else "?"
         out.append(
             f"| {fixture} | {shape} | {t} | {variant} | {len(group)} | {missed} ({missed_reps}) | {starts[-1]:.1f} | "
             f"{starts[len(starts) // 2]:.1f} | {LIMITS.get(t, 67):.0f} | {sum(int(r.get('motionOver8ms', 0)) for r in group)} | "
-            f"{turns} ({worst_turn:.0f}) | {max(int(r.get('maxFPS', 0)) for r in group)} | {'pass' if b1 else 'FAIL'} | {'pass' if b2 else 'FAIL'} |"
+            f"{turns} ({worst_turn:.0f}) | {max(int(r.get('maxFPS', 0)) for r in group)} | {load} | {'pass' if b1 else 'FAIL'} | {'pass' if b2 else 'FAIL'} |"
         )
     return out, bar1_fail, bar2_fail
 
@@ -96,19 +144,28 @@ def main() -> int:
         return 2
     lines = [f"TABZOOM_BENCH {json.dumps(r, sort_keys=True)}" for r in all_rows]
     table, bar1_fail, bar2_fail = summary(all_rows)
+    undriven = matched(a.source, UNDRIVEN)
+    short = coverage(all_rows, matched(a.source, CONFIG))
+    driven = not undriven and not short
     rates = sorted({int(r.get("maxFPS", 0)) for r in all_rows})
     nominal = sorted({float(r.get("nominalMs", 0)) for r in all_rows})
     verdict = (f"TABZOOM_BENCH_VERDICT reps={len(all_rows)} bar1_missed_reps={bar1_fail} bar2_late_reps={bar2_fail} "
-               f"display_fps={rates} nominal_ms={nominal} {'PASS' if bar1_fail == 0 and bar2_fail == 0 else 'FAIL'}")
+               f"undriven_reps={len(undriven)} short_transitions={len(short)} display_fps={rates} nominal_ms={nominal} "
+               f"{'PASS' if bar1_fail == 0 and bar2_fail == 0 and driven else 'FAIL'}")
+    notes = [f"TABZOOM_BENCH_UNDRIVEN {u.get('fixture')} {u.get('shape')} {u.get('t')} {u.get('variant')} rep {u.get('rep')}: "
+             f"{str(u.get('why', '')).splitlines()[0] if u.get('why') else ''}" for u in undriven]
+    notes += [f"TABZOOM_BENCH_SHORT {s}" for s in short]
     print("\n".join(lines))
     print()
     print("\n".join(table))
+    if notes:
+        print("\n".join(notes))
     print(verdict)
     if a.out:
         a.out.mkdir(parents=True, exist_ok=True)
         (a.out / "bench.jsonl").write_text("\n".join(json.dumps(r, sort_keys=True) for r in all_rows) + "\n")
-        (a.out / "report.md").write_text("\n".join(table) + "\n\n" + verdict + "\n")
-    return 0 if bar1_fail == 0 and bar2_fail == 0 else 1
+        (a.out / "report.md").write_text("\n".join(table) + "\n\n" + "".join(n + "\n" for n in notes) + "\n" + verdict + "\n")
+    return 0 if bar1_fail == 0 and bar2_fail == 0 and driven else 1
 
 
 if __name__ == "__main__":
