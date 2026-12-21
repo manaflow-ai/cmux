@@ -81,12 +81,12 @@ enum HomeChiefOnboardingStrings {
     static var memoryTitle: String { String(localized: "home.chiefOnboarding.memory.title", defaultValue: "Remembers what matters", bundle: .localizedModule) }
     static var memoryDetail: String {
         String(localized: "home.chiefOnboarding.memory.line",
-               defaultValue: "Your preferences, projects and decisions. See and edit what it keeps any time.", bundle: .localizedModule)
+               defaultValue: "Your preferences, projects and decisions. See and edit what it keeps.", bundle: .localizedModule)
     }
     static var followUpTitle: String { String(localized: "home.chiefOnboarding.followUp.title", defaultValue: "Follows up", bundle: .localizedModule) }
     static var followUpDetail: String {
         String(localized: "home.chiefOnboarding.followUp.line",
-               defaultValue: "Checks on agents, builds and PRs, and messages you here when something needs you.", bundle: .localizedModule)
+               defaultValue: "Checks on agents, builds and PRs, and messages you when needed.", bundle: .localizedModule)
     }
 
     // The harness step.
@@ -114,7 +114,7 @@ enum HomeChiefOnboardingStrings {
     /// Chief's line on the harness step while no offered harness is signed in on this Mac.
     static var harnessNoneReady: String {
         String(localized: "home.chiefOnboarding.harness.noneReady",
-               defaultValue: "I run on a coding agent, and none is signed in on this Mac yet. Pick one: I install it, then you sign in with your account.",
+               defaultValue: "Pick a coding agent: I install it, you sign in.",
                bundle: .localizedModule)
     }
     /// A harness card's state, at its trailing edge.
