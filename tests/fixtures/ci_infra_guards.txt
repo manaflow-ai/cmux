@@ -475,6 +475,7 @@ tests/test_fresh_home_launch_smoke.py
 tests/test_gallery_parity.py
 tests/test_gate_read_errors.py
 tests/test_generate_nightly_deltas.sh
+tests/test_generated_files_guard_fed_input.py
 tests/test_gh_app_token.py
 tests/test_gh_budget_wait.py
 tests/test_gh_merge_green_revert.py

@@ -490,8 +490,14 @@ def blob_heads(repo: Path, rev: str, paths: list[str]) -> dict[str, bytes]:
     regular = [p for p in wanted if modes.get(p) in ("100644", "100755")]
     if not regular:
         return {}
-    result = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True, check=False,
-                            input="".join(f"{rev}:{p}\n" for p in regular).encode("utf-8", "surrogateescape"))
+    # The names go in through a file, never a pipe (2026-12-19, cmux#87201): on a Mac out of kernel pipe memory every
+    # pipe holds 512 bytes and select() still calls a full one writable, so communicate() sat in a write to cat-file's
+    # stdin while cat-file sat writing its full stdout, and the pre-push gate's 120 s limit refused every push.
+    with tempfile.TemporaryFile() as names:
+        names.write("".join(f"{rev}:{p}\n" for p in regular).encode("utf-8", "surrogateescape"))
+        names.seek(0)
+        result = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], capture_output=True, check=False,
+                                stdin=names)
     if result.returncode != 0:
         raise RuntimeError(f"git cat-file --batch: {result.stderr.decode('utf-8', 'replace').strip()}")
     out, at, heads = result.stdout, 0, {}
