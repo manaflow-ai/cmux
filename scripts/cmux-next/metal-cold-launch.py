@@ -12,12 +12,13 @@ Two arms, alternated on one host: `launch` (the build as it ships: the kept tail
 AgentPaneMetalLaunchTails) and `queue` (`CMUX_METAL_TRANSCRIPT_LAUNCH_TAIL=0`: the seed's read handed back through the
 main queue). Only processes of this job's own copy of the app are stopped, by exact PID or bundle path.
 
-`--anchor-back K`: the reader's kept place is the `K`th "Worked for" row from the chat's end, as React names it
+`--anchor-back K` (`--wake-place`: the tab's wake state names it too, else the wake keeps the latest message the
+page rested at): the reader's kept place is the `K`th "Worked for" row from the chat's end, as React names it
 (`worked-user-<seq>`, read off the page before the first quit and written to `agent-scroll-anchors.json` after it), so
 each launch restores a place instead of the bottom. The kept tail and place are put back before every launch (the same
 chat each time), and each run reads the Metal half's top row (`top_item`, when the build has it) and keeps a window
-snapshot (`snap-<run>-<arm>.png`) of both halves 0.4 s after its first content, before the daemon's own replay of the
-session (it never saw the injected records) replaces them.
+snapshot (`snap-<run>-<arm>.png`) of both halves once the page drew, before the daemon's own replay of the session (it
+never saw the injected records) replaces them.
 
 Usage: metal-cold-launch.py --job <cmux-ci job id> --tag <the build's tag> [--runs N] [--fixture mixed-40] [--anchor-back K]
 (`MTCL_APP_ZIP=PATH`: that downloaded artifact instead of fetching the job's; `NX_ARTIFACTS`: the output folder.)
@@ -34,6 +35,8 @@ parser.add_argument("--tag", required=True)
 parser.add_argument("--runs", type=int, default=4, help="launches of each arm")
 parser.add_argument("--fixture", default="mixed-40")
 parser.add_argument("--anchor-back", type=int, default=0, help="the kept place: the Kth fold from the end (0: none)")
+parser.add_argument("--wake-place", action="store_true",
+                    help="the tab's wake state (agent-pane-wake-states.json) names the kept place too, not its latest message")
 opts = parser.parse_args()
 OUT = os.path.abspath(os.environ.get("NX_ARTIFACTS") or os.path.join(os.path.expanduser("~"), "metal-cold-launch"))
 os.makedirs(OUT, exist_ok=True)
@@ -195,6 +198,17 @@ def keep_anchor(session, row):
     with open(path, "w") as f:
         json.dump(entries, f)
     say("kept place", row, "in", path)
+    wake = os.path.join(os.path.dirname(path), "agent-pane-wake-states.json")
+    if opts.wake_place and os.path.exists(wake):
+        with open(wake) as f:
+            tabs = json.load(f)
+        for saved in tabs.values():
+            state = saved.get("state", saved)
+            state["scrollAnchor"] = anchor
+            state.pop("atLatest", None)
+        with open(wake, "w") as f:
+            json.dump(tabs, f)
+        say("wake place", row, "for", len(tabs), "tab(s)")
 
 
 def keep_fixture(app, session):
@@ -245,9 +259,13 @@ try:
     kept = {}
     if opts.anchor_back:
         tail = sorted(kept_tails(), key=os.path.getmtime)[-1]
-        for path in (tail, os.path.join(os.path.dirname(os.path.dirname(tail)), "agent-scroll-anchors.json")):
-            with open(path, "rb") as f:
-                kept[path] = f.read()
+        state_dir = os.path.dirname(os.path.dirname(tail))
+        for path in (tail, os.path.join(state_dir, "agent-scroll-anchors.json"),
+                     os.path.join(state_dir, "agent-pane-wake-states.json")):
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    kept[path] = f.read()
+        say("kept for every launch", sorted(os.path.basename(p) for p in kept))
     for run in range(opts.runs):
         for arm in ("queue", "launch") if run % 2 == 0 else ("launch", "queue"):
             for path, data in kept.items():
@@ -256,9 +274,13 @@ try:
             app = launch({"CMUX_METAL_TRANSCRIPT_LAUNCH_TAIL": "0"} if arm == "queue" else {})
             state = wait(lambda: (lambda s: s if s.get("first_content_ms") else None)(
                 rpc("debug.metal_transcript", {"action": "state"}) or {}), 20) or {}
-            # sleep-ok: the observation window: the blank clock records the 2 s after content showed (0.4 s with a
-            # kept place: its rows are read before the daemon's replay of the session replaces them)
-            time.sleep(0.4 if opts.anchor_back else 2)
+            if opts.anchor_back:
+                # With a kept place: read once the page drew too (both halves in the snapshot), before the daemon's
+                # replay of the session replaces their rows.
+                wait(lambda: any("page " in steps for steps in
+                                 (rpc("debug.metal_transcript", {"action": "state"}) or {}).get("place_steps") or []), 5, 0.05)
+            else:
+                time.sleep(2)  # sleep-ok: the observation window: the blank clock records the 2 s after content showed
             state = rpc("debug.metal_transcript", {"action": "state"}) or state
             row = {k: state.get(k) for k in ("first_content_ms", "first_place_ms", "blank_frame_ms", "blank_why",
                                              "place_how", "place_steps", "top_item")}
