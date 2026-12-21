@@ -362,13 +362,14 @@ public final class NativeBrowserTabs {
         return .forwarded
     }
 
-    /// Readies `url`'s port on this iPhone, forwarded to the Mac of the tab `key`.
-    private func forward(_ url: URL, key: String) async -> BrowserTabModel.LoopbackForward {
+    /// Readies `url`'s port on this iPhone, forwarded to the Mac of the tab `key`
+    /// (`macFilePage`: a Mac file's page names it, `LocalhostForwarder.forward`).
+    private func forward(_ url: URL, key: String, macFilePage: Bool = false) async -> BrowserTabModel.LoopbackForward {
         guard case .forwarded = loopbackPolicy(url, key: key), let forwarder, let port = PhoneReach.port(url) else {
             return loopbackPolicy(url, key: key)
         }
         do throws(LocalhostForwarder.Failure) {
-            try await forwarder.forward(port: port, macID: Self.macID(ofKey: key))
+            try await forwarder.forward(port: port, macID: Self.macID(ofKey: key), macFilePage: macFilePage)
             // The tab closed or mirrored while the port was starting: nothing keeps it.
             guard nativeKeys.contains(key) else {
                 retainPorts()
@@ -647,7 +648,7 @@ public final class NativeBrowserTabs {
             guard let self else { return }
             for port in ports.sorted() {
                 guard let url = URL(string: "http://localhost:\(port)/") else { continue }
-                _ = await self.forward(url, key: key)
+                _ = await self.forward(url, key: key, macFilePage: true)
             }
         }
     }

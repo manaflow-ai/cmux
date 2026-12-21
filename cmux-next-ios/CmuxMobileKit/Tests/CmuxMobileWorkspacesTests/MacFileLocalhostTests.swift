@@ -3,7 +3,6 @@ import CmuxMobileArtifacts
 import CmuxMobileTransport
 import Darwin
 import Foundation
-import Network
 import Testing
 import UIKit
 import WebKit
@@ -161,24 +160,9 @@ import WebKit
         #expect(server.summary.isEmpty)
     }
 
-    // MARK: Temporary: what WebKit sends from a Mac file's page
-
-    @Test func whatWebKitSends() async throws {
-        let capture = try await RawCapture.start()
-        let root = try MacFilePageTests.folder("capture")
-        let port = capture.port
-        try MacFilePageTests.write("""
-        <!doctype html><html><head><title>Report</title><script>window.__checks = []; window.__checksExpected = 1;</script></head><body>
-        <img src="http://127.0.0.1:\(port)/pic.png">
-        <video src="http://127.0.0.1:\(port)/clip.mp4" muted playsinline preload="metadata"></video>
-        <script>fetch('http://127.0.0.1:\(port)/data.json').then(r => r.text()).then(t => __checks.push('f:' + t), e => __checks.push('e:' + e));</script>
-        </body></html>
-        """, "index.html", in: root)
-        let native = tabs(MacDevServer(), forwards: false)
-        let model = await open(native, URL(filePath: root.appending(path: "index.html").path))
-        defer { native.drop(tab: "report", macID: Self.mac) }
-        let page = try await MacFilePageTests.loaded(model.webView)
-        Issue.record("CAPTURE page=\(page) heads=\(capture.heads)")
+    /// The gate knows a Mac file's page by the origin this module gives it.
+    @Test func theGateKnowsTheMacFilesOrigin() {
+        #expect(LoopbackRequestGate.macFileOrigin == "\(MacFileScheme.scheme)://\(MacFileScheme.host)")
     }
 }
 
@@ -286,47 +270,6 @@ final class MacDevServer: @unchecked Sendable {
         }
 
         func close(code: String, reason: String) async { replies.finish() }
-    }
-}
-
-/// Temporary: a plain listener on 127.0.0.1 that keeps each request head and answers 200.
-final class RawCapture: @unchecked Sendable {
-    let listener: NWListener
-    let port: UInt16
-    private let lock = NSLock()
-    private var seen: [String] = []
-    var heads: [String] { lock.withLock { seen } }
-
-    private init(listener: NWListener, port: UInt16) {
-        self.listener = listener
-        self.port = port
-    }
-
-    @MainActor static func start() async throws -> RawCapture {
-        let port = try NativeBrowserTabTests().freePort()
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!)
-        let listener = try NWListener(using: parameters)
-        let capture = RawCapture(listener: listener, port: port)
-        let server = MacDevServer()
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
-            func next() {
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, done, _ in
-                    guard let data, !data.isEmpty else { return connection.cancel() }
-                    let text = String(decoding: data, as: UTF8.self)
-                    let head = text.components(separatedBy: "\r\n\r\n").first ?? text
-                    capture.lock.withLock { capture.seen.append(head) }
-                    connection.send(content: server.reply(to: head, port: port), completion: .contentProcessed { _ in
-                        if done { connection.cancel() } else { next() }
-                    })
-                }
-            }
-            next()
-        }
-        listener.start(queue: .global())
-        try await Task.sleep(for: .milliseconds(300))
-        return capture
     }
 }
 #endif
