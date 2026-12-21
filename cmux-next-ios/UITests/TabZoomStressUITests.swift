@@ -555,6 +555,7 @@ final class TabZoomStressUITests: XCTestCase {
 
     /// A repetition the bench could not drive (no card to tap, a tap that did not reach the zoom):
     /// a `TABZOOM_BENCH_UNDRIVEN` line, which fails the run (`tab_zoom_stress_report.py`), not a skip.
+    @MainActor
     private func undriven(_ t: String, _ variant: String, _ rep: Int, _ why: String) {
         let line = "TABZOOM_BENCH_UNDRIVEN " + json(["fixture": fixture.rawValue, "shape": shape, "t": t, "variant": variant, "rep": rep,
                                                      "why": String(why.prefix(300))])
