@@ -213,13 +213,18 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
                       fix: "Send resized after drawing each geometry and answer snapshot with a matching ID and correctly sized PNG.")
 
         var answered = 0
-        if let service = ready.fenceInbox {
-            for number: UInt64 in 1...3 {
-                if await probe.fence(number, service: service, nanos: fenceNanos) { answered += 1 }
-            }
+        // cmux resizes a shared (version 2) helper's surfaces without fences, so it has no inbox to check.
+        if ready.version >= 2 {
+            report.record("resize_fences", true, "not used: version 2 surfaces resize without fences", fix: "")
+        } else {
+            if let service = ready.fenceInbox {
+                for number: UInt64 in 1...3 {
+                    if await probe.fence(number, service: service, nanos: fenceNanos) { answered += 1 }
+                }
         }
         report.record("resize_fences", answered == 3, ready.fenceInbox == nil ? "no fence inbox" : "\(answered)/3 answered within 100 ms",
                       fix: "Advertise a fence inbox and return each number in resized or fenceReleased before its deadline.")
+        }
 
         // These messages are one-way. A subsequent ping checks the main loop after each transition.
         let blur = await probe.ping(2, after: .focus(.init(focused: false)), nanos: responseNanos)

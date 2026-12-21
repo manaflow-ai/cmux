@@ -174,6 +174,7 @@ struct RemoteLayerHelperDoctorTests {
         #expect(messages.map(\.type).prefix(2) == ["hello", "surface.open"])
         #expect(messages.contains { $0.type == "ping" } && messages.contains { $0.type == "snapshot" })
         #expect(helper.surface.withLock { $0 } == RemoteLayerDoctorProbe.surfaceID)
+        #expect(report.checks.first { $0.name == "resize_fences" }?.detail.contains("version 2") == true)
     }
 
     @Test(arguments: ["silent", "missing", "order", "pid", "version", "zero"])
