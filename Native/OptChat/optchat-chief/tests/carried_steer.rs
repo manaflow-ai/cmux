@@ -499,3 +499,77 @@ fn explicit_stop_survives_failed_retirement_during_a_carry_disconnect() {
     assert!(a.ended.iter().any(|id| id == "s1"));
     assert_eq!(a.prompts.len(), 1);
 }
+
+#[test]
+fn the_last_carry_read_honors_a_complete_result_without_a_wake() {
+    carry_at_expiry(false);
+}
+
+#[test]
+fn the_last_carry_read_follows_a_successor_without_a_wake() {
+    carry_at_expiry(true);
+}
+
+fn carry_at_expiry(still_running: bool) {
+    use std::sync::{Arc, Mutex, mpsc};
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = settings(dir.path());
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    let (tx, rx) = mpsc::channel();
+    let mut h = Harness::configured(
+        dir,
+        Box::new(|_, _| vec![json!({"dir":"mux","kind":"turn_started","msg":{}})]),
+        owner,
+        cfg,
+        Arc::new(move |s| {
+            if s.contains("following it") {
+                let _ = tx.send(());
+            }
+        }),
+    );
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), "running".into());
+        a.answer = Some(json!({
+            "stopReason":"end_turn",
+            "_meta":{"claude":{"carried":{"seq":7,"promptIds":["optchat-steer:x:1"]}}}
+        }));
+    }
+    h.connect();
+    h.say("user_local", "what is 19 times 22?");
+    let start = std::time::Instant::now();
+    while rx.try_recv().is_err() {
+        assert!(start.elapsed() < WAIT, "no live receipt");
+        h.poll_step();
+    }
+    let first = h.agents.inner.lock().unwrap().events["s1"].len() as u64;
+    let mut events = carried_events();
+    let later = still_running.then(|| events.split_off(2));
+    events.insert(0, json!({"dir":"mux","kind":"turn_end","msg":{}}));
+    // No notification. Only the worker's deadline read can see T2.
+    h.agents.append_events("s1", events);
+    if let Some(later) = later {
+        let start = std::time::Instant::now();
+        // Only release the tail after the runner has folded the new
+        // start. Seeing a history request alone can precede its read.
+        while h
+            .brain
+            .state()
+            .turn
+            .as_ref()
+            .is_some_and(|t| t.after < first + 3)
+        {
+            assert!(start.elapsed() < WAIT + Duration::from_secs(4));
+            h.poll_step();
+        }
+        h.agents.push_events("s1", later);
+    }
+    h.settle_posts();
+    assert_eq!(posts(&h), ["Corrected: 418."]);
+    let agent = h.agents.inner.lock().unwrap();
+    assert!(agent.cancels.is_empty(), "{:?}", agent.cancels);
+    assert_eq!(agent.prompts.len(), 1);
+}

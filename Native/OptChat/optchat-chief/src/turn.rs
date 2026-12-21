@@ -1909,6 +1909,28 @@ pub fn run_with_drafts(
                     break;
                 }
             }
+            TurnSignal::Done(_) if timed_out && answered => {
+                // This deadline belongs to the journal, not to the
+                // already successful receipt. The last read can reveal
+                // the missing turn_end or even a new carried prompt.
+                let carries = fold.carries();
+                let awaiting_end = fold.ended().is_none();
+                if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                    timed_out = false;
+                    break;
+                }
+                if (fold.carries() > carries || (awaiting_end && fold.ended().is_some()))
+                    && !interrupt.is_hard()
+                    && !replaced.get()
+                {
+                    timed_out = false;
+                    continue;
+                }
+                unconfirmed = true;
+                answer_failed = true;
+                finish(&mut fold, Some(crate::acpmux::UNCONFIRMED.into()), true);
+                break;
+            }
             TurnSignal::Done(answer) => {
                 answered = true;
                 answer_failed = answer.is_err();

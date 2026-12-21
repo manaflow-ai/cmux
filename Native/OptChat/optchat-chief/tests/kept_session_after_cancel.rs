@@ -146,9 +146,7 @@ fn a_carry_without_the_first_turn_end_has_a_deadline_even_on_a_readable_link() {
     let until = std::time::Instant::now() + WAIT + Duration::from_secs(4);
     loop {
         let left = until.saturating_duration_since(std::time::Instant::now());
-        let input =
-            h.rx.recv_timeout(left)
-                .expect("still waiting for the carry");
+        let input = h.rx.recv_timeout(left).expect("no carry");
         if let Input::TurnEnded { outcome, .. } = &input {
             assert!(outcome.kept.is_none(), "kept an unsettled continuation");
             h.brain.step(input);
