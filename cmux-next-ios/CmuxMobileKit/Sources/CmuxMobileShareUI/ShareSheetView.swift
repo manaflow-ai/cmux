@@ -28,6 +28,8 @@ public struct ShareSheetView: View {
                     ShareWorkspacePage(model: model, workspace: workspace)
                 }
         }
+        // The app's accent on every check and dot, as the send button has it.
+        .tint(ShareLook(model.snapshot.look).accent)
         // The composer stays under every page: a workspace's chats as much as the first list.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.availability == .ready, model.phase != .handedOff(opened: false) {
@@ -581,7 +583,7 @@ struct ShareWorkspaceRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Circle()
-                .fill(holdsSelection ? Color.accentColor : .clear)
+                .fill(holdsSelection ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear))
                 .frame(width: 8, height: 8)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 3) {
@@ -694,7 +696,7 @@ struct ShareDestinationRow: View {
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.tint)
                 }
             }
             .padding(.vertical, 2)
