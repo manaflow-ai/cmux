@@ -126,3 +126,32 @@ fn the_pane_is_opened_by_the_same_cmux_and_a_refusal_is_the_reason() {
         "no picture: cmux app open local/pane did not open its pane: it ended with 2"
     );
 }
+
+#[test]
+fn the_picture_is_read_from_the_screenshot_reply_or_its_refusal() {
+    let reply = r#"{"ok":true,"run":{"result":{"path":"/tmp/s.png","width":2880,"height":1800,"scale":2.0,"method":"window"}}}"#;
+    assert_eq!(
+        shot::picture_from(0, reply, ""),
+        Ok(Picture {
+            path: "/tmp/s.png".into(),
+            width: Some(2880),
+            height: Some(1800),
+            ..Default::default()
+        })
+    );
+    let refused = r#"{"ok":false,"error":{"code":"screenshot.unavailable","reason":"the window is not on screen"}}"#;
+    let problem = shot::picture_from(1, refused, "").unwrap_err();
+    assert_eq!(problem.message, "no picture: the window is not on screen");
+    let problem = shot::picture_from(1, "", "cmux: no app is running\n").unwrap_err();
+    assert_eq!(problem.message, "no picture: cmux: no app is running");
+    assert_eq!(
+        shot::screenshot_argv(&words("--socket /s"), Some(std::path::Path::new("/o.png"))),
+        words("--socket /s window screenshot --out /o.png --json")
+    );
+    assert_eq!(shot::screenshot_argv(&[], None), words("window screenshot --json"));
+    // `cmux --json ext shot`: the child takes one output mode, its own.
+    assert_eq!(
+        shot::screenshot_argv(&words("--json --socket /s"), None),
+        words("--socket /s window screenshot --json")
+    );
+}
