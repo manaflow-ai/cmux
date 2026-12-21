@@ -34,12 +34,14 @@ export type SentVideo = {
 const NOTE_PREFIX = "Frames from the video ";
 const NOTE_HEAD = /^Frames from the video (.+) \((\d+(?::\d{2}){1,2}), (\d+)×(\d+)\), in order, at: /;
 
+const FRAME_AT = " frame at ";
+
 function collectFramedFromText(
   text: string,
-  row: Pick<AcpmuxRow, "images" | "inlineParts" | "retryAttachments">,
+  getPath: (name: string) => string | undefined,
   seen: Set<string>,
   framed: SentVideo[],
-  getImages: () => PromptImage[],
+  getPoster: (name: string) => PromptImage | undefined,
 ) {
   let pos = text.indexOf(NOTE_PREFIX);
   while (pos >= 0) {
@@ -49,11 +51,10 @@ function collectFramedFromText(
       const note = NOTE_HEAD.exec(line);
       const name = note?.[1];
       if (note && name && !seen.has(name)) {
-        const path = videoPath(row, name);
+        const path = getPath(name);
         if (path) {
           seen.add(name);
-          const posterPrefix = `${name} frame at `;
-          const poster = getImages().find((image) => image.name?.startsWith(posterPrefix));
+          const poster = getPoster(name);
           framed.push({
             name,
             path,
@@ -101,29 +102,68 @@ export function sentVideosOf(
     return chips;
   }
 
-  let images: PromptImage[] | undefined;
-  const getImages = (): PromptImage[] => {
-    if (images !== undefined) return images;
-    const collected: PromptImage[] = row.images ? [...row.images] : [];
-    if (inlineParts) {
-      for (let i = 0; i < inlineParts.length; i += 1) {
-        const part = inlineParts[i]!;
-        if (part.kind === "image") collected.push(part as PromptContentPart & PromptImage);
+  let posterByName: Map<string, PromptImage> | undefined;
+  const getPoster = (name: string): PromptImage | undefined => {
+    if (posterByName === undefined) {
+      posterByName = new Map<string, PromptImage>();
+      const indexImage = (image: PromptImage) => {
+        const imgName = image.name;
+        if (!imgName) return;
+        let idx = imgName.indexOf(FRAME_AT);
+        while (idx >= 0) {
+          const prefix = imgName.slice(0, idx);
+          if (!posterByName!.has(prefix)) posterByName!.set(prefix, image);
+          idx = imgName.indexOf(FRAME_AT, idx + 1);
+        }
+      };
+      if (row.images) {
+        for (let i = 0; i < row.images.length; i += 1) indexImage(row.images[i]!);
+      }
+      if (inlineParts) {
+        for (let i = 0; i < inlineParts.length; i += 1) {
+          const part = inlineParts[i]!;
+          if (part.kind === "image") indexImage(part as PromptContentPart & PromptImage);
+        }
       }
     }
-    images = collected;
-    return collected;
+    return posterByName.get(name);
+  };
+
+  let pathByName: Map<string, string> | undefined;
+  const getPath = (name: string): string | undefined => {
+    if (pathByName === undefined) {
+      pathByName = new Map<string, string>();
+      if (inlineParts) {
+        for (let i = 0; i < inlineParts.length; i += 1) {
+          const part = inlineParts[i]!;
+          if (part.kind === "file" && part.uri && !pathByName.has(part.name)) {
+            const path = attachmentPath(part.uri);
+            if (path) pathByName.set(part.name, path);
+          }
+        }
+      }
+      const attachments = row.retryAttachments;
+      if (attachments) {
+        for (let i = 0; i < attachments.length; i += 1) {
+          const chip = attachments[i]!;
+          if (chip.kind === "link" && chip.path && !pathByName.has(chip.name)) {
+            pathByName.set(chip.name, chip.path);
+          }
+        }
+      }
+    }
+    return pathByName.get(name);
   };
 
   const framed: SentVideo[] = [];
   if (textHasNote || partsHaveNote) {
     const seen = new Set<string>();
-    if (textHasNote && row.text) collectFramedFromText(row.text, row, seen, framed, getImages);
+    if (textHasNote && row.text) collectFramedFromText(row.text, getPath, seen, framed, getPoster);
     if (partsHaveNote && inlineParts) {
       for (let i = 0; i < inlineParts.length; i += 1) {
         const part = inlineParts[i]!;
         if (part.kind === "text" && part.text.includes(NOTE_PREFIX)) {
-          collectFramedFromText(part.text, row, seen, framed, getImages);
+          collectFramedFromText(part.text, getPath, seen, framed, getPoster);
         }
       }
     }
@@ -132,14 +172,35 @@ export function sentVideosOf(
   if (chips.length) {
     // A chip the host never read takes what its note says, when it went with frames all the same; a
     // second copy of one recording (another path, the same name) takes it too.
-    return chips.map((chip) => {
-      const note =
-        !chip.poster &&
-        (framed.find((video) => video.name === chip.name && video.path === chip.path) ??
-          framed.find((video) => video.name === chip.name));
+    let byNamePath: Map<string, SentVideo> | undefined;
+    let byName: Map<string, SentVideo> | undefined;
+    if (framed.length > 4 && chips.length > 4) {
+      byNamePath = new Map<string, SentVideo>();
+      byName = new Map<string, SentVideo>();
+      for (let i = 0; i < framed.length; i += 1) {
+        const video = framed[i]!;
+        const npKey = `${video.name}\u0000${video.path ?? ""}`;
+        if (!byNamePath.has(npKey)) byNamePath.set(npKey, video);
+        if (!byName.has(video.name)) byName.set(video.name, video);
+      }
+    }
+    const merged: SentVideo[] = [];
+    for (let i = 0; i < chips.length; i += 1) {
+      const chip = chips[i]!;
+      let note: SentVideo | undefined;
+      if (!chip.poster && framed.length > 0) {
+        if (byNamePath && byName) {
+          note = byNamePath.get(`${chip.name}\u0000${chip.path ?? ""}`) ?? byName.get(chip.name);
+        } else {
+          note =
+            framed.find((video) => video.name === chip.name && video.path === chip.path) ??
+            framed.find((video) => video.name === chip.name);
+        }
+      }
       // Its note's poster and length, in the box its chip had, at its own path.
-      return note ? { ...note, path: chip.path, ...(chip.shape ? { shape: chip.shape } : {}) } : chip;
-    });
+      merged.push(note ? { ...note, path: chip.path, ...(chip.shape ? { shape: chip.shape } : {}) } : chip);
+    }
+    return merged;
   }
 
   if (!partsHaveFile || !inlineParts) return framed;
@@ -151,18 +212,22 @@ export function sentVideosOf(
   // with these attachments"). A copy takes its note's poster and length: one note names them both.
   const framedCount = framed.length;
   const out: SentVideo[] = framedCount ? [...framed] : [];
+  const outKeys = new Set<string>();
+  const framedByName = framedCount > 0 ? new Map<string, SentVideo>() : undefined;
+  for (let i = 0; i < framedCount; i += 1) {
+    const video = framed[i]!;
+    outKeys.add(`${video.name}\u0000${video.path ?? ""}`);
+    if (!framedByName!.has(video.name)) framedByName!.set(video.name, video);
+  }
   for (let i = 0; i < inlineParts.length; i += 1) {
     const part = inlineParts[i]!;
     if (part.kind !== "file" || !isVideoFile(part.name, part.mimeType)) continue;
     const path = attachmentPath(part.uri);
-    if (!path || out.some((video) => video.name === part.name && video.path === path)) continue;
-    let note: SentVideo | undefined;
-    for (let j = 0; j < framedCount; j += 1) {
-      if (framed[j]!.name === part.name) {
-        note = framed[j];
-        break;
-      }
-    }
+    if (!path) continue;
+    const key = `${part.name}\u0000${path}`;
+    if (outKeys.has(key)) continue;
+    outKeys.add(key);
+    const note = framedByName?.get(part.name);
     // Its size: its note's, else what acpmux kept with its part (the pane sends it,
     // hub/prompt_images.rs), else the host's read of its file this page made (`noteVideoSize`), so its
     // tile has its box at once.
@@ -220,19 +285,6 @@ function isVideoFile(name: string, mimeType: string | undefined): boolean {
   return Boolean(mimeType?.startsWith("video/")) || isVideoName(name);
 }
 
-/// The path of the video `name` a row sent: its link part (acpmux's record), or before the echo
-/// the composer's chip.
-function videoPath(row: Pick<AcpmuxRow, "inlineParts" | "retryAttachments">, name: string): string | undefined {
-  for (const part of row.inlineParts ?? [])
-    if (part.kind === "file" && part.name === name && part.uri) {
-      const path = attachmentPath(part.uri);
-      if (path) return path;
-    }
-  for (const chip of row.retryAttachments ?? [])
-    if (chip.kind === "link" && chip.name === name && chip.path) return chip.path;
-  return undefined;
-}
-
 /// Whether a recorded file part is one of `videos`: the tile draws it, not a file chip. By its
 /// path, else by its name: the same recording attached a second time goes as a second upload of it
 /// (another path), and it is still that video, never a file chip beside its tile (Leo, 2026-11-22:
@@ -265,17 +317,50 @@ export function withoutRepeatedVideos<T extends PromptContentPart>(
   parts: readonly T[],
   videos: readonly SentVideo[],
 ): T[] {
+  if (videos.length === 0) return parts.slice();
+  let byNamePath: Map<string, SentVideo> | undefined;
+  let byName: Map<string, SentVideo> | undefined;
+  if (videos.length > 4 && parts.length > 4) {
+    byNamePath = new Map<string, SentVideo>();
+    byName = new Map<string, SentVideo>();
+    for (let i = 0; i < videos.length; i += 1) {
+      const video = videos[i]!;
+      const npKey = `${video.name}\u0000${video.path ?? ""}`;
+      if (!byNamePath.has(npKey)) byNamePath.set(npKey, video);
+      if (!byName.has(video.name)) byName.set(video.name, video);
+    }
+  }
   const drawn = new Set<string>();
-  return parts.filter((given) => {
+  const out: T[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const given = parts[i]!;
     const part: PromptContentPart = given;
-    if (part.kind === "text" || part.kind === "image") return true;
-    const video = sentVideoOf(part, videos);
-    if (!video) return true;
+    if (part.kind === "text" || part.kind === "image") {
+      out.push(given);
+      continue;
+    }
+    let video: SentVideo | undefined;
+    if (part.kind === "file" && part.uri) {
+      if (byNamePath && byName) {
+        const fallback = byName.get(part.name);
+        if (fallback) {
+          const path = attachmentPath(part.uri);
+          video = (path !== undefined ? byNamePath.get(`${part.name}\u0000${path}`) : undefined) ?? fallback;
+        }
+      } else {
+        video = sentVideoOf(part, videos);
+      }
+    }
+    if (!video) {
+      out.push(given);
+      continue;
+    }
     const key = `${video.name}\n${part.size ?? ""}`;
-    if (drawn.has(key)) return false;
+    if (drawn.has(key)) continue;
     drawn.add(key);
-    return true;
-  });
+    out.push(given);
+  }
+  return out;
 }
 
 /// The sizes the host read of videos sent without frames (SentVideoTile.tsx `video.info`), by path:

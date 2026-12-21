@@ -3948,6 +3948,10 @@
   border-top: 0;
 }
 
+:root[data-settings-look="refined"] .settings .models-stack-child > .row-main {
+  --row-label-min: 10rem;
+}
+
 :root[data-settings-look="refined"] .settings .models-stack-child .row-label {
   max-width: none;
   display: flex;

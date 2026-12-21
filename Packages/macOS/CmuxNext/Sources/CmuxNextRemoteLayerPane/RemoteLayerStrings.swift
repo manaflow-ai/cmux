@@ -52,6 +52,13 @@ nonisolated enum RemoteLayerStrings {
           "macOS doesn’t check the code it loads, so cmux asks each time it starts. Signing it with codesign --options runtime ends that.")
     }
     static var showOnce: String { t("remoteLayer.blocked.showOnce", "Show Once…") }
+    static func notAllowedSource(_ name: String) -> String {
+        String(format: t("remoteLayer.blocked.notAllowedSource", "%@ is blocked by helper trust settings"), name)
+    }
+    static var notAllowedSourceDetail: String {
+        t("remoteLayer.blocked.notAllowedSourceDetail",
+          "Only sealed helpers signed with Developer ID can run.")
+    }
 
     // The approval card (RemoteLayerApprovalPrompt).
     static func approvalTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.title", "Add “%@” to cmux?"), name) }

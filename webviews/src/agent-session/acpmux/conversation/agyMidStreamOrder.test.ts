@@ -8,7 +8,6 @@
 //    and the post-thought answer lands below `Annotation 1`.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import { hasStreamingReply } from "../followUpMode";
 import type { AcpmuxRow } from "../model";
 import { turnView } from "./turns";
 
@@ -115,7 +114,7 @@ test("deferred steer_read on explicit mid-stream Antigravity handoff keeps in-fl
   ]);
 });
 
-test("step-boundary usage_update clears row.streaming so hasStreamingReply turns false while waiting on subagents", () => {
+test("step-boundary usage_update clears row.streaming while waiting on subagents and resumes on late chunks", () => {
   const { event, chunk } = makeEvents();
   const c1 = chunk("Launching Wave 60B and waiting on subagents.", "t-1.b.1");
   const usage = event("usage_update", "in", {
@@ -156,24 +155,23 @@ test("step-boundary usage_update clears row.streaming so hasStreamingReply turns
   });
   try {
     client.seekReplay(c1.seq);
-    expect(hasStreamingReply(rows)).toBe(true);
+    expect(rows.filter((row) => row.kind === "assistant")[0]!.streaming).toBe(true);
 
     client.seekReplay(usage.seq);
-    expect(hasStreamingReply(rows)).toBe(false);
     const afterUsage = rows.filter((row) => row.kind === "assistant");
     expect(afterUsage).toHaveLength(1);
     expect(afterUsage[0]!.streaming).toBe(false);
 
     // Late chunk in the same segment preserves segment continuity and re-enables streaming.
     client.seekReplay(lateChunk.seq);
-    expect(hasStreamingReply(rows)).toBe(true);
     const afterLate = rows.filter((row) => row.kind === "assistant");
     expect(afterLate).toHaveLength(1);
+    expect(afterLate[0]!.streaming).toBe(true);
     expect(afterLate[0]!.text).toBe("Launching Wave 60B and waiting on subagents. Wave 60B reported back.");
 
     // Claude-style call usage also clears row.streaming.
     client.seekReplay(callUsage.seq);
-    expect(hasStreamingReply(rows)).toBe(false);
+    expect(rows.filter((row) => row.kind === "assistant")[0]!.streaming).toBe(false);
   } finally {
     client.close();
   }
@@ -214,7 +212,6 @@ test("foldOlder ending on agent_message_chunk clears streaming on the older-page
     expect(assistantRows).toHaveLength(1);
     expect(assistantRows[0]!.text).toBe("Older page reply before split.");
     expect(assistantRows[0]!.streaming).toBe(false);
-    expect(hasStreamingReply(rows)).toBe(false);
   } finally {
     client.close();
   }

@@ -1,5 +1,7 @@
 [step.remote-daemon-behavior]
 job = "linux"
+# reads_diff = false: pure-tree Go module tests over daemon/remote/** (no external replace deps); never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "cmux-next remote daemon behavior"
 about = "Go tests for cmuxd-remote run with the race detector on pull requests that change the daemon"
@@ -8,4 +10,5 @@ needs = ["go"]
 tier = "push"
 land_gate = true
 inputs = ["daemon/remote/**", "ci/steps.d/remote-daemon-behavior.toml"]
+ignore = ["**/*.md"]
 run = "go -C daemon/remote test -race ./..."

@@ -13,6 +13,7 @@ import {
 
 const JSX_BYPASS_HINT = /<(?:\s*button\b|\s*\/[/*])|(?:^|[\s"'}/])title(?=\s*(?:=|[/>{]|\/[/*])|\s+[^\s<])|\\u/;
 const CSS_BYPASS_HINT = /(?:--surface-|\.ui-surface|backdrop-filter|box-shadow|\/\*)/i;
+import { changedWebviewsFiles, filterBaselineForFiles } from "./changed-files-scope.mjs";
 import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
 
 /**
@@ -231,6 +232,30 @@ function walk(dir: string, accept: (name: string) => boolean): string[] {
   });
 }
 
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-surface-bypass.ts",
+  "webviews/scripts/surface-bypass-baseline.jsonl",
+  "webviews/scripts/oxcAstWalk.ts",
+  "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed non-exempt `.tsx`/`.css` targets, or null for full scan. */
+export function changedSurfaceBypassTargets(listPath: string | undefined): { path: string; file: string }[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  const targets: { path: string; file: string }[] = [];
+  for (const rel of changed) {
+    if (!rel.startsWith("src/") || !/\.(?:tsx|css)$/.test(rel)) continue;
+    const parts = rel.split("/");
+    if (parts.includes("node_modules") || parts.includes("generated")) continue;
+    const file = rel.slice("src/".length);
+    if (!exempt(file)) targets.push({ path: join(ROOT, rel), file });
+  }
+  return targets;
+}
+
 /** Every finding under `src` (relative paths use `/`), exempt files left out. */
 function collectBypassTargets(src: string): { path: string; file: string }[] {
   const targets: { path: string; file: string }[] = [];
@@ -254,8 +279,12 @@ export function findBypasses(src: string = SRC): Finding[] {
   return scanBypassSlice(collectBypassTargets(src));
 }
 
-export async function findBypassesAsync(src: string = SRC): Promise<Finding[]> {
-  const targets = collectBypassTargets(src);
+export async function findBypassesAsync(
+  src: string = SRC,
+  scopedTargets?: readonly { path: string; file: string }[] | null,
+): Promise<Finding[]> {
+  const targets = scopedTargets ? [...scopedTargets] : collectBypassTargets(src);
+  if (targets.length === 0) return [];
   const chunks = await runInBoundedWorkers("surface-bypass", fileURLToPath(import.meta.url), targets, (slice) =>
     scanBypassSlice(slice),
   );
@@ -329,9 +358,11 @@ if (
   const { items } = workerData as Wave26WorkerData<{ path: string; file: string }>;
   parentPort!.postMessage(scanBypassSlice(items));
 } else if (isMainThread && import.meta.main) {
-  const findings = await findBypassesAsync();
+  const updateBaseline = process.argv.includes("--update-baseline");
+  const scopedTargets = updateBaseline ? null : changedSurfaceBypassTargets(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const findings = await findBypassesAsync(SRC, scopedTargets);
   const current = counts(findings);
-  const baseline = loadBaseline();
+  const fullBaseline = loadBaseline();
   const totals = (map: Map<string, number>) => {
     const sum: Record<string, number> = {};
     for (const [id, count] of map) {
@@ -340,23 +371,35 @@ if (
     }
     return JSON.stringify(sum);
   };
-  if (process.argv.includes("--update-baseline")) {
+  if (updateBaseline) {
     try {
-      writeBaseline(current, baseline);
+      writeBaseline(current, fullBaseline);
       console.log(`Surface bypass baseline updated: ${current.size} rows ${totals(current)}.`);
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
       process.exitCode = 1;
     }
-  } else if (!baseline.size) {
+  } else if (!fullBaseline.size) {
     console.error(`Missing ${relative(ROOT, BASELINE)}; run ${UPDATE} once.`);
     process.exitCode = 1;
   } else {
+    const baseline =
+      scopedTargets !== null
+        ? filterBaselineForFiles(
+            fullBaseline,
+            new Set(scopedTargets.map((target) => target.file)),
+            (id) => id.split("\t", 1)[0]!,
+          )
+        : fullBaseline;
     const errors = ratchetErrors(current, baseline, findings);
     for (const error of errors) console.error(error);
     // A shrink fails a PR, and only warns on a base run (ratchet-shrink.mjs).
     const { shrink, other } = splitShrink(errors);
     if (other.length || shrinkVerdict("check-surface-bypass", shrink)) process.exitCode = 1;
-    else console.log(`Surface bypass ratchet passed: ${totals(current)} on the baseline.`);
+    else if (scopedTargets !== null) {
+      console.log(
+        `Surface bypass ratchet passed (scoped: ${scopedTargets.length} file(s), ${totals(current)} on the baseline).`,
+      );
+    } else console.log(`Surface bypass ratchet passed: ${totals(current)} on the baseline.`);
   }
 }

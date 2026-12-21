@@ -1563,7 +1563,11 @@ function ThreadMinimapView({
         setHovered(undefined);
         dismiss();
       },
-      (target) => target instanceof Node && strip.current?.contains(target) === true,
+      (target) =>
+        target instanceof Node &&
+        (strip.current?.contains(target) === true ||
+          (card.current?.contains(target) === true &&
+            (card.current.hasAttribute("data-open") || card.current.matches?.(":hover") === true))),
     );
   }, [scroller, readerQuiet, dismiss]);
   useLayoutEffect(() => {

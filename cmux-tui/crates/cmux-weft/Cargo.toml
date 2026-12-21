@@ -59,7 +59,7 @@ x25519-dalek = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [[test]]

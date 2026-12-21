@@ -75,8 +75,15 @@ impl Brain {
     }
 
     pub(super) fn owner_continue(&mut self) -> Value {
+        let queue_busy = if self.usage_limit_held() {
+            self.queue
+                .iter()
+                .any(|q| q.wakes() && self.owner_resumes_usage_limit(q))
+        } else {
+            has_waking_queue(&self.queue)
+        };
         if self.phase != Phase::Idle
-            || has_waking_queue(&self.queue)
+            || queue_busy
             || self.resume_at.is_some()
             || self.orphan_wait.is_some()
         {
@@ -110,8 +117,15 @@ impl Brain {
     }
 
     pub(super) fn owner_retry(&mut self, id: &str) -> Value {
+        let queue_busy = if self.usage_limit_held() {
+            self.queue
+                .iter()
+                .any(|q| q.wakes() && self.owner_resumes_usage_limit(q))
+        } else {
+            has_waking_queue(&self.queue)
+        };
         if self.phase != Phase::Idle
-            || has_waking_queue(&self.queue)
+            || queue_busy
             || self.resume_at.is_some()
             || self.orphan_wait.is_some()
         {

@@ -1,5 +1,5 @@
 //! Opt-in routing changes a turn's model, never its harness or saved defaults.
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::{engine, trace::Trace, usage::Fold};

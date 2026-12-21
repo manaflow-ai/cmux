@@ -4,6 +4,8 @@
 # so the step-table linux job and land gates run it directly.
 [step.iroh-v2-backend]
 job = "linux"
+# reads_diff = false: pure-tree Bun/Wrangler dry-run checks over workers/iroh-v2/**; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 land_gate = true
 pr_scope = false
@@ -18,6 +20,7 @@ inputs = [
   ".node-version-22",
   ".github/workflows/iroh-v2.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 cd workers/iroh-v2

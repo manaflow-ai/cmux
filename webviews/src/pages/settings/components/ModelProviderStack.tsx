@@ -880,11 +880,8 @@ export function InlineAddAccountDrawer({
   const keyProvider = activeMethod?.keyProviderId ? providerById(activeMethod.keyProviderId) : undefined;
   const isKeyProvider = keyProvider?.kind === "api-key" ? keyProvider : undefined;
   const canCheck = models.connectionTools === true;
-  const trimmedLabel = label.trim();
-  const showLabelField = !(
-    (activeMethod?.id === "cli" && !activeMethod.accountFamily) ||
-    activeMethod?.id === "endpoint"
-  );
+  const showLabelField = activeMethod?.id === "key" || activeMethod?.id === "token";
+  const trimmedLabel = showLabelField ? label.trim() : "";
 
   const startBrowserSignIn = () => {
     setLocalError(null);
@@ -987,7 +984,11 @@ export function InlineAddAccountDrawer({
         <div className="models-inline-add-head">
           <div>
             <div className="models-inline-add-title">Add account to {stack.name}</div>
-            <div className="row-help">Give it a label and choose how to sign in or connect credentials.</div>
+            <div className="row-help">
+              {showLabelField
+                ? "Give it a label and choose how to sign in or connect credentials."
+                : "Choose how to sign in or connect credentials."}
+            </div>
           </div>
           <Button
             type="button"

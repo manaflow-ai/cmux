@@ -21,7 +21,7 @@ final class RemoteLayerPageService: InternalPageProvider {
     init(services: AppServices) {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
-                                 ownCode: .of(.main))
+                                 ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }))
         panes.onSurfaceRequest = { [weak self, weak services] source in
             guard let self, let services else { return }
             _ = self.open(["focus": false], source: source, services: services)

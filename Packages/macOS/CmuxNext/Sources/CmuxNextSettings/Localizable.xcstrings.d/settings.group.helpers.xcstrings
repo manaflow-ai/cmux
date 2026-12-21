@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.group.helpers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "value" : "Helpers",
+            "state" : "translated"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "value" : "التطبيقات المساعدة",
+            "state" : "translated"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "value" : "Pomoćne aplikacije",
+            "state" : "translated"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "value" : "Hjælpeprogrammer",
+            "state" : "translated"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "value" : "Hilfsprogramme",
+            "state" : "translated"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "value" : "Aplicaciones auxiliares",
+            "state" : "translated"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "value" : "Applications auxiliaires",
+            "state" : "translated"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "value" : "App ausiliarie",
+            "state" : "translated"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "value" : "ヘルパー",
+            "state" : "translated"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "value" : "កម្មវិធីជំនួយ",
+            "state" : "translated"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "value" : "도우미",
+            "state" : "translated"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "value" : "Hjelpeprogrammer",
+            "state" : "translated"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "value" : "Aplikacje pomocnicze",
+            "state" : "translated"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "value" : "Apps auxiliares",
+            "state" : "translated"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "value" : "Вспомогательные приложения",
+            "state" : "translated"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "value" : "แอปตัวช่วย",
+            "state" : "translated"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "value" : "Yardımcı uygulamalar",
+            "state" : "translated"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "value" : "Допоміжні програми",
+            "state" : "translated"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "value" : "Ứng dụng trợ giúp",
+            "state" : "translated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "value" : "辅助程序",
+            "state" : "translated"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "value" : "輔助程式",
+            "state" : "translated"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

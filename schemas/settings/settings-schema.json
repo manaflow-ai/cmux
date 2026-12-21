@@ -2709,6 +2709,16 @@
             }
           },
           {
+            "key" : "settings.group.helpers",
+            "rows" : [
+              "helpers.allowedSources"
+            ],
+            "title" : {
+              "key" : "settings.group.helpers",
+              "text" : "Helpers"
+            }
+          },
+          {
             "key" : "settings.group.sshLinks",
             "rows" : [
               "ssh.linkAllowedHosts"
@@ -151625,6 +151635,157 @@
       "title" : {
         "key" : "settings.internalDeveloperMode",
         "text" : "Internal Developer Mode"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "any",
+        "developerID"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.helpersAllowedSourcesAny",
+            "text" : "Any"
+          },
+          "value" : "any"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.helpersAllowedSourcesDeveloperID",
+            "text" : "Developer ID only"
+          },
+          "value" : "developerID"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "any",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.helpers",
+        "text" : "Helpers"
+      },
+      "help" : {
+        "key" : "settings.helpers.allowedSources.help",
+        "text" : "Choose which signed helpers may start in cmux panes."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "helpers.allowedSources",
+      "keywords" : [
+        "helpers",
+        "helper",
+        "remote layer",
+        "signed",
+        "signature",
+        "developer id",
+        "sealed",
+        "trust"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "helpers",
+        "allowedSources"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:helpers.allowedSources"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.helpers.allowedSources",
+        "text" : "Helpers: Allowed Sources"
       },
       "validation" : "portable"
     },

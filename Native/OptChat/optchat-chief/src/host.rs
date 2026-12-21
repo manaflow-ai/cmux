@@ -46,12 +46,19 @@ const NATIVE_MODEL: &str = "claude-opus-5-5";
 /// Longest one bash command of the native engine may run.
 const BASH_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The commit this binary was built from (`OPTCHAT_BUILD_COMMIT` at build
-/// time), so host.log shows which code a dogfood run is.
-const BUILD: &str = match option_env!("OPTCHAT_BUILD_COMMIT") {
-    Some(commit) => commit,
-    None => "unknown",
-};
+static INSTALLED_BUILD: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Records the commit this binary was built from (`OPTCHAT_BUILD_COMMIT`), read
+/// by the `optchat-chief` binary and installed at start so a new per-commit
+/// stamp recompiles only the thin binary and not `liboptchat_chief`.
+pub fn install_build_commit(commit: Option<&'static str>) {
+    let _ = INSTALLED_BUILD.set(commit.unwrap_or("unknown"));
+}
+
+/// The commit this binary was built from (`OPTCHAT_BUILD_COMMIT`), or `"unknown"`.
+pub fn build_commit() -> &'static str {
+    INSTALLED_BUILD.get().copied().unwrap_or("unknown")
+}
 
 /// The turn harness and the compactor harness: `OPTCHAT_CHIEF_HARNESS`, else
 /// `MUX_HARNESS`, else `DEFAULT_HARNESS`; the compactor's
@@ -951,7 +958,7 @@ fn start(
         fields.insert("process".into(), "optchat-chief".into());
         fields.insert("pid".into(), std::process::id().into());
         fields.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-        fields.insert("build".into(), BUILD.into());
+        fields.insert("build".into(), build_commit().into());
         cmux_panic_log::install(paths.root.join("panics.jsonl"), fields, |_| false);
     }
     // Product analytics (analytics/mod.rs): content-free events to PostHog
@@ -973,7 +980,7 @@ fn start(
                 None
             },
             team: if cloud { team.clone() } else { None },
-            build: BUILD.to_owned(),
+            build: build_commit().to_owned(),
             channel,
             app_version: env("CMUX_CHIEF_APP_VERSION"),
             engine: if engine_choice.as_deref() == Some("native") {
@@ -1836,8 +1843,9 @@ fn start(
         }
     };
     log(format!(
-        "optchat-chief {} (build {BUILD}); compactor: {route_text}",
+        "optchat-chief {} (build {}); compactor: {route_text}",
         env!("CARGO_PKG_VERSION"),
+        build_commit(),
     ));
     if route == CompactRoute::Acpmux {
         // Bounded: acpmux_daemon::ensure gives a starting daemon up to 60 s
@@ -3218,5 +3226,15 @@ mod startup_probe_tests {
             assert!(result.is_none());
             assert_eq!(calls.get(), usize::from(superseded > 0));
         }
+    }
+
+    #[test]
+    fn build_commit_defaults_without_compile_time_env_and_accepts_runtime_install() {
+        assert_eq!(build_commit(), "unknown");
+        install_build_commit(Some("deadbeef123"));
+        assert_eq!(build_commit(), "deadbeef123");
+        // First install wins, matching OnceLock semantics.
+        install_build_commit(Some("cafebabe456"));
+        assert_eq!(build_commit(), "deadbeef123");
     }
 }
