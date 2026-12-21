@@ -1,20 +1,21 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
 
 /// Page pictures for hover cards and drag images (R131): a page snapshot is the page's full size; it is scaled to the
 /// card's pixel size off the main thread, so the card's layer never decodes and scales a full page in a frame.
 extension PreviewImageCache {
     /// The size a page thumbnail is kept at (covers the hover card and the tab drag ghost at 2x).
-    public static let pagePixelSize = CGSize(width: 640, height: 640)
+    public nonisolated static let pagePixelSize = CGSize(width: 640, height: 640)
 
     /// `image` scaled to fit `maxPixelSize` (never up), on a background task.
-    public static func fit(_ image: CGImage, _ maxPixelSize: CGSize) async -> CGImage {
+    public nonisolated static func fit(_ image: CGImage, _ maxPixelSize: CGSize) async -> CGImage {
         if image.width <= Int(maxPixelSize.width), image.height <= Int(maxPixelSize.height) { return image }
         return await Task.detached(priority: .userInitiated) { fitted(image, maxPixelSize) }.value
     }
 
     /// `image` scaled to fit `maxPixelSize` and drawn into a bitmap on a background task: an image that decodes from
     /// compressed data is never decoded on the main thread by the view that shows it.
-    public static func decoded(_ image: CGImage, _ maxPixelSize: CGSize) async -> CGImage {
+    public nonisolated static func decoded(_ image: CGImage, _ maxPixelSize: CGSize) async -> CGImage {
         await Task.detached(priority: .userInitiated) {
             let scaled = fitted(image, maxPixelSize)
             return scaled === image ? redrawn(image) : scaled  // a scaled image is already a bitmap of its own
@@ -44,3 +45,4 @@ extension PreviewImageCache {
         return context.makeImage() ?? image
     }
 }
+#endif

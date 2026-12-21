@@ -1,9 +1,11 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
 public import Foundation
 
 /// Downscaled tab preview images, least recently used first out, capped by
 /// byte size (architecture.md section 4: 32 MB total): an image's decoded size, or
 /// the compressed size its owner gives for an image that decodes from data when drawn.
+@MainActor
 public final class PreviewImageCache {
     public let capacityBytes: Int
     public private(set) var totalBytes = 0
@@ -73,3 +75,4 @@ public final class PreviewImageCache {
         order.append(key)
     }
 }
+#endif

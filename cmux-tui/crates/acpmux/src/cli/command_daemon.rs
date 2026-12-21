@@ -70,31 +70,30 @@ pub struct DaemonRunArgs {
 }
 
 impl DaemonRunArgs {
-    /// Restart handoff options when any handoff descriptor/count flag was passed.
     pub(crate) fn handoff(&self) -> Option<crate::daemon::HandoffOptions> {
-        (self.handoff_lock_fd.is_some()
-            || self.handoff_unix_fd.is_some()
-            || self.handoff_ws_fd.is_some()
-            || self.handoff_count.is_some())
-        .then(|| crate::daemon::HandoffOptions {
-            lock_fd: self.handoff_lock_fd,
-            unix_fd: self.handoff_unix_fd,
-            ws_fd: self.handoff_ws_fd,
-            count: self.handoff_count.unwrap_or(0),
+        let (l, u, w, c) =
+            (self.handoff_lock_fd, self.handoff_unix_fd, self.handoff_ws_fd, self.handoff_count);
+        (l.is_some() || u.is_some() || w.is_some() || c.is_some()).then(|| {
+            crate::daemon::HandoffOptions {
+                lock_fd: l,
+                unix_fd: u,
+                ws_fd: w,
+                count: c.unwrap_or(0),
+            }
         })
     }
 
     /// Validates and installs the `AF_VSOCK` guest transport config before starting the daemon.
     pub(crate) fn configure_vsock(&self) -> anyhow::Result<()> {
-        let env_port = std::env::var(crate::vsock_listener::VSOCK_PORT_ENV).ok();
-        let cfg = crate::vsock_listener::resolve_port(
+        let env = std::env::var(crate::vsock_listener::VSOCK_PORT_ENV).ok();
+        let port = crate::vsock_listener::resolve_port(
             self.cloud_v3_guest,
             self.vsock_port,
-            env_port.as_deref(),
-        )?
-        .map(crate::vsock_listener::VsockConfig::host_only)
-        .transpose()?;
-        crate::vsock_listener::configure(cfg);
+            env.as_deref(),
+        )?;
+        crate::vsock_listener::configure(
+            port.map(crate::vsock_listener::VsockConfig::host_only).transpose()?,
+        );
         Ok(())
     }
 }

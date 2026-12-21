@@ -27,11 +27,19 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   "cmux-tui/.cargo/**",
   ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 ignore = [
   "cmux-tui/crates/**/*.md",
 ]
 run = '''
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 rc=0
 cargo test --locked -p acpmux --test wire_lockstep -- --exact manifest_is_current || rc=1

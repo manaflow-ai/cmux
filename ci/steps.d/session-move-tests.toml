@@ -36,6 +36,7 @@ inputs = [
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 ignore = ["**/*.md"]
 run = '''
@@ -50,6 +51,8 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$root/scripts/ci/cargo-mem-jobs.sh" ]]; 
 fi
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+export CARGO_INCREMENTAL=0
+bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true
 if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
   threads="$(env -u CARGO_BUILD_JOBS bash "$root/scripts/ci/cargo-mem-jobs.sh" --mib-per-job 512 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
   if [[ -n "$threads" ]]; then

@@ -20,7 +20,7 @@ final class RemoteLayerStatusView: NSView {
     private let spinner = StatusIndicatorView.spinner()
     private let title = NSTextField(labelWithString: "")
     let detail = SpokenLabel(wrappingLabelWithString: "")
-    private let primary = NSButton(title: "", target: nil, action: nil)
+    let primary = NSButton(title: "", target: nil, action: nil)
     private let banner = NSTextField(labelWithString: "")
     /// The Preview strip, along the pane's top over the helper's picture: cmux's own view, which the helper cannot
     /// draw over or hide.
@@ -217,6 +217,9 @@ final class RemoteLayerStatusView: NSView {
         case .notSigned:
             present(symbol: "xmark.shield", title: RemoteLayerStrings.notSigned(name), detail: RemoteLayerStrings.notSignedDetail,
                     primary: RemoteLayerStrings.chooseHelper) { [weak self] in self?.choose() }
+        case .notAllowedSource:
+            present(symbol: "lock.shield", title: RemoteLayerStrings.notAllowedSource(name),
+                    detail: RemoteLayerStrings.notAllowedSourceDetail, primary: nil, action: nil)
         }
     }
 

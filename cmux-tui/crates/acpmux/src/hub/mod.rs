@@ -280,6 +280,7 @@ mod message_key;
 mod meta_effort;
 mod meta_fast;
 mod meta_save;
+pub mod migration_fence;
 mod model_alias;
 pub(crate) mod model_availability;
 mod model_hint;
@@ -781,10 +782,8 @@ use crate::store::{
 };
 use anyhow::Result;
 use cmux_json::JsonSet as _;
-use serde_json::{Value, json};
-
 pub(crate) use not_waiting::NotWaiting;
-
+use serde_json::{Value, json};
 impl WaitReason {
     /// What a chat asked `request` (a permission request) waits for: a question when it carries
     /// one, else a permission.
@@ -1468,6 +1467,7 @@ pub struct Hub {
     pub(super) host_moved: StdMutex<HashSet<String>>,
     /// Wakes the recap loop when `recap_due` changes.
     pub(super) recap_wake: Arc<Notify>,
+    pub(crate) migration_fence: migration_fence::OwnershipEpochFence,
     /// Chats with a surge triage pass due or running, and whether another is asked after it
     /// (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,

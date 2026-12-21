@@ -69,7 +69,7 @@ cmux-signed-envelope = { workspace = true, optional = true }
 cmux-link = { path = "../cmux-link", default-features = false, optional = true }
 # Patience: bounded waits for a transient refusal (another apply's lock).
 cmux-tui-util = { path = "../cmux-tui-util", default-features = false, optional = true }
-futures-util = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 flate2 = { workspace = true, optional = true }
 getrandom.workspace = true
 libc.workspace = true
