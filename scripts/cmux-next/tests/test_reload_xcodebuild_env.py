@@ -76,14 +76,12 @@ class XcodebuildEnvScrubTests(unittest.TestCase):
             "CMUX_RELOAD_TAG_LOCK_OWNER": "12345",
             "CMUX_RELOAD_TAG_LOCK_WATCHER": "12346",
             "CMUX_RELOAD_NO_GLOBAL_CLI_LINKS": "1",
-            "CMUX_FAST_PATH_DEPTH": "1",
             "CMUX_XCODEBUILD_LOCK_CONCURRENCY": "8",
             "CMUX_LIVE_CODE_DERIVED_DATA": "/tmp/dd",
             "CMUX_LIVE_CODE_DEV_RELINK": "1",
             "CMUX_DERIVED_DATA": "/tmp/dd",
             "CMUX_DEV_BACKEND_MODE": "local",
             "CMUX_DEV_BACKEND_URL": "http://127.0.0.1:4000",
-            "CMUX_ALLOW_LOW_SPACE_BUILD": "1",
             "CMUX_CI_STEP_ID": "step-1",
             "CMUX_CI_STEP_KEY": "key-1",
         }
@@ -123,6 +121,8 @@ class XcodebuildEnvScrubTests(unittest.TestCase):
             "CMUX_CI_PHASE_FILE": "/tmp/phase.json",
             "NX_JOB_ID": "job-42",
             "CMUX_FLEET_BUILD_TAG": "warm-slot-helper",
+            "CMUX_ALLOW_LOW_SPACE_BUILD": "1",
+            "CMUX_FAST_PATH_DEPTH": "1",
             "CARGO_TARGET_DIR": "/tmp/cargo-target",
             "CARGO_BUILD_JOBS": "6",
             "RUSTUP_HOME": "/Users/dev/.rustup",
@@ -163,17 +163,28 @@ class XcodebuildEnvScrubTests(unittest.TestCase):
             xcodebuild_env.scrub_xcodebuild_env(run_b),
         )
 
-    def test_keep_env_opt_out_preserves_named_var_without_leaking_itself(self):
+    def test_keep_env_opt_out_preserves_named_vars_without_leaking_itself(self):
         env = {
             "PATH": "/usr/bin:/bin",
             "CMUX_BUILD_BRANCH": "lane/keep-me",
+            "ACPMUX_SESSION_ID": "sess-keep",
             "CMUX_SURFACE_ID": "drop-me",
-            "CMUX_XCODEBUILD_KEEP_ENV": "CMUX_BUILD_BRANCH",
+            "ANTIGRAVITY_AGENT": "drop-prefix",
+            "CMUX_XCODEBUILD_KEEP_ENV": "  CMUX_BUILD_BRANCH   ACPMUX_SESSION_ID  ",
         }
         cleaned = xcodebuild_env.scrub_xcodebuild_env(env)
         self.assertEqual(cleaned.get("CMUX_BUILD_BRANCH"), "lane/keep-me")
+        self.assertEqual(cleaned.get("ACPMUX_SESSION_ID"), "sess-keep")
         self.assertNotIn("CMUX_SURFACE_ID", cleaned)
+        self.assertNotIn("ANTIGRAVITY_AGENT", cleaned)
         self.assertNotIn("CMUX_XCODEBUILD_KEEP_ENV", cleaned)
+        # Whitespace-only or empty keep list keeps nothing extra and still strips itself
+        empty = xcodebuild_env.scrub_xcodebuild_env({
+            "PATH": "/usr/bin:/bin",
+            "CMUX_BUILD_BRANCH": "drop",
+            "CMUX_XCODEBUILD_KEEP_ENV": "   ",
+        })
+        self.assertEqual(empty, {"PATH": "/usr/bin:/bin"})
 
     def test_reload_sh_wires_xcodebuild_env_scrub_into_execvpe(self):
         text = RELOAD_SH.read_text(encoding="utf-8")
@@ -195,7 +206,11 @@ class XcodebuildEnvScrubTests(unittest.TestCase):
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                 "HOME": tmp,
                 "CMUX_NEXT_TUI_MODE": "tree",
+                "CMUX_ALLOW_LOW_SPACE_BUILD": "1",
+                "CMUX_FAST_PATH_DEPTH": "1",
                 "CMUX_BUILD_BRANCH": "lane/branch-secret",
+                "CMUX_TAG": "keep-tag",
+                "CMUX_XCODEBUILD_KEEP_ENV": "CMUX_TAG",
                 "ANTIGRAVITY_SOURCE_METADATA": '{"stepIndex":42}',
                 "ACPMUX_SESSION_ID": "sess-xyz",
                 "SSH_CONNECTION": "10.0.0.1 1234 10.0.0.2 22",
@@ -210,7 +225,16 @@ class XcodebuildEnvScrubTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             child_env = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertEqual(child_env.get("CMUX_NEXT_TUI_MODE"), "tree")
-            for dropped in ("CMUX_BUILD_BRANCH", "ANTIGRAVITY_SOURCE_METADATA", "ACPMUX_SESSION_ID", "SSH_CONNECTION"):
+            self.assertEqual(child_env.get("CMUX_ALLOW_LOW_SPACE_BUILD"), "1")
+            self.assertEqual(child_env.get("CMUX_FAST_PATH_DEPTH"), "1")
+            self.assertEqual(child_env.get("CMUX_TAG"), "keep-tag")
+            for dropped in (
+                "CMUX_BUILD_BRANCH",
+                "ANTIGRAVITY_SOURCE_METADATA",
+                "ACPMUX_SESSION_ID",
+                "SSH_CONNECTION",
+                "CMUX_XCODEBUILD_KEEP_ENV",
+            ):
                 self.assertNotIn(dropped, child_env)
 
 

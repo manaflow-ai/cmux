@@ -264,7 +264,9 @@ class SpecifierCacheTests(unittest.TestCase):
                 reopened.append(os.fspath(file))
             return real_open(file, *args, **kwargs)
 
-        with patch.object(m2, "toolchain_identity", return_value="test"),                 patch.object(builtins, "open", side_effect=tracking_open):
+        with patch.object(m2, "toolchain_identity", return_value="test"), (
+            patch.object(builtins, "open", side_effect=tracking_open)
+        ):
             got_inputs = m2.imported_inputs(str(self.root))
             got_key = m2.source_key(str(self.root))
         self.assertEqual(got_inputs, want_inputs)
@@ -318,6 +320,59 @@ class SpecifierCacheTests(unittest.TestCase):
         upgraded = json.loads(cache_files[0].read_text(encoding="utf-8"))
         self.assertIn("specifiers", upgraded)
         self.assertIn(os.path.abspath(self.root / "webviews/src/entry.ts"), upgraded["specifiers"])
+
+
+
+    def test_changed_specifiers_code_key_invalidates_cached_specifiers_but_keeps_file_digests(self):
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+
+        m1 = load(self.cache)
+        m1.DigestCache.RACY_NS = 0
+        with patch.object(m1, "toolchain_identity", return_value="test"):
+            want = m1.source_key(str(self.root))
+
+        cache_files = list(Path(self.cache).glob("*.json"))
+        self.assertEqual(len(cache_files), 1)
+        data = json.loads(cache_files[0].read_text(encoding="utf-8"))
+        self.assertTrue(data.get("specifiers_key"))
+        # Poison cached specifier under an outdated script digest
+        entry_key = os.path.abspath(self.root / "webviews/src/entry.ts")
+        data["specifiers_key"] = "stale-script-digest"
+        data["specifiers"][entry_key][1] = [["../../web/data/b.json", "web/data/b.json"]]
+        cache_files[0].write_text(json.dumps(data), encoding="utf-8")
+
+        m2 = load(self.cache)
+        m2.DigestCache.RACY_NS = 0
+        # File digests must still load, while stale specifiers must be discarded and re-extracted
+        with patch.object(m2, "toolchain_identity", return_value="test"):
+            self.assertEqual(m2.imported_inputs(str(self.root)), ["web/data/a.json"])
+            self.assertEqual(m2.source_key(str(self.root)), want)
+        self.assertIn(entry_key, m2.DIGESTS.entries)
+
+    def test_outputs_save_preserves_cached_specifiers(self):
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+
+        out_file = self.write("Resources/markdown-viewer/webviews-app/app.js", "console.log(1);\n")
+        m1 = load(self.cache)
+        m1.DigestCache.RACY_NS = 0
+        with patch.object(m1, "toolchain_identity", return_value="test"):
+            m1.source_key(str(self.root))
+        entry_key = os.path.abspath(self.root / "webviews/src/entry.ts")
+        self.assertIn(entry_key, m1.DIGESTS.specifiers)
+
+        # Running --outputs (which does not walk webviews specifiers) must not wipe specifiers on save
+        out_file.write_text("console.log(2);\n", encoding="utf-8")
+        m2 = load(self.cache)
+        m2.DigestCache.RACY_NS = 0
+        m2.output_digest(str(self.root))
+
+        cache_files = list(Path(self.cache).glob("*.json"))
+        data = json.loads(cache_files[0].read_text(encoding="utf-8"))
+        self.assertIn(entry_key, data.get("specifiers", {}))
 
 
 if __name__ == "__main__":

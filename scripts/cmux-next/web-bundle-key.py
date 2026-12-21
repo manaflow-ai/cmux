@@ -395,6 +395,7 @@ def imported_inputs(root):
     DIGESTS.bind(root)
     abs_root = os.path.abspath(root)
     found = set()
+    spec_seen = set()
     queue = [rel for rel in git_files(root, ["webviews"])
              if rel.endswith(SCANNED_SUFFIXES) and not UNSCANNED.search(rel)]
     seen = set(queue)
@@ -409,6 +410,7 @@ def imported_inputs(root):
             prefetch_blobs(root, queue)  # this wave's skipped files in one fetch, before any is read
         queue.pop()
         if st is not None and stat.S_ISREG(st.st_mode):
+            spec_seen.add(full)
             ext_specs = DIGESTS.external_specifiers(rel, full, st=st, abs_key=full)
         else:
             text = read_source(root, rel)
@@ -435,6 +437,7 @@ def imported_inputs(root):
                     and (path in tracked(root)[0] or os.path.isfile(os.path.join(root, path))):
                 seen.add(path)
                 queue.append(path)
+    DIGESTS.mark_specifiers_walked(spec_seen)
     return sorted(found)
 
 
@@ -722,10 +725,19 @@ class DigestCache:
     RACY_NS = 2_000_000_000
     VERSION = 1
 
+    @staticmethod
+    def _specifiers_code_key():
+        try:
+            return _read_digest(__file__)
+        except OSError:
+            return None
+
     def __init__(self):
         self.path = None
         self.entries = {}
         self.specifiers = {}
+        self.walked_specifiers = None
+        self.specifiers_key = self._specifiers_code_key()
         self.dirty = False
         where = os.environ.get("CMUX_WEB_BUNDLE_KEY_CACHE", "")
         if where == "0":
@@ -748,8 +760,13 @@ class DigestCache:
             if data.get("version") == self.VERSION and data.get("root") == self.root:
                 self.entries = data.get("files", {})
                 loaded_specs = data.get("specifiers")
-                if isinstance(loaded_specs, dict):
+                if (self.specifiers_key is not None
+                        and data.get("specifiers_key") == self.specifiers_key
+                        and isinstance(loaded_specs, dict)):
                     self.specifiers = loaded_specs
+
+    def mark_specifiers_walked(self, seen):
+        self.walked_specifiers = set(seen)
 
     def digest(self, path, st=None, abs_key=None):
         if self.path is None:
@@ -797,17 +814,20 @@ class DigestCache:
         if self.path is None or not self.dirty:
             return
         files = self.entries if seen is None else {k: v for k, v in self.entries.items() if k in seen}
-        specs = self.specifiers if seen is None else {k: v for k, v in self.specifiers.items() if k in seen}
+        if self.walked_specifiers is None:
+            specs = self.specifiers
+        else:
+            specs = {k: v for k, v in self.specifiers.items() if k in self.walked_specifiers}
+        payload = {"version": self.VERSION, "root": self.root, "files": files}
+        if self.specifiers_key is not None:
+            payload["specifiers_key"] = self.specifiers_key
+            payload["specifiers"] = specs
         with contextlib.suppress(OSError):
             os.makedirs(self.dir, exist_ok=True)
             self.prune()
             tmp = f"{self.path}.{os.getpid()}.tmp"
             with open(tmp, "w") as f:
-                json.dump(
-                    {"version": self.VERSION, "root": self.root, "files": files, "specifiers": specs},
-                    f,
-                    separators=(",", ":"),
-                )
+                json.dump(payload, f, separators=(",", ":"))
             os.replace(tmp, self.path)
             self.dirty = False
 
@@ -969,6 +989,7 @@ def main(argv):
         DIGESTS.save()
     elif mode == "--checked":
         print("\n".join(checked_inputs(root)))
+        DIGESTS.save()
     elif mode == "--outputs":
         print(output_digest(root))
     elif mode == "--stamp":

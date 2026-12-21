@@ -55,11 +55,9 @@ VOLATILE_EXACT = frozenset({
     "_",
     # Per-branch / reload-only / post-build vars consumed by reload.sh itself
     "CMUX_BUILD_BRANCH",
-    "CMUX_FAST_PATH_DEPTH",
     "CMUX_LIVE_CODE_DERIVED_DATA",
     "CMUX_LIVE_CODE_DEV_RELINK",
     "CMUX_DERIVED_DATA",
-    "CMUX_ALLOW_LOW_SPACE_BUILD",
     "CMUX_CI_STEP_ID",
     "CMUX_CI_STEP_KEY",
     "CMUX_XCODEBUILD_KEEP_ENV",
