@@ -1098,7 +1098,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     #[cfg(unix)]
     let unix =
-        tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
+        tokio::spawn(socket_rebind::prepare(hub.clone(), unix_listener, rebound_rx, v2.clone())?);
     #[cfg(unix)]
     if let Some(backlog) = backlog {
         listener_handover::drain(backlog, |stream| {
