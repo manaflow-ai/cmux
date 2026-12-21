@@ -1,0 +1,31 @@
+# swift-linux-packages.yml's linux-targets job: verifies every listed Linux target is in its package's Linux shape.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/swift-linux-packages.yml so the
+# step-table linux job and land gates run it directly without spawning a separate linux-targets job.
+[step.swift-linux-targets]
+job = "linux"
+# reads_diff = false: pure-tree SwiftPM manifest dump and target-list check; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "Swift targets on Linux (ratchet)"
+about = "scripts/ci/swift_linux_targets.py --verify: every listed Linux target is in its package's Linux shape (swift-linux-packages.yml linux-targets)"
+inputs = [
+  "ci/steps.d/swift-linux-targets.toml",
+  "Packages/**/Package.swift",
+  "cmux-next-ios/**/Package.swift",
+  "vendor/stack-auth-swift-sdk-prerelease/Package.swift",
+  "scripts/ci/swift-linux-packages.txt",
+  "scripts/ci/swift-linux-targets.txt",
+  "scripts/ci/swift-linux-targets-floor.txt",
+  "scripts/ci/swift_linux_targets.py",
+  "scripts/ci/ensure-swift.sh",
+  ".github/workflows/swift-linux-packages.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+bash scripts/ci/ensure-swift.sh
+python3 scripts/ci/swift_linux_targets.py --verify
+'''

@@ -526,6 +526,8 @@ jobs:
   # this red; ci-guards keeps the list's count at or above its floor, so the count only goes up.
   linux-targets:
     name: Swift targets on Linux (ratchet)
+    # A pull request into feat-cmux-next runs ci/steps.d/swift-linux-targets.toml in the step-table linux job instead.
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
