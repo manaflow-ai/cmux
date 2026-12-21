@@ -446,5 +446,120 @@ class PreflightTests(unittest.TestCase):
             self.assertNotIn("swift:egress-quick", by_id)
 
 
+    @_fork_case
+    def test_subprocess_webviews_checks_receive_changed_files_env_and_clean_up_temp_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, base = make_repo(Path(td))
+            write_and_commit(
+                repo,
+                {
+                    "webviews/scripts/check-design-tokens.ts": "// stub\n",
+                    "webviews/scripts/check-refresh-exports.mjs": "// stub\n",
+                    "webviews/scripts/check-surface-bypass.ts": "// stub\n",
+                    "webviews/scripts/check-fixed-waits.ts": "// stub\n",
+                    "webviews/src/ToRename.tsx": "export function Old() { return <div />; }\n",
+                },
+                msg="add stubs and base component",
+            )
+            base_with_stubs = git(repo, "rev-parse", "HEAD")
+            # Rename ToRename.tsx -> Renamed.tsx (to verify --no-renames captures old path as D)
+            # and modify a clean file.
+            git(repo, "mv", "webviews/src/ToRename.tsx", "webviews/src/Renamed.tsx")
+            (repo / "webviews/src/Clean.tsx").write_text("export function Clean() { return <div />; }\n", encoding="utf-8")
+            git(repo, "add", "webviews/src/Clean.tsx")
+            git(repo, "commit", "-q", "-m", "rename and add clean")
+
+            seen_env: dict[str, tuple[str, list[str]]] = {}
+
+            def fake_run_subprocess(cid, argv, cwd, hint, timeout, env=None):
+                list_path = (env or {}).get("CMUX_WEB_LINT_CHANGED_FILES")
+                self.assertIsNotNone(list_path, f"{cid} missing CMUX_WEB_LINT_CHANGED_FILES")
+                assert list_path is not None
+                lines = Path(list_path).read_text(encoding="utf-8").splitlines()
+                seen_env[cid] = (list_path, lines)
+                return preflight.CheckResult(id=cid, status="PASS", elapsed_ms=1, summary="ok")
+
+            with (
+                mock.patch.object(preflight.shutil, "which", return_value="/usr/bin/fake"),
+                mock.patch.object(preflight, "run_subprocess_check", side_effect=fake_run_subprocess),
+            ):
+                report = preflight.run_preflight(repo, base=base_with_stubs, run_subprocesses=True)
+
+            self.assertTrue(report["ok"], report)
+            expected_cids = (
+                "webviews:check:design-tokens",
+                "webviews:check:refresh-exports",
+                "webviews:check:surface-bypass",
+                "webviews:check:fixed-waits",
+            )
+            for cid in expected_cids:
+                self.assertIn(cid, seen_env, f"expected {cid} to run")
+                list_path, lines = seen_env[cid]
+                self.assertIn("webviews/src/Clean.tsx", lines)
+                self.assertIn("webviews/src/Renamed.tsx", lines)
+                # --no-renames ensures the old path of a rename is also included as a deleted path.
+                self.assertIn("webviews/src/ToRename.tsx", lines)
+                # Temp file is unlinked in finally after the check finishes.
+                self.assertFalse(Path(list_path).exists(), f"leaked temp file {list_path}")
+
+    @_fork_case
+    def test_subprocess_webviews_temp_file_cleaned_up_on_write_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, base = make_repo(Path(td))
+            write_and_commit(
+                repo,
+                {
+                    "webviews/scripts/check-refresh-exports.mjs": "// stub\n",
+                },
+                msg="add stub",
+            )
+            base_with_stub = git(repo, "rev-parse", "HEAD")
+            write_and_commit(repo, {"webviews/src/Clean.tsx": "export function Clean() { return <div />; }\n"})
+
+            created_paths: list[str] = []
+            real_ntf = preflight.tempfile.NamedTemporaryFile
+
+            class FailingWriteProxy:
+                def __init__(self, real):
+                    self._real = real
+                    self.name = real.name
+                    created_paths.append(real.name)
+
+                def __enter__(self):
+                    self._real.__enter__()
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return self._real.__exit__(exc_type, exc, tb)
+
+                def write(self, _data):
+                    raise OSError("simulated disk full")
+
+            with (
+                mock.patch.object(preflight.shutil, "which", return_value="/usr/bin/node"),
+                mock.patch.object(
+                    preflight.tempfile,
+                    "NamedTemporaryFile",
+                    side_effect=lambda *a, **kw: FailingWriteProxy(real_ntf(*a, **kw)),
+                ),
+            ):
+                tasks = preflight.plan_checks(
+                    repo,
+                    base_with_stub,
+                    ["webviews/src/Clean.tsx"],
+                    None,
+                    None,
+                    None,
+                    run_subprocesses=True,
+                    timeout=5.0,
+                )
+                refresh_task = next(fn for cid, fn in tasks if cid == "webviews:check:refresh-exports")
+                with self.assertRaises(OSError):
+                    refresh_task()
+
+            self.assertEqual(len(created_paths), 1)
+            self.assertFalse(Path(created_paths[0]).exists(), "temp file leaked on write error")
+
+
 if __name__ == "__main__":
     unittest.main()
