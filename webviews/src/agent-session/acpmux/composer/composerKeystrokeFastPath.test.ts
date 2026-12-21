@@ -13,7 +13,7 @@ const { emojiTextBefore, emojiTriggerAt, mentionTriggerAt } = await importWithDo
 const { PromptText } = await importWithDom(() => import("./promptText"));
 const { deeplinkTokensPlugin } = await importWithDom(() => import("./deeplinkTokens"));
 const { deeplinkTitlesPlugin, TITLED_CLASS } = await importWithDom(() => import("./deeplinkTitles"));
-const { plainDocAgentText } = await importWithDom(() => import("../MarkdownField"));
+const { plainDocAgentText } = await importWithDom(() => import("./plainDocAgentText"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "Node", "Element", "getSelection", "MutationObserver"];
