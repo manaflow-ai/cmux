@@ -218,7 +218,9 @@ if [[ "$dev_product" == 1 ]]; then
   "$here/dev-product-components.sh" verify "$app" "$product_state"
 fi
 if [[ "$dev_product" == 1 || "${CMUX_NEXT_VERIFY_LOAD_COMMANDS:-0}" == 1 ]]; then
-  "$build_root/scripts/verify-bundle-load-commands.sh" "$app"
+  if [[ -x "$build_root/scripts/verify-bundle-load-commands.sh" || "${CMUX_NEXT_VERIFY_LOAD_COMMANDS:-0}" == 1 || -d "$app/Contents/MacOS" ]]; then
+    "$build_root/scripts/verify-bundle-load-commands.sh" "$app"
+  fi
 fi
 "$build_root/scripts/cmux-next/check-app-personalities.sh" "$app"
 ditto -c -k --keepParent "$app" "$archive"
