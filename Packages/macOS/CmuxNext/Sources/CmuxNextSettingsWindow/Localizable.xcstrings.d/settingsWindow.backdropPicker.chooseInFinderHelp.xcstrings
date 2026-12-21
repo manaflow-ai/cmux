@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.backdropPicker.chooseInFinderHelp" : {
+      "comment" : "Background: help under Choose in Finder.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A folder to shuffle, or one picture, from the Mac's own panel."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مجلد للتبديل العشوائي، أو صورة واحدة، من لوحة الماك نفسها."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mapa za nasumičnu izmjenu ili jedna slika, iz Macovog panela."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En mappe at blande eller ét billede fra Macens eget panel."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Ordner zum Mischen oder ein Bild, aus dem eigenen Fenster des Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una carpeta para alternar o una imagen, desde el panel del propio Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dossier à mélanger ou une image, depuis le panneau du Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una cartella da mescolare o un’immagine, dal pannello del Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シャッフルするフォルダ、または1枚の画像をMac標準のパネルから選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ថតដើម្បីលាយ ឬរូបភាពមួយ ពីផ្ទាំងផ្ទាល់របស់ Mac។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 기본 패널에서 섞어 볼 폴더나 사진 한 장을 고릅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En mappe å stokke eller ett bilde, fra Macens eget panel."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder do losowania lub jeden obraz, z panelu samego Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma pasta para embaralhar ou uma imagem, pelo painel do próprio Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Папка для смены картинок или одно изображение — в стандартной панели Mac."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โฟลเดอร์สำหรับสุ่ม หรือรูปภาพหนึ่งรูป จากแผงของ Mac เอง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karıştırılacak bir klasör veya tek bir resim, Mac’in kendi panelinden."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Папка для чергування або одне зображення — у стандартній панелі Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một thư mục để xáo trộn hoặc một ảnh, từ bảng của chính máy Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 Mac 自带的面板中选取要轮换的文件夹或一张图片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從 Mac 內建的面板中選擇要輪換的檔案夾或一張圖片。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

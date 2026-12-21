@@ -172,7 +172,7 @@ extension PageFactory {
         let images = provider.backdropImages.map { images in
             BackdropImagesPageProvider(images: images.images, use: { [weak provider] in try await provider?.useBackdropImage($0) ?? "" },
                                        inUse: { [weak services] in services?.settings?.snapshot.backdropSelection }, settings: services.settings,
-                                       pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first })
+                                       pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }, pickInFinder: { await BackdropFinderPanel.choose(in: NSApplication.shared.keyWindow) })
         }
         let cloudProvider = Self.cloudProvider(cloud: services.cloud)
         native.forward = { try await cloudProvider.call($0, params: $1, context: $2) }
