@@ -388,7 +388,6 @@ impl Hub {
             mcp_connects: Default::default(),
             trust_waits: Default::default(),
             outbox: Default::default(),
-            chief_replies: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             inbox_reads: tokio::sync::Semaphore::new(super::inbox::reader::SLOTS),
             ssh_carry_cooldown: Default::default(),

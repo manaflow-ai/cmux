@@ -29,7 +29,14 @@ struct Address {
 }
 
 #[derive(Default)]
-pub(crate) struct Replies(Mutex<HashMap<String, (Instant, Address)>>);
+struct Replies(Mutex<HashMap<String, (Instant, Address)>>);
+
+/// The daemon's reply book. Process-wide, as the bus it answers on is: [`paired`] reads it from
+/// this process's environment, so one daemon has one chief bus and one book.
+fn replies() -> &'static Replies {
+    static REPLIES: std::sync::OnceLock<Replies> = std::sync::OnceLock::new();
+    REPLIES.get_or_init(Replies::default)
+}
 
 impl Replies {
     fn remember(&self, sender: Address) {
@@ -168,7 +175,7 @@ fn route(hub: &Hub, conn: &Conn, name: &str) -> Option<(Bus, PathBuf)> {
     let (bus, socket) = paired()?;
     match &bus {
         Bus::App if name == CHIEF && !local(hub, name) => {}
-        Bus::Chief(home) if hub.chief_replies.get(name).is_some() => {
+        Bus::Chief(home) if replies().get(name).is_some() => {
             // Only Chief's reply follows its pinned correspondent through a local name
             // collision. An unrelated chat still addresses its own bus as usual.
             if local(hub, name)
@@ -275,11 +282,10 @@ async fn lookup(
     path: &std::path::Path,
     bus: &Bus,
     name: &str,
-    hub: &Hub,
 ) -> Result<(Arc<crate::client::Client>, Address, Value), RpcError> {
     let expected = match bus {
         Bus::App if name == CHIEF => None,
-        Bus::Chief(_) => Some(hub.chief_replies.get(name).ok_or_else(unavailable)?),
+        Bus::Chief(_) => Some(replies().get(name).ok_or_else(unavailable)?),
         _ => return Err(unavailable()),
     };
     let (stream, _) = connect(path).await?;
@@ -326,7 +332,7 @@ pub(in crate::server) async fn resolve(
     }
     if !bead && let Some((bus, path)) = route(hub, conn, query) {
         sender(hub, conn, &bus, None).await?;
-        let (_, to, status) = lookup(&path, &bus, query, hub).await.map_err(|_| unavailable())?;
+        let (_, to, status) = lookup(&path, &bus, query).await.map_err(|_| unavailable())?;
         let card = json!({"sessionId":to.id,"name":to.name,"createdAt":to.created,
             "host":"local","qualifiedSessionId":query,"status":status});
         return Ok(json!({"session":card,"matches":[card],"link":null}));
@@ -350,7 +356,7 @@ pub(super) async fn prepare(
         return Err(unavailable());
     }
     let from = sender(hub, conn, &bus, Some(request)).await?;
-    let (_, to, _) = lookup(&path, &bus, target, hub).await.map_err(|_| unavailable())?;
+    let (_, to, _) = lookup(&path, &bus, target).await.map_err(|_| unavailable())?;
     *request = text_prompt(request)?;
     request.set("sessionId", json!(target));
     request.set(ROUTE, json!({"from":from,"to":to}));
@@ -402,7 +408,7 @@ pub(super) async fn deliver(hub: &Hub, request: &Value) -> Result<Value, RpcErro
         return Err(unavailable());
     }
     let target = field(request, "sessionId").as_str().ok_or_else(unavailable)?;
-    let (client, to, _) = lookup(&path, &bus, target, hub).await?;
+    let (client, to, _) = lookup(&path, &bus, target).await?;
     if json!(to) != *field(field(request, ROUTE), "to") {
         return Err(unavailable());
     }
@@ -412,7 +418,7 @@ pub(super) async fn deliver(hub: &Hub, request: &Value) -> Result<Value, RpcErro
         .map_err(|_| interrupted())?
         .map_err(exchange_error)?;
     if matches!(bus, Bus::App) {
-        hub.chief_replies.remember(from);
+        replies().remember(from);
     }
     Ok(receipt)
 }
@@ -449,7 +455,7 @@ async fn receive_local(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Va
         Bus::App => {
             let expected: Address = serde_json::from_value(field(params, "recipient").clone())
                 .map_err(|_| unavailable())?;
-            if hub.chief_replies.get(&expected.name).as_ref() != Some(&expected) {
+            if replies().get(&expected.name).as_ref() != Some(&expected) {
                 return Err(unavailable());
             }
             let s = hub.resolve(&expected.id).map_err(|_| unavailable())?;
@@ -488,7 +494,7 @@ async fn receive_local(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Va
             _ => unavailable(),
         })?;
     if matches!(bus, Bus::Chief(_)) {
-        hub.chief_replies.remember(from);
+        replies().remember(from);
     }
     let mut receipt = serde_json::Map::new();
     for key in ["inbox", "held", "steer", "queued", "duplicate", "dueAt", "class", "promptId"] {
