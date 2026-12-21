@@ -1,4 +1,5 @@
 name: iOS App Store NEXT production upload (dispatch)
+run-name: cmux iOS ${{ inputs.version }} (${{ inputs.build_number }}) at ${{ inputs.sha }}
 
 # This workflow is dispatch-only. It uploads and validates a build without submitting or releasing it.
 on:
@@ -16,6 +17,11 @@ on:
         description: "14-digit UTC build number"
         required: true
         type: string
+      allow_protected_signer:
+        description: "Allow the protected signer for the exact build approved on main"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-app-store-production
@@ -36,6 +42,9 @@ jobs:
     uses: ./.github/workflows/resolve-runners.yml
 
   archive:
+    permissions:
+      actions: read
+      contents: read
     name: Archive cmux-next-ios (unsigned, no secrets)
     if: github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'
     # Always require an owned Mac. The second label selects the installed Xcode image.
@@ -54,6 +63,52 @@ jobs:
           [[ "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           [[ "$INPUT_BUILD_NUMBER" =~ ^[1-9][0-9]{13}$ ]] || exit 1
+
+      # Concurrency serializes the production lane. Refuse a fresh dispatch of
+      # the same build as well as a rerun, before an archive or signer is used.
+      - name: Check for an earlier protected build
+        if: inputs.allow_protected_signer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == "1" ]] || exit 1
+          python3 -I - <<'PYTHON'
+          import json, os, urllib.request
+
+          api = "https://api.github.com/repos/manaflow-ai/cmux/actions/workflows/ios-app-store.yml/runs"
+          headers = {
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "User-Agent": "cmux-store-update",
+          }
+          build = "(" + os.environ["BUILD_NUMBER"] + ")"
+          current = int(os.environ["GITHUB_RUN_ID"])
+          matches = []
+          seen = set()
+          total = None
+          for page in range(1, 11):
+              url = f"{api}?branch=main&event=workflow_dispatch&per_page=100&page={page}"
+              with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+                  result = json.load(response)
+              if total is None:
+                  total = result["total_count"]
+              runs = result["workflow_runs"]
+              if result["total_count"] != total or len(runs) != min(100, total - len(seen)):
+                  raise SystemExit("Dispatch history is incomplete or changed during verification")
+              for row in runs:
+                  if row["id"] in seen:
+                      raise SystemExit("Duplicate workflow run in dispatch history")
+                  seen.add(row["id"])
+                  if build in row["display_title"]:
+                      matches.append(row["id"])
+              if len(seen) == total:
+                  break
+          else:
+              raise SystemExit("Cannot verify complete dispatch history")
+          if matches != [current]:
+              raise SystemExit("Expected a single new dispatch for this build. Inspect the existing runs.")
+          PYTHON
 
       - name: Checkout the app source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -251,7 +306,9 @@ jobs:
           ref: ${{ github.sha }}
           path: .workflow-src
           persist-credentials: false
-          sparse-checkout: ios/scripts
+          sparse-checkout: |
+            ios/scripts
+            .github/ios-app-store
           sparse-checkout-cone-mode: true
 
       - name: Select Xcode 27 (iOS 27 SDK)
@@ -323,21 +380,26 @@ jobs:
 
       - name: Check release credential scope before writing signing material
         env:
+          ALLOW_PROTECTED_SIGNER: ${{ inputs.allow_protected_signer }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
         run: |
           set -euo pipefail
-          # Only this verified 1.0.2 build may use the protected TestFlight
-          # credential. All other dispatches still require the shared team key.
           [[ "$ASC_API_ISSUER_ID" == "94d76068-119d-45cd-8700-86eb7a1a6235" &&
              "$ASC_API_KEY_ID" =~ ^[A-Z0-9]{10}$ &&
              -n "$ASC_API_KEY_P8_BASE64" ]] || {
             echo "::error::Missing release credential or incorrect issuer"; exit 1
           }
           if [[ "$ASC_API_KEY_ID" != "RUML2V4CW7" ]]; then
-            [[ "$VERSION" == "1.0.2" && "$FINAL_BUILD_NUMBER" == "20261216014911" &&
-               "$SHA" == "20fd573c6c50db9752cb042f688174b1a39fbedc" ]] || {
+            [[ "${ALLOW_PROTECTED_SIGNER:-false}" == "true" && "$GITHUB_RUN_ATTEMPT" == "1" ]] || {
+              echo "::error::Protected signing requires explicit approval on a new dispatch"; exit 1
+            }
+            # One approved upload per main revision. Read the blob at the workflow's
+            # trusted commit, never a file from the app checkout or a dispatch input.
+            git -C .workflow-src --no-replace-objects cat-file blob \
+              "$GITHUB_SHA:.github/ios-app-store/approved-build" | \
+              cmp -s - <(printf '%s %s %s\n' "$VERSION" "$FINAL_BUILD_NUMBER" "$SHA") || {
               echo "::error::This build requires the shared team key"; exit 1
             }
           fi

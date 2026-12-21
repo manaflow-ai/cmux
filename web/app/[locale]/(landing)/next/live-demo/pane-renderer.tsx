@@ -17,7 +17,7 @@ import { navigateBrowserTab, stepBrowserHistory } from "./browser-nav";
 import { NewTabPane } from "./new-tab-pane";
 import { HeaderMenuButton, HeaderPopoverButton, SessionTaskList, type SessionTask } from "./pane-menus";
 import { TryInCmuxCard } from "./try-in-cmux";
-import type { DropZone, LayoutNode, PaneLeaf, PaneTab } from "./pane-tree";
+import type { DropPreviewFrames, DropZone, LayoutNode, NormalizedRect, PaneLeaf, PaneTab } from "./pane-tree";
 import { TerminalPane } from "./terminal-pane";
 import type { RailDragState } from "./use-pane-drag";
 
@@ -46,7 +46,6 @@ export type PaneRenderCallbacks = {
   focusedPaneId: string | null;
   /** The pane drawing the white attention ring of an unread notification. */
   attentionPaneId: string | null;
-  dropTarget: DragHoverTarget | null;
   totalPanes: number;
   onFocusPane: (paneId: string) => void;
   onSelectTab: (paneId: string, tabId: string) => void;
@@ -130,26 +129,33 @@ function TabGlyph({ tab }: { tab: PaneTab }) {
   return <Globe size={12} strokeWidth={1.8} className="cm-tab-ic" />;
 }
 
+function rectStyle(rect: NormalizedRect, belowTabbar = false) {
+  const topOffset = belowTabbar ? 45 : 3;
+  const heightInset = belowTabbar ? 48 : 6;
+  return {
+    left: `calc(${(rect.x * 100).toFixed(4)}% + 3px)`,
+    top: `calc(${(rect.y * 100).toFixed(4)}% + ${topOffset}px)`,
+    width: `calc(${(rect.w * 100).toFixed(4)}% - 6px)`,
+    height: `calc(${(rect.h * 100).toFixed(4)}% - ${heightInset}px)`,
+  };
+}
+
 /**
- * Exact cmux NEXT OutlineRenderer drop overlay:
- * crisp rounded outline on the target half (or full pane for center tab merge)
- * plus a subtle companion outline on the resized sibling half.
+ * Workspace-level final-layout drop preview (cmux NEXT OutlineRenderer):
+ * outlines the exact post-drop frame of the incoming pane plus every pane
+ * that resizes or moves when the dragged tab lands.
  */
-function DropZoneOverlay({ zone }: { zone: DropZone }) {
-  const companionZone: DropZone | null =
-    zone === "left"
-      ? "right"
-      : zone === "right"
-        ? "left"
-        : zone === "top"
-          ? "bottom"
-          : zone === "bottom"
-            ? "top"
-            : null;
+export function WorkspaceDropOverlay({ preview }: { preview: DropPreviewFrames | null }) {
+  if (!preview) return null;
   return (
     <div className="cm-drop-layer" aria-hidden="true">
-      {companionZone && <div className={`cm-drop-companion zone-${companionZone}`} />}
-      <div className={`cm-drop-ring zone-${zone}`} />
+      {preview.companions.map((c) => (
+        <div key={c.id} className="cm-drop-companion" style={rectStyle(c.rect)} />
+      ))}
+      <div
+        className="cm-drop-ring"
+        style={rectStyle(preview.target, preview.targetBelowTabbar)}
+      />
     </div>
   );
 }
@@ -434,7 +440,6 @@ function PaneTryCard({
 function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks }) {
   const activeTab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? pane.tabs[0];
   const canClose = cb.totalPanes > 1 || pane.tabs.length > 1;
-  const isDropHost = cb.dropTarget?.paneId === pane.id;
   const isFocused = cb.focusedPaneId === null || cb.focusedPaneId === pane.id;
 
   return (
@@ -529,10 +534,6 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
         )}
 
         <PaneTryCard paneId={pane.id} cb={cb} newTab={activeTab.kind === "newtab"} />
-
-        {isDropHost && cb.dropTarget && cb.dropTarget.zone !== "tabbar" && (
-          <DropZoneOverlay zone={cb.dropTarget.zone} />
-        )}
       </div>
     </section>
   );

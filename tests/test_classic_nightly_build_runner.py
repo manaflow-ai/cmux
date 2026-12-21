@@ -88,6 +88,13 @@ class TrustedRoute(unittest.TestCase):
         self.assertTrue(trusted)
         self.assertIn("could not be read", why)
 
+    def test_the_plain_runner_name_label_is_trusted(self) -> None:
+        # cmux#85861 gave every runner the plain cmux-runner-<name> twin, the only form a variable may hold (cmux#86026).
+        plain = "cmux-runner-mini-a"
+        (trusted, _), reads = self.route([[runner(POOL, plain)]], name=plain)
+        self.assertTrue(trusted)
+        self.assertEqual(reads, 1)
+
     def test_the_trusted_pool_may_carry_its_version_free_name_and_no_other(self) -> None:
         for pool in ("mac-trusted-std", "mac-trusted-xl", "mac-trusted-light", "mac-trusted-gui"):
             with self.subTest(pool=pool):

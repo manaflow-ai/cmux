@@ -68,7 +68,11 @@ class BlacksmithFailover:
 def fresh_snapshot(now):
     """A complete janitor snapshot from a minute before NOW that saw no Linux start: beside it a probe's stall
     counts (label_evidence())."""
-    return dict(copy.deepcopy(RECORDED), generated_at=runner_pools.iso(now - dt.timedelta(minutes=1)), label_started={})
+    snapshot = dict(copy.deepcopy(RECORDED), generated_at=runner_pools.iso(now - dt.timedelta(minutes=1)), label_started={})
+    # The roster read saw a runner on every sized owned label (a pool moves only onto a label with a runner count).
+    snapshot.setdefault("owned_runners", {"read_at": snapshot["generated_at"], "labels": {
+        f"cmux-linux-{n}vcpu": {"online": 1, "busy": 0, "idle": 1} for n in (2, 4, 8, 16)}})
+    return snapshot
 
 
 def health(labels, checked=NOW):
@@ -917,18 +921,23 @@ class Reconcile(unittest.TestCase):
         pools = runner_pools.load_pools()
         linux_sizes = {f"blacksmith-{n}vcpu-ubuntu-2404" for n in (2, 4, 8, 16, 32)} \
             | {f"cmux-linux-{n}vcpu" for n in (2, 4, 8, 16, 32)}
+        ns_sizes = {m for spec in pools.values() for m in runner_pools.members(spec) if runner_pools.namespace(m)}
         for dead in ({"blacksmith-4vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404",
                       "blacksmith-32vcpu-ubuntu-2404", "cmux-linux-4vcpu", "cmux-linux-8vcpu", "cmux-linux-16vcpu",
-                      "cmux-linux-32vcpu"}, linux_sizes):
+                      "cmux-linux-32vcpu"}, linux_sizes, linux_sizes | ns_sizes):
             value, lines = runner_pools.reconcile({}, pools, dead_now=dead, served_now=(), now=NOW)
             outside = {name: value[name] for name in pools if value[name] not in runner_pools.members(pools[name])}
             self.assertEqual(outside, {})
             # A pool with every member dead keeps its first declared one; linux_16 and linux_8 lead with the live owned
-            # GCP label since #48881, so only all-Blacksmith pools such as linux_4 reach that.
+            # GCP label since #48881. linux_4 now carries a Namespace member so it fails over to Namespace when only
+            # Blacksmith is dead, and reaches all-dead when both sponsors are dead.
             self.assertEqual(value["linux_16"], runner_pools.members(pools["linux_16"])[0])
             self.assertEqual(value["linux_8"], runner_pools.members(pools["linux_8"])[0])
             all_dead = [name for name in pools if set(runner_pools.members(pools[name])) <= dead]
-            self.assertIn("linux_4", all_dead)
+            if ns_sizes <= dead:
+                self.assertIn("linux_4", all_dead)
+            else:
+                self.assertEqual(value["linux_4"], "nscloud-ubuntu-24.04-amd64-4x16")
             for name in all_dead:
                 self.assertEqual(value[name], runner_pools.members(pools[name])[0])
                 self.assertTrue(any("every member is dead" in line and f"pools.{name}:" in line for line in lines), lines)
@@ -1105,10 +1114,11 @@ class ProofByKind(unittest.TestCase):
             snapshot["owned_runners"]["labels"][sized] = {"online": 1, "busy": 0, "idle": 1}
             value, _ = self.step(current, now, snapshot)
             self.assertEqual(value["linux_16"], sized)
-            # No roster read (a refused or failed one): nothing is refused on a guess, as for every owned label.
+            # No roster read (a refused or failed one): a pool never moves onto a label with no runner count
+            # (Leo, 2026-12-17: "jobs only to labels with live runners").
             del snapshot["owned_runners"]
             value, _ = self.step(current, now, snapshot)
-            self.assertEqual(value["linux_16"], sized)
+            self.assertEqual(value["linux_16"], "blacksmith-8vcpu-ubuntu-2404")
 
     def test_a_persistent_label_with_no_runner_online_is_refused(self) -> None:
         # The dead-label test: a persistent label the roster shows with 0 runners online takes no pool.
@@ -1132,6 +1142,62 @@ class ProofByKind(unittest.TestCase):
         unread = {self.GCP: {"queued": 0, "running": 0, "reserved_queued": 0, "oldest_queued_minutes": 0}}
         kept, _ = self.step(current, now, self.snapshot(now, starts={}, pools=unread))
         self.assertEqual(kept["linux_16"], self.GCP)
+
+
+class LiveOnly(unittest.TestCase):
+    """Leo, 2026-12-17: "jobs only to labels with live runners". RUNNER_POOLS was rewritten at 10:12Z with every
+    linux pool on cmux-fleet-linux-x64 while that label had 0 online runners."""
+    GCP = "cmux-fleet-linux-x64"
+    B4 = "blacksmith-4vcpu-ubuntu-2404"
+    B8 = "blacksmith-8vcpu-ubuntu-2404"
+    POOLS = {"linux": {"why": "x", "members": [GCP, B4, B8]}}
+    NOW = dt.datetime(2026, 12, 17, 10, 12, tzinfo=dt.timezone.utc)
+
+    def run_pass(self, current, snapshot):
+        _, online = runner_pools.owned_readings(snapshot, now=self.NOW)
+        return runner_pools.reconcile({"linux": current} if current else {}, self.POOLS, dead_now=(), served_now=(),
+                                      now=self.NOW, online=online)
+
+    def snap(self, pools, minutes=1):
+        return {"generated_at": runner_pools.iso(self.NOW - dt.timedelta(minutes=minutes)), "pools": pools}
+
+    def test_a_member_with_no_runner_online_is_never_chosen(self) -> None:
+        snapshot = self.snap({self.GCP: {"online": 0}})
+        value, _ = self.run_pass(self.B4, snapshot)
+        self.assertEqual(value["linux"], self.B4)
+        value, lines = self.run_pass(self.GCP, snapshot)
+        self.assertEqual(value["linux"], self.B4)
+        self.assertTrue(any("no runner online" in line for line in lines), lines)
+
+    def test_a_runner_online_makes_the_member_available(self) -> None:
+        value, _ = self.run_pass(self.B4, self.snap({self.GCP: {"online": 3}}))
+        self.assertEqual(value["linux"], self.GCP)
+
+    def test_a_stale_or_missing_census_never_switches_a_pool_and_says_why(self) -> None:
+        for name, snapshot in (("stale", self.snap({self.GCP: {"online": 5}}, minutes=60)), ("missing", None),
+                               ("no count", self.snap({self.GCP: {"queued": 0}}))):
+            with self.subTest(name):
+                value, lines = self.run_pass(self.B4, snapshot)
+                self.assertEqual(value["linux"], self.B4)
+                self.assertTrue(any(self.GCP in line and "no runner count" in line for line in lines), lines)
+                value, _ = self.run_pass(self.GCP, snapshot)
+                self.assertEqual(value["linux"], self.GCP)
+
+    def test_every_member_dead_keeps_the_current_value_never_a_dead_label(self) -> None:
+        dead = self.snap({self.GCP: {"online": 0}, self.B4: {"online": 0}, self.B8: {"online": 0}})
+        _, online = runner_pools.owned_readings(dead, now=self.NOW)
+        for current in (self.B8, self.B4):
+            value, _ = runner_pools.reconcile({"linux": current}, self.POOLS, dead_now=(self.B4, self.B8),
+                                              served_now=(), now=self.NOW, online=online)
+            self.assertEqual(value["linux"], current)
+        # Only the owned label is read dead and the others are marked dead: the pool stays where it is.
+        value, _ = runner_pools.reconcile({"linux": self.B4}, self.POOLS, dead_now=(self.B4, self.B8), served_now=(),
+                                          now=self.NOW, online={self.GCP: 0})
+        self.assertEqual(value["linux"], self.B4)
+        # Nothing to keep: the declared first member.
+        value, _ = runner_pools.reconcile({}, self.POOLS, dead_now=(self.B4, self.B8), served_now=(), now=self.NOW,
+                                          online={self.GCP: 0})
+        self.assertEqual(value["linux"], self.GCP)
 
 
 class NeverHosted(unittest.TestCase):
@@ -1417,10 +1483,12 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                               runner_pools.load_pools())
         value, _ = runner_pools.reconcile(current, runner_pools.load_pools(),
                                           dead_now={"blacksmith-4vcpu-ubuntu-2404"}, served_now=(), now=NOW)
-        self.assertEqual(value["linux"], "cmux-linux-4vcpu")
+        # No census this pass: the owned sized label is not proven live (2026-12-17), so linux takes the next
+        # member that needs no proof, Blacksmith 16 vCPU.
+        self.assertEqual(value["linux"], "blacksmith-16vcpu-ubuntu-2404")
         live = {"LINUX_RUNNER": "blacksmith-4vcpu-ubuntu-2404"}
         self.assertEqual(runner_pools.mirror_writes(value, live, record=MACOS_ONLY_RECORD),
-                         [("LINUX_RUNNER", "cmux-linux-4vcpu")])
+                         [("LINUX_RUNNER", "blacksmith-16vcpu-ubuntu-2404")])
         # The switch's own change stays the switch's, and an unreadable record still defers everything.
         self.assertEqual(runner_pools.mirror_writes(value, live, record=SWITCHED_LINUX), [])
         self.assertEqual(runner_pools.mirror_writes(value, live, record="not json"), [])
@@ -1429,7 +1497,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
         switch = self.Switch({"LINUX_RUNNER": "blacksmith-4vcpu-ubuntu-2404",
                               "CI_CLOUD_OVERFLOW_SAVED": MACOS_ONLY_RECORD})
         self.assertEqual(runner_pools.main([], env, api=self.Api(None), switch=switch, now=NOW), 0)
-        self.assertEqual(switch.writes, [("LINUX_RUNNER", "cmux-linux-4vcpu")])
+        self.assertEqual(switch.writes, [("LINUX_RUNNER", "blacksmith-16vcpu-ubuntu-2404")])
 
     def test_the_repo_variable_check_hands_in_what_the_mirror_check_reads(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci-repo-variables.yml").read_text())
@@ -2403,9 +2471,30 @@ class LinuxSlowSpill(unittest.TestCase):
 
     def test_the_pool_comes_back_once_the_queue_clears(self) -> None:
         spilled, _ = self.step({}, self.snapshot((33, 28)))
-        back, lines = self.step(spilled, self.snapshot((1, 2)))
+        back, lines = self.step(spilled, self.snapshot((1, 1)))
         self.assertEqual(back["linux_16"], self.B16)
         self.assertTrue(any("takes its pools back" in line for line in lines), lines)
+
+    def test_linux_spills_past_tighter_three_minute_cutoff(self) -> None:
+        self.assertEqual(runner_pools.SLOW_SPILL_LINUX_MINUTES, 3.0)
+        value, lines = self.step({}, self.snapshot((5, 4)))
+        self.assertEqual(value["linux_16"], self.N16)
+        self.assertIn(self.B16, value[runner_pools.SLOW_KEY])
+        self.assertTrue(any("spilling to " + self.N16 in line for line in lines), lines)
+
+    def test_namespace_led_pool_spills_symmetrically_to_blacksmith(self) -> None:
+        n8, b8 = "nscloud-ubuntu-24.04-amd64-8x32", self.B8
+        pools = {"cmux-need-8c": {"why": "x", "members": [n8, b8]}}
+        self.assertEqual(runner_pools.spec_problems(pools), [])
+        self.assertTrue(runner_pools.spec_problems({"only_ns": {"why": "x", "members": [n8]}}))
+        snap = {"generated_at": runner_pools.iso(NOW - dt.timedelta(minutes=1)), "truncated": False, "label_started": {},
+                "pools": {n8: {"queued": 4, "running": 2, "reserved_queued": 0, "oldest_queued_minutes": 4},
+                          b8: {"queued": 0, "running": 2, "reserved_queued": 0, "oldest_queued_minutes": 0}}}
+        waits = runner_pools.slow_waits(snap, now=NOW)
+        spilled, lines = runner_pools.reconcile({}, pools, dead_now=(), served_now=(), now=NOW, waits=waits)
+        self.assertEqual(spilled["cmux-need-8c"], b8)
+        self.assertIn(n8, spilled[runner_pools.SLOW_KEY])
+        self.assertTrue(any("spilling to " + b8 in line for line in lines), lines)
 
 
 class SlowSpillReplay(unittest.TestCase):

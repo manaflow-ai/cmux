@@ -94,6 +94,7 @@ jobs:
           # cmux-tui-pin-* pushes' daemon tests (else CI_LIGHT_LANE_RUNNER): must equal
           # neither CI_NEXT_DAEMON_POOL nor CI_SIDE_LANE_RUNNER.
           CI_PIN_DAEMON_POOL: ${{ vars.CI_PIN_DAEMON_POOL }}
+          CMUX_CI_ALL_VARIABLES: ${{ toJSON(vars) }}
           CMUX_CI_RUNNER_VARIABLES: |
             CI_CONTROL_RUNNER=${{ vars.CI_CONTROL_RUNNER }}
             CI_FORK_LINUX_RUNNER=${{ vars.CI_FORK_LINUX_RUNNER }}

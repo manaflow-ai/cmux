@@ -242,12 +242,19 @@ SLOW_KEY = "_slow"
 # median); 30 cuts the mean further (8 against 15 min) only by staying on macOS
 # 26 while its own oldest wait is 27-29 min, where 12 vCPU starves. 20 moves only onto a macOS 26 under 10 min.
 SLOW_SPILL_MINUTES = 20.0
-# Blacksmith x64 Linux sizes spill the same way, but only onto a Namespace member (spill_target()): every Blacksmith
-# Linux size shares the org's vCPU cap, so a saturated size never sheds onto another Blacksmith size. 2026-12-14
-# 23:08Z: blacksmith-16vcpu-ubuntu-2404 held 33 queued (oldest 28 min) and blacksmith-32vcpu-ubuntu-2404 6 (oldest 30)
-# while still starting 12-19 jobs an hour, so neither was ever marked dead, and Namespace had 144 of 180 vCPU free.
-SLOW_SPILL = re.compile(r"^blacksmith-\d+vcpu-(?:macos-[a-z0-9.-]+|ubuntu-\d{4})$")
-SLOW_SPILL_LINUX = re.compile(r"^blacksmith-\d+vcpu-ubuntu-\d{4}$")
+# Linux queue target is <= 2 min, and both Blacksmith and Namespace are sponsored (Leo, 2026-12-18: "blacksmith is
+# also sponsored and free. we just need to use both."). Waiting 20 min before spilling Linux left ~152/180 Namespace
+# vCPU idle while Blacksmith ran 352 vCPU; spill Linux bidirectionally between the two sponsors past 3 min.
+SLOW_SPILL_LINUX_MINUTES = 3.0
+# Blacksmith x64 Linux sizes spill onto Namespace, and Namespace-led Linux sizes spill symmetrically onto Blacksmith
+# (spill_target()): each sponsor's Linux sizes share one account vCPU cap, so a saturated size sheds to the other sponsor.
+SLOW_SPILL = re.compile(r"^(?:blacksmith-\d+vcpu-(?:macos-[a-z0-9.-]+|ubuntu-\d{4})|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+SLOW_SPILL_LINUX = re.compile(r"^(?:blacksmith-\d+vcpu-ubuntu-\d{4}|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+
+
+def slow_spill_minutes(label: str) -> float:
+    """Slow-spill oldest-queue cutoff in minutes: tighter for Linux (two sponsors), SLOW_SPILL_MINUTES for macOS."""
+    return SLOW_SPILL_LINUX_MINUTES if SLOW_SPILL_LINUX.match(label) else SLOW_SPILL_MINUTES
 # Probe health older than this is from a run that did not finish; it decides nothing.
 HEALTH_MAX_AGE = dt.timedelta(minutes=25)
 # A janitor snapshot older than this (or undated, or from the future) decides nothing: the age the
@@ -497,9 +504,9 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
                     found.append(f"{where}: {member} is the Freestyle Linux label, whose VMs keep their disk between "
                                  "jobs; an ephemeral_only pool's jobs need a fresh machine (OWNED_FREESTYLE_LINUX)")
             elif namespace(member):
-                if not any(X64_SIZE.match(other) for other in listed[:listed.index(member)]):
-                    found.append(f"{where}: {member} is a Namespace label; it follows the pool's Blacksmith members, "
-                                 "the overflow to the second sponsor (NAMESPACE_LINUX)")
+                if not any(X64_SIZE.match(other) for other in listed if other != member):
+                    found.append(f"{where}: {member} is a Namespace label; pair it with a Blacksmith x64 member so "
+                                 "both sponsors back the pool (NAMESPACE_LINUX)")
             elif TIER_LINUX.fullmatch(member):
                 if spec.get("ephemeral_only"):
                     found.append(f"{where}: {member} identifies a size; an ephemeral_only pool's jobs "
@@ -1340,7 +1347,7 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
 
     `covered` (evidence_covers()) names the labels whose marks may expire; None lets every mark expire.
     `starts_now` and `online` are owned_readings(): with them a pool's label must show proof of its kind
-    (PER_JOB_PROOF); None for either is no evidence of that kind, and nothing is refused on it. `waits`
+    (PER_JOB_PROOF); None for either is no evidence of that kind: nothing is refused on it, and no pool moves onto a persistent label without an online count (LiveOnly). `waits`
     (slow_waits()) moves the slow marks; None keeps them and every pool's spill as they are."""
     lines: list[str] = []
     marks: dict[str, str] = {}
@@ -1395,6 +1402,11 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
                and online.get(label, 0 if roster_read and sized_owned(label) else None) == 0
                and label not in served_now}
     skipped = set(marks) | offline | {label for label in known if unproven(label, served)}
+    # Leo, 2026-12-17: "jobs only to labels with live runners". A persistent label with no runner count this
+    # pass (no fresh snapshot, or its roster did not list it) is not proven live: a pool never moves onto it
+    # (the 2026-12-17 incident put linux* on cmux-fleet-linux-x64 with 0 online). A pool already on it stays.
+    unverified = {label for label in known if persistent(label) and label not in offline
+                  and label not in served_now and (online is None or label not in online)}
     slow = {label: since for label, since in (current.get(SLOW_KEY) or {}).items()
             if label in known and SLOW_SPILL.match(label)}
     if waits is None:
@@ -1403,10 +1415,11 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
     else:
         for label in sorted(label for label in known if SLOW_SPILL.match(label)):
             wait = float(waits.get(label, 0.0))
-            if wait >= SLOW_SPILL_MINUTES and label not in slow:
+            limit = slow_spill_minutes(label)
+            if wait >= limit and label not in slow:
                 slow[label] = iso(now)
-                lines.append(f"{label}: slow (oldest queued {wait:g} min, at least {SLOW_SPILL_MINUTES:g})")
-            elif wait < SLOW_SPILL_MINUTES / 2 and label in slow:
+                lines.append(f"{label}: slow (oldest queued {wait:g} min, at least {limit:g})")
+            elif wait < limit / 2 and label in slow:
                 del slow[label]
                 lines.append(f"{label}: queue cleared (oldest queued {wait:g} min); it takes its pools back")
     in_use = {current.get(name) for name in pools}
@@ -1435,14 +1448,21 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         for label in candidates:
             if label in offline and current.get(name) == label:
                 lines.append(f"pools.{name}: {label} has no runner online; passed over")
-        chosen = next((label for label in candidates if label not in skipped and not needs_proof(name, label)), None)
+        for label in candidates:
+            if label in unverified and label not in skipped and current.get(name) not in (None, label):
+                lines.append(f"pools.{name}: {label} has no runner count this pass (no fresh janitor snapshot, or its "
+                             "roster did not list it); not moved onto")
+        chosen = next((label for label in candidates if label not in skipped and not needs_proof(name, label)
+                       and not (label in unverified and current.get(name) not in (None, label))), None)
         if candidates and unproven(candidates[0], served) and current.get(name) == candidates[0]:
             lines.append(f"pools.{name}: no runner has ever taken a job on {candidates[0]}; passed over")
         if chosen is None:
             # Every member is dead: the first member, never a size outside the declared members (allowed()).
-            chosen = candidates[0]
+            kept = current.get(name) if current.get(name) in candidates else None
+            # Never switch onto a dead label: keep the current member; with none, the declared first member.
+            chosen = kept or candidates[0]
             if current.get(name) != chosen:
-                lines.append(f"pools.{name}: every member is dead ({', '.join(candidates)}); keeping the first member")
+                lines.append(f"pools.{name}: every member is dead ({', '.join(candidates)}); keeping {chosen}")
         if chosen in slow:
             spill, why = spill_target(candidates, chosen, skipped, current.get(name), waits)
             if spill is not None:
@@ -1483,15 +1503,19 @@ def spill_target(candidates: Sequence[str], slow_label: str, passed: set[str], c
     None) a pool already spilled stays and one not spilled does not move."""
     later = candidates[candidates.index(slow_label) + 1:]
     if SLOW_SPILL_LINUX.match(slow_label):
-        # The other Blacksmith Linux sizes share its vCPU cap; only Namespace has room of its own.
-        later = [label for label in later if namespace(label)]
+        # Each sponsor's Linux sizes share its own vCPU cap; shed only across sponsors (Blacksmith <-> Namespace).
+        if namespace(slow_label):
+            later = [label for label in later if X64_SIZE.match(label)]
+        else:
+            later = [label for label in later if namespace(label)]
     target = next((label for label in later if label not in passed), None)
     if target is None:
         return None, f"{slow_label} is slow and no later member is free to take its jobs" if later else ""
     if waits is None:
         return (target, "") if current == target else (None, "")
     wait = float(waits.get(target, 0.0))
-    bound = SLOW_SPILL_MINUTES if current == target else SLOW_SPILL_MINUTES / 2
+    limit = slow_spill_minutes(slow_label)
+    bound = limit if current == target else limit / 2
     if wait < bound:
         return target, f"{slow_label} is slow; spilling to {target} (oldest queued {wait:g} min, under {bound:g})"
     return None, (f"{slow_label} is slow but {target} has no headroom (oldest queued {wait:g} min, at least "

@@ -358,9 +358,11 @@ class VersionFreeMacLabels(unittest.TestCase):
 
     def test_the_one_shape_variables_keep_their_one_shape(self) -> None:
         for name in ("CI_NIGHTLY_TRUSTED_RUNNER", "CI_NIGHTLY_NEXT_TRUSTED_RUNNER", "CI_NIGHTLY_NEXT_BUILD_RUNNER"):
-            for label in ("mac-std", "mac-trusted-std", "mac-nightly"):
+            for label in ("mac-std", "mac-trusted-std", "mac-nightly-only", "mac-nightly", "mac-nightly-light", "mac-nightly-xl"):
                 with self.subTest(name=name, label=label):
-                    self.assertEqual(self.drifted(name, label), [name])
+                    allowed = name == "CI_NIGHTLY_NEXT_BUILD_RUNNER" and label in (
+                        "mac-nightly", "mac-nightly-light", "mac-nightly-xl")
+                    self.assertEqual(self.drifted(name, label), [] if allowed else [name])
 
     def test_the_guards_owned_shape_is_still_the_versioned_one(self) -> None:
         # The guard judges workflow text; a version-free label reaches a job only as a variable's value.
@@ -502,6 +504,19 @@ class NightlyRunnerVariable(unittest.TestCase):
         # nightly.yml asks for ["<CI_SEED_TRUSTED_POOL>", "<CI_NIGHTLY_TRUSTED_RUNNER>"]: one trusted runner.
         self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": "glaeda-runner-cmux15-glaeda"}), [])
         self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": ""}), [])
+        # The plain runner name label (cmux#85861 renamed glaeda-runner-* to cmux-runner-*; cmux#86026 refuses any
+        # glaeda-* label in a variable). Refusing it left no value both checks pass, and at 22:32Z on 2026-12-16 a
+        # hand sweep set a cmux-runner-<host> label no runner carries.
+        for label in ("cmux-runner-test-host-1-trusted-main", "cmux-runner-test-host-2-nightly-next"):
+            with self.subTest(label=label):
+                self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": label}), [])
+                self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_NEXT_TRUSTED_RUNNER": label}), [])
+        for label in ("cmux-runner-", "cmux-runner-TEST-HOST-1", 'cmux-runner-x", "self-hosted'):
+            with self.subTest(label=label):
+                self.assertEqual(
+                    [name for name, _, _ in drifted_runner_variables({"CI_NIGHTLY_TRUSTED_RUNNER": label})],
+                    ["CI_NIGHTLY_TRUSTED_RUNNER"],
+                )
         for label in ("glaeda-trusted-std-xcode-26.6", "glaeda-runner-", "glaeda-runner-CMUX15",
                       'glaeda-runner-x", "self-hosted', "blacksmith-12vcpu-macos-26", "cmux15-glaeda"):
             with self.subTest(label=label):

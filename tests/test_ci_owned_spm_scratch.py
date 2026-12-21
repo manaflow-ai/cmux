@@ -98,6 +98,39 @@ class Scratch(unittest.TestCase):
         self.assertEqual(scratch.link(self.workspace, self.store / "missing", RUNNER, fingerprint="x"), [])
         self.assertFalse((self.workspace / "Packages/Shared/A/.build").exists())
 
+    def test_headroom_keeps_adjacent_builds_without_walking_them(self):
+        old = make_entry(self.scratch, "previous", 100, 1)
+        with unittest.mock.patch.object(scratch.shutil, "disk_usage", return_value=unittest.mock.Mock(free=2**50)), \
+                unittest.mock.patch.object(scratch, "tree_stats", side_effect=AssertionError("walked warm tree")):
+            scratch.link(self.workspace, self.store, RUNNER, fingerprint="current")
+        self.assertTrue(old.is_dir())
+
+    def test_pressure_stops_when_the_actual_reserve_is_restored(self):
+        active = make_entry(self.scratch, "active", 100, 1)
+        make_entry(self.scratch, "old", 100, 2)
+        adjacent = make_entry(self.scratch, "adjacent", 100, 3)
+        with open(scratch.lock_path(active), "a") as lock, \
+                unittest.mock.patch.object(scratch, "BASELINE_BYTES", 100), \
+                unittest.mock.patch.object(scratch, "disk_reserve_bytes", return_value=150), \
+                unittest.mock.patch.object(scratch.shutil, "disk_usage") as usage:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            usage.side_effect = [unittest.mock.Mock(free=100), unittest.mock.Mock(free=150)]
+            self.assertEqual(scratch.prune(self.scratch), ["old"])
+        self.assertTrue(active.is_dir() and adjacent.is_dir())
+
+    def test_low_space_does_not_intensify_previous_pruning(self):
+        make_entry(self.scratch, "adjacent", 100, 1)
+        with unittest.mock.patch.object(scratch.shutil, "disk_usage", return_value=unittest.mock.Mock(free=0)):
+            self.assertEqual(scratch.prune(self.scratch), [])
+
+    def test_host_disk_overrides_and_invalid_manifest(self):
+        manifest = self.store / "mini.json"
+        manifest.write_text('{"defaults":{"disk":{"min_free_gib":42}},'
+                            '"hosts":{"mini":{"overrides":{"disk":{"job_growth_gib":12}}}}}')
+        self.assertEqual(scratch.disk_reserve_bytes((manifest,)), 54 * 1024**3)
+        manifest.write_text('{"defaults":null}')
+        self.assertEqual(scratch.disk_reserve_bytes((manifest,)), 50 * 1024**3)
+
     def test_prune_caps_the_mini_oldest_build_first_across_runners(self):
         make_entry(self.scratch, "retired-runner", 100, 1)
         make_entry(self.scratch, "current", 100, 5)

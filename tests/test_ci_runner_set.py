@@ -265,6 +265,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'cmux-next-cua-helper-publish.yml': {'publish'},
     'cmux-next-dev-daily-dispatch.yml': {'dispatch'},
     'cmux-next-dev-daily.yml': {'runner', 'tip'},
+    'cmux-next-gallery-health-dispatch.yml': {'dispatch'},
     'cmux-next-perf-cron-dispatch.yml': {'dispatch'},
     'cmux-next-remote-browser-host-publish.yml': {'cef', 'publish'},
     'cmux-next-resource-budget-dispatch.yml': {'dispatch'},

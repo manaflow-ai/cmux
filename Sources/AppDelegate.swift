@@ -11021,6 +11021,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         updateController.checkForUpdatesInCustomUI()
     }
 
+    /// Settings > App's Try cmux NEXT (``UpdateController/tryCmuxNext()``).
+    var canTryCmuxNext: Bool { updateController.canTryCmuxNext }
+
+    func tryCmuxNext() {
+        guard managedAutoUpdateAllowsCheck() else { return }
+        updateController.model.setOverrideState(nil)
+        updateController.tryCmuxNext()
+    }
+
     func openWelcomeWorkspace() {
         guard let context = preferredMainWindowContextForWorkspaceCreation(event: nil, debugSource: "welcome") else {
             return

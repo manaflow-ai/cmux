@@ -72,6 +72,10 @@ on:
         description: "Run acpmux exec-router conformance on the journey's machine, every routed side on a run VM (dispatch only: it forks one run VM per case)"
         type: boolean
         default: false
+      restart_watch:
+        description: "Record guest daemon restart process names and their parents"
+        type: boolean
+        default: false
       idle_pause:
         description: "Times the idle pause and the resume by a message (--idle-pause default): paused after idle, resume by a message, then a person's pause and resume, each its own row. Dispatch only; the hourly run skips them."
         type: boolean
@@ -88,7 +92,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}-{7}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size, inputs.restart_watch) }}
   cancel-in-progress: false
 
 env:
@@ -416,6 +420,8 @@ jobs:
           # sign-in and AutoCloud on (cloud-journey-exec-conformance.ts). Dispatch only: each case forks a run VM, and the
           # test team's create limit is 20 an hour.
           CMUX_JOURNEY_EXEC_CONFORMANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.exec_conformance && '1' || '' }}
+          # Older journey refs only recognize "1" and record command arguments.
+          CMUX_JOURNEY_RESTART_WATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.restart_watch && 'names' || '' }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/cloud-journey"
@@ -432,8 +438,9 @@ jobs:
           # the claude stub (hourly) still proves a cold create boots at the size it asked for.
           skip=sync,pause
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then skip=sync,pause,cold; fi
-          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy.
-          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default); fi
+          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy. The agent test
+          # team predates new teams starting with cloud.idlePause on, so --team-idle-policy on sets it as a new team has it.
+          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default --team-idle-policy on); fi
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi

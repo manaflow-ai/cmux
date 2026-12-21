@@ -45,6 +45,9 @@ class Handoff(unittest.TestCase):
         self.api["commits/refs/tags/v2.0.1"] = self.tag
         self.api["releases/latest"] = self.latest
         self.lanes(["universal"])
+        public = patch.object(p.feeds, "_public")
+        self.public = public.start()
+        self.addCleanup(public.stop)
         for name, result in [("preflight", None), ("publish", {"feeds_written": 3})]:
             adapter = patch.object(p.feeds, name, return_value=result)
             setattr(self, name, adapter.start())
@@ -103,13 +106,17 @@ class Handoff(unittest.TestCase):
 
     def request(self, method, url, body=None):
         if method == "PATCH":
-            self.assertTrue(self.release["draft"])
             self.assertTrue(url.endswith("/releases/19"))
             fields = json.loads(body)
-            self.assertTrue(fields.keys() <= {"prerelease", "draft", "make_latest"})
+            self.assertTrue(fields.keys() <= {"tag_name", "prerelease", "draft", "make_latest"})
+            was_draft = bool(self.release["draft"])
+            if not was_draft:
+                self.assertEqual(fields, {"tag_name": self.c["tag"], "make_latest": "true"})
             self.writes.append(fields)
             self.release.update(fields)
-            if not self.release["draft"]:
+            if was_draft and "tag_name" not in fields:
+                self.release["tag_name"] = "untagged-deadbeef"
+            if fields.get("make_latest") == "true":
                 self.latest.update(self.release)
         return self.release
 
@@ -292,7 +299,11 @@ class Handoff(unittest.TestCase):
         self.lanes(["arm64", "x86_64", "universal"])
         report = self.promote()
         self.assertCountEqual(self.writes[:3], p.feeds.NAMES)
-        self.assertEqual(self.writes[3:], [{"prerelease": False}, {"draft": False, "make_latest": "true"}])
+        self.assertEqual(self.writes[3:], [
+            {"tag_name": "v2.0.1", "prerelease": False},
+            {"tag_name": "v2.0.1", "draft": False, "make_latest": "false"},
+            {"tag_name": "v2.0.1", "make_latest": "true"},
+        ])
         self.assertEqual(report["reused"], len(p.COMMON)+3)
         self.assertEqual(report["feeds_written"], 3)
         self.assertEqual(report["fallback_packages"], [])
@@ -306,6 +317,94 @@ class Handoff(unittest.TestCase):
         self.writes.clear()
         self.promote()
         self.assertFalse(self.writes)
+
+    def test_retry_after_publish_patch_rechecks_release_by_tag(self):
+        reviewed = p.REVIEWED_PRODUCERS["13683780ef08a5ef31401c602c97c69723236c03"]
+        for path, sha in reviewed.items():
+            self.api[f"contents/{path}?ref={self.c['source']}"] = {"sha": sha}
+        previous = self.c["previous"].copy()
+        request = self.request
+
+        def lose_response(method, url, body=None):
+            result = request(method, url, body)
+            if method == "PATCH" and self.latest["id"] == self.release["id"]:
+                raise TimeoutError("lost publish response")
+            return result
+
+        with patch.object(self, "request", lose_response), self.assertRaisesRegex(TimeoutError, "lost publish"):
+            self.promote()
+        self.assertFalse(self.release["draft"])
+        self.writes.clear()
+
+        def stale_tag(method, url, body=None):
+            if url.endswith("/releases/tags/v2.0.1"):
+                return dict(self.release, id=18)
+            return request(method, url, body)
+
+        with patch.object(self, "request", stale_tag), self.assertRaisesRegex(RuntimeError, "release 18"):
+            self.promote()
+        self.publish.assert_not_called()
+        self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_called_once()
+        self.assertEqual(self.publish.call_args.args[1:], (previous, "v2.0.1", "118"))
+
+    def test_detached_release_never_becomes_latest(self):
+        # RC7 run 49868433587 published the ID, then all three release-by-tag reads returned 404.
+        request = self.request
+
+        def detached(method, url, body=None):
+            if "/releases/tags/" in url:
+                raise p.finalizer.RequestError("Not Found", status=404)
+            result = request(method, url, body)
+            if method == "PATCH" and not self.release["draft"]:
+                self.release["tag_name"] = "untagged-96beee7a1863d4c28f96"
+            return result
+
+        with patch.object(self, "request", detached), patch.object(p.finalizer.publisher, "backoff") as wait:
+            with self.assertRaisesRegex(p.finalizer.RequestError, "Not Found"):
+                self.promote()
+            self.assertEqual(wait.call_count, 2)
+        self.assertEqual(self.tag["sha"], self.c["source"])
+        self.assertFalse(self.release["draft"])
+        self.assertEqual(self.latest["id"], 18)
+        self.writes.clear()
+        with self.assertRaisesRegex(RuntimeError, "not the release"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_missing_tagged_dmg_blocks_latest(self):
+        self.public.side_effect = FileNotFoundError("DMG 404")
+        with self.assertRaisesRegex(FileNotFoundError, "DMG 404"):
+            self.promote()
+        self.public.assert_called_once_with(p.feeds.RELEASES + "download/v2.0.1/cmux-macos.dmg", "6")
+        self.assertEqual(self.latest["id"], 18)
+        self.writes.clear()
+        with self.assertRaisesRegex(ValueError, "no longer latest"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_tag_moves_during_download_check(self):
+        def move(*args):
+            self.tag["sha"] = "b"*40
+
+        self.public.side_effect = move
+        with self.assertRaisesRegex(ValueError, "different tag target"):
+            self.promote()
+        self.assertEqual(self.latest["id"], 18)
+        self.publish.assert_not_called()
+
+    def test_latest_changed_during_readback(self):
+        def supersede(*args):
+            self.latest.update(id=20, tag_name="v2.0.2")
+
+        self.public.side_effect = supersede
+        with self.assertRaisesRegex(ValueError, "latest"):
+            self.promote()
+        self.assertEqual(self.latest["id"], 20)
+        self.publish.assert_not_called()
 
     def test_latest_requires_universal_for_sparkle_281(self):
         self.lanes(["arm64", "x86_64"])
@@ -471,8 +570,12 @@ class Handoff(unittest.TestCase):
         self.assertEqual(handoff["attempt"], "2")
         self.assertEqual(handoff["tag"], self.c["tag"])
         self.assertFalse(p.missing_assets(self.files, handoff["assets"]))
-        self.assertCountEqual(self.writes[:-2], remaining)
-        self.assertEqual(self.writes[-2:], [{"prerelease": False}, {"draft": False, "make_latest": "true"}])
+        self.assertCountEqual(self.writes[:-3], remaining)
+        self.assertEqual(self.writes[-3:], [
+            {"tag_name": "v2.0.1", "prerelease": False},
+            {"tag_name": "v2.0.1", "draft": False, "make_latest": "false"},
+            {"tag_name": "v2.0.1", "make_latest": "true"},
+        ])
         self.assertEqual(self.downloads.count("actions/artifacts/101/zip"), 1)
         self.publish.assert_called_once()
 
@@ -592,6 +695,19 @@ class Handoff(unittest.TestCase):
         self.api[selector] = {"sha": p.TAG_BRIDGE_SELECTOR}
         self.api[preparer] = {"sha": p.BLOBS[".github/scripts/public_release_prepare.py"]}
         with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote(False)
+
+    def test_next_producer_accepts_exact_branch_not_a_lookalike(self):
+        self.lanes(["universal"])
+        self.run_data["head_branch"] = "feat-cmux-next"
+        for entry in self.api.values():
+            if isinstance(entry, dict) and isinstance(entry.get("workflow_run"), dict):
+                entry["workflow_run"]["head_branch"] = "feat-cmux-next"
+        self.promote(False)
+        self.assertEqual(self.writes, [])
+        self.publish.assert_not_called()
+        self.run_data["head_branch"] = "feat-cmux-next-other"
+        with self.assertRaisesRegex(ValueError, "wrong producer"):
             self.promote(False)
 
     def test_go_restore_producer_requires_all_four_reviewed_files(self):

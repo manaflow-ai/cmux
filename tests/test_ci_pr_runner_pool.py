@@ -3906,6 +3906,16 @@ class IOSRouting(unittest.TestCase):
         placed = ios_pool.Placements(frozenset({2}))
         self.assertEqual(ios_pool.ios_runs_since(Client(), since, exclude_run_id=None, placements=placed, now=NOW), 2)
 
+    def test_plain_mac_slots(self):
+        raw = json.dumps({"mac-std": 5, "mac-root-std": 3, "mac-ios-sim": 2})
+        self.assertEqual(pool.slots(raw, PR_XCODE), {"mac-std": 5, "mac-root-std": 3})
+        self.assertEqual(pool.capability_slots(raw), {IOS_SIM: 2})
+        self.assertEqual(pool.pool({}, "mac-root-std", pool.slots(raw))["capacity"], 3)
+        self.assertEqual(pool.capability_slots(json.dumps({IOS_SIM: 4, "mac-ios-sim": 2})), {IOS_SIM: 2})
+        self.assertEqual(pool.capability_slots(json.dumps({IOS_SIM: 4, "mac-ios-sim": False})), {})
+        self.assertTrue(pool.slot_problems('{"mac-std": 1, "mac-root-std": 2}'))
+        self.assertTrue(pool.slot_problems('{"mac-root-fake": 2}'))
+
     def test_the_simulator_count_is_a_capability_not_a_pool(self):
         raw = json.dumps(IOS_SLOTS)
         self.assertEqual(pool.slot_problems(raw, PR_XCODE), [])
@@ -4984,6 +4994,24 @@ class LiveIdleRunners(unittest.TestCase):
         self.assertEqual((routed.unknown, routed.live_unknown), (2, 1))
         self.assertEqual(pool.Routed(owned={MINI: 7, LIGHT: 0}).runs(), {MINI: 1})
 
+
+
+class PlainPoolFormTest(unittest.TestCase):
+    def test_plain_and_pool_forms_round_trip_to_the_same_machines(self):
+        for plain, owned in {"mac-std": "glaeda-std-xcode-27.2", "mac-light": "glaeda-light-xcode-27.2",
+                            "mac-root-std": "glaeda-root-std-xcode-27.2", "mac-root-xl": "glaeda-root-xl-xcode-27.2",
+                            "mac-gui": "glaeda-gui-std-xcode-27.2"}.items():
+            self.assertEqual(pool.pool_form(plain, {}), owned)
+            self.assertEqual(pool.plain_form(owned), plain)
+        self.assertEqual(pool.pool_form("mac-std", {"CMUX_CI_XCODE_APP_PR": "/Applications/Xcode_28.0.app"}),
+                         "glaeda-std-xcode-28.0")
+        for side, plain in {"glaeda-side-std-xcode-27.2": "mac-std", "glaeda-side-xl-xcode-27.2": "mac-std",
+                            "glaeda-xl-xcode-27.2": "mac-std", "glaeda-side-light-xcode-27.2": "mac-light",
+                            "glaeda-gui-light-xcode-27.2": "mac-gui", "glaeda-root-light-xcode-27.2": "mac-root-light"}.items():
+            self.assertEqual(pool.plain_form(side), plain, side)
+        for same in ("glaeda-aws-std-xcode-27.2", "mac-sim", "", "macos-26"):
+            self.assertEqual(pool.plain_form(same), same, same)
+            self.assertEqual(pool.pool_form(same, {}), same, same)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
