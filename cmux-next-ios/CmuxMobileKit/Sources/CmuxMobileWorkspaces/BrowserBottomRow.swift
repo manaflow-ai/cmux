@@ -28,6 +28,11 @@ import UIKit
 /// Keyboard shows only for a streamed page. While the streamed page's keyboard shows, the
 /// row steps aside: the key bar above the keyboard is the only row there, its Hide Keyboard
 /// on the toggle's spot.
+///
+/// On a wide window (iPhone Duo's inner display, iPad) the same row sits under the tab strip
+/// instead (`atTop`), where Safari keeps its address field and ‹ › on those displays: the
+/// page starts under it, the page menu drops down from it and it stays while the streamed
+/// page's keyboard shows (the key bar is far from it).
 struct BrowserBottomRow: View {
     let tab: TabsKitTab
     /// The streamed page whose keyboard the trailing toggle shows (nil: a local web view).
@@ -42,6 +47,8 @@ struct BrowserBottomRow: View {
     var menuOpen = false
     /// The home indicator's inset (the accessory row already rests on it).
     var safeBottom: CGFloat = 0
+    /// Under the tab strip on a wide window, not above the home indicator.
+    var atTop = false
     @Environment(\.tabsKitTheme) private var theme
     /// The address capsule in the tabs screen's space: where the page menu grows from.
     @State private var addressFrame: CGRect = .zero
@@ -56,12 +63,13 @@ struct BrowserBottomRow: View {
         /// `max(safeBottom, 20)` above the screen's.
         var bottom: CGFloat
 
-        init(_ m: TabsKitTheme.Metrics, safeBottom: CGFloat = 0) {
+        init(_ m: TabsKitTheme.Metrics, safeBottom: CGFloat = 0, atTop: Bool = false) {
             control = m.control
-            side = m.sideInset
+            // Under the strip the row lines up with the strip's own sides, as Safari's toolbar does.
+            side = atTop ? m.topSideInset : m.sideInset
             gap = m.gap
             forwardExtra = m.forwardExtra
-            bottom = max(0, 20 - safeBottom)
+            bottom = atTop ? 0 : max(0, 20 - safeBottom)
         }
 
         /// ‹ › as one capsule: the old bar's back | forward capsule.
@@ -98,6 +106,14 @@ struct BrowserBottomRow: View {
         return insets
     }
 
+    /// A browser page's insets under the row at the top (`atTop`): the page starts 8 pt under
+    /// the row, as it starts 8 pt under the bar.
+    static func topPageInsets(_ insets: EdgeInsets, metrics m: TabsKitTheme.Metrics) -> EdgeInsets {
+        var insets = insets
+        insets.top += m.control + 8
+        return insets
+    }
+
     /// The page's Keyboard button and its key bar's Hide Keyboard line up with this row's toggle.
     static func controls(_ m: TabsKitTheme.Metrics) -> StreamedBrowserPage.Controls {
         let row = Metrics(m)
@@ -105,9 +121,10 @@ struct BrowserBottomRow: View {
     }
 
     var body: some View {
-        let m = Metrics(theme.metrics, safeBottom: safeBottom)
+        let m = Metrics(theme.metrics, safeBottom: safeBottom, atTop: atTop)
         let showsHistory = tab.features.contains(.history)
-        let typing = streamed?.keyboard == true
+        // At the top the row is nowhere near the keyboard's key bar: it stays.
+        let typing = !atTop && streamed?.keyboard == true
         HStack(spacing: m.gap) {
             if showsHistory {
                 history(m)

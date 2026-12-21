@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxTabsKit
+import CmuxMobileDesign
 import CoreGraphics
 import SwiftUI
 import Testing
@@ -99,6 +100,26 @@ import Testing
     @Test func theKeyBarLinesUpWithTheToggle() {
         let controls = BrowserBottomRow.controls(TabsKitTheme.mobile.metrics)
         #expect(controls.size == 48 && controls.side == 34)
+    }
+
+    /// iPhone Duo's inner display (and iPad): Safari keeps its address field and ‹ › in a toolbar
+    /// at the top there, so the row goes under the tab strip, lined up with the strip's 20 pt sides,
+    /// with no room under it for a home indicator; a phone keeps it at the bottom.
+    @Test func aWideWindowPutsTheRowUnderTheStrip() {
+        #expect(WorkspaceTabAccessory.browserRowAtTop(.wide))
+        #expect(!WorkspaceTabAccessory.browserRowAtTop(.phone))
+        let top = BrowserBottomRow.Metrics(TabsKitTheme.mobile.metrics, safeBottom: 0, atTop: true)
+        #expect(top.side == TabsKitTheme.mobile.metrics.topSideInset && top.bottom == 0 && top.control == 48)
+        // The bottom row is unchanged.
+        #expect(BrowserBottomRow.Metrics(TabsKitTheme.mobile.metrics, safeBottom: 0).side == 34)
+    }
+
+    /// Under the top row the page starts 8 pt below it and keeps the screen's bottom: nothing of
+    /// it hides under the row, and no bottom row's room is taken.
+    @Test func theTopRowMovesThePageDownNotUp() {
+        let insets = EdgeInsets(top: 70, leading: 0, bottom: 20, trailing: 60)
+        let top = BrowserBottomRow.topPageInsets(insets, metrics: TabsKitTheme.mobile.metrics)
+        #expect(top.top == 70 + 48 + 8 && top.bottom == 20 && top.trailing == 60)
     }
 }
 #endif

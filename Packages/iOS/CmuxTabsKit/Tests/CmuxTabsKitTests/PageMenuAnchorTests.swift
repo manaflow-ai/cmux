@@ -23,5 +23,13 @@ struct PageMenuAnchorTests {
         // Never past the leading edge either.
         #expect(PageMenu.capsule(from: anchor, screenWidth: 200, menuWidth: 250).minX == 8)
     }
+
+    /// The bar's own menu and one opened from a row under the strip (a browser's address row on a
+    /// wide window) drop down; one from a page's bottom row grows up.
+    @Test func aRowNearTheTopDropsTheMenuDown() {
+        #expect(PageMenu.dropsDown(from: nil, height: 951))
+        #expect(PageMenu.dropsDown(from: CGRect(x: 20, y: 70, width: 300, height: 48), height: 669))
+        #expect(!PageMenu.dropsDown(from: CGRect(x: 130, y: 760, width: 182, height: 48), height: 874))
+    }
 }
 #endif

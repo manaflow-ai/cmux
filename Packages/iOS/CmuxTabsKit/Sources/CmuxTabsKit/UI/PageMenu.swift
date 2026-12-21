@@ -69,6 +69,13 @@ struct PageMenu: View {
         return r
     }
 
+    /// Whether a top bar's menu drops down: from the bar itself (no anchor) or from a page's row
+    /// in the screen's top half; a page's bottom row's grows up.
+    static func dropsDown(from anchor: CGRect?, height: CGFloat) -> Bool {
+        guard let anchor else { return true }
+        return anchor.midY < height / 2
+    }
+
     /// The open menu's frame: it drops down from a top bar's capsule (to `bottomLimit`) or
     /// grows up from a bottom bar's (to `topLimit`).
     private var fullFrame: CGRect {
