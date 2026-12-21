@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxTheme
+public import CmuxNextDesignTokens
 
 /// The Classic window style's chrome tone (`chrome.stripTone` in schemas/settings/chrome-styles.json): the sidebar
 /// and every pane's tab strip sit one quiet tone darker than the content, in light and dark alike, as the pre-NEXT
@@ -28,6 +29,12 @@ extension ThemeTokens {
 extension SurfaceKind {
     /// Whether the Classic chrome tone paints this surface: the sidebar and the tab bar, never the content.
     public nonisolated var takesChromeStripTone: Bool { self == .sidebar || self == .tabBar }
+}
+
+extension ChromeStyle {
+    /// The tab row divider's strength the window style sets outright (``Metrics/tabRowDividerStrength``): Classic's
+    /// tab bar is its own strip, so a full hairline parts it from the content; nil under every other style.
+    public nonisolated var tabRowDivider: CGFloat? { stripTone ? 1 : nil }
 }
 
 extension Palette {

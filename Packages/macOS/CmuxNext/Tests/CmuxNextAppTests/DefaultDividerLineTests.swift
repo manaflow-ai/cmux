@@ -80,8 +80,8 @@ extension MainPaneGutterSuites {
             #expect(ChromeStyleSetting.fileValue(.classic) == .string("classic"))
             #expect(ChromeStyleSetting.fileValue(.flat) == nil)
             #expect(SidebarSurfaceSetting.effective(in: classic) == .same)
-            #expect(classic.surfaceBackgrounds.stripTone, "Classic paints the chrome tone")
-            #expect(!snapshot().surfaceBackgrounds.stripTone, "Flat paints no chrome tone")
+            #expect(classic.windowSurfaceBackgrounds.stripTone, "Classic paints the chrome tone")
+            #expect(!snapshot().windowSurfaceBackgrounds.stripTone, "Flat paints no chrome tone")
             with(classic) {
                 #expect(!CornerFlush.isShellActive)
                 #expect(!Metrics.mainPaneCurved, "Classic is edge to edge, as the pre-NEXT window was")
