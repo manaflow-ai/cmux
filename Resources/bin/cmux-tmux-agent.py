@@ -31,17 +31,31 @@ PI_VALUES = set('''--agent-dir --provider --model --api-key --system-prompt --ap
 PI_EXTENSION = '''export default function (pi) {
   const context = process.env.CMUX_TMUX_PI_CONTEXT;
   if (!context) return;
-  const report = async (state) => {
-    try {
-      await pi.exec(helper[0], [...helper.slice(1), context, state], { timeout: 5000 });
-    } catch { /* A missing pane or tmux server must not affect Pi. */ }
+  let pendingIdle;
+  let reports = Promise.resolve();
+  const report = (state) => {
+    // Finish any in-flight fallback before publishing a newer state or clearing.
+    reports = reports.then(async () => {
+      try {
+        await pi.exec(helper[0], [...helper.slice(1), context, state], { timeout: 5000 });
+      } catch { /* A missing pane or tmux server must not affect Pi. */ }
+    });
+    return reports;
   };
-  pi.on("session_start", () => report("idle"));
-  pi.on("agent_start", () => report("working"));
-  // Older Pi versions lack agent_settled. Don't report idle during retries on newer Pi.
-  pi.on("agent_end", (_event, ctx) => { if (ctx.isIdle()) return report("idle"); });
-  pi.on("agent_settled", () => report("idle"));
-  pi.on("session_shutdown", () => report("clear"));
+  const update = (state) => {
+    clearImmediate(pendingIdle);
+    return report(state);
+  };
+  pi.on("session_start", () => update("idle"));
+  pi.on("agent_start", () => update("working"));
+  // Older Pi has no agent_settled and may not become idle until agent_end returns.
+  pi.on("agent_end", (_event, ctx) => {
+    if (ctx.isIdle()) return update("idle");
+    clearImmediate(pendingIdle);
+    pendingIdle = setImmediate(() => { if (ctx.isIdle()) void report("idle"); });
+  });
+  pi.on("agent_settled", () => update("idle"));
+  pi.on("session_shutdown", () => update("clear"));
 }
 '''
 
@@ -131,11 +145,16 @@ def tmux_call(context, *args):
 
 
 def report(context, state):
-    # A late hook from an older invocation must not overwrite its replacement.
-    if tmux_call(context, 'show-options', '-pqv', '-t', context['pane'], '@cmux_agent_owner') != context['owner']:
+    pane, owner, agent = context['pane'], context['owner'], context['agent']
+    # These literals go into a tmux format and a tmux command, never a shell.
+    if (not re.fullmatch(r'%[0-9]+', pane) or not re.fullmatch(r'[0-9a-f]{32}', owner)
+            or agent not in ('claude', 'codex', 'pi') or state not in ('working', 'idle', 'blocked', 'clear')):
         return
-    payload = '' if state == 'clear' else json.dumps({'agent': context['agent'], 'state': state}, separators=(',', ':'))
-    tmux_call(context, 'set-option', '-p', '-t', context['pane'], '@cmux_agent', payload)
+    payload = '' if state == 'clear' else json.dumps({'agent': agent, 'state': state}, separators=(',', ':'))
+    # Compare and publish in one server-side operation, scoped to this pane.
+    # The allowlisted JSON contains no single quotes, so it is safe as a tmux literal.
+    tmux_call(context, 'if-shell', '-F', '-t', pane, f'#{{==:#{{@cmux_agent_owner}},{owner}}}',
+              f"set-option -p -t {pane} @cmux_agent '{payload}'")
 
 
 def hook_command(context, state):
@@ -152,14 +171,18 @@ def launch(agent, args):
     if not executable:
         return 127
     os.environ['PATH'] = path
+    if agent == 'pi':
+        os.environ.pop('CMUX_TMUX_PI_CONTEXT', None)
     injected = []
     try:
         pane = os.environ.get('TMUX_PANE', '')
         socket = os.environ.get('TMUX', '').rsplit(',', 2)[0]
         tmux = shutil.which('tmux')
         extension = directory / 'pi-status.ts'
+        route = json.dumps([socket, pane])
+        # A Pi subprocess in its parent's pane must not displace the parent's badge.
         if (re.fullmatch(r'%[0-9]+', pane) and socket and tmux and session_launch(agent, args)
-                and (agent != 'pi' or extension.is_file())):
+                and (agent != 'pi' or (extension.is_file() and os.environ.get('CMUX_TMUX_AGENT_ROUTE') != route))):
             context = dict(agent=agent, pane=pane, socket=socket, tmux=tmux, owner=uuid.uuid4().hex)
             tmux_call(context, 'set-option', '-p', '-t', pane, '@cmux_agent_owner', context['owner'])
             if agent == 'pi':
@@ -189,6 +212,7 @@ def launch(agent, args):
                 injected = ['--settings', json.dumps({'hooks': hooks})]
             if agent != 'pi':
                 report(context, 'idle')
+            os.environ['CMUX_TMUX_AGENT_ROUTE'] = route
     except (OSError, ValueError, subprocess.SubprocessError):
         injected = []
     os.execv(executable, [executable, *injected, *args])

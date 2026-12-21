@@ -41,7 +41,7 @@ class RemoteTmuxAgentHelperTests(unittest.TestCase):
         self._write_executable(
             self.bin / "tmux",
             """#!/usr/bin/env python3
-import json, os, sys
+import json, os, shlex, sys
 from pathlib import Path
 log = os.environ['TMUX_LOG']
 owner = Path(os.environ['TMUX_OWNER_FILE'])
@@ -49,8 +49,10 @@ args = sys.argv[1:]
 with open(log, 'a') as f: f.write(json.dumps(args) + '\\n')
 if 'set-option' in args and '@cmux_agent_owner' in args:
     owner.write_text(args[-1])
-elif 'show-options' in args and '@cmux_agent_owner' in args:
-    print(owner.read_text() if owner.exists() else os.environ['TMUX_OWNER'])
+elif args[2] == 'if-shell':
+    current = owner.read_text() if owner.exists() else os.environ['TMUX_OWNER']
+    if args[6] == '#{==:#{@cmux_agent_owner},' + current + '}':
+        with open(log, 'a') as f: f.write(json.dumps(args[:2] + shlex.split(args[7])) + '\\n')
 elif 'show-options' in args and 'default-command' in args:
     print(os.environ.get('TMUX_DEFAULT_COMMAND', ''))
 elif 'show-options' in args and '@cmux_agent_default_command' in args:
