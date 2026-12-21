@@ -56,14 +56,21 @@ public struct FirstLaunchOnboarding {
 
     /// Use this channel’s existing v2 records before the upgrade check writes the new version.
     /// Copied settings alone do not make a new profile a returning one.
-    public func hasPriorInstall(hasVersionRecord: Bool) -> Bool {
-        if isSetupModalFinished { return true }
+    public func hasPriorInstall(hasVersionRecord: Bool, savedSidebar: URL? = nil) -> Bool {
+        if isSetupModalFinished || isFinished || isClassicUpgrade { return true }
         if defaults.bool(forKey: Self.freshInstallClaimedKey) { return false }
-        return hasVersionRecord || isFinished || defaults.string(forKey: Self.lastLaunchVersionKey) != nil
+        return hasVersionRecord || isDemoFinished || defaults.string(forKey: Self.lastLaunchVersionKey) != nil
             || defaults.bool(forKey: OnboardingWindowPresenter.historyShownKey)
             || defaults.bool(forKey: OnboardingWindowPresenter.agentsShownKey)
             || defaults.bool(forKey: OnboardingWindowPresenter.firstChatOpenedKey)
             || defaults.string(forKey: FirstRunSetup.stateKey) != nil
+            || Self.hasSavedFile(savedSidebar)
+    }
+
+    // Probe only metadata on first contact, before recording a launch version.
+    private static func hasSavedFile(_ file: URL?) -> Bool {
+        guard let file else { return false }
+        return allowBlocking(.firstLaunchClassicProbe) { FileManager.checked.fileExists(atPath: file.path) }
     }
 
     public struct Facts: Sendable {
@@ -119,11 +126,9 @@ public struct FirstLaunchOnboarding {
             let action = launchAction(facts)
             guard shipping, action != .none else { return .none }
             if store.classicWelcomePending { return .classicWelcome }
-            // Older v2 builds finished the restore before the welcome existed.
-            // Only those returning profiles still need the normal sidebar offer.
-            guard action == .sidebarNotice, !store.classicRestorePending,
-                  defaults.object(forKey: classicWelcomePendingKey) == nil else { return .none }
-            return .sidebarNotice
+            // Closing the welcome does not complete setup. Later defers the
+            // same sidebar offer until the next launch, including after a crash.
+            return action == .sidebarNotice && !store.classicRestorePending ? .sidebarNotice : .none
         }
         // Preserve the initial classification if a background launch creates settings first.
         if shipping, !hasExistingInstall, !facts.finished, !secondCopy, !testWindow, steps == .standard {
@@ -165,27 +170,31 @@ public struct FirstLaunchOnboarding {
     /// Whether this channel's update from classic was recorded (``recordClassicUpgrade()``).
     public var isClassicUpgrade: Bool { defaults.bool(forKey: Self.classicUpgradeKey) }
 
-    /// Whether this channel is an update from classic. Decided only before the walk ever ended here (a launch that
-    /// finds classic's saved session in `classicSessions` records it, `--skip-onboarding` too), then remembered.
-    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?, currentVersion: String? = nil) -> Bool {
-        let previousVersion = defaults.string(forKey: Self.lastLaunchVersionKey)
-        let preTwoTransition = previousVersion.map(Self.isBeforeTwo) ?? true
-        if !isFinished, preTwoTransition, let classicSessions, Self.classicSessionExists(in: classicSessions) {
-            recordClassicUpgrade()
+    /// Read these signals before storing this launch's version. An earlier
+    /// 2.0 beta or RC is already v2. A malformed record must not start a restore.
+    public func returningV2(hasExistingInstall: Bool) -> Bool {
+        if isClassicUpgrade || isFinished || isSetupModalFinished || isDemoFinished { return true }
+        guard let version = defaults.string(forKey: Self.lastLaunchVersionKey) else { return hasExistingInstall }
+        guard let major = Int(version.prefix { $0.isNumber }) else { return true }
+        return major >= 2
+    }
+
+    /// Only a first launch or a pre-v2 upgrade can claim a Classic session.
+    /// A previous claim survives a crash, even after Classic's files disappear.
+    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?,
+                               currentVersion: String? = nil, hasExistingInstall: Bool = false,
+                               classicConfig: URL? = nil) -> Bool {
+        if !returningV2(hasExistingInstall: hasExistingInstall) {
+            // Classic can leave cmux.json for the daemon to import even with no saved windows.
+            if classicSessions.map({ Self.classicSessionExists(in: $0) }) == true ||
+                Self.hasSavedFile(classicConfig?.appending(path: "cmux.json", directoryHint: .notDirectory)) {
+                recordClassicUpgrade()
+            }
         }
         if let currentVersion, !currentVersion.isEmpty {
             defaults.set(currentVersion, forKey: Self.lastLaunchVersionKey)
         }
         return isClassicUpgrade
-    }
-
-    private static func isBeforeTwo(_ version: String) -> Bool {
-        let core = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: true)[0]
-        let parts = core.split(separator: ".", omittingEmptySubsequences: false).compactMap { Int($0) }
-        guard parts.count >= 2 else { return true }
-        if parts[0] < 2 { return true }
-        if parts[0] > 2 || parts[1] > 0 { return false }
-        return parts.count < 3 || (parts[2] == 0 && version.contains("-"))
     }
 
     /// Whether the classic upgrade's own restore is still to run: it brings classic's work over without asking.
