@@ -1128,6 +1128,8 @@ impl Started {
         }
         // What the harness moved out of its group outlives the group signal.
         super::tree::kill_still_running(&state.under);
+        // What left both its group and that tree outlives them too (`end_marked`).
+        state.end_marked().await;
         remove_own_artifacts(&state.spec.hosts_dir, &state.record);
         remove_promoted(&state.spec.hosts_dir, &state.record);
         // What double-forked away after that look is still in the host's scope: end it there,
@@ -1773,13 +1775,7 @@ impl State {
             super::custody::refuse(sock);
             return;
         }
-        // The nonce the harness was started with: this host's, or the first host's.
-        let mark = self
-            .holder
-            .as_ref()
-            .and_then(|h| h.adopt.as_ref())
-            .and_then(|a| a.harness_mark.clone())
-            .unwrap_or_else(|| self.record.start_nonce.clone());
+        let mark = self.harness_mark();
         match self.holder.as_ref().filter(|_| self.exit_h.is_none() && !self.stdout_done) {
             Some(holder) => {
                 if let Err(e) = holder.fds.send(sock, &self.spec, self.acked_o, &mark) {

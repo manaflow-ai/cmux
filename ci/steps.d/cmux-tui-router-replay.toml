@@ -4,6 +4,8 @@
 # so the step-table linux job runs it directly without spawning a separate router-replay job.
 [step.cmux-tui-router-replay]
 job = "linux"
+# reuse = false: replays git history from --base-ref HEAD^1 --limit 30; verdict depends on parent history, not only the tree.
+reuse = false
 reads_diff = true
 tier = "push"
 land_gate = true

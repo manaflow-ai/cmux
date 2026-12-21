@@ -17,6 +17,7 @@ inputs = [
   "cmux-tui/.cargo/**",
   ".cargo/**",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 cd cmux-tui

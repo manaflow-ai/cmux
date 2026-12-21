@@ -163,6 +163,13 @@ build() {
   # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
   [[ -n "$swift_import_flags" ]] && xcode_args+=("OTHER_SWIFT_FLAGS=\$(inherited) $swift_import_flags")
   [[ -n "$swift_compilation_mode" ]] && xcode_args+=("SWIFT_COMPILATION_MODE=$swift_compilation_mode")
+  if [[ "$configuration" == Release && -f "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh" ]]; then
+    # Match reload.sh --release, check-release-compile.sh, nightly-golden-compile.sh,
+    # app-build-release.sh, and release.yml so Release scheme compiles share Xcode CAS keys.
+    # shellcheck source=lib/swift-size-opt.sh
+    source "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh"
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
+  fi
   # The Linux whole-app build's REF capture (hybrid_ref_capture.py) reads the frontend lines from the log.
   [[ "${CMUX_NEXT_EMIT_FRONTEND_COMMAND_LINES:-}" == 1 ]] && xcode_args+=(EMIT_FRONTEND_COMMAND_LINES=YES)
   if (( use_cache )); then

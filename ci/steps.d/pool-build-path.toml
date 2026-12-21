@@ -103,6 +103,8 @@ inputs = [
   ".github/rust-workspaces.toml",
   ".github/scripts/rust-workspaces.py",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
 set -euo pipefail
