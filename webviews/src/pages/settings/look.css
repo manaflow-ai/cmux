@@ -1706,7 +1706,7 @@
 .settings .app-icon-preview::after {
   content: "";
   position: absolute;
-  inset: 2px;
+  inset: var(--grid-half-step);
   border: 2px solid transparent;
   border-radius: 26%;
 }
