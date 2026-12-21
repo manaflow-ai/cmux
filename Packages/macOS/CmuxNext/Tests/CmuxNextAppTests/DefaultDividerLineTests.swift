@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+@testable import CmuxNextApp
 import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextSettings
