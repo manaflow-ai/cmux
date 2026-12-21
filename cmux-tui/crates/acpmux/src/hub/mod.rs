@@ -807,11 +807,151 @@ pub use idle::IDLE_CHILD;
 /// ([`Hub::lagged_reader`]), since the daemon started.
 pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
 
+/// Shared, reference-counted session identifier carried by [`HubEvent`]: cloning an event into
+/// broadcast rings and per-connection inboxes bumps a refcount instead of allocating a new
+/// `String` per token per subscriber.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[repr(transparent)]
+pub struct SharedSessionId(Arc<str>);
+
+impl Default for SharedSessionId {
+    fn default() -> Self {
+        Self(Arc::from(""))
+    }
+}
+
+impl SharedSessionId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for SharedSessionId {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for SharedSessionId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for SharedSessionId {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        std::ffi::OsStr::new(&*self.0)
+    }
+}
+
+impl std::borrow::Borrow<str> for SharedSessionId {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SharedSessionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl serde::Serialize for SharedSessionId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+impl From<&str> for SharedSessionId {
+    fn from(s: &str) -> Self {
+        Self(Arc::from(s))
+    }
+}
+
+impl From<String> for SharedSessionId {
+    fn from(s: String) -> Self {
+        Self(Arc::from(s))
+    }
+}
+
+impl From<&String> for SharedSessionId {
+    fn from(s: &String) -> Self {
+        Self(Arc::from(s.as_str()))
+    }
+}
+
+impl From<Arc<str>> for SharedSessionId {
+    fn from(s: Arc<str>) -> Self {
+        Self(s)
+    }
+}
+
+impl From<SharedSessionId> for Arc<str> {
+    fn from(s: SharedSessionId) -> Self {
+        s.0
+    }
+}
+
+impl From<SharedSessionId> for String {
+    fn from(s: SharedSessionId) -> Self {
+        s.0.as_ref().to_owned()
+    }
+}
+
+impl PartialEq<str> for SharedSessionId {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<&str> for SharedSessionId {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
+    }
+}
+
+impl PartialEq<String> for SharedSessionId {
+    fn eq(&self, other: &String) -> bool {
+        &*self.0 == other.as_str()
+    }
+}
+
+impl PartialEq<&String> for SharedSessionId {
+    fn eq(&self, other: &&String) -> bool {
+        &*self.0 == other.as_str()
+    }
+}
+
+impl PartialEq<SharedSessionId> for str {
+    fn eq(&self, other: &SharedSessionId) -> bool {
+        self == &*other.0
+    }
+}
+
+impl PartialEq<SharedSessionId> for &str {
+    fn eq(&self, other: &SharedSessionId) -> bool {
+        *self == &*other.0
+    }
+}
+
+impl PartialEq<SharedSessionId> for String {
+    fn eq(&self, other: &SharedSessionId) -> bool {
+        self.as_str() == &*other.0
+    }
+}
+
 /// Fan-out item: one appended record for one session, shared by every receiver, never copied.
 /// `remote` carries the peer name and the peer's summary when the session lives elsewhere.
 #[derive(Debug, Clone)]
 pub struct HubEvent {
-    pub session_id: String,
+    pub session_id: SharedSessionId,
     pub record: Arc<EventRecord>,
     pub remote: Option<RemoteRef>,
     /// The record's `session/update` line as attached connections that read it raw get it (every

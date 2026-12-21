@@ -13,6 +13,7 @@ use super::steer_end::SteerNow;
 
 pub struct Session {
     pub id: String,
+    pub(crate) id_shared: SharedSessionId,
     pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
     /// Held while a child is spawned and initialized, so concurrent

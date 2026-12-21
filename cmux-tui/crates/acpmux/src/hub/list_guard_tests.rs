@@ -663,3 +663,117 @@ async fn live_row_cache_matches_uncached_and_renders_only_changed_rows() {
     hub.remove_cached_closed_summary(&one.id);
     assert!(!hub.live_row_cache.lock().unwrap().contains_key(&one.id));
 }
+
+#[test]
+fn control_bus_does_not_lag_during_ten_thousand_streaming_chunks() {
+    let cfg: Config = serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    for id in ["sub-1", "sub-2"] {
+        hub.insert_test_session(
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": id,
+                "name": id, "harness": "claude", "family": "claude",
+                "cwd": "/w", "status": "running", "createdAt": 1, "updatedAt": 1,
+            }))
+            .unwrap(),
+        );
+    }
+    let s1 = hub.resolve("sub-1").unwrap();
+    let s2 = hub.resolve("sub-2").unwrap();
+
+    let mut raw = hub.subscribe();
+    let mut control = hub.subscribe_control();
+
+    // Control event before the token storm.
+    hub.append(&s1, "mux", "turn_started", json!({"turnId": "t-1"}));
+
+    // Emit 10,000 rapid streaming token/thinking chunks across multiple subagents
+    // (exceeding the 8,192-slot raw broadcast ring).
+    let chunk_kinds = [
+        "agent_message_chunk",
+        "agent_thought_chunk",
+        "user_message_chunk",
+        "claude.system.thinking_tokens",
+        "claude.stream_event",
+    ];
+    for i in 0..10_000usize {
+        let session = if i % 2 == 0 { &s1 } else { &s2 };
+        let kind = chunk_kinds[i % chunk_kinds.len()];
+        let ev = HubEvent {
+            session_id: session.id_shared.clone(),
+            record: Arc::new(EventRecord {
+                seq: (i + 1) as u64,
+                at: 0,
+                dir: "in".into(),
+                kind: kind.into(),
+                msg: json!({}),
+                host_seq: None,
+            }),
+            remote: None,
+            update_line: Default::default(),
+            event_params: Default::default(),
+            row: Default::default(),
+            list_seq: 0,
+            peer_batch: false,
+        };
+        assert!(!is_control_event(&ev), "{kind} must be excluded from control_tx");
+        let _ = hub.events.send_live_stream(ev);
+    }
+
+    // Control events after the token storm (including non-chunk `in` records like `claude.result`).
+    hub.append(&s1, "in", "claude.result", json!({"subtype": "success"}));
+    hub.append(&s1, "mux", "turn_result", json!({"turnId": "t-1", "status": "completed"}));
+    hub.append(&s2, "mux", "status", json!({"status": "idle"}));
+
+    // Raw subscriber lagged because > 8,192 chunks overflowed the raw ring.
+    assert!(
+        matches!(raw.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Lagged(n)) if n > 0),
+        "raw broadcast subscriber should lag after 10,000 streaming chunks"
+    );
+
+    // Control-plane subscriber saw ZERO lag and ZERO streaming chunks, and received every
+    // control event in order with shared Arc<str> session IDs.
+    let mut seen = Vec::new();
+    let mut first_s1_id = None;
+    loop {
+        match control.try_recv() {
+            Ok(ev) => {
+                assert!(
+                    is_control_event(&ev),
+                    "unexpected chunk on control_tx: {}",
+                    ev.record.kind
+                );
+                if ev.session_id == "sub-1" {
+                    if let Some(prev) = &first_s1_id {
+                        assert!(
+                            ev.session_id.ptr_eq(prev),
+                            "SharedSessionId should reuse Session::id_shared Arc<str> without reallocating"
+                        );
+                    } else {
+                        first_s1_id = Some(ev.session_id.clone());
+                    }
+                }
+                seen.push((ev.session_id.as_str().to_owned(), ev.record.kind.clone()));
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(n)) => {
+                panic!("control_tx subscriber lagged by {n} events during 10,000-chunk storm")
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                panic!("control_tx unexpectedly closed")
+            }
+        }
+    }
+    assert_eq!(
+        seen,
+        vec![
+            ("sub-1".to_owned(), "turn_started".to_owned()),
+            ("sub-1".to_owned(), "claude.result".to_owned()),
+            ("sub-1".to_owned(), "turn_result".to_owned()),
+            ("sub-2".to_owned(), "status".to_owned()),
+        ]
+    );
+}

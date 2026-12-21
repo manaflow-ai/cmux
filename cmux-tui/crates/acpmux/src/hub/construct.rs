@@ -549,6 +549,13 @@ impl Hub {
         self.events.subscribe()
     }
 
+    /// Subscribes to the control-plane event bus (all hub events except high-frequency local
+    /// streaming token/thinking chunks). Internal lifecycle/state watchers use this so streaming
+    /// bursts from many concurrent subagents never cause them to lag.
+    pub fn subscribe_control(&self) -> broadcast::Receiver<HubEvent> {
+        self.events.subscribe_control()
+    }
+
     /// Which connections each event wakes (`server/interest.rs`): a connection's fan-out reads
     /// its own inbox, not [`Hub::subscribe`].
     pub(crate) fn fanout_router(&self) -> &Arc<crate::server::interest::Router> {

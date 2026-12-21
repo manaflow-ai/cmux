@@ -23,6 +23,10 @@ use std::ops::Range;
 /// The hub's event channel. Every send is a change some list shows.
 pub(crate) struct Events {
     tx: broadcast::Sender<HubEvent>,
+    /// Control-plane broadcast channel: carries every non-streaming-chunk event
+    /// ([`is_control_event`]), isolating internal lifecycle/state subscribers from high-frequency
+    /// streaming token firehoses so they never lag during multi-subagent token storms.
+    control_tx: broadcast::Sender<HubEvent>,
     /// Changes that may reach any closed row: a send with no session of its own
     /// ([`Events::send`], [`Events::changed`]), a parent's tags, a session coming or going.
     /// Closed summary bytes carry this generation and their own session's
@@ -57,6 +61,7 @@ impl Events {
         Self {
             router: Arc::new(crate::server::interest::Router::new(capacity)),
             tx: broadcast::channel(capacity).0,
+            control_tx: broadcast::channel(capacity).0,
             summary_generation: Arc::new(AtomicU64::new(0)),
             rows: Default::default(),
             untold: Default::default(),
@@ -117,7 +122,12 @@ impl Events {
     /// Broadcasts `event` and routes it to the connections that want it (`server/interest.rs`).
     /// Every send goes through here.
     fn broadcast(&self, event: HubEvent) -> Result<usize, broadcast::error::SendError<HubEvent>> {
-        self.router.send(event, |event| self.tx.send(event))
+        self.router.send(event, |event| {
+            if is_control_event(&event) && self.control_tx.receiver_count() > 0 {
+                let _ = self.control_tx.send(event.clone());
+            }
+            self.tx.send(event)
+        })
     }
 
     /// The connections' routing table (`server/interest.rs`).
@@ -243,6 +253,10 @@ impl Events {
         self.tx.subscribe()
     }
 
+    pub(super) fn subscribe_control(&self) -> broadcast::Receiver<HubEvent> {
+        self.control_tx.subscribe()
+    }
+
     /// Sends a live chat's streamed chunk ([`streamed_chunk`]): the closed rows' cached bytes stay
     /// fresh. A chunk changes only its own chat's row (its preview, `updatedAt`, sequence numbers
     /// and subagent previews), and no row of another chat reads those; a live chat's row is never
@@ -292,7 +306,7 @@ impl Events {
             let _ = self.broadcast(event);
         }
         let _ = self.broadcast(HubEvent {
-            session_id: String::new(),
+            session_id: SharedSessionId::default(),
             record: Arc::new(EventRecord {
                 seq: 0,
                 at: crate::store::now_ms(),
@@ -450,6 +464,28 @@ impl StreamedRows {
 pub(super) fn streamed_chunk(dir: &str, kind: &str) -> bool {
     dir == "in"
         && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk")
+}
+
+/// Whether `ev` belongs on the control-plane broadcast channel (`Events::control_tx`).
+///
+/// Everything except high-frequency local streaming delta chunks (`agent_message_chunk`,
+/// `agent_thought_chunk`, `user_message_chunk`, their `.replay` variants,
+/// `claude.system.thinking_tokens`, and `claude.stream_event`) is delivered to control-plane
+/// subscribers.
+pub(crate) fn is_control_event(ev: &HubEvent) -> bool {
+    if ev.remote.is_some() || ev.record.dir != "in" {
+        return true;
+    }
+    let kind = ev.record.kind.as_str();
+    let base = kind.strip_suffix(".replay").unwrap_or(kind);
+    !matches!(
+        base,
+        "agent_message_chunk"
+            | "agent_thought_chunk"
+            | "user_message_chunk"
+            | "claude.system.thinking_tokens"
+            | "claude.stream_event"
+    )
 }
 
 /// Whether a record may change another session's row: `tags` (a parent's `archived` and

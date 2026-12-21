@@ -561,7 +561,7 @@ impl Hub {
     /// closes. Any other prompt goes on at once.
     pub(super) async fn hold_retry_start(&self, session: &Session, prompt_id: &str) {
         let key = (session.id.clone(), prompt_id.to_owned());
-        let mut events = self.events.subscribe();
+        let mut events = self.events.subscribe_control();
         loop {
             let pending = self.subagent_retries.lock().sent.get(&key) == Some(&false);
             if !pending || !session.harness_turn.load(Ordering::SeqCst) || closing(session) {
@@ -979,7 +979,7 @@ impl Hub {
             _ = wait.wake.notified() => {}
         }
         // Subscribed before the check: no change between them is missed.
-        let mut events = self.events.subscribe();
+        let mut events = self.events.subscribe_control();
         loop {
             if !self.still_waiting(session, id, wait) {
                 return false; // Skipped, and logged, by what took it.

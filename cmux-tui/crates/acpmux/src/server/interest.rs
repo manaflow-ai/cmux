@@ -31,12 +31,110 @@
 use crate::hub::HubEvent;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn read_lock<T>(m: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    m.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn write_lock<T>(m: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    m.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Inline stack capacity for `Router::send` target collection. Streaming token chunks typically
+/// target 0..=2 attached connections, avoiding heap allocation and sorting on the hot path.
+const INLINE_TARGETS: usize = 8;
+
+/// Stack-backed target inbox collector for one `Router::send` call; spills to a heap `Vec` only
+/// when more than [`INLINE_TARGETS`] connections receive the same event.
+enum TargetList {
+    Inline { buf: [Option<Arc<Inbox>>; INLINE_TARGETS], len: usize },
+    Heap { vec: Vec<Arc<Inbox>>, needs_dedup: bool },
+}
+
+impl TargetList {
+    fn new() -> Self {
+        Self::Inline { buf: [const { None }; INLINE_TARGETS], len: 0 }
+    }
+
+    fn extend_source(&mut self, list: &[Arc<Inbox>], dedup: bool) {
+        if list.is_empty() {
+            return;
+        }
+        for inbox in list {
+            match self {
+                Self::Inline { buf, len } => {
+                    if dedup
+                        && buf[..*len]
+                            .iter()
+                            .any(|existing| existing.as_ref().is_some_and(|e| e.id == inbox.id))
+                    {
+                        continue;
+                    }
+                    if *len < INLINE_TARGETS {
+                        buf[*len] = Some(Arc::clone(inbox));
+                        *len += 1;
+                    } else {
+                        let mut vec = Vec::with_capacity(INLINE_TARGETS + list.len());
+                        for slot in buf.iter_mut() {
+                            if let Some(existing) = slot.take() {
+                                vec.push(existing);
+                            }
+                        }
+                        vec.push(Arc::clone(inbox));
+                        *self = Self::Heap { vec, needs_dedup: dedup };
+                    }
+                }
+                Self::Heap { vec, needs_dedup } => {
+                    if dedup {
+                        *needs_dedup = true;
+                    }
+                    vec.push(Arc::clone(inbox));
+                }
+            }
+        }
+    }
+
+    fn finish(mut self) -> Self {
+        if let Self::Heap { vec, needs_dedup } = &mut self
+            && *needs_dedup
+        {
+            vec.sort_unstable_by_key(|inbox| inbox.id);
+            vec.dedup_by_key(|inbox| inbox.id);
+            *needs_dedup = false;
+        }
+        self
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Inline { len, .. } => *len,
+            Self::Heap { vec, .. } => vec.len(),
+        }
+    }
+
+    fn for_each(self, mut f: impl FnMut(Arc<Inbox>)) {
+        match self {
+            Self::Inline { mut buf, len } => {
+                for slot in &mut buf[..len] {
+                    if let Some(inbox) = slot.take() {
+                        f(inbox);
+                    }
+                }
+            }
+            Self::Heap { vec, .. } => {
+                for inbox in vec {
+                    f(inbox);
+                }
+            }
+        }
+    }
 }
 
 /// Whether a connection that watches, and is not attached to the event's session, can be sent
@@ -156,8 +254,6 @@ struct Wants {
 
 #[derive(Default)]
 struct Routes {
-    sends: u64,
-    next_id: u64,
     wants: HashMap<u64, Wants>,
     by_session: HashMap<String, Vec<Arc<Inbox>>>,
     watchers: Vec<Arc<Inbox>>,
@@ -172,59 +268,72 @@ fn remove(list: &mut Vec<Arc<Inbox>>, id: u64) {
 /// (`hub/list_guard.rs` `Events`), which routes every event it broadcasts through [`Self::send`].
 pub(crate) struct Router {
     capacity: usize,
-    routes: Mutex<Routes>,
+    sends: AtomicU64,
+    next_id: AtomicU64,
+    routes: RwLock<Routes>,
 }
 
 impl Router {
     pub(crate) fn new(capacity: usize) -> Self {
-        Self { capacity: capacity.max(1), routes: Mutex::new(Routes::default()) }
+        Self {
+            capacity: capacity.max(1),
+            sends: AtomicU64::new(0),
+            next_id: AtomicU64::new(0),
+            routes: RwLock::new(Routes::default()),
+        }
     }
 
     /// A new connection's inbox, hearing nothing until it attaches, watches or opens chats.
     pub(crate) fn inbox(&self) -> Arc<Inbox> {
-        let mut routes = lock(&self.routes);
-        routes.next_id += 1;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let inbox = Arc::new(Inbox {
-            id: routes.next_id,
+            id,
             capacity: self.capacity,
             queue: Mutex::new(Queue::default()),
             wake: Notify::new(),
             routed: AtomicU64::new(0),
         });
-        routes.wants.insert(inbox.id, Wants::default());
+        write_lock(&self.routes).wants.insert(inbox.id, Wants::default());
         inbox
     }
 
-    /// Broadcasts `ev` with `broadcast` and routes it to every inbox that wants it, both under the
-    /// routing lock: the inboxes hold events in the order they were broadcast.
+    /// Routes `ev` to each inbox that wants it and runs `broadcast` on it.
+    ///
+    /// Takes only a shared read lock on `routes` while snapshotting target inboxes into a
+    /// stack-backed [`TargetList`], then drops the lock BEFORE pushing into any inbox or calling
+    /// `broadcast(ev)`. Concurrent senders never serialize on `routes`, and slow/contended inbox
+    /// pushes or broadcasts never block attach/detach/watch updates.
     pub(crate) fn send<R>(&self, ev: HubEvent, broadcast: impl FnOnce(HubEvent) -> R) -> R {
-        let mut routes = lock(&self.routes);
-        routes.sends += 1;
-        let send = routes.sends;
-        let mut targets: Vec<&Arc<Inbox>> = Vec::new();
-        if let Some(attached) = routes.by_session.get(&ev.session_id) {
-            targets.extend(attached);
-        }
-        if !routes.watchers.is_empty() && watch_hears(&ev) {
-            targets.extend(&routes.watchers);
-        }
-        if !routes.activity.is_empty() && activity_hears(&ev) {
-            targets.extend(&routes.activity);
-        }
+        let send = self.sends.fetch_add(1, Ordering::Relaxed) + 1;
+        let targets = {
+            let routes = read_lock(&self.routes);
+            let mut targets = TargetList::new();
+            let mut sources = 0u8;
+            if let Some(attached) = routes.by_session.get(ev.session_id.as_str())
+                && !attached.is_empty()
+            {
+                targets.extend_source(attached, false);
+                sources += 1;
+            }
+            if !routes.watchers.is_empty() && watch_hears(&ev) {
+                targets.extend_source(&routes.watchers, sources > 0);
+                sources += 1;
+            }
+            if !routes.activity.is_empty() && activity_hears(&ev) {
+                targets.extend_source(&routes.activity, sources > 0);
+            }
+            targets.finish()
+        };
         // The fan-out clock (`gauges.fanout`) waits for each connection the event wakes, armed
         // before any of them can take it; one connection named twice takes it once.
-        targets.sort_unstable_by_key(|inbox| inbox.id);
-        targets.dedup_by_key(|inbox| inbox.id);
         ev.row.fanout.arm(targets.len());
-        for inbox in targets {
-            inbox.push(send, &ev);
-        }
+        targets.for_each(|inbox| inbox.push(send, &ev));
         broadcast(ev)
     }
 
     /// `inbox` hears every event of `session` (an attach, local or a peer's chat).
     pub(crate) fn attach(&self, inbox: &Arc<Inbox>, session: &str) {
-        let mut routes = lock(&self.routes);
+        let mut routes = write_lock(&self.routes);
         let Some(wants) = routes.wants.get_mut(&inbox.id) else { return };
         if wants.sessions.insert(session.to_owned()) {
             routes.by_session.entry(session.to_owned()).or_default().push(inbox.clone());
@@ -233,7 +342,7 @@ impl Router {
 
     /// `inbox` stops hearing `session` for its own sake (a detach).
     pub(crate) fn detach(&self, inbox: &Inbox, session: &str) {
-        let mut routes = lock(&self.routes);
+        let mut routes = write_lock(&self.routes);
         let Some(wants) = routes.wants.get_mut(&inbox.id) else { return };
         if wants.sessions.remove(session)
             && let Some(list) = routes.by_session.get_mut(session)
@@ -247,7 +356,7 @@ impl Router {
 
     /// `inbox` hears what a watcher hears ([`watch_hears`]), or stops.
     pub(crate) fn set_watching(&self, inbox: &Arc<Inbox>, on: bool) {
-        let mut routes = lock(&self.routes);
+        let mut routes = write_lock(&self.routes);
         let Some(wants) = routes.wants.get_mut(&inbox.id) else { return };
         if wants.watching == on {
             return;
@@ -263,7 +372,7 @@ impl Router {
     /// `inbox` hears activity records ([`activity_hears`]) from now on: its connection opened a
     /// chats window or a chats watch. Kept until the connection closes.
     pub(crate) fn hear_activity(&self, inbox: &Arc<Inbox>) {
-        let mut routes = lock(&self.routes);
+        let mut routes = write_lock(&self.routes);
         let Some(wants) = routes.wants.get_mut(&inbox.id) else { return };
         if !wants.activity {
             wants.activity = true;
@@ -275,7 +384,7 @@ impl Router {
     /// queue is read.
     pub(crate) fn forget(&self, inbox: &Inbox) {
         {
-            let mut routes = lock(&self.routes);
+            let mut routes = write_lock(&self.routes);
             if let Some(wants) = routes.wants.remove(&inbox.id) {
                 for session in wants.sessions {
                     if let Some(list) = routes.by_session.get_mut(&session) {
@@ -300,13 +409,13 @@ impl Router {
     /// Whether some connection is attached to `session` now (an open chat, here or a peer's):
     /// a peer's quiet link stays while one is (`Hub::keeps_peer`).
     pub(crate) fn hears(&self, session: &str) -> bool {
-        lock(&self.routes).by_session.contains_key(session)
+        read_lock(&self.routes).by_session.contains_key(session)
     }
 
     /// How many inboxes are routed to (a closed connection's is gone).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn inboxes(&self) -> usize {
-        lock(&self.routes).wants.len()
+        read_lock(&self.routes).wants.len()
     }
 }
 
