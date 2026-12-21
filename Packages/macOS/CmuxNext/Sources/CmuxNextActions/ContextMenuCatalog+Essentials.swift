@@ -40,10 +40,19 @@ nonisolated enum ContextMenuEssentials {
     /// row's job on the selected workspace. Toggle Unread is classic's Option-Command-U (#44931).
     static let sharedShortcuts: [ActionID: ActionID] = ["palette.markWorkspaceRead": "toggleUnread", "palette.markWorkspaceUnread": "toggleUnread"]
 
-    /// How many top-level rows `ids` (a menu's top-level row ids) show at once: each `exclusiveRows` set counts once.
+    /// The workspace row's rows that `MenuIdentityHeader` folds into the one header at the top of the
+    /// menu: Rename and the description rows become its Name and Description fields, the color rows
+    /// its swatches (cmux-action-catalog `WORKSPACE_IDENTITY_HEADER`).
+    static let identityHeaderRows: Set<ActionID> = [
+        "renameWorkspace", "editWorkspaceDescription", "palette.clearWorkspaceDescription",
+        "palette.workspaceColor", "palette.resetWorkspaceColor",
+    ]
+
+    /// How many top-level rows `ids` (a menu's top-level row ids) show at once: each `exclusiveRows` set,
+    /// and the rows the identity header folds in (`identityHeaderRows`), count once.
     static func shownRowCount(_ ids: [String]) -> Int {
         let present = Set(ids.map(ActionID.init(rawValue:)))
-        return ids.count - exclusiveRows.map { max($0.intersection(present).count - 1, 0) }.reduce(0, +)
+        return ids.count - (exclusiveRows + [identityHeaderRows]).map { max($0.intersection(present).count - 1, 0) }.reduce(0, +)
     }
 
     static let menus: [ActionMenuContext: Rows] = [
@@ -54,20 +63,21 @@ nonisolated enum ContextMenuEssentials {
                                  beforeMore: [.action("sidebar.home.remove"), .action("sidebar.home.add")],
                                  more: []),
         // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
-        // Workspace Below, and no More ▸ dumpster (`more: []`). Options stays discoverable for
-        // workspace metadata, including Edit Workspace Description and Clear Workspace Description.
-        // `palette.resetWorkspaceColor` stays
+        // Workspace Below, and no More ▸ dumpster (`more: []`). `palette.resetWorkspaceColor` stays
         // in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and removes
         // the row before display; `workspace.duplicate` and `notifications.dismissHighlight` are
         // promoted cleanly to the top level, and Copy Link sits inline above Archive/Close.
-        .workspaceRow: Rows(top: [.action("renameWorkspace"), .choices("palette.workspaceColor"), .action("palette.resetWorkspaceColor"),
+        // Edit and Clear Workspace Description sit with Rename: `MenuIdentityHeader` takes them into
+        // its Description field (`identityHeaderRows`), as classic's row menu offered them.
+        .workspaceRow: Rows(top: [.action("renameWorkspace"), .action("editWorkspaceDescription"), .action("palette.clearWorkspaceDescription"),
+                                  .choices("palette.workspaceColor"), .action("palette.resetWorkspaceColor"),
                                   .action("palette.toggleWorkspacePin"), .action("palette.markWorkspaceRead"),
                                   .action("palette.markWorkspaceUnread"), .action("workspace.duplicate"),
                                   .action("notifications.dismissHighlight")],
                             group: [.choices("moveWorkspaceToGroup"), .choices("workspace.moveToSpace"), .action("groupSelectedWorkspaces"),
                                     .action("removeWorkspaceFromGroup")],
                             close: ["workspace.toggleArchive", "closeWorkspace"],
-                            beforeMore: [.folder(.options, []), .action("palette.copyWorkspaceLink")], more: workspaceMore),
+                            beforeMore: [.action("palette.copyWorkspaceLink")], more: workspaceMore),
         // Menu Redesign: concise tab menu with no Copy ▸ IDs, no 12-direction Move ▸, and no More ▸
         // dumpster (`more: []`). Connected Devices… shows only while another device views the tab's
         // terminal; Add Tab to Group ends with New Tab Group via `choiceTrailers`; New Tab Group and
@@ -100,8 +110,7 @@ nonisolated enum ContextMenuEssentials {
                             tail: ["reopenClosedWorkspace"], more: workspaceMore),
     ]
 
-    /// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster. The
-    /// workspace's smaller, named Options folder is kept separately in `beforeMore`.
+    /// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster.
     static let workspaceMore: [ContextMenuEntry] = []
 
     /// `entries` (a whole generated menu) as its essential rows, its group section, More, and

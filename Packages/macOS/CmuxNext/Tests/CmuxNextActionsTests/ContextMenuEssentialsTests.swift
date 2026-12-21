@@ -13,7 +13,6 @@ struct ContextMenuEssentialsTests {
             if item.isSeparatorItem { return "—" }
             if let id = ActionRegistry.menuRun(of: item)?.id { return id.rawValue }
             if item.title == "More" { return "More" }
-            if item.title == MenuFolder.options.title { return "Options" }
             return item.submenu?.items.lazy.compactMap { ActionRegistry.menuRun(of: $0)?.id.rawValue }.first ?? item.title
         }
     }
@@ -53,11 +52,13 @@ struct ContextMenuEssentialsTests {
         // The group rows keep their own top-level section (Lawrence 2026-10-14: "my groups UI is lost").
         // Mark as Read and Mark as Unread follow Pin, as in classic (#44931); the App shows the one that fits the dot.
         // Menu Redesign: no Copy ▸ IDs, no Ask Chief / New Workspace Below, and no More ▸ dumpster.
-        #expect(rows(menu) == ["renameWorkspace", "palette.workspaceColor", "palette.resetWorkspaceColor",
+        // Edit and Clear Workspace Description sit with Rename, for the identity header's Description field.
+        #expect(rows(menu) == ["renameWorkspace", "editWorkspaceDescription", "palette.clearWorkspaceDescription",
+                               "palette.workspaceColor", "palette.resetWorkspaceColor",
                                "palette.toggleWorkspacePin", "palette.markWorkspaceRead", "palette.markWorkspaceUnread",
                                "workspace.duplicate", "notifications.dismissHighlight", "—",
                                "moveWorkspaceToGroup", "groupSelectedWorkspaces", "removeWorkspaceFromGroup", "—",
-                               "Options", "palette.copyWorkspaceLink", "—",
+                               "palette.copyWorkspaceLink", "—",
                                "workspace.toggleArchive", "closeWorkspace"])
         // Move to Group > Frontend names the group as a target, as the handler needs.
         let groups = menu.items.first { ActionRegistry.menuRun(of: $0.submenu?.items.first ?? NSMenuItem())?.id == "moveWorkspaceToGroup" }
@@ -65,26 +66,6 @@ struct ContextMenuEssentialsTests {
         #expect(frontend?.arguments["group"] == .target(ActionTargetRef(kind: .workspaceGroup, id: "g1")))
         #expect(menu.items.first { $0.title == MenuFolder.more.title } == nil)
         #expect(menu.items.first { $0.title == MenuFolder.copy.title } == nil)
-    }
-
-    @Test func workspaceOptionsKeepDescriptionEditingDiscoverable() throws {
-        let entries = ContextMenuCatalog.shared.entries(for: .workspaceRow)
-        let optionIDs = try #require(entries.compactMap { entry -> [ActionID]? in
-            guard case .folder(.options, let children) = entry else { return nil }
-            return ContextMenuCatalog.shared.referencedIDs(children)
-        }.first)
-        #expect(optionIDs.contains("editWorkspaceDescription"))
-        #expect(optionIDs.contains("palette.clearWorkspaceDescription"))
-
-        let registry = registry()
-        registry.bind("editWorkspaceDescription", invoke: { _ in })
-        registry.bind("palette.clearWorkspaceDescription", invoke: { _ in })
-        let menu = registry.makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: "ws"))
-        let options = try #require(menu.items.first { $0.title == MenuFolder.options.title }?.submenu)
-        let rows = options.items.compactMap { ActionRegistry.menuRun(of: $0)?.id }
-        #expect(rows.contains("editWorkspaceDescription"))
-        #expect(rows.contains("palette.clearWorkspaceDescription"))
-        #expect(options.items.first { ActionRegistry.menuRun(of: $0)?.id == "editWorkspaceDescription" }?.isEnabled == true)
     }
 
     /// Dismiss Highlight is promoted to the workspace row's top level (shown only while the row rings).

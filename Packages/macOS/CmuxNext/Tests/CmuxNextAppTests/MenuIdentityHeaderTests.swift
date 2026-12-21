@@ -149,6 +149,85 @@ struct MenuIdentityHeaderTests {
         #expect(menu.items.contains { ActionRegistry.menuRun(of: $0)?.id == "renameWorkspace" })
     }
 
+    /// A workspace menu whose Edit and Clear Workspace Description record what they were given, with its header
+    /// built for a workspace described `description` (classic's row menu edited the description).
+    private func describedMenu(_ description: String?) throws -> (NSMenu, MenuIdentityHeaderView, Box) {
+        let (registry, menu, _) = workspaceMenu()
+        let described = Box()
+        registry.bind("editWorkspaceDescription", invoke: { described.names.append("edit:" + ($0["description"]?.stringValue ?? "<none>")) })
+        registry.bind("palette.clearWorkspaceDescription", invoke: { _ in described.names.append("clear") })
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace",
+                                   description: description, describe: "editWorkspaceDescription",
+                                   clearDescription: "palette.clearWorkspaceDescription")
+        return (menu, try #require(menu.items.first?.view as? MenuIdentityHeaderView), described)
+    }
+
+    /// The description rows leave the menu for a Description field under the name, holding the description:
+    /// the menu gains no row for them (the Menu Redesign's cap).
+    @Test func theDescriptionFieldReplacesTheDescriptionRows() throws {
+        let (menu, header, _) = try describedMenu("ship the beta")
+        let field = try #require(header.descriptionField)
+        #expect(field.stringValue == "ship the beta")
+        #expect(field.placeholderString == "Description")
+        #expect(header.fields.first === header.field && header.fields.last === field)
+        #expect(header.box(at: 1).maxY < header.box(at: 0).minY, "the description's box sits under the name's")
+        let ids = menu.items.compactMap { ActionRegistry.menuRun(of: $0)?.id }
+        #expect(!ids.contains("editWorkspaceDescription") && !ids.contains("palette.clearWorkspaceDescription"))
+    }
+
+    /// A changed description saves once through Edit Workspace Description with its text (no prompt), an
+    /// unchanged one saves nothing, and an emptied one runs Clear Workspace Description.
+    @Test func theDescriptionFieldSavesAndClears() throws {
+        let (_, header, described) = try describedMenu("ship the beta")
+        let field = try #require(header.descriptionField)
+        field.commit()
+        #expect(described.names.isEmpty, "closing with the same description saves nothing")
+
+        field.reset()
+        field.stringValue = "  ship the release  "
+        field.commit()
+        field.commit()
+        #expect(described.names == ["edit:ship the release"])
+
+        field.reset()
+        field.stringValue = "  "
+        field.commit()
+        #expect(described.names == ["edit:ship the release", "clear"])
+    }
+
+    /// A workspace with no description gets an empty field; typing one saves it, closing it empty saves nothing.
+    @Test func anUndescribedWorkspaceGetsAnEmptyField() throws {
+        let (_, header, described) = try describedMenu(nil)
+        let field = try #require(header.descriptionField)
+        #expect(field.stringValue.isEmpty)
+        field.commit()
+        #expect(described.names.isEmpty)
+        field.reset()
+        field.stringValue = "notes"
+        field.menuClosed(by: nil)
+        #expect(described.names == ["edit:notes"], "a click outside keeps what was typed")
+    }
+
+    /// A description edit that can't run (a daemon without `workspace-description-v1`) keeps its rows and gets
+    /// no dead field; a selection's menu gets none.
+    @Test func aDescriptionThatCannotRunKeepsItsRows() throws {
+        let registry = ActionRegistry.standard()
+        registry.bind("renameWorkspace", invoke: { _ in })
+        registry.bind("palette.workspaceColor", invoke: { _ in })
+        registry.bind("editWorkspaceDescription", isEnabled: { false }, invoke: { _ in })
+        let menu = registry.makeContextMenu(for: .workspaceRow, target: target)
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace",
+                                   description: "x", describe: "editWorkspaceDescription", clearDescription: "palette.clearWorkspaceDescription")
+        let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
+        #expect(header.field != nil && header.descriptionField == nil)
+        #expect(menu.items.contains { ActionRegistry.menuRun(of: $0)?.id == "editWorkspaceDescription" })
+
+        let (_, selection, _) = workspaceMenu()
+        MenuIdentityHeader.install(in: selection, registry: registry, target: target, name: nil, rename: "renameWorkspace",
+                                   description: "x", describe: "editWorkspaceDescription")
+        #expect((selection.items.first?.view as? MenuIdentityHeaderView)?.descriptionField == nil)
+    }
+
     /// #39953: the strip keeps a swatch's press. A press it handed up the responder chain went to the open menu's
     /// tracking, which then kept the release, so the swatch's color never ran. This guards that mechanism (the press
     /// never reaches the menu); it calls the strip's handlers directly, so it is not a real menu click.

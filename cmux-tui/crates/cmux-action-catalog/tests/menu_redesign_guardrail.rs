@@ -16,8 +16,18 @@ fn menu_entries(context: &str) -> Vec<Entry> {
         .entries
 }
 
+/// Top-level rows as the menu shows them: the rows the identity header folds in
+/// (`WORKSPACE_IDENTITY_HEADER`) count as the one header row.
 fn top_level_row_count(entries: &[Entry]) -> usize {
-    entries.iter().filter(|e| !matches!(e, Entry::Separator)).count()
+    let header = |e: &&Entry| match e {
+        Entry::Action(id) | Entry::Choices(id) => {
+            context_menus::WORKSPACE_IDENTITY_HEADER.contains(id)
+        }
+        _ => false,
+    };
+    let rows = entries.iter().filter(|e| !matches!(e, Entry::Separator));
+    let folded = rows.clone().filter(header).count();
+    rows.count() - folded.saturating_sub(1)
 }
 
 fn has_folder(entries: &[Entry], folder: &str) -> bool {
@@ -31,11 +41,11 @@ fn has_folder(entries: &[Entry], folder: &str) -> bool {
 #[test]
 fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
     let caps: &[(&str, usize)] = &[
-        // workspaceRow has 16 raw entries before target/header collapsing:
-        // Rename + Color + ResetColor collapse into MenuIdentityHeader, Mark Read/Unread are
-        // mutually exclusive, Dismiss Highlight hides when quiet, and Options keeps workspace
-        // metadata actions discoverable without restoring the More dumpster.
-        ("workspaceRow", 16),
+        // workspaceRow has 13 rows once Rename, Edit/Clear Description, Color and ResetColor
+        // count as the one MenuIdentityHeader they become (15 raw entries before the description
+        // rows joined the header, the same 13 shown). Mark Read/Unread are mutually exclusive, and
+        // Dismiss Highlight hides when quiet.
+        ("workspaceRow", 13),
         // tab has 16 raw entries with Fork Conversation before target filtering hides
         // `tabGroup.removeTab` (when ungrouped) and `terminal.connectedDevices` (when unshared).
         ("tab", 16),
@@ -63,12 +73,19 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         assert!(count <= cap, "{context} has {count} top-level rows (cap {cap}): {entries:?}");
     }
 
+    // Classic's row menu edited a workspace's description; the redesigned one keeps both rows at
+    // the top level, in the identity header, not in a folder.
     let workspace = menu_entries("workspaceRow");
-    assert!(has_folder(&workspace, "options"), "workspaceRow lost its Options folder");
-    let workspace_ids = context_menus::referenced_ids(&workspace);
     for id in ["editWorkspaceDescription", "palette.clearWorkspaceDescription"] {
-        assert!(workspace_ids.contains(&id), "workspaceRow Options lost {id}");
+        assert!(
+            workspace.contains(&Entry::Action(id)),
+            "workspaceRow lost top-level {id}: {workspace:?}"
+        );
     }
+    assert!(
+        !has_folder(&workspace, "options"),
+        "workspaceRow grew an Options folder: {workspace:?}"
+    );
 
     // Selection menu on workspaceRow also has no More ▸ dumpster.
     let ws_selection = context_menus::menus()

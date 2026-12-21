@@ -256,14 +256,15 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
         more: Some(&[]),
     }),
     // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
-    // Workspace Below, and no More ▸ dumpster (`more: Some(&[])`). Options stays discoverable for
-    // workspace metadata, including Edit Workspace Description and Clear Workspace Description.
-    // `palette.resetWorkspaceColor`
+    // Workspace Below, and no More ▸ dumpster (`more: Some(&[])`). `palette.resetWorkspaceColor`
     // stays in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and
     // removes the row before display; `workspace.duplicate` and `notifications.dismissHighlight`
     // are promoted cleanly to the top level, and Copy Link sits inline above Archive/Close.
+    // Edit and Clear Workspace Description sit with Rename: the app's identity header takes them
+    // into its Description field (`WORKSPACE_IDENTITY_HEADER`), as classic's row menu offered them.
     ("workspaceRow", Essentials {
-        top: &[A("renameWorkspace"), C("palette.workspaceColor"), A("palette.resetWorkspaceColor"),
+        top: &[A("renameWorkspace"), A("editWorkspaceDescription"), A("palette.clearWorkspaceDescription"),
+               C("palette.workspaceColor"), A("palette.resetWorkspaceColor"),
                A("palette.toggleWorkspacePin"), A("palette.markWorkspaceRead"),
                A("palette.markWorkspaceUnread"), A("workspace.duplicate"),
                A("notifications.dismissHighlight")],
@@ -271,7 +272,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
                  A("removeWorkspaceFromGroup")],
         close: &["workspace.toggleArchive", "closeWorkspace"],
         tail: &[],
-        before_more: &[Entry::Folder("options", Vec::new()), A("palette.copyWorkspaceLink")],
+        before_more: &[A("palette.copyWorkspaceLink")],
         more: Some(&[]),
     }),
     // Menu Redesign: concise tab menu with no Copy ▸ IDs, no 12-direction Move ▸, and no More ▸
@@ -318,8 +319,18 @@ pub const SELECTION_ESSENTIALS: &[(&str, Essentials)] = &[
     }),
 ];
 
-/// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster. The
-/// workspace's smaller, named Options folder is kept separately in `before_more`.
+/// The workspace row's rows that the macOS app's `MenuIdentityHeader` folds into the one header
+/// at the top of the menu: Rename and the description rows become its Name and Description fields,
+/// the color rows its swatches. A menu's row cap counts them as that one header row.
+pub const WORKSPACE_IDENTITY_HEADER: &[&str] = &[
+    "renameWorkspace",
+    "editWorkspaceDescription",
+    "palette.clearWorkspaceDescription",
+    "palette.workspaceColor",
+    "palette.resetWorkspaceColor",
+];
+
+/// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster.
 #[rustfmt::skip]
 pub const WORKSPACE_MORE: &[Entry] = &[];
 
