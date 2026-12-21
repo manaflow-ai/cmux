@@ -77,7 +77,7 @@ struct SidebarMetalDragParityTests {
             }
             window.orderFrontRegardless()
             list.fitToClip()
-            SidebarMetalList.sync(list, on: metal)
+            SidebarMetalList.force(list, metal)
             list.reload(animated: false)
             list.metal?.flush()
         }
