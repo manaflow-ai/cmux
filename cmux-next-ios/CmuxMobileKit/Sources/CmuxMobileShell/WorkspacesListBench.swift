@@ -94,6 +94,8 @@ final class WorkspacesListBench: NSObject {
         applyAppearance()
         let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
         settings.host["refreshHz"] = String(screen?.maximumFramesPerSecond ?? 0)
+        // The old list's counts and step timings from the start: the open's mount frame is counted too.
+        if settings.renderer == "old" { OldWorkspacesBenchSurface.install() }
         mark("run start renderer=\(settings.renderer) fixtures=\(settings.fixtures.joined(separator: ",")) phases=\(settings.phases.joined(separator: ","))")
         startFrames()
         for (index, name) in settings.fixtures.enumerated() {
@@ -412,7 +414,7 @@ final class WorkspacesListBench: NSObject {
 
     private func begin(_ phase: String) {
         surface = currentSurface()
-        _ = surface?.benchTakeCounters()
+        _ = countingSurface()?.benchTakeCounters()
         _ = surface?.benchTakePresentedTimes()
         var record = ListBenchRecord(platform: "ios", renderer: settings.renderer, fixture: fixture.name,
                                      appearance: settings.appearance, phase: phase)
@@ -424,7 +426,7 @@ final class WorkspacesListBench: NSObject {
     private func end(extra: [String: Double] = [:], ttff: Double? = nil) {
         guard var ledger = current else { return }
         current = nil
-        let surface = surface ?? currentSurface()
+        let surface = countingSurface()
         let presented = surface?.benchTakePresentedTimes() ?? []
         var intervals = ledger.intervals
         if presented.count > 2 {
@@ -505,6 +507,14 @@ final class WorkspacesListBench: NSObject {
         ownCpuLast = ownEnd - ownStart
         if current != nil { current!.benchMs += ownCpuLast }
         step(link)
+    }
+
+    /// The surface whose counters a phase reads: the one on screen, else (old list, not mounted yet) the probe's.
+    private func countingSurface() -> ListBenchSurface? {
+        if let found = surface ?? currentSurface() { return found }
+        guard settings.renderer == "old" else { return nil }
+        let old: ListBenchSurface = OldWorkspacesBenchSurface.install()
+        return old
     }
 
     private func currentSurface() -> ListBenchSurface? {
@@ -594,6 +604,12 @@ final class OldWorkspacesBenchSurface: ListBenchSurface {
 
     static func current() -> OldWorkspacesBenchSurface? {
         guard ListApplyProbe.shared.listView["workspaces"]?() is UICollectionView else { return nil }
+        return install()
+    }
+
+    /// Turns the list's counts and step timings on (once) and gives the surface.
+    @discardableResult
+    static func install() -> OldWorkspacesBenchSurface {
         if let shared { return shared }
         let made = OldWorkspacesBenchSurface()
         let probe = ListApplyProbe.shared
