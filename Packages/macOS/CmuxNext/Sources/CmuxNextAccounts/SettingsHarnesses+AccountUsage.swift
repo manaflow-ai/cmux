@@ -10,15 +10,23 @@ import Foundation
 /// signed-in Codex or Claude account, all at once. A Claude account answers the newest limits
 /// its chats saved (Claude Code reports them only during a turn), so it starts nothing.
 extension SettingsHarnesses {
-    /// The accounts whose usage the page asks for: signed-in Codex and Claude logins. An API-key
-    /// account has no plan limits, and acpmux refuses a usage read for one.
+    /// The accounts whose usage the page asks for: signed-in Codex, Claude and Antigravity logins.
+    /// An API-key account has no plan limits, and acpmux refuses a usage read for one.
     nonisolated static func usageAccounts(_ accounts: [SettingsProviderAccount]) -> [String] {
-        accounts.filter { ["codex", "claude"].contains($0.family) && $0.signedIn && !$0.key }.map(\.id)
+        accounts.filter { ["codex", "claude", "antigravity"].contains($0.family) && $0.signedIn && !$0.key }.map(\.id)
     }
 
-    /// The usage reads beside the listed accounts: Antigravity's own login (acpmux runs
-    /// `agy usage`; it answers `skipped` when agy is missing or signed out).
+    /// The usage reads beside the listed accounts for older daemons that do not list Antigravity's
+    /// own login in `_acpmux/accounts` (acpmux runs `agy usage`; it answers `skipped` when agy is
+    /// missing or signed out).
     nonisolated static let nativeUsageIds = ["antigravity-login"]
+
+    /// Every account id whose usage a refresh asks for, without duplicating a native login already
+    /// returned in `_acpmux/accounts` (or reading it when listed as signed out).
+    nonisolated static func usageIds(_ accounts: [SettingsProviderAccount]) -> [String] {
+        let listed = Set(accounts.map(\.id))
+        return usageAccounts(accounts) + nativeUsageIds.filter { !listed.contains($0) }
+    }
 
     /// How long one Keychain read for a Claude login may take.
     nonisolated static let keychainTimeout: Duration = .seconds(5)
@@ -50,7 +58,7 @@ extension SettingsHarnesses {
     /// Codex app-server). A read that fails (an older daemon, a Codex that did not answer) keeps
     /// what is shown for that account; the newest refresh drops accounts no longer listed.
     func readAccountUsage(_ environment: AcpmuxEnvironment, generation mine: Int) async {
-        let ids = Self.usageAccounts(accounts ?? []) + Self.nativeUsageIds
+        let ids = Self.usageIds(accounts ?? [])
         let start = ids.filter { !usageReading.contains($0) }
         usageReading.formUnion(start)
         let listed = Set(ids)

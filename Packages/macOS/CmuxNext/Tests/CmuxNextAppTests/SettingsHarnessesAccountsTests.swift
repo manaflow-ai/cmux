@@ -146,8 +146,19 @@ import Testing
             ["id": "codex-key", "family": "codex", "signedIn": true, "key": true],
             ["id": "claude-login", "family": "claude", "signedIn": true],
             ["id": "claude-2", "family": "claude", "signedIn": false],
+            ["id": "antigravity-3", "family": "antigravity", "signedIn": true],
+            ["id": "antigravity-key", "family": "antigravity", "signedIn": true, "key": true],
+            ["id": "antigravity-4", "family": "antigravity", "signedIn": false],
         ]
-        #expect(SettingsHarnesses.usageAccounts(rows.compactMap(SettingsProviderAccount.init)) == ["codex-login", "claude-login"])
+        let accounts = rows.compactMap(SettingsProviderAccount.init)
+        #expect(SettingsHarnesses.usageAccounts(accounts) == ["codex-login", "claude-login", "antigravity-3"])
+        // Older daemons omit antigravity-login from _acpmux/accounts: nativeUsageIds still asks for it.
+        #expect(SettingsHarnesses.usageIds(accounts) == ["codex-login", "claude-login", "antigravity-3", "antigravity-login"])
+        // Newer daemons list antigravity-login directly: read it once when signed in, never when signed out.
+        let withSignedInNative = (rows + [["id": "antigravity-login", "family": "antigravity", "signedIn": true]]).compactMap(SettingsProviderAccount.init)
+        #expect(SettingsHarnesses.usageIds(withSignedInNative) == ["codex-login", "claude-login", "antigravity-3", "antigravity-login"])
+        let withSignedOutNative = (rows + [["id": "antigravity-login", "family": "antigravity", "signedIn": false]]).compactMap(SettingsProviderAccount.init)
+        #expect(SettingsHarnesses.usageIds(withSignedOutNative) == ["codex-login", "claude-login", "antigravity-3"])
     }
 
     /// A refresh while an account's usage read runs starts no second one (the daemon caches only
