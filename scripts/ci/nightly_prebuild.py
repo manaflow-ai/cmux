@@ -1286,7 +1286,9 @@ def received_bytes(path: Path) -> int:
 
 def got(error, size: int | None) -> str:
     """What a failed try received: bytes, of how many, in how long, at what rate."""
-    mb = getattr(error, "received", 0) / 1e6
+    if not hasattr(error, "received") or not hasattr(error, "elapsed"):
+        return "transfer progress unknown"
+    mb = error.received / 1e6
     of = f" of {size / 1e6:.0f}" if size else ""
     secs = getattr(error, "elapsed", 0.0)
     return f"{mb:.0f}{of} MB received in {secs:.0f}s, {mb / secs if secs else 0:.1f} MB/s"
@@ -1843,6 +1845,32 @@ def _fetch_basis_via_peer(basis: dict, dest: Path) -> Path | None:
     return None
 
 
+def _basis_timeout(basis: dict, dest: Path, operation: str, tries: int) -> None:
+    """One receipt per exhausted fetch. No exception text, commands, URLs or artifact names."""
+    def identifier(key: str) -> str | None:
+        value = str(basis.get(key, ""))
+        return value if re.fullmatch(r"[1-9][0-9]{0,19}", value) else None
+
+    # download-run-artifact.py stages sparse ZIPs beside --out (or under TMPDIR).
+    # Count blocks still observable across tries, never the preallocated length or wire bytes.
+    observed = None
+    if operation == "github_download":
+        try:
+            archives = [*dest.glob(".gh.*/artifact.zip"),
+                        *dest.glob("gh/.download-run-artifact.*/artifact.zip")]
+            if archives:
+                observed = sum(path.stat().st_blocks * 512 for path in archives)
+        except OSError:
+            pass
+    receipt = {"event": "nightly_basis_timeout", "operation": operation, "github_tries": tries,
+               "basis_run_id": identifier("run_id"), "basis_run_attempt": identifier("run_attempt"),
+               "observed_bytes": observed, "measurement": "staged_zip_allocated_bytes" if tries else None}
+    try:
+        print(json.dumps(receipt, separators=(",", ":")), file=sys.stderr, flush=True)
+    except OSError:
+        pass  # Diagnostics cannot change the original timeout.
+
+
 def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
     """Fetch a cold signer's full basis archive from LAN peer, R2, or GitHub Actions artifact."""
     import nightly_release_product_reuse as reuse
@@ -1853,10 +1881,12 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
     basis_artifact = str(basis["artifact"])
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     started = time.monotonic()
+    attempt = 0
 
     def remaining(phase: str) -> float:
         left = timeout - (time.monotonic() - started)
         if left <= 0:
+            _basis_timeout(basis, dest, "github_download" if attempt else "basis_budget", attempt)
             raise subprocess.TimeoutExpired(phase, timeout)
         return left
 
@@ -1870,7 +1900,12 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
         try:
             r2 = R2Handoff(public_url, repo, basis_run_id, basis_attempt)
             r2_dir = dest / "r2"
-            r2.download(r2_dir, remaining("R2 basis fetch"))
+            left = remaining("R2 basis fetch")
+            try:
+                r2.download(r2_dir, left)
+            except subprocess.TimeoutExpired:
+                _basis_timeout(basis, dest, "r2_download", 0)
+                raise
             candidate = r2_dir / ARCHIVE_NAME
             if candidate.is_file() and sha256_file(candidate) == expected_sha:
                 print(f"::notice title=nightly prebuild::fetched cold delta basis run {basis_run_id} from R2")
@@ -1889,10 +1924,9 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
     # 600 s budget ended, the signer failed and the NIGHTLY lagged 60-110 min). One try used the whole budget, so
     # a stalled connection was never replaced by a fresh one. Each try is bounded by BASIS_TRY_SECONDS; a stalled
     # or failed try starts over in a clean directory until the budget is spent.
-    attempt = 0
     while True:
-        attempt += 1
         left = remaining("GitHub basis artifact download")
+        attempt += 1
         shutil.rmtree(gh_dir, ignore_errors=True)
         gh_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -2206,7 +2240,7 @@ def take_direct(run_id: str, workdir: Path, direct: Path, r2: R2Handoff | None =
     except reuse.reuse.Miss as miss:
         return "compile", str(miss)
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as error:
-        print(f"::warning title=nightly prebuild::direct LAN take failed ({type(error).__name__}: {error}); "
+        print(f"::warning title=nightly prebuild::direct LAN take failed ({type(error).__name__}); "
               "taking the app again, bounded", file=sys.stderr, flush=True)
     shutil.rmtree(STAGING, ignore_errors=True)
     return download_until_verified(run_id, workdir, None, DOWNLOAD_WAIT_SECONDS, r2=r2)

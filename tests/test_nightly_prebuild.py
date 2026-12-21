@@ -581,6 +581,81 @@ class SignOnlyDownload(unittest.TestCase):
         self.assertLess(pb.DOWNLOAD_WAIT_SECONDS, pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS)
 
 
+class BasisTimeout(unittest.TestCase):
+    def test_take_reports_stalled_basis_before_cleanup_without_changing_retries(self):
+        # A LAN patch arrived. The missing base, not the current run's archive, timed out.
+        for staged in (None, b"", b"partial"):
+            with self.subTest(staged=staged), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                now = [0.0]
+                expected = []
+                basis = {"run_id": "49784878368", "run_attempt": "2", "artifact": "archive",
+                         "archive_sha256": "a" * 64}
+
+                def stall(command, *, timeout, **kwargs):
+                    now[0] += timeout
+                    if staged is not None:
+                        archive = root / "fetch" / f".gh.staging{len(expected)}" / "artifact.zip"
+                        archive.parent.mkdir()
+                        archive.write_bytes(staged)
+                        with archive.open("r+b") as handle:
+                            handle.truncate(1 << 28)  # sparse ZIP length is not progress
+                        expected.append(archive.stat().st_blocks * 512)
+                    raise subprocess.TimeoutExpired("https://example.invalid/?sig=PRIVATE", timeout)
+
+                def stage(*args, **kwargs):
+                    pb._fetch_basis_archive(basis, root / "fetch", 600)
+
+                env = {"GITHUB_OUTPUT": str(root / "output"), "GITHUB_RUN_ID": RUN,
+                       "GITHUB_REPOSITORY": REPO, "CI_CACHE_R2_PUBLIC_URL": ""}
+                with (patch.dict(os.environ, env, clear=True), patch.object(pb, "STAGING", root / "stage"),
+                      patch.object(pb, "stage_direct_archive", return_value=None),
+                      patch.object(pb, "take_wait", return_value=("ready", "")),
+                      patch.object(pb, "sign_only", return_value=True),
+                      patch.object(pb, "archive_size", return_value=123),
+                      patch.object(pb, "stage_archive", side_effect=stage),
+                      patch.object(pb, "BASIS_TRY_SECONDS", 120),
+                      patch.object(pb, "_fetch_basis_via_peer", return_value=None),
+                      patch.object(pb, "run_bounded", side_effect=stall),
+                      patch.object(pb.time, "monotonic", side_effect=lambda: now[0]),
+                      contextlib.redirect_stderr(io.StringIO()) as err,
+                      contextlib.redirect_stdout(io.StringIO()) as out):
+                    self.assertEqual(pb.main(["take", "--workdir", str(root / "work")]), 1)
+                self.assertEqual((root / "output").read_text(), "hit=false\n")
+                self.assertNotIn("PRIVATE", err.getvalue() + out.getvalue())
+                self.assertNotIn("MB received in 0s", out.getvalue())
+                rows = [json.loads(line) for line in err.getvalue().splitlines() if line.startswith("{")]
+                self.assertEqual(rows, [{"event": "nightly_basis_timeout", "operation": "github_download",
+                                         "basis_run_id": "49784878368", "basis_run_attempt": "2",
+                                         "observed_bytes": sum(expected) if expected else None,
+                                         "measurement": "staged_zip_allocated_bytes", "github_tries": 5}])
+
+    def test_direct_retake_does_not_log_r2_url_or_untrusted_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.invalid/?sig=PRIVATE"
+            basis = {"run_id": "10", "run_attempt": url * 100, "archive_sha256": "a" * 64, "artifact": "a"}
+
+            def stage(*args, **kwargs):
+                pb._fetch_basis_archive(basis, root, 30)
+
+            with (patch.dict(os.environ, GITHUB_REPOSITORY=REPO, CI_CACHE_R2_PUBLIC_URL=url),
+                  patch.object(pb, "STAGING", root / "stage"), patch.object(pb, "stage_archive", side_effect=stage),
+                  patch.object(pb, "_fetch_basis_via_peer", return_value=None),
+                  patch.object(pb, "R2Handoff") as r2,
+                  patch.object(pb, "download_until_verified", return_value=("ready", "")) as retry,
+                  contextlib.redirect_stderr(io.StringIO()) as err):
+                r2.return_value.download.side_effect = subprocess.TimeoutExpired(url, 30)
+                self.assertEqual(pb.take_direct(RUN, root, root / "peer"), ("ready", ""))
+            retry.assert_called_once()
+            self.assertNotIn("PRIVATE", err.getvalue())
+            self.assertLess(len(err.getvalue()), 512)
+            [row] = [json.loads(line) for line in err.getvalue().splitlines() if line.startswith("{")]
+            self.assertEqual(row["operation"], "r2_download")
+            self.assertIsNone(row["basis_run_attempt"])
+            self.assertIsNone(row["observed_bytes"])
+
+
 class HandoffContract(unittest.TestCase):
     SOURCE = "a" * 40
     REF = "refs/heads/nightly-next"
