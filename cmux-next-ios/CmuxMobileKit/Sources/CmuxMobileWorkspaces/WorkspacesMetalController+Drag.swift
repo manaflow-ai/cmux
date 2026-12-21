@@ -149,13 +149,15 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
             slot = above ? lane.lowerBound : lane.upperBound
         }
         let clamped = min(max(slot, lane.lowerBound), lane.upperBound)
+        // Redirected, the proposal names the lane's own row at that end (a row of another lane, or another section's,
+        // would put the gap in its place: before a header is the section above).
         let shown: ListDropProposal
-        if clamped == slot, proposal.region != .into {
+        if over.sectionID == drag.section, clamped == slot, proposal.region != .into {
             shown = proposal
-        } else if clamped < list.count {
-            shown = ListDropProposal(rowID: list[clamped], region: .before)
-        } else {
+        } else if clamped == lane.upperBound {
             shown = ListDropProposal(rowID: list[clamped - 1], region: .after)
+        } else {
+            shown = ListDropProposal(rowID: list[clamped], region: .before)
         }
         let gap = WorkspaceDropGapNaming.gap(for: drag, list: list, at: clamped, items: items) { aboveID, _ in
             // The finger's row's lower half under a group's last row: the gap's upper half (it joins the group).
