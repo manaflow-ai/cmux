@@ -268,8 +268,6 @@ check_production_auth_url_compatibility() {
     :
   elif auth_env="$(read_env_file_value "$global_env" CMUX_AUTH_ENVIRONMENT 2>/dev/null)"; then
     :
-  elif [[ -n "${CMUX_AUTH_ENVIRONMENT:-}" ]]; then
-    auth_env="${CMUX_AUTH_ENVIRONMENT}"
   elif [[ -n "$bundle_path" && -f "$bundle_path/Contents/Info.plist" ]] && command -v /usr/libexec/PlistBuddy >/dev/null 2>&1; then
     auth_env="$(/usr/libexec/PlistBuddy -c 'Print :LSEnvironment:CMUX_AUTH_ENVIRONMENT' "$bundle_path/Contents/Info.plist" 2>/dev/null || true)"
   fi
