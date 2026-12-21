@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 /// Snapshot of the most recent server-reported Cloud backend resolution.
 public struct CloudBackendDiagnosticSnapshot: Sendable, Equatable {
@@ -27,19 +26,15 @@ public struct CloudBackendDiagnosticSnapshot: Sendable, Equatable {
     }
 }
 
-/// Thread-safe store recording the latest server-reported Cloud backend
+/// Actor-isolated store recording the latest server-reported Cloud backend
 /// (`X-Cmux-Resolved-Cloud-Backend` and optional `X-Cmux-Cloud-Cohort-Reason`)
 /// so dev diagnostics, logs, and UI can inspect which backend actually served
 /// recent `VMClient` requests without guessing.
-public final class CloudBackendDiagnosticState: Sendable {
-    private let state = OSAllocatedUnfairLock<CloudBackendDiagnosticSnapshot?>(initialState: nil)
+public actor CloudBackendDiagnosticState {
+    /// Most recently observed valid backend resolution, if any.
+    public private(set) var latest: CloudBackendDiagnosticSnapshot?
 
     public init() {}
-
-    /// Most recently observed valid backend resolution, if any.
-    public var latest: CloudBackendDiagnosticSnapshot? {
-        state.withLock { $0 }
-    }
 
     /// Convenience accessor for the latest resolved backend (`v1` or `v3`).
     public var resolvedBackend: CloudBackendSelection? {
@@ -82,29 +77,38 @@ public final class CloudBackendDiagnosticState: Sendable {
             route: route,
             statusCode: response.statusCode
         )
-        state.withLock { $0 = snapshot }
+        latest = snapshot
         return snapshot
     }
 
     /// Clears the recorded diagnostic snapshot.
     public func reset() {
-        state.withLock { $0 = nil }
+        latest = nil
     }
 }
 
 extension VMClient {
     /// Attaches `X-Cmux-Cloud-Backend` to an outbound request only in Debug
-    /// builds when an explicit selection is active. Release builds never attach
-    /// this header.
+    /// builds when an explicit selection is active and no explicit per-request
+    /// header was already provided. Returns the backend selection actually
+    /// carried on the wire (always `nil` in Release builds).
+    @discardableResult
     static func applyCloudBackendHeader(
         to request: inout URLRequest,
         selection: CloudBackendSelection?,
         isDebugBuild: Bool = AuthEnvironment.isDebugBuild
-    ) {
-        guard isDebugBuild, let selection else { return }
-        if request.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil {
+    ) -> CloudBackendSelection? {
+        guard isDebugBuild else {
+            request.setValue(nil, forHTTPHeaderField: CloudBackendSelection.requestHeader)
+            return nil
+        }
+        if request.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil,
+           let selection {
             request.setValue(selection.rawValue, forHTTPHeaderField: CloudBackendSelection.requestHeader)
         }
+        return CloudBackendSelection.parse(
+            request.value(forHTTPHeaderField: CloudBackendSelection.requestHeader)
+        )
     }
 
     nonisolated func resolvedRequestCloudBackend() -> CloudBackendSelection? {
@@ -115,13 +119,13 @@ extension VMClient {
         #endif
     }
 
-    nonisolated func recordCloudBackendDiagnostics(
+    func recordCloudBackendDiagnostics(
         from response: HTTPURLResponse,
         requestedBackend: CloudBackendSelection?,
         path: String
-    ) {
+    ) async {
         let route = VMClientTelemetry.normalizedRoute(path: path)
-        cloudBackendDiagnostics.record(
+        await cloudBackendDiagnostics.record(
             from: response,
             requestedBackend: requestedBackend,
             route: route

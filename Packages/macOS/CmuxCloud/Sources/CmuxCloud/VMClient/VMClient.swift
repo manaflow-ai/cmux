@@ -2842,8 +2842,10 @@ public actor VMClient {
         for (key, value) in extraHeaders {
             req.setValue(value, forHTTPHeaderField: key)
         }
-        let requestedCloudBackend = resolvedRequestCloudBackend()
-        Self.applyCloudBackendHeader(to: &req, selection: requestedCloudBackend)
+        let sentCloudBackend = Self.applyCloudBackendHeader(
+            to: &req,
+            selection: resolvedRequestCloudBackend()
+        )
         // HTTP 429 from the VM API is an upstream auth throttle rejected before any work
         // happened (rate_limited in services/vms/authErrors.ts), so every verb is safe to
         // retry. Waiting out Retry-After here turns a transient throttle into a short pause
@@ -2910,7 +2912,7 @@ public actor VMClient {
             guard let http = response as? HTTPURLResponse else {
                 throw VMClientError.malformedResponse("non-HTTP response")
             }
-            recordCloudBackendDiagnostics(from: http, requestedBackend: requestedCloudBackend, path: path)
+            await recordCloudBackendDiagnostics(from: http, requestedBackend: sentCloudBackend, path: path)
             if http.statusCode == 429, let read = CloudReadRequestCoordinator.current, let owner = read.owner {
                 let seconds = Self.retryDelaySeconds(statusCode: 429, retryAfterHeader: http.value(forHTTPHeaderField: "Retry-After")) ?? 60
                 let canRetry = await owner.noteRetryAfter(read.key, seconds: seconds,

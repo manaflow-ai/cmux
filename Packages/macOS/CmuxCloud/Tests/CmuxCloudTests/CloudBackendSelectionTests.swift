@@ -83,30 +83,42 @@ struct CloudBackendSelectionTests {
         let url = URL(string: "http://localhost:7338/api/vm")!
 
         var releaseReq = URLRequest(url: url)
-        VMClient.applyCloudBackendHeader(to: &releaseReq, selection: .v3, isDebugBuild: false)
+        releaseReq.setValue("v3", forHTTPHeaderField: CloudBackendSelection.requestHeader)
+        let releaseSent = VMClient.applyCloudBackendHeader(to: &releaseReq, selection: .v3, isDebugBuild: false)
+        #expect(releaseSent == nil)
         #expect(releaseReq.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil)
 
         var debugV3Req = URLRequest(url: url)
-        VMClient.applyCloudBackendHeader(to: &debugV3Req, selection: .v3, isDebugBuild: true)
+        let debugV3Sent = VMClient.applyCloudBackendHeader(to: &debugV3Req, selection: .v3, isDebugBuild: true)
+        #expect(debugV3Sent == .v3)
         #expect(debugV3Req.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v3")
 
         var debugV1Req = URLRequest(url: url)
-        VMClient.applyCloudBackendHeader(to: &debugV1Req, selection: .v1, isDebugBuild: true)
+        let debugV1Sent = VMClient.applyCloudBackendHeader(to: &debugV1Req, selection: .v1, isDebugBuild: true)
+        #expect(debugV1Sent == .v1)
         #expect(debugV1Req.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v1")
 
+        // Explicit per-request header takes precedence over default provider selection.
+        var explicitOverrideReq = URLRequest(url: url)
+        explicitOverrideReq.setValue("v1", forHTTPHeaderField: CloudBackendSelection.requestHeader)
+        let explicitSent = VMClient.applyCloudBackendHeader(to: &explicitOverrideReq, selection: .v3, isDebugBuild: true)
+        #expect(explicitSent == .v1)
+        #expect(explicitOverrideReq.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v1")
+
         var debugNilReq = URLRequest(url: url)
-        VMClient.applyCloudBackendHeader(to: &debugNilReq, selection: nil, isDebugBuild: true)
+        let debugNilSent = VMClient.applyCloudBackendHeader(to: &debugNilReq, selection: nil, isDebugBuild: true)
+        #expect(debugNilSent == nil)
         #expect(debugNilReq.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil)
     }
 
     // MARK: - CloudBackendDiagnosticState
 
     @Test("CloudBackendDiagnosticState parses resolved backend and cohort reason and ignores invalid responses")
-    func diagnosticStateParsesAndPreservesValidSnapshots() {
+    func diagnosticStateParsesAndPreservesValidSnapshots() async {
         let state = CloudBackendDiagnosticState()
-        #expect(state.latest == nil)
-        #expect(state.resolvedBackend == nil)
-        #expect(state.cohortReason == nil)
+        #expect(await state.latest == nil)
+        #expect(await state.resolvedBackend == nil)
+        #expect(await state.cohortReason == nil)
 
         let url = URL(string: "http://localhost:7338/api/vm")!
         let v3Response = HTTPURLResponse(
@@ -118,14 +130,14 @@ struct CloudBackendSelectionTests {
                 "x-cmux-cloud-cohort-reason": "team_allowlist",
             ]
         )!
-        let first = state.record(from: v3Response, requestedBackend: .v3, route: "/api/vm")
+        let first = await state.record(from: v3Response, requestedBackend: .v3, route: "/api/vm")
         #expect(first?.resolvedBackend == .v3)
         #expect(first?.cohortReason == "team_allowlist")
         #expect(first?.requestedBackend == .v3)
         #expect(first?.route == "/api/vm")
         #expect(first?.statusCode == 200)
-        #expect(state.resolvedBackend == .v3)
-        #expect(state.cohortReason == "team_allowlist")
+        #expect(await state.resolvedBackend == .v3)
+        #expect(await state.cohortReason == "team_allowlist")
 
         // Missing or invalid headers must not clobber the last valid observation.
         let missingHeaderResponse = HTTPURLResponse(
@@ -134,8 +146,8 @@ struct CloudBackendSelectionTests {
             httpVersion: nil,
             headerFields: ["Content-Type": "application/json"]
         )!
-        #expect(state.record(from: missingHeaderResponse, route: "/api/vm") == nil)
-        #expect(state.resolvedBackend == .v3)
+        #expect(await state.record(from: missingHeaderResponse, route: "/api/vm") == nil)
+        #expect(await state.resolvedBackend == .v3)
 
         let invalidHeaderResponse = HTTPURLResponse(
             url: url,
@@ -143,8 +155,8 @@ struct CloudBackendSelectionTests {
             httpVersion: nil,
             headerFields: ["X-Cmux-Resolved-Cloud-Backend": "v99"]
         )!
-        #expect(state.record(from: invalidHeaderResponse, route: "/api/vm") == nil)
-        #expect(state.resolvedBackend == .v3)
+        #expect(await state.record(from: invalidHeaderResponse, route: "/api/vm") == nil)
+        #expect(await state.resolvedBackend == .v3)
 
         // Subsequent valid v1 fallback overwrites cleanly.
         let v1FallbackResponse = HTTPURLResponse(
@@ -156,13 +168,13 @@ struct CloudBackendSelectionTests {
                 "X-Cmux-Cloud-Cohort-Reason": "unauthorized_header_ignored",
             ]
         )!
-        let second = state.record(from: v1FallbackResponse, requestedBackend: .v3, route: "/api/vm")
+        let second = await state.record(from: v1FallbackResponse, requestedBackend: .v3, route: "/api/vm")
         #expect(second?.resolvedBackend == .v1)
         #expect(second?.cohortReason == "unauthorized_header_ignored")
-        #expect(state.resolvedBackend == .v1)
+        #expect(await state.resolvedBackend == .v1)
 
-        state.reset()
-        #expect(state.latest == nil)
+        await state.reset()
+        #expect(await state.latest == nil)
     }
 
     // MARK: - End-to-end VMClient wiring
@@ -218,20 +230,20 @@ struct CloudBackendSelectionTests {
         )
         _ = try await client.request("GET", path: "/api/vm/vm-42")
         let firstRequest = try #require(CloudBackendStubURLProtocol.lastRequest())
+        let firstSnapshot = await client.cloudBackendDiagnostics.latest
         #if DEBUG
         #expect(firstRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v3")
-        #expect(client.cloudBackendDiagnostics.latest?.requestedBackend == .v3)
+        #expect(firstSnapshot?.requestedBackend == .v3)
         #else
         #expect(firstRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil)
-        #expect(client.cloudBackendDiagnostics.latest?.requestedBackend == nil)
+        #expect(firstSnapshot?.requestedBackend == nil)
         #endif
-        #expect(client.cloudBackendDiagnostics.resolvedBackend == .v3)
-        #expect(client.cloudBackendDiagnostics.cohortReason == "email_domain_allowlist")
-        #expect(client.cloudBackendDiagnostics.latest?.route == "/api/vm/{id}")
-        #expect(client.cloudBackendDiagnostics.latest?.statusCode == 200)
+        #expect(firstSnapshot?.resolvedBackend == .v3)
+        #expect(firstSnapshot?.cohortReason == "email_domain_allowlist")
+        #expect(firstSnapshot?.route == "/api/vm/{id}")
+        #expect(firstSnapshot?.statusCode == 200)
 
-        // 2. Debug override = .v1 -> sends X-Cmux-Cloud-Backend: v1 and records v1 response headers.
-        selectionBox.withLock { $0 = .v1 }
+        // 2. Explicit extraHeaders override records the value actually sent on the wire.
         CloudBackendStubURLProtocol.configure(
             statusCode: 200,
             headers: [
@@ -241,15 +253,23 @@ struct CloudBackendSelectionTests {
             ],
             body: #"{"vms":[]}"#
         )
-        _ = try await client.request("POST", path: "/api/vm", jsonBody: ["image": "base"])
-        let secondRequest = try #require(CloudBackendStubURLProtocol.lastRequest())
+        _ = try await client.request(
+            "POST",
+            path: "/api/vm",
+            jsonBody: ["image": "base"],
+            extraHeaders: [CloudBackendSelection.requestHeader: "v1"]
+        )
+        let overrideRequest = try #require(CloudBackendStubURLProtocol.lastRequest())
+        let overrideSnapshot = await client.cloudBackendDiagnostics.latest
         #if DEBUG
-        #expect(secondRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v1")
+        #expect(overrideRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v1")
+        #expect(overrideSnapshot?.requestedBackend == .v1)
         #else
-        #expect(secondRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil)
+        #expect(overrideRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil)
+        #expect(overrideSnapshot?.requestedBackend == nil)
         #endif
-        #expect(client.cloudBackendDiagnostics.resolvedBackend == .v1)
-        #expect(client.cloudBackendDiagnostics.cohortReason == "header_override_v1")
+        #expect(overrideSnapshot?.resolvedBackend == .v1)
+        #expect(overrideSnapshot?.cohortReason == "header_override_v1")
 
         // 3. Debug override = nil -> omits X-Cmux-Cloud-Backend header completely.
         selectionBox.withLock { $0 = nil }
@@ -264,9 +284,11 @@ struct CloudBackendSelectionTests {
         )
         _ = try await client.request("POST", path: "/api/vm", jsonBody: ["image": "base"])
         let thirdRequest = try #require(CloudBackendStubURLProtocol.lastRequest())
+        let thirdSnapshot = await client.cloudBackendDiagnostics.latest
         #expect(thirdRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == nil)
-        #expect(client.cloudBackendDiagnostics.resolvedBackend == .v1)
-        #expect(client.cloudBackendDiagnostics.cohortReason == "default_v1")
+        #expect(thirdSnapshot?.requestedBackend == nil)
+        #expect(thirdSnapshot?.resolvedBackend == .v1)
+        #expect(thirdSnapshot?.cohortReason == "default_v1")
     }
 }
 
@@ -321,8 +343,8 @@ private final class CloudBackendStubURLProtocol: URLProtocol, @unchecked Sendabl
     override func stopLoading() {}
 }
 
-private final class CloudBackendTestAuthClient: AuthClient, @unchecked Sendable {
-    private let signedIn = OSAllocatedUnfairLock<Bool>(initialState: false)
+private actor CloudBackendTestAuthClient: AuthClient {
+    private var signedIn = false
     private let user = CMUXAuthUser(
         id: "user-cloud-backend-test",
         primaryEmail: "dev@example.test",
@@ -330,19 +352,19 @@ private final class CloudBackendTestAuthClient: AuthClient, @unchecked Sendable 
     )
     private let teams = [CMUXAuthTeam(id: "team-cloud-backend-test", displayName: "Dev Team")]
 
-    func accessToken() async -> String? { signedIn.withLock { $0 } ? "test-access-token" : nil }
+    func accessToken() async -> String? { signedIn ? "test-access-token" : nil }
     func resolvedAccessToken(forceRefresh: Bool) async throws -> String? { await accessToken() }
-    func refreshToken() async -> String? { signedIn.withLock { $0 } ? "test-refresh-token" : nil }
+    func refreshToken() async -> String? { signedIn ? "test-refresh-token" : nil }
     func forceRefreshAccessToken() async -> String? { await accessToken() }
-    func currentUser(throwOnMissing: Bool) async throws -> CMUXAuthUser? { signedIn.withLock { $0 } ? user : nil }
-    func listTeams() async throws -> [CMUXAuthTeam] { signedIn.withLock { $0 } ? teams : [] }
+    func currentUser(throwOnMissing: Bool) async throws -> CMUXAuthUser? { signedIn ? user : nil }
+    func listTeams() async throws -> [CMUXAuthTeam] { signedIn ? teams : [] }
     func sendMagicLinkEmail(email: String, callbackURL: String) async throws -> String { "nonce" }
-    func signInWithMagicLink(code: String) async throws { signedIn.withLock { $0 = true } }
-    func signInWithCredential(email: String, password: String) async throws { signedIn.withLock { $0 = true } }
-    func signInWithOAuth(provider: String, anchor: any AuthPresentationAnchoring) async throws { signedIn.withLock { $0 = true } }
+    func signInWithMagicLink(code: String) async throws { signedIn = true }
+    func signInWithCredential(email: String, password: String) async throws { signedIn = true }
+    func signInWithOAuth(provider: String, anchor: any AuthPresentationAnchoring) async throws { signedIn = true }
     func storedAccessToken() async -> String? { await accessToken() }
-    func clearLocalSession() async { signedIn.withLock { $0 = false } }
-    func clearLocalSession(ifRefreshTokenMatches refreshToken: String) async { signedIn.withLock { $0 = false } }
+    func clearLocalSession() async { signedIn = false }
+    func clearLocalSession(ifRefreshTokenMatches refreshToken: String) async { signedIn = false }
     func revokeSession(accessToken: String?, refreshToken: String?) async throws {}
     func freshAccessToken(accessToken: String?, refreshToken: String) async -> String? { accessToken }
 }

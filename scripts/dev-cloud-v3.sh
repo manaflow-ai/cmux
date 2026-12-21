@@ -33,9 +33,10 @@ Options:
   --vm-api-base-url <url>   Cloud VM API / local bridge URL (default: http://127.0.0.1:7338)
   --backend <v3|v1>         Debug X-Cmux-Cloud-Backend header value (default: v3)
   --app <path>              Path to an existing tagged Debug .app bundle
-  --build                   Build/refresh the tagged Debug app via scripts/reload.sh first
-  --write-tag-profile       Write ~/.config/cmux/dev-profiles/<tag>.env (never touches ~/.cmux-dev.env)
-                            so Dock/Finder relaunches keep this tag's Cloud v3 overrides
+  --build                   Build and publish the tagged Debug app via scripts/reload.sh first
+  --write-tag-profile       Upsert CMUX_VM_API_BASE_URL and CMUX_CLOUD_BACKEND in
+                            ~/.config/cmux/dev-profiles/<tag>.env (preserving all other keys
+                            and never touching ~/.cmux-dev.env)
   --dry-run                 Print the resolved settings and launch command without executing
   -h, --help                Show this help
 
@@ -49,8 +50,8 @@ Examples:
   # Launch an already-built tagged Debug app against a custom cohort router URL:
   CMUX_VM_API_BASE_URL=http://127.0.0.1:7338 ./scripts/dev-cloud-v3.sh --app "/path/to/cmux DEV cloudv3.app"
 
-  # Temporarily test classic v1 through the same cohort router:
-  ./scripts/dev-cloud-v3.sh --backend v1 --app "/path/to/cmux DEV cloudv3.app"
+  # Temporarily test classic v1 through the same cohort router (updating the tag profile if present):
+  ./scripts/dev-cloud-v3.sh --backend v1 --write-tag-profile --app "/path/to/cmux DEV cloudv3.app"
 EOF
 }
 
@@ -131,19 +132,71 @@ if [[ -z "$TAG_SLUG" ]]; then
   exit 1
 fi
 
+read_env_file_value() {
+  local file_path="$1"
+  local target_key="$2"
+  [[ -f "$file_path" ]] || return 1
+  awk -v key="$target_key" '
+    {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      if (line == "" || substr(line, 1, 1) == "#") next
+      eq = index(line, "=")
+      if (eq == 0) next
+      k = substr(line, 1, eq - 1)
+      sub(/[[:space:]]+$/, "", k)
+      if (k != key) next
+      v = substr(line, eq + 1)
+      sub(/^[[:space:]]+/, "", v)
+      sub(/[[:space:]]+$/, "", v)
+      if ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") ||
+          (substr(v, 1, 1) == "\x27" && substr(v, length(v), 1) == "\x27")) {
+        v = substr(v, 2, length(v) - 2)
+      }
+      if (v != "") {
+        print v
+        found = 1
+        exit 0
+      }
+    }
+    END { if (!found) exit 1 }
+  ' "$file_path"
+}
+
+upsert_tag_profile() {
+  local file_path="$1"
+  local url_val="$2"
+  local backend_val="$3"
+  local tmp_file
+  mkdir -p "$(dirname "$file_path")"
+  tmp_file="$(mktemp "${file_path}.tmp.XXXXXX")"
+  if [[ -f "$file_path" ]]; then
+    awk '
+      {
+        line = $0
+        sub(/^[[:space:]]+/, "", line)
+        if (line ~ /^CMUX_VM_API_BASE_URL[[:space:]]*=/ || line ~ /^CMUX_CLOUD_BACKEND[[:space:]]*=/) next
+        print $0
+      }
+    ' "$file_path" >"$tmp_file"
+  else
+    cat >"$tmp_file" <<EOF
+# Managed by scripts/dev-cloud-v3.sh for tagged Debug app '${TAG_SLUG}'.
+# Scoped exclusively to CMUX_TAG=${TAG_SLUG}; ~/.cmux-dev.env is untouched.
+EOF
+  fi
+  printf 'CMUX_VM_API_BASE_URL=%s\n' "$url_val" >>"$tmp_file"
+  printf 'CMUX_CLOUD_BACKEND=%s\n' "$backend_val" >>"$tmp_file"
+  mv "$tmp_file" "$file_path"
+}
+
 find_tagged_debug_app() {
   local derived_root="${CMUX_DERIVED_DATA:-/tmp/cmux-dev-${TAG_SLUG}}"
-  local direct_paths=(
-    "${derived_root}/Build/Products/Debug/cmux DEV ${TAG_SLUG}.app"
-    "${derived_root}/Build/Products/Debug/cmux DEV.app"
-  )
-  local path
-  for path in "${direct_paths[@]}"; do
-    if [[ -d "$path" ]]; then
-      printf '%s\n' "$path"
-      return 0
-    fi
-  done
+  local direct_path="${derived_root}/Build/Products/Debug/cmux DEV ${TAG_SLUG}.app"
+  if [[ -d "$direct_path" ]]; then
+    printf '%s\n' "$direct_path"
+    return 0
+  fi
   local old_nullglob
   old_nullglob="$(shopt -p nullglob || true)"
   shopt -s nullglob
@@ -170,11 +223,61 @@ verify_is_not_release_bundle() {
   fi
 }
 
+check_profile_conflicts() {
+  local tag_profile="$1"
+  local global_env="$2"
+  local key requested actual source_file
+  for key in CMUX_VM_API_BASE_URL CMUX_CLOUD_BACKEND; do
+    if [[ "$key" == "CMUX_VM_API_BASE_URL" ]]; then
+      requested="$CMUX_VM_API_BASE_URL"
+    else
+      requested="$CMUX_CLOUD_BACKEND"
+    fi
+
+    actual=""
+    source_file=""
+    if actual="$(read_env_file_value "$tag_profile" "$key" 2>/dev/null)"; then
+      source_file="$tag_profile"
+    elif actual="$(read_env_file_value "$global_env" "$key" 2>/dev/null)"; then
+      source_file="$global_env"
+    fi
+
+    if [[ -n "$source_file" ]]; then
+      local actual_cmp="$actual"
+      local requested_cmp="$requested"
+      if [[ "$key" == "CMUX_CLOUD_BACKEND" ]]; then
+        actual_cmp="$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')"
+        requested_cmp="$(printf '%s' "$requested" | tr '[:upper:]' '[:lower:]')"
+      fi
+      if [[ "$actual_cmp" != "$requested_cmp" ]]; then
+        echo "error: $source_file sets $key=$actual, which overrides process env ($requested) in AuthEnvironment." >&2
+        echo "       Pass --write-tag-profile to upsert $tag_profile (preserving unrelated entries and leaving ~/.cmux-dev.env untouched)." >&2
+        exit 1
+      fi
+    fi
+  done
+}
+
+GLOBAL_DEV_ENV="${HOME}/.cmux-dev.env"
+TAG_PROFILE_DIR="${HOME}/.config/cmux/dev-profiles"
+TAG_PROFILE_FILE="${TAG_PROFILE_DIR}/${TAG_SLUG}.env"
+
+if [[ "$WRITE_TAG_PROFILE" -eq 1 ]]; then
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[dry-run] upsert tag profile: $TAG_PROFILE_FILE (preserving unrelated entries; $GLOBAL_DEV_ENV untouched)"
+  else
+    upsert_tag_profile "$TAG_PROFILE_FILE" "$CMUX_VM_API_BASE_URL" "$CMUX_CLOUD_BACKEND"
+    echo "Updated tag-scoped dev profile: $TAG_PROFILE_FILE (other entries preserved)"
+  fi
+else
+  check_profile_conflicts "$TAG_PROFILE_FILE" "$GLOBAL_DEV_ENV"
+fi
+
 if [[ "$BUILD_FIRST" -eq 1 ]]; then
   if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[dry-run] \"$REPO_ROOT/scripts/reload.sh\" --tag \"$TAG_SLUG\" --build-only"
+    echo "[dry-run] \"$REPO_ROOT/scripts/reload.sh\" --tag \"$TAG_SLUG\""
   else
-    "$REPO_ROOT/scripts/reload.sh" --tag "$TAG_SLUG" --build-only
+    "$REPO_ROOT/scripts/reload.sh" --tag "$TAG_SLUG"
   fi
 fi
 
@@ -198,29 +301,6 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     exit 1
   fi
   verify_is_not_release_bundle "$APP_PATH"
-fi
-
-GLOBAL_DEV_ENV="${HOME}/.cmux-dev.env"
-TAG_PROFILE_DIR="${HOME}/.config/cmux/dev-profiles"
-TAG_PROFILE_FILE="${TAG_PROFILE_DIR}/${TAG_SLUG}.env"
-
-if [[ "$WRITE_TAG_PROFILE" -eq 1 ]]; then
-  if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[dry-run] write tag profile: $TAG_PROFILE_FILE (leaving $GLOBAL_DEV_ENV untouched)"
-  else
-    mkdir -p "$TAG_PROFILE_DIR"
-    cat >"$TAG_PROFILE_FILE" <<EOF
-# Managed by scripts/dev-cloud-v3.sh for tagged Debug app '${TAG_SLUG}'.
-# Scoped exclusively to CMUX_TAG=${TAG_SLUG}; ~/.cmux-dev.env is untouched.
-CMUX_VM_API_BASE_URL=${CMUX_VM_API_BASE_URL}
-CMUX_CLOUD_BACKEND=${CMUX_CLOUD_BACKEND}
-EOF
-    echo "Wrote tag-scoped dev profile: $TAG_PROFILE_FILE"
-  fi
-elif [[ -f "$GLOBAL_DEV_ENV" ]] && grep -Eq '^[[:space:]]*(CMUX_VM_API_BASE_URL|CMUX_CLOUD_BACKEND)[[:space:]]*=' "$GLOBAL_DEV_ENV"; then
-  echo "note: $GLOBAL_DEV_ENV defines CMUX_VM_API_BASE_URL or CMUX_CLOUD_BACKEND." >&2
-  echo "      AuthEnvironment gives ~/.cmux-dev.env precedence over process env unless a tag profile exists." >&2
-  echo "      Pass --write-tag-profile to scope overrides to $TAG_PROFILE_FILE without editing ~/.cmux-dev.env." >&2
 fi
 
 echo "Cloud v3 Debug launcher configuration:"
