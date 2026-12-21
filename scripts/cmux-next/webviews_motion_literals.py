@@ -128,23 +128,30 @@ def _fmt_num(v: float) -> str:
 def load_scale_from_text(text: str | None) -> MotionScale:
     if not text:
         return _build_scale(set(DEFAULT_SCALE_MS), list(DEFAULT_CURVES))
-    data = json.loads(text)
-    ms_values: set[float] = set()
-    for step in data.get("steps", ()):
-        if isinstance(step, dict) and isinstance(step.get("ms"), (int, float)):
-            ms_values.add(float(step["ms"]))
-    for key in ("settle", "send"):
-        section = data.get(key)
-        if isinstance(section, dict) and isinstance(section.get("ms"), (int, float)):
-            ms_values.add(float(section["ms"]))
-    curves: list[tuple[float, ...]] = []
-    for raw_curve in (
-        data.get("easeOut"),
-        (data.get("settle") or {}).get("bezier"),
-        (data.get("send") or {}).get("ease"),
-    ):
-        if isinstance(raw_curve, list) and raw_curve:
-            curves.append(tuple(float(x) for x in raw_curve))
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            return _build_scale(set(DEFAULT_SCALE_MS), list(DEFAULT_CURVES))
+        ms_values: set[float] = set()
+        for step in data.get("steps", ()):
+            if isinstance(step, dict) and isinstance(step.get("ms"), (int, float)):
+                ms_values.add(float(step["ms"]))
+        for key in ("settle", "send"):
+            section = data.get(key)
+            if isinstance(section, dict) and isinstance(section.get("ms"), (int, float)):
+                ms_values.add(float(section["ms"]))
+        curves: list[tuple[float, ...]] = []
+        settle_obj = data.get("settle") if isinstance(data.get("settle"), dict) else {}
+        send_obj = data.get("send") if isinstance(data.get("send"), dict) else {}
+        for raw_curve in (
+            data.get("easeOut"),
+            settle_obj.get("bezier"),
+            send_obj.get("ease"),
+        ):
+            if isinstance(raw_curve, list) and raw_curve:
+                curves.append(tuple(float(x) for x in raw_curve))
+    except (ValueError, TypeError):
+        return _build_scale(set(DEFAULT_SCALE_MS), list(DEFAULT_CURVES))
     return _build_scale(ms_values or set(DEFAULT_SCALE_MS), curves or list(DEFAULT_CURVES))
 
 
@@ -269,10 +276,12 @@ def _parse_js_number(raw: str) -> float | None:
 
 @dataclass(frozen=True)
 class _Tok:
-    kind: str  # "id", "num", "str", "tpl", "punct"
+    kind: str  # "id", "num", "str", "tpl", "punct", "regex"
     text: str
     line: int
     num: float | None = None
+    start: int = 0
+    end: int = 0
 
 
 def _tokenize_ts(source: str) -> list[_Tok]:
@@ -320,7 +329,8 @@ def _tokenize_ts(source: str) -> list[_Tok]:
                 line += source.count("\n", i + 2, end)
                 i = end + 2
                 continue
-            if prev_allows_regex():
+            # Never treat a JSX closing tag `</tag>` or `</>` as a regex literal.
+            if not (i > 0 and source[i - 1] == "<") and prev_allows_regex():
                 # Scan regex literal /.../flags
                 j = i + 1
                 in_class = False
@@ -342,7 +352,7 @@ def _tokenize_ts(source: str) -> list[_Tok]:
                         break
                     j += 1
                 if closed:
-                    tokens.append(_Tok("regex", source[i:j], line))
+                    tokens.append(_Tok("regex", source[i:j], line, None, i, j))
                     i = j
                     continue
 
@@ -425,7 +435,7 @@ def _tokenize_ts(source: str) -> list[_Tok]:
             m = _NUM_RE.match(source, i)
             if m:
                 raw = m.group(0)
-                tokens.append(_Tok("num", raw, line, _parse_js_number(raw)))
+                tokens.append(_Tok("num", raw, line, _parse_js_number(raw), i, m.end()))
                 i = m.end()
                 continue
 
@@ -433,7 +443,7 @@ def _tokenize_ts(source: str) -> list[_Tok]:
         if ch.isalpha() or ch in ("_", "$") or (ch == "#" and i + 1 < n and (source[i + 1].isalpha() or source[i + 1] in ("_", "$"))):
             m = _IDENT_RE.match(source, i)
             if m:
-                tokens.append(_Tok("id", m.group(0), line))
+                tokens.append(_Tok("id", m.group(0), line, None, i, m.end()))
                 i = m.end()
                 continue
 
@@ -444,11 +454,11 @@ def _tokenize_ts(source: str) -> list[_Tok]:
                 matched_punct = p
                 break
         if matched_punct is not None:
-            tokens.append(_Tok("punct", matched_punct, line))
+            tokens.append(_Tok("punct", matched_punct, line, None, i, i + len(matched_punct)))
             i += len(matched_punct)
             continue
 
-        tokens.append(_Tok("punct", ch, line))
+        tokens.append(_Tok("punct", ch, line, None, i, i + 1))
         i += 1
 
     return tokens
@@ -496,7 +506,10 @@ def _unwrap_num_bounds(tokens: list[_Tok], idx: int) -> tuple[int, int]:
 
 def _is_sole_value(tokens: list[_Tok], left: int, right: int) -> bool:
     """True when the numeric literal at [left..right] is not an operand of a larger expression."""
-    if left > 0 and tokens[left - 1].kind == "punct" and tokens[left - 1].text in ("-", "+", "!", "~", "typeof"):
+    if left > 0 and (
+        (tokens[left - 1].kind == "punct" and tokens[left - 1].text in ("-", "+", "!", "~"))
+        or (tokens[left - 1].kind == "id" and tokens[left - 1].text == "typeof")
+    ):
         return False
     if right + 1 < len(tokens):
         nxt = tokens[right + 1]
@@ -521,17 +534,13 @@ def _binding_name_for_number(tokens: list[_Tok], idx: int) -> str | None:
         if k >= 0:
             # First check direct identifier before `=` (`this.cachedLagMs = 120`, `const FOLD_MS = 120`, `ms = 120`)
             if tokens[k].kind == "id" and tokens[k].text not in DECLARATION_KEYWORDS:
-                # Guard against `a[xMs] = 120` (computed member expression -> not bound to xMs)
-                if k + 1 < left - 1 and tokens[k + 1].text == "]":
+                # Check destructuring defaults FIRST so `{ delayMs: count = 120 }` is not mistaken for a type annotation.
+                if _is_destructuring_default(tokens, k):
                     return None
-                # Check if there is a `:` type annotation earlier on the same binding, e.g. `xMs: number = 120`
-                # Here tokens[k] would be `number`, so walk back over type annotation if preceded by `:`.
+                # Check if there is a `:` type annotation earlier on the same binding, e.g. `const xMs: number = 120`.
                 t_name = _binding_before_type_annotation(tokens, k)
                 if t_name is not None:
                     return t_name
-                # Match check-design-tokens.ts: object destructuring defaults `{ chunkMs = 120 }` are not flagged.
-                if _is_destructuring_default(tokens, k):
-                    return None
                 return tokens[k].text
             # Otherwise might end in `>` / `]` / `)` / string-literal type annotation, e.g. `const xMs: number | undefined = 120`
             t_name = _binding_before_type_annotation(tokens, k)
@@ -602,7 +611,7 @@ def _is_destructuring_default(tokens: list[_Tok], ident_idx: int) -> bool:
                 # For `{`: destructuring pattern `{ a = 1 }` vs block statement `{ xMs = 120 }` vs class body `class C { xMs = 120 }`.
                 # Inside a block or class body, statements end with `;` or follow `)` / `class Name`.
                 # Inside destructuring, `{` follows `(`, `,`, `const`, `let`, `var`, `:`, or `=` and items are comma-separated.
-                if j >= 1 and tokens[j - 1].text in ("(", ",", "const", "let", "var", ":", "="):
+                if j >= 1 and tokens[j - 1].text in ("(", "[", ",", "const", "let", "var", ":", "="):
                     return True
                 return False
             depth -= 1
@@ -613,8 +622,123 @@ def _is_destructuring_default(tokens: list[_Tok], ident_idx: int) -> bool:
     return False
 
 
+_BINDING_MODIFIERS = frozenset({
+    "const", "let", "var", "public", "private", "protected", "readonly",
+    "static", "override", "accessor", "declare",
+})
+
+
+def _find_enclosing_opener(tokens: list[_Tok], from_idx: int, max_steps: int = 128) -> int | None:
+    """Return index of the nearest enclosing `{`, `(`, `[`, or `<` at depth 0 strictly before `from_idx`."""
+    depth_paren = 0
+    depth_brack = 0
+    depth_brace = 0
+    depth_angle = 0
+    j = from_idx - 1
+    steps = 0
+    while j >= 0 and steps < max_steps:
+        t = tokens[j].text
+        if t == ")":
+            depth_paren += 1
+        elif t == "(":
+            if depth_paren == 0 and depth_brack == 0 and depth_brace == 0:
+                return j
+            if depth_paren > 0:
+                depth_paren -= 1
+        elif t == "]":
+            depth_brack += 1
+        elif t == "[":
+            if depth_paren == 0 and depth_brack == 0 and depth_brace == 0:
+                return j
+            if depth_brack > 0:
+                depth_brack -= 1
+        elif t == "}":
+            depth_brace += 1
+        elif t == "{":
+            if depth_paren == 0 and depth_brack == 0 and depth_brace == 0:
+                return j
+            if depth_brace > 0:
+                depth_brace -= 1
+        elif t == ">":
+            depth_angle += 1
+        elif t == "<":
+            if depth_angle == 0 and depth_paren == 0 and depth_brack == 0 and depth_brace == 0:
+                # Only treat `<` as generic opener when preceded by an identifier (e.g. `Record<string, ...>`).
+                if j >= 1 and tokens[j - 1].kind == "id" and tokens[j - 1].text not in DECLARATION_KEYWORDS:
+                    return j
+            elif depth_angle > 0:
+                depth_angle -= 1
+        j -= 1
+        steps += 1
+    return None
+
+
+def _is_keyword_header_brace(tokens: list[_Tok], brace_idx: int, keyword: str) -> bool:
+    """True when `{` at `brace_idx` opens a `<keyword> Name[<...>] [extends ...] {` block."""
+    depth = 0
+    j = brace_idx - 1
+    steps = 0
+    while j >= 0 and steps < 64:
+        tok = tokens[j]
+        t = tok.text
+        if t in (")", "]", "}", ">"):
+            depth += 1
+        elif t in ("(", "[", "{", "<"):
+            if depth == 0:
+                return False
+            depth -= 1
+        elif depth == 0:
+            if tok.kind == "id" and t == keyword:
+                return not (j >= 1 and tokens[j - 1].text in (".", "?."))
+            if t in (";", "=", "=>"):
+                return False
+        j -= 1
+        steps += 1
+    return False
+
+
+def _has_valid_type_annotation_introducer(tokens: list[_Tok], cand: int) -> bool:
+    """True when `cand` is a valid TS typed binding (`const/let/var`, parameter, or class field), not `case` or a label."""
+    if cand == 0:
+        return False
+    prev = tokens[cand - 1]
+    if prev.text == "case":
+        return False
+    if prev.text in _BINDING_MODIFIERS or prev.text == "(":
+        return True
+    if prev.text == ",":
+        opener = _find_enclosing_opener(tokens, cand)
+        if opener is not None and tokens[opener].text == "(":
+            return True
+        # Multi-declarator: `const a = 1, durationMs: number = 120`
+        depth = 0
+        j = cand - 1
+        steps = 0
+        while j >= 0 and steps < 128:
+            t = tokens[j].text
+            if t in (")", "]", "}", ">"):
+                depth += 1
+            elif t in ("(", "[", "{", "<"):
+                if depth == 0:
+                    return False
+                depth -= 1
+            elif depth == 0:
+                if t in ("const", "let", "var"):
+                    return True
+                if t == ";":
+                    return False
+            j -= 1
+            steps += 1
+        return False
+    # Class property without visibility modifier: `class C { durationMs: number = 120; }`
+    opener = _find_enclosing_opener(tokens, cand)
+    if opener is not None and tokens[opener].text == "{":
+        return _is_keyword_header_brace(tokens, opener, "class")
+    return False
+
+
 def _binding_before_type_annotation(tokens: list[_Tok], k: int) -> str | None:
-    """If tokens[..=k] ends with `<ident>[?] : <type>`, return `<ident>`."""
+    """If tokens[..=k] ends with `<binding>[?!] : <type>` in a valid TS binding context, return `<binding>`."""
     depth = 0
     j = k
     steps = 0
@@ -628,11 +752,15 @@ def _binding_before_type_annotation(tokens: list[_Tok], k: int) -> str | None:
             depth -= 1
         elif depth == 0:
             if t == ":":
-                # Preceding token should be `<ident>` or `<ident> ?`
                 cand = j - 1
-                if cand >= 0 and tokens[cand].text == "?":
+                if cand >= 0 and tokens[cand].text in ("?", "!"):
                     cand -= 1
-                if cand >= 0 and tokens[cand].kind == "id" and tokens[cand].text not in DECLARATION_KEYWORDS:
+                if (
+                    cand >= 0
+                    and tokens[cand].kind == "id"
+                    and tokens[cand].text not in DECLARATION_KEYWORDS
+                    and _has_valid_type_annotation_introducer(tokens, cand)
+                ):
                     return tokens[cand].text
                 return None
             if t in (";", "=", ","):
@@ -642,8 +770,108 @@ def _binding_before_type_annotation(tokens: list[_Tok], k: int) -> str | None:
     return None
 
 
+def _is_ternary_before_paren(tokens: list[_Tok], close_paren_idx: int) -> bool:
+    """True if `)` at `close_paren_idx` belongs to a ternary truthy branch `cond ? expr() : { ... }`."""
+    depth = 1
+    p = close_paren_idx - 1
+    while p >= 0 and depth > 0:
+        t = tokens[p].text
+        if t == ")":
+            depth += 1
+        elif t == "(":
+            depth -= 1
+        p -= 1
+    open_paren = p + 1
+    if open_paren <= 0:
+        return False
+    d = 0
+    j = open_paren - 1
+    steps = 0
+    while j >= 0 and steps < 64:
+        t = tokens[j].text
+        if t in (")", "]", "}"):
+            d += 1
+        elif t in ("(", "[", "{"):
+            if d == 0:
+                return False
+            d -= 1
+        elif d == 0:
+            if t == "?":
+                return True
+            if t in (";", "=", "=>", "return", "function", "class", "interface", "type"):
+                return False
+        j -= 1
+        steps += 1
+    return False
+
+
+def _brace_is_ts_type(tokens: list[_Tok], brace_idx: int, recursion_depth: int = 0) -> bool:
+    """True when `{` at `brace_idx` opens a TypeScript type literal / interface, not a runtime object literal."""
+    if brace_idx <= 0 or recursion_depth > 8:
+        return False
+    prev = tokens[brace_idx - 1].text
+    # Generic type argument: `Readonly<{ durationMs: 120 }>`
+    if prev == "<":
+        return True
+    # Type assertion / intersection / union: `x as { ... }`, `type X = A & { ... }`, `A | { ... }`
+    if prev in ("as", "satisfies", "&", "|"):
+        return True
+    # Subsequent generic type argument: `Record<string, { durationMs: 120 }>`
+    if prev == ",":
+        opener = _find_enclosing_opener(tokens, brace_idx)
+        if opener is not None and tokens[opener].text == "<":
+            return True
+        return False
+    # Type alias or default generic type param: `type Config = { ... }`, `type Foo<T> = { ... }`, `type F<T = { ... }>`
+    if prev == "=":
+        k = brace_idx - 2
+        if k >= 0 and tokens[k].text == ">":
+            depth = 1
+            k -= 1
+            while k >= 0 and depth > 0:
+                if tokens[k].text == ">":
+                    depth += 1
+                elif tokens[k].text == "<":
+                    depth -= 1
+                k -= 1
+        if k >= 1 and tokens[k].kind == "id" and tokens[k - 1].text == "type":
+            return True
+        opener = _find_enclosing_opener(tokens, brace_idx)
+        if opener is not None and tokens[opener].text == "<":
+            return True
+        return False
+    # Colon before `{`: return type, variable/param/class-field type annotation, or nested type property
+    if prev == ":":
+        if brace_idx >= 2 and tokens[brace_idx - 2].text == ")":
+            # `function f(): { durationMs: 120 }` vs ternary `cond ? fn() : { atMs: 120 }`
+            return not _is_ternary_before_paren(tokens, brace_idx - 2)
+        id_idx = brace_idx - 2
+        if id_idx >= 0 and tokens[id_idx].text in ("?", "!"):
+            id_idx -= 1
+        if id_idx >= 0 and tokens[id_idx].kind in ("id", "str"):
+            if id_idx >= 1 and tokens[id_idx - 1].text in _BINDING_MODIFIERS:
+                return True
+            if id_idx >= 1 and tokens[id_idx - 1].text == "(":
+                return True
+            if id_idx >= 1 and tokens[id_idx - 1].text in ("{", ",", ";"):
+                opener = _find_enclosing_opener(tokens, id_idx)
+                if opener is None:
+                    return False
+                if tokens[opener].text == "(":
+                    return True
+                if tokens[opener].text == "{":
+                    if _is_keyword_header_brace(tokens, opener, "class"):
+                        return True
+                    return _brace_is_ts_type(tokens, opener, recursion_depth + 1)
+        return False
+    # Interface body: `interface A { ... }`, `interface B extends A { ... }`
+    if _is_keyword_header_brace(tokens, brace_idx, "interface"):
+        return True
+    return False
+
+
 def _in_ts_type_context(tokens: list[_Tok], brace_or_comma_idx: int) -> bool:
-    """Heuristic: true if the enclosing `{` immediately follows `interface Name`, `type Name =`, or `: `."""
+    """True if the enclosing `{` opens a TypeScript type literal or interface rather than a runtime object literal."""
     depth = 0
     j = brace_or_comma_idx
     steps = 0
@@ -653,40 +881,101 @@ def _in_ts_type_context(tokens: list[_Tok], brace_or_comma_idx: int) -> bool:
             depth += 1
         elif t == "{":
             if depth == 0:
-                if j >= 1 and tokens[j - 1].text == ":":
-                    # `foo: { atMs: 120 }` could be a nested object value OR a type annotation `const x: { atMs: 120 } = ...`.
-                    # Check if a `type`/`interface` keyword or `const/let/var <id>:` precedes it.
-                    if j >= 3 and tokens[j - 2].kind == "id" and tokens[j - 3].text in ("const", "let", "var", "(", ","):
-                        return True
-                    return False
-                if j >= 2 and tokens[j - 1].text == "=" and j >= 4 and tokens[j - 3].text == "type":
-                    return True
-                if j >= 2 and tokens[j - 2].text == "interface":
-                    return True
-                return False
+                return _brace_is_ts_type(tokens, j)
             depth -= 1
         j -= 1
         steps += 1
     return False
 
 
+_EXPECT_DISALLOWED_KEYWORDS = frozenset({
+    "in", "instanceof", "typeof", "void", "delete", "await", "yield", "return", "throw", "case",
+})
+
+
 def _expect_subject_name(subj: list[_Tok]) -> str | None:
     if not subj:
         return None
-    # Strip trailing non-null `!` or wrapping parens
-    end = len(subj)
-    while end > 0 and subj[end - 1].text == "!":
-        end -= 1
-    if end == 0:
+    # Slice to first argument only (up to top-level `,`, e.g. `expect(x.durationMs, "msg").toBe(180)`).
+    arg0: list[_Tok] = []
+    depth = 0
+    for tok in subj:
+        if tok.text in ("(", "[", "{"):
+            depth += 1
+        elif tok.text in (")", "]", "}"):
+            depth = max(0, depth - 1)
+        elif tok.text == "," and depth == 0:
+            break
+        arg0.append(tok)
+    if not arg0:
         return None
-    last = subj[end - 1]
-    if last.kind != "id":
+
+    # Unwrap outer grouping parens, trailing `!`, and top-level `as`/`satisfies` casts (mirroring unwrapChain).
+    changed = True
+    while changed and arg0:
+        changed = False
+        while arg0 and arg0[-1].text == "!":
+            arg0.pop()
+            changed = True
+        if len(arg0) >= 2 and arg0[0].text == "(" and arg0[-1].text == ")":
+            d = 0
+            matches_end = True
+            for idx_p, tok in enumerate(arg0):
+                if tok.text == "(":
+                    d += 1
+                elif tok.text == ")":
+                    d -= 1
+                    if d == 0 and idx_p < len(arg0) - 1:
+                        matches_end = False
+                        break
+            if matches_end and d == 0:
+                arg0 = arg0[1:-1]
+                changed = True
+        d = 0
+        for idx_c, tok in enumerate(arg0):
+            if tok.text in ("(", "[", "{"):
+                d += 1
+            elif tok.text in (")", "]", "}"):
+                d = max(0, d - 1)
+            elif d == 0 and tok.kind == "id" and tok.text in ("as", "satisfies"):
+                arg0 = arg0[:idx_c]
+                changed = True
+                break
+
+    if not arg0:
         return None
-    if end == 1:
+    last = arg0[-1]
+    if last.kind != "id" or last.text in _EXPECT_DISALLOWED_KEYWORDS:
+        return None
+    if len(arg0) == 1:
         return last.text
-    if end >= 2 and subj[end - 2].text in (".", "?."):
-        return last.text
-    return None
+    if len(arg0) < 3 or arg0[-2].text not in (".", "?."):
+        return None
+    # Verify the whole subject is a single member-access/postfix chain with no top-level binary/unary/ternary ops
+    # (so `expect(a.end - b.startMs).toBe(120)` is NOT flagged, while `expect(getFoo(a - b).durationMs).toBe(180)` IS).
+    d = 0
+    for tok in arg0[:-2]:
+        if tok.text in ("(", "["):
+            d += 1
+            continue
+        if tok.text in (")", "]"):
+            if d == 0:
+                return None
+            d -= 1
+            continue
+        if d > 0:
+            continue
+        if tok.kind == "id":
+            if tok.text in _EXPECT_DISALLOWED_KEYWORDS:
+                return None
+        elif tok.kind == "punct":
+            if tok.text not in (".", "?.", "!"):
+                return None
+        else:
+            return None
+    if d != 0:
+        return None
+    return last.text
 
 
 def _is_allowed_line(lines: list[str], line_no: int) -> bool:
@@ -698,25 +987,82 @@ def _is_allowed_line(lines: list[str], line_no: int) -> bool:
     return False
 
 
+def _jsx_text_motion_at(
+    source: str,
+    tokens: list[_Tok],
+    i: int,
+    lines: list[str],
+    scale: MotionScale,
+) -> str | None:
+    """Detect motion-scale time literals in JSXText (e.g. `<p>waits 180 ms</p>` or `<span>120ms</span>`)."""
+    tok = tokens[i]
+    if tok.kind != "num" or tok.num is None or i + 1 >= len(tokens):
+        return None
+    nxt = tokens[i + 1]
+    if nxt.kind != "id" or nxt.text not in ("ms", "s") or nxt.line != tok.line:
+        return None
+    gap = source[tok.end:nxt.start]
+    if gap not in ("", " "):
+        return None
+    if tok.start > 0 and source[tok.start - 1] in ".-$_" or (tok.start > 0 and source[tok.start - 1].isalnum()):
+        return None
+    ms = tok.num * (1000.0 if nxt.text == "s" else 1.0)
+    if round(ms, 3) not in scale.ms:
+        return None
+    raw_span = source[tok.start:nxt.end]
+    # Respect `var(--cmux-{motion,ease,spinner}-*, <fallback>)` in JSXText just like string literals.
+    line_start = source.rfind("\n", 0, tok.start) + 1
+    line_end = source.find("\n", nxt.end)
+    line_text = source[line_start:] if line_end == -1 else source[line_start:line_end]
+    col_start = tok.start - line_start
+    col_end = nxt.end - line_start
+    for fb in SCALE_FALLBACK.finditer(line_text):
+        if fb.start() <= col_start and col_end <= fb.end():
+            return None
+    return raw_span
+
+
 def scan_script_motion_literals(rel: str, source: str, scale: MotionScale) -> list[MotionFinding]:
     """Return every `motion-literal` finding in one TS/TSX file, mirroring `scriptMotionFindings()`."""
     if not _may_have_script_motion(source, scale):
         return []
     tokens = _tokenize_ts(source)
     lines = source.splitlines()
+    is_tsx = rel.endswith(".tsx")
     findings: list[MotionFinding] = []
     for i, tok in enumerate(tokens):
         if tok.kind in ("str", "tpl"):
             for value in motion_literals_in_text(tok.text, scale):
                 if not _is_allowed_line(lines, tok.line):
                     findings.append(MotionFinding(file=rel, line=tok.line, property="string", value=value))
-        elif tok.kind == "num" and tok.num is not None and tok.num in scale.ms:
-            name = _binding_name_for_number(tokens, i)
-            if name and MS_NAME.search(name):
-                if not _is_allowed_line(lines, tok.line):
-                    findings.append(
-                        MotionFinding(file=rel, line=tok.line, property="number", value=_fmt_num(tok.num))
-                    )
+        elif tok.kind == "num" and tok.num is not None:
+            if is_tsx:
+                jsx_val = _jsx_text_motion_at(source, tokens, i, lines, scale)
+                if jsx_val is not None:
+                    if not _is_allowed_line(lines, tok.line):
+                        findings.append(MotionFinding(file=rel, line=tok.line, property="string", value=jsx_val))
+                    continue
+            if tok.num in scale.ms:
+                name = _binding_name_for_number(tokens, i)
+                if name and MS_NAME.search(name):
+                    if not _is_allowed_line(lines, tok.line):
+                        findings.append(
+                            MotionFinding(file=rel, line=tok.line, property="number", value=_fmt_num(tok.num))
+                        )
+        elif (
+            is_tsx
+            and tok.kind == "id"
+            and tok.text == "cubic"
+            and i + 3 < len(tokens)
+            and tokens[i + 1].text == "-"
+            and tokens[i + 2].text == "bezier"
+            and tokens[i + 3].text == "("
+        ):
+            m = scale.curve.match(source, tok.start)
+            if m and not _is_allowed_line(lines, tok.line):
+                findings.append(
+                    MotionFinding(file=rel, line=tok.line, property="string", value=re.sub(r"\s+", " ", m.group(0)))
+                )
     return findings
 
 

@@ -2,8 +2,11 @@
 """Tests for fast diff-scoped webviews motion-literal detection in prepush-gate.py & preflight.py."""
 from __future__ import annotations
 
+import importlib.util
+import os
 import subprocess
 import sys
+from unittest import mock
 import tempfile
 import time
 import unittest
@@ -18,10 +21,12 @@ import webviews_motion_literals as wml  # noqa: E402
 
 
 def _git(repo: Path, *args: str) -> str:
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     proc = subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
+        env=clean_env,
         check=True,
     )
     return proc.stdout.strip()
@@ -102,6 +107,131 @@ class WebviewsMotionLiteralsTests(unittest.TestCase):
         ]) + "\n"
         hits = wml.scan_script_motion_literals("webviews/src/clean.tsx", src, self.scale)
         self.assertEqual(hits, [])
+
+    def test_jsx_text_flags_without_motion_allow(self) -> None:
+        src = "const view = <div><h1>A turn's end</h1><p>waits 180 ms</p></div>;\n"
+        hits = wml.scan_script_motion_literals("webviews/src/copy.tsx", src, self.scale)
+        self.assertEqual([(h.line, h.property, h.value) for h in hits], [(1, "string", "180 ms")])
+
+    def test_jsx_closing_tags_not_misparsed_as_regex(self) -> None:
+        # Comment after closing tag must stay a comment (no FP).
+        fp_src = 'const a = <span>ok</span>; // "120ms"\n'
+        self.assertEqual(wml.scan_script_motion_literals("webviews/src/a.tsx", fp_src, self.scale), [])
+
+        # Live expression between closing tags must not be swallowed (no FN).
+        fn_src = "const b = <div><span>a</span> {bar({ atMs: 120 })} </div>;\n"
+        hits = wml.scan_script_motion_literals("webviews/src/b.tsx", fn_src, self.scale)
+        self.assertEqual([(h.line, h.property, h.value) for h in hits], [(1, "number", "120")])
+
+    def test_ts_type_contexts_vs_nested_object_literals(self) -> None:
+        # Type contexts at top of file, with generics, extends, return types, Readonly<...>, Record<...>, params.
+        type_only_cases = [
+            "type Config = { durationMs: 120 };\n",
+            "type Foo<T> = { durationMs: 120 };\n",
+            "interface B extends A { durationMs: 120 }\n",
+            "type X = Readonly<{ durationMs: 120 }>;\n",
+            "const x: Record<string, { durationMs: 120 }> = {};\n",
+            "function f(a: number, x: { durationMs: 120 }) { return a + x.durationMs; }\n",
+            "type Outer = { a: number; timing: { atMs: 120 } };\n",
+            "class C { cfg: { durationMs: 120 } | null = null; }\n",
+        ]
+        for case in type_only_cases:
+            with self.subTest(case=case.strip()):
+                self.assertEqual(wml.scan_script_motion_literals("webviews/src/types.ts", case, self.scale), [])
+
+        # Return type is ignored, runtime return value is flagged.
+        ret_src = "function f(): { durationMs: 120 } {\n  return { durationMs: 120 };\n}\n"
+        ret_hits = wml.scan_script_motion_literals("webviews/src/ret.ts", ret_src, self.scale)
+        self.assertEqual([(h.line, h.property, h.value) for h in ret_hits], [(2, "number", "120")])
+
+        # Nested object literal and ternary branch MUST be flagged (no FN).
+        nested_src = (
+            "const cfg = { a: 1, timing: { atMs: 120 } };\n"
+            "const picked = cond ? fn() : { atMs: 180 };\n"
+        )
+        nested_hits = wml.scan_script_motion_literals("webviews/src/obj.ts", nested_src, self.scale)
+        self.assertEqual(
+            [(h.line, h.property, h.value) for h in nested_hits],
+            [(1, "number", "120"), (2, "number", "180")],
+        )
+
+    def test_destructuring_alias_and_switch_case_not_misparsed(self) -> None:
+        clean_src = (
+            "function f({ delayMs: count = 120 }) { return count; }\n"
+            "switch (k) { case durationMs: count = 120; break; }\n"
+        )
+        self.assertEqual(wml.scan_script_motion_literals("webviews/src/switch.ts", clean_src, self.scale), [])
+
+        # Real assignment to durationMs inside switch case is still caught.
+        bad_src = "switch (k) { case other: durationMs = 120; break; }\n"
+        hits = wml.scan_script_motion_literals("webviews/src/switch_bad.ts", bad_src, self.scale)
+        self.assertEqual([(h.line, h.property, h.value) for h in hits], [(1, "number", "120")])
+
+    def test_expect_subject_binary_expr_vs_second_arg(self) -> None:
+        # Binary expression in expect() must not be flagged (no FP).
+        self.assertEqual(
+            wml.scan_script_motion_literals("webviews/test/a.test.ts", "expect(a.end - b.startMs).toBe(120);\n", self.scale),
+            [],
+        )
+        # Second diagnostic message argument and call-chain member subject MUST be flagged (no FN).
+        src = (
+            'expect(x.durationMs, "msg").toBe(180);\n'
+            "expect(getFoo(a - b).durationMs).toBe(120);\n"
+        )
+        hits = wml.scan_script_motion_literals("webviews/test/b.test.ts", src, self.scale)
+        self.assertEqual(
+            [(h.line, h.property, h.value) for h in hits],
+            [(1, "number", "180"), (2, "number", "120")],
+        )
+
+    def test_load_scale_from_invalid_json_falls_back_to_defaults(self) -> None:
+        fallback = wml.load_scale_from_text("{invalid json")
+        self.assertEqual(fallback.ms, wml.DEFAULT_SCALE_MS)
+        fallback_list = wml.load_scale_from_text("[]")
+        self.assertEqual(fallback_list.ms, wml.DEFAULT_SCALE_MS)
+
+    def test_prepush_gate_findings_have_line_independent_keys(self) -> None:
+        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate_mod", ROOT / "scripts/cmux-next/prepush-gate.py")
+        assert spec is not None and spec.loader is not None
+        pg = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pg)
+        with tempfile.TemporaryDirectory(prefix="prepush-motion-key-") as td:
+            repo = Path(td) / "repo"
+            repo.mkdir()
+            _git(repo, "init", "-q", "-b", "feat-cmux-next")
+            scale_text = (ROOT / wml.SCALE_JSON_REL).read_text(encoding="utf-8")
+            base = _commit(repo, {
+                wml.SCALE_JSON_REL: scale_text,
+                "webviews/src/a.ts": "export const ok = 1;\n",
+            }, "base")
+            head = _commit(repo, {
+                "webviews/src/a.ts": "export const ok = 1;\nexport const lagMs = 120;\n",
+            }, "add")
+            findings = pg.webviews_motion_literal_problems(repo, base, head, ROOT / "scripts/cmux-next")
+            self.assertEqual(len(findings), 1)
+            self.assertIsInstance(findings[0], pg.Finding)
+            self.assertEqual(findings[0].key, "webviews/src/a.ts\tnumber\t120")
+
+    def test_preflight_schedules_design_tokens_on_script_baseline_or_schema_edits(self) -> None:
+        for changed_file in (
+            "webviews/scripts/check-design-tokens.ts",
+            "webviews/scripts/design-tokens-baseline.jsonl",
+            "schemas/motion-scale/motion-scale.json",
+        ):
+            with self.subTest(changed_file=changed_file):
+                with mock.patch.object(preflight.shutil, "which", return_value="/usr/bin/bun"):
+                    tasks = preflight.plan_checks(
+                        repo=ROOT,
+                        base=None,
+                        changed=[changed_file],
+                        title=None,
+                        body=None,
+                        checker_path=None,
+                        run_subprocesses=True,
+                        timeout=15.0,
+                    )
+                task_ids = [tid for tid, _ in tasks]
+                self.assertIn("webviews:check:design-tokens", task_ids)
 
     def test_diff_reports_only_newly_added_hits(self) -> None:
         base = "const firstMs = 120;\n"

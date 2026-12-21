@@ -50,7 +50,14 @@ import {
 import { fillKind, glassContextRules, targetsRequiredGlass, type Block } from "./check-glass-never-opaque";
 import { isIconSelector } from "./check-icon-scale";
 import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
-import { designTokens, normalizePxMs, propertyFamily, tokenFor, type TokenFamily } from "./design-token-values";
+import {
+  designTokens,
+  GLOBAL_TOKEN_SHEETS,
+  normalizePxMs,
+  propertyFamily,
+  tokenFor,
+  type TokenFamily,
+} from "./design-token-values";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
@@ -1084,16 +1091,37 @@ export function scriptMotionFindings(rel: string, source: string, sharedAst?: Pa
   return findings;
 }
 
+function normalizeChangedPath(raw: string): string {
+  return raw
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/)+/, "");
+}
+
+function isExistingFile(candidate: string): boolean {
+  try {
+    return existsSync(candidate) && statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function resolveScopedFile(raw: string): string | undefined {
-  const candidates = [resolve(process.cwd(), raw), resolve(ROOT, raw), resolve(SRC, raw), resolve(ROOT, "..", raw)];
+  const norm = normalizeChangedPath(raw);
+  if (!norm) return undefined;
+  const candidates = norm.startsWith("webviews/")
+    ? [resolve(ROOT, norm.slice("webviews/".length)), resolve(ROOT, "..", norm), resolve(process.cwd(), norm)]
+    : [resolve(ROOT, norm), resolve(SRC, norm), resolve(process.cwd(), norm), resolve(ROOT, "..", norm)];
   for (const candidate of candidates) {
-    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    if (isExistingFile(candidate)) return candidate;
   }
   return undefined;
 }
 
 const GLOBAL_CHANGED_INPUTS = new Set([
   "schemas/motion-scale/motion-scale.json",
+  "webviews/package.json",
+  "webviews/bun.lock",
   "webviews/scripts/check-design-tokens.ts",
   "webviews/scripts/design-token-values.ts",
   "webviews/scripts/design-tokens-baseline.jsonl",
@@ -1101,35 +1129,62 @@ const GLOBAL_CHANGED_INPUTS = new Set([
   "webviews/scripts/check-icon-scale.ts",
   "webviews/scripts/oxcAst.ts",
   "webviews/scripts/ratchet-shrink.mjs",
-  "webviews/src/pages/shared/desktop.css",
+  ...GLOBAL_TOKEN_SHEETS.map((sheet) => `webviews/src/${sheet}`),
 ]);
-const CSS_CUSTOM_PROP_DEF = /(?:^|[;{}\n])\s*--[\w-]+\s*:/;
 
 /**
  * Under the fast gates (`CMUX_WEB_LINT_CHANGED_FILES`, matching `check-stable-ref-reads.mjs`),
  * scope PR checks to the changed files so untouched base-red sheets do not trigger false failures
- * or a full base re-run. Falls back to full scan (`undefined`) if any checker/baseline/schema/token
- * definition file changed.
+ * or a full base re-run. Falls back to full scan (`undefined`) if:
+ * - the list file is missing, a directory, or unreadable;
+ * - any checker, baseline, package/lockfile, schema, or global token sheet changed;
+ * - any file under `webviews/src/` or `webviews/test/` was deleted/renamed away (preserves
+ *   baseline shrink checks, `TOKEN_ONLY_FILES` checks, and deleted CSS sheets);
+ * - any `.css` file under `webviews/` changed (adding, editing, or removing a `--*:` custom
+ *   property can affect cross-sheet token-copy and glass resolution).
  */
 export function changedFilesFromEnv(listPath: string | undefined): string[] | undefined {
-  if (!listPath || !existsSync(listPath)) return undefined;
-  const repoPaths = readFileSync(listPath, "utf8")
-    .split("\n")
-    .map((line) => line.trim().replaceAll("\\", "/"))
-    .filter(Boolean);
+  if (!listPath) return undefined;
+  let rawText: string;
+  try {
+    rawText = readFileSync(listPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  const repoPaths = rawText.split("\n").map(normalizeChangedPath).filter(Boolean);
   if (repoPaths.some((file) => GLOBAL_CHANGED_INPUTS.has(file))) return undefined;
   const resolved: string[] = [];
   const seen = new Set<string>();
   for (const rel of repoPaths) {
     if (!rel.startsWith("webviews/")) continue;
-    const abs = resolveScopedFile(rel.slice("webviews/".length));
-    if (!abs || seen.has(abs)) continue;
-    // A CSS sheet that defines custom properties can change cross-sheet token-copy or glass resolution.
-    if (abs.endsWith(".css") && CSS_CUSTOM_PROP_DEF.test(readFileSync(abs, "utf8"))) return undefined;
+    const subRel = rel.slice("webviews/".length);
+    const abs = resolve(ROOT, subRel);
+    if (!isInDir(abs, ROOT)) return undefined;
+    // Any changed CSS sheet can add, edit, or remove custom properties or glass context rules.
+    if (rel.endsWith(".css")) return undefined;
+    const isCheckedTree = rel.startsWith("webviews/src/") || rel.startsWith("webviews/test/");
+    if (!isExistingFile(abs)) {
+      // A deleted or renamed-away file in src/ or test/ must run a full scan for baseline shrink & token-only checks.
+      if (isCheckedTree) return undefined;
+      continue;
+    }
+    if (!isCheckedTree || seen.has(abs)) continue;
     seen.add(abs);
     resolved.push(abs);
   }
   return resolved;
+}
+
+/** Resolve effective scoped files for CLI flags + env var (`--fix` and `--update-baseline` always ignore the env var). */
+export function resolveScopedFilesForCli(
+  cliArgs: readonly string[],
+  envListPath: string | undefined,
+): { explicitScoped: string[] | undefined; scopedFiles: string[] | undefined; updateBaseline: boolean; fix: boolean } {
+  const fix = cliArgs.includes("--fix");
+  const updateBaseline = cliArgs.includes("--update-baseline");
+  const explicitScoped = parseScopedFiles(cliArgs);
+  const scopedFiles = fix || updateBaseline ? undefined : (explicitScoped ?? changedFilesFromEnv(envListPath));
+  return { explicitScoped, scopedFiles, updateBaseline, fix };
 }
 
 /** Parse `--files <path...>` or `--files=a,b` from CLI args; returns undefined when not in scoped mode. */
@@ -1766,10 +1821,10 @@ if (
   fixAll();
 } else if (import.meta.main) {
   const cliArgs = process.argv.slice(2);
-  const explicitScoped = parseScopedFiles(cliArgs);
-  const updateBaseline = cliArgs.includes("--update-baseline");
-  const scopedFiles =
-    explicitScoped ?? (updateBaseline ? undefined : changedFilesFromEnv(process.env.CMUX_WEB_LINT_CHANGED_FILES));
+  const { explicitScoped, scopedFiles, updateBaseline } = resolveScopedFilesForCli(
+    cliArgs,
+    process.env.CMUX_WEB_LINT_CHANGED_FILES,
+  );
   if (explicitScoped !== undefined && updateBaseline) {
     console.error("Cannot combine --files with --update-baseline; update baselines on the full tree.");
     process.exitCode = 1;

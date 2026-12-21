@@ -3412,7 +3412,7 @@ def load_webviews_motion_literals(trusted_scripts: Path | None):
 
 def webviews_motion_literal_problems(repo: Path, base: str, head: str,
                                      trusted_scripts: Path | None = None,
-                                     restrict: set[str] | None = None) -> list[str]:
+                                     restrict: set[str] | None = None) -> list[Finding]:
     """`file:line: motion-literal (...) value` for each new hand-typed motion-scale literal BASE..HEAD adds in
     webviews/src or webviews/test TS/TSX files. Git objects only, <50 ms, zero node_modules dependency."""
     names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=("webviews/src/", "webviews/test/"))
@@ -3426,7 +3426,7 @@ def webviews_motion_literal_problems(repo: Path, base: str, head: str,
         return []
     scale_blob = blob_at(repo, head, wml.SCALE_JSON_REL) or blob_at(repo, base, wml.SCALE_JSON_REL)
     scale = wml.load_scale_from_text(scale_blob.decode("utf-8", "replace") if scale_blob else None)
-    found: list[str] = []
+    found: list[Finding] = []
     for path in files:
         head_blob = blob_at(repo, head, path)
         if head_blob is None:
@@ -3438,7 +3438,7 @@ def webviews_motion_literal_problems(repo: Path, base: str, head: str,
             base_blob.decode("utf-8", "replace") if base_blob is not None else None,
             scale,
         )
-        found.extend(hit.format() for hit in hits)
+        found.extend(Finding(hit.format(), "\t".join(hit.key())) for hit in hits)
     return found
 
 
