@@ -94,8 +94,17 @@ struct RemoteLayerPaneAttentionTests {
     }
 
     @Test func aHelpersRowAddsTheBadgesOfItsTabs() {
-        let badges = RemoteLayerPanes.badgesByPath([("/A.app/a", 2), ("/B.app/b", 0), ("/A.app/a", 3), (nil, 9)])
+        let badges = RemoteLayerPanes.badgesByPath([("/A.app/a", nil, 2), ("/B.app/b", nil, 0), ("/A.app/a", nil, 3), (nil, nil, 9)])
         #expect(badges == ["/A.app/a": 5])
+    }
+
+    /// One version 2 process shows its helper badge on every tab: Settings counts it once, not once per tab.
+    @Test func tabsOfOneSharedProcessCountItsBadgeOnce() {
+        let first = NSObject(), second = NSObject()
+        let shared = ObjectIdentifier(first), other = ObjectIdentifier(second)
+        let badges = RemoteLayerPanes.badgesByPath([("/A.app/a", shared, 3), ("/A.app/a", shared, 3), ("/A.app/a", shared, 1),
+                                                     ("/A.app/a", other, 2), ("/A.app/a", nil, 4)])
+        #expect(badges == ["/A.app/a": 9])
     }
 
     @Test func theOpenableRowsCarryTheirBadge() async throws {

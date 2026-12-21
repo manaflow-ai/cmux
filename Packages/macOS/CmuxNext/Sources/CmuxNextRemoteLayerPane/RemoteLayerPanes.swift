@@ -181,16 +181,27 @@ public final class RemoteLayerPanes {
 
     /// The badges of all tabs, added per helper path (``RemoteLayerBadges``): again after each change or close.
     func countBadges() {
-        badges.byPath = Self.badgesByPath(sessions.values.map { ($0.source?.launchPath, $0.badge) })
+        badges.byPath = Self.badgesByPath(sessions.values.map { ($0.source?.launchPath, $0.runtime.map(ObjectIdentifier.init), $0.badge) })
     }
 
-    /// The badges per helper path, each tab's added; a helper reached by its socket (no path) and a 0 count have no row.
-    nonisolated static func badgesByPath(_ tabs: [(path: String?, badge: Int)]) -> [String: Int] {
-        tabs.reduce(into: [:]) { sums, tab in
-            guard let path = tab.path, tab.badge > 0 else { return }
-            sums[path, default: 0] += tab.badge
+    /// The badges per helper path; a helper reached by its socket (no path) and a 0 count have no row. Tabs sharing one
+    /// helper process (a version 2 runtime) show that helper's badge on each, so they count once, at their largest;
+    /// separate processes of the same helper are added.
+    nonisolated static func badgesByPath(_ tabs: [(path: String?, process: ObjectIdentifier?, badge: Int)]) -> [String: Int] {
+        var shared: [ObjectIdentifier: (path: String, badge: Int)] = [:]
+        var sums: [String: Int] = [:]
+        for tab in tabs {
+            guard let path = tab.path, tab.badge > 0 else { continue }
+            if let process = tab.process {
+                shared[process] = (path, max(shared[process]?.badge ?? 0, tab.badge))
+            } else {
+                sums[path, default: 0] += tab.badge
+            }
         }
+        for (path, badge) in shared.values { sums[path, default: 0] += badge }
+        return sums
     }
+}
 
     public func route(for key: String) -> String? { (sessions[key]?.source ?? pending[key]?.source)?.route }
 
