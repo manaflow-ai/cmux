@@ -3,6 +3,7 @@
 import CmuxMobileDesign
 import CmuxMobileModel
 import CoreText
+import SwiftUI
 import UIKit
 
 /// The phone's look for the Metal Workspaces list: each item drawn as today's SwiftUI cell draws it, from the
@@ -16,7 +17,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     }
 
     /// The fonts and the scaled metrics of one Dynamic Type size.
-    struct Type {
+    struct Typography {
         var body, bodySemibold, footnote, footnoteSemibold, footnoteDigits, subheadline, subheadlineSemibold: UIFont
         /// The status gutter (32 pt at Large), the Needs You disc (10) and the done disc (8).
         var gutter, needsYouDisc, doneDisc: CGFloat
@@ -25,7 +26,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     private let palettes: [Int: Palette]
     private let lock = NSLock()
-    private var types: [String: Type] = [:]
+    private var types: [String: Typography] = [:]
     private var symbolSizes: [ListSymbol: (size: CGSize, baseline: CGFloat)] = [:]
     /// Group headers drawn as the drop's target while a drag hovers inside their group (`emphasize`).
     private var emphasized: Set<String> = []
@@ -61,7 +62,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     }
 
     /// The fonts and metrics at a content size category (`ListAppearance.contentSizeCategory`).
-    func type(_ category: String) -> Type {
+    func type(_ category: String) -> Typography {
         lock.lock()
         defer { lock.unlock() }
         if let known = types[category] { return known }
@@ -70,7 +71,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         func font(_ style: UIFont.TextStyle) -> UIFont { UIFont.preferredFont(forTextStyle: style, compatibleWith: traits) }
         let body = font(.body), footnote = font(.footnote), subheadline = font(.subheadline)
         let dynamic = DynamicTypeSize(size) ?? .large
-        let made = Type(
+        let made = Typography(
             body: body, bodySemibold: .systemFont(ofSize: body.pointSize, weight: .semibold),
             footnote: footnote, footnoteSemibold: .systemFont(ofSize: footnote.pointSize, weight: .semibold),
             footnoteDigits: .monospacedDigitSystemFont(ofSize: footnote.pointSize, weight: .regular),
@@ -91,7 +92,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         let configuration = UIImage.SymbolConfiguration(pointSize: symbol.pointSize, weight: weight)
         let image = UIImage(systemName: symbol.name, withConfiguration: configuration)
         let metrics = (size: image?.size ?? CGSize(width: symbol.pointSize, height: symbol.pointSize),
-                       baseline: image.map { $0.hasBaseline ? $0.baselineOffsetFromBottom ?? 0 : 0 } ?? 0)
+                       baseline: image?.baselineOffsetFromBottom ?? 0)
         lock.lock()
         symbolSizes[symbol] = metrics
         lock.unlock()
@@ -187,12 +188,12 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     /// A row's height at a non-accessibility size: the cell's 10 pt margins around the name line and line 2
     /// (3 pt apart), at least 40 pt with line 2 and 32 without (`WorkspaceRow`'s `minHeight` frame).
-    static func rowHeight(_ type: Type, showsLine: Bool) -> CGFloat {
+    static func rowHeight(_ type: Typography, showsLine: Bool) -> CGFloat {
         let content = type.body.lineHeight + (showsLine ? 3 + type.subheadline.lineHeight : 0)
         return 20 + max(content, showsLine ? 40 : 32)
     }
 
-    private func layoutRow(_ row: WorkspacesMetalRow, top: CGFloat, type: Type, palette: Palette,
+    private func layoutRow(_ row: WorkspacesMetalRow, top: CGFloat, type: Typography, palette: Palette,
                            builder: inout ListDisplayBuilder) -> CGFloat {
         let context = builder.context
         let width = context.width
@@ -332,7 +333,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     }
 
     /// Line 2 as one attributed run: the lead in the primary ink and semibold, " · ", the rest in label2.
-    private func statusAttributed(_ row: WorkspacesMetalRow, type: Type, palette: Palette) -> NSAttributedString? {
+    private func statusAttributed(_ row: WorkspacesMetalRow, type: Typography, palette: Palette) -> NSAttributedString? {
         guard row.showsLine else { return nil }
         let text = NSMutableAttributedString()
         let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
@@ -391,7 +392,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     // MARK: Headers
 
-    private func layoutGroup(_ group: WorkspacesMetalGroup, id: String, top: CGFloat, type: Type, palette: Palette,
+    private func layoutGroup(_ group: WorkspacesMetalGroup, id: String, top: CGFloat, type: Typography, palette: Palette,
                              builder: inout ListDisplayBuilder) -> CGFloat {
         let context = builder.context
         let trailing = context.width - 20
@@ -425,7 +426,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         return height
     }
 
-    private func layoutFolder(name: String, count: Int, top: CGFloat, type: Type, palette: Palette,
+    private func layoutFolder(name: String, count: Int, top: CGFloat, type: Typography, palette: Palette,
                               builder: inout ListDisplayBuilder) -> CGFloat {
         let trailing = builder.context.width - 20
         let line = type.footnote.lineHeight

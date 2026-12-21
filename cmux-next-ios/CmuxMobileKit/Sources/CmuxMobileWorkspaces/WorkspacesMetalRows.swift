@@ -242,7 +242,7 @@ enum WorkspacesMetalActionName {
     static let deleteGroup = "Delete Group"
 
     /// `WorkspaceListRow`'s `.accessibilityActions`, in its order.
-    static func rowActions(_ model: WorkspaceRowModel) -> [String] {
+    @MainActor static func rowActions(_ model: WorkspaceRowModel) -> [String] {
         guard model.canManage else { return [] }
         let ws = model.workspace
         var names: [String] = []
