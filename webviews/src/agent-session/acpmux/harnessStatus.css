@@ -154,6 +154,12 @@
   user-select: text;
 }
 
+/* A single line can hide the model windows after the account limits. */
+.acpmux-harness-status__value[data-usage-limits] .acpmux-harness-status__value-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .acpmux-harness-status__copy-feedback {
   color: var(--agent-muted);
   font-size: var(--text-caption);

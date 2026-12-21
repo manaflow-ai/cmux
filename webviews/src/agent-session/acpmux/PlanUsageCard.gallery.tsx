@@ -27,6 +27,7 @@ const claudeNearCap: AcpmuxUsageLimits = {
     { id: "session", usedPercent: 96, resetsAt: seconds + 40 * 60 },
     { id: "weekly", usedPercent: 63, resetsAt: seconds + 4 * 86_400 },
     { id: "weekly_opus", usedPercent: 88, resetsAt: seconds + 4 * 86_400 },
+    { id: "weekly_fable", usedPercent: 47, resetsAt: seconds + 4 * 86_400 },
   ],
 };
 const codex: AcpmuxUsageLimits = {
@@ -158,7 +159,7 @@ export default componentEntry<Props>({
       ]),
     ),
     "claude-bars-near-cap": {
-      note: "Near the cap: three windows (the Opus week too); the 5-hour one resets within the hour. The ring draws the 96% one.",
+      note: "Near the cap: four windows (the Opus and Fable weeks too); the 5-hour one resets within the hour. The ring draws the 96% one.",
       props: { limits: claudeNearCap, family: "claude", look: "claude-bars" },
     },
     "pace-under": {

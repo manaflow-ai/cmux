@@ -1304,7 +1304,7 @@ export type AcpmuxContextBreakdown = {
 };
 
 /// A chat's plan usage limits from acpmux (claude_stdio `usage_limits`): `id` is `session` (5 hours),
-/// `weekly`, `weekly_opus`, `weekly_sonnet` (Codex: minutes like `60m`, or slot `primary`); `usedPercent` 0-100;
+/// `weekly`, `weekly_opus`, `weekly_sonnet`, `weekly_fable` (Codex: minutes like `60m`, or slot `primary`); `usedPercent` 0-100;
 /// `resetsAt` unix seconds, only if the harness said; `windowMins` when Codex named it. `plan` (Codex
 /// `planType`) and `credits` (balance or unlimited) only when reported; Claude Code gives neither.
 export type AcpmuxUsageLimits = {

@@ -1015,7 +1015,7 @@ impl Hub {
             };
             let attempt = done + 1;
             let now = super::now_ms();
-            let limits = session.read_meta(|m| m.usage_limits.clone());
+            let limits = session.recovery_usage_limits();
             let reset = reset_hint::reset_at(&error, limits.as_ref(), now);
             let reset = jittered_reset(reason, reset, now, &format!("{}#{index}", session.id))
                 .max(not_before);

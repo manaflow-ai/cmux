@@ -96,7 +96,7 @@ struct SessionInfoScreen: View {
     @ViewBuilder private var context: some View {
         if case .loaded(let details) = details {
             Section(details.status.harness) {
-                ForEach(details.status.fields.filter { ["Model", "Effort", "Context", "Usage limits", "Version"].contains($0.label) }) { field in
+                ForEach(details.status.fields.filter { ["Model", "Effort", "Context", AgentSessionStatus.usageLimitsLabel, "Version"].contains($0.label) }) { field in
                     row(field.label, field.value, id: "status.\(field.label)")
                 }
             }
@@ -187,7 +187,7 @@ struct SessionInfoScreen: View {
             LabeledContent(String(localized: String.LocalizationValue(label))) {
                 Text(copied == id ? String(localized: "Copied") : (shown ?? String(localized: "Not reported")))
                     .multilineTextAlignment(.trailing)
-                    .lineLimit(3)
+                    .lineLimit(label == AgentSessionStatus.usageLimitsLabel ? nil : 3)
             }
         }
         .tint(.primary)

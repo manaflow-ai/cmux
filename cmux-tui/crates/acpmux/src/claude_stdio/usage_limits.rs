@@ -23,6 +23,7 @@ const WINDOWS: &[(&str, &str)] = &[
     ("seven_day", "weekly"),
     ("seven_day_opus", "weekly_opus"),
     ("seven_day_sonnet", "weekly_sonnet"),
+    ("seven_day_fable", "weekly_fable"),
 ];
 
 fn window_id(claude: &str) -> Option<&'static str> {
@@ -43,8 +44,11 @@ fn window(id: &str, utilization: Option<&Value>, resets_at: Option<&Value>) -> O
 }
 
 /// The windows one `rate_limit_info` reports, by id: the limiting window it
-/// names (`rateLimitType` with `utilization`), then each of `unifiedWindows`,
-/// which wins for a window both name. Empty for anything malformed.
+/// names, the unified windows and the model scopes. When two of them read the
+/// same window, the later one wins: `unifiedWindows` over the limiting window,
+/// and a valid `usageScopes` Fable reading (`claimed` before `others`) over
+/// `unifiedWindows.seven_day_fable`, as the scope is the one Claude Code counts
+/// this request against. An invalid scope reading leaves the unified one.
 pub(super) fn usage_windows(info: &Value) -> BTreeMap<&'static str, Value> {
     let mut found = BTreeMap::new();
     if let Some(id) = info.get("rateLimitType").and_then(Value::as_str).and_then(window_id)
@@ -57,6 +61,23 @@ pub(super) fn usage_windows(info: &Value) -> BTreeMap<&'static str, Value> {
             && let Some(w) = window(id, w.get("utilization"), w.get("resetsAt"))
         {
             found.insert(id, w);
+        }
+    }
+    // Claude Code also reports model-specific limits separately from unifiedWindows.
+    // The current request can count towards Fable (claimed) or another model (others).
+    // Never infer the bucket from the session's selected model or overall utilization.
+    if let Some(scopes) = info.get("usageScopes") {
+        let claimed =
+            scopes.get("claimed").and_then(|w| Some((w.get("usage_scope")?.as_str()?, w)));
+        let others = scopes.get("others").and_then(Value::as_object).into_iter().flatten();
+        for (scope, reading) in claimed.into_iter().chain(others.map(|(k, w)| (k.as_str(), w))) {
+            if scope.eq_ignore_ascii_case("fable")
+                && let Some(w) =
+                    window("weekly_fable", reading.get("utilization"), reading.get("resets_at"))
+            {
+                found.insert("weekly_fable", w);
+                break;
+            }
         }
     }
     found

@@ -54,6 +54,8 @@ function windowName(id: string, t: Translate): string {
       return t("status.usageLimit.weeklyOpus");
     case "weekly_sonnet":
       return t("status.usageLimit.weeklySonnet");
+    case "weekly_fable":
+      return t("status.usageLimit.weeklyFable");
     default:
       return id;
   }
@@ -122,6 +124,8 @@ export function planWindowName(limit: LimitWindow, t: Translate): string {
       return t("planUsage.window.weeklyOpus");
     case "weekly_sonnet":
       return t("planUsage.window.weeklySonnet");
+    case "weekly_fable":
+      return t("planUsage.window.weeklyFable");
   }
   const minutes = limit.windowMins;
   if (minutes === undefined) return t("planUsage.window.other");

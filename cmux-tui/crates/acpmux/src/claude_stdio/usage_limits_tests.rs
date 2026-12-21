@@ -34,6 +34,7 @@ async fn a_rate_limit_event_names_each_window_in_percent() {
             "unifiedWindows": {
                 "five_hour": {"utilization": 0.07, "resetsAt": 1_789_000_000},
                 "seven_day": {"utilization": 0.4, "resetsAt": 1_790_500_000},
+                "seven_day_fable": {"utilization": 0.123, "resetsAt": 1_790_600_000},
                 "seven_day_overage_included": {"utilization": 0.1, "resetsAt": 1_790_500_000},
             },
             "isUsingOverage": false,
@@ -45,8 +46,78 @@ async fn a_rate_limit_event_names_each_window_in_percent() {
         vec![json!({"windows": [
             {"id": "session", "usedPercent": 7.0, "resetsAt": 1_789_000_000},
             {"id": "weekly", "usedPercent": 40.0, "resetsAt": 1_790_500_000},
+            {"id": "weekly_fable", "usedPercent": 12.3, "resetsAt": 1_790_600_000},
             {"id": "weekly_opus", "usedPercent": 81.5, "resetsAt": 1_790_000_000},
         ]})]
+    );
+}
+
+#[tokio::test]
+async fn fable_usage_follows_the_scope_across_model_switches() {
+    let t = Translator::new("acp-1".into(), "default", "opus", "default");
+    let got = limits(
+        &t,
+        event(json!({
+            "unifiedWindows": {"seven_day": {"utilization": 0.21}},
+            "usageScopes": {
+                "claimed": {"usage_scope": "opus", "utilization": 0.7},
+                "others": {"fable": {"utilization": 0.375, "resets_at": 2_000}}
+            }
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [
+            {"id": "weekly", "usedPercent": 21.0},
+            {"id": "weekly_fable", "usedPercent": 37.5, "resetsAt": 2_000},
+        ]})]
+    );
+    let got = limits(
+        &t,
+        event(json!({
+            "usageScopes": {"claimed": {"usage_scope": "fable", "utilization": 1.1}, "others": {}}
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [
+            {"id": "weekly", "usedPercent": 21.0},
+            {"id": "weekly_fable", "usedPercent": 100.0},
+        ]})]
+    );
+}
+
+#[tokio::test]
+async fn the_fable_scope_reading_wins_over_the_unified_fable_window() {
+    let unified = json!({"seven_day_fable": {"utilization": 0.2, "resetsAt": 1_000}});
+    let t = Translator::new("acp-1".into(), "default", "fable", "default");
+    let got = limits(
+        &t,
+        event(json!({
+            "unifiedWindows": unified,
+            "usageScopes": {"claimed": {"usage_scope": "fable", "utilization": 0.9, "resets_at": 1_500}}
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [{"id": "weekly_fable", "usedPercent": 90.0, "resetsAt": 1_500}]})]
+    );
+    // A scope reading without a usable utilization leaves the unified window.
+    let t = Translator::new("acp-1".into(), "default", "fable", "default");
+    let got = limits(
+        &t,
+        event(json!({
+            "unifiedWindows": unified,
+            "usageScopes": {"others": {"fable": {"utilization": "most"}}}
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [{"id": "weekly_fable", "usedPercent": 20.0, "resetsAt": 1_000}]})]
     );
 }
 
@@ -79,6 +150,8 @@ async fn a_malformed_or_overage_only_event_sends_nothing() {
     for line in [
         json!({"type": "rate_limit_event"}),
         event(json!("allowed")),
+        event(json!({"usageScopes": {"others": {"fable": {"utilization": "half"}}}})),
+        event(json!({"usageScopes": {"claimed": {"usage_scope": "other", "utilization": 0.8}}})),
         event(json!({"status": "allowed"})),
         event(json!({"status": "allowed", "rateLimitType": "five_hour"})),
         event(json!({"status": "allowed", "rateLimitType": "five_hour", "utilization": "half"})),
