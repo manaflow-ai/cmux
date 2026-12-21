@@ -169,6 +169,8 @@
     "CmuxTheme": {"layer": "core", "package": "Packages/Shared/CmuxTheme", "note": "theme values; core CmuxNextDesignTokens depends on it"},
     "CmuxTerminalSizing": {"layer": "core", "package": "Packages/Shared/CmuxTerminalSizing", "note": "pure terminal sizing math"},
     "CmuxVisibleRows": {"layer": "core", "package": "Packages/Shared/CmuxVisibleRows", "note": "the visible-rows work meter a list keeps (no AppKit, no UIKit)"},
+    "CmuxMetalListCore": {"layer": "core", "package": "Packages/Shared/CmuxMetalList", "note": "list bench fixtures, update script and record (Foundation, CoreText, CoreGraphics; no AppKit, UIKit or Metal)"},
+    "CmuxMetalList": {"layer": "ui", "package": "Packages/Shared/CmuxMetalList", "note": "the Metal list renderer and its NSView and UIView hosts (metal-sidebar prototype)"},
     "CmuxVisibleRowsTesting": {"layer": "core", "package": "Packages/Shared/CmuxVisibleRows", "note": "the visible-rows contract test helper and its baseline (test-only link)"},
     "CmuxSentryScrubbing": {"layer": "core", "package": "Packages/Shared/CmuxSentryTelemetry", "note": "pure report scrubber"},
     "CCmuxScreenKit": {"layer": "core", "package": "Packages/Shared/CmuxScreenKit", "note": "header-only C ABI of cmux-rd-core screen_kit"},
