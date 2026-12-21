@@ -192,8 +192,20 @@ struct AgentPaneMetalAgentTurnsTests {
             + "\n\n## Planning the layout\n\n- thought text r1\n\n--- end of message msg_v1 ---")
         // No Details when the words are the prompt as sent; with a msgId acpmux's envelope goes behind Details.
         #expect(!records.items.contains { $0.id == "u1-details" })
-        let wrapped = Self.turns([Self.agentMessage(text, msgID: "msg_v1")])
+        var wrapped = Self.turns([Self.agentMessage(text, msgID: "msg_v1")])
         #expect(wrapped.items.contains { $0.id == "u1-details" })
         #expect(wrapped.items.contains { $0.id == "u1-body" && $0.text == Array("## Planning the layout\n- thought text r1".utf8) })
+        // Opened, Details is the prompt as the agent got it in its own card, its top edge on the first line (verify
+        // cb5ef7b env-details: Metal ran the lines on from the Details line with no top edge); the error card under it
+        // keeps its fold's room.
+        _ = wrapped.toggle("u1")
+        _ = wrapped.toggle("u1-details")
+        document.setItems(wrapped.items)
+        let details = try #require(document.items.firstIndex { $0.id == "u1-details" })
+        let line = try #require(document.blocks.indices.first { Int(document.blocks[$0].item) == details && document.blocks[$0].kind == .toolLine })
+        #expect(document.laidBlock(line).block.rects.first.map { $0.corners & 3 == 3 } == true)
+        let card = try #require(wrapped.items.first { $0.id == "failure-3" })
+        #expect(MacAgentPaneMarks.plainTitle(card.title).split(separator: Character(MacAgentPaneMarks.field),
+                                                                omittingEmptySubsequences: false).dropFirst(4).first ?? "" == "")
     }
 }

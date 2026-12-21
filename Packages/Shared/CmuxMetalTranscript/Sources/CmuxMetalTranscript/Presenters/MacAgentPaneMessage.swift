@@ -91,7 +91,8 @@ extension MacAgentPanePresenter {
     /// 12/18 SF Mono muted, padded 8 and 12, the card's ring and radius) under the Details line, the card's edge. React
     /// stops the card at 240 and scrolls it; this draws every line. Under the card the error card keeps React's 26.
     func detailsLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let first = block.flags.contains(.firstInItem), last = block.flags.contains(.lastInItem)
+        // The item's first block is the Details line (its header): the card starts at the prompt's first line.
+        let first = block.kind == .toolLine && block.start == 0, last = block.flags.contains(.lastInItem)
         var builder = DisplayBuilder()
         if block.kind == .toolMore {
             builder.append("\(block.extra) more lines", font: code, color: MacColor.muted.index)
