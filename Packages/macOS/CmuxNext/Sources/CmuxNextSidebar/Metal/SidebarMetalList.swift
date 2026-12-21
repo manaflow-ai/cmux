@@ -1,0 +1,266 @@
+import AppKit
+import CmuxMetalList
+import CmuxNextCompat
+import CmuxNextDesign
+import QuartzCore
+
+/// The sidebar list drawn by one Metal view (`CMUX_METAL_LIST=1` or `sidebar.metalList`, `SidebarMetalSwitch`).
+///
+/// The list stays what it is: its layout (`SidebarListView.displayed`, from `SidebarModel` through `SidebarLayout`), its
+/// clicks, hover, menus, keys, rename, hover cards and its whole drag (planning, autoscroll, the document drop, the
+/// card) run as today on the list's own view, which keeps the top of the scroll view. What changes is who draws the
+/// rows and the group lines: a `MetalListView` under the clip, scrolled with it, one Metal row per layout row at the
+/// layout's own y, each drawn from its row view's own code (`SidebarMetalList+Draw`). The list realizes row views only
+/// for what a person touches (the hovered row's buttons, the selected row, a rename, the group editor, the stuck
+/// header; every row once an accessibility client reads the list), and those views draw nothing (`hideRowViews`): the
+/// lifted card, the rename field, the chat history, the drag gap and the reveal flash still draw on the list as today.
+@MainActor
+final class SidebarMetalList {
+    weak var list: SidebarListView?
+    let view: MetalListView
+    let canvas = SidebarMetalCanvas()
+    let shelf = SidebarMetalShelf()
+    let presenter: SidebarMetalPresenter
+    let images = SidebarMetalImages()
+    /// One configured row view per row class, the row the Metal list lays out now (`template(for:)`).
+    var templates: [ObjectIdentifier: SidebarRowView] = [:]
+    /// The group line view each line slice is drawn from.
+    let lineTemplate = GroupLineView()
+    /// Debug counters (the bench's counters).
+    var counters = Counters()
+
+    struct Counters {
+        var flushes = 0, rowsDrawn = 0, linesDrawn = 0, rects = 0, texts = 0, pictures = 0, spinners = 0, dropped = 0
+    }
+
+    /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
+    /// that set it goes on to set what goes with it (the suppressed rows, the selection), and the Metal list takes it
+    /// all at once before Core Animation commits the turn (`flushObserver`).
+    private var layoutDirty = false
+    /// The apply's own animation flag (`applied`); nil: a drag look, a fold or a patch, which animate.
+    private var pendingAnimated: Bool?
+    /// The rows' content may have changed with no change to their layout rows (a reload reads the model again).
+    private var contentDirty = false
+    private var statesDirty = false
+    private var changedRows: Set<SidebarRowKey> = []
+    /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
+    private(set) var realizesRows = false
+    private var hasRows = false
+    private var flushObserver: MainRunLoopObserver?
+    private var flushScheduled = false
+
+    init?(list: SidebarListView) {
+        let presenter = SidebarMetalPresenter()
+        guard let view = MetalListView(presenter: presenter, motion: SidebarMetalMotion.motion(in: list.window)) else { return nil }
+        self.list = list
+        self.view = view
+        self.presenter = presenter
+        presenter.owner = self
+        images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
+        view.accessibilityListLabel = Strings.sidebarLabel
+        view.autoresizingMask = [.width, .height]
+        canvas.addSubview(view)
+        shelf.alphaValue = 0
+        shelf.frame = .zero
+    }
+
+    // MARK: Switch
+
+    /// Attaches or detaches `list`'s Metal list to match the switch (`SidebarMetalSwitch`). Needs the list in its
+    /// scroll view; `SidebarTunablesWatch` runs it again when `sidebar.metalList` changes.
+    static func sync(_ list: SidebarListView) {
+        SidebarTunablesWatch.shared.metalLists.add(list)
+        let on = SidebarMetalSwitch.isOn() && list.enclosingScrollView != nil
+        if on, list.metal == nil, let made = SidebarMetalList(list: list) {
+            list.metal = made
+            made.attach(to: list)
+            list.realizeVisibleRows()
+        } else if !on, let made = list.metal {
+            made.detach(from: list)
+            list.metal = nil
+            list.realizeVisibleRows()
+            list.reload(animated: false)
+        }
+    }
+
+    /// Puts the Metal view under the list's clip and the templates' shelf in the list, and draws the list now.
+    private func attach(to list: SidebarListView) {
+        guard let scroll = list.enclosingScrollView else { return }
+        let clip = scroll.contentView
+        canvas.frame = clip.frame
+        canvas.autoresizingMask = [.width, .height]
+        view.frame = canvas.bounds
+        scroll.addSubview(canvas, positioned: .below, relativeTo: clip)
+        list.addSubview(shelf, positioned: .below, relativeTo: nil)
+        // Once per run loop turn, ahead of AppKit's display pass and Core Animation's commit (order 2,000,000), so the
+        // Metal rows and the list's own views (the card, the rename field) change in the same frame.
+        flushObserver = MainRunLoopObserver(activities: .beforeWaiting, order: 1_000_000) { [weak self] _ in self?.runScheduledFlush() }
+        layoutDirty = true
+        contentDirty = true
+        flush()
+    }
+
+    /// Takes the Metal view and the shelf out and gives every row view its drawing back.
+    private func detach(from list: SidebarListView) {
+        flushObserver?.invalidate()
+        flushObserver = nil
+        canvas.removeFromSuperview()
+        shelf.removeFromSuperview()
+        for sub in list.subviews where sub is SidebarRowView || sub is GroupLineView { sub.layer?.isHidden = false }
+    }
+
+    // MARK: Changes from the list
+
+    /// `displayed` changed (its `didSet`).
+    func displayedChanged() {
+        layoutDirty = true
+        schedule()
+    }
+
+    /// An apply ran (`SidebarListView.apply`): its animation, and the model read again.
+    func applied(animated: Bool) {
+        pendingAnimated = animated
+        contentDirty = true
+        schedule()
+    }
+
+    /// These rows' content changed in place (`SidebarRowIndex.reconfigure`, a selection, a rename, the hover).
+    func rowsChanged(_ keys: [SidebarRowKey?]) {
+        for case let key? in keys { changedRows.insert(key) }
+        schedule()
+    }
+
+    /// Row states the list pushes to its views at once (`syncRowStates`, `suppressed`): every drawn row again.
+    func statesChanged() {
+        statesDirty = true
+        schedule()
+    }
+
+    /// A tunable the rows draw from changed (`SidebarTunablesWatch`): every row again.
+    func lookChanged() {
+        contentDirty = true
+        schedule()
+    }
+
+    /// The clip scrolled: the Metal list shows the same rows.
+    func clipMoved() {
+        guard let clip = list?.enclosingScrollView?.contentView else { return }
+        view.engine.setOffset(Double(clip.bounds.minY))
+        view.setNeedsRedraw()
+    }
+
+    /// The clip's frame changed (a scroller style, the window's size).
+    func clipResized() {
+        guard let clip = list?.enclosingScrollView?.contentView, canvas.frame != clip.frame else { return }
+        canvas.frame = clip.frame
+        clipMoved()
+    }
+
+    /// An accessibility client (VoiceOver, a UI test) read the list's children: from now on the list realizes its row
+    /// views as today, so it reads the same elements, labels and actions; they still draw nothing.
+    func accessibilityRead() {
+        guard !realizesRows, let list else { return }
+        realizesRows = true
+        list.realizeVisibleRows()
+    }
+
+    // MARK: Flush
+
+    var needsFlush: Bool { layoutDirty || contentDirty || statesDirty || !changedRows.isEmpty }
+
+    private func schedule() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    private func runScheduledFlush() {
+        guard flushScheduled else { return }
+        flushScheduled = false
+        flush()
+    }
+
+    /// Hands the list's state to the Metal view: a new snapshot when the layout changed, the rows whose drawing changed
+    /// laid out again, the clip's offset, and the list's row views emptied of their drawing.
+    func flush() {
+        guard needsFlush, let list else { return }
+        counters.flushes += 1
+        let engine = view.engine
+        if layoutDirty {
+            layoutDirty = false
+            let animated = (pendingAnimated ?? true) && hasRows
+            pendingAnimated = nil
+            engine.motion = SidebarMetalMotion.motion(in: list.window)
+            let snapshot = SidebarMetalSnapshot.make(list)
+            hasRows = !list.displayed.rows.isEmpty
+            engine.contentInsetTop = Double(list.displayed.rows.first?.y ?? 0)
+            view.apply(snapshot, animated: animated)
+        }
+        if contentDirty {
+            contentDirty = false
+            statesDirty = false
+            changedRows.removeAll()
+            engine.invalidateAllRows()
+        } else if statesDirty {
+            statesDirty = false
+            changedRows.removeAll()
+            engine.invalidateRows(engine.lastFrame.rows.map(\.id))
+        } else if !changedRows.isEmpty {
+            engine.invalidateRows(changedRows.map(SidebarMetalRow.id))
+            changedRows.removeAll()
+        }
+        clipMoved()
+        if !realizesRows, keptKeys(list).contains(where: { list.rowViews[$0] == nil && list.displayed.row(for: $0) != nil }) {
+            list.realizeVisibleRows()
+        }
+        hideRowViews(list)
+    }
+
+    // MARK: Row views the list keeps
+
+    /// The rows that keep a view while the Metal list draws: what a person can touch now.
+    func keptKeys(_ list: SidebarListView) -> [SidebarRowKey] {
+        [list.hoveredKey, list.selectedRowKey, list.inlineRename.session?.key,
+         list.groupEditor.shownGroup.map(SidebarRowKey.group), list.stuckHeader?.key].compactMap { $0 }
+    }
+
+    func keeps(_ key: SidebarRowKey) -> Bool { list.map { keptKeys($0).contains(key) } ?? false }
+
+    /// Views for the kept rows that have none (`realizeVisibleRows`, whose rect is empty while Metal draws).
+    func realizeKept() {
+        guard !realizesRows, let list else { return }
+        for key in keptKeys(list) where list.rowViews[key] == nil {
+            guard let row = list.displayed.row(for: key) else { continue }
+            let target = list.frame(for: row)
+            let view = list.dequeue(key, rebinding: true)
+            view.targetSize = target.size
+            list.configure(view, row: row, animated: false)
+            if view.superview !== list { list.addSubview(view, positioned: .above, relativeTo: list.decorations) }
+            RowMotion.place(view, at: target, opening: nil, hidden: list.suppressed.contains(key), in: list)
+            list.rowViews[key] = view
+        }
+        hideRowViews(list)
+    }
+
+    /// The list's own row and line views draw nothing: the Metal list draws them. A view the drag lifted into its card,
+    /// the stuck header (at its stuck place, over the rows) and anything not a row or a line still draw.
+    func hideRowViews(_ list: SidebarListView) {
+        let stuck = list.stuckHeader?.key
+        for sub in list.subviews {
+            let hide: Bool
+            if let row = sub as? SidebarRowView {
+                hide = row.key != stuck
+            } else if sub is GroupLineView {
+                hide = true
+            } else {
+                continue
+            }
+            if sub.layer?.isHidden != hide { sub.layer?.isHidden = hide }
+        }
+    }
+
+    /// Whether the Metal list leaves `key`'s slot empty: a row the drag carries, a row the stuck header draws.
+    func hides(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
+        list.suppressed.contains(key) || list.ridesUnderCard(key) || list.stuckHeader?.key == key
+    }
+}

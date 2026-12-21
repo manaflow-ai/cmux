@@ -254,6 +254,7 @@ extension SidebarListView {
 
     /// Configures `key`'s realized view from the shown layout; a row with no view is drawn when it scrolls in.
     private func reconfigure(_ key: SidebarRowKey) {
+        metal?.rowsChanged([key])
         guard let view = rowViews[key], let row = displayed.row(for: key) else { return }
         configure(view, row: row, animated: false)
     }

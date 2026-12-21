@@ -177,25 +177,6 @@ extension SidebarListViewComponents {
         }
         return o
     }
-    /// Whether `group` sits somewhere under `ancestor`, by the groups' parent links (cycle-safe).
-    static func isNested(_ group: SidebarGroup, under ancestor: GroupID, in groups: [GroupID: SidebarGroup]) -> Bool {
-        var current = group.parent
-        var seen = Set<GroupID>()
-        while let id = current, seen.insert(id).inserted {
-            if id == ancestor { return true }
-            current = groups[id]?.parent
-        }
-        return false
-    }
-    func realizationRect() -> NSRect {
-        // A space page never scrolls: the rows in its frame, no overscan.
-        if enclosingScrollView == nil, let pageViewport { return pageViewport }
-        // A clip with no height shows nothing yet (a sidebar made before its window's frame): no row is realized until it
-        // has one, and the first one goes to the selection (`revealFirstViewport`, REOPEN-F7).
-        if let clip = enclosingScrollView?.contentView, clip.bounds.height <= 0 { return .null }
-        let visible = enclosingScrollView?.contentView.bounds ?? bounds
-        return visible.insetBy(dx: 0, dy: -SidebarStyle.overscan)
-    }
     /// `newRowsInPlace`: a reveal jumps after this apply. A new row this apply gives no view (outside the rows drawn
     /// now) is not opening: the jump draws it whole in its slot (`RowMotion.place`), since its gap is open by then and
     /// a row growing from nothing there would show an empty slot. A new row this apply draws opens with its gap.
@@ -231,6 +212,7 @@ extension SidebarListViewComponents {
         let insertsWorkspace = splice.map { $0.inserted.contains { !pins.moves($0) } }
             ?? layout.rows.contains { if case .workspace = $0.key { old.row(for: $0.key) == nil && !pins.moves($0.key) } else { false } }
         let animate = !adopting && animated && !old.rows.isEmpty && (!insertsWorkspace || Motion.sidebar.animates(.newWorkspace, in: window))
+        metal?.applied(animated: animate || adopting)
         // New rows open from their run's top, so only the rows below move. A row still opening that the next update
         // only pushes (Cmd-N held: each new workspace lands at the top and pushes the ones still opening down) keeps
         // its view, its content and its open: its frame retargets on the additive springs from what shows, its fade
@@ -570,12 +552,14 @@ extension SidebarListViewComponents {
     /// with views for the rows now in it: the rows load at init, before the clip has a size, and a resize scrolls nothing.
     func fitToClip() {
         guard let scroll = enclosingScrollView else { return }
+        SidebarMetalList.sync(self) // `CMUX_METAL_LIST=1` or `sidebar.metalList`: the rows draw with Metal
         let width = Self.rowsWidth(in: scroll)
         if frame.width != width { setFrameSize(NSSize(width: width, height: frame.height)) }
         // The pool parks two realization rects of rows: a space switch's leaving and returning pages.
         let rowHeight = poolRowHeight ?? metrics.rowHeight
         poolRowHeight = rowHeight
         rowPool.limit = SidebarRowViewPool.limit(forHeight: realizationRect().height, rowHeight: rowHeight)
+        metal?.clipResized()
         updateDocumentHeight()
         revealFirstViewport()
         realizeVisibleRows()
@@ -659,6 +643,7 @@ extension SidebarListViewComponents {
             RowMotion.place(view, at: target, opening: opening, hidden: suppressed.contains(row.key), in: self)
             rowViews[row.key] = view
         }
+        metal?.realizeKept()
         followStuckHeader()
         pruneOffscreenNow(realize: realize)
         if blocks != nil { for view in rowViews.values { (view as? SidebarBlockRowView)?.region.realizeItems() } }
@@ -680,11 +665,5 @@ extension SidebarListViewComponents {
             recycle(view)
             rowViews[key] = nil
         }
-    }
-    /// Whether realized row `key` is out of `keepRect` and free to give its view up (not stuck, renamed or edited).
-    func leaves(_ key: SidebarRowKey, _ keepRect: NSRect) -> Bool {
-        guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != stuckHeader?.key,
-              inlineRename.session?.key != key, key != groupEditor.shownGroup.map(SidebarRowKey.group) else { return false }
-        return true
     }
 }

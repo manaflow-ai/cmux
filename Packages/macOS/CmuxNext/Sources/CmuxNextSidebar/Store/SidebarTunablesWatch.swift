@@ -27,6 +27,8 @@ final class SidebarTunablesWatch {
         var rowCloseSpot: SidebarRowCloseSpot
         /// `experiments.agentBadges` (Settings > Advanced > Experiments): a row's status pill and running beam.
         var agentBadges: AgentBadgesExperiment
+        /// `sidebar.metalList`: the lists draw their rows with Metal (`SidebarMetalList.sync`).
+        var metalList: Bool
 
         static func read() -> Snapshot {
             Snapshot(agentMark: SidebarTunables.agentMark.value, presenceDots: SidebarTunables.presenceDots.value,
@@ -37,7 +39,7 @@ final class SidebarTunablesWatch {
                      rowTitle: SidebarTunables.rowTitle.value, rowTitleSingleChat: SidebarTunables.rowTitleSingleChat.value,
                      agentSignature: DesignSettings.shared.agentSignature,
                      rowCloseSpot: SidebarTunables.rowCloseSpot.value,
-                     agentBadges: DesignSettings.shared.agentBadges)
+                     agentBadges: DesignSettings.shared.agentBadges, metalList: SidebarTunables.metalList.value)
         }
 
         var values: Values {
@@ -46,6 +48,8 @@ final class SidebarTunablesWatch {
     }
 
     private let rows = NSHashTable<WorkspaceRowView>.weakObjects()
+    /// The lists that follow `sidebar.metalList` and draw their rows again with Metal when a value here changes.
+    let metalLists = NSHashTable<SidebarListView>.weakObjects()
     /// The values the live rows drew with; nil until a row first asks.
     private var snapshot: Snapshot?
     /// The one registration of the values: armed again by the read after it fired. While the hop of a change was a flag
@@ -68,6 +72,10 @@ final class SidebarTunablesWatch {
         guard let drawn = snapshot else { return } // no row has drawn yet
         let now = refresh()
         guard now != drawn else { return }
+        for list in metalLists.allObjects {
+            SidebarMetalList.sync(list)
+            list.metal?.lookChanged()
+        }
         for row in rows.allObjects {
             row.redrawLastConfiguration()
             // `sidebar.rowCloseSpot` changes no configuration: lay the controls out again (the close re-renders its glyph).

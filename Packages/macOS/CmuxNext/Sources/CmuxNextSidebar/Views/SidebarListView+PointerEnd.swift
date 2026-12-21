@@ -147,6 +147,7 @@ extension SidebarListViewComponents {
     /// `configure` would, without configuring the rows (no content, no layout: a click stays cheap, u2455). A row whose
     /// fill a gesture left behind clears here.
     func syncRowStates() {
+        metal?.statesChanged()
         for (key, view) in rowViews {
             view.isSelected = selectedRowKey == key
             switch (key, view) {

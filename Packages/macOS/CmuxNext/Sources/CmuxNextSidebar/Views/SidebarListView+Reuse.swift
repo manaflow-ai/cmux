@@ -70,7 +70,8 @@ extension SidebarListViewComponents {
             view.region.itemWindow = { [weak self, weak view] in
                 guard let self, let view, let row = self.displayed.row(for: view.key) else { return nil }
                 let realize = self.realizationRect()
-                guard !realize.isNull else { return .null }
+                // The Metal list draws a block from a template (`SidebarMetalList.template`): every item.
+                guard !realize.isNull else { return self.metal == nil ? .null : NSRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6) }
                 return NSRect(x: -1e6, y: realize.minY - row.y, width: 2e6, height: realize.height)
             }
             configureBlockRegion?(view.region)

@@ -113,6 +113,7 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         list.window?.makeFirstResponder(field)
         if let pen { align(field, pen: pen, maxX: maxX) }
         view.setTitleHidden(true)
+        list.metal?.rowsChanged([key])
         field.currentEditor()?.selectAll(nil)
     }
 
@@ -198,6 +199,7 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
             list.reload(animated: false)
         }
         previousRow?.setTitleHidden(false)
+        list?.metal?.rowsChanged([session.key])
         list?.rowViews[session.key]?.setTitleHidden(false)
         session.pinnedRow?.setTitleHidden(false)
         list?.window?.makeFirstResponder(list)
