@@ -189,7 +189,13 @@ export function parseSourceMap(
   // Blank the front matter (same length and line breaks) so positions stay absolute.
   const body = fmLength > 0 ? text.slice(0, fmLength).replace(/[^\r\n]/g, " ") + text.slice(fmLength) : text;
   const tree = remark.parse(body);
-  const definitions = tree.children.filter((child) => child.type === "definition");
+  const definitionsById = new Map<string, MdastNode>();
+  for (let i = 0; i < tree.children.length; i += 1) {
+    const child = tree.children[i]!;
+    if (child.type !== "definition") continue;
+    const id = String(child.identifier ?? "");
+    if (id && !definitionsById.has(id)) definitionsById.set(id, child);
+  }
   let cursor = fmLength > 0 ? blocks[0].end : 0;
 
   const pushRawGap = (from: number, to: number) => {
@@ -216,7 +222,7 @@ export function parseSourceMap(
     } else {
       // Transformed alone. Reference links keep their reference, so an edited paragraph writes
       // `[text][ref]` again.
-      const root: MdastRoot = { type: "root", children: [resolveReferences(child, definitions, body)] };
+      const root: MdastRoot = { type: "root", children: [resolveReferencesWithMap(child, definitionsById, body)] };
       let built: readonly ProseNode[] = [];
       try {
         built = build(remark.runSync(root, body));
@@ -245,18 +251,32 @@ export interface ReferenceInfo {
  * positions point into), an autolink keeps its spelling on `data.cmuxAutolink`: "literal" for a
  * bare URL, "angle" for `<url>`.
  */
-export function resolveReferences(node: MdastNode, definitions: readonly MdastNode[], source?: string): MdastNode {
-  const byId = new Map<string, MdastNode>();
-  for (const definition of definitions) {
-    const id = String(definition.identifier ?? "");
-    if (id && !byId.has(id)) byId.set(id, definition);
-  }
+function resolveReferencesWithMap(node: MdastNode, byId: ReadonlyMap<string, MdastNode>, source?: string): MdastNode {
+  if (byId.size === 0 && source === undefined) return node;
+  const visitChildren = (children: readonly MdastNode[] | undefined): MdastNode[] | undefined => {
+    if (!children) return undefined;
+    let changed = false;
+    let next: MdastNode[] | undefined;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]!;
+      const visited = visit(child);
+      if (visited !== child) {
+        if (!changed) {
+          changed = true;
+          next = children.slice(0, i);
+        }
+      }
+      if (changed) next!.push(visited);
+    }
+    return changed ? next : (children as MdastNode[]);
+  };
   const visit = (current: MdastNode): MdastNode => {
-    if (current.type === "linkReference" || current.type === "imageReference") {
-      const definition = byId.get(String(current.identifier ?? ""));
+    if (byId.size > 0 && (current.type === "linkReference" || current.type === "imageReference")) {
+      const id = String(current.identifier ?? "");
+      const definition = byId.get(id);
       if (definition) {
         const reference: ReferenceInfo = {
-          identifier: String(current.identifier ?? ""),
+          identifier: id,
           label: String(current.label ?? current.identifier ?? ""),
           referenceType: String(current.referenceType ?? "full"),
         };
@@ -267,7 +287,8 @@ export function resolveReferences(node: MdastNode, definitions: readonly MdastNo
           data: { cmuxReference: reference },
         };
         if (current.type === "imageReference") return { type: "image", alt: current.alt, ...base };
-        return { type: "link", ...base, children: (current.children ?? []).map(visit) };
+        const kids = current.children;
+        return { type: "link", ...base, children: kids ? kids.map(visit) : [] };
       }
     }
     if (current.type === "link" && source !== undefined) {
@@ -276,18 +297,36 @@ export function resolveReferences(node: MdastNode, definitions: readonly MdastNo
       const autolink = first === "<" ? "angle" : first && first !== "[" ? "literal" : undefined;
       if (autolink) {
         const data = { ...(current.data as Record<string, unknown> | undefined), cmuxAutolink: autolink };
-        return { ...current, data, children: (current.children ?? []).map(visit) };
+        const kids = current.children;
+        return { ...current, data, children: kids ? kids.map(visit) : [] };
       }
     }
-    if (!current.children) return current;
-    return { ...current, children: current.children.map(visit) };
+    const kids = current.children;
+    if (!kids) return current;
+    const nextKids = visitChildren(kids);
+    return nextKids === kids ? current : { ...current, children: nextKids };
   };
   return visit(node);
 }
 
+export function resolveReferences(node: MdastNode, definitions: readonly MdastNode[], source?: string): MdastNode {
+  const byId = new Map<string, MdastNode>();
+  for (let i = 0; i < definitions.length; i += 1) {
+    const definition = definitions[i]!;
+    const id = String(definition.identifier ?? "");
+    if (id && !byId.has(id)) byId.set(id, definition);
+  }
+  return resolveReferencesWithMap(node, byId, source);
+}
+
 /** All nodes of a source map, in order. */
 export function sourceMapNodes(map: SourceMap): ProseNode[] {
-  return map.blocks.flatMap((block) => block.nodes);
+  const out: ProseNode[] = [];
+  for (let i = 0; i < map.blocks.length; i += 1) {
+    const nodes = map.blocks[i]!.nodes;
+    for (let j = 0; j < nodes.length; j += 1) out.push(nodes[j]!);
+  }
+  return out;
 }
 
 /** Attributes recomputed from content (heading anchors); never a user edit. */
