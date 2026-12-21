@@ -1,0 +1,30 @@
+# ci-guards.yml (workflow-guard-history) SwiftPM Package.resolved policy unit suites:
+# runs test_package_resolved_policy_remote_inputs.py and test_check_package_resolved_policy.py
+# directly in the step-table linux job and land gates.
+[step.package-resolved-policy-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites using isolated temp git repos; never reads the PR git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "SwiftPM Package.resolved policy unit tests"
+about = "run Package.resolved policy unit suites from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/package-resolved-policy-unit.toml",
+  "scripts/check-package-resolved-policy.py",
+  "tests/git_fixture_env.py",
+  "tests/test_check_package_resolved_policy.py",
+  "tests/test_package_resolved_policy_remote_inputs.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_package_resolved_policy_remote_inputs.py
+python3 tests/test_check_package_resolved_policy.py
+'''
