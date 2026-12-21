@@ -128,6 +128,7 @@ final class WorkspacesMetalController: NSObject {
     private var bannerInset: CGFloat = 0
     private var keyboardEnd: CGRect?
     private var pullToRefresh: ListPullToRefresh?
+    private var offsetObservation: NSKeyValueObservation?
     /// Inline rename: the field over the row's name.
     var renameField: UITextField?
     var renamingID: String?
@@ -141,8 +142,8 @@ final class WorkspacesMetalController: NSObject {
         control.metal = self
     }
 
-    static var motion: ListMotion {
-        var motion = ListMotion.default
+    static var motion: CmuxMetalListCore.ListMotion {
+        var motion = CmuxMetalListCore.ListMotion.default
         // `theme.motion.smooth` (0.35 s, no bounce): the list's fold, pin and reorder animation.
         let smooth = ListCurve.spring(ListSpring(response: 0.35, dampingFraction: 1))
         motion.move = smooth
@@ -185,6 +186,10 @@ final class WorkspacesMetalController: NSObject {
         press.delegate = self
         list.scrollView.addGestureRecognizer(press)
         installSwipe(on: list)
+        // The renderer is the scroll view's delegate: the pull and an open swipe read its offset here.
+        offsetObservation = list.scrollView.observe(\.contentOffset, options: []) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.offsetChanged() }
+        }
         let drawn = list.surface.onFrame
         list.surface.onFrame = { [weak self] frame in
             drawn?(frame)
@@ -352,6 +357,11 @@ final class WorkspacesMetalController: NSObject {
             refresh.detach()
             pullToRefresh = nil
         }
+    }
+
+    private func offsetChanged() {
+        pullToRefresh?.scrolled()
+        if swipe != nil, list?.scrollView.isDragging == true { closeSwipe(animated: true) }
     }
 
     // MARK: Taps, the press fill, menus, VoiceOver
@@ -570,6 +580,11 @@ final class WorkspacesMetalController: NSObject {
 }
 
 extension WorkspacesMetalController: UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer, pan.name == "workspaces.metal.swipe" { return swipeShouldBegin(pan) }
+        return true
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }

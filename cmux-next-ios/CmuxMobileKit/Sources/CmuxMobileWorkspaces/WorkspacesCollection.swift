@@ -149,27 +149,37 @@ struct WorkspacesCollectionActions {
 @MainActor
 final class WorkspacesListControl {
     weak var controller: WorkspacesListController?
+    /// The Metal list, when it draws the list (`WorkspacesMetalList`).
+    weak var metal: WorkspacesMetalController?
 
     /// Brings an item to the top or the bottom of the visible area, then runs `completion`.
     func scrollTo(_ itemID: String, atTop: Bool, animated: Bool, completion: (() -> Void)? = nil) {
+        if let metal { return metal.scrollTo(itemID, atTop: atTop, animated: animated, completion: completion) }
         guard let controller else { completion?(); return }
         controller.scrollTo(itemID, atTop: atTop, animated: animated, completion: completion)
     }
 
     /// Where the list's visible area ends (above the tab bar), in the list's space.
-    var visibleBottom: CGFloat { controller?.visibleBottom ?? .infinity }
+    var visibleBottom: CGFloat { metal?.visibleBottom ?? controller?.visibleBottom ?? .infinity }
 
     /// Reveal Workspace in List: the item scrolls to the middle and flashes once. `pages`: the
     /// pages to show for an item outside the ones shown; it is in the middle from the pass that
     /// brings them.
     func reveal(_ itemID: String, showing pages: Range<Int>? = nil) {
+        if let metal { return metal.reveal(itemID) }
         if let pages { controller?.reveal(itemID, showing: pages) } else { controller?.reveal(itemID) }
     }
 
     /// Where an item's content is drawn now (its cell, less the item's insets), in `view`'s
     /// space; nil when it is not on screen.
     func rowFrame(_ itemID: String, in view: UIView) -> CGRect? {
-        controller?.rowFrame(itemID, in: view)
+        metal?.rowFrame(itemID, in: view) ?? controller?.rowFrame(itemID, in: view)
+    }
+
+    /// Renames a row in place, with a text field over its name (the Metal list). False: the list has no inline
+    /// rename (the owner asks in an alert).
+    func beginInlineRename(_ itemID: String) -> Bool {
+        metal?.beginInlineRename(itemID) ?? false
     }
 }
 

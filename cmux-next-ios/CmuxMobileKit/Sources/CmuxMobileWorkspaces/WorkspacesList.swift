@@ -113,6 +113,8 @@ public struct WorkspacesList: View {
     @State private var listPages = 0..<1
     /// Developer switch `workspaces.paging`: `off` shows every workspace at once.
     @AppStorage("devswitch.workspaces.paging") private var pagingSwitch = ""
+    /// The Metal list (`WorkspacesMetalList`): read here so a flip applies live.
+    @AppStorage("devswitch.workspaces.metal") private var metalSwitch = ""
     @State private var closingFrame: CGRect = .zero
     /// The reveal request this list already answered (one back from the workspace's page).
     @State private var revealedRequest: Int?
@@ -660,8 +662,15 @@ public struct WorkspacesList: View {
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
-        WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
-                             membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+        Group {
+            if metalSwitch == "on" || WorkspacesMetalList.isOn {
+                WorkspacesMetalCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, metal: metalActions,
+                                          control: listControl, membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+            } else {
+                WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
+                                     membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+            }
+        }
             // Under the bars, as the Feed's list: UIKit insets the content by them. Under the
             // keyboard too: the list's bottom inset follows it (`WorkspacesListController.setBottomRoom`),
             // so the keyboard never resizes the list (a resize in its spring drew the rows 164 pt up
@@ -1250,6 +1259,8 @@ public struct WorkspacesList: View {
     func confirmDeleteGroup(_ target: GroupTarget) { deletingGroup = target }
 
     func startRename(_ ws: Workspace) {
+        // The Metal list renames in place.
+        if listControl.beginInlineRename(WorkspacesListModel.rowID(ws.id)) { return }
         renameText = ws.title
         renaming = ws
     }
