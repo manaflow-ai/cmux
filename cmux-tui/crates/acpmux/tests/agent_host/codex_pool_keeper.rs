@@ -140,3 +140,55 @@ async fn ending_the_chat_that_started_the_shared_codex_server_leaves_it_to_the_o
     unsafe { libc::kill(keeper as i32, libc::SIGTERM) };
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A suspended relay may have no readable output even after the separate
+/// server has started a command. It cannot fence an interrupt by our cursor.
+#[tokio::test]
+async fn a_text_interrupt_never_waits_in_a_paused_codex_relay() {
+    let dir = scratch("paused-pool");
+    let record =
+        link::spawn(&launcher(), &pooled(&dir, "s-paused-pool")).await.expect("spawn host");
+    let lock = live_lock(&dir, &record);
+    let (relay, _) = connected(&record, 0).await;
+    let mut h = 0;
+    request(&relay, 1, "initialize", json!({"clientInfo": {"name": "t", "version": "1"}})).await;
+    let init = answer(read_until(&relay, &mut h, |e| is_response(e, 1)).await);
+    assert_eq!(init["result"]["mode"], "shared", "{init}");
+    let keeper = init["result"]["keeper"].as_i64().unwrap();
+    request(&relay, 2, "thread/start", json!({"cwd": dir})).await;
+    let started = answer(read_until(&relay, &mut h, |e| is_response(e, 2)).await);
+    let thread = &started["result"]["thread"]["id"];
+    request(&relay, 3, "turn/start", json!({"threadId":thread,"input":[{"text":"STALL-91"}]}))
+        .await;
+    let start = answer(read_until(&relay, &mut h, |e| is_response(e, 3)).await);
+    read_until(
+        &relay,
+        &mut h,
+        |e| matches!(e, Entry::In { msg } if msg["method"] == "item/started"),
+    )
+    .await;
+    let pid = record.harness_pid.unwrap() as i32;
+    // SAFETY: only this test's relay, always resumed before checking the result.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    let delivered = relay
+        .interrupt_text(
+            thread.as_str().unwrap().into(),
+            start["result"]["turn"]["id"].as_str().unwrap().into(),
+            h,
+            Duration::from_millis(500),
+        )
+        .await;
+    // SAFETY: undo the stop of our relay.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    request(&relay, 4, "thread/loaded/list", json!({})).await;
+    read_until(&relay, &mut h, |e| is_response(e, 4)).await;
+    relay.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&relay, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    // SAFETY: this test's own keeper, which ends its server.
+    unsafe { libc::kill(keeper as i32, libc::SIGTERM) };
+    let log = std::fs::read_to_string(dir.join("pool.log")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!delivered.unwrap(), "accepted a write to a suspended relay: {log}");
+    assert!(!log.contains("turn/interrupt") && !log.contains("session/cancel"), "{log}");
+}

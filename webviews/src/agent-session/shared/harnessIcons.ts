@@ -95,8 +95,30 @@ const CLOUD_BRIDGE = "cloud-v2";
 let icons: ReadonlyMap<string, HarnessIconSpec> = new Map();
 const listeners = new Set<() => void>();
 
-const same = (a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined) =>
-  a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
+function same(a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind || a.source !== b.source) return false;
+  switch (a.kind) {
+    case "brand":
+      return a.brand === (b as Extract<HarnessIconSpec, { kind: "brand" }>).brand;
+    case "glyph":
+      return a.name === (b as Extract<HarnessIconSpec, { kind: "glyph" }>).name;
+    case "emoji":
+      return a.text === (b as Extract<HarnessIconSpec, { kind: "emoji" }>).text;
+    case "symbol": {
+      const other = b as Extract<HarnessIconSpec, { kind: "symbol" }>;
+      return a.name === other.name && a.text === other.text && a.hue === other.hue;
+    }
+    case "image": {
+      const other = b as Extract<HarnessIconSpec, { kind: "image" }>;
+      return a.mime === other.mime && a.data === other.data;
+    }
+    case "monogram": {
+      const other = b as Extract<HarnessIconSpec, { kind: "monogram" }>;
+      return a.text === other.text && a.hue === other.hue;
+    }
+  }
+}
 
 /**
  * Keeps the icons of a harness list the page read: a later list replaces the icon of each harness

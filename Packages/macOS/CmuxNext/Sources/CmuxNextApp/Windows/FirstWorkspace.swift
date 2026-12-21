@@ -58,7 +58,7 @@ struct FirstWorkspaceLaunch {
         let registry = manager.registry.value
         let front = manager.active?.state.id
         for window in [front].compactMap({ $0 }) + registry.recency.filter({ $0 != front }) {
-            guard registry.window(window)?.isOpen == true, !registry.isIncognito(window) else { continue }
+            guard window != manager.services.onboarding.immersiveDedicatedWindowID, registry.window(window)?.isOpen == true, !registry.isIncognito(window) else { continue }
             let state = manager.state(for: window)
             guard let id = setupWorkspace(in: state), let target = manager.liveController(for: window) else { continue }
             if state.workspaceID != id || state.page != nil { manager.select(id, in: state) }

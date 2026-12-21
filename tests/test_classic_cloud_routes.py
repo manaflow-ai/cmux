@@ -84,34 +84,45 @@ TOKENS = {
 REGEX_JS = r"(?<=[(,=:\[!&|?{};])[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[a-z]*"
 TOKENS_JS = re.compile(rf"{STRING_COMMON}|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|{REGEX_JS}|{COMMENT}")
 CFG_TEST = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+_BRACES = re.compile(r"[{}]")
 
 
 def spaces(text: str) -> str:
-    return re.sub(r"[^\n]", " ", text)
+    if "\n" not in text:
+        return " " * len(text)
+    return "\n".join(" " * len(part) for part in text.split("\n"))
+
+
+def _blank_comment(m: re.Match[str]) -> str:
+    t = m.group(0)
+    return spaces(t) if t.startswith(("//", "/*")) else t
+
+
+def _blank_token(m: re.Match[str]) -> str:
+    return spaces(m.group(0))
 
 
 def clean(text: str, suffix: str) -> str:
     """Comments become spaces (newlines kept, so line numbers hold); strings stay, since routes live in them."""
-    def one(m: re.Match[str]) -> str:
-        t = m.group(0)
-        return spaces(t) if t.startswith(("//", "/*")) else t
-
-    code = TOKENS.get(suffix, TOKENS_JS).sub(one, text)
-    if suffix != ".rs":
+    if "//" in text or "/*" in text:
+        code = TOKENS.get(suffix, TOKENS_JS).sub(_blank_comment, text)
+    else:
+        code = text
+    if suffix != ".rs" or "#[cfg(test)]" not in code:
         return code
     # Blank #[cfg(test)] modules, counting braces on a copy with strings blanked too.
-    bare = TOKENS[".rs"].sub(lambda m: spaces(m.group(0)), code)
+    bare = TOKENS[".rs"].sub(_blank_token, code)
     for m in reversed(list(CFG_TEST.finditer(bare))):
-        depth, i = 0, m.end() - 1
-        while i < len(bare):
-            if bare[i] == "{":
+        depth, end_i = 0, len(bare)
+        for b in _BRACES.finditer(bare, m.end() - 1):
+            if b.group(0) == "{":
                 depth += 1
-            elif bare[i] == "}":
+            else:
                 depth -= 1
                 if depth == 0:
+                    end_i = b.start()
                     break
-            i += 1
-        code = code[:m.start()] + spaces(code[m.start():i + 1]) + code[i + 1:]
+        code = code[:m.start()] + spaces(code[m.start():end_i + 1]) + code[end_i + 1:]
     return code
 
 
@@ -152,7 +163,7 @@ def candidate_files(root: Path, paths: dict, rev: str | None = None) -> list[str
     for word in PREFILTER:
         argv += ["-e", word]
     argv += ([rev] if rev else []) + ["--", *specs]
-    p = subprocess.run(argv, capture_output=True)
+    p = subprocess.run(argv, capture_output=True, timeout=60)
     if p.returncode not in (0, 1):
         raise RuntimeError(p.stderr.decode(errors="replace"))
     names = (n.split(":", 1)[1] if rev else n for n in p.stdout.decode().split("\0") if n)

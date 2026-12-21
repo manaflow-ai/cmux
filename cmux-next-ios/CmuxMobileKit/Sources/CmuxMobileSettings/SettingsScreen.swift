@@ -372,7 +372,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .folderAccess: FolderAccessPage(store: store)
         case .folderAccessMac(let macID): FolderAccessMacPage(macID: macID, store: store)
         case .accentColor: AccentColorPage(accents: accentTheme)
-        case .appIcon: AppIconPage(store: .shared)
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
@@ -434,8 +433,6 @@ public enum SettingsRoute: Hashable, Sendable {
     case screenSharing
     /// Appearance → Accent color: the one accent every chrome tint reads.
     case accentColor
-    /// Appearance → App Icon: the Home Screen icon (Automatic or a pinned look).
-    case appIcon
     /// Cloud → Cloud Machines (the account's Cloud machines).
     case cloudMachines
     /// Cloud → Automations (the account's Cloud automations).
@@ -465,7 +462,7 @@ public enum SettingsRoute: Hashable, Sendable {
             return
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
-                                    .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .appIcon, .cloudMachines, .automations,
+                                    .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
                                     .longPressMenus, .devSwitches, .help, .internalSettings,
                                     .general, .appearance, .privacy, .developer, .about]
         guard let route = all.first(where: { "\($0)" == name }) else {

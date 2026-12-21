@@ -6,11 +6,13 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,7 +89,69 @@ def members(text: str, start: int = 0, *, strict_values: bool = False) -> list[M
         position = end
 
 
-def catalog_entries(text: str) -> list[Member]:
+class _DupObject:
+    __slots__ = ("pairs", "dup_key")
+
+    def __init__(self, pairs: list[tuple[str, object]], dup_key: str) -> None:
+        self.pairs = pairs
+        self.dup_key = dup_key
+
+
+def _fast_pairs_hook(pairs: list[tuple[str, object]]) -> object:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            return _DupObject(pairs, key)
+        result[key] = value
+    return result
+
+
+def _first_dup_key(value: object) -> str | None:
+    if isinstance(value, _DupObject):
+        for _, v in value.pairs:
+            dup = _first_dup_key(v)
+            if dup is not None:
+                return dup
+        return value.dup_key
+    if isinstance(value, dict):
+        for v in value.values():
+            dup = _first_dup_key(v)
+            if dup is not None:
+                return dup
+    elif isinstance(value, list):
+        for item in value:
+            dup = _first_dup_key(item)
+            if dup is not None:
+                return dup
+    return None
+
+
+def catalog_entries(text: str, *, need_spans: bool = True) -> list[Member]:
+    if not need_spans:
+        parsed = json.loads(text, object_pairs_hook=_fast_pairs_hook)
+        if isinstance(parsed, _DupObject):
+            # Validate structure before duplicate key check to match original error ordering.
+            plain = dict(parsed.pairs)
+            if plain.get("sourceLanguage") != "en" or not isinstance(plain.get("strings"), (dict, _DupObject)):
+                raise ValueError("expected an English-source string catalog")
+            unexpected = set(plain) - {"sourceLanguage", "strings", "version"}
+            if unexpected:
+                raise ValueError(f"records outside the strings object: {', '.join(sorted(unexpected))}")
+            raise ValueError(f"duplicate object member {parsed.dup_key!r}")
+        if not isinstance(parsed, dict) or parsed.get("sourceLanguage") != "en" or not isinstance(parsed.get("strings"), (dict, _DupObject)):
+            raise ValueError("expected an English-source string catalog")
+        unexpected = set(parsed) - {"sourceLanguage", "strings", "version"}
+        if unexpected:
+            raise ValueError(f"records outside the strings object: {', '.join(sorted(unexpected))}")
+        strings_obj = parsed["strings"]
+        pairs = strings_obj.pairs if isinstance(strings_obj, _DupObject) else list(strings_obj.items())
+        out: list[Member] = []
+        for key, value in pairs:
+            dup = _first_dup_key(value)
+            if dup is not None:
+                raise ValueError(f"{key}: duplicate object member {dup!r}")
+            out.append(Member(key, value, 0, 0))
+        return out
     parsed = json.loads(text)
     if parsed.get("sourceLanguage") != "en" or not isinstance(parsed.get("strings"), dict):
         raise ValueError("expected an English-source string catalog")
@@ -396,14 +460,21 @@ def debt_kind(error: str) -> str:
     return "other"
 
 
+_RESOLVED_ROOT_CACHE: dict[Path, Path] = {}
+
+
 def catalog_name(path: Path, root: Path) -> str:
     """A catalog's baseline key: its path from the repository root. An entry file of a one-file-per-key table
     (`<Table>.xcstrings.d/<key>.xcstrings`, scripts/cmux-next/string_catalogs.py) counts toward its table,
     `<Table>.xcstrings`, so its debt is the table's as before the split."""
-    path, root = path.resolve(), root.resolve()
+    resolved_root = _RESOLVED_ROOT_CACHE.get(root)
+    if resolved_root is None:
+        resolved_root = root.resolve()
+        _RESOLVED_ROOT_CACHE[root] = resolved_root
+    path = path.resolve()
     if path.parent.name.endswith(".xcstrings.d"):
         path = path.parent.with_name(path.parent.name[: -len(".d")])
-    return path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()
+    return path.relative_to(resolved_root).as_posix() if path.is_relative_to(resolved_root) else path.as_posix()
 
 
 def debt_counts(findings: list[tuple[str, str]]) -> dict[str, dict[str, int]]:
@@ -592,6 +663,31 @@ def merge(path: Path, locale: str, rows: list[dict], omissions: dict) -> int:
     return changes
 
 
+_CHECK_CTX: tuple[Path, list[str], dict, dict, bool] | None = None
+
+
+def _check_one_catalog(path: Path) -> tuple[list[str], list[tuple[str, str]], list[dict]]:
+    assert _CHECK_CTX is not None
+    root, locales, omissions, counts, want_extract = _CHECK_CTX
+    entries = catalog_entries(path.read_text(encoding="utf-8"), need_spans=False)
+    catalog = catalog_name(path, root)
+    c_diag: list[str] = []
+    c_find: list[tuple[str, str]] = []
+    c_rows: list[dict] = []
+    for entry in entries:
+        for locale in locales:
+            errors = check_entry(entry, locale, omissions, counts)
+            if not errors:
+                continue
+            c_diag.extend(f"{path}:{entry.key}:{locale}: {error}" for error in errors)
+            c_find.extend((catalog, error) for error in errors)
+            if want_extract:
+                c_rows.append({"catalog": str(path), "key": entry.key, "source": source(entry.value),
+                               "comment": entry.value.get("comment"), "placeholders": placeholders(source(entry.value)),
+                               "locale": locale, "issues": errors})
+    return c_diag, c_find, c_rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("check", "extract", "merge"))
@@ -628,18 +724,37 @@ def main() -> int:
         parser.error("extract requires --locale")
     rows, diagnostics, findings = [], [], []
     locales = [args.locale] if args.locale else LOCALES
-    for path in paths:
-        entries = catalog_entries(path.read_text(encoding="utf-8"))
-        catalog = catalog_name(path, args.root)
-        for entry in entries:
-            for locale in locales:
-                errors = check_entry(entry, locale, omissions, counts)
-                diagnostics.extend(f"{path}:{entry.key}:{locale}: {error}" for error in errors)
-                findings.extend((catalog, error) for error in errors)
-                if errors and args.command == "extract":
-                    rows.append({"catalog": str(path), "key": entry.key, "source": source(entry.value),
-                                 "comment": entry.value.get("comment"), "placeholders": placeholders(source(entry.value)),
-                                 "locale": locale, "issues": errors})
+    want_extract = args.command == "extract"
+    global _CHECK_CTX
+    prev_ctx = _CHECK_CTX
+    _CHECK_CTX = (args.root, locales, omissions, counts, want_extract)
+    try:
+        results: list[tuple[list[str], list[tuple[str, str]], list[dict]]]
+        if (
+            len(paths) >= 16
+            and sys.modules.get(__name__) is not None
+            and len(threading.enumerate()) == 1
+        ):
+            workers = min(os.cpu_count() or 1, 8)
+            if workers > 1:
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    chunk = max(8, min(64, len(paths) // (workers * 4)))
+                    with ctx.Pool(processes=workers) as pool:
+                        results = pool.map(_check_one_catalog, paths, chunksize=chunk)
+                except (OSError, ValueError):
+                    results = [_check_one_catalog(p) for p in paths]
+            else:
+                results = [_check_one_catalog(p) for p in paths]
+        else:
+            results = [_check_one_catalog(p) for p in paths]
+    finally:
+        _CHECK_CTX = prev_ctx
+    for c_diag, c_find, c_rows in results:
+        diagnostics.extend(c_diag)
+        findings.extend(c_find)
+        if want_extract:
+            rows.extend(c_rows)
     if args.command == "extract":
         start = args.batch * args.batch_size
         output = json.dumps({"total": len(rows), "entries": rows[start:start + args.batch_size]}, ensure_ascii=False, indent=2) + "\n"

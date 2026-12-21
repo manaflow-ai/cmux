@@ -69,7 +69,7 @@ public nonisolated struct ProfileMenuSpec: Sendable {
             Row(action: "accounts.createTeam", title: nil, symbol: "person.3"),
         ]
         feedback = Row(action: "sendFeedback", title: nil, symbol: "exclamationmark.bubble")
-        help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew"]
+        help = ["home.showSetup", "help.documentation", "palette.searchShortcuts", "updates.whatsNew"]
         updates = Row(action: "palette.checkForUpdates", title: nil, symbol: "arrow.down.circle")
     }
 

@@ -13,6 +13,7 @@ import { JSDOM } from "jsdom";
 import { transform } from "lightningcss";
 import postcss from "postcss";
 import config from "../postcss.config.mjs";
+import { gateCssSync } from "../scripts/postcss/cssBlocks.mjs";
 import keyListSubjects, { keyedListSubject } from "../scripts/postcss/keyListSubjects.mjs";
 
 const webviews = path.resolve(import.meta.dir, "..");
@@ -33,7 +34,7 @@ function isWrappedHasList(selector: string): boolean {
 const keyed = (css: string) => postcss([keyListSubjects()]).process(css, { from: undefined }).css;
 
 function shipped(css: string, from: string): string {
-  const built = postcss(config.plugins).process(css, { from }).css;
+  const built = gateCssSync(css, config.plugins, from);
   return transform({
     code: Buffer.from(built),
     filename: from,
@@ -165,7 +166,9 @@ describe("key-list-subjects", () => {
     let rules = 0;
     for (const file of new Glob("src/**/*.css").scanSync({ cwd: webviews })) {
       const from = path.join(webviews, file);
-      postcss.parse(shipped(readFileSync(from, "utf8"), from)).walkRules((rule) => {
+      const out = shipped(readFileSync(from, "utf8"), from);
+      if (!out.includes(":is(") && !out.includes(":where(") && !out.includes(":has(")) continue;
+      postcss.parse(out).walkRules((rule) => {
         rules += 1;
         if (isWrappedHasList(rule.selector)) found.push(`${file}: wrapped: ${rule.selector.slice(0, 160)}`);
         for (const selector of rule.selectors)

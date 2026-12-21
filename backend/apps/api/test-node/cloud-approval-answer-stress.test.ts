@@ -19,23 +19,72 @@ import { describe, expect, it } from "vitest"
 
 // ------------------------------------------------------------------ the fake clock
 
+type Timer = { at: number; seq: number; fire: () => void }
+
+const timerLess = (a: Timer, b: Timer): boolean => a.at < b.at || (a.at === b.at && a.seq < b.seq)
+
 class Clock {
   now = 0
-  private timers: Array<{ at: number; seq: number; fire: () => void }> = []
+  private heap: Timer[] = []
   private seq = 0
-  sleep(ms: number): Promise<void> {
-    return new Promise((fire) => this.timers.push({ at: this.now + Math.max(0, ms), seq: this.seq++, fire }))
-  }
-  /** Runs every timer in time order until none is left; returns the virtual time spent. */
-  async run(): Promise<number> {
-    for (;;) {
-      await new Promise((r) => setImmediate(r))
-      if (this.timers.length === 0) return this.now
-      this.timers.sort((a, b) => a.at - b.at || a.seq - b.seq)
-      const t = this.timers.shift()!
-      this.now = t.at
-      t.fire()
+  private pushTimer(timer: Timer): void {
+    const heap = this.heap
+    let i = heap.length
+    heap.push(timer)
+    while (i > 0) {
+      const parent = (i - 1) >> 1
+      if (!timerLess(timer, heap[parent]!)) break
+      heap[i] = heap[parent]!
+      i = parent
     }
+    heap[i] = timer
+  }
+  private popTimer(): Timer {
+    const heap = this.heap
+    const top = heap[0]!
+    const last = heap.pop()!
+    if (heap.length > 0) {
+      let i = 0
+      const len = heap.length
+      for (;;) {
+        const left = (i << 1) + 1
+        if (left >= len) break
+        const right = left + 1
+        const smallest = right < len && timerLess(heap[right]!, heap[left]!) ? right : left
+        if (!timerLess(heap[smallest]!, last)) break
+        heap[i] = heap[smallest]!
+        i = smallest
+      }
+      heap[i] = last
+    }
+    return top
+  }
+  sleep(ms: number): Promise<void> {
+    return new Promise((fire) => this.pushTimer({ at: this.now + Math.max(0, ms), seq: this.seq++, fire }))
+  }
+  /** Fires the next earliest timer if any; returns false once the clock has quiesced. */
+  step(): boolean {
+    if (this.heap.length === 0) return false
+    const t = this.popTimer()
+    this.now = t.at
+    t.fire()
+    return true
+  }
+}
+
+/**
+ * Advances independent fake clocks in lockstep, sharing one `setImmediate` microtask-drain barrier per tick across all
+ * active clocks instead of scheduling one `setImmediate` per clock per tick (100% identical per-clock execution order).
+ */
+async function runClocks(clocks: ReadonlyArray<Clock>): Promise<void> {
+  let active = [...clocks]
+  while (active.length > 0) {
+    await new Promise((r) => setImmediate(r))
+    const next: Clock[] = []
+    for (const clock of active) {
+      if (clock.step()) next.push(clock)
+    }
+    active = next
   }
 }
 
@@ -221,18 +270,28 @@ const pct = (xs: ReadonlyArray<number>, p: number) => {
   return Math.round(s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))]!)
 }
 
-/** `starts` concurrent starts, `perTeam` of them sharing one CloudDO, repeated over `rounds` seeds. */
-const stress = async (mode: Mode, f: Faults, starts = 400, perTeam = 40, rounds = 3) => {
-  const created: number[] = []
-  const connected: number[] = []
-  for (let round = 0; round < rounds; round++) {
+type StressMetrics = { p50: number; p95: number; connected_p50: number; connected_p95: number }
+
+/** Sets up `starts` concurrent starts (`perTeam` per CloudDO) across `rounds` isolated clocks without running them yet. */
+const prepareStress = (mode: Mode, f: Faults, starts = 400, perTeam = 40, rounds = 3) => {
+  const clocks: Clock[] = []
+  const roundPromises = Array.from({ length: rounds }, (_, round) => {
     const clock = new Clock()
+    clocks.push(clock)
     const teams = Array.from({ length: Math.ceil(starts / perTeam) }, () => new CloudDO(clock))
-    const all = Array.from({ length: starts }, (_, i) => start(new World(clock, f, round * 100_003 + i), teams[Math.floor(i / perTeam)]!, mode, i))
-    await clock.run()
-    for (const r of await Promise.all(all)) [created.push(r.created), connected.push(r.connected)]
+    return Promise.all(
+      Array.from({ length: starts }, (_, i) => start(new World(clock, f, round * 100_003 + i), teams[Math.floor(i / perTeam)]!, mode, i)),
+    )
+  })
+  const collect = async (): Promise<StressMetrics> => {
+    const created: number[] = []
+    const connected: number[] = []
+    for (const results of await Promise.all(roundPromises)) {
+      for (const r of results) [created.push(r.created), connected.push(r.connected)]
+    }
+    return { p50: pct(created, 50), p95: pct(created, 95), connected_p50: pct(connected, 50), connected_p95: pct(connected, 95) }
   }
-  return { p50: pct(created, 50), p95: pct(created, 95), connected_p50: pct(connected, 50), connected_p95: pct(connected, 95) }
+  return { clocks, collect }
 }
 
 const SCENARIOS: ReadonlyArray<[string, Faults]> = [
@@ -247,16 +306,17 @@ const SCENARIOS: ReadonlyArray<[string, Faults]> = [
 
 describe("a Cloud create's approval round under synthetic stress", { timeout: 120_000 }, () => {
   it("is faster at p50, and no slower at p95, with the answer delivered at commit, in every fault scenario", async () => {
-    const rows: string[] = []
-    const results: Array<[string, Awaited<ReturnType<typeof stress>>, Awaited<ReturnType<typeof stress>>]> = []
+    const results: Array<[string, StressMetrics, StressMetrics]> = []
     for (const [name, f] of SCENARIOS) {
-      const before = await stress("alarm", f)
-      const after = await stress("commit", f)
-      rows.push(
-        `${name.padEnd(22)} created p50 ${before.p50} -> ${after.p50} ms, p95 ${before.p95} -> ${after.p95} ms; connected p50 ${before.connected_p50} -> ${after.connected_p50}, p95 ${before.connected_p95} -> ${after.connected_p95}`,
-      )
-      results.push([name, before, after])
+      const before = prepareStress("alarm", f)
+      const after = prepareStress("commit", f)
+      await runClocks([...before.clocks, ...after.clocks])
+      results.push([name, await before.collect(), await after.collect()])
     }
+    const rows = results.map(
+      ([name, before, after]) =>
+        `${name.padEnd(22)} created p50 ${before.p50} -> ${after.p50} ms, p95 ${before.p95} -> ${after.p95} ms; connected p50 ${before.connected_p50} -> ${after.connected_p50}, p95 ${before.connected_p95} -> ${after.connected_p95}`,
+    )
     console.log(`1,200 starts per arm per scenario (400 concurrent, 40 per team, 3 seeds):\n${rows.join("\n")}`)
     for (const [name, before, after] of results) {
       expect(after.p50, name).toBeLessThan(before.p50)

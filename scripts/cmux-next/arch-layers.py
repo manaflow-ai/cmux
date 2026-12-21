@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -88,7 +89,19 @@ def load_graph(dump: str | None, mapped_types: set[str]) -> dict[str, list[str]]
 
 
 def swift_lines(path: Path) -> int:
-    return sum(p.read_text(errors="ignore").count("\n") for p in path.rglob("*.swift"))
+    if not path.is_dir():
+        return 0
+    total = 0
+    for dirpath, _, filenames in os.walk(path):
+        for fname in filenames:
+            if not fname.endswith(".swift"):
+                continue
+            with open(os.path.join(dirpath, fname), "rb") as handle:
+                raw = handle.read()
+            if b"\r" in raw:
+                raw = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            total += raw.count(b"\n")
+    return total
 
 
 COUNTS = {
@@ -118,38 +131,72 @@ NAMED_INSTANCE = re.compile(r"\bstatic\s+let\s+(?:system|standard|current|live|`
 TYPE_OPENER = re.compile(r"\b(class|actor|struct|enum|extension|protocol)\b[^{]*$")
 
 
+_CODE_NORMAL = re.compile(r'[\n"]|//|/\*')
+_CODE_BLOCK = re.compile(r'\n|\*/')
+_CODE_STRING = re.compile(r'\\.|[\n"]', re.S)
+_BRACE_CHAR = re.compile(r"[{}]")
+_IMPURE_NEEDLES: dict[str, tuple[bytes, ...]] = {
+    "shared instance": (b"static",),
+    "stored static state": (b"static",),
+    "lock": (b"OSAllocatedUnfairLock", b"NSLock", b"NSRecursiveLock", b"Mutex", b"os_unfair_lock", b"pthread_mutex_t"),
+    "file or defaults I/O": (b"FileManager", b"FileHandle", b"UserDefaults", b"URLSession", b"Data(contentsOf:", b"Process()"),
+    "notification observation": (b"NotificationCenter",),
+    "observable state": (b"@Observable", b"ObservableObject"),
+}
+
+
 def code_lines(text: str) -> list[str]:
     """TEXT's lines with comments removed and string contents blanked (line count kept)."""
     out, line, i, n = [], [], 0, len(text)
     block = in_string = False
     while i < n:
-        c = text[i]
-        if c == "\n":
-            out.append("".join(line))
-            line = []
-            in_string = False  # a single-line literal never spans lines; a multi-line one is blanked line by line
-        elif block:
-            if text.startswith("*/", i):
-                block = False
-                i += 1
-        elif in_string:
-            if c == "\\":
-                i += 1
-            elif c == '"':
+        if block:
+            m = _CODE_BLOCK.search(text, i)
+            if not m:
+                break
+            if m.group(0) == "\n":
+                out.append("".join(line))
+                line = []
                 in_string = False
-                line.append(c)
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            i = (n if j < 0 else j) - 1
-        elif text.startswith("/*", i):
-            block = True
-            i += 1
-        elif c == '"':
-            in_string = True
-            line.append(c)
+            else:
+                block = False
+            i = m.end()
+        elif in_string:
+            m = _CODE_STRING.search(text, i)
+            if not m:
+                break
+            tok = m.group(0)
+            if tok == "\n":
+                out.append("".join(line))
+                line = []
+                in_string = False
+            elif tok == '"':
+                in_string = False
+                line.append('"')
+            i = m.end()
         else:
-            line.append(c)
-        i += 1
+            m = _CODE_NORMAL.search(text, i)
+            if not m:
+                line.append(text[i:])
+                break
+            s = m.start()
+            if s > i:
+                line.append(text[i:s])
+            tok = m.group(0)
+            if tok == "\n":
+                out.append("".join(line))
+                line = []
+                i = m.end()
+            elif tok == '"':
+                line.append('"')
+                in_string = True
+                i = m.end()
+            elif tok == "//":
+                j = text.find("\n", s)
+                i = n if j < 0 else j
+            else:
+                block = True
+                i = m.end()
     out.append("".join(line))
     return out
 
@@ -157,21 +204,48 @@ def code_lines(text: str) -> list[str]:
 def impurities(target: Path) -> dict[str, str]:
     """{kind: first file:line} of the runtime state and I/O in TARGET's Swift files (path order)."""
     found: dict[str, str] = {}
-    for path in sorted(target.rglob("*.swift")):
+    if not target.is_dir():
+        return found
+    paths: list[Path] = []
+    for dirpath, _, filenames in os.walk(target):
+        for fname in filenames:
+            if fname.endswith(".swift"):
+                paths.append(Path(dirpath) / fname)
+    paths.sort()
+    for path in paths:
+        if len(found) == len(IMPURE):
+            break
+        raw = path.read_bytes()
+        if b"/*" not in raw:
+            if not any(
+                needle in raw
+                for kind, _ in IMPURE
+                if kind not in found
+                for needle in _IMPURE_NEEDLES[kind]
+            ):
+                continue
+        text = raw.decode("utf-8", errors="ignore")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        rel = path.relative_to(target)
+        track_braces = "shared instance" not in found and (
+            b"/*" in raw or (b"static" in raw and b"let" in raw)
+        )
         kinds: list[str] = []  # the type kind of each open brace
-        for number, code in enumerate(code_lines(path.read_text(errors="ignore")), 1):
-            where = f"{path.relative_to(target)}:{number}"
+        for number, code in enumerate(code_lines(text), 1):
+            where = f"{rel}:{number}"
             for kind, pattern in IMPURE:
                 if kind not in found and pattern.search(code):
                     found[kind] = where
-            if "shared instance" not in found and NAMED_INSTANCE.search(code) and kinds and kinds[-1] in ("class", "actor"):
+            if track_braces and "shared instance" not in found and NAMED_INSTANCE.search(code) and kinds and kinds[-1] in ("class", "actor"):
                 found["shared instance"] = where
-            for at, c in enumerate(code):
-                if c == "{":
-                    opener = TYPE_OPENER.search(code[:at])
-                    kinds.append(opener.group(1) if opener else "")
-                elif c == "}" and kinds:
-                    kinds.pop()
+            if track_braces and ("{" in code or "}" in code):
+                for m in _BRACE_CHAR.finditer(code):
+                    if m.group(0) == "{":
+                        opener = TYPE_OPENER.search(code[:m.start()])
+                        kinds.append(opener.group(1) if opener else "")
+                    elif kinds:
+                        kinds.pop()
     return found
 
 

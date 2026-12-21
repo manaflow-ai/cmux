@@ -1,0 +1,22 @@
+# cmux-browser.yml's host-tests job: standalone C++17 protocol tests + GPL/SPDX license policy check.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/cmux-browser.yml so the
+# step-table linux job and land gates run it directly in ~1s without spawning a separate workflow job.
+[step.cmux-browser-host-tests]
+job = "linux"
+# reads_diff = false: pure-tree standalone C++17 unit tests and license check under cmux-browser/; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 180
+title = "cmux-browser policy and host protocol tests"
+about = "./cmux-browser/scripts/run-host-tests.sh (cmux-browser.yml host-tests)"
+inputs = [
+  "ci/steps.d/cmux-browser-host-tests.toml",
+  "cmux-browser/**",
+  ".github/workflows/cmux-browser.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+./cmux-browser/scripts/run-host-tests.sh
+'''

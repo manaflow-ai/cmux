@@ -80,6 +80,23 @@ fn the_probe_reads_the_peers_own_help() {
     assert!(!probe(&dir.path().join("absent"), CHIEF_ACP));
 }
 
+#[cfg(unix)]
+#[test]
+fn the_probe_drains_both_pipes_while_the_peer_writes_its_help() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = fake_cli(
+        dir.path(),
+        "cmux-tui",
+        r#"#!/bin/sh
+set -e
+dd if=/dev/zero bs=65536 count=32 2>/dev/null
+dd if=/dev/zero bs=65536 count=32 >&2
+echo 'usage: cmux chief acp [--chief-home DIR]'
+"#,
+    );
+    assert!(probe(&cli, CHIEF_ACP));
+}
+
 fn spec() -> Value {
     serde_json::from_str(include_str!("../spec/peer-verbs.json")).unwrap()
 }

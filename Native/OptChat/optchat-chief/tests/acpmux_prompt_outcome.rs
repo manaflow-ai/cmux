@@ -1,7 +1,7 @@
 //! A Chief command can finish while the daemon is restarting. Ask for the
 //! saved outcome using only its original identity, even after a second loss.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -144,6 +144,13 @@ fn asks_only_for_the_original_outcome_after_a_restart_reply() {
 #[test]
 fn a_second_disconnect_only_repeats_the_read() {
     exercise(false, 1, Finish::Answer);
+}
+
+#[test]
+fn successive_short_lived_links_do_not_outwait_the_pending_prompt() {
+    // A reconnect delay inherited across successes would reach 30 s
+    // on the seventh link, past the receipt deadline. Still one write.
+    exercise(false, 6, Finish::Answer);
 }
 
 #[test]

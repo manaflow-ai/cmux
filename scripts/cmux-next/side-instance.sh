@@ -355,6 +355,13 @@ copy_pids() {
     if (pid ~ /^[0-9]+$/ && index($0, ENVIRON["CMUX_COPY_PREFIX"]) == 1) print pid
   }'
 }
+pids_alive() {
+  local p
+  for p in "$@"; do
+    if kill -0 "$p" 2>/dev/null; then return 0; fi
+  done
+  return 1
+}
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -1244,12 +1251,31 @@ PY
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
+    term_s="${SIDE_INSTANCE_STOP_TERM_SECONDS:-8}"
+    [[ "$term_s" =~ ^[1-9][0-9]*$ ]] || term_s=8
+    helper_term_s="${SIDE_INSTANCE_STOP_HELPER_TERM_SECONDS:-5}"
+    [[ "$helper_term_s" =~ ^[1-9][0-9]*$ ]] || helper_term_s=5
+    kill_s="${SIDE_INSTANCE_STOP_KILL_SECONDS:-5}"
+    [[ "$kill_s" =~ ^[1-9][0-9]*$ ]] || kill_s=5
+    term_ticks=$((term_s * 10))
+    helper_ticks=$((helper_term_s * 10))
+    kill_ticks=$((kill_s * 10))
     if running; then
       recorded="$(pid_of)"
       side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
-      for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
-      kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"
+      for (( _i = 0; _i < term_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        # A wedged copy (frozen main thread / modal sheet) ignores TERM indefinitely: escalate to KILL
+        # after the grace period (running proved the pid is still this copy's own executable, never a
+        # reused pid). Before, stop waited 30 s and died without KILL, leaving the wedged copy alive.
+        ( trap '' PIPE; echo "side-instance: $name: pid $recorded ignored TERM for ${term_s} s, sending KILL" >&2 ) || true
+        kill -KILL "$recorded" 2>/dev/null || true
+        for (( _i = 0; _i < kill_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      fi
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        die "$name (pid $recorded) is still running after KILL"
+      fi
     fi
     rm -f "$dir/pid"
     park_stop
@@ -1258,16 +1284,19 @@ PY
     if [[ -n "$left" ]]; then
       # shellcheck disable=SC2086 # one pid per word
       kill -TERM $left 2>/dev/null || true
-      for _ in $(seq 1 75); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
-      # A helper that ignores TERM for 15 s gets KILL: copy_pids matches only executables inside this
+      # Poll kill -0 on the known pids (zero forks per tick), then re-scan copy_pids once they exit.
+      # shellcheck disable=SC2086 # one pid per word
+      for (( _i = 0; _i < helper_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
+      # A helper that ignores TERM gets KILL: copy_pids matches only executables inside this
       # copy's own bundle, so nothing else can be hit. Before, stop died here and hot-verify marked a
       # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
       left="$(copy_pids)"
       if [[ -n "$left" ]]; then
-        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2 ) || true
+        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for ${helper_term_s} s, sending KILL: $(echo $left)" >&2 ) || true
         # shellcheck disable=SC2086 # one pid per word
         kill -KILL $left 2>/dev/null || true
-        for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
+        # shellcheck disable=SC2086 # one pid per word
+        for (( _i = 0; _i < kill_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
       fi
       if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run after KILL: $(copy_pids | tr '\n' ' ')"; fi
     fi

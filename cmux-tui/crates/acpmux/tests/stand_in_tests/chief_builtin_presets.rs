@@ -306,6 +306,7 @@ async fn a_chief_outside_the_app_installs_its_built_in_presets_without_env() {
     let mux = d.dir.join("mux");
     assert_eq!(env["CODEX_HOME"], mux.join("optchat/turn-codex").display().to_string(), "{env}");
     assert_eq!(env["CODEX_PROMPT_CACHE_KEY"], format!("optchat-{id}-turn"), "{env}");
+    assert_eq!(env["ACPMUX_CODEX_POOL"], "0", "{env}");
     // Claude Code's auto mode is a Claude switch: none for codex.
     assert!(env.get("CLAUDE_CODE_AUTO_MODE_SERVER").is_none(), "{env}");
     // A Claude turn judges auto mode with Claude Code's local classifier: the
@@ -387,6 +388,495 @@ fn home_id(home: &Path) -> String {
         hash = hash.wrapping_mul(0x0100_0193);
     }
     format!("{hash:08x}")
+}
+
+#[path = "chief_captures.rs"]
+mod captures;
+
+/// A neutral launcher replaces the daemon mid-turn. Only the first daemon gets the
+/// Chief home in its environment. Neither client supplies a path.
+async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = cmux_unix_socket::short_test_dir(tag);
+    let user = std::fs::canonicalize(dir.path()).unwrap();
+    let mux = if nightly { user.join(".cmux/chief/default") } else { user.join("chief") };
+    let home = if nightly { user.join(".acpmux") } else { mux.join("acpmux") };
+    let socket = home.join("acpmux.sock");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(mux.join("optchat")).unwrap();
+    std::fs::set_permissions(&mux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(mux.join("optchat"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let profile_bin = user.join("profile-tools");
+    let foreign_bin = user.join("unrelated-bin");
+    let tool_bin = user.join("agent-tools");
+    for bin in [&tool_bin, &foreign_bin, &profile_bin] {
+        std::fs::create_dir_all(bin).unwrap();
+        let path = bin.join("cmux");
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(
+        home.join("config.json"),
+        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"},"fother":{"argv":["python3",FAKE],"family":"gemini","env":{"PATH":profile_bin}}}}).to_string(),
+    )
+    .unwrap();
+    // Unlike the launcher's or the global settings' account, a
+    // hand-written cloud-v2 profile owns its endpoint and credentials.
+    let custom = !direct;
+    if custom {
+        let path = home.join("config.json");
+        let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        config["harnesses"]["cloud-v2"] = json!({"argv":["python3",FAKE],"family":"cloud-v2","env":{
+            "CMUX_CLOUD_V2_URL":"https://explicit.invalid/cloud",
+            "CMUX_CLOUD_V2_TOKEN":"fixture-personal-token",
+            "CMUX_CLOUD_V2_TEAM":"explicit-team"
+        }});
+        config["harnesses"]["work-bridge"] = config["harnesses"]["cloud-v2"].clone();
+        config["harnesses"]["work-bridge"]["env"]["CMUX_BUILD_SPACE"] = json!("dev:personal");
+        config["harnesses"]["command-bridge"] = json!({"argv":["python3",FAKE],"family":"cloud-v2","env":{
+            "CMUX_CLOUD_V2_TOKEN_COMMAND":r#"["token-provider"]"#,
+            "CMUX_BUILD_SPACE":"dev:personal"
+        }});
+        config["harnesses"]["mobile-bridge"] = config["harnesses"]["cloud-v2"].clone();
+        config["harnesses"]["mobile-bridge"]["env"]["CMUX_MOBILE_BUILD_SPACE"] = json!("dev:phone");
+        std::fs::write(&path, config.to_string()).unwrap();
+    }
+    let settings = user.join("test-settings.json");
+    // A restart can be requested in a different build's terminal.
+    // The only correct destinations are the original app's own links.
+    let state = mux.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let control = state.join("app.sock");
+    let daemon = state.join("app-daemon.sock");
+    // A discovered bridge beside the daemon has no profile file.
+    // Its account must survive a restart without the launcher's token.
+    let bundled = !nightly && direct;
+    let binary = user.join("acpmux-under-test");
+    if bundled {
+        std::fs::hard_link(daemon_env::bin(), &binary)
+            .or_else(|_| std::fs::copy(daemon_env::bin(), &binary).map(|_| ()))
+            .unwrap();
+        let bridge = user.join("cmux-cloud-v2-bridge");
+        std::fs::write(
+            &bridge,
+            format!("#!/bin/sh\nexec python3 {}\n", daemon_env::sh_quote(FAKE)),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bridge, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(mux.join("tui")).unwrap();
+        std::fs::write(mux.join("tui/build-space"), "dev:desk").unwrap();
+    }
+    let listeners = [user.join("cc"), user.join("cd")].map(|path| {
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        (path, listener)
+    });
+    std::os::unix::fs::symlink(&listeners[0].0, &control).unwrap();
+    std::os::unix::fs::symlink(&listeners[1].0, &daemon).unwrap();
+    let id = home_id(&mux);
+    let name = format!("optchat-chief-codex-{id}");
+    let legacy = tag == "old";
+    for (explicit, end_agents, allowed) in
+        [(true, false, true), (false, true, true), (false, false, false)]
+    {
+        if legacy && !explicit && allowed {
+            let file = home.join("chief-handoff.v1");
+            let mut bytes = std::fs::read(&file).unwrap();
+            bytes.truncate(32);
+            std::fs::write(file, bytes).unwrap();
+            std::fs::remove_file(&control).unwrap();
+            std::fs::remove_file(&daemon).unwrap();
+        }
+        // An older installation may lack MUX_HOME. A replacement
+        // may only reconstruct its value from the verified owner.
+        if !explicit && allowed && tag == "acn" {
+            ownership::drop_home(&home, &name);
+        }
+        let mut cmd = daemon_env::command_at(
+            if bundled { &binary } else { daemon_env::bin() },
+            &user,
+            daemon_env::Agents::StandIn,
+            &[],
+        );
+        if bundled {
+            cmd.env("CMUX_CLOUD_V2_TOKEN_COMMAND", r#"["wrong-account"]"#)
+                .env("CMUX_CLOUD_V2_TEAM", "wrong-team")
+                .env("CMUX_CLOUD_ACCESS_TOKEN", "wrong-secret")
+                .env("CMUX_TOKEN", "wrong-secret")
+                .env("CMUX_VM_API_KEY", "wrong-secret")
+                .env("CMUX_VM_CONFIG", "wrong-launcher")
+                .env("CMUX_VM_DEFAULT_CONFIG", "wrong-launcher")
+                .env("CMUX_VM_BASE_URL", "wrong-launcher")
+                .env("CMUX_VM_TEAM_ID", "wrong-launcher")
+                .env("CMUX_PLATFORM_ORIGIN", "wrong-launcher")
+                .env("CMUX_CLOUD_API_URL", "https://wrong.invalid")
+                .env("CMUX_CLOUD_TEAM", "wrong-team")
+                .env("CMUX_CLOUD_V2_URL", "https://other.invalid")
+                .env("CMUX_BUILD_SPACE", "dev:other");
+            if !explicit {
+                cmd.env("CMUX_CLOUD_V2_TOKEN", "wrong-secret");
+            }
+        }
+        cmd.args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
+            .env("HOME", &user)
+            .env("ACPMUX_HOME", &home)
+            .env("ACPMUX_SOCKET", &socket)
+            .env("CMUX_NEXT_CONFIG_FILE", &settings)
+            .env("ACPMUX_XCRUN", "/usr/bin/false")
+            .env("CMUX_AGENT_TOOLS_BIN_DIR", &tool_bin)
+            .env("ACPMUX_AGENT_TOOLS", "1")
+            .env_remove("ACPMUX_CHIEF_MUX_HOME")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        if explicit {
+            // The app itself can start acpmux with a direct control
+            // socket before its first Chief or MCP gateway is launched.
+            cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux)
+                .env_remove("CMUX_APP_DAEMON_SOCKET")
+                .env_remove("CMUX_MUX_SOCKET")
+                .env_remove("CMUX_TUI_SOCKET")
+                .env_remove("CMUX_CHIEF_OWNER_SOCKET");
+            if direct {
+                cmd.env("CMUX_SOCKET_PATH", user.join("direct.sock"));
+            } else {
+                // cmux chief starts the daemon with a cleared env.
+                cmd.env_remove("CMUX_SOCKET_PATH");
+            }
+        } else {
+            cmd.env("CMUX_TUI_SOCKET", user.join("unrelated.sock"))
+                .env("CMUX_BROWSER_HOST_SOCKET", user.join("bh-nightly/browser-host.sock"))
+                .env("CMUX_BUNDLE_ID", "com.cmuxterm.app.debug.unrelated")
+                .env("CMUX_TAG", "unrelated")
+                .env("CMUX_BUNDLED_CLI_PATH", foreign_bin.join("cmux"))
+                .env("XDG_RUNTIME_DIR", user.join("wrong-runtime"))
+                .env("CMUX_CHIEF_OWNER_SOCKET", user.join("unrelated-owner.sock"));
+        }
+        let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(line) = stdout.next_line().await.unwrap() {
+                if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true) {
+                    return;
+                }
+            }
+            panic!("the daemon exited before its ready line");
+        })
+        .await
+        .unwrap();
+        let mut chief = Rpc::connect(&socket).await;
+        if !explicit && allowed && tag == "ach" {
+            ownership::private_compactor(&mut chief, &user, &id).await;
+        }
+        if !allowed && tag == "acn" {
+            ownership::refresh_unbound(&mut chief, &user, &id).await;
+        }
+        if !explicit && (tag == "acn" || !allowed) {
+            ownership::check_saved(&mut chief, &user, &name, &mux, &daemon, allowed).await;
+        }
+        let set =
+            chief.call("_acpmux/presets", json!({"name": name,"set":{"harness":"fcodex"}})).await;
+        let get = chief.call("_acpmux/presets", json!({"name": name})).await;
+        if allowed {
+            let other = format!("optchat-chief-other-{id}");
+            let install = chief
+                .call("_acpmux/presets", json!({"name":other,"set":{"harness":"fother"}}))
+                .await;
+            assert!(install.get("error").is_none(), "{install}");
+            let sub = format!("optchat-sub-{id}-other");
+            let install =
+                chief.call("_acpmux/presets", json!({"name":sub,"set":{"harness":"fother"}})).await;
+            assert!(install.get("error").is_none(), "{install}");
+            let bridge_request = json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"cloud-v2","preset":other}}});
+            if legacy && !explicit {
+                ownership::offline(&mut chief, &user, &other).await;
+                std::os::unix::fs::symlink(&listeners[0].0, &control).unwrap();
+                std::os::unix::fs::symlink(&listeners[1].0, &daemon).unwrap();
+            }
+            if custom {
+                for harness in ["cloud-v2", "work-bridge", "mobile-bridge", "command-bridge"] {
+                    let mut request = bridge_request.clone();
+                    request["_meta"]["acpmux"]["harness"] = json!(harness);
+                    let made = chief.call("session/new", request).await;
+                    let session =
+                        made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+                    for (key, value) in [
+                        (
+                            "CMUX_BUILD_SPACE",
+                            if matches!(harness, "work-bridge" | "command-bridge") {
+                                "dev:personal"
+                            } else {
+                                ""
+                            },
+                        ),
+                        (
+                            "CMUX_MOBILE_BUILD_SPACE",
+                            if harness == "mobile-bridge" { "dev:phone" } else { "" },
+                        ),
+                    ] {
+                        assert_eq!(
+                            chief.prompt_text(session, &format!("env: {key}")).await,
+                            format!("{key}={value}"),
+                            "personal {harness} inherited the owner's space"
+                        );
+                    }
+                    if harness == "command-bridge" {
+                        assert_eq!(
+                            chief.prompt_text(session, "env: CMUX_CLOUD_V2_TOKEN_COMMAND").await,
+                            r#"CMUX_CLOUD_V2_TOKEN_COMMAND=["token-provider"]"#
+                        );
+                        for suffix in ["URL", "TOKEN", "TEAM"] {
+                            let key = format!("CMUX_CLOUD_V2_{suffix}");
+                            assert_eq!(
+                                chief.prompt_text(session, &format!("env: {key}")).await,
+                                format!("{key}=")
+                            );
+                        }
+                        continue;
+                    }
+                    for (name, value) in [
+                        ("URL", "https://explicit.invalid/cloud"),
+                        ("TOKEN", "fixture-personal-token"),
+                        ("TEAM", "explicit-team"),
+                    ] {
+                        let key = format!("CMUX_CLOUD_V2_{name}");
+                        assert_eq!(
+                            chief.prompt_text(session, &format!("env: {key}")).await,
+                            format!("{key}={value}")
+                        );
+                    }
+                }
+            }
+            if bundled {
+                let cli = tool_bin.join("cmux");
+                std::fs::write(&cli, "#!/bin/sh\ntest \"$1 $2\" = 'help mcp'\n").unwrap();
+                let cold = chief.call("session/new", bridge_request.clone()).await;
+                assert!(
+                    cold["error"]["message"].as_str().is_some_and(|s| s.contains("Cloud bridge")),
+                    "cold bridge started without its owner: {cold}"
+                );
+                std::fs::write(&cli,format!(r#"#!/bin/sh
+test "$1 $2" = "help mcp" && exit 0
+test "$1" = --app-socket && test "$2" = {} && test "$3 $4 $5" = "--json auth token" || exit 1
+printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owner.invalid/","expires_in":525}}'
+"#,daemon_env::sh_quote(control.to_str().unwrap()))).unwrap();
+                std::fs::write(
+                    &settings,
+                    json!({"agents":{"envExclude":["CMUX_BUILD_SPACE"]}}).to_string(),
+                )
+                .unwrap();
+                let excluded = chief.call("session/new", bridge_request.clone()).await;
+                assert!(
+                    excluded["error"]["message"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("CMUX_BUILD_SPACE")),
+                    "excluded scope was ignored: {excluded}"
+                );
+                // A shell can invoke cmux directly. It needs the same
+                // owner and build-space fence even without the bridge.
+                for key in ["CMUX_CHIEF_*", "CMUX_SOCKET_PATH", "CMUX_BUILD_SPACE", "PATH"] {
+                    std::fs::write(&settings, json!({"agents":{"envExclude":[key]}}).to_string())
+                        .unwrap();
+                    let shell = chief
+                        .call(
+                            "session/new",
+                            json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"fother","preset":other}}}),
+                        )
+                        .await;
+                    assert!(
+                        shell["error"]["message"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("agents.envExclude")
+                                && s.contains(key.trim_end_matches('*'))),
+                        "an incomplete owner route was allowed for {key}: {shell}"
+                    );
+                }
+                std::fs::write(&settings,json!({"agents":{"env":{"CMUX_CLOUD_V2_URL":"https://settings.invalid","CMUX_CLOUD_V2_TOKEN_SEED":"wrong-seed"}}}).to_string()).unwrap();
+                let made = chief.call("session/new", bridge_request).await;
+                let session =
+                    made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+                let command = json!([
+                    tool_bin.join("cmux"),
+                    "--app-socket",
+                    control,
+                    "--json",
+                    "auth",
+                    "token",
+                    "--expect-api-origin=https://owner.invalid"
+                ]);
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_CLOUD_V2_TOKEN_COMMAND").await,
+                    format!("CMUX_CLOUD_V2_TOKEN_COMMAND={command}")
+                );
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_CLOUD_V2_URL").await,
+                    "CMUX_CLOUD_V2_URL=https://owner.invalid/v1/cloud/v2"
+                );
+                for key in [
+                    "CMUX_CLOUD_V2_TOKEN",
+                    "CMUX_CLOUD_V2_TEAM",
+                    "CMUX_CLOUD_V2_TOKEN_SEED",
+                    "CMUX_CLOUD_ACCESS_TOKEN",
+                    "CMUX_TOKEN",
+                    "CMUX_VM_API_KEY",
+                    "CMUX_VM_CONFIG",
+                    "CMUX_VM_DEFAULT_CONFIG",
+                    "CMUX_VM_BASE_URL",
+                    "CMUX_VM_TEAM_ID",
+                    "CMUX_PLATFORM_ORIGIN",
+                    "CMUX_CLOUD_API_URL",
+                    "CMUX_CLOUD_TEAM",
+                ] {
+                    assert_eq!(
+                        chief.prompt_text(session, &format!("env: {key}")).await,
+                        format!("{key}=")
+                    );
+                }
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_BUILD_SPACE").await,
+                    "CMUX_BUILD_SPACE=dev:desk"
+                );
+            }
+            if !explicit && custom {
+                captures::check(&mut chief, &user, &sub, &listeners[1].0, &control).await;
+            }
+            for (profile, preset) in [
+                ("fother", Some(&sub)),
+                ("fother", Some(&other)),
+                ("fother", None),
+                ("fother", Some(&sub)),
+                ("fother", Some(&other)),
+            ] {
+                if explicit && preset.is_none() {
+                    break;
+                }
+                if preset.is_none() {
+                    // The app is restarting. Only its owner is a valid fallback.
+                    std::fs::remove_file(&daemon).unwrap();
+                    std::fs::remove_file(&control).unwrap();
+                }
+                let mut meta = json!({"harness":profile});
+                if let Some(preset) = preset {
+                    meta["preset"] = json!(preset);
+                }
+                let made = chief
+                    .call(
+                        "session/new",
+                        json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":meta}}),
+                    )
+                    .await;
+                let session =
+                    made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+                let expected =
+                    if preset.is_some() { daemon.clone() } else { user.join("unrelated.sock") };
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_TUI_SOCKET").await,
+                    format!("CMUX_TUI_SOCKET={}", expected.display())
+                );
+                if preset.is_some() {
+                    let path = chief.prompt_text(session, "env: PATH").await;
+                    let dirs: Vec<_> =
+                        std::env::split_paths(path.strip_prefix("PATH=").unwrap()).collect();
+                    assert_eq!(dirs.first(), Some(&tool_bin), "{dirs:?}");
+                    assert!(dirs.contains(&profile_bin), "{dirs:?}");
+                    let servers: Value =
+                        serde_json::from_str(&chief.prompt_text(session, "mcp").await).unwrap();
+                    let mcp = servers
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|s| s["name"] == "cmux")
+                        .expect("Chief's cmux server");
+                    assert_eq!(mcp["command"], json!(tool_bin.join("cmux")));
+                    assert_eq!(mcp["args"][0], "--app-socket");
+                    assert_eq!(mcp["args"][1], json!(control));
+                    let route = mcp["env"].as_array().unwrap();
+                    if preset == Some(&sub) {
+                        let upstreams = route
+                            .iter()
+                            .find(|e| e["name"] == "CMUX_MCP_UPSTREAMS")
+                            .expect("subagent upstreams");
+                        let list: Value =
+                            serde_json::from_str(upstreams["value"].as_str().unwrap()).unwrap();
+                        let computer = list
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|s| s["name"] == "cmux-computer-use")
+                            .expect("Computer Use");
+                        assert_eq!(
+                            computer["env"]["CMUX_TUI_SOCKET"],
+                            json!(daemon),
+                            "nested MCP socket"
+                        );
+                    }
+                    for (k, v) in [
+                        (
+                            "CMUX_CHIEF_OWNER_SOCKET",
+                            mux.join("optchat/owner.sock").display().to_string(),
+                        ),
+                        ("CMUX_BUNDLED_CLI_PATH", tool_bin.join("cmux").display().to_string()),
+                        ("CMUX_CHIEF_HOME", mux.display().to_string()),
+                        ("CMUX_SOCKET_PATH", control.display().to_string()),
+                        ("CMUX_APP_DAEMON_SOCKET", daemon.display().to_string()),
+                        ("CMUX_BROWSER_HOST_SOCKET", String::new()),
+                        ("CMUX_TAG", String::new()),
+                        ("CMUX_BUNDLE_ID", String::new()),
+                    ] {
+                        assert_eq!(
+                            chief.prompt_text(session, &format!("env: {k}")).await,
+                            format!("{k}={v}")
+                        );
+                        let value =
+                            route.iter().find(|e| e["name"] == k).and_then(|e| e["value"].as_str());
+                        let expected = if k == "CMUX_BROWSER_HOST_SOCKET" {
+                            use cmux_tui_platform::browser_host_socket as host;
+                            host::for_daemon(&host::daemon_target(&daemon)).display().to_string()
+                        } else {
+                            v
+                        };
+                        assert_eq!(value, Some(expected.as_str()), "MCP {k}");
+                    }
+                }
+            }
+        }
+        let stop = chief.call("_acpmux/shutdown", json!({"endAgents": end_agents})).await;
+        assert!(stop.get("error").is_none(), "{stop}");
+        let exit =
+            tokio::time::timeout(Duration::from_secs(30), child.wait()).await.unwrap().unwrap();
+        assert!(exit.success(), "{exit}");
+        if !allowed {
+            assert!(
+                set["error"]["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("ACPMUX_CHIEF_MUX_HOME")),
+                "{set}"
+            );
+            continue;
+        }
+        assert!(set.get("error").is_none(), "explicit={explicit} {set}");
+        assert_eq!(
+            get["result"]["env"]["CODEX_HOME"],
+            mux.join("optchat/turn-codex").display().to_string()
+        );
+    }
+}
+
+#[path = "chief_ownership.rs"]
+mod ownership;
+
+#[tokio::test]
+async fn a_restart_keeps_the_private_chiefs_codex_home() {
+    restarted_codex("ach", false, true).await;
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_nightly_chiefs_codex_home() {
+    restarted_codex("acn", true, true).await;
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_cli_started_chiefs_owner_and_app_links() {
+    restarted_codex("aco", true, false).await;
 }
 
 /// One acpmux per Chief home (hq-6d 2026-10-14): the Chiefs the daemon's
@@ -781,3 +1271,6 @@ async fn non_claude_non_codex_built_in_presets_work_for_turns_and_subagents() {
         "{sub} must be recognized as a subagent preset"
     );
 }
+
+#[path = "chief_gateway_tests.rs"]
+mod gateway_tests;

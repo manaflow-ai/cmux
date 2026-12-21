@@ -26,14 +26,27 @@ export type TurnChanges = { turnId: string; files: EditedFile[] };
 
 /// The tool-call diffs of `rows` per file (model.ts `pathKey`: its canonical path, else its path), in
 /// order. A failed tool call wrote nothing.
+const EMPTY_DIFFS: readonly AcpmuxFileDiff[] = [];
+
 export function diffsByPath(rows: readonly AcpmuxRow[]): Map<string, AcpmuxFileDiff[]> {
   const byPath = new Map<string, AcpmuxFileDiff[]>();
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     if (row.kind !== "activity") continue;
-    for (const item of row.items ?? []) {
-      const tool = item.tool;
+    const items = row.items;
+    if (!items) continue;
+    for (let j = 0; j < items.length; j += 1) {
+      const tool = items[j]!.tool;
       if (!tool || tool.status === "failed") continue;
-      for (const diff of tool.diffs ?? []) byPath.set(pathKey(diff), [...(byPath.get(pathKey(diff)) ?? []), diff]);
+      const diffs = tool.diffs;
+      if (!diffs) continue;
+      for (let k = 0; k < diffs.length; k += 1) {
+        const diff = diffs[k]!;
+        const key = pathKey(diff);
+        const list = byPath.get(key);
+        if (list) list.push(diff);
+        else byPath.set(key, [diff]);
+      }
     }
   }
   return byPath;
@@ -43,21 +56,26 @@ export function diffsByPath(rows: readonly AcpmuxRow[]): Map<string, AcpmuxFileD
 /// never another letter case of it), else its canonical path, else `file.path`. A file edited at
 /// `./x` and then at `/repo/x` undoes as `/repo/x`.
 export function undoPath(file: { path: string; canonical?: string }, diffs: readonly AcpmuxFileDiff[]): string {
-  return diffs.find((diff) => diff.path.startsWith("/"))?.path ?? file.canonical ?? file.path;
+  for (let i = 0; i < diffs.length; i += 1) {
+    const p = diffs[i]!.path;
+    if (p.charCodeAt(0) === 47) return p;
+  }
+  return file.canonical ?? file.path;
 }
 
 /// What Undo can do for a file the turn changed with `diffs` (in order), named `path` to the host.
 export function fileUndo(diffs: readonly AcpmuxFileDiff[], path = diffs[0]?.path): FileUndo {
-  const first = diffs[0];
-  const last = diffs[diffs.length - 1];
-  // The host takes absolute paths only; a path as the agent wrote it (`~/x`, `src/x`) is not one.
-  if (!first || !last || !path?.startsWith("/")) return { kind: "cannot" };
-  // A diff marked as part of its file (a reopened Codex hunk) has no whole-file text to restore.
-  if (diffs.some((diff) => diff.fragment)) return { kind: "cannot" };
-  for (let index = 1; index < diffs.length; index++)
-    if (diffs[index]!.oldText !== diffs[index - 1]!.newText) return { kind: "cannot" };
-  // An empty result could be a replace-all of a fragment: the original is not known.
-  if (last.newText === "" && diffs.some((diff) => diff.oldText)) return { kind: "cannot" };
+  const len = diffs.length;
+  if (len === 0 || !path || path.charCodeAt(0) !== 47) return { kind: "cannot" };
+  const first = diffs[0]!;
+  const last = diffs[len - 1]!;
+  const emptyFinal = last.newText === "";
+  if (first.fragment || (emptyFinal && first.oldText)) return { kind: "cannot" };
+  for (let index = 1; index < len; index += 1) {
+    const diff = diffs[index]!;
+    if (diff.fragment || diff.oldText !== diffs[index - 1]!.newText || (emptyFinal && diff.oldText))
+      return { kind: "cannot" };
+  }
   if (first.oldText === undefined) return { kind: "trash", after: last.newText };
   return { kind: "revert", before: first.oldText, after: last.newText };
 }
@@ -70,20 +88,21 @@ export function turnChanges(
   counts: readonly { path: string; canonical?: string; additions: number; deletions: number }[],
 ): TurnChanges {
   const byPath = diffsByPath(rows);
-  return {
-    turnId,
-    files: counts.map((file) => {
-      const diffs = byPath.get(pathKey(file)) ?? [];
-      const path = undoPath(file, diffs);
-      return {
-        path,
-        key: pathKey(file),
-        added: file.additions,
-        removed: file.deletions,
-        undo: fileUndo(diffs, path),
-      };
-    }),
-  };
+  const files: EditedFile[] = [];
+  for (let i = 0; i < counts.length; i += 1) {
+    const file = counts[i]!;
+    const key = pathKey(file);
+    const diffs = byPath.get(key) ?? EMPTY_DIFFS;
+    const path = undoPath(file, diffs);
+    files.push({
+      path,
+      key,
+      added: file.additions,
+      removed: file.deletions,
+      undo: fileUndo(diffs, path),
+    });
+  }
+  return { turnId, files };
 }
 
 /// One file of a `turn.undo` request.
@@ -91,11 +110,13 @@ export type UndoFileParam = { path: string; before: string | null; after: string
 
 /// The `turn.undo` files of the ones Undo can do.
 export function undoFiles(files: readonly EditedFile[]): UndoFileParam[] {
-  return files.flatMap((file): UndoFileParam[] => {
-    if (file.undo.kind === "revert") return [{ path: file.path, before: file.undo.before, after: file.undo.after }];
-    if (file.undo.kind === "trash") return [{ path: file.path, before: null, after: file.undo.after }];
-    return [];
-  });
+  const out: UndoFileParam[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    if (file.undo.kind === "revert") out.push({ path: file.path, before: file.undo.before, after: file.undo.after });
+    else if (file.undo.kind === "trash") out.push({ path: file.path, before: null, after: file.undo.after });
+  }
+  return out;
 }
 
 /// The host's answer for one file (Swift AgentPaneTurnUndo.Status).

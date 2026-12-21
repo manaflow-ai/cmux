@@ -515,10 +515,28 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   };
   syncSendReady();
 
+  let lastLength = input.value.length;
+  let lastHeight = 0;
   const syncHeight = () => {
-    if (input.scrollHeight <= 0) return;
-    input.style.height = "auto";
-    input.style.height = `${input.scrollHeight}px`;
+    const nextLength = input.value.length;
+    const shrinking = nextLength < lastLength;
+    lastLength = nextLength;
+    if (shrinking && lastHeight > 0) {
+      input.style.height = "auto";
+      const nextHeight = input.scrollHeight;
+      if (nextHeight <= 0) return;
+      input.style.height = `${nextHeight}px`;
+      lastHeight = nextHeight;
+      return;
+    }
+    const nextHeight = input.scrollHeight;
+    if (nextHeight <= 0 || nextHeight === lastHeight) return;
+    if (lastHeight === 0 && nextHeight <= input.clientHeight) {
+      lastHeight = nextHeight;
+      return;
+    }
+    input.style.height = `${nextHeight}px`;
+    lastHeight = nextHeight;
   };
 
   const onCompositionStart = () => {

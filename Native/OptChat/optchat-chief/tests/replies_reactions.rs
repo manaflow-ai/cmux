@@ -4,7 +4,7 @@
 //! when it no longer sits right under it, and the Chief can react to a
 //! message or reply in its thread with its `react` and `reply` tools.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,0 +1,47 @@
+# The Make cmux Yours intro walk (webviews/scripts/intro-walk.mjs): builds the gallery and
+# walks every arm at three widths in headless Chromium (no layout shift per pick, one op per
+# pick, footer never covered, Skip putting back the opening choices).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/intro-walk-check.yml
+# so landing gates and base Linux runs execute it through the step table.
+[step.intro-walk-check]
+job = "linux"
+# reads_diff = false: pure-tree gallery:build + Playwright onboarding intro walk over webviews/**.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 960
+title = "Make cmux Yours intro walk check"
+about = "run webviews/scripts/intro-walk.mjs in headless Chromium across all onboarding arms and widths"
+needs = ["bun", "node"]
+inputs = [
+  "ci/steps.d/intro-walk-check.toml",
+  "webviews/src/pages/onboarding/**",
+  "webviews/**",
+  "Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+  "schemas/settings/**",
+  "webviews/scripts/intro-walk.mjs",
+  "webviews/scripts/intro-walk-diff.mjs",
+  "scripts/ci/playwright-install.sh",
+]
+# Keep webviews/test/latency/** (gallery/frame/* imports mock-host); ignore docs, benches, shots, and test suites.
+ignore = [
+  "**/*.md",
+  "webviews/bench/**",
+  "webviews/shots/**",
+  "webviews/test/**/*.test.*",
+  "webviews/test/**/*.spec.*",
+  "webviews/src/**/*.test.*",
+  "webviews/src/**/*.spec.*",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cd "$root/webviews"
+flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
+bash "$root/scripts/ci/playwright-install.sh" chromium
+timeout 900 bun scripts/intro-walk.mjs --out "$work/report.json"
+'''

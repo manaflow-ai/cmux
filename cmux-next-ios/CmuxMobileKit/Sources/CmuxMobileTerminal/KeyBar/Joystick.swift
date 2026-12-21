@@ -186,7 +186,7 @@ struct Joystick: View {
             // key's rim beside it (the row's glass is drawn together, see
             // `KeyCapStyle`).
             .background(Circle().fill(Color.white.opacity(0.15)).opacity(engine.gear > 0 ? 1 : 0))
-            .glassEffect(.regular, in: .circle)
+            .cmuxMobileGlassEffect(.regular, in: .circle)
         .onGeometryChange(for: CGPoint.self) { proxy in
             let frame = proxy.frame(in: .global)
             return CGPoint(x: frame.midX, y: frame.midY)

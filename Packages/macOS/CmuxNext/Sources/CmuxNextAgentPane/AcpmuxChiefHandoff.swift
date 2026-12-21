@@ -31,6 +31,22 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
         self.chiefMuxHome = chiefMuxHome
     }
 
+    /// During an acpmux restart the listener keeper can queue connections but cannot
+    /// answer status. Waiting for its 30-second expiry delays the very host that
+    /// would start the next daemon. A stale marker alone says nothing about a live
+    /// daemon, and this home's lock says nothing about an overridden socket.
+    var hasOnlyListenerKeeper: Bool {
+        let home = environment.home
+        return environment.socketPath == AcpmuxEnvironment.socketPath(home: home)
+            && FileManager.checked.fileExists(atPath: home.appendingPathComponent("listeners-held.sock").path)
+            && AcpmuxQuitProof.lockState(home.appendingPathComponent("daemon.lock")) == .free
+    }
+
+    private func runningDaemonStatus() async -> AcpmuxStatus? {
+        guard !hasOnlyListenerKeeper else { return nil }
+        return try? await AcpmuxStatusClient.status(socketPath: environment.socketPath)
+    }
+
     /// Whether a daemon reporting `reported` needs the handoff. The same
     /// string the Chief host and this app give it (`home.muxHome.path`, not
     /// canonicalized): acpmux reports the value it was started with.
@@ -104,8 +120,7 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
     /// - Parameter waitFor: called once a handoff is due; true when the handoff must wait (the
     ///   Chief host was asked to hand off when idle), as in ``handOffIfStale(waitFor:)``.
     @concurrent public func handOffReplaced(waitFor: @Sendable () async -> Bool) async -> ReplacedAction {
-        guard let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath),
-              let pid = status.pid else { return .keep }
+        guard let status = await runningDaemonStatus(), let pid = status.pid else { return .keep }
         let replaced = AcpmuxVersionHandoff.replaced(pid: pid)
         switch await Self.replacedAction(replaced: replaced, agentHosts: status.agentHosts, hostWaits: waitFor) {
         case .keep:
@@ -137,7 +152,7 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
     ///   Chief host was asked to hand off when idle, so its turn ends on this daemon first). A
     ///   handoff that waits is not counted as decided: the start after the host exits does it.
     @concurrent public func handOffIfStale(waitFor: @Sendable () async -> Bool) async -> Bool {
-        guard let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath) else { return false }
+        guard let status = await runningDaemonStatus() else { return false }
         let replaced = status.pid.map(AcpmuxVersionHandoff.replaced(pid:)) ?? false
         let lacks = Self.needsHandoff(reported: status.chiefMuxHome, expected: chiefMuxHome)
         guard lacks || replaced else { return false }

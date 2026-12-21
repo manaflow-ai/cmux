@@ -94,7 +94,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     static let idleDiskWriteOffSwitches = [
         "disable-domain-reliability", "disable-sync",
         "disable-default-apps", "no-pings", "metrics-recording-only",
-        "disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,LiveCaption,GlobalMediaControls,BackgroundTracing",
+        "disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,LiveCaption,GlobalMediaControls,HardwareMediaKeyHandling,BackgroundTracing",
     ]
     /// Chromium keeps every histogram's counts in a memory-mapped file under the profile
     /// (`BrowserMetrics/*.pma`, PersistentHistograms with its default MappedFile storage), so a

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Pure reducer for cmux conversations: types, ops, validation (no I/O)"
+autotests = false
 
 [lints]
 workspace = true
@@ -18,3 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 unicase = "2.9"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

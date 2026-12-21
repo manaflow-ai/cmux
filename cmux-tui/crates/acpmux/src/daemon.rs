@@ -457,6 +457,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // start has not bound yet reads a live owner and waits for it (`connect_when_ready`), and the
     // previous owner's end is settled (a death counted) once.
     supervision::start(&home());
+    #[cfg(unix)]
+    crate::config::chief_builtins::handoff::restore(&home(), &socket_path(), &mut config).await;
     // Its progress for a waiter to read: a holder that stops beating and accepting is replaced.
     #[cfg(unix)]
     hung_holder::arm(&home());
@@ -829,6 +831,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let _phase = gauges.phase("hub construct");
         Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone())
     };
+    crate::mcp_gateway::attach_sessions(&hub);
     #[cfg(unix)]
     hung_holder::step("hub");
     #[cfg(unix)]
@@ -1742,12 +1745,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let release_started = tokio::time::Instant::now();
     recheck_home();
     if !crate::config::home_lost() {
-        // The same pid serves on after an exec in place: its pid file and owner record stay (the
-        // next image's `supervision::start` reads that record as its own and claims a new epoch).
-        if !handing_off {
-            supervision::finish(&home(), exit_status());
-            let _ = crate::home_fs::remove_file(home().join("daemon.pid"));
-        }
+        supervision::release(&home(), &hub, handing_off);
         for file in [local_app_file, peer_file, carrier_file].into_iter().flatten() {
             let _ = crate::home_fs::remove_file(file);
         }
@@ -1852,15 +1850,8 @@ pub(crate) async fn wait_for_exit_of(old: Option<LockOwner>) -> Exited {
 #[path = "daemon/state_file_tests.rs"]
 mod state_file_tests;
 
-/// Use the same home classification for initial launch and CLI restart.
-pub(crate) fn uses_shared_home() -> bool {
-    is_shared_home(&home())
-}
-
-/// Whether `home` is the shared daemon's home (`~/.acpmux`).
-pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
-    dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
-}
+mod shared_home;
+pub(crate) use shared_home::{is_shared_home, uses_shared_home};
 
 mod account_home;
 #[cfg(debug_assertions)]

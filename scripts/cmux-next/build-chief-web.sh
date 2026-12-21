@@ -29,6 +29,13 @@ command -v bun >/dev/null 2>&1 || { echo "error: bun is required to build the Ch
 cd "$ROOT/webviews"
 [ -d node_modules ] || bun install --frozen-lockfile >/dev/null
 
+# Share one persistent content-addressed React Compiler transform cache across standalone builds and
+# warm rebuilds on the same host (matching build-web-bundles.sh). An explicit caller setting
+# (including empty string to opt out) is preserved.
+if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+fi
+
 bun scripts/pages/gen-strings.mjs agentPane
 # Vite+ on bun: the page is served from the room, not byte-compared across hosts like the app bundle.
 CMUX_CHIEF_WEB_OUT_DIR="$OUT" CMUX_CHIEF_WEB_BASE="$BASE" bun --bun ./node_modules/.bin/vp build --config vite.config.chief-web.mjs

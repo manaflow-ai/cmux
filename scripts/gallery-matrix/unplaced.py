@@ -40,12 +40,36 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(out + r"\Z")
 
 
-def routed(path: str, patterns: list[str]) -> bool:
+@lru_cache(maxsize=64)
+def _compiled_route_patterns(
+    patterns: tuple[str, ...],
+) -> tuple[tuple[bool, str | None, str | None, re.Pattern[str] | None], ...]:
+    compiled: list[tuple[bool, str | None, str | None, re.Pattern[str] | None]] = []
+    for pattern in patterns:
+        include = not pattern.startswith("!")
+        body = pattern.lstrip("!")
+        if "*" not in body:
+            compiled.append((include, None, body, None))
+        elif body.endswith("/**") and "*" not in body[:-3]:
+            compiled.append((include, body[:-2], None, None))
+        else:
+            compiled.append((include, None, None, glob_regex(body)))
+    return tuple(compiled)
+
+
+def routed(path: str, patterns: list[str] | tuple[str, ...]) -> bool:
     """GitHub's rule: the last pattern that matches decides, a `!` pattern excluding."""
     hit = False
-    for pattern in patterns:
-        if glob_regex(pattern.lstrip("!")).match(path):
-            hit = not pattern.startswith("!")
+    for include, prefix, exact, rx in _compiled_route_patterns(tuple(patterns)):
+        if exact is not None:
+            matched = path == exact
+        elif prefix is not None:
+            matched = path.startswith(prefix)
+        else:
+            assert rx is not None
+            matched = rx.match(path) is not None
+        if matched:
+            hit = include
     return hit
 
 

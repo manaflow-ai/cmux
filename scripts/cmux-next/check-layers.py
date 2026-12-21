@@ -35,29 +35,38 @@ def scan_dir(root):
 
 
 def sources(root):
+    root_prefix = root.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
     for base, dirs, files in os.walk(scan_dir(root)):
         dirs[:] = [d for d in dirs if d not in ("node_modules", "generated")]
         for name in files:
             if not name.endswith(EXTENSIONS) or ".test." in name or name.endswith(".d.ts"):
                 continue
             path = os.path.join(base, name)
-            yield os.path.relpath(path, root).replace(os.sep, "/"), path
+            rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
+            yield rel.replace(os.sep, "/"), path
 
 
 def count(text):
     z = 0
     lines = []
-    for pattern in (CSS_Z, JS_Z):
-        for match in pattern.finditer(text):
+    if "z-index" in text:
+        for match in CSS_Z.finditer(text):
             if match.group(1) != "0":
                 z += 1
                 lines.append(text.count("\n", 0, match.start()) + 1)
-    for match in TW_Z.finditer(text):
-        if match.group(1) not in ("0", "[0]"):
-            z += 1
-            lines.append(text.count("\n", 0, match.start()) + 1)
+    if "zIndex" in text:
+        for match in JS_Z.finditer(text):
+            if match.group(1) != "0":
+                z += 1
+                lines.append(text.count("\n", 0, match.start()) + 1)
+    if "z-" in text:
+        for match in TW_Z.finditer(text):
+            if match.group(1) not in ("0", "[0]"):
+                z += 1
+                lines.append(text.count("\n", 0, match.start()) + 1)
     backdrop = 0
-    if not FALLBACK.search(text):
+    if "backdrop-" in text and not FALLBACK.search(text):
         for match in BACKDROP.finditer(text):
             value = (match.group(1) or "").strip()
             if value in ("none", "") and match.group(1) is not None:
@@ -99,8 +108,15 @@ def main():
     baseline = read_baseline(args.baseline)
     counts, where = {}, {}
     for rel, path in sources(args.root):
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            found, lines = count(handle.read())
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"z-" not in raw and b"zIndex" not in raw and b"backdrop-" not in raw:
+            where[rel] = []
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found, lines = count(text)
         for kind, value in found.items():
             if value:
                 counts[(rel, kind)] = value

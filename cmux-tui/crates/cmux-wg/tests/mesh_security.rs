@@ -1,7 +1,7 @@
 //! The mesh's security invariants: crypto-key routing on receive, silence
 //! toward unknown keys, peer removal, and non-overlapping allowed IPs.
 
-mod mesh_support;
+use crate::mesh_support;
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;

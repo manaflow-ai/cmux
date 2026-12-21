@@ -33,7 +33,7 @@ struct PageFactory {
     /// The History page (react-pages.md 2): ``HistoryCookieBackupsPageProvider`` takes `cmux.history.` (the app's
     /// cookie backups, a remove or clear only on a click) and relays the rest. Nil only when the resources are missing.
     func historyWebPage() -> PageWebView? {
-        let backups = HistoryCookieBackupsPageProvider { [weak services] in services?.browserHost?.driver.cookieBackups }
+        let backups = HistoryCookieBackupsPageProvider(personOnlyMessage: { RefusalStrings.personOnlyFromPage }) { [weak services] in services?.browserHost?.driver.cookieBackups }
         backups.relay = DaemonPageRelay(services: services)
         backups.history = services.history
         services.history.pages.add(backups)
@@ -50,7 +50,7 @@ struct PageFactory {
     /// through the relay, restore and delete in the app. `route` `#/import` opens its OneTab box.
     func stashWebPage(route: String?) -> PageWebView? {
         let relay = DaemonPageRelay(services: services)
-        let stash = StashPageProvider(stash: services.historyPage.stash, relay: relay)
+        let stash = StashPageProvider(stash: services.historyPage.stash, relay: relay, personOnlyMessage: { RefusalStrings.personOnlyFromPage }, describeError: RefusalStrings.describe)
         let routes = [PageRoute(prefix: "cmux.stash.", provider: stash)]
         guard let page = PageWebView(descriptor: .stash, routes: routes, route: route) else { return nil }
         stash.anchor = { [weak page] in page }

@@ -27,6 +27,16 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         return ceil(side + text.intrinsicContentSize.width + padding)
     }
 
+    /// Site icon previewed for the highlighted suggestion row while input is in progress
+    /// (Leo 2026-12-18: "preview the favicons !!!"). Shown in place of the input globe only.
+    var previewFavicon: NSImage? {
+        didSet { if oldValue !== previewFavicon { applyIcon() } }
+    }
+
+    private var displayedFavicon: NSImage? {
+        !indicator.isTriggerable && indicator.symbol == "globe" ? previewFavicon : nil
+    }
+
     private let icon = NSImageView()
     private let text = ChromeLabel(labelWithString: "")
     private let density = DensityBinding()
@@ -76,14 +86,25 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         performWithTheme {
             let tint = indicator.tone == .danger ? PageInfoStyle.danger : OmnibarStyle.textPrimary
             let newTabSearch = isInNewTabRow && !indicator.isTriggerable && indicator.label == nil
-            icon.contentTintColor = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self))
+            let iconTint = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self))
+            icon.contentTintColor = displayedFavicon == nil ? iconTint : nil
             text.textColor = tint
         }
     }
 
-    private func apply() {
-        icon.image = NSImage.icon(symbol: indicator.symbol, size: OmnibarStyle.iconSide)
+    private func applyIcon() {
+        let side = OmnibarStyle.iconSide
+        icon.image = displayedFavicon.map { image in
+            if image.size == NSSize(width: side, height: side) { return image }
+            let sized = image.copy() as? NSImage ?? image
+            sized.size = NSSize(width: side, height: side)
+            return sized
+        } ?? NSImage.icon(symbol: indicator.symbol, size: side)
         applyTint()
+    }
+
+    private func apply() {
+        applyIcon()
         text.font = OmnibarStyle.font
         text.stringValue = labelText ?? ""
         text.isHidden = labelText == nil || collapsesLabel
@@ -108,7 +129,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
         layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
         let side = bounds.height
-        let iconSize = icon.intrinsicContentSize
+        let iconSize = NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide)
         icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
         // The label's frame holds its text and its 2 pt padding on each side
         // (`naturalSize`); `intrinsicContentSize` is the text alone, and a

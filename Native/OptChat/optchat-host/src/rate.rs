@@ -32,11 +32,24 @@ impl Drop for Foreground {
 
 /// A compactor retry: waits while a turn waits on a rate limit, at most `max`.
 pub fn background_wait(max: Duration) {
+    background_wait_while(max, || true);
+}
+
+/// A route change can release an old account's background wait. Serialize
+/// notification with the condition check so a waiter cannot miss the wake.
+pub(crate) fn wake_background() {
+    let _guard = WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    DONE.notify_all();
+}
+
+pub(crate) fn background_wait_while(max: Duration, waiting: impl Fn() -> bool) {
     let end = Instant::now() + max;
     let mut n = WAITING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    while *n > 0 {
+    while *n > 0 && waiting() {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return;

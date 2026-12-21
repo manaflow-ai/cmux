@@ -1,7 +1,7 @@
 //! The real acpmux port against a fake acpmux daemon on a Unix socket: the
 //! link connects, routes notifications, and one turn runs over the wire.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -118,7 +118,22 @@ fn serve_with(
                         "_acpmux/sessions" => send(reply(
                             json!({"sessions": [{"sessionId": "old", "name": "x", "status": "idle"}]}),
                         )),
-                        "session/new" => send(reply(json!({"sessionId": "s-1"}))),
+                        "session/new" => {
+                            let mut answer = json!({"sessionId": "s-1"});
+                            let harness = &req["params"]["_meta"]["acpmux"]["harness"];
+                            let speed = match harness.as_str() {
+                                Some("codex-app-server") => "priority",
+                                Some("codex-acp") => "fast",
+                                Some("codex-old") => "on",
+                                _ => "",
+                            };
+                            if !speed.is_empty() {
+                                answer["configOptions"] = json!([{"id":"fast-mode","options":[
+                                    {"value":"off"}, {"value":speed}, {"value":"ultrafast"}
+                                ]}]);
+                            }
+                            send(reply(answer));
+                        }
                         // A selected peer's response names its provenance; old
                         // daemons answered with the local catalog and no marker.
                         method @ ("_acpmux/harnesses" | "_acpmux/harness/health") => {
@@ -328,6 +343,38 @@ fn connect(acpmux: &Arc<Acpmux>) {
             return;
         }
     }
+}
+
+#[test]
+fn retiring_an_unverified_session_keeps_the_journal_until_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    acpmux.stop_preserving_history("s-1").unwrap();
+    acpmux.events("s-1", 0).unwrap();
+    acpmux.end_session("s-1").unwrap();
+    let relevant: Vec<_> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r["params"]["sessionId"] == "s-1")
+        .map(|r| (r["method"].clone(), r["params"]["purge"].clone()))
+        .collect();
+    assert_eq!(
+        relevant,
+        vec![
+            (json!("_acpmux/kill"), json!(false)),
+            (json!("_acpmux/events"), Value::Null),
+            (json!("_acpmux/kill"), json!(true)),
+        ]
+    );
 }
 
 fn compactor_preset() -> Preset {
@@ -746,4 +793,44 @@ fn a_steer_sent_now_carries_steer_now_over_the_wire() {
             &json!({"promptId": "optchat-fyi:a1:2", "steer": true, "steerOnly": true}),
         ]
     );
+}
+
+#[test]
+fn codex_fast_uses_the_value_the_session_offers() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let acpmux = Acpmux::new(socket, None, vec![]);
+    connect(&acpmux);
+    for harness in ["codex-app-server", "codex-acp", "codex-old", "legacy"] {
+        let spec = SessionSpec {
+            name: format!("fast-{harness}"),
+            cwd: dir.path().to_owned(),
+            harness: harness.into(),
+            fast: true,
+            policy: "deny-all".into(),
+            ..Default::default()
+        };
+        acpmux.new_session(&spec).unwrap();
+        acpmux
+            .new_session(&SessionSpec {
+                fast: false,
+                ..spec
+            })
+            .unwrap();
+    }
+    let requests = requests.lock().unwrap();
+    let speeds: Vec<_> = requests
+        .iter()
+        .filter(|r| {
+            r["method"] == "session/set_config_option" && r["params"]["configId"] == "fast-mode"
+        })
+        .map(|r| r["params"]["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(speeds, ["priority", "fast", "on", "on"]);
 }
