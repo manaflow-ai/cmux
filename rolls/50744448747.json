@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50744448747",
+  "recorded_at": "2026-12-21T06:51:56Z",
+  "reason": "cmux-tui 5d48b5fcb7ec changes the image's cmux-tui (pinned 511ef35b4c47)",
+  "dry_run": false,
+  "cmux_tui": "5d48b5fcb7ec3545623cb8f421bd71247c6bc4ef",
+  "fixes": [
+    {
+      "sha": "876354c471c3f996a63aee4e315ac916a4f71215",
+      "mergedAt": "2026-12-20T21:28:02-08:00",
+      "subject": "refactor(acpmux,ci): gate Claude bundled skills on agents.guidance.claude and prefetch hot-verify tree inputs (#87499)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-21T06:51:56Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
