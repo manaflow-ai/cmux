@@ -17,8 +17,10 @@ crate the step tests gets a key of its own, the sha256 over:
 
 `plan` asks the controller's step-result store (the same StepResults, step name `crate.<name>`) for each key and prints
 the cargo arguments for the crates that missed, REUSED_ALL when every crate hit (the step then skips its toolchain, its
-target restore and cargo). `post` stores a pass for each crate that ran, once the whole run passed. A failed run posts
-nothing: one cargo run is one result. AUDIT_PERCENT of hits run anyway, as for steps. A plan it cannot make (a
+target restore and cargo). `post` stores a pass for each crate that ran in parallel. When given `--status STATUS --log LOG` on a
+failed run (`--no-fail-fast`), it parses Cargo's test log fail-closed: only crates whose every expected test target is
+unambiguous and emitted `test result: ok.` with zero failures/compile errors store a pass, and any audited crate that
+failed posts an audit eviction (`fail`). AUDIT_PERCENT of hits run anyway, as for steps. A plan it cannot make (a
 `--workspace` fallback, an unreadable manifest, no store) prints the arguments it was given: every crate runs.
 Off: CI_STEP_RESULTS=off, as for steps.
 
@@ -30,7 +32,7 @@ workspace's 200 packages no tested crate reaches) runs none. An unknown change, 
 PIPELINE_PATHS), SHARED, or a path of the step's inputs no package holds (schemas/settings, a step script) reaches all.
 
   crate_results.py plan STATE -- ARGS...   ARGS: the packages script's output; STATE: a file `post` reads
-  crate_results.py post STATE
+  crate_results.py post STATE [--status CODE] [--log CARGO_LOG]
   crate_results.py replay [--commits N]    the hit share crate keys would have had over the last N first-parent
                                            commits of HEAD that touched the step's inputs, against the step's key
 """
@@ -68,6 +70,16 @@ SHARED = (
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 LITERAL = re.compile(rb'"([^"\\\n]{1,240})"')
 CLIMB = re.compile(r"\.\.(?:/\.\.)*/?")
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+RUNNING_RE = re.compile(
+    r"^\s*Running\s+(?:(unittests)\s+)?(\S+)\s+\([^)]*/deps/([A-Za-z0-9_-]+)-[0-9a-f]{8,}(?:\.exe)?\)\s*$"
+)
+DOC_TESTS_RE = re.compile(r"^\s*Doc-tests\s+")
+TEST_RESULT_RE = re.compile(
+    r"^test result:\s+(ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored;"
+)
+COMPILE_ERR_RE = re.compile(r"^error(?:\[E\d+\])?:\s+could not compile `([^`]+)`")
+CARGO_ABORT_RE = re.compile(r"^(?:error:\s+test failed\b|Caused by:\s+process didn't exit successfully\b)")
 
 Files = dict[str, tuple[str, str]]  # path -> (mode, object id)
 Reader = Callable[[str], bytes | None]
@@ -269,6 +281,86 @@ class Workspace:
     def test_owner(self, test: str, folders: list[str]) -> list[str]:
         return [f for f in folders if f"{f}/tests/{test}.rs" in self.files or f"{f}/tests/{test}/main.rs" in self.files]
 
+    def _target_srcs(self, folder: str, rel_pkg: str) -> list[str]:
+        clean = rel_pkg.replace("\\", "/").removeprefix("./")
+        repo_path = norm(posixpath.join(folder, clean))
+        rel_ws = (
+            repo_path[len(WORKSPACE) + 1:]
+            if repo_path and repo_path.startswith(WORKSPACE + "/")
+            else None
+        )
+        return sorted({s for s in (clean, rel_ws) if s})
+
+    def expected_targets(self, folder: str, name: str, flags: list[str], tests: list[str]) -> list[dict]:
+        """Exact Cargo test binaries expected for this crate under the given flags/tests."""
+        doc = self.docs.get(folder) or {}
+        out: list[dict] = []
+        if "--lib" in flags and self.has_lib(folder):
+            lib = doc.get("lib") if isinstance(doc.get("lib"), dict) else {}
+            if lib.get("test", True) is not False:
+                lib_name = lib.get("name") if isinstance(lib.get("name"), str) else name
+                src_rel = lib.get("path") if isinstance(lib.get("path"), str) else "src/lib.rs"
+                out.append({
+                    "kind": "unittests",
+                    "stem": lib_name.replace("-", "_"),
+                    "srcs": self._target_srcs(folder, src_rel),
+                })
+        if "--bins" in flags:
+            explicit_paths: set[str] = set()
+            explicit_names: set[str] = set()
+            for entry in doc.get("bin") or []:
+                if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                    continue
+                b_name = entry["name"]
+                b_path = (
+                    entry["path"] if isinstance(entry.get("path"), str) else f"src/bin/{b_name}.rs"
+                ).replace("\\", "/").removeprefix("./")
+                explicit_paths.add(b_path)
+                explicit_names.add(b_name)
+                if entry.get("required-features") or entry.get("test", True) is False:
+                    continue
+                out.append({
+                    "kind": "unittests",
+                    "stem": b_name.replace("-", "_"),
+                    "srcs": self._target_srcs(folder, b_path),
+                })
+            pkg_table = doc.get("package") if isinstance(doc.get("package"), dict) else {}
+            if pkg_table.get("autobins", True) is not False:
+                if (
+                    f"{folder}/src/main.rs" in self.files
+                    and "src/main.rs" not in explicit_paths
+                    and name not in explicit_names
+                ):
+                    out.append({
+                        "kind": "unittests",
+                        "stem": name.replace("-", "_"),
+                        "srcs": self._target_srcs(folder, "src/main.rs"),
+                    })
+                bin_prefix = f"{folder}/src/bin/"
+                for path in sorted(self.owned.get(folder, ())):
+                    if not path.startswith(bin_prefix) or not path.endswith(".rs"):
+                        continue
+                    rel = path[len(folder) + 1:]
+                    if rel in explicit_paths:
+                        continue
+                    sub = path[len(bin_prefix):]
+                    if "/" not in sub:
+                        b_name = sub[:-3]
+                    elif sub.endswith("/main.rs") and sub.count("/") == 1:
+                        b_name = sub.split("/", 1)[0]
+                    else:
+                        continue
+                    if b_name in explicit_names:
+                        continue
+                    out.append({
+                        "kind": "unittests",
+                        "stem": b_name.replace("-", "_"),
+                        "srcs": self._target_srcs(folder, rel),
+                    })
+        for t in sorted(tests):
+            out.append({"kind": "test", "stem": t.replace("-", "_")})
+        return out
+
 
 def parse_args(args: list[str]) -> tuple[list[str], list[str], list[str]] | None:
     """(packages, flags, tests) of the packages script's output, or None for a form it cannot split."""
@@ -418,13 +510,116 @@ def plan(state: Path, args: list[str], env: dict[str, str], root: Path = ROOT, s
         runs.append(entry)
     if store.error:
         print(f"crate results: the store: {store.error}", file=out)
+    targets = (
+        {name: ws.expected_targets(folder, name, fl, ts) for name, folder, fl, ts in runs}
+        if hasattr(ws, "expected_targets") else {}
+    )
     state.write_text(json.dumps({"started": time.time(), "audits": audits,
-                                 "keys": {e[0]: keys[e[0]] for e in runs}}), encoding="utf-8")
+                                 "keys": {e[0]: keys[e[0]] for e in runs},
+                                 "targets": targets}), encoding="utf-8")
     print(f"crate results: {len(reached) - len(runs)} of {len(reached)} reached crates reused, {len(runs)} run", file=out)
     return miss_args(runs, parse_args(args)[1]) if runs else []
 
 
-def post(state: Path, env: dict[str, str], store=None, out=sys.stdout) -> int:
+def parse_cargo_test_log(text: str, targets: dict[str, list[dict]]) -> tuple[set[str], set[str]]:
+    """Parse a `cargo test` log fail-closed against each crate's expected targets.
+
+    Returns `(passed_crates, failed_crates)`. A crate is marked passed ONLY when:
+    - it has at least one expected target,
+    - none of its targets are ambiguous with another planned crate,
+    - every expected target ran and emitted `test result: ok.` with `0 failed`, and
+    - no target failed/aborted and Cargo reported no `could not compile` error for it.
+    """
+    unittests_map: dict[tuple[str, str], list[tuple[str, int]]] = {}
+    test_map: dict[str, list[tuple[str, int]]] = {}
+    stem_to_crates: dict[str, set[str]] = {}
+    for crate, tlist in targets.items():
+        stem_to_crates.setdefault(crate.replace("-", "_"), set()).add(crate)
+        for idx, spec in enumerate(tlist):
+            if not isinstance(spec, dict):
+                continue
+            kind = spec.get("kind")
+            stem = str(spec.get("stem") or "").replace("-", "_")
+            if not stem:
+                continue
+            stem_to_crates.setdefault(stem, set()).add(crate)
+            if kind == "unittests":
+                for src_path in spec.get("srcs") or []:
+                    key = (stem, str(src_path).replace("\\", "/").removeprefix("./"))
+                    unittests_map.setdefault(key, []).append((crate, idx))
+            elif kind == "test":
+                test_map.setdefault(stem, []).append((crate, idx))
+
+    passed_ids: set[tuple[str, int]] = set()
+    failed_ids: set[tuple[str, int]] = set()
+    compile_failed: set[str] = set()
+    total_passed_tests = 0
+    active_owners: list[tuple[str, int]] | None = None
+
+    def abort_active() -> None:
+        nonlocal active_owners
+        if active_owners is not None:
+            failed_ids.update(active_owners)
+            active_owners = None
+
+    for raw_line in text.splitlines():
+        line = ANSI_ESCAPE_RE.sub("", raw_line).rstrip("\r")
+        cm = COMPILE_ERR_RE.match(line)
+        if cm:
+            pkg = cm.group(1)
+            if pkg in targets:
+                compile_failed.add(pkg)
+            else:
+                compile_failed.update(stem_to_crates.get(pkg.replace("-", "_"), ()))
+            continue
+        rm = RUNNING_RE.match(line)
+        if rm:
+            abort_active()
+            is_unit = bool(rm.group(1))
+            src_path = rm.group(2).replace("\\", "/").removeprefix("./")
+            stem = rm.group(3).replace("-", "_")
+            owners = unittests_map.get((stem, src_path), []) if is_unit else test_map.get(stem, [])
+            active_owners = owners if owners else None
+            continue
+        if DOC_TESTS_RE.match(line) or CARGO_ABORT_RE.match(line):
+            abort_active()
+            continue
+        tm = TEST_RESULT_RE.match(line)
+        if tm:
+            outcome, passed_n, failed_n = tm.group(1), int(tm.group(2)), int(tm.group(3))
+            total_passed_tests += passed_n
+            if active_owners is not None:
+                distinct_crates = {c for c, _ in active_owners}
+                if outcome == "ok" and failed_n == 0:
+                    if len(distinct_crates) == 1:
+                        passed_ids.update(active_owners)
+                else:
+                    failed_ids.update(active_owners)
+                active_owners = None
+    abort_active()
+
+    passed_crates: set[str] = set()
+    failed_crates: set[str] = set()
+    for crate, tlist in targets.items():
+        if not isinstance(tlist, list) or not tlist:
+            continue
+        crate_ids = [(crate, i) for i in range(len(tlist))]
+        if crate in compile_failed or any(tid in failed_ids for tid in crate_ids):
+            failed_crates.add(crate)
+            continue
+        if total_passed_tests > 0 and all(tid in passed_ids for tid in crate_ids):
+            passed_crates.add(crate)
+    return passed_crates, failed_crates
+
+
+def post(
+    state: Path,
+    env: dict[str, str],
+    store=None,
+    out=sys.stdout,
+    log: Path | None = None,
+    status: int | None = None,
+) -> int:
     try:
         doc = json.loads(state.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -433,11 +628,39 @@ def post(state: Path, env: dict[str, str], store=None, out=sys.stdout) -> int:
     store = store if store is not None else ci_steps.StepResults.from_env(env)
     if not keys or store is None:
         return 0
+    audits = set(doc.get("audits") or [])
     each = max(0.0, time.time() - float(doc.get("started") or time.time())) / len(keys)
-    for name, key in keys.items():
-        store.post(key, f"crate.{name}", "pass", each, audit=name in (doc.get("audits") or []))
-    print(f"crate results: stored a pass for {len(keys)} crate(s)"
-          + (f"; the store: {store.error}" if store.error else ""), file=out)
+    partial_mode = status != 0 and (status is not None or log is not None)
+    if not partial_mode:
+        to_pass = list(keys.keys())
+        to_evict: list[str] = []
+    else:
+        if log is None:
+            return 0
+        try:
+            log_text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return 0
+        targets = doc.get("targets") or {}
+        if not isinstance(targets, dict) or not targets:
+            return 0
+        passed_crates, failed_crates = parse_cargo_test_log(log_text, targets)
+        to_pass = sorted(c for c in passed_crates if c in keys)
+        to_evict = sorted(c for c in failed_crates if c in keys and c in audits)
+
+    posts = [(keys[name], f"crate.{name}", "pass", each, name in audits) for name in to_pass]
+    posts += [(keys[name], f"crate.{name}", "fail", each, True) for name in to_evict]
+    if posts:
+        ci_steps._post_many(store, posts)
+    err_note = f"; the store: {store.error}" if getattr(store, "error", "") else ""
+    if not partial_mode:
+        print(f"crate results: stored a pass for {len(to_pass)} crate(s){err_note}", file=out)
+    else:
+        print(
+            f"crate results: partial run: stored a pass for {len(to_pass)} crate(s), "
+            f"evicted {len(to_evict)} audited failure(s){err_note}",
+            file=out,
+        )
     return 0
 
 
@@ -568,6 +791,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("args", nargs=argparse.REMAINDER)
     q = sub.add_parser("post")
     q.add_argument("state", type=Path)
+    q.add_argument("--log", type=Path, default=None)
+    q.add_argument("--status", type=int, default=None)
     r = sub.add_parser("replay")
     r.add_argument("--commits", type=int, default=20)
     r.add_argument("--json", type=Path)
@@ -583,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
         print(" ".join(runs) if runs else REUSED_ALL)
         return 0
     if a.command == "post":
-        return post(a.state, env)
+        return post(a.state, env, log=a.log, status=a.status)
     result = replay(ROOT, a.commits)
     if a.json:
         a.json.write_text(json.dumps(result, indent=1), encoding="utf-8")
