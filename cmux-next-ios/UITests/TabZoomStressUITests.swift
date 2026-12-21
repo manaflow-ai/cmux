@@ -424,7 +424,10 @@ final class TabZoomStressUITests: XCTestCase {
     /// Opens `ws-strip` on its first tab (Terminal 1).
     @MainActor
     private func openStrip() -> Bool {
-        guard openWorkspace("ws-strip") else {
+        // By its link first (ws-strip is workspace 1, `AppStore.mockLinkIDs`): under S the Workspaces
+        // list re-sorts several times a second, and twelve swipes once ended among the flood's rows
+        // with ws-strip never on screen. The list is the fallback.
+        guard openWorkspace("ws-strip", link: 1) || openWorkspace("ws-strip") else {
             XCTFail("ws-strip\n\(app.debugDescription)")
             return false
         }
