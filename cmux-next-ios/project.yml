@@ -516,10 +516,6 @@ targets:
         # audio here: Release builds link no recording or speech API (I56). DEV builds get them
         # from the "Voice purpose strings" phase below.
         NSFaceIDUsageDescription: Unlock cmux with Face ID when Require Face ID is on.
-        # Live Activities (MacActivityController): one per Mac with agents at work or an ask, updated by
-        # the app and by the service's pushes (frequent updates while agents work).
-        NSSupportsLiveActivities: true
-        NSSupportsLiveActivitiesFrequentUpdates: true
         CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen:
           UIColorName: LaunchBackground
