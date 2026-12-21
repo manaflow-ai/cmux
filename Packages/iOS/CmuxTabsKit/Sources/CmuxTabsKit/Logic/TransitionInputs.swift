@@ -19,6 +19,18 @@ struct TransitionInputs: Equatable, Sendable {
 
     private(set) var lift: Double?
     private(set) var turns: [Turn] = []
+    /// When the last turn ended (after Core Animation's commit in it), however short.
+    private(set) var lastTurnEnd: Double?
+
+    /// The time a render server takes from a commit to the frame that shows it, at the least.
+    static let renderLead = 0.004
+
+    /// When a commit made in a turn that ended at `committed` is on screen: at the display frame
+    /// `vsync` (the display link's `timestamp`) when it came a render's lead before it, else at the
+    /// frame after it (`next`, its `targetTimestamp`).
+    static func shown(committed: Double, vsync: Double, next: Double) -> Double {
+        committed <= vsync - renderLead ? vsync : next
+    }
 
     /// A touch lifted at `time`.
     mutating func touchLifted(at time: Double) { lift = time }
@@ -34,6 +46,7 @@ struct TransitionInputs: Equatable, Sendable {
 
     /// A main run-loop turn ran from `start` to `end`.
     mutating func turn(from start: Double, to end: Double) {
+        lastTurnEnd = end
         guard end - start >= Self.shortestKept else { return }
         turns.append(Turn(start: start, end: end))
         if turns.count > Self.keptTurns { turns.removeFirst(turns.count - Self.keptTurns) }

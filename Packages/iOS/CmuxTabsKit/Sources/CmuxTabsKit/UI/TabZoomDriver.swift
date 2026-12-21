@@ -109,19 +109,13 @@ final class TabZoomDriver {
     }
     @ObservationIgnored private var endsOnArrival = false
 
-    /// The first display frame after a curve starts from rest holds still:
-    /// that frame renders the change that started it (the grid, the zoom
-    /// rect, a newly selected tab's page), which took 25-60 ms in the
-    /// simulator. Stepping the curve in it as well left the next frame
-    /// 40-60 ms late, a visible stall in the zoom's first frames.
-    ///
-    /// It keeps holding while the frames after it come late (`ZoomStartHold`): a tapped card's
-    /// page builds over more than one frame, and a curve stepped through those frames moved
-    /// at half rate, a step then a still frame, before the zoom ran smoothly (Aziz, 2026-12-05,
-    /// 173 tabs: "a slight hitch in pane grid when zooming in"). Held, the zoom starts a few
-    /// frames later and moves once, at the display's rate.
-    @ObservationIgnored private var buildFrame = false
-    @ObservationIgnored private var startHold = ZoomStartHold()
+    /// A zoom from rest (the tabs button, Done, a card, (+)) takes its first step in the call that
+    /// starts it: the change (the grid shown, the zoom rect, a card standing in for its page) and the
+    /// first frame of motion reach the screen in one commit, at the first display frame after the
+    /// tap. It used to hold that frame still and move on the next (`ZoomStartHold`): the first
+    /// motion came 33 to 50 ms after the tap at 60 Hz, two frames or more, whatever the frames
+    /// cost. The frames now cost little (`ZoomCourse`, `OverviewInputs`), so none is held.
+    @ObservationIgnored private var frameDuration = 1.0 / 60
 
     #if DEBUG
     /// Frame times of each zoom that runs on its own to a settle (`CMUX_TABS_FRAME_LOG=1`): one
@@ -134,6 +128,10 @@ final class TabZoomDriver {
     @ObservationIgnored private var nominalFrame = 1.0 / 60
     /// What the next zoom from rest is, when not a tap or a release (`newTab`).
     @ObservationIgnored private var startKind: String?
+    /// The zoom's first step was taken in the call that started it (`frameDuration`): the next
+    /// frame logs when that commit reached the screen.
+    @ObservationIgnored private var movedInCall = false
+    @ObservationIgnored private var movedAt = 0.0
 
     init() {
         if Self.logsFrames { TransitionProbe.install() }
@@ -149,15 +147,11 @@ final class TabZoomDriver {
 
     private func mutate(_ change: (inout TabZoomState) -> Void) {
         let before = state.phase
-        let curveBefore = state.curve
         let targetBefore = state.target
         change(&state)
         if state.target == 0, targetBefore == 1, state.phase == .animating { onHeadingToPage?() }
         if state.target == 1, targetBefore == 0, state.phase == .animating, before != .page { onTurnedBackToOverview?() }
-        if state.phase == .animating, state.curve != nil, curveBefore == nil, before == .page || before == .overview {
-            buildFrame = true
-            startHold = ZoomStartHold()
-        }
+        let fromRest = state.phase == .animating && (before == .page || before == .overview || restarting)
         if UIAccessibility.isReduceMotionEnabled { departing = nil }
         if UIAccessibility.isReduceMotionEnabled, state.phase == .animating {
             // Before the cut: the screen as it is now is what dissolves (`ScreenDissolve`).
@@ -180,6 +174,13 @@ final class TabZoomDriver {
         }
         startKind = nil
         #endif
+        if fromRest, state.phase == .animating {
+            state.step(min(frameDuration, 1.0 / 60))
+            #if DEBUG
+            movedInCall = frameLog.isRunning
+            movedAt = CACurrentMediaTime()
+            #endif
+        }
         stepChrome(0)
         if UIAccessibility.isReduceMotionEnabled, state.phase != .animating {
             chrome.settle(onOverview: state.phase == .overview)
@@ -221,22 +222,24 @@ final class TabZoomDriver {
         let now = link.targetTimestamp
         let interval = lastTimestamp.map { now - $0 } ?? (link.targetTimestamp - link.timestamp)
         lastTimestamp = now
+        frameDuration = link.targetTimestamp - link.timestamp
         #if DEBUG
         if frameLog.isRunning {
-            nominalFrame = link.targetTimestamp - link.timestamp
+            nominalFrame = frameDuration
+            if movedInCall {
+                // The call's commit (the change and the first step) is on screen at this frame's
+                // vsync when the turn that made it ended in time for it, else with this frame's.
+                movedInCall = false
+                let shown = TransitionInputs.shown(committed: max(TransitionProbe.inputs.lastTurnEnd ?? now, movedAt), vsync: link.timestamp, next: now)
+                frameLog.frame(at: shown, nominal: nominalFrame)
+                frameLog.moved()
+            }
             frameLog.frame(at: now, nominal: nominalFrame)
         }
         #endif
         stepDeparting(interval)
         let wasAnimating = state.phase == .animating
-        var dt = interval
-        if buildFrame {
-            let frame = link.targetTimestamp - link.timestamp
-            if wasAnimating, startHold.holds(interval: interval, frame: frame) { return }
-            buildFrame = false
-            // The curve starts from rest here: one frame of it, whatever the hold's last wait.
-            dt = min(dt, frame)
-        }
+        let dt = interval
         #if DEBUG
         if wasAnimating, frameLog.isRunning { frameLog.moved() }
         #endif

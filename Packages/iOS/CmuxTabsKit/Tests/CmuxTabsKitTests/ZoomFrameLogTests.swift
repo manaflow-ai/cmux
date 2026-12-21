@@ -42,7 +42,7 @@ struct ZoomFrameLogTests {
         #expect(!log.isRunning && again == nil)
     }
 
-    /// The frames held still before the zoom moves (`ZoomStartHold`) count toward its start, not
+    /// Frames before the zoom moves (a start that waited) count toward its start, not
     /// its motion: a held start then frames at the display's rate is one motion.
     @Test func separatesTheHeldStartFromTheMotion() {
         var log = ZoomFrameLog()
@@ -116,6 +116,25 @@ struct ZoomFrameLogTests {
 /// The transition log's inputs (`TransitionInputs`): which touch started a transition, and the
 /// main thread's long turns inside it.
 struct TransitionInputsTests {
+    /// A zoom's first step is committed in the call that starts it: it is on screen at the next
+    /// display frame when the turn that committed it ended a render's lead before that frame, else
+    /// one frame later.
+    @Test func aCallsCommitIsShownAtTheFrameItMade() {
+        let vsync = 5.0, next = 5.0 + 1.0 / 60
+        #expect(TransitionInputs.shown(committed: vsync - 0.010, vsync: vsync, next: next) == vsync)
+        #expect(TransitionInputs.shown(committed: vsync - 0.002, vsync: vsync, next: next) == next)
+        #expect(TransitionInputs.shown(committed: vsync + 0.001, vsync: vsync, next: next) == next)
+    }
+
+    /// Every turn's end is kept as the last, short ones too (a tap's turn can be 2 ms).
+    @Test func keepsTheLastTurnsEndHoweverShort() {
+        var inputs = TransitionInputs()
+        inputs.turn(from: 1.0, to: 1.020)
+        inputs.turn(from: 1.030, to: 1.031)
+        #expect(inputs.lastTurnEnd == 1.031)
+        #expect(inputs.turns.count == 1)
+    }
+
     /// The lift is claimed once, and only while it is recent.
     @Test func aLiftIsClaimedOnceWhileRecent() {
         var inputs = TransitionInputs()

@@ -23,7 +23,7 @@ struct ZoomFrameLog: Equatable, Sendable {
         /// here as 33 ms steps before the curve's frames run at the display's rate.
         var firstMs: [Double] = []
         /// From the tap to the first frame that moves (ms): the frames held still before it
-        /// (`ZoomStartHold`) included.
+        /// (none since the first step is taken in the call that starts it, `TabZoomDriver`) included.
         var startMs: Double = 0
         /// The moving frames only (after the first one): the longest interval and the intervals
         /// over a 60 Hz frame. A zoom that moves as one motion has none over.
@@ -55,7 +55,7 @@ struct ZoomFrameLog: Equatable, Sendable {
         var longTurns: Int = 0
         var longTurnWorstMs: Double = 0
         var longTurnTotalMs: Double = 0
-        /// Frames held still at the start (`ZoomStartHold`).
+        /// Frames held still at the start.
         var heldFrames: Int = 0
         /// Where it ended: `page`, `overview`, `grid` (a reflow), or `aborted` (grabbed by a
         /// gesture or cut).

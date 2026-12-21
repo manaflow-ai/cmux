@@ -170,8 +170,8 @@ final class TabGridEdgesUITests: XCTestCase {
         add(rowsText)
         // Reported, not asserted: a fleet simulator draws this 173-card grid's zoom late on most
         // frames whatever the app does (base and fixed builds alike, 2026-12-05), so its frame
-        // clock cannot tell a half-rate start from the simulator's own pace. The start's rule is
-        // ZoomStartHoldTests; the device shows the motion.
+        // clock cannot tell a half-rate start from the simulator's own pace. The zoom's first step
+        // is taken in the call that starts it (TabZoomDriver); the device shows the motion.
     }
 
     // MARK: - Helpers
