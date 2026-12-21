@@ -70,6 +70,9 @@ import WebKit
     /// Loads `file` and waits for the page to finish (or show its card).
     func open(_ model: BrowserTabModel, _ file: URL) async {
         model.load(file)
+        // Started first: before its navigation begins a page is not loading either, and a check
+        // then read the tab's title as "" (2026-12-21).
+        await until { model.problem != nil || model.webView.isLoading || model.webView.url != nil }
         // A loaded simulator host took 15-30 s for a page (2026-12-21).
         await until(seconds: 60) { model.problem != nil || (!model.isLoading && model.webView.url != nil) }
     }
@@ -155,6 +158,7 @@ import WebKit
         let file = URL(filePath: root.appending(path: "run 1/index.html").path)
         await open(model, file)
         #expect(model.problem == nil)
+        await until { model.title == "Run 1" }
         #expect(model.title == "Run 1")
         #expect(model.url == file, "the bar keeps the Mac's file: address")
         let page = try await loaded(model)
