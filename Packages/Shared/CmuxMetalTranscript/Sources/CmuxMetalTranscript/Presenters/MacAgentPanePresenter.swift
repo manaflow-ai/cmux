@@ -160,7 +160,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
-        if item.kind == .thought, detail == .normal { return 0 }
+        if item.kind == .thought && detail == .normal || MacAgentPaneMarks.isHidden(item) { return 0 }
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
         switch block.kind {
         case .toolHeader: return first + 32

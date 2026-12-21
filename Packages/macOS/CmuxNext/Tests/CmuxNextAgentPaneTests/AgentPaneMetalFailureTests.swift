@@ -74,18 +74,23 @@ struct AgentPaneMetalFailureTests {
         #expect(card.title == MacAgentPaneMarks.hidden)
         #expect(MacAgentPaneMarks.plainTitle(footer.title).dropFirst().split(separator: Character(MacAgentPaneMarks.field)) == ["footer-rest", "quiet"])
         #expect(records.items.contains { MacAgentPaneMarks.plainTitle($0.title).hasPrefix("Failed after 0s") })
-        // Its row keeps React's room: 16 more under it than a bare row would (verify on ea00197 fail-older-gap: React
-        // 57 from the line to the next prompt, Metal 41).
+        // Its row keeps React's room: 57 from the label to the next prompt's bubble (verify on ea00197 fail-older-gap,
+        // where Metal drew 41). The verifier measures from the label's ink, 10 under its line's top: ea00197 laid 51
+        // from the line's top to the bubble (19 to the fold's end, a hidden footer, the prompt's 32) and showed 41.
         let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
         document.setItems(records.items)
         func block(_ id: String) throws -> Int {
             document.firstBlock(ofItem: try #require(records.items.firstIndex { $0.id == id }))
         }
+        // The hidden card lays out empty, so it is estimated empty too: rows above the viewport keep their tops.
+        #expect(document.estimate(try block("failure-3")) == 0)
+        // Tops read before the rows above are laid out are estimates; the pane lays out what it shows.
+        for index in 0..<document.blockCount { _ = document.laidBlock(index) }
         let fold = try block(#require(records.items.first { MacAgentPaneMarks.plainTitle($0.title).hasPrefix("Failed after 0s") }).id)
         let line = document.top(of: fold) + Double(try #require(document.laidBlock(fold).block.lines.first).top)
         let prompt = try block("u4")
-        let gap = document.top(of: prompt) - line, rest = document.top(of: try block("footer-3"))
-        #expect(abs(gap - (19 + 16)) < 0.5, "gap \(gap): fold top \(document.top(of: fold)) line \(line) prompt \(document.top(of: prompt)) footer \(rest)")
+        let bubble = document.top(of: prompt) + Double(try #require(document.laidBlock(prompt).block.rects.map(\.rect.minY).min()))
+        #expect(abs(bubble - line - (57 + 10)) < 0.5, "line \(line) bubble \(bubble) footer \(document.top(of: try block("footer-3")))")
     }
 
     /// The fold's time is whole seconds floored, as React's `formatDuration`.
