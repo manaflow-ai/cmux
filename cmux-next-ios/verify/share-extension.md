@@ -9,8 +9,11 @@ Must work with multi-select."
 1. **The sheet** (`ShareExtension/`, `CmuxMobileShareUI`). The extension (`<app>.share`) takes up to
    20 images, movies or files (or one link or text, which becomes the message). It copies each item
    into the App Group inbox as it loads (a clone on APFS, so a large video costs no space or time) and
-   shows thumbnails, a message field and the destination list: Recents, Chief, Agents, Terminals, with
-   search. Send writes the job (`job.json` last, so a half-written job is never read) and opens the
+   shows the destination list (Chief first and picked by default, then Recents, Agents, Terminals, with
+   search; Chief drawn as its monogram, the avatar the app last had) above the Workspaces list's inline
+   composer card, open: the items as 100 pt tiles and file chips, the message, the destination and the
+   round send button in the app's accent (`ShareComposerCard`; its measures are pinned to
+   `InlineTaskComposer`'s by `ShareComposerParityTests`). Send writes the job (`job.json` last, so a half-written job is never read) and opens the
    app with `<app>://share?job=<uuid>`.
 2. **The list** comes from `ShareSnapshots.save`, which the app writes when it goes to the background:
    Chief, each workspace's agent chats and terminals, with each Mac's name and whether it is online.
