@@ -59,6 +59,9 @@ impl Brain {
     /// or no memory files). At most 5 minutes away, so the wall clock is read
     /// again after the Mac slept (`Instant` stops in sleep).
     pub(super) fn next_check_in(&self) -> Option<std::time::Instant> {
+        if self.usage_limit_held() {
+            return None;
+        }
         self.memory_files.as_ref()?;
         let now = chrono::Local::now().fixed_offset();
         // Today's slot not taken yet (the host started after it): now.
@@ -76,6 +79,9 @@ impl Brain {
     /// or takes the slot quietly when there are none. The slot is taken in
     /// memory first, so a store that fails never wakes the Chief twice.
     pub(super) fn fire_check_in(&mut self) {
+        if self.usage_limit_held() {
+            return;
+        }
         let Some(files) = self.memory_files.clone() else {
             return;
         };
@@ -144,6 +150,9 @@ impl Brain {
     /// The check-in after its PR check: closes the merged loops, then wakes
     /// the Chief with the loops left (none: no wake).
     pub(super) fn check_in_ready(&mut self, slot: String) {
+        if self.usage_limit_held() {
+            return;
+        }
         let Some(files) = self.memory_files.clone() else {
             return;
         };

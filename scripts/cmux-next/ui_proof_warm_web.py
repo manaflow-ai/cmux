@@ -112,7 +112,8 @@ def evaluate_warm_web_eligibility(
     """Decide whether a PR qualifies for the CI warm-web-daemon fast proof path.
 
     Strict criteria (never weakens visual proof coverage):
-      1. Not explicitly forced to macOS display (dispatch flag, label, or PR body) and not a merge look.
+      1. Not explicitly forced to macOS display (dispatch flag, label, or PR body). Pure-web merge looks
+         are eligible unless explicitly overridden.
       2. hot-verify plan has needs_build=False and layers == ["web"] (no app/rust/customize).
       3. ui_proof_suites plan has status == "run" and recommended_backend == "warm-web-daemon".
       4. Every changed visual file is a webview visual path (zero native Swift/Resources/Rust visual files).
@@ -142,9 +143,6 @@ def evaluate_warm_web_eligibility(
     )
     if override:
         return _reject(override)
-
-    if str(kind or "head").strip().lower() == "merge":
-        return _reject("merge looks run on the macOS display fleet path")
 
     if needs_build:
         return _reject("hot-verify plan requires a build (needs_build=true)")
@@ -208,12 +206,13 @@ def evaluate_warm_web_eligibility(
             uncovered=uncovered,
         )
 
+    look_kind = "merge look" if str(kind or "head").strip().lower() == "merge" else "PR"
     return {
         "eligible": True,
         "backend": WARM_WEB_BACKEND,
         "suites": selected_names,
         "reason": (
-            f"pure-webview PR ({len(visual_files)} visual file(s)) covered by "
+            f"pure-webview {look_kind} ({len(visual_files)} visual file(s)) covered by "
             f"{len(selected_names)} warm-web-daemon suite(s): {', '.join(selected_names)}"
         ),
         "visual_files": visual_files,

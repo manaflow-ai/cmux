@@ -132,6 +132,7 @@ import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
 import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
+import hot_verify_baseline_cache as baseline_cache  # noqa: E402
 from bench_launch import control_socket_for_pid  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
@@ -4770,6 +4771,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     pending_gifs: list[tuple[str, Path, Path]] = []
     gif_pool: concurrent.futures.ThreadPoolExecutor | None = None
     gif_futures: list[tuple[str, concurrent.futures.Future]] = []
+    bc_cache: baseline_cache.BaselineCache | None = None
+    bc_key: baseline_cache.BaselineCacheKey | None = None
+    before_cache_stored = False
+    bc_telemetry: dict = {}
 
     def reusable_running_look(app: Path) -> tuple[int, str, Repaint] | None:
         """Reuse an already-running warm copy of APP when --reuse-side is set and no binary/home state differs."""
@@ -4880,36 +4885,210 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 built_app = build_swift_app(repo, planned, args.source, scratch)
         if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
             look_web_prefetch = LookWebPrefetch(planned)
-        with phases("side"):
-            pid, sock, repaint = copy_of(the_app)
-        before_ok = True
-        with phases("before"):
+
+        nightly_sha_raw = str((receipt.get("app") or {}).get("commit") or "")
+        app_version = str((receipt.get("app") or {}).get("version") or "")
+        paired_shot_names = [str(s["shot"]) for s in steps if isinstance(s, dict) and s.get("shot")] if paired else []
+        want_flow_video = bool(flow is not None and not args.no_video)
+        bc_bypass = baseline_cache.bypass_reason(
+            nightly_sha=nightly_sha_raw,
+            fresh_before=bool(getattr(args, "fresh_before", False)),
+            readback=bool(getattr(args, "readback", False)),
+            ffi_baseline=bool(planned.get("ffi_baseline")),
+            custom_base=bool(planned.get("custom_base")),
+        )
+        state_sha = ""
+        if bc_bypass is None and args.state:
             try:
-                if route_steps:
-                    arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
-                if paired:
-                    receipt["before_steps"] = run_steps(steps, pid, sock, side.app(), out / "before", shoot)
-                theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
-            except LookError as error:
-                if built_app is None:
-                    raise
-                # The before shots are NIGHTLY's own copy, not the change: when it cannot be driven (cmux#78225's
-                # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
-                # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
-                before_ok = False
-                # A pair showing one theme twice is gone already (theme_pair): never posted as before.
-                receipt["before_skipped"] = str(error)[:600]
-                receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
-                log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
+                state_sha = baseline_cache.file_sha256(Path(args.state))
+            except OSError:
+                bc_bypass = "unreadable-state"
+        bc_cache: baseline_cache.BaselineCache | None = None
+        bc_key: baseline_cache.BaselineCacheKey | None = None
+        before_cached = False
+        before_cache_stored = False
+        bc_telemetry: dict = {
+            "enabled": baseline_cache.cache_enabled() and bc_bypass not in ("disabled", "fresh-before"),
+            "hit": False,
+            "stored": False,
+            "bypass_reason": bc_bypass,
+            "key": None,
+            "nightly_sha": nightly_sha_raw,
+            "saved_before_run": False,
+            "skipped_before_app_launch": False,
+        }
+        if bc_bypass is None:
+            hw_meta = flow_info.get("host_world") if isinstance(flow_info.get("host_world"), dict) else {}
+            geom = baseline_cache.detect_display_geometry(main_display_points_fn=main_display_points)
+            bc_key = baseline_cache.build_cache_key(
+                nightly_sha=nightly_sha_raw,
+                app_version=app_version,
+                flow_id=flow.get("name") if isinstance(flow, dict) else None,
+                suite_name=hw_meta.get("suite"),
+                fixture_digest=hw_meta.get("fixture_digest"),
+                route_id=receipt["route"].get("id"),
+                route_steps=route_steps,
+                paired=paired,
+                paired_steps=steps if paired else (),
+                flow_steps=steps if flow is not None else (),
+                flow_cleanup=(flow.get("cleanup") or ()) if isinstance(flow, dict) else (),
+                want_flow_video=want_flow_video,
+                kit_mode=kit is not None,
+                state_sha=state_sha,
+                engine=engine,
+                theme_mode="light+dark",
+                themes=THEMES,
+                display_scale=geom["display_scale"],
+                display_points=geom["display_points"],
+                window_size=geom["window_size"],
+            )
+            bc_cache = baseline_cache.BaselineCache()
+            with phases("baseline-cache"):
+                restored = bc_cache.restore(
+                    bc_key,
+                    out,
+                    expected_paired_shots=paired_shot_names,
+                    flow_active=flow is not None,
+                    want_flow_video=want_flow_video,
+                )
+            bc_telemetry["key"] = bc_key.key
+            bc_telemetry["nightly_sha"] = bc_key.nightly_sha
+            if restored.hit:
+                before_cached = True
+                meta = restored.metadata
+                if route_steps and isinstance(meta.get("route_before_pass"), dict):
+                    receipt["route"].setdefault("passes", []).append(dict(meta["route_before_pass"]))
+                    receipt["route"]["arrived"] = all(p.get("ok") for p in receipt["route"]["passes"])
+                if paired and isinstance(meta.get("before_steps"), list):
+                    receipt["before_steps"] = list(meta["before_steps"])
+                if isinstance(meta.get("theme_readback_skipped_before"), list) and meta["theme_readback_skipped_before"]:
+                    receipt.setdefault("theme_readback_skipped", []).extend(meta["theme_readback_skipped_before"])
+                if flow is not None:
+                    if isinstance(meta.get("flow_before_video"), dict):
+                        flow_info.setdefault("video", {})["before"] = dict(meta["flow_before_video"])
+                    if want_flow_video:
+                        gif_path = out / "flow" / "before.gif"
+                        mp4_path = out / "flow" / "before.mp4"
+                        if gif_path.is_file() and gif_path.stat().st_size > 0:
+                            flow_info["gif"] = True
+                        elif mp4_path.is_file():
+                            pending_gifs.append(("before", mp4_path, gif_path))
+                bc_telemetry.update(
+                    hit=True,
+                    saved_before_run=True,
+                    skipped_before_app_launch=built_app is not None,
+                    restored_files=list(restored.restored_files),
+                    restore_ms=restored.restore_ms,
+                    source=restored.source or "local",
+                )
+                log(
+                    f"baseline cache HIT ({bc_key.key}, nightly {bc_key.nightly_sha[:12]}): "
+                    f"restored {len(restored.restored_files)} files in {restored.restore_ms:.1f} ms, "
+                    f"skipping before run" + (" and NIGHTLY app launch" if built_app is not None else "")
+                )
+            elif restored.corrupt_reason:
+                bc_telemetry["corrupt_fallback"] = True
+                bc_telemetry["corrupt_reason"] = restored.corrupt_reason
+                log(f"baseline cache FALLBACK ({bc_key.key}): {restored.corrupt_reason}; running fresh before")
+        receipt["baseline_cache"] = bc_telemetry
+
+        pid, sock, repaint = None, None, None
+        if not (before_cached and built_app is not None):
+            with phases("side"):
+                pid, sock, repaint = copy_of(the_app)
+        before_ok = True
+        flow_before_results: list[dict] | None = None
+        if not before_cached:
+            readback_before_start = len(receipt.get("theme_readback_skipped") or [])
+            with phases("before"):
+                try:
+                    if route_steps:
+                        arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
+                    if paired:
+                        receipt["before_steps"] = run_steps(steps, pid, sock, side.app(), out / "before", shoot)
+                    theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
+                except LookError as error:
+                    if built_app is None:
+                        raise
+                    # The before shots are NIGHTLY's own copy, not the change: when it cannot be driven (cmux#78225's
+                    # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
+                    # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
+                    before_ok = False
+                    # A pair showing one theme twice is gone already (theme_pair): never posted as before.
+                    receipt["before_skipped"] = str(error)[:600]
+                    receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
+                    log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
+
         def flow_ctx() -> dict:
             return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
                     "prepared": prepared, "scratch": scratch, "no_video": args.no_video,
                     "pending_gifs": pending_gifs}
 
-        if flow is not None and before_ok:
+        if not before_cached and flow is not None and before_ok:
             # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
             with phases("flow-before"):
-                flow_pass("before", flow, steps, flow_info, flow_ctx())
+                flow_before_results = flow_pass("before", flow, steps, flow_info, flow_ctx())
+
+        if not before_cached and bc_cache is not None and bc_key is not None:
+            store_skip = None
+            if not before_ok:
+                store_skip = "before-failed"
+            elif receipt.get("errors"):
+                store_skip = "receipt-errors"
+            elif flow is not None and flow_info.get("errors"):
+                store_skip = "flow-before-errors"
+            elif route_steps and not receipt["route"].get("arrived"):
+                store_skip = "route-not-arrived"
+            elif paired and not all(
+                isinstance(s, dict) and s.get("ok", not s.get("error"))
+                for s in (receipt.get("before_steps") or [])
+            ):
+                store_skip = "before-steps-failed"
+            elif flow is not None and (
+                flow_before_results is None
+                or len(flow_before_results) < len(steps)
+                or any(r.get("ok") is False for r in flow_before_results)
+            ):
+                store_skip = "flow-before-incomplete"
+            if store_skip is None:
+                route_before_pass = next(
+                    (p for p in (receipt["route"].get("passes") or []) if p.get("stage") == "before"),
+                    None,
+                )
+                readback_notes = list((receipt.get("theme_readback_skipped") or [])[readback_before_start:])
+                before_meta = {
+                    **({"route_before_pass": route_before_pass} if route_before_pass else {}),
+                    **({"before_steps": receipt["before_steps"]} if paired and "before_steps" in receipt else {}),
+                    **({"flow_before_video": (flow_info.get("video") or {}).get("before")}
+                       if flow is not None and (flow_info.get("video") or {}).get("before") else {}),
+                    **({"theme_readback_skipped_before": readback_notes} if readback_notes else {}),
+                }
+                flow_shot_rels = [
+                    str(r["shot"]) for r in (flow_before_results or [])
+                    if isinstance(r, dict) and r.get("shot")
+                ]
+                stored = bc_cache.store(
+                    bc_key,
+                    out,
+                    metadata=before_meta,
+                    paired_shots=paired_shot_names,
+                    flow_active=flow is not None,
+                    flow_shots=flow_shot_rels,
+                    want_flow_video=want_flow_video,
+                )
+                if stored.stored:
+                    before_cache_stored = True
+                    bc_telemetry["stored"] = True
+                    bc_telemetry["stored_files"] = list(stored.stored_files)
+                    log(
+                        f"baseline cache STORED ({bc_key.key}, nightly {bc_key.nightly_sha[:12]}): "
+                        f"{len(stored.stored_files)} files"
+                    )
+                else:
+                    bc_telemetry["store_skipped_reason"] = stored.skip_reason
+                    log(f"baseline cache store skipped ({bc_key.key}): {stored.skip_reason}")
+            else:
+                bc_telemetry["store_skipped_reason"] = store_skip
         def start_video():
             with phases("video"):
                 started = Video(out, kit, sock=sock)
@@ -4954,12 +5133,24 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # and settle. When a look flow is about to open its own fresh pane (no route_steps, sitting on Chief
                 # Home), polling Chief Home for 20s waiting for pixels to change wastes time; just wait for settle.
                 dev = applied["web"].get("how") == "dev server"
-                if flow is not None and not route_steps:
+                if (flow is not None and not route_steps) or (before_cached and built_app is None and route_steps):
                     repaint.wait("the web reload", REPAINT_FLOW_WEB, changed=False)
                 else:
                     repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
                 page = str(receipt["route"].get("id") or "").split("/")[0]
-                if (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
+                if before_cached and built_app is None and route_steps:
+                    # Before was restored from cache, so the route tab was never opened on NIGHTLY's bundle:
+                    # navigate directly on the newly installed overlay before taking after shots.
+                    arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
+                    repaint.wait("the reopened page", REPAINT_WEB)
+                    if page in web_pages(planned.get("changed") or []) and page_log is not None and applied["web"].get("key"):
+                        proof = swap_proof(page_log.asked_since(installed), page,
+                                           cache_dir() / "web-bundles" / applied["web"]["key"], side.app())
+                        applied["web"]["proof"] = proof
+                        if not proof["ok"]:
+                            receipt["applied"] = applied
+                            raise LookError(proof["why"])
+                elif (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
                         and applied["web"].get("key")):
                     # The route's page opened before the swap, on NIGHTLY's bundle: open it again, then prove the
                     # copy drew it from the head's bundles before any after shot.
@@ -4971,6 +5162,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     if not proof["ok"]:
                         receipt["applied"] = applied
                         raise LookError(proof["why"])
+            elif before_cached and built_app is None and route_steps:
+                # Non-web hot-swap (e.g. rust-only) with cached before: open the route on the after copy.
+                arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
+                repaint.wait("the route", REPAINT_THEME)
         receipt["applied"] = applied
         with phases("after"):
             def first_shot() -> None:
@@ -4983,7 +5178,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # A new copy's first theme may be the one it launched in, as before's was. A pair that shows one theme
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
-                       first_changed=built_app is None, tolerate=True, on_first=first_shot)
+                       first_changed=(built_app is None and not before_cached), tolerate=True, on_first=first_shot)
         if video is not None and video.recorder is not None and not video.self_recording and (
                 flow is not None or any("recording" in s for s in steps)):
             # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
@@ -5047,6 +5242,12 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 finish_flow_gifs(gif_futures, flow_info)
         if gif_pool is not None:
             gif_pool.shutdown(wait=True)
+        if (before_cache_stored and bc_cache is not None and bc_key is not None
+                and flow is not None and (out / "flow" / "before.gif").is_file()
+                and not any(str(e).startswith("flow before gif:") for e in (flow_info.get("errors") or []))):
+            if bc_cache.attach_file(bc_key, out, "flow/before.gif", metadata_updates={"flow_gif": True}):
+                if "flow/before.gif" not in (bc_telemetry.get("stored_files") or []):
+                    bc_telemetry.setdefault("stored_files", []).append("flow/before.gif")
     if flow is not None and "steps" not in receipt:
         flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
     receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
@@ -5918,6 +6119,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="reuse an already-running warm copy of --app when eligible, skipping clone/seal/cold launch")
     p.add_argument("--keep-side", action="store_true",
                    help="keep the clean base side copy running after the look so later --reuse-side looks start warm")
+    p.add_argument("--fresh-before", action="store_true",
+                   help="bypass the persistent NIGHTLY baseline cache and capture fresh before shots")
     p.add_argument("--pr", type=int, help="the pull request a sha: source is the head of: its published web layer")
     p.add_argument("--record", action="store_true",
                    help="after a look at pull request --pr, post its proof record (cmux/ui-proof reads it: "

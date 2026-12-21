@@ -5,7 +5,7 @@
 //! answers it, and after the retries the person gets a failure note. The
 //! ledger survives a host restart.
 
-mod common;
+use crate::common;
 
 use common::{Harness, Script};
 use optchat_chief::brain::{MAX_REPLY_TRIES, NO_REPLY_TAG};

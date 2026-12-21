@@ -454,27 +454,39 @@ python3 tests/test_new_tab_split_acceptance.py
 [step.r2-upload]
 job = "linux"
 timeout = 300
+# reads_diff = false: it runs local unit tests and mock-server checks on the release/R2 scripts and workflows in the tree, never the diff (shadow key only).
+reads_diff = false
 title = "R2 upload tests"
 about = "the release uploaders and publishers: R2 object upload, GitHub release publication, the cmux-tui artifact retry, Mac live delivery"
 inputs = [
   ".github/workflows/nightly.yml",
   ".github/workflows/release.yml",
   ".github/workflows/cmux-tui-artifacts.yml",
+  ".github/runners.json",
   "scripts/ci/publish-release-assets.py",
   "scripts/ci/finalize-release.py",
+  "scripts/ci/gh_budget_wait.sh",
   "tests/test_github_release_publication.py",
   "scripts/ci/upload-r2-object.py",
   "tests/test_ci_r2_upload_python.sh",
   "tests/test_r2_upload_requests.py",
   "scripts/ci/cmux_tui_artifacts_retry.py",
+  "scripts/ci/cmux_tui_tree_handoff.py",
+  "scripts/ci/gh_http.py",
+  "scripts/ci/gh_pages.py",
+  "scripts/ci/job_deadline.py",
+  "scripts/ci/deadline_http.py",
   "tests/test_cmux_tui_artifacts_retry.py",
+  "scripts/ci/cmux-machine-channel-point.sh",
   "tests/test_mac_live_delivery.py",
   # What test_mac_live_delivery.py reads through tests/runs_on_labels.py.
   "tests/runs_on_labels.py",
   "tests/workflow_jobs.py",
   "tests/test_ci_fleet_rule_lints.py",
+  "tests/allowlist_json.py",
   "tests/fleet-rule-allowlist.json",
   "scripts/ci/gh_expressions.py",
+  "scripts/ci/one_linux_label.py",
   "scripts/ci/repair-nightly-appcast-content-types.py",
 ]
 run = '''
@@ -686,6 +698,8 @@ python3 -I tests/test_mobile_live_tests_guard_ios_only_types.py
 # main's workflows come into a scratch sparse checkout, never a fetch into the shared checkout beside other steps.
 [step.workflow-twins]
 job = "linux"
+# Fetches live origin/main over the network; its verdict changes when main moves even on an identical tree and diff.
+reuse = false
 timeout = 300
 title = "Workflow twins match main's runner and token floor"
 about = "every workflow both main and feat-cmux-next carry (same job ids and triggers) lands each job on the same runner labels and makes the same job_token_floor.py calls in both copies; the jobs that already differed are scripts/ci/workflow_twins_known_drift.tsv, and a new one fails"
@@ -1086,6 +1100,8 @@ exit "$rc"
 [step.swift-acpmux-protocol]
 job = "linux"
 timeout = 300
+# reads_diff = false: it checks every Swift acpmux call in the tree against acpmux-protocol.json and the allowlist, never the diff (shadow key only).
+reads_diff = false
 title = "Swift acpmux calls are in the protocol"
 about = "every acpmux method and param key the Swift app names is in the acpmux protocol, or in the allowlist with its reason"
 inputs = [
@@ -1154,6 +1170,8 @@ exit "$rc"
 job = "linux"
 timeout = 120
 pr_scope = false
+# reads_diff = false: it scans the named Rust crates in the tree for unguarded unix-only items, never the diff (shadow key only).
+reads_diff = false
 title = "acpmux, cmux-tui and Computer Use build on Windows (unix-only uses)"
 about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host, cmux-browser-host or cmux-computer-use outside a cfg(unix) item or module"
 inputs = [
@@ -1411,6 +1429,8 @@ job = "linux"
 tier = "push"
 land_gate = true
 timeout = 300
+# reads_diff = false: it regenerates src/schema.d.ts from workers/cmux-vm/openapi.json and typechecks the SDK on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux VM SDK"
 about = "the @cmux/vm SDK's generated schema (src/schema.d.ts) matches workers/cmux-vm/openapi.json, and the SDK typechecks"
 needs = ["bun"]
@@ -2450,6 +2470,8 @@ exit "$status"
 [step.agent-brands-drift]
 job = "linux"
 timeout = 300
+# reads_diff = false: it checks generated Swift/TS/Rust brand catalogs against design/agent-icons in the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Agent brand icons are generated from design/agent-icons"
 about = "the generated agent brand catalog (Swift, TS, Rust) matches design/agent-icons and every SVG keeps the rules and size budget; agent-brands.yml keeps the Swift tests on macOS"
 inputs = [
@@ -2516,6 +2538,8 @@ run = "python3 tests/test_repair_nightly_appcast_content_types.py"
 job = "linux"
 tier = "push"
 timeout = 360
+# reads_diff = false: it checks daemon/remote licenses, notices, and release packaging tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux-next remote daemon packaging"
 about = "cmuxd-remote's licenses are allowed, its third-party notices and release verification pass their tests, and stable, nightly and rc daemon artifacts build with the go.mod Go and pass verification"
 needs = ["go"]
@@ -3389,10 +3413,14 @@ inputs = [
 ]
 run = '''
 cd webviews
-BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
 if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] && git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
-  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
+  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
 else
+  if python3 -I ../scripts/ci/fast_gate_webviews_checks.py --help 2>/dev/null | grep -q -- '--install-only'; then
+    python3 -I ../scripts/ci/fast_gate_webviews_checks.py --repo .. --install-only || exit 1
+  else
+    BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
+  fi
   bun run typecheck
 fi
 '''
@@ -3565,6 +3593,8 @@ PANIC_RATCHET_NAME_MERGES="$since" python3 .github/scripts/cmux-tui-clippy-chang
 # A red names the next step: memory_bisect.py --good BASE --bad HEAD finds the commit in a range.
 [step.memory-per-item]
 job = "linux"
+# Reads HEAD^1 (memory-gate-linux.sh base=$(git rev-parse HEAD^1)); verdict depends on base commit, never reuse across parents.
+reuse = false
 alone = true
 timeout = 3000
 title = "memory per hibernated item (acpmux + cmux-tui A/B)"
@@ -3606,6 +3636,8 @@ exit "$rc"
 # machine-protocol 26 s, hooks 28 s, server-core 12 s, cmux-sdk 49 s; nothing on a pull request that touches none.
 [step.cmux-next-daemon-crates]
 job = "linux"
+# reads_diff = false: pure-tree cargo tests of the small daemon crates plus test_ci_daemon_pr_crate_steps.py; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 360
 title = "cmux_next_ daemon tests of the small members"
@@ -3653,6 +3685,7 @@ inputs = [
   "cmux-tui/crates/cmux-server-core/src/pg/*",
   "cmux-tui/crates/cmux-server-core/src/units/*",
   "cmux-tui/crates/cmux-server-core/tests/*",
+  "cmux-tui/crates/cmux-server-core/tests/it/*",
   "cmux-tui/crates/cmux-server-core/tests/fixtures/*",
   "cmux-tui/crates/cmux-server-core/tests/fixtures/manifest/*",
   "cmux-tui/crates/cmux-tui-hooks/*",
@@ -4772,6 +4805,8 @@ bash scripts/ci/app-store-shelf-check.sh
 # #73009).
 [step.rust-notices]
 job = "linux"
+# reads_diff = false: pure-tree third-party notice generation (--tui-source tree) and cmux-rd license gate; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 # cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace,
 # and cmux-rd-host's own lock for its license gate (seconds once its crates are fetched).
@@ -5096,6 +5131,8 @@ python3 -I scripts/cmux-next/check-connection-notices.py --root "$PWD"
 
 [step.ios-kit-macos]
 job = "ios"
+# reads_diff = false: pure-tree CmuxMobileLinkFFI + CmuxMobileKit macOS swift test (ios_app_package_paths.py --check closes inputs; git diff --exit-code checks dirty working tree only).
+reads_diff = false
 # The kit's macOS swift test, which ios-kit ran before its simulator leg: pr-pipeline.yml's `ios macos` job runs it
 # (`--only ios-kit-macos`) beside the `ios` job, which runs every other ios step, so neither leg waits on the other.
 # ios-kit reads this job's verdict (scripts/ci/ios_macos_leg.py): a red macOS leg still skips the simulator and turns
@@ -5676,6 +5713,8 @@ exit 0
 job = "linux"
 tier = "push"
 timeout = 300
+# reads_diff = false: it runs workers/fleet-artifacts npm test on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Fleet artifact edge tests"
 about = "the fleet artifact edge Worker (workers/fleet-artifacts) passes its edge authentication and read-only deployment check tests (node --test)"
 needs = ["node"]
@@ -5755,6 +5794,8 @@ tier = "push"
 pr_scope = false
 alone = true
 timeout = 1200
+# reads_diff = false: it builds and runs cmux-mobile-link roaming_gate on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "iOS roaming: same-session input recovery"
 about = "direct rebind and TURN reallocation preserve every input on the production input lane within two seconds"
 needs = ["rust"]
@@ -5833,6 +5874,8 @@ job = "linux"
 tier = "push"
 pr_scope = false
 timeout = 300
+# reads_diff = false: it builds and runs the standalone phone-speed Callgrind icount bench on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Phone terminal instruction budgets"
 about = "Callgrind counts production phone terminal echo, streaming and rotation at 100 and 10000 seeded terminal lines"
 needs = ["rust", "valgrind"]
