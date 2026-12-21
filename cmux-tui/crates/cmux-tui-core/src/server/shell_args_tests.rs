@@ -169,6 +169,60 @@ fn a_frontend_env_without_a_shell_keeps_the_host_integration() {
     assert_eq!(shell_argv(&[], None, true), None);
 }
 
+/// The user's Ghostty `command`: the frontend resolves the whole argv into
+/// `CMUX_TUI_ARGV`, and every terminal-creating command runs it instead of
+/// the shell, with the frontend flag or without it. An explicit argv still wins.
+#[test]
+fn a_frontend_argv_runs_the_users_ghostty_command_on_every_placement() {
+    let fish = vec!["/opt/homebrew/bin/fish".to_string(), "--login".to_string()];
+    let encoded = serde_json::to_string(&fish).unwrap();
+    for echo in [true, false] {
+        let frontend = Frontend::new(echo);
+        let first = frontend.mux.new_workspace(None, Some((60, 8))).unwrap().id;
+        let pane = frontend.mux.with_state(|state| state.pane_of(first)).unwrap();
+        let env = json!({"SHELL": "/opt/homebrew/bin/fish", (FRONTEND_ARGV_KEY): encoded});
+        let key = frontend.mux.with_state(|state| state.workspaces[0].key.clone());
+        let workspace = frontend.mux.with_state(|state| state.workspaces[0].id);
+        let commands = [
+            json!({"cmd": "new-tab", "pane": pane}),
+            json!({"cmd": "split", "pane": pane, "dir": "right"}),
+            json!({"cmd": "new-pane", "pane": pane}),
+            json!({"cmd": "new-pane-right", "pane": pane, "width": 0.5}),
+            json!({"cmd": "new-row", "pane": pane, "height_permille": 400}),
+            json!({"cmd": "new-screen", "workspace": workspace, "cols": 60, "rows": 8}),
+            json!({"cmd": "create-terminal", "key": key, "cols": 60, "rows": 8,
+                   "origin": "test", "mutation_id": format!("frontend-argv-{echo}")}),
+        ];
+        for mut request in commands {
+            request["env"] = env.clone();
+            let created = frontend.run(request.clone());
+            assert_eq!(frontend.argv(&created), fish, "{request}");
+        }
+        let explicit = frontend.run(json!({
+            "cmd": "create-terminal", "key": key, "argv": ["/bin/echo", "hi"], "env": env,
+            "origin": "test", "mutation_id": format!("frontend-argv-explicit-{echo}"),
+        }));
+        assert_eq!(frontend.argv(&explicit), vec!["/bin/echo".to_string(), "hi".to_string()]);
+    }
+}
+
+/// The launch key never reaches the child; a malformed or empty argv falls
+/// back to the shell and is still removed.
+#[test]
+fn the_frontend_argv_key_never_reaches_the_child() {
+    let mut env = vec![
+        ("A".to_string(), "1".to_string()),
+        (FRONTEND_ARGV_KEY.to_string(), r#"["/bin/zsh","-l"]"#.to_string()),
+    ];
+    assert_eq!(take_frontend_argv(&mut env), Some(vec!["/bin/zsh".to_string(), "-l".to_string()]));
+    assert_eq!(env, vec![("A".to_string(), "1".to_string())]);
+    for bad in ["[]", "[\"\"]", "not json", "[1]"] {
+        let mut env = vec![(FRONTEND_ARGV_KEY.to_string(), bad.to_string())];
+        assert_eq!(take_frontend_argv(&mut env), None, "{bad}");
+        assert!(env.is_empty(), "{bad}");
+    }
+}
+
 #[test]
 fn a_frontend_without_the_capability_keeps_the_host_integration() {
     let frontend = Frontend::new(false);
