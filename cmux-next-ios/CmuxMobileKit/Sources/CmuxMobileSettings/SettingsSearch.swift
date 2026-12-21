@@ -137,8 +137,6 @@ enum SettingsSearchIndex {
         add("composer", composer, [.composer], Self.composer, ["message", "send", "keyboard"])
         add("composer.dismissKeyboard", String(localized: "Dismiss keyboard after sending"), in: composer, [.composer], Self.composer, ["keyboard"])
         add("composer.followUp", String(localized: "Follow-up while running"), in: composer, [.composer], Self.composer, ["queue", "steer"])
-        add("composer.newTaskLaunch", String(localized: "New tasks start"), in: composer, [.composer], Self.composer,
-            ["agent chat", "terminal", "task", "workspaces"])
 
         if available.chiefCalls {
             add("chiefCalls", String(localized: "Chief Calls"), [.chiefCalls], chiefCalls, ["voice", "openai", "api key", "call"])

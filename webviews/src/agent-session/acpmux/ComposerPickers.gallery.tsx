@@ -569,7 +569,7 @@ function GalleryStartedPickers({ claude, accounts, managed, unlisted, codexRelea
       <div className="acpmux-composer-gallery-shell">
         <div className="acpmux-composer-gallery-copy">
           <strong>Composer controls</strong>
-          <span>The model button, its effort chip, permission, and Plan controls share one quiet footer rail.</span>
+          <span>One model button (model and effort), permission, and Plan controls share one quiet footer rail.</span>
         </div>
         <HarnessUpdatesContext.Provider
           value={
@@ -597,9 +597,8 @@ function GalleryStartedPickers({ claude, accounts, managed, unlisted, codexRelea
   );
 }
 
-// The model button opens its one menu (Leo 2026-10-20): numbered models, each with its effort column, then
-// More models and Fast mode; the level is its own chip after the model (Aziz, 2026-12-15: match the
-// iPhone composer's model and effort pickers), so the menu has no Effort row of its own. The full picker (the search) is its More models row; Fast is always a toggle row.
+// The model button opens its one menu (Leo 2026-10-20): numbered models, then Effort, More models
+// and Fast mode. The full picker (the search) is its More models row; Fast is always a toggle row.
 // That compact menu is Model Picker Style Menu's (#58140), so its scenes set `menu`.
 const MODEL = { role: "button", name: "Model" } as const;
 const quickRows = '.acpmux-quick-menu [role="menuitemradio"]';
@@ -728,9 +727,7 @@ const effortPick: Play = async (ctx) => {
   await ctx.waitFor(() => !ctx.document.querySelector('[role="menu"]'));
   await ctx.waitFor(
     () =>
-      // The level is its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
-      // effort pickers).
-      ctx.document.querySelector(".acpmux-effort .acpmux-picker-button")?.textContent?.trim() === "High",
+      ctx.document.querySelector(".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)")?.textContent === "High",
   );
 };
 
@@ -900,7 +897,7 @@ export default componentEntry<Props>({
       note: "The same chat after the person picks High: their new pick shows unmarked.",
       props: { effortUnfit: "picked" },
       play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-effort, .acpmux-model-detail") !== null);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-model-detail") !== null);
         if (ctx.document.querySelector("[data-effort-unfit]")) throw new Error("a picked level is still marked unfit");
       },
     },
@@ -955,7 +952,7 @@ export default componentEntry<Props>({
       props: {},
     },
     "model-menu": {
-      note: "The model button opens its one menu: this harness's models, numbered (each with its effort column), then More models and the Fast mode toggle; Effort is the chip after the model.",
+      note: "The model button opens its one menu: this harness's models, numbered, then Effort, More models and the Fast mode toggle.",
       props: { menu: true },
       play: openModel,
     },
@@ -989,7 +986,7 @@ export default componentEntry<Props>({
     },
     // The id predates the one button; its point stays: a pick of High lands and the button names it.
     "effort-press-drag-release": {
-      note: "Picking High in the current model's inline effort closes the menu, and the effort chip after the model then reads High.",
+      note: "Picking High in the current model's inline effort closes the menu, and the model button then reads High after the model.",
       props: { menu: true },
       play: effortPick,
     },

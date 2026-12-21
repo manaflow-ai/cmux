@@ -313,20 +313,17 @@ for (const [name, run] of [
   ["Claude", claude],
   ["Codex", codex],
 ] as const)
-  test(`${name}: the effort chip after the model names the level; no other control does`, async () => {
+  test(`${name}: no control but the model button names the effort`, async () => {
     await render(snapshot({ options: twoState, current: "off" }, run));
-    // Effort is its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
-    // effort pickers); the model chip names no level and no Fast word.
-    const effort = host.querySelector<HTMLElement>(".acpmux-effort .acpmux-picker-button");
-    expect(effort).not.toBeNull();
+    expect(host.querySelector(".acpmux-effort, .acpmux-effort-menu")).toBeNull();
     const named = [...host.querySelectorAll<HTMLElement>("button, [role=button]")].filter((button) =>
-      /medium|reasoning/i.test(`${button.textContent} ${button.getAttribute("aria-label") ?? ""}`),
+      // No \b: the button's text runs the name into the level ("Opus 5.5Medium").
+      /medium|reasoning|effort/i.test(`${button.textContent} ${button.getAttribute("aria-label") ?? ""}`),
     );
     // Identity, not a deep compare: a JSDOM element's graph is circular.
     expect(named.length).toBe(1);
-    expect(named[0] === effort).toBe(true);
-    expect(effort!.textContent).toContain("Medium");
-    expect(chip().textContent).not.toContain("Medium");
+    expect(named[0] === chip()).toBe(true);
+    expect(chip().textContent).toContain("Medium");
   });
 
 test("a model with no speed option shows no Fast mode row and no bolt", async () => {
