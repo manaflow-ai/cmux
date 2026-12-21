@@ -105,6 +105,16 @@ public final class SidebarListBenchSubject: ListBenchSubject {
         }
     }
 
+    /// The rows whose vertical extent meets the viewport, read from the layout alone: the per-tick checks below run on
+    /// every frame, and a row's full frame (`frame(for:)`, through the list's row geometry) costs them most of their time.
+    private func rowsInView() -> [SidebarRow] {
+        let visible = clip.bounds
+        return list.displayed.rowIndices(from: visible.minY, to: visible.maxY).compactMap { index in
+            let row = list.displayed.rows[index]
+            return row.height >= 1 && row.y < visible.maxY && row.y + row.height > visible.minY ? row : nil
+        }
+    }
+
     // MARK: Folds, pins, inserts
 
     public func visibleGroups() -> [(id: String, collapsed: Bool)] {
@@ -194,7 +204,7 @@ public final class SidebarListBenchSubject: ListBenchSubject {
 
     public func blankSlots() -> Int {
         var blank = 0
-        for (row, _) in visibleRows() {
+        for row in rowsInView() {
             switch row.key {
             case .workspace, .group, .block: break
             default: continue
@@ -209,7 +219,7 @@ public final class SidebarListBenchSubject: ListBenchSubject {
     }
 
     public func drawnRows() -> Int {
-        visibleRows().reduce(0) { count, entry in count + (list.rowViews[entry.row.key]?.superview != nil ? 1 : 0) }
+        rowsInView().reduce(0) { count, row in count + (list.rowViews[row.key]?.superview != nil ? 1 : 0) }
     }
 
     public func takeCounters() -> [String: Double] {
