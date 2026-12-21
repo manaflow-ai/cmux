@@ -31,4 +31,32 @@ struct SidebarRowContentCacheTests {
         options.rowContents = RowContentCache()
         #expect(renamed == SidebarLayout.make(sections: Self.sections(650, changing: 7), metrics: .standard, options: options))
     }
+
+    /// A list longer than the old single generation (4,096): a relayout of the same rows made nearly every row's content
+    /// again, since the cache cleared itself partway through each pass. Two generations keep the whole list.
+    @Test func aListLongerThanTheOldLimitStaysCachedAcrossPasses() {
+        let options = SidebarLayoutOptions()
+        let cache = options.rowContents
+        _ = SidebarLayout.make(sections: Self.sections(5_000), metrics: .standard, options: options)
+        let made = cache.makes
+        #expect(made >= 5_000)
+        _ = SidebarLayout.make(sections: Self.sections(5_000), metrics: .standard, options: options)
+        #expect(cache.makes == made, "an unchanged 5,000-row relayout made \(cache.makes - made) row contents")
+        _ = SidebarLayout.make(sections: Self.sections(5_000, changing: 4_321), metrics: .standard, options: options)
+        #expect(cache.makes == made + 1, "a one-row change in 5,000 rows made \(cache.makes - made) row contents")
+    }
+
+    /// What the cache holds stays bounded: past a generation, the oldest one goes.
+    @Test func theCacheHoldsAtMostTwoGenerations() {
+        let options = SidebarLayoutOptions()
+        let cache = options.rowContents
+        for pass in 0..<3 {
+            let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+            let rows = (0..<RowContentCache.limit).map { index in
+                SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("gen-\(pass)-\(index)"), title: "pass \(pass) row \(index)"))
+            }
+            _ = SidebarLayout.make(sections: [SidebarSection(kind: .machine(machine), nodes: rows)], metrics: .standard, options: options)
+        }
+        #expect(cache.held <= 2 * RowContentCache.limit)
+    }
 }
