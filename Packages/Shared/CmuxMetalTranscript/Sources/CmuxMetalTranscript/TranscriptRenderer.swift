@@ -241,12 +241,19 @@ final class TranscriptRenderer {
         imageQuads.removeAll(keepingCapacity: true)
         // Rectangles under text.
         let shift = overlay.shift
-        for block in visible {
+        for (position, block) in visible.enumerated() {
             let top = Float(block.y) + shift
+            // Blocks start on whole pixels (TranscriptViewport.frame), so a block's height and the step to the next
+            // block's top can differ by a pixel's part. A slice that runs on into the next block (a card's middle,
+            // square at its foot) meets that top exactly; it showed the page as a 1 px line through a code card
+            // (verify 627660d 3-code-stray-line).
+            let step = position + 1 < visible.count ? Float(visible[position + 1].y - block.y - Double(block.block.height)) : 0
             for rect in block.block.rects {
+                let joins = step != 0 && abs(step) < 1 && rect.rect.maxY >= block.block.height - 0.001
+                    && (rect.corners & 12 == 0 || rect.radius == 0)
                 instances.append(QuadInstance(
                     origin: SIMD2(Float(rect.rect.minX) * scale, (top + Float(rect.rect.minY)) * scale),
-                    size: SIMD2(Float(rect.rect.width) * scale, Float(rect.rect.height) * scale),
+                    size: SIMD2(Float(rect.rect.width) * scale, (Float(rect.rect.height) + (joins ? step : 0)) * scale),
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
                     kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor)))
             }
@@ -323,6 +330,8 @@ final class TranscriptRenderer {
             let top = Float(block.y) + shift
             let item = Int(document.blocks[block.index].item)
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
+            // A cut line's last glyph draws up to the cut, on a whole pixel (LaidBlock.glyphClipRight).
+            let clip = (Float(block.block.glyphClipRight) * scale).rounded()
             for glyph in block.block.glyphs {
                 if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
                 let ink = hovered == nil ? nil
@@ -332,10 +341,13 @@ final class TranscriptRenderer {
                 let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
                 guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
                 let baseline = ((top + glyph.y) * scale).rounded()
+                let left = whole + Float(entry.left)
+                guard left < clip else { continue }
+                let inked = min(Float(entry.width), clip - left)
                 instances.append(QuadInstance(
-                    origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
-                    size: SIMD2(Float(entry.width), Float(entry.height)),
-                    uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
+                    origin: SIMD2(left, baseline - Float(entry.top)),
+                    size: SIMD2(inked, Float(entry.height)),
+                    uv: SIMD4(Float(entry.x), Float(entry.y), inked, Float(entry.height)),
                     color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(ink ?? glyph.color)],
                     radius: 0, corners: 0, kind: entry.color ? 1 : 0))
             }

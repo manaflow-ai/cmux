@@ -81,21 +81,25 @@ extension MacAgentPanePresenter {
             return TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: width,
                                            lineHeight: .fixed(height), wrap: wrap)
         }
-        // The cause: the mark on the lead, the sentence clear of the × (padding-inline-end 28).
+        // The cause: the mark on the lead, the sentence clear of the × (the card's 12 padding, then the cause's
+        // padding-inline-end 24 + 8; verify 627660d r-narrow-failcard: Metal left only 28 and wrapped a line short).
         icons.append(PlacedIcon(rect: CGRect(x: lead, y: cardTop + 12, width: 16, height: 16),
                                 name: MacAgentPaneMarks.icon("status.failure"), color: MacColor.failure.index))
         let cause = line(fields.count > 1 ? fields[1] : "", font: body, color: .text, left: textLeft, top: cardTop + 11,
-                         width: col.right - 28 - textLeft, height: 18, wrap: true)
+                         width: col.right - 12 - 32 - textLeft, height: 18, wrap: true)
         glyphs += cause.glyphs
-        // The way out: one wrapping row of buttons.
+        // The way out: one wrapping row of buttons (flex-wrap, gap 8), each as wide as its words plus 8 + 8 padding and
+        // its 1 px border, unrounded: a row wraps only when the exact widths overflow the card's padding box (Metal's
+        // rounded-up widths put Use an API key on its own row where React kept it beside Sign in again).
         var x = textLeft, y = cause.bottom + 8
         let specs = (fields.count > 2 ? fields[2] : "").split(separator: "\t").map { $0.split(separator: "=").map(String.init) }
         for spec in specs where spec.count == 3 {
             let primary = spec[2] == "1"
             let label = line(spec[1], font: caption, color: primary ? .actionInk : .text, left: 0, top: 0, width: 400, height: 18)
-            let width = ceil(label.maxLineWidth) + 18
-            if x + width > col.right - 12, x > textLeft { x = textLeft; y += 36 }
-            let frame = CGRect(x: x, y: y, width: width, height: 28)
+            let width = label.maxLineWidth + 18
+            if x + width > col.right - 12 + 0.001, x > textLeft { x = textLeft; y += 36 }
+            // Drawn on whole points, as a browser snaps a box's edges to pixels.
+            let frame = CGRect(x: x.rounded(), y: y, width: (x + width).rounded() - x.rounded(), height: 28)
             rects.append(primary ? PlacedRect(rect: frame, color: MacColor.actionFill.index, radius: 6)
                                  : PlacedRect(rect: frame, color: TranscriptPalette.clear, radius: 6, strokeWidth: 1,
                                               strokeColor: MacColor.controlLine.index))
