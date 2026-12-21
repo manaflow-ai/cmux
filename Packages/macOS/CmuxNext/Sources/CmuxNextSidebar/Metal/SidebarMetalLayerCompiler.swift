@@ -257,7 +257,20 @@ struct SidebarMetalLayerCompiler {
             context.scaleBy(x: 1, y: -1)
         }
         let bounds = layer.bounds
-        context.translateBy(x: -bounds.minX, y: -bounds.minY)
+        let turn = layer.affineTransform()
+        if turn.isIdentity {
+            context.translateBy(x: -bounds.minX, y: -bounds.minY)
+        } else {
+            // `render(in:)` draws a layer in its own space, without its own transform (a disclosure chevron's turn,
+            // `DisclosureChevronView`): place it as its parent does, its anchor at its position, turned about it, in
+            // the box its frame takes in the parent.
+            let shown = layer.frame
+            let anchor = CGPoint(x: bounds.minX + layer.anchorPoint.x * bounds.width,
+                                 y: bounds.minY + layer.anchorPoint.y * bounds.height)
+            context.translateBy(x: layer.position.x - shown.minX, y: layer.position.y - shown.minY)
+            context.concatenate(turn)
+            context.translateBy(x: -anchor.x, y: -anchor.y)
+        }
         let opacity = layer.opacity
         layer.opacity = 1
         defer { layer.opacity = opacity }
