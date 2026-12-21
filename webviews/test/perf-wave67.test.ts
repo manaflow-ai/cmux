@@ -98,10 +98,10 @@ describe("perf-wave67: videoFramePick", () => {
     const frames = [
       { atMs: 0, data: "a".repeat(10) },
       { atMs: 100, data: "b".repeat(10) },
-      { atMs: 120, data: "c".repeat(10) },
+      { atMs: 125, data: "c".repeat(10) },
       { atMs: 500, data: "d".repeat(10) },
     ];
-    expect(fitFrames(frames, 30).map((f) => f.atMs)).toEqual([0, 120, 500]);
+    expect(fitFrames(frames, 30).map((f) => f.atMs)).toEqual([0, 125, 500]);
     expect(fitFrames(frames, 5)).toEqual([]);
 
     // parseProbes filters invalid/mismatched sizes and caps at 256

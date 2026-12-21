@@ -169,10 +169,7 @@ export class StreamReveal {
   /// The lag the reveal aims for, from the recent gaps between deltas.
   private lagMs(): number {
     if (this.cachedLagMs !== undefined) return this.cachedLagMs;
-    if (this.gapCount < 3) {
-      this.cachedLagMs = 120;
-      return 120;
-    }
+    if (this.gapCount < 3) return 120;
     const sorted = this.gapRing.slice();
     sorted.sort((a, b) => a - b);
     const p90 = sorted[Math.min(sorted.length - 1, Math.round((sorted.length - 1) * 0.9))]!;
