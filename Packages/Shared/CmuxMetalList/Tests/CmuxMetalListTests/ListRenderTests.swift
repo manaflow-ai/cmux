@@ -72,8 +72,60 @@ func diff(_ a: [UInt8], _ b: [UInt8]) -> PixelDiff {
     return PixelDiff(mean: Double(total) / Double(a.count), max: maximum, over32: Double(over) / Double(count), pixels: count)
 }
 
+/// Where two images differ by more than 32/255, one character per point (a digit: how many of that point's pixels,
+/// capped at 9), with the worst pixel and both its values: what a fleet log shows when the artifacts do not come back.
+func printDifferenceMap(_ name: String, _ a: [UInt8], _ b: [UInt8], width: Int, height: Int, scale: Int) {
+    var worst = (x: 0, y: 0, d: -1)
+    var cells = [[Int]](repeating: [Int](repeating: 0, count: width / scale), count: height / scale)
+    for y in 0..<height {
+        for x in 0..<width {
+            let i = (y * width + x) * 4
+            var d = 0
+            for c in 0..<4 { d = max(d, abs(Int(a[i + c]) - Int(b[i + c]))) }
+            if d > worst.d { worst = (x, y, d) }
+            if d > 32, y / scale < cells.count, x / scale < cells[0].count { cells[y / scale][x / scale] += 1 }
+        }
+    }
+    let i = (worst.y * width + worst.x) * 4
+    print("METALLIST-MAP \(name) worst=(\(worst.x),\(worst.y)) d=\(worst.d) metal(bgra)=\(Array(a[i..<i + 4])) reference(bgra)=\(Array(b[i..<i + 4]))")
+    for (row, line) in cells.enumerated() where line.contains(where: { $0 > 0 }) {
+        let text = line.map { $0 == 0 ? "." : String(min(9, $0)) }.joined()
+        print("METALLIST-MAP \(name) y=\(row) \(text)")
+    }
+}
+
+/// The whole-image shift (in pixels, from -1 to 1 in quarters) that best lines `a` up with `b`, by mean difference:
+/// tells a placement error from a shape difference in a fleet log.
+func bestShift(_ a: [UInt8], _ b: [UInt8], width: Int, height: Int) -> String {
+    func sample(_ x: Double, _ y: Double, _ c: Int) -> Double {
+        let x0 = Int(x.rounded(.down)), y0 = Int(y.rounded(.down))
+        let fx = x - Double(x0), fy = y - Double(y0)
+        func at(_ x: Int, _ y: Int) -> Double {
+            Double(a[(min(height - 1, max(0, y)) * width + min(width - 1, max(0, x))) * 4 + c])
+        }
+        let top = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx
+        let bottom = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx
+        return top * (1 - fy) + bottom * fy
+    }
+    var best = (dx: 0.0, dy: 0.0, mean: Double.infinity)
+    for qx in -4...4 {
+        for qy in -4...4 {
+            let dx = Double(qx) / 4, dy = Double(qy) / 4
+            var total = 0.0
+            for y in 2..<(height - 2) {
+                for x in 2..<(width - 2) {
+                    total += abs(sample(Double(x) + dx, Double(y) + dy, 1) - Double(b[(y * width + x) * 4 + 1]))
+                }
+            }
+            let mean = total / Double((width - 4) * (height - 4))
+            if mean < best.mean { best = (dx, dy, mean) }
+        }
+    }
+    return "dx=\(best.dx) dy=\(best.dy) mean=\(best.mean)"
+}
+
 /// The same row drawn by CoreGraphics and CoreText (the platform's own drawing), at `scale`.
-func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: Bool) -> CGImage {
+func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: Bool, quantize: Bool = true) -> CGImage {
     let width = Int(240 * scale), height = Int(44 * scale)
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -101,6 +153,8 @@ func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: 
     context.setShouldSmoothFonts(smoothing)
     context.setAllowsFontSubpixelPositioning(true)
     context.setShouldSubpixelPositionFonts(true)
+    context.setAllowsFontSubpixelQuantization(quantize)
+    context.setShouldSubpixelQuantizeFonts(quantize)
     context.textPosition = CGPoint(x: GoldenRowPresenter.textOrigin.x, y: 44 - GoldenRowPresenter.textOrigin.y)
     CTLineDraw(line, context)
     return context.makeImage()!
@@ -170,6 +224,14 @@ func goldenMatchesThisOS() -> Bool {
             writePNG(metal, "\(name)-metal.png")
             writePNG(reference, "\(name)-reference.png")
             print("METALLIST-PIXELS \(name) mean=\(result.mean) max=\(result.max) over32=\(result.over32)")
+            if result.over32 >= 0.003 {
+                printDifferenceMap(name, pixels(metal), pixels(reference), width: metal.width, height: metal.height,
+                                   scale: Int(scale))
+                let exact = referenceImage(presenter, scale: scale, smoothing: false, quantize: false)
+                let unquantized = diff(pixels(metal), pixels(exact))
+                print("METALLIST-PIXELS \(name) against-unquantized mean=\(unquantized.mean) max=\(unquantized.max) over32=\(unquantized.over32)")
+                print("METALLIST-SHIFT \(name) \(bestShift(pixels(metal), pixels(reference), width: metal.width, height: metal.height))")
+            }
             #expect(result.mean < 1.0, "mean channel difference \(result.mean) at \(scale)x")
             #expect(result.over32 < 0.003, "\(result.over32) of pixels differ by more than 32/255 at \(scale)x")
             if let golden = goldenImage("\(name).png"), goldenMatchesThisOS() {
