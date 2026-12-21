@@ -189,7 +189,7 @@ final class MacDevServer: @unchecked Sendable {
     private var seen: [(port: UInt16, head: String)] = []
     let routes: [String: (type: String, body: Data)]
 
-    init() {
+    @MainActor init() {
         let video = Bundle.module.url(forResource: "LocalFiles", withExtension: nil)
             .flatMap { try? Data(contentsOf: $0.appending(path: "assets/media/tiny.mp4")) } ?? Data()
         routes = [
