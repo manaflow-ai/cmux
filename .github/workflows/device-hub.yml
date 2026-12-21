@@ -23,6 +23,8 @@ name: device-hub
 
 on:
   pull_request:
+    # feat-cmux-next PRs run test via ci/steps.d/device-hub.toml in the step-table linux job.
+    branches-ignore: [feat-cmux-next]
     paths:
       - .github/workflows/device-hub.yml
       - workers/device-hub/**

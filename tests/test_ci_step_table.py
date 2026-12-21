@@ -873,7 +873,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "cmux-browser-host-release", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -1006,7 +1006,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-browser-host-release", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -3255,7 +3255,7 @@ class PipelineTest(unittest.TestCase):
         wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-schema-gate", "cmux-vm-sdk", "iroh-v2-backend", "web-complexity",
                      "web-typecheck", "webviews-typecheck", "web-lint-hook-tests", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
                      "web-tests-4", "vm-image-pins", "web-production-build", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
-        wants_node = {"ci-artifact-worker", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
+        wants_node = {"ci-artifact-worker", "cmux-vm-schema-gate", "device-hub", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
                       "webviews-typecheck", "web-lint-hook-tests", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
         self.assertEqual(table.steps["remote-daemon-packaging"].needs, ("go",))
         self.assertEqual(table.steps["web-tests-affected"].needs, ())
@@ -4937,6 +4937,78 @@ class IrohV2AndTerminalHangStepMigrationTest(unittest.TestCase):
         on = wf.get("on", wf.get(True))
         self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
         self.assertIn("workflow_dispatch", on)
+
+class DeviceHubAndBrowserHostReleaseStepMigrationTest(unittest.TestCase):
+    """device-hub and cmux-browser-host-release run on feat-cmux-next pull requests
+    through ci/steps.d instead of standalone GitHub Actions PR jobs."""
+
+    def test_device_hub_routes_at_land_and_ignores_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["device-hub"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertTrue(step.alone)
+        self.assertEqual(step.needs, ("node",))
+        self.assertIn("npm ci --no-audit --no-fund", step.run)
+        self.assertIn("npx tsc --noEmit", step.run)
+        self.assertIn("npx vitest run", step.run)
+        self.assertIn('npx wrangler deploy --dry-run --env=""', step.run)
+        self.assertIn("npx wrangler deploy --dry-run --env dev", step.run)
+        for hit in (
+            "workers/device-hub/src/index.ts",
+            "workers/device-hub/package.json",
+            ".node-version-22",
+            ".github/workflows/device-hub.yml",
+        ):
+            self.assertIn("device-hub", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("device-hub", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("device-hub", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/device-hub.yml").read_text(encoding="utf-8"))
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+        self.assertEqual(on["push"].get("branches"), ["feat-cmux-next"])
+        self.assertIn("workflow_dispatch", on)
+
+    def test_cmux_browser_host_release_routes_at_land_and_ignores_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["cmux-browser-host-release"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertFalse(step.alone)
+        self.assertEqual(step.needs, ())
+        self.assertIn("browser-host-release.py crate-version", step.run)
+        self.assertIn("tests/test_browser_host_release_package.py", step.run)
+        self.assertIn("test_linux_release_notices.py", step.run)
+        self.assertIn("linux_release_notices.py", step.run)
+        for hit in (
+            "cmux-tui/crates/cmux-browser-host/src/main.rs",
+            "cmux-tui/Cargo.lock",
+            "cmux-tui/Cargo.toml",
+            "cmux-tui/rust-toolchain.toml",
+            "scripts/cmux-next/browser-host-release.py",
+            "tests/test_browser_host_release_package.py",
+            "cmux-tui/build-support/notices/browser-host/linux_release_notices.py",
+            "cmux-tui/dist/notices/package-notices.json",
+            "cmux-tui/dist/npm/cmux/LICENSE",
+            "LICENSE",
+            ".github/workflows/cmux-browser-host-release.yml",
+        ):
+            self.assertIn("cmux-browser-host-release", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("cmux-browser-host-release", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("cmux-browser-host-release", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-browser-host-release.yml").read_text(encoding="utf-8"))
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next", "main"])
+        self.assertNotIn("branches", on["pull_request"])
+        self.assertEqual(on["push"].get("branches"), ["feat-cmux-next"])
+        self.assertEqual(on["push"].get("tags"), ["cmux-browser-host-v*"])
+
 
 class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
     """Detector: a workflow whose pull_request jobs all unconditionally skip
