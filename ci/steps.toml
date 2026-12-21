@@ -4448,8 +4448,10 @@ export ACPMUX_HOME="$home" ACPMUX_SOCKET=""
 log="$(mktemp /tmp/cmux-next-tests.XXXXXX.txt)"
 echo "cmux_next_ test members: ${members[*]}"
 status=1
+no_matches=0
 for attempt in 1 2 3; do
-  cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log"
+  # --no-fail-fast lets every remaining crate finish and record its per-crate verdict even if one crate fails.
+  cargo test --no-fail-fast "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
   if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then
@@ -4459,6 +4461,7 @@ for attempt in 1 2 3; do
   if [ "$status" -eq 0 ]; then
     grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" && break
     echo "::error::cargo test ran no cmux_next_ test (the filter matched nothing)"
+    no_matches=1
     status=1
     break
   fi
@@ -4476,9 +4479,14 @@ esac
 # End the daemon of this home and its agents, then delete the home (a path this step made).
 acpmux="$(command -v acpmux || true)"
 [ -z "$acpmux" ] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
-rm -rf "$home" "$log"
-[ "$status" -ne 0 ] || python3 ../scripts/ci/crate_results.py post "$crates" || true
-rm -f "$crates"
+if [ "$no_matches" -eq 0 ]; then
+  if grep -q -- '--status' ../scripts/ci/crate_results.py 2>/dev/null; then
+    python3 ../scripts/ci/crate_results.py post "$crates" --status "$status" --log "$log" || true
+  else
+    [ "$status" -ne 0 ] || python3 ../scripts/ci/crate_results.py post "$crates" || true
+  fi
+fi
+rm -rf "$home" "$log" "$crates"
 exit "$status"
 '''
 
