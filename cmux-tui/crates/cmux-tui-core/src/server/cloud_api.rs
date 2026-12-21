@@ -342,6 +342,7 @@ mod calls {
             team: text(fields, "team"),
             app_version: text(fields, "app_version"),
             local_only: fields.get("local_only").and_then(Value::as_bool).unwrap_or(false),
+            cloud_backend: text(fields, "cloud_backend"),
             args,
         };
         Ok((request, key))
@@ -354,10 +355,10 @@ mod calls {
         request: &Request,
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
-        let result = if request.call.starts_with("runs.") {
-            Err(Failure::Transport("cloud.runs.* is retired".to_owned()))
+        let (result, diagnostics) = if request.call.starts_with("runs.") {
+            (Err(Failure::Transport("cloud.runs.* is retired".to_owned())), None)
         } else {
-            cmux_cloud_api::perform(request, key).await
+            cmux_cloud_api::perform_with_diagnostics(request, key).await
         };
         let result = result.and_then(|body| {
             let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
@@ -372,11 +373,20 @@ mod calls {
         match result {
             Ok(body) if operation.is_mutation() => {
                 let (_, generation) = mux.registry_identity();
-                Ok(json!({"value": body, "generation": generation, "revision": "0",
-                    "replayed": false}))
+                let mut reply = json!({"value": body, "generation": generation, "revision": "0",
+                    "replayed": false});
+                if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut reply) {
+                    object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
+                }
+                Ok(reply)
             }
             Ok(body) => Ok(body),
-            Err(failure) => Err(refusal(operation, request, &failure)),
+            Err(failure) => Err(refusal_with_diagnostics(
+                operation,
+                request,
+                &failure,
+                diagnostics.as_ref(),
+            )),
         }
     }
 
@@ -385,17 +395,27 @@ mod calls {
         request: &Request,
         failure: &Failure,
     ) -> ResourceError {
+        refusal_with_diagnostics(operation, request, failure, None)
+    }
+
+    fn refusal_with_diagnostics(
+        operation: ResourceOperation,
+        request: &Request,
+        failure: &Failure,
+        diagnostics: Option<&cmux_cloud_api::CloudBackendDiagnostics>,
+    ) -> ResourceError {
         let refresh = request.refresh.as_deref().unwrap_or_default();
         let scrub =
             |text: &str| cmux_cloud_api::session::redact(text, refresh, &request.credential);
         let detail = scrub(&failure.json().to_string());
         let detail = serde_json::from_str::<Value>(&detail)
             .unwrap_or_else(|_| json!({"kind": failure.kind()}));
-        let mut error = ResourceError::operation_failed(
-            operation.wire_name(),
-            failure.kind(),
-            json!({"failure": detail}),
-        );
+        let mut extra = json!({"failure": detail});
+        if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut extra) {
+            object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
+        }
+        let mut error =
+            ResourceError::operation_failed(operation.wire_name(), failure.kind(), extra);
         error.message = scrub(&failure.to_string());
         error
     }

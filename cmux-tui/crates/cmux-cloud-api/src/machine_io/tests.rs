@@ -131,6 +131,7 @@ fn request(origin: &str, cache: &std::path::Path, op: Op) -> Request {
         local_only: false,
         max_bytes: None,
         answer_within_ms: None,
+        cloud_backend: None,
     }
 }
 
@@ -159,6 +160,7 @@ fn an_empty_spooled_read_keeps_the_json_contract_and_output_errors_propagate() {
         code: None,
         body: json!({ "path": "/empty", "size": 0 }),
         file: Some(Spool::Bytes(private_spool().unwrap())),
+        backend_diagnostics: None,
     };
     assert_eq!(
         wire_body(Route::Direct, &mut answer),
@@ -1018,7 +1020,13 @@ fn directory_json_spools_preserve_empty_lists_and_bound_output_writes() {
         file.write_all(b"]}").unwrap();
         file.rewind().unwrap();
         let mut answer =
-            Answer { status: 200, code: None, body: Value::Null, file: Some(Spool::Json(file)) };
+            Answer {
+                status: 200,
+                code: None,
+                body: Value::Null,
+                file: Some(Spool::Json(file)),
+                backend_diagnostics: None,
+            };
         let mut output = Bounded(Vec::new());
         write_line(&mut output, Route::Direct, &mut answer).unwrap();
         let value: Value = serde_json::from_slice(&output.0).unwrap();

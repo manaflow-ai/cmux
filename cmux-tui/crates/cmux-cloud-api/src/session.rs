@@ -106,6 +106,17 @@ pub async fn mint_session(
     machine: &Machine,
     ttl: Option<u64>,
 ) -> Result<Session, MintRefusal> {
+    mint_session_with_backend(client, scope, credential, machine, ttl, None).await
+}
+
+pub(crate) async fn mint_session_with_backend(
+    client: &reqwest::Client,
+    scope: &Scope,
+    credential: &str,
+    machine: &Machine,
+    ttl: Option<u64>,
+    cloud_backend: Option<&str>,
+) -> Result<Session, MintRefusal> {
     let refused =
         |status: u16, code: &'static str, message: String| MintRefusal { status, code, message };
     let url = scope
@@ -118,6 +129,9 @@ pub async fn mint_session(
         .json(&ttl.map_or_else(|| json!({}), |ttl| json!({ "ttl_seconds": ttl })));
     if let Some(team) = scope.team() {
         request = request.header(TEAM_HEADER, team);
+    }
+    if let Some(backend) = crate::parse_cloud_backend(cloud_backend) {
+        request = request.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
     }
     let response = request
         .send()

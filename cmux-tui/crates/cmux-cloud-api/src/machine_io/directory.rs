@@ -70,5 +70,5 @@ pub(super) async fn read(
     }
     file.write_all(CLOSE).map_err(storage_error)?;
     let file = file.into_inner().map_err(|error| storage_error(error.into_error()))?;
-    Ok(Answer { status: 200, body: Value::Null, code: None, file: Some(Spool::Json(file)) })
+    Ok(Answer { status: 200, body: Value::Null, code: None, file: Some(Spool::Json(file)), backend_diagnostics: None })
 }

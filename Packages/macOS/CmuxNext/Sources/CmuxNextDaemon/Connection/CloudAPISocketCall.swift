@@ -53,7 +53,7 @@ public struct CloudAPISocketCall {
             "local_only": request["local_only"] ?? .bool(false),
             "args": request["args"] ?? .object([:]),
         ]
-        for (name, field) in [("refresh_token", "refresh"), ("team", "team"), ("app_version", "app_version")] {
+        for (name, field) in [("refresh_token", "refresh"), ("team", "team"), ("app_version", "app_version"), ("cloud_backend", "cloud_backend")] {
             if let value = request[field], value != .null { params[name] = value }
         }
         if !key.isEmpty { params["key_base64"] = .string(key.base64EncodedString()) }
@@ -91,12 +91,27 @@ public struct CloudAPISocketCall {
                 ResourceRequestEnvelope(id: id, operation: operation, params: sent, idempotencyKey: idempotencyKey)
             }, as: JSONValue.self, timeout: timeout, requiring: "cloud-api-v1")
             var body = result
-            if mutation { if case .object(let fields) = result { body = fields["value"] ?? .null } else { body = .null } }
-            return .answer(line(.object(["ok": .bool(true), "body": body])))
+            var diagnostics: JSONValue?
+            if mutation {
+                if case .object(let fields) = result {
+                    body = fields["value"] ?? .null
+                    diagnostics = fields["cloud_backend_diagnostics"]
+                } else {
+                    body = .null
+                }
+            }
+            var answer: [String: JSONValue] = ["ok": .bool(true), "body": body]
+            if let diagnostics, diagnostics != .null { answer["cloud_backend_diagnostics"] = diagnostics }
+            return .answer(line(.object(answer)))
         } catch DaemonError.notConnected, DaemonError.missingCapabilities {
             return .notSent
         } catch DaemonError.command(_, let message, _, let details, _) {
-            return .answer(line(.object(["ok": .bool(false), "error": failure(message: message, details: details)])))
+            var answer: [String: JSONValue] = ["ok": .bool(false), "error": failure(message: message, details: details)]
+            if case .object(let d)? = details, case .object(let extra)? = d["extra"],
+               let diagnostics = extra["cloud_backend_diagnostics"], diagnostics != .null {
+                answer["cloud_backend_diagnostics"] = diagnostics
+            }
+            return .answer(line(.object(answer)))
         } catch is CancellationError {
             throw CancellationError()
         } catch {

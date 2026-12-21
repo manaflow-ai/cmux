@@ -16,8 +16,13 @@ use crate::session::secure_origin;
 
 /// `machine.io` on a Worker machines client: `args` is machine-io's request without the person's
 /// fields (`op`, `machine`, `path`, `data_base64`, `mode`, `command`, `timeout_ms`; a `cache_dir` is dropped).
-pub(crate) async fn worker(request: &Request) -> Result<Value, Failure> {
-    let api = secure_origin(request.api.trim()).map_err(Failure::Transport)?;
+pub(crate) async fn worker_with_diagnostics(
+    request: &Request,
+) -> (Result<Value, Failure>, Option<crate::CloudBackendDiagnostics>) {
+    let api = match secure_origin(request.api.trim()).map_err(Failure::Transport) {
+        Ok(api) => api,
+        Err(err) => return (Err(err), None),
+    };
     let mut fields = request.args.clone();
     // The daemon and this library keep no session on disk: a caller never picks a cache.
     fields.remove("cache_dir");
@@ -29,22 +34,40 @@ pub(crate) async fn worker(request: &Request) -> Result<Value, Failure> {
     if let Some(version) = &request.app_version {
         fields.insert("app_version".into(), json!(version));
     }
+    if let Some(backend) = crate::parse_cloud_backend(request.cloud_backend.as_deref()) {
+        fields.insert("cloud_backend".into(), json!(backend));
+    } else {
+        fields.remove("cloud_backend");
+    }
     fields.insert("local_only".into(), json!(request.local_only));
     // A file's bytes come back as base64 inside the answer: 12 MiB less 64 KiB stays under it.
     fields.insert("max_bytes".into(), json!(FILE_LIMIT));
-    let io: machine_io::Request = serde_json::from_value(Value::Object(fields))
-        .map_err(|e| Failure::Transport(format!("not a machine request: {e}")))?;
-    let client = machine_io::http_client().map_err(Failure::Transport)?;
+    let io: machine_io::Request = match serde_json::from_value(Value::Object(fields))
+        .map_err(|e| Failure::Transport(format!("not a machine request: {e}")))
+    {
+        Ok(io) => io,
+        Err(err) => return (Err(err), None),
+    };
+    let client = match machine_io::http_client().map_err(Failure::Transport) {
+        Ok(client) => client,
+        Err(err) => return (Err(err), None),
+    };
     let (route, answer) = machine_io::perform(&client, &io, machine_io::now_ms).await;
+    let diagnostics = answer.backend_diagnostics.clone();
     let mut answer = machine_io::scrub(answer, &io.credential);
     // The line machine-io prints, so a file's verified bytes come back as `dataBase64`.
     let mut line = Capped(Vec::new());
-    machine_io::write_line(&mut line, route, &mut answer)
-        .map_err(|e| Failure::Transport(format!("the machine's answer could not be read: {e}")))?;
-    let line: Value = serde_json::from_slice(&line.0)
-        .map_err(|e| Failure::Transport(format!("the machine's answer could not be read: {e}")))?;
+    if let Err(e) = machine_io::write_line(&mut line, route, &mut answer) {
+        return (Err(Failure::Transport(format!("the machine's answer could not be read: {e}"))), diagnostics);
+    }
+    let line: Value = match serde_json::from_slice(&line.0)
+        .map_err(|e| Failure::Transport(format!("the machine's answer could not be read: {e}")))
+    {
+        Ok(line) => line,
+        Err(err) => return (Err(err), diagnostics),
+    };
     let path = route_path(&io.machine, op_name(&request.args));
-    read(&line, &path)
+    (read(&line, &path), diagnostics)
 }
 
 /// The most bytes a Worker machine read or listing may come to through the daemon.

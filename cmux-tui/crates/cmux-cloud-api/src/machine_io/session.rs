@@ -122,16 +122,23 @@ impl Entry {
 }
 
 impl Cache {
-    /// The cache entry for this API, team, machine and person: a file in `dir`, or with no dir
-    /// an entry in this process's memory.
+    /// The cache entry for this API, team, machine, person and optional Debug backend cohort: a
+    /// file in `dir`, or with no dir an entry in this process's memory. Isolates cached sessions
+    /// and refusal cooldowns across `cloud_backend` routes while keeping the default (`None`) key
+    /// identical.
     pub(super) fn new(
         dir: Option<&Path>,
         api: &str,
         team: Option<&str>,
         machine: &str,
         credential: &str,
+        cloud_backend: Option<&str>,
     ) -> Self {
-        let key = [api, team.unwrap_or_default(), machine, &subject(credential)].join("\0");
+        let sub = subject(credential);
+        let key = match cloud_backend {
+            Some(backend) => [api, team.unwrap_or_default(), machine, &sub, backend].join("\0"),
+            None => [api, team.unwrap_or_default(), machine, &sub].join("\0"),
+        };
         let name = hex(&Sha256::digest(key.as_bytes()));
         let place = match dir {
             Some(d) => Place::File(d.join(format!("{name}.json"))),

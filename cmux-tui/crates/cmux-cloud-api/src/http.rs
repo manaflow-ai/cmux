@@ -193,6 +193,8 @@ pub struct Http {
     pub(crate) team: Option<String>,
     app_version: String,
     local_only: bool,
+    cloud_backend: Option<&'static str>,
+    diagnostics: std::sync::Mutex<Option<crate::CloudBackendDiagnostics>>,
 }
 
 impl Http {
@@ -216,7 +218,13 @@ impl Http {
             team: request.team.clone().filter(|t| !t.is_empty()),
             app_version: request.app_version.clone().unwrap_or_else(|| "cmux-next".into()),
             local_only: request.local_only,
+            cloud_backend: crate::parse_cloud_backend(request.cloud_backend.as_deref()),
+            diagnostics: std::sync::Mutex::new(None),
         })
+    }
+
+    pub(crate) fn take_diagnostics(&self) -> Option<crate::CloudBackendDiagnostics> {
+        self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     }
 
     /// The call's own credential: the bearer, which `owner.account` also hands on in its account
@@ -349,6 +357,9 @@ impl Http {
         if let Some(key) = idempotency_key {
             builder = builder.header("Idempotency-Key", key);
         }
+        if let Some(backend) = self.cloud_backend {
+            builder = builder.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
+        }
         builder = match body {
             Some(Body::Json(value)) => builder.json(&value),
             Some(Body::Bytes(bytes, content_type)) => builder
@@ -373,6 +384,20 @@ impl Http {
         let retry_after = header(reqwest::header::RETRY_AFTER.as_str());
         let content_type = header(reqwest::header::CONTENT_TYPE.as_str());
         let commit = header("x-artifacts-commit");
+        if let Some(resolved) =
+            crate::parse_cloud_backend(header("x-cmux-resolved-cloud-backend").as_deref())
+        {
+            let cohort_reason = header("x-cmux-cloud-cohort-reason")
+                .map(|r| r.trim().to_owned())
+                .filter(|r| !r.is_empty());
+            let mut slot =
+                self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = Some(crate::CloudBackendDiagnostics {
+                resolved_backend: resolved.to_owned(),
+                cohort_reason,
+                status_code: status,
+            });
+        }
         let read = async {
             match mode {
                 BodyMode::Refuse => {

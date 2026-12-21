@@ -113,6 +113,7 @@ fn request(origin: &str, auth: Auth, call: &str, args: Value) -> Request {
         team: Some("team-1".into()),
         app_version: Some("cmux-next".into()),
         local_only: false,
+        cloud_backend: None,
         args: args.as_object().cloned().unwrap_or_default(),
     }
 }
