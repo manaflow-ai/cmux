@@ -159,7 +159,7 @@ struct WorkspaceNothingToDoRefusalTests {
             let server = ServerMachineSession(reach: reach, binary: nil, paths: .init(root: URL(fileURLWithPath: "/tmp/cmux-shared-name-unused")),
                                               environment: { [:] }, localIdentity: { nil }, mainWork: services.mainWork)
             machines.add(server)
-            func open(_ machine: String) async throws -> String? {
+            @MainActor func open(_ machine: String) async throws -> String? {
                 let run = services.registry.capturingRun {
                     _ = services.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(arguments: ["machine": .string(machine)], origin: .cli))
                 }
