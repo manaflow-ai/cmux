@@ -115,18 +115,18 @@
         },
         {
           "key": "app.appIcon",
-          "note": "The Dock icon. Automatic follows macOS. Light, Dark, Stable, Dev, Nightly and RC pin the corresponding shipped artwork.",
+          "note": "The Dock icon. Automatic follows macOS. The remaining choices pin one of the shipped light, dark, mono, tinted, clear, stable, dev, nightly or RC variants.",
           "title": {
             "key": "settings.app.appIcon",
             "text": "App icon"
           },
           "help": {
             "key": "settings.app.appIcon.help",
-            "text": "Follow macOS or use a light or dark Dock icon."
+            "text": "Follow macOS or choose a fixed Dock icon."
           },
           "summary": {
             "key": "settings.app.appIcon.help",
-            "text": "Follow macOS or use a light or dark Dock icon."
+            "text": "Follow macOS or choose a fixed Dock icon."
           },
           "kind": "choice",
           "choices": [
@@ -149,6 +149,41 @@
               "title": {
                 "key": "settings.choice.appearanceMode.dark",
                 "text": "Dark"
+              }
+            },
+            {
+              "value": "mono",
+              "title": {
+                "key": "settings.choice.appIcon.mono",
+                "text": "Mono"
+              }
+            },
+            {
+              "value": "tinted",
+              "title": {
+                "key": "settings.choice.appIcon.tinted",
+                "text": "Tinted"
+              }
+            },
+            {
+              "value": "tintedDark",
+              "title": {
+                "key": "settings.choice.appIcon.tintedDark",
+                "text": "Tinted Dark"
+              }
+            },
+            {
+              "value": "clear",
+              "title": {
+                "key": "settings.choice.appIcon.clear",
+                "text": "Clear"
+              }
+            },
+            {
+              "value": "clearDark",
+              "title": {
+                "key": "settings.choice.appIcon.clearDark",
+                "text": "Clear Dark"
               }
             },
             {
@@ -190,6 +225,11 @@
             "icon",
             "light",
             "dark",
+            "mono",
+            "tinted",
+            "tinted dark",
+            "clear",
+            "clear dark",
             "stable",
             "dev",
             "nightly",

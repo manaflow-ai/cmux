@@ -81,13 +81,19 @@ extension AppIconMode {
                         let dark = prefs.systemInterfaceStyle == "Dark"
                         MainDelivery().run {
                             guard settings.loaded(\.appIcon) == .automatic else { return }
-                            setIcon(dark ? "AppIconDark" : "AppIconLight")
+                            setIcon(dark ? "AppIconComposerDark" : "AppIconComposerLight")
                         }
                     }
-                // Stable ships the same plain artwork as Light. The badges use image sets
-                // because only the build's own app icon is guaranteed to be packaged.
-                case .light, .stable: setIcon("AppIconLight")
-                case .dark: setIcon("AppIconDark")
+                case .light: setIcon("AppIconComposerLight")
+                case .dark: setIcon("AppIconComposerDark")
+                case .mono: setIcon("AppIconMono")
+                case .tinted: setIcon("AppIconTinted")
+                case .tintedDark: setIcon("AppIconTintedDark")
+                case .clear: setIcon("AppIconClear")
+                case .clearDark: setIcon("AppIconClearDark")
+                // The channel icons use image sets because only the build's own app icon
+                // is guaranteed to be packaged. Stable keeps its original unbadged artwork.
+                case .stable: setIcon("AppIconLight")
                 case .debug: setIcon("AppIconDebug")
                 case .nightly: setIcon("AppIconNightly")
                 case .rc: setIcon("AppIconRC")

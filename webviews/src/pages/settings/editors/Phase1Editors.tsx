@@ -7,11 +7,17 @@ import { Select as UiSelect, type SelectOption } from "../../../ui/Select";
 import { useStore } from "../context";
 import { menuChoices, pickMenuChoice } from "./menuChoices";
 import type { EditorProps } from "./types";
+import iconClear from "../assets/app-icon-clear.png";
+import iconClearDark from "../assets/app-icon-clear-dark.png";
+import iconDark from "../assets/app-icon-dark.png";
 import iconDebug from "../assets/app-icon-debug.png";
+import iconLight from "../assets/app-icon-light.png";
+import iconMono from "../assets/app-icon-mono.png";
 import iconNightly from "../assets/app-icon-nightly.png";
 import iconRC from "../assets/app-icon-rc.png";
-import iconStableDark from "../assets/app-icon-stable-dark.png";
-import iconStableLight from "../assets/app-icon-stable.png";
+import iconStable from "../assets/app-icon-stable.png";
+import iconTinted from "../assets/app-icon-tinted.png";
+import iconTintedDark from "../assets/app-icon-tinted-dark.png";
 
 /** Visual Solid vs Liquid Glass thumbnail picker for `appearance.liquidGlass` (Lab parity). */
 export function TransparencyThumbsEditor({ row, value, disabled, labelId }: EditorProps) {
@@ -146,10 +152,15 @@ export function InterfaceThemeEditor({ row, value, disabled, labelId }: EditorPr
 }
 
 const iconArtwork: Record<string, string> = {
-  automatic: iconStableLight,
-  light: iconStableLight,
-  dark: iconStableDark,
-  stable: iconStableLight,
+  automatic: iconLight,
+  light: iconLight,
+  dark: iconDark,
+  mono: iconMono,
+  tinted: iconTinted,
+  tintedDark: iconTintedDark,
+  clear: iconClear,
+  clearDark: iconClearDark,
+  stable: iconStable,
   debug: iconDebug,
   nightly: iconNightly,
   rc: iconRC,
@@ -175,7 +186,7 @@ export function AppIconEditor({ row, value, disabled, labelId }: EditorProps) {
           />
           <span className="app-icon-preview" aria-hidden="true">
             <img src={iconArtwork[option.value]} alt="" draggable={false} />
-            {option.value === "automatic" && <img src={iconStableDark} alt="" draggable={false} />}
+            {option.value === "automatic" && <img src={iconDark} alt="" draggable={false} />}
           </span>
           <span>{option.label}</span>
         </label>

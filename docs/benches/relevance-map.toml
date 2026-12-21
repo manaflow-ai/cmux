@@ -6877,6 +6877,22 @@ name = "Assets.xcassets:AppIcon.appiconset"
 paths = ["Assets.xcassets/AppIcon.appiconset/**"]
 
 [[unit]]
+name = "Assets.xcassets:AppIconClear.imageset"
+paths = ["Assets.xcassets/AppIconClear.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconClearDark.imageset"
+paths = ["Assets.xcassets/AppIconClearDark.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconComposerDark.imageset"
+paths = ["Assets.xcassets/AppIconComposerDark.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconComposerLight.imageset"
+paths = ["Assets.xcassets/AppIconComposerLight.imageset/**"]
+
+[[unit]]
 name = "Assets.xcassets:AppIconDark.imageset"
 paths = ["Assets.xcassets/AppIconDark.imageset/**"]
 
@@ -6889,12 +6905,24 @@ name = "Assets.xcassets:AppIconLight.imageset"
 paths = ["Assets.xcassets/AppIconLight.imageset/**"]
 
 [[unit]]
+name = "Assets.xcassets:AppIconMono.imageset"
+paths = ["Assets.xcassets/AppIconMono.imageset/**"]
+
+[[unit]]
 name = "Assets.xcassets:AppIconNightly.imageset"
 paths = ["Assets.xcassets/AppIconNightly.imageset/**"]
 
 [[unit]]
 name = "Assets.xcassets:AppIconRC.imageset"
 paths = ["Assets.xcassets/AppIconRC.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconTinted.imageset"
+paths = ["Assets.xcassets/AppIconTinted.imageset/**"]
+
+[[unit]]
+name = "Assets.xcassets:AppIconTintedDark.imageset"
+paths = ["Assets.xcassets/AppIconTintedDark.imageset/**"]
 
 [[unit]]
 name = "Assets.xcassets:(top level)"

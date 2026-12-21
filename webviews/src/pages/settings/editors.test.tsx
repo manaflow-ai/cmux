@@ -226,15 +226,30 @@ describe("editors", () => {
     const picker = row.querySelector('[data-app-icon-picker][role="radiogroup"]')!;
     expect(row.querySelector("select")).toBeNull();
     const icons = [...picker.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-    expect(icons.map((icon) => icon.value)).toEqual(["automatic", "light", "dark", "stable", "debug", "nightly", "rc"]);
+    expect(icons.map((icon) => icon.value)).toEqual([
+      "automatic",
+      "light",
+      "dark",
+      "mono",
+      "tinted",
+      "tintedDark",
+      "clear",
+      "clearDark",
+      "stable",
+      "debug",
+      "nightly",
+      "rc",
+    ]);
     const artwork = icons.map((icon) => [...icon.closest("label")!.querySelectorAll("img")].map((img) => img.src));
-    expect(artwork.map((images) => images.length)).toEqual([2, 1, 1, 1, 1, 1, 1]);
+    expect(artwork.map((images) => images.length)).toEqual([2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
     expect(artwork[0]).toEqual([artwork[1]![0], artwork[2]![0]]);
+    expect(artwork.slice(1).every((images) => images[0])).toBe(true);
     const selected = () => icons.filter((icon) => icon.checked).map((icon) => icon.value);
     expect(selected()).toEqual(["automatic"]);
     const changes: { key: string; value: string }[] = [];
-    for (const value of ["dark", "light", "stable", "debug", "nightly", "rc", "automatic"]) {
-      await click(icons.find((icon) => icon.value === value)!);
+    for (const icon of [...icons.slice(1), icons[0]!]) {
+      const value = icon.value;
+      await click(icon);
       changes.push({ key: "app.appIcon", value });
       expect(ops(page.provider, "cmux.settings.set")).toEqual(changes);
       expect(selected()).toEqual([value]);

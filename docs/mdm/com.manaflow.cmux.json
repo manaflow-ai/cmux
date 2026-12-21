@@ -1388,11 +1388,16 @@
     },
     "app.appIcon" : {
       "default" : "automatic",
-      "description" : "Follow macOS or use a light or dark Dock icon.",
+      "description" : "Follow macOS or choose a fixed Dock icon.",
       "enum" : [
         "automatic",
         "light",
         "dark",
+        "mono",
+        "tinted",
+        "tintedDark",
+        "clear",
+        "clearDark",
         "stable",
         "debug",
         "nightly",

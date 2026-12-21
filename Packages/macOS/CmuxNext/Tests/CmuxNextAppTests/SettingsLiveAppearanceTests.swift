@@ -68,25 +68,29 @@ import Testing
             }
             defer { task.cancel() }
             var icons = changes.stream.makeAsyncIterator()
-            #expect(await icons.next() == "AppIconDark")
+            #expect(await icons.next() == "AppIconComposerDark")
             #expect(settings.snapshot.appearanceMode == .light)
             try await call(page, "set", key, .string("light"))
-            #expect(await icons.next() == "AppIconLight")
+            #expect(await icons.next() == "AppIconComposerLight")
             defaults.set("Dark", forKey: "AppleInterfaceStyle")
             try await call(page, "set", key, .string("automatic"))
-            #expect(await icons.next() == "AppIconDark")
+            #expect(await icons.next() == "AppIconComposerDark")
             defaults.set("Light", forKey: "AppleInterfaceStyle")
-            #expect(await icons.next() == "AppIconLight")
-            try await call(page, "set", key, .string("dark"))
-            #expect(await icons.next() == "AppIconDark")
-            let channelIcons = [("stable", "AppIconLight"), ("debug", "AppIconDebug"),
-                                ("nightly", "AppIconNightly"), ("rc", "AppIconRC")]
-            for (value, image) in channelIcons {
+            #expect(await icons.next() == "AppIconComposerLight")
+            let pinnedIcons = [
+                ("dark", "AppIconComposerDark"), ("mono", "AppIconMono"),
+                ("tinted", "AppIconTinted"), ("tintedDark", "AppIconTintedDark"),
+                ("clear", "AppIconClear"), ("clearDark", "AppIconClearDark"),
+                ("stable", "AppIconLight"), ("debug", "AppIconDebug"),
+                ("nightly", "AppIconNightly"), ("rc", "AppIconRC"),
+            ]
+            for (value, image) in pinnedIcons {
                 try await call(page, "set", key, .string(value))
+                #expect(try await settings.file.value(at: AppIconMode.configPath) == .string(value))
                 #expect(await icons.next() == image)
             }
             try await call(page, "reset", key)
-            #expect(await icons.next() == "AppIconLight")
+            #expect(await icons.next() == "AppIconComposerLight")
             #expect(try await settings.file.value(at: AppIconMode.configPath) == nil)
             #expect(settings.snapshot.appearanceMode == .light)
         }

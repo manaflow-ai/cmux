@@ -3179,7 +3179,7 @@
 			<key>pfm_default</key>
 			<string>automatic</string>
 			<key>pfm_description</key>
-			<string>Follow macOS or use a light or dark Dock icon.</string>
+			<string>Follow macOS or choose a fixed Dock icon.</string>
 			<key>pfm_name</key>
 			<string>app.appIcon</string>
 			<key>pfm_range_list</key>
@@ -3187,6 +3187,11 @@
 				<string>automatic</string>
 				<string>light</string>
 				<string>dark</string>
+				<string>mono</string>
+				<string>tinted</string>
+				<string>tintedDark</string>
+				<string>clear</string>
+				<string>clearDark</string>
 				<string>stable</string>
 				<string>debug</string>
 				<string>nightly</string>

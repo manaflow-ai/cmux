@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "settings.app.appIcon.help" : {
-      "comment" : "Help for choosing the appearance of the app icon in the Dock.",
+      "comment" : "Help for choosing the Dock app icon variant.",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow macOS or choose a fixed Dock icon."
+          }
+        },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اتبع مظهر macOS أو اختر أيقونة Dock فاتحة أو داكنة."
+            "value" : "اتبع macOS أو اختر أيقونة ثابتة في Dock."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prati macOS ili koristi svijetlu ili tamnu ikonu u Docku."
+            "value" : "Pratite macOS ili odaberite fiksnu ikonu u Docku."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Følg macOS, eller vælg et lyst eller mørkt symbol i Dock."
+            "value" : "Følg macOS, eller vælg et fast symbol i Dock."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS folgen oder helles bzw. dunkles Dock-Symbol wählen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Follow macOS or use a light or dark Dock icon."
+            "value" : "macOS folgen oder ein festes Dock-Symbol wählen."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sigue a macOS o usa un icono claro u oscuro en el Dock."
+            "value" : "Sigue macOS o elige un icono fijo para el Dock."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Suivre macOS ou utiliser une icône claire ou sombre du Dock."
+            "value" : "Suivez macOS ou choisissez une icône fixe pour le Dock."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Segui macOS o usa un’icona chiara o scura nel Dock."
+            "value" : "Segui macOS o scegli un’icona fissa nel Dock."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dock アイコンを macOS に合わせるか、ライトまたはダークに設定します。"
+            "value" : "macOS に合わせるか、Dock アイコンを固定します。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "តាម macOS ឬប្រើរូបតំណាងភ្លឺ ឬងងឹតក្នុង Dock។"
+            "value" : "តាម macOS ឬជ្រើសរើសរូបតំណាងថេរនៅក្នុង Dock។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS를 따르거나 Dock 아이콘을 라이트 또는 다크로 설정합니다."
+            "value" : "macOS를 따르거나 Dock 아이콘을 고정합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Følg macOS eller bruk et lyst eller mørkt symbol i Dock."
+            "value" : "Følg macOS eller velg et fast symbol i Dock."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Jak w macOS lub z jasną albo ciemną ikoną w Docku."
+            "value" : "Dopasuj do macOS lub wybierz stałą ikonę w Docku."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Siga o macOS ou use um ícone claro ou escuro no Dock."
+            "value" : "Siga o macOS ou escolha um ícone fixo no Dock."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Как в macOS или светлый либо тёмный значок в Dock."
+            "value" : "Следуйте macOS или выберите фиксированный значок в Dock."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ใช้ตาม macOS หรือใช้ไอคอนแบบสว่างหรือมืดใน Dock"
+            "value" : "ใช้ตาม macOS หรือเลือกไอคอน Dock แบบคงที่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS’u izle veya açık ya da koyu bir Dock simgesi kullan."
+            "value" : "macOS’u izleyin veya sabit bir Dock simgesi seçin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Як у macOS або світла чи темна іконка в Dock."
+            "value" : "Дотримуйтеся macOS або виберіть фіксовану іконку в Dock."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Theo macOS hoặc dùng biểu tượng sáng hay tối trên Dock."
+            "value" : "Theo macOS hoặc chọn biểu tượng cố định trên Dock."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "跟随 macOS，或使用浅色或深色程序坞图标。"
+            "value" : "跟随 macOS，或选择固定的程序坞图标。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "配合 macOS，或使用淺色或深色的 Dock 圖像。"
+            "value" : "配合 macOS，或選擇固定的 Dock 圖像。"
           }
         }
       }

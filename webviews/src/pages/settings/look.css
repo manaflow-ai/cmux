@@ -1654,8 +1654,8 @@
   outline-offset: 2px;
 }
 
-/* The icon choices live below their label. Keep the three appearance options together
-   and start a second line with the four channel icons in narrow panes. */
+/* The icon choices live below their label in the same four-column grid as the iPhone picker.
+   The first eight tiles are the iPhone themes, then the four Mac channel icons. */
 .settings .row[data-row-key="app.appIcon"] .row-control {
   flex-basis: 100%;
   container-type: inline-size;
@@ -1664,17 +1664,14 @@
 .settings [data-app-icon-picker] {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: var(--ds-space-2);
   row-gap: var(--ds-space-3);
 }
 
 @container (width < 500px) {
   .settings [data-app-icon-picker] {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .settings [data-app-icon-picker] .thumb-opt:has(input[value="stable"]) {
-    grid-column-start: 1;
+    column-gap: var(--ds-space-1);
   }
 }
 

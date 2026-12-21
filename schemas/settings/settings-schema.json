@@ -33866,6 +33866,11 @@
         "automatic",
         "light",
         "dark",
+        "mono",
+        "tinted",
+        "tintedDark",
+        "clear",
+        "clearDark",
         "stable",
         "debug",
         "nightly",
@@ -33894,6 +33899,41 @@
             "text" : "Dark"
           },
           "value" : "dark"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.mono",
+            "text" : "Mono"
+          },
+          "value" : "mono"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.tinted",
+            "text" : "Tinted"
+          },
+          "value" : "tinted"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.tintedDark",
+            "text" : "Tinted Dark"
+          },
+          "value" : "tintedDark"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.clear",
+            "text" : "Clear"
+          },
+          "value" : "clear"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.clearDark",
+            "text" : "Clear Dark"
+          },
+          "value" : "clearDark"
         },
         {
           "title" : {
@@ -33935,7 +33975,7 @@
       },
       "help" : {
         "key" : "settings.app.appIcon.help",
-        "text" : "Follow macOS or use a light or dark Dock icon."
+        "text" : "Follow macOS or choose a fixed Dock icon."
       },
       "kept_on_reset_all" : false,
       "key" : "app.appIcon",
@@ -33944,6 +33984,11 @@
         "icon",
         "light",
         "dark",
+        "mono",
+        "tinted",
+        "tinted dark",
+        "clear",
+        "clear dark",
         "stable",
         "dev",
         "nightly",
@@ -33965,7 +34010,7 @@
       "section" : "appearance",
       "summary" : {
         "key" : "settings.app.appIcon.help",
-        "text" : "Follow macOS or use a light or dark Dock icon."
+        "text" : "Follow macOS or choose a fixed Dock icon."
       },
       "surfaces" : {
         "cli" : {
