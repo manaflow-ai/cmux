@@ -153,15 +153,15 @@ def flat(files: dict[str, str]) -> dict[str, str]:
     return named
 
 
-def _stat_line(label: str, path: Path) -> str | None:
+def _stat_line(label: str, path: Path) -> tuple[str, int] | None:
     try:
         st = os.stat(path)
     except OSError:
         return None
-    return f"{label}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}"
+    return f"{label}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}", max(st.st_mtime_ns, st.st_ctime_ns)
 
 
-def _input_fingerprint(schema: Path, bindings: Path) -> str | None:
+def _input_fingerprint(schema: Path, bindings: Path, repo_root: Path, out: Path) -> tuple[str, int] | None:
     here = Path(__file__).resolve().parent
     codegen_dir = here.parent
     tracked = [
@@ -169,19 +169,29 @@ def _input_fingerprint(schema: Path, bindings: Path) -> str | None:
         ("bindings", bindings),
         ("code:ir.py", codegen_dir / "ir.py"),
         ("code:validate.py", codegen_dir / "validate.py"),
+        ("code:naming.py", codegen_dir / "naming.py"),
+        ("code:writer.py", codegen_dir / "writer.py"),
     ]
     parent_init = codegen_dir / "__init__.py"
     if parent_init.is_file():
         tracked.append(("code:__init__.py", parent_init))
     for py_file in sorted(here.glob("*.py")):
         tracked.append((f"code:swift_app/{py_file.name}", py_file))
-    lines = ["v1"]
+    lines = [
+        "v2",
+        f"repo:{Path(repo_root).resolve().as_posix()}",
+        f"out:{out.resolve().as_posix()}",
+    ]
+    max_input_ns = 0
     for label, path in tracked:
-        line = _stat_line(label, path)
-        if line is None:
+        res = _stat_line(label, path)
+        if res is None:
             return None
+        line, ts = res
+        if ts > max_input_ns:
+            max_input_ns = ts
         lines.append(line)
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(), max_input_ns
 
 
 def _output_fingerprint(out: Path) -> str | None:
@@ -217,17 +227,19 @@ def _write_stamp_atomic(stamp: Path, value: str) -> None:
 def run(*, mode: str, schema: Path, bindings: Path, repo_root: Path, out: Path | None = None,
         stamp: Path | None = None) -> list[str]:
     """--out writes and returns []; --check returns the problems (empty when the families generate cleanly)."""
-    pre_input_digest: str | None = None
+    pre_input: tuple[str, int] | None = None
     if mode == "out" and stamp is not None:
         if out is None:
             raise ValueError("--out needs a folder")
-        pre_input_digest = _input_fingerprint(schema, bindings)
-        if pre_input_digest is not None:
+        pre_input = _input_fingerprint(schema, bindings, repo_root, out)
+        if pre_input is not None:
+            in_digest, max_input_ns = pre_input
             out_digest = _output_fingerprint(out)
             if out_digest is not None:
-                combined = f"{pre_input_digest}:{out_digest}"
+                combined = f"{in_digest}:{out_digest}"
                 try:
-                    if stamp.read_text(encoding="utf-8").strip() == combined:
+                    stamp_st = os.stat(stamp)
+                    if max_input_ns < stamp_st.st_mtime_ns and stamp.read_text(encoding="utf-8").strip() == combined:
                         return []
                 except OSError:
                     pass
@@ -241,10 +253,10 @@ def run(*, mode: str, schema: Path, bindings: Path, repo_root: Path, out: Path |
         check_out_folder(out, Path(repo_root), loaded)
         write(flat(files), out)
         if stamp is not None:
-            in_digest = pre_input_digest if pre_input_digest is not None else _input_fingerprint(schema, bindings)
+            fp = pre_input if pre_input is not None else _input_fingerprint(schema, bindings, repo_root, out)
             out_digest = _output_fingerprint(out)
-            if in_digest is not None and out_digest is not None:
-                _write_stamp_atomic(stamp, f"{in_digest}:{out_digest}")
+            if fp is not None and out_digest is not None:
+                _write_stamp_atomic(stamp, f"{fp[0]}:{out_digest}")
         return []
     if mode != "check":
         raise ValueError(f"unknown mode {mode!r}")
