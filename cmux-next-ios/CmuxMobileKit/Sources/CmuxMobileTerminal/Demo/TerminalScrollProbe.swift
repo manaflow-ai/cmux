@@ -182,6 +182,8 @@ public final class TerminalScrollProbe {
     /// The page past the oldest row: frames, how far UIKit had it and how far the rows were drawn
     /// from the top of the band a person reads (`TerminalTopBounce`), and that band's height.
     private var topBounce = (frames: 0, pagePt: 0.0, shownPt: 0.0, bandPt: 0.0, thumbFrames: 0, thumbOverBarPt: -Double.infinity)
+    /// The page at rest at the first row: how many times it came to rest there (20 frames in a row), and the frames it stayed.
+    private var firstRow = (rests: 0, restFrames: 0, run: 0)
     private var timeline: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
@@ -589,6 +591,13 @@ public final class TerminalScrollProbe {
             lastOffsetY = nil
             lastCPU = nil
             return
+        }
+        if abs(sample.legibleTop) <= 0.5, !sample.fingerDown, !sample.decelerating {
+            firstRow.run += 1
+            firstRow.restFrames += 1
+            if firstRow.run == 20 { firstRow.rests += 1 }
+        } else {
+            firstRow.run = 0
         }
         if sample.legibleTop < 0 {
             topBounce.frames += 1
@@ -1021,6 +1030,7 @@ public final class TerminalScrollProbe {
                 "topBounce": ["frames": topBounce.frames, "pageMaxPt": tenth(topBounce.pagePt), "shownMaxPt": tenth(topBounce.shownPt),
                               "bandPt": tenth(topBounce.bandPt), "thumbFrames": topBounce.thumbFrames,
                               "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
+                "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
                 "followLag": followLagLog]
     }
