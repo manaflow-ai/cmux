@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   carryAllowances,
+  filterBaselineForFiles,
+  findDesignTokenViolationsAsync,
   findTokenOnlyViolations,
   fixStylesheet,
   isFixableMotionStep,
@@ -8,6 +10,7 @@ import {
   hasRawColor,
   inlineStyleFindings,
   isOutsideScale,
+  parseScopedFiles,
   ratchetErrors,
   tokenLiteralKind,
   tokenOnlyFindings,
@@ -360,5 +363,30 @@ describe("design token --fix", () => {
     const hexDuration = `const FOLD_MS = 0x${standardMs.toString(16)};`;
     expect(scriptMotionFindings("a.ts", hexDuration)).toHaveLength(1);
     expect(scriptMotionFindings("a.ts", `export interface Config { duration: number; }`)).toHaveLength(0);
+  });
+
+  test("--files scopes checks and baseline rows to the requested files only", async () => {
+    expect(parseScopedFiles(["--update-baseline"])).toBeUndefined();
+    expect(parseScopedFiles(["--files", "does-not-exist.ts"])).toEqual([]);
+
+    const scoped = parseScopedFiles(["--files", "src/agent-session/acpmux/streamReveal.ts"]);
+    expect(scoped).toHaveLength(1);
+    expect(scoped![0]).toEndWith("src/agent-session/acpmux/streamReveal.ts");
+
+    const commaScoped = parseScopedFiles([
+      "--files=src/agent-session/acpmux/streamReveal.ts,test/design-tokens.test.ts",
+    ]);
+    expect(commaScoped).toHaveLength(2);
+
+    const fullBaseline = new Map([
+      ["agent-session/acpmux/addAccount.css\tspacing\tgap\t5px", 2],
+      ["agent-session/acpmux/streamReveal.ts\tmotion-literal\tnumber\t120", 1],
+    ]);
+    const filtered = filterBaselineForFiles(fullBaseline, new Set(["agent-session/acpmux/streamReveal.ts"]));
+    expect([...filtered.keys()]).toEqual(["agent-session/acpmux/streamReveal.ts\tmotion-literal\tnumber\t120"]);
+
+    // Scoped scan of a clean TS file returns zero findings without touching base-red CSS sheets.
+    const violations = await findDesignTokenViolationsAsync(scoped);
+    expect(violations).toEqual([]);
   });
 });

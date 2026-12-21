@@ -27,6 +27,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import webviews_motion_literals as _wml  # noqa: E402
+
 ROOT_DEFAULT = Path(__file__).resolve().parents[2]
 DEFAULT_BASES = ("origin/feat-cmux-next", "feat-cmux-next", "origin/main", "main", "HEAD~1")
 
@@ -452,6 +457,8 @@ def check_webviews_diff_fast(repo: Path, base: str | None, web_files: list[str],
     fw_findings: list[Finding] = []
     t0 = time.monotonic()
 
+    elapsed_scale = _wml.load_scale(repo)
+    seen_dt_lines: set[tuple[str, int]] = set()
     for rel in web_files:
         norm = rel.replace("\\", "/")
         if not norm.startswith("webviews/") or norm.startswith("webviews/scripts/"):
@@ -469,6 +476,7 @@ def check_webviews_diff_fast(repo: Path, base: str | None, web_files: list[str],
             # 1. design-tokens: hardcoded duration literals (e.g. "120ms" even in tests, #84287) or hex colors.
             if not norm.endswith(".json") and "tokens" not in Path(norm).name.lower():
                 if WEB_DURATION_LITERAL.search(raw) and "var(--" not in raw:
+                    seen_dt_lines.add((norm, lineno))
                     dt_findings.append(Finding(
                         file=norm,
                         line=lineno,
@@ -484,6 +492,35 @@ def check_webviews_diff_fast(repo: Path, base: str | None, web_files: list[str],
                         message=f"hardcoded hex color literal: {stripped[:100]}",
                         hint="use a semantic CSS color token (`var(--...)`) instead of raw `#hex`",
                     ))
+        # 1b. design-tokens motion-literal parity (numeric `cachedLagMs = 120`, `{ atMs: 120 }`, `expect(x.durationMs).toBe(180)`, scale strings).
+        if _wml.is_scannable_webviews_script(norm):
+            full_path = repo / norm
+            if full_path.is_file():
+                head_src = full_path.read_text(encoding="utf-8", errors="replace")
+                base_src: str | None = None
+                if base:
+                    base_proc = subprocess.run(
+                        ["git", "-C", str(repo), "show", f"{base}:{norm}"],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if base_proc.returncode == 0:
+                        base_src = base_proc.stdout
+                for hit in _wml.diff_script_motion_literals(norm, head_src, base_src, elapsed_scale):
+                    if (norm, hit.line) in seen_dt_lines:
+                        continue
+                    seen_dt_lines.add((norm, hit.line))
+                    dt_findings.append(Finding(
+                        file=norm,
+                        line=hit.line,
+                        rule="check:design-tokens",
+                        message=f"hand-typed motion-scale literal ({hit.property} `{hit.value}`)",
+                        hint="import from `webviews/src/motion/scale.generated.ts` (`MOTION_MS.*`) or add `// motion-allow: <reason>`",
+                    ))
+        for lineno, raw in added:
+            stripped = raw.strip()
+            if stripped.startswith(("//", "/*", "*")):
+                continue
             # 2. refresh-exports: non-component value exports in non-test .tsx files (#84301, #84191).
             if is_tsx and not is_test:
                 m_exp = WEB_REFRESH_BAD_EXPORT.match(raw)
@@ -759,14 +796,19 @@ def plan_checks(
         tasks.append(("webviews:diff-fast", lambda: check_webviews_diff_fast(repo, base, web_files, read_added)))
         if run_subprocesses:
             wv_dir = repo / "webviews"
-            if (wv_dir / "scripts/check-design-tokens.ts").is_file() and shutil.which("bun"):
+            dt_scoped = [
+                p[len("webviews/"):]
+                for p in web_files
+                if p.startswith(("webviews/src/", "webviews/test/"))
+            ]
+            if dt_scoped and (wv_dir / "scripts/check-design-tokens.ts").is_file() and shutil.which("bun"):
                 tasks.append((
                     "webviews:check:design-tokens",
                     lambda: [run_subprocess_check(
                         "webviews:check:design-tokens",
-                        ["bun", "scripts/check-design-tokens.ts"],
+                        ["bun", "scripts/check-design-tokens.ts", "--files", *dt_scoped],
                         wv_dir,
-                        "replace raw durations/colors with design tokens (run `cd webviews && bun run check:design-tokens`)",
+                        "replace raw durations/colors with design tokens (run `cd webviews && bun scripts/check-design-tokens.ts --files <file>`)",
                         timeout,
                     )],
                 ))
