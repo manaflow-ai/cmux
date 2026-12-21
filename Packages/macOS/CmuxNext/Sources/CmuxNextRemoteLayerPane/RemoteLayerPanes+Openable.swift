@@ -65,7 +65,9 @@ extension RemoteLayerPanes {
         if url.pathExtension == "app" {
             // Read from its Info.plist each time (not Bundle's cache, which keeps a replaced app's old answer).
             let plist = url.appending(path: "Contents/Info.plist")
-            guard let info = NSDictionary(contentsOf: plist), let name = info["CFBundleExecutable"] as? String,
+            guard let data = try? Data(blockingContentsOf: plist),
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let name = info["CFBundleExecutable"] as? String,
                   !name.isEmpty, !name.contains("/") else { return nil }
             let path = url.appending(path: "Contents/MacOS/\(name)").path
             return files.isExecutableFile(atPath: path) ? path : nil

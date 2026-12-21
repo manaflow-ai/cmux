@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextSettings
 public import Foundation
 
@@ -28,7 +29,7 @@ public final class SettingsHelperApps: PageProvider {
         public var reveal: @MainActor (URL) -> Void
 
         public init(call: @escaping @MainActor (String, [String: JSONValue]) async -> Reply?,
-                    reveal: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }) {
+                    reveal: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }) {
             (self.call, self.reveal) = (call, reveal)
         }
     }
