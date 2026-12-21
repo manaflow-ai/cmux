@@ -11,7 +11,7 @@ extension MachineRegistry {
 
     /// The machines a name means, SSH machine first, then server (one computer is often both); `ssh:` or `server:` asks one.
     func machineIDs(peer: String) -> [String] {
-        WindowRules().machineIDs(target: peer, kinds: ["ssh": sshTargets, "server": servers.map { .init(id: $0.machineID, names: [WindowRules.machineName($0.name)]) }])
+        MachineNames.ids(peer, kinds: ["ssh": sshTargets, "server": servers.map { .init(id: $0.machineID, names: [MachineNames.normalized($0.name)]) }])
     }
 
     /// Of ``machineIDs(peer:)``, the first whose daemon is connected, else the first.
@@ -32,13 +32,13 @@ extension MachineRegistry {
         ssh.map { session in
             let host = session.host, destination = host.destination
             return WindowRules.Machine(id: session.machineID, names: [host.label, destination.host, destination.displayName,
-                                                                     destination.description, destination.sshArgument].map(WindowRules.machineName))
+                                                                     destination.description, destination.sshArgument].map(MachineNames.normalized))
         }
     }
 
     /// Tailnet discovery matches the route, ignoring a custom sidebar label.
     func sshMachine(routeNames names: [String]) -> SSHMachineSession? {
-        let normalize = { (name: String) in WindowRules.machineName(name).lowercased() }
+        let normalize = { (name: String) in MachineNames.normalized(name).lowercased() }
         let wanted = Set(names.map(normalize).filter { !$0.isEmpty })
         guard !wanted.isEmpty else { return nil }
         return ssh.first { session in

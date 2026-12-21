@@ -55,13 +55,13 @@ import Testing
     @Test func machineIDsResolveEachKindInOrder() {
         let ssh = [WindowRules.Machine(id: "ssh-1", names: ["devdesk"])]
         let server = [WindowRules.Machine(id: "server-1", names: ["devdesk"])]
-        #expect(rules.machineIDs(target: " DevDesk. ", kinds: ["ssh": ssh, "server": server]) == ["ssh-1", "server-1"])
-        #expect(rules.machineIDs(target: "server:devdesk", kinds: ["ssh": ssh, "server": server]) == ["server-1"])
-        #expect(rules.machineIDs(target: "SSH: devdesk", kinds: ["ssh": ssh, "server": server]) == ["ssh-1"])
-        #expect(rules.machineIDs(target: "server-1", kinds: ["ssh": ssh, "server": server]) == ["server-1"])
-        #expect(rules.machineIDs(target: "devdesk", kinds: ["ssh": ssh + [.init(id: "ssh-2", names: ["devdesk"])], "server": server]) == ["server-1"])
-        #expect(rules.machineIDs(target: "server:", kinds: ["ssh": ssh, "server": server]).isEmpty)
-        #expect(rules.machineIDs(target: "other", kinds: ["ssh": ssh, "server": server]).isEmpty)
+        #expect(MachineNames.ids(" DevDesk. ", kinds: ["ssh": ssh, "server": server]) == ["ssh-1", "server-1"])
+        #expect(MachineNames.ids("server:devdesk", kinds: ["ssh": ssh, "server": server]) == ["server-1"])
+        #expect(MachineNames.ids("SSH: devdesk", kinds: ["ssh": ssh, "server": server]) == ["ssh-1"])
+        #expect(MachineNames.ids("server-1", kinds: ["ssh": ssh, "server": server]) == ["server-1"])
+        #expect(MachineNames.ids("devdesk", kinds: ["ssh": ssh + [.init(id: "ssh-2", names: ["devdesk"])], "server": server]) == ["server-1"])
+        #expect(MachineNames.ids("server:", kinds: ["ssh": ssh, "server": server]).isEmpty)
+        #expect(MachineNames.ids("other", kinds: ["ssh": ssh, "server": server]).isEmpty)
     }
 
     @Test func browserFitDeviceAndPictureInPicture() {
