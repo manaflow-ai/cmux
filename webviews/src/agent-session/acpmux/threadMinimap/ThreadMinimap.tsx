@@ -56,7 +56,7 @@ import { showsChatSnapshot } from "../chatSnapshot/live";
 import { RailRows, tickRows, turnRows } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
-import { RAIL_SHOWS } from "./railShow";
+import { railShowMenuItems } from "./railShow";
 import { threadMinimapReplies } from "./replies.experiment";
 import { RailShowControl } from "./RailShowControl";
 import { RAIL_SHOW_LABEL } from "./railShowLabels";
@@ -691,20 +691,25 @@ function ThreadMinimapView({
   // Right side (railSide.ts): the same rail mirrored, `placement.left` in from the right edge (past
   // the VS Code minimap's `reserve`), with strip and card on that side.
   const { side, menu: sideMenu } = useRailSide();
-  // Right-click: what it shows, then which edge. A choice keeping nothing in this chat is offered
-  // disabled (the rail would show every prompt).
+  // Right-click: what it shows (compact: only choices offered in this chat, plus the active one),
+  // then which edge.
   const offered = useMemo(() => railShowsOffered(read.turns, read.ticks), [read.turns, read.ticks]);
+  const showItems = railShowMenuItems(show, offered);
   const menu: ContextMenuItem[] = [
-    ...RAIL_SHOWS.map((each, at) => ({
-      id: `rail-show-${each}`,
-      label: t(RAIL_SHOW_LABEL[each]),
-      checked: show === each,
-      disabled: !offered.has(each),
-      separatorBefore: at === 3 || at === 5 ? true : undefined,
-      onSelect: () => setRailShow(each),
+    ...showItems.map((each) => ({
+      id: `rail-show-${each.show}`,
+      label: t(RAIL_SHOW_LABEL[each.show]),
+      checked: each.checked,
+      disabled: each.disabled,
+      separatorBefore: each.separatorBefore || undefined,
+      onSelect: () => setRailShow(each.show),
     })),
-    ...sideMenu.map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item)),
+    ...sideMenu.map((item, at) => (at === 0 && showItems.length > 0 ? { ...item, separatorBefore: true } : item)),
   ];
+  const closeCardForMenu = () => {
+    setHovered(undefined);
+    dismiss();
+  };
   const placement = useRailPlacement(scroller, width, columnWidth, side);
   const edge = placement.reserve + placement.left;
   const [cardFocus, setCardFocus] = useState(false);
@@ -1665,9 +1670,11 @@ function ThreadMinimapView({
   // The previewed prompt stays lit while the pointer is on its card, as ChatGPT's rail does.
   const active = hovered ?? focused ?? (showCard ? cardRow : undefined);
   /// The band glides only when scroll moves it (threadMinimap.css): a commit changing the active row, hover or scrub (pointer leaving, a key focusing a tick) marks the rail `data-snap` so those rows switch at once. The next render changing none of these (the scroll's next band move) drops the mark and rows glide.
-  const pose = `${active ?? ""}|${hovered !== undefined}|${scrubbing}`;
+  // Also snap across session switches and while hidden under a relaunch snapshot copy so initial
+  // lit-band placement never starts a 120 ms CSS transition that plays right after swap.
+  const pose = `${sessionId ?? ""}|${active ?? ""}|${hovered !== undefined}|${scrubbing}`;
   const committedPose = useRef(pose);
-  const snap = pose !== committedPose.current;
+  const snap = pose !== committedPose.current || showsChatSnapshot();
   useLayoutEffect(() => {
     committedPose.current = pose;
   });
@@ -1758,7 +1765,7 @@ function ThreadMinimapView({
   const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
     showsChatSnapshot() ? { sessionId } : undefined,
   );
-  const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
+  const ticksDrawn = (ticksFor !== undefined && ticksFor.sessionId === sessionId) || showsChatSnapshot();
   useEffect(() => {
     if (ticksDrawn) return;
     if (showsChatSnapshot()) {
@@ -1793,7 +1800,11 @@ function ThreadMinimapView({
   const fadeIn = arrival.current?.fade === true;
   useLayoutEffect(() => {
     // Read from prompts and the arm, not view height: a restart's first frame can draw before the view is measured, and must not fade.
-    drawnWithout.current = !shown && (arm !== "compact" || known < MIN_PROMPTS) ? { sessionId } : undefined;
+    // Also require rows to have arrived (and no snapshot copy over the page): a chat still loading its initial rows was never drawn without the rail.
+    drawnWithout.current =
+      !shown && rows.length > 0 && !showsChatSnapshot() && (arm !== "compact" || known < MIN_PROMPTS)
+        ? { sessionId }
+        : undefined;
   });
   useLayoutEffect(() => {
     const went = wasShown.current && !shown;
@@ -1847,7 +1858,7 @@ function ThreadMinimapView({
       }
     >
       {/* Right-clicking the rail (or its narrow-pane strip) moves it to the other edge. */}
-      <ContextMenu items={menu}>
+      <ContextMenu items={menu} onOpen={closeCardForMenu}>
         <span
           ref={strip}
           className="acpmux-minimap__strip"
@@ -1944,15 +1955,7 @@ function ThreadMinimapView({
           }}
         >
           {controlOn && repliesLook !== "ruler" && (
-            <RailShowControl
-              show={show}
-              offered={offered}
-              labels={RAIL_SHOW_LABEL}
-              onOpen={() => {
-                setHovered(undefined);
-                dismiss();
-              }}
-            />
+            <RailShowControl show={show} offered={offered} labels={RAIL_SHOW_LABEL} onOpen={closeCardForMenu} />
           )}
           <ol
             ref={list}

@@ -643,6 +643,8 @@ impl Hub {
             full_access_device: device.filter(|_| !r.web),
             no_queue: false,
             admitted: false,
+            fallback_steer_seq: None,
+            from_queue_turn: None,
             send_now: false,
             thread: None,
             wake_or_fail: false,

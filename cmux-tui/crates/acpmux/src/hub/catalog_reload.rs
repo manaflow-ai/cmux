@@ -30,6 +30,8 @@ impl Hub {
         .map_err(|e| RpcError::internal(e.to_string()))?
         // With every cause (`{:#}`): the refusal's reason is the innermost one.
         .map_err(|e| RpcError::invalid_params(format!("reload config: {e:#}")))?;
+        #[cfg(unix)]
+        crate::config::chief_builtins::handoff::retry(&mut next).await;
         let (harnesses, default_harness, retained) = {
             let mut current = self.config.write().await;
             let mut retained = Vec::new();

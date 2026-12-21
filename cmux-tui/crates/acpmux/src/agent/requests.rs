@@ -19,22 +19,28 @@ impl ChildAgent {
         fence: Option<&Fence>,
         on_written: F,
     ) -> Result<Value, RpcError> {
-        self.request_hook(method, params, fence, false, on_written).await
+        self.request_hook(method, params, fence, false, false, on_written).await
     }
 
-    /// Like `request_with_hook`, but the callback requires confirmation from the stdin writer
-    /// (or hosted harness receipt), not acceptance into the transport queue.
-    pub(crate) async fn request_with_confirmed_hook<F: FnOnce()>(
+    /// A replacement prompt, unlike a steering receipt, owns the agent's
+    /// next answer. For a confirmed write wait for the stdin writer
+    /// (or hosted harness receipt) before invoking the callback.
+    pub(crate) async fn request_for_prompt<F: FnOnce()>(
         &self,
         method: &str,
         params: Value,
         fence: Option<&Fence>,
+        confirmed: bool,
+        replacement: bool,
         on_written: F,
     ) -> Result<Value, RpcError> {
+        if !confirmed {
+            return self.request_hook(method, params, fence, false, replacement, on_written).await;
+        }
         let own_fence = Fence::default();
         let fence = fence.unwrap_or(&own_fence);
         let _unsent = CutOnDrop(Some(fence));
-        self.request_hook(method, params, Some(fence), true, on_written).await
+        self.request_hook(method, params, Some(fence), true, replacement, on_written).await
     }
 
     pub(super) async fn request_hook<F: FnOnce()>(
@@ -43,6 +49,7 @@ impl ChildAgent {
         params: Value,
         fence: Option<&Fence>,
         confirmed: bool,
+        replacement: bool,
         on_written: F,
     ) -> Result<Value, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
@@ -57,7 +64,8 @@ impl ChildAgent {
             }
             let wire = key(&Value::from(id));
             if method == crate::rpc::method::SESSION_PROMPT
-                && params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true)
+                && (replacement
+                    || params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true))
             {
                 p.prompt = Some(wire.clone());
             }

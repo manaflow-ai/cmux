@@ -1,5 +1,7 @@
 import type { AcpmuxRow } from "../model";
 import { agentKey } from "../../shared/agentKey";
+import { failedRowOf } from "../failedRowTrustRetry";
+import { keptUnsent, lostPrompt } from "../lostPrompt";
 import { isStopped } from "./turns";
 
 export type InterruptedResumeState = {
@@ -71,4 +73,14 @@ export function interruptedResumeRunner(deps: Parameters<typeof resumeInterrupte
       pending.delete(owner.sessionId);
     }
   };
+}
+
+/// Whether a failed Continue (`chat.resumeInterrupted`) still needs a transcript notice: false when
+/// acpmux took it, direct.ts already drew a failed prompt row (`failedRow`) or posted a send-failure
+/// notice (`sendNoticed`), the prompt is silently resending itself, or it is kept unsent for a lost
+/// link. Prevents duplicate "Not sent: …" lines in the transcript.
+export function shouldNoticeResumeFailure(error: unknown): boolean {
+  const fields = error as { taken?: unknown; resending?: unknown; sendNoticed?: unknown } | null;
+  if (fields?.taken === true || fields?.resending === true || fields?.sendNoticed === true) return false;
+  return failedRowOf(error) === undefined && !keptUnsent(error) && lostPrompt(error) === undefined;
 }

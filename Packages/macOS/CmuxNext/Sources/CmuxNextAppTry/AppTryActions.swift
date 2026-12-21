@@ -15,8 +15,6 @@ public struct AppTryActions {
     public init() {}
     public static let runID: ActionID = "app.try.run"
     public static let undoID: ActionID = "app.try.undo"
-    private static let toast = CLIRowToast(id: "app-try", category: "app-try", didNotFinish: { AppTryStrings.didNotFinish },
-                                           failed: { AppTryStrings.failed($0) })
     /// A full-app path downloads and installs a whole build before the app restarts into it.
     private static let runTimeout: Duration = .seconds(900)
     private static let undoTimeout: Duration = .seconds(600)
@@ -26,8 +24,11 @@ public struct AppTryActions {
     ///   - bundled: The cmux CLI inside this app's bundle.
     ///   - app: This app's bundle path, which the run swaps.
     ///   - window: The window the progress toasts go to.
+    ///   - presentToast: Shows a progress or outcome toast in a window.
     public static func bind(into registry: ActionRegistry, bundled: BundledExecutable, app: String = Bundle.main.bundlePath,
-                            window: @escaping @MainActor () -> NSWindow?) {
+                            window: @escaping @MainActor () -> NSWindow?,
+                            presentToast: @escaping @MainActor @Sendable (_ id: String, _ message: String, _ duration: Duration, _ window: NSWindow) -> Void) {
+        let toast = CLIRowToast(id: "app-try", category: "app-try", didNotFinish: { AppTryStrings.didNotFinish }, failed: { AppTryStrings.failed($0) }, present: presentToast)
         Task { _ = await bundled.resolve() } // task-owner: none; one bounded file read whose answer bundled keeps
         let noCLI: @MainActor () -> String? = { bundled.known == nil ? AppTryStrings.noCLI : nil }
         registry.bindEffect(runID, unavailable: noCLI, effect: { invocation in

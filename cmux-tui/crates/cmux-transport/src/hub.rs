@@ -15,13 +15,13 @@
 //! reads. `to` is 0 for the viewer stream (the relay keeps the newest) and
 //! names the other source for Mac-to-VM sync when the two have no direct path
 //! (forwarded as is). The body is sealed end to end by the source with the
-//! session's [`HubKey`] (XChaCha20-Poly1305), which the relay never holds
+//! session's `HubKey` (XChaCha20-Poly1305, behind `hub-seal`), which the relay never holds
 //! (RFD 0142 section 1: "the relay holds no key that decrypts or
 //! authenticates session content"). The whole clear header is the seal's
 //! associated data and fixes its nonce, and the plaintext repeats the
 //! `(session, epoch, seq, source)` triple, so a relay that edits, swaps or
-//! replays a header is caught by [`open`] and the viewer's
-//! [`crate::hub_truth::TruthTracker`]. A lying relay can still delay or drop,
+//! replays a header is caught by `open` and the viewer's
+//! `hub_truth::TruthTracker`. A lying relay can still delay or drop,
 //! which it always could.
 //!
 //! Lockstep: hub rooms are joined with the [`HUB_SUBPROTOCOL`] offered; a
@@ -30,10 +30,13 @@
 //! [`relay_error_means_no_hub`] turn either into [`HubJoin::Fallback`], and
 //! the client keeps today's per-source path.
 
+#[cfg(feature = "hub-seal")]
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+#[cfg(feature = "hub-seal")]
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
 use crate::relay_frame::{RELAY_FRAME_MAX_PAYLOAD, RelayFrameError};
+#[cfg(feature = "hub-seal")]
 use crate::{FrameKind, PeerId, RelayFrame};
 
 pub const HUB_HEADER_VERSION: u8 = 1;
@@ -179,15 +182,18 @@ fn be_u64(bytes: &[u8], at: usize) -> Option<u64> {
 
 /// The session's hub key, held by its sources and viewers and never by a
 /// relay. Derive it from the pairing secret the devices already share.
+#[cfg(feature = "hub-seal")]
 #[derive(Clone)]
 pub struct HubKey([u8; 32]);
 
+#[cfg(feature = "hub-seal")]
 impl std::fmt::Debug for HubKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("HubKey(..)")
     }
 }
 
+#[cfg(feature = "hub-seal")]
 impl HubKey {
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
@@ -202,6 +208,7 @@ impl HubKey {
     }
 }
 
+#[cfg(feature = "hub-seal")]
 fn nonce(header: &HubHeader) -> XNonce {
     // Unique per (source, to, epoch, seq): a source never seals two different
     // events at one position, and the two sources never share a nonce.
@@ -213,6 +220,7 @@ fn nonce(header: &HubHeader) -> XNonce {
     XNonce::from(n)
 }
 
+#[cfg(feature = "hub-seal")]
 fn inner(header: &HubHeader) -> [u8; HUB_INNER_LEN] {
     let mut out = [0u8; HUB_INNER_LEN];
     out[..16].copy_from_slice(&header.session);
@@ -222,6 +230,7 @@ fn inner(header: &HubHeader) -> [u8; HUB_INNER_LEN] {
     out
 }
 
+#[cfg(feature = "hub-seal")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HubSealError {
     TooLarge(usize),
@@ -231,6 +240,7 @@ pub enum HubSealError {
 
 /// The hub payload of one event: the clear header, then the body sealed to
 /// the session's viewers with the header as associated data.
+#[cfg(feature = "hub-seal")]
 pub fn seal(key: &HubKey, header: &HubHeader, event: &[u8]) -> Result<Vec<u8>, HubSealError> {
     if event.len() > HUB_MAX_EVENT {
         return Err(HubSealError::TooLarge(event.len()));
@@ -250,6 +260,7 @@ pub fn seal(key: &HubKey, header: &HubHeader, event: &[u8]) -> Result<Vec<u8>, H
 }
 
 /// A hub relay frame for one event (the relay rewrites `peer`).
+#[cfg(feature = "hub-seal")]
 pub fn seal_frame(
     key: &HubKey,
     header: &HubHeader,
@@ -263,6 +274,7 @@ pub fn seal_frame(
 }
 
 /// An event the viewer may act on.
+#[cfg(feature = "hub-seal")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub header: HubHeader,
@@ -273,6 +285,7 @@ pub struct Opened {
     pub event: Vec<u8>,
 }
 
+#[cfg(feature = "hub-seal")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HubOpenError {
     Header(HubHeaderError),
@@ -284,6 +297,7 @@ pub enum HubOpenError {
 
 /// Opens a hub payload. It does not compare the clear header with the inner
 /// triple: [`crate::hub_truth::TruthTracker`] does, and counts it.
+#[cfg(feature = "hub-seal")]
 pub fn open(key: &HubKey, payload: &[u8]) -> Result<Opened, HubOpenError> {
     let header = HubHeader::decode(payload).map_err(HubOpenError::Header)?;
     let (clear, body) = payload.split_at(HUB_HEADER_LEN);
@@ -397,6 +411,6 @@ impl From<HubHeaderError> for RelayFrameError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hub-seal"))]
 #[path = "hub_tests.rs"]
 mod tests;

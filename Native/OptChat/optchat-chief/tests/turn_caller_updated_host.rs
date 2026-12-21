@@ -8,6 +8,7 @@
 
 #![cfg(unix)]
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,6 +31,7 @@ fn stand_in_agent_host() {
         .args(["stand_in_agent", "--exact", "--test-threads=1"])
         .env(STAND_IN, "agent")
         .env("ACPMUX_SESSION_NAME", format!("optchat-sub-{HOME}-a7"))
+        .stdin(Stdio::inherit())
         .stdout(Stdio::null())
         .status();
 }
@@ -38,7 +40,16 @@ fn stand_in_agent_host() {
 #[test]
 fn stand_in_agent() {
     if std::env::var_os(STAND_IN).as_deref() == Some("agent".as_ref()) {
-        std::thread::sleep(Duration::from_secs(30));
+        // A PID is visible to pgrep before exec installs the agent's
+        // environment. Signal from *inside* the new image, independently
+        // of the identity resolver being tested.
+        let ready = std::env::current_exe()
+            .unwrap()
+            .with_file_name("agent-ready");
+        std::fs::write(ready, format!("{}\n", std::process::id())).unwrap();
+        // The harness owns the write end. EOF releases both subprocesses
+        // on success, failed assertions, and early test exit.
+        let _ = std::io::stdin().read(&mut [0]);
     }
 }
 
@@ -49,7 +60,7 @@ fn agent_host(bin: &Path) -> Child {
     command
         .args(["stand_in_agent_host", "--exact", "--test-threads=1"])
         .env(STAND_IN, "host")
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null());
     // A parallel test that forks while `install` still holds the copy open for writing
     // leaves the child with that fd until it execs: Linux refuses the exec with ETXTBSY
@@ -79,23 +90,33 @@ fn update(bin: &Path) {
     std::fs::remove_dir_all(&old).unwrap();
 }
 
-/// The agent the host started.
-fn agent_of(host: u32) -> i32 {
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        let out = Command::new("/usr/bin/pgrep")
-            .args(["-P", &host.to_string()])
-            .output()
-            .unwrap();
-        if let Some(pid) = String::from_utf8_lossy(&out.stdout)
-            .split_whitespace()
-            .next()
-            .and_then(|p| p.parse().ok())
-        {
-            return pid;
+struct LiveHost(Child);
+
+impl Drop for LiveHost {
+    fn drop(&mut self) {
+        // wait closes the piped stdin before reaping the host.
+        let _ = self.0.wait();
+    }
+}
+
+impl LiveHost {
+    fn start(bin: &Path) -> (Self, i32) {
+        let mut host = Self(agent_host(bin));
+        let ready = bin.with_file_name("agent-ready");
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(line) = std::fs::read_to_string(&ready)
+                && let Some(pid) = line.strip_suffix('\n').and_then(|v| v.parse().ok())
+            {
+                return (host, pid);
+            }
+            assert!(
+                host.0.try_wait().unwrap().is_none(),
+                "the agent host exited"
+            );
+            assert!(Instant::now() < until, "the agent never started");
+            std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(Instant::now() < until, "the agent never started");
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -112,8 +133,7 @@ fn a_subagent_keeps_its_identity_after_its_acpmux_binary_is_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let bin: PathBuf = dir.path().join("acpmux");
     install(&bin);
-    let mut host = agent_host(&bin);
-    let agent = agent_of(host.id());
+    let (_host, agent) = LiveHost::start(&bin);
     assert_eq!(
         binding(&bin).subagent_of(agent).as_deref(),
         Some("a7"),
@@ -123,9 +143,6 @@ fn a_subagent_keeps_its_identity_after_its_acpmux_binary_is_replaced() {
     // The update: a new file at the same path, the running host keeps the old one.
     update(&bin);
     let after = binding(&bin).subagent_of(agent);
-    let _ = host.kill();
-    let _ = Command::new("/bin/kill").arg(agent.to_string()).status();
-    let _ = host.wait();
     assert_eq!(after.as_deref(), Some("a7"), "after the update");
 }
 
@@ -136,11 +153,7 @@ fn a_process_under_another_program_is_no_subagent() {
     let (bin, other) = (dir.path().join("acpmux"), dir.path().join("other"));
     install(&bin);
     install(&other);
-    let mut host = agent_host(&other);
-    let agent = agent_of(host.id());
+    let (_host, agent) = LiveHost::start(&other);
     let got = binding(&bin).subagent_of(agent);
-    let _ = host.kill();
-    let _ = Command::new("/bin/kill").arg(agent.to_string()).status();
-    let _ = host.wait();
     assert_eq!(got, None);
 }

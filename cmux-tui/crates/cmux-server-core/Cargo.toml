@@ -6,16 +6,25 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "cmux server and VM software, pure core: layout, ports, Postgres plan, pairing, health reducer, service units, channel manifest (no I/O)"
+autotests = false
 
 [lints]
 workspace = true
+
+[features]
+# Default enables Ed25519 install keys and detached channel-manifest signature
+# verification (`signing`, powered by `ring`). Callers that only need pure
+# layout, ports, Postgres planning, pairing, health reducers, service units,
+# or payload validation can disable default features to avoid compiling `ring`.
+default = ["signing"]
+signing = ["dep:ring"]
 
 [dependencies]
 cmux-json.workspace = true
 cmux-unix-socket.workspace = true
 base64.workspace = true
 hmac.workspace = true
-ring.workspace = true
+ring = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -23,3 +32,11 @@ time.workspace = true
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "units_golden"
+path = "tests/units_golden.rs"

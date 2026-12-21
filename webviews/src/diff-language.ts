@@ -113,14 +113,52 @@ export function resolveDiffPreloadLanguages(
   return Array.from(languages);
 }
 
-export function markdownFenceLanguages(fileDiff: DiffFileText | null | undefined): string[] {
-  const languages = new Set<string>();
-  for (const line of diffTextLines(fileDiff)) {
-    const language = markdownFenceLanguage(line);
+const FENCE_LANG_RE = /^\s{0,3}(`{3,}|~{3,})\s*([^`~\s]+)?/;
+const LEADING_BRACE_RE = /^\{\.?/;
+const TRAILING_BRACE_RE = /[},].*$/;
+
+function stripEol(line: string): string {
+  let end = line.length;
+  if (end > 0 && line.charCodeAt(end - 1) === 10) {
+    end -= 1;
+    if (end > 0 && line.charCodeAt(end - 1) === 13) end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
+
+function collectFenceLanguages(value: unknown, languages: Set<string>): void {
+  if (!Array.isArray(value)) return;
+  for (let i = 0; i < value.length; i += 1) {
+    const line = value[i];
+    if (typeof line !== "string" || line.length < 4) continue;
+    let pos = 0;
+    while (pos < 3 && pos < line.length) {
+      const c = line.charCodeAt(pos);
+      if (c === 32 || c === 9 || c === 11 || c === 12 || c === 13 || c === 10) {
+        pos += 1;
+        continue;
+      }
+      if (c >= 160) {
+        pos = -1;
+        break;
+      }
+      break;
+    }
+    if (pos >= 0) {
+      const ch = line.charCodeAt(pos);
+      if (ch !== 96 && ch !== 126) continue;
+    }
+    const language = markdownFenceLanguage(stripEol(line));
     if (language != null) {
       languages.add(language);
     }
   }
+}
+
+export function markdownFenceLanguages(fileDiff: DiffFileText | null | undefined): string[] {
+  const languages = new Set<string>();
+  collectFenceLanguages(fileDiff?.additionLines, languages);
+  collectFenceLanguages(fileDiff?.deletionLines, languages);
   return Array.from(languages);
 }
 
@@ -129,11 +167,11 @@ export function firstFileLine(fileDiff: DiffFileText | null | undefined): string
   const hunk = Array.isArray(fileDiff?.hunks) ? (fileDiff.hunks[0] as Record<string, unknown> | undefined) : undefined;
   const side = (start: unknown, index: unknown, lines: unknown) =>
     start === 1 && typeof index === "number" && Array.isArray(lines) && typeof lines[index] === "string"
-      ? (lines[index] as string).replace(/\r?\n$/, "")
+      ? stripEol(lines[index] as string)
       : undefined;
   if (hunk == null) {
     const lines = Array.isArray(fileDiff?.additionLines) ? fileDiff.additionLines : fileDiff?.deletionLines;
-    return Array.isArray(lines) && typeof lines[0] === "string" ? lines[0].replace(/\r?\n$/, "") : undefined;
+    return Array.isArray(lines) && typeof lines[0] === "string" ? stripEol(lines[0]) : undefined;
   }
   return (
     side(hunk.additionStart, hunk.additionLineIndex, fileDiff?.additionLines) ??
@@ -141,34 +179,12 @@ export function firstFileLine(fileDiff: DiffFileText | null | undefined): string
   );
 }
 
-function diffTextLines(fileDiff: DiffFileText | null | undefined): string[] {
-  const lines: string[] = [];
-  appendTextLines(lines, fileDiff?.additionLines);
-  appendTextLines(lines, fileDiff?.deletionLines);
-  return lines;
-}
-
-function appendTextLines(target: string[], value: unknown): void {
-  if (!Array.isArray(value)) {
-    return;
-  }
-  for (const line of value) {
-    if (typeof line === "string") {
-      target.push(line.replace(/\r?\n$/, ""));
-    }
-  }
-}
-
 function markdownFenceLanguage(line: string): string | undefined {
-  const match = line.match(/^\s{0,3}(`{3,}|~{3,})\s*([^`~\s]+)?/);
+  const match = FENCE_LANG_RE.exec(line);
   if (match == null || match[2] == null) {
     return undefined;
   }
-  const rawLanguage = match[2]
-    .replace(/^\{\.?/, "")
-    .replace(/[},].*$/, "")
-    .trim()
-    .toLowerCase();
+  const rawLanguage = match[2].replace(LEADING_BRACE_RE, "").replace(TRAILING_BRACE_RE, "").trim().toLowerCase();
   return (
     fencedLanguageByName.get(rawLanguage) ??
     (Object.prototype.hasOwnProperty.call(bundledLanguages, rawLanguage) ? rawLanguage : undefined)

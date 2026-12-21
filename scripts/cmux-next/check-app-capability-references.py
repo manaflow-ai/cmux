@@ -73,9 +73,11 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -272,6 +274,24 @@ def _walk_sorted_ext(base: Path, suffix: str) -> list[Path]:
     return found
 
 
+def _walk_sorted_ext_rel(base: Path, repo: Path, suffix: str) -> list[tuple[str, str]]:
+    if not base.is_dir():
+        return []
+    repo_prefix = str(repo).rstrip(os.sep) + os.sep
+    prefix_len = len(repo_prefix)
+    found: list[tuple[str, str]] = []
+    for dirpath, _, names in os.walk(str(base)):
+        for name in names:
+            if name.endswith(suffix):
+                full = os.path.join(dirpath, name)
+                rel = full[prefix_len:] if full.startswith(repo_prefix) else os.path.relpath(full, str(repo))
+                if os.sep != "/":
+                    rel = rel.replace(os.sep, "/")
+                found.append((full, rel))
+    found.sort(key=lambda item: item[0])
+    return found
+
+
 def _needed_key(expr: str, owner: str | None) -> tuple[str, str] | None:
     """Return the `(owner, name)` key that `resolve` would query in `by_type`, or None."""
     if _EXPR_LITERAL.fullmatch(expr):
@@ -315,22 +335,27 @@ class SwiftFile:
         return self.text.count("\n", 0, pos) + 1
 
 
-def collect(repo: Path):
-    swift_paths = _walk_sorted_ext(repo / SWIFT_ROOT, ".swift")
-    catalog = fresh.gen.read_text(repo, None)
-    parsed: dict[int, SwiftFile] = {}
-    catalog_only: dict[int, tuple[str, str]] = {}
-    deferred: dict[int, tuple[Path, str, bytes]] = {}
-    call_sites: dict[int, list[tuple[str, int, str, str | None]]] = {}
-    needed_keys: set[tuple[str, str]] = set()
-    endpoint: SwiftFile | None = None
+_PASS1_NEED_ENDPOINT = False
+_PASS2_NEEDED_RE: re.Pattern[bytes] | None = None
+_PASS2_NEEDED_BYTES: list[tuple[bytes, bytes]] = []
 
-    # Pass 1: parse only files with capability calls, `*Capability` constants, or the endpoint catalog.
-    # Files that only might contribute a cross-file `Type.constant` stay unmasked until Pass 2 proves
-    # a call site actually references that `(Type, constant)`.
-    for idx, p in enumerate(swift_paths):
-        rel = str(p.relative_to(repo))
-        raw = p.read_bytes()
+
+def _swift_pass1_chunk(
+    chunk: list[tuple[int, str, str]],
+) -> tuple[
+    list[tuple[int, str, list[tuple[str, str, str]], list[Ref], list[tuple[str, int, str, str | None]], list[str], tuple[str, str] | None]],
+    list[tuple[int, list[str]]],
+    list[tuple[int, str, str]],
+    set[tuple[str, str]],
+]:
+    parsed_items = []
+    catalog_strays_items = []
+    deferred_items = []
+    needed_keys: set[tuple[str, str]] = set()
+    need_endpoint = _PASS1_NEED_ENDPOINT
+    for idx, full, rel in chunk:
+        with open(full, "rb") as handle:
+            raw = handle.read()
         has_call = any(needle in raw for needle in _CALL_BYTES) and bool(_CALL_BYTES_RE.search(raw))
         has_cap_const = (
             b"let" in raw
@@ -339,14 +364,17 @@ def collect(repo: Path):
             and bool(_CAP_CONST_BYTES_RE.search(raw))
         )
         has_catalog = b"DaemonCapability" in raw
-        is_endpoint = catalog is None and rel == ENDPOINT
+        is_endpoint = need_endpoint and rel == ENDPOINT
         if has_call or has_cap_const or is_endpoint:
-            f = SwiftFile(p, rel, text=_decode_utf8(raw))
-            parsed[idx] = f
-            if is_endpoint:
-                endpoint = f
+            f = SwiftFile(Path(full), rel, text=_decode_utf8(raw))
+            type_consts = [(name, value, owner) for _, name, value, owner in f.constants if owner]
+            gate_refs = [
+                Ref(value, GATE, f"{f.rel}:{f.line(pos)}")
+                for pos, name, value, owner in f.constants
+                if owner != CATALOG and (name == "capability" or name.endswith("Capability"))
+            ]
+            sites: list[tuple[str, int, str, str | None]] = []
             if has_call:
-                sites: list[tuple[str, int, str, str | None]] = []
                 for pattern, kind in CALLS:
                     if CALL_NAMES[pattern] not in f.masked:
                         continue
@@ -354,38 +382,153 @@ def collect(repo: Path):
                         expr_start = match.start(1)
                         expr = f.text[expr_start:match.end(1)].strip()
                         owner = f.type_at(expr_start)
-                        sites.append((kind, expr_start, expr, owner))
+                        sites.append((kind, f.line(expr_start), expr, owner))
                         key = _needed_key(expr, owner)
                         if key is not None:
                             needed_keys.add(key)
-                if sites:
-                    call_sites[idx] = sites
+            file_strays = fresh.catalog_strays(f.text, f.rel) if CATALOG in f.text else []
+            endpoint_data = (f.text, f.masked) if is_endpoint else None
+            parsed_items.append((idx, rel, type_consts, gate_refs, sites, file_strays, endpoint_data))
         else:
             if has_catalog:
-                catalog_only[idx] = (rel, _decode_utf8(raw))
+                file_strays = fresh.catalog_strays(_decode_utf8(raw), rel)
+                if file_strays:
+                    catalog_strays_items.append((idx, file_strays))
             if b"let" in raw and b'"' in raw:
-                deferred[idx] = (p, rel, raw)
+                deferred_items.append((idx, full, rel))
+    return parsed_items, catalog_strays_items, deferred_items, needed_keys
+
+
+def _swift_pass2_chunk(
+    chunk: list[tuple[int, str, str]],
+) -> list[tuple[int, str, list[tuple[str, str, str]], list[Ref], list[str]]]:
+    matched = []
+    needed_re = _PASS2_NEEDED_RE
+    needed_bytes = _PASS2_NEEDED_BYTES
+    if needed_re is None:
+        return matched
+    for idx, full, rel in chunk:
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        if needed_re.search(raw) and any(ob in raw and nb in raw for ob, nb in needed_bytes):
+            f = SwiftFile(Path(full), rel, text=_decode_utf8(raw))
+            type_consts = [(name, value, owner) for _, name, value, owner in f.constants if owner]
+            gate_refs = [
+                Ref(value, GATE, f"{f.rel}:{f.line(pos)}")
+                for pos, name, value, owner in f.constants
+                if owner != CATALOG and (name == "capability" or name.endswith("Capability"))
+            ]
+            file_strays = fresh.catalog_strays(f.text, f.rel) if CATALOG in f.text else []
+            matched.append((idx, rel, type_consts, gate_refs, file_strays))
+    return matched
+
+
+def _rust_caps_chunk(chunk: list[tuple[int, str, str]]) -> list[tuple[int, list[tuple[str, str]]]]:
+    out = []
+    for idx, full, rel in chunk:
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        if rel != RUST_LIST and b"CAPABILIT" not in raw:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        pattern = _RUST_LIST_PAT if rel == RUST_LIST else RUST_CONST
+        entries = [
+            (match.group(match.lastindex), f"{rel}:{text.count(chr(10), 0, match.start()) + 1}")
+            for match in pattern.finditer(text)
+        ]
+        if entries:
+            out.append((idx, entries))
+    return out
+
+
+def collect(repo: Path):
+    global _PASS1_NEED_ENDPOINT, _PASS2_NEEDED_RE, _PASS2_NEEDED_BYTES
+    swift_paths = _walk_sorted_ext_rel(repo / SWIFT_ROOT, repo, ".swift")
+    catalog = fresh.gen.read_text(repo, None)
+    work = [(idx, full, rel) for idx, (full, rel) in enumerate(swift_paths)]
+    workers = min(os.cpu_count() or 1, 8)
+    can_fork = (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_swift_pass1_chunk", None) is _swift_pass1_chunk
+    )
+
+    parsed_by_idx: dict[int, tuple[str, list[tuple[str, str, str]], list[Ref], list[tuple[str, int, str, str | None]], list[str]]] = {}
+    catalog_strays_by_idx: dict[int, list[str]] = {}
+    deferred: list[tuple[int, str, str]] = []
+    needed_keys: set[tuple[str, str]] = set()
+    endpoint_data: tuple[str, str] | None = None
+
+    # Pass 1: parse only files with capability calls, `*Capability` constants, or the endpoint catalog.
+    _PASS1_NEED_ENDPOINT = catalog is None
+    try:
+        if can_fork:
+            chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    results = pool.map(_swift_pass1_chunk, chunks)
+            except (OSError, ValueError):
+                can_fork = False
+                results = [_swift_pass1_chunk(work)]
+        else:
+            results = [_swift_pass1_chunk(work)]
+    finally:
+        _PASS1_NEED_ENDPOINT = False
+
+    for p_items, c_items, d_items, keys in results:
+        for idx, rel, type_consts, gate_refs, sites, file_strays, ep_data in p_items:
+            parsed_by_idx[idx] = (rel, type_consts, gate_refs, sites, file_strays)
+            if ep_data is not None:
+                endpoint_data = ep_data
+        for idx, file_strays in c_items:
+            catalog_strays_by_idx[idx] = file_strays
+        deferred.extend(d_items)
+        needed_keys.update(keys)
 
     # Pass 2: parse only deferred files that actually declare `let <name> = "..."` for a needed `(owner, name)` key.
     if needed_keys and deferred:
         needed_bytes = [(o.encode("utf-8"), n.encode("utf-8")) for o, n in needed_keys if o]
         needed_names = sorted({n for o, n in needed_keys if o})
         if needed_bytes and needed_names:
-            needed_const_re = re.compile(
+            _PASS2_NEEDED_RE = re.compile(
                 rb'\blet\s+(?:'
                 + b"|".join(re.escape(n.encode("utf-8")) for n in needed_names)
                 + rb')\s*(?::\s*String\s*)?=\s*"'
             )
-            for idx, (p, rel, raw) in deferred.items():
-                if needed_const_re.search(raw) and any(ob in raw and nb in raw for ob, nb in needed_bytes):
-                    parsed[idx] = SwiftFile(p, rel, text=_decode_utf8(raw))
-                    catalog_only.pop(idx, None)
+            _PASS2_NEEDED_BYTES = needed_bytes
+            try:
+                if (
+                    can_fork
+                    and len(deferred) >= 256
+                    and getattr(sys.modules.get(__name__), "_swift_pass2_chunk", None) is _swift_pass2_chunk
+                ):
+                    chunk_size = max(64, (len(deferred) + workers * 4 - 1) // (workers * 4))
+                    chunks = [deferred[i:i + chunk_size] for i in range(0, len(deferred), chunk_size)]
+                    try:
+                        ctx = multiprocessing.get_context("fork")
+                        with ctx.Pool(processes=workers) as pool:
+                            p2_results = pool.map(_swift_pass2_chunk, chunks)
+                    except (OSError, ValueError):
+                        p2_results = [_swift_pass2_chunk(deferred)]
+                else:
+                    p2_results = [_swift_pass2_chunk(deferred)]
+            finally:
+                _PASS2_NEEDED_RE = None
+                _PASS2_NEEDED_BYTES = []
+            for part in p2_results:
+                for idx, rel, type_consts, gate_refs, file_strays in part:
+                    parsed_by_idx[idx] = (rel, type_consts, gate_refs, [], file_strays)
+                    catalog_strays_by_idx.pop(idx, None)
 
     by_type: dict[tuple[str, str], str] = {}
-    for idx in sorted(parsed):
-        for _, name, value, owner in parsed[idx].constants:
-            if owner:
-                by_type.setdefault((owner, name), value)
+    for idx in sorted(parsed_by_idx):
+        for name, value, owner in parsed_by_idx[idx][1]:
+            by_type.setdefault((owner, name), value)
 
     refs: list[Ref] = []
     if catalog is not None:
@@ -401,32 +544,33 @@ def collect(repo: Path):
             line = next((i for i, text in enumerate(json_lines, 1) if f'"case": "{name}"' in text), 1)
             refs.append(Ref(value, LISTED, f"{fresh.CATALOG_JSON}:{line}"))
     else:
-        if endpoint is None:
+        if endpoint_data is None:
             sys.exit(f"check-app-capability-references: {ENDPOINT} is missing")
-        cases, lists = fresh.swift_catalog(endpoint.text)
+        ep_text, ep_masked = endpoint_data
+        cases, lists = fresh.swift_catalog(ep_text)
         for name, value in cases.items():
             by_type.setdefault((CATALOG, name), value)
-            found = re.search(r"\bcase\s+" + re.escape(name) + r"\b", endpoint.masked)
-            refs.append(Ref(value, LISTED, f"{ENDPOINT}:{endpoint.line(found.start()) if found else 1}"))
+            found = re.search(r"\bcase\s+" + re.escape(name) + r"\b", ep_masked)
+            ep_line = ep_text.count("\n", 0, found.start()) + 1 if found else 1
+            refs.append(Ref(value, LISTED, f"{ENDPOINT}:{ep_line}"))
     lists = {name: lists[name] for name in ("required", "optional", "unservedByBundledDaemon")}
     strays: list[str] = []
     for idx in range(len(swift_paths)):
-        if idx in catalog_only:
-            rel, text = catalog_only[idx]
-            strays += fresh.catalog_strays(text, rel)
+        if idx in catalog_strays_by_idx:
+            strays += catalog_strays_by_idx[idx]
             continue
-        f = parsed.get(idx)
-        if f is None:
+        entry = parsed_by_idx.get(idx)
+        if entry is None:
             continue
-        if CATALOG in f.text:
-            strays += fresh.catalog_strays(f.text, f.rel)
-        for pos, name, value, owner in f.constants:
-            if owner != CATALOG and (name == "capability" or name.endswith("Capability")):
-                refs.append(Ref(value, GATE, f"{f.rel}:{f.line(pos)}"))
-        for kind, expr_start, expr, owner in call_sites.get(idx, ()):
+        rel, _, gate_refs, sites, file_strays = entry
+        if file_strays:
+            strays += file_strays
+        if gate_refs:
+            refs.extend(gate_refs)
+        for kind, line_no, expr, owner in sites:
             value = resolve(expr, owner, by_type)
             if value is not None:
-                refs.append(Ref(value, kind, f"{f.rel}:{f.line(expr_start)}"))
+                refs.append(Ref(value, kind, f"{rel}:{line_no}"))
     return refs, lists, rust_capabilities(repo), strays
 
 
@@ -465,19 +609,32 @@ _RUST_LIST_PAT = re.compile(r'"([a-z][a-z0-9.-]*)"')
 
 
 def rust_capabilities(repo: Path) -> dict[str, str]:
-    found: dict[str, str] = {}
+    work: list[tuple[int, str, str]] = []
     for root in daemon_source_roots(repo):
-        for path in _walk_sorted_ext(root, ".rs"):
-            rel = str(path.relative_to(repo))
-            raw = path.read_bytes()
-            if rel != RUST_LIST and b"CAPABILIT" not in raw:
-                continue
-            text = raw.decode("utf-8", errors="replace")
-            if "\r" in text:
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
-            pattern = _RUST_LIST_PAT if rel == RUST_LIST else RUST_CONST
-            for match in pattern.finditer(text):
-                found.setdefault(match.group(match.lastindex), f"{rel}:{text.count(chr(10), 0, match.start()) + 1}")
+        for full, rel in _walk_sorted_ext_rel(root, repo, ".rs"):
+            work.append((len(work), full, rel))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_rust_caps_chunk", None) is _rust_caps_chunk
+    ):
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_rust_caps_chunk, chunks)
+        except (OSError, ValueError):
+            parts = [_rust_caps_chunk(work)]
+    else:
+        parts = [_rust_caps_chunk(work)]
+    found: dict[str, str] = {}
+    for part in parts:
+        for _, entries in part:
+            for cap, where in entries:
+                found.setdefault(cap, where)
     if not found:
         sys.exit(f"check-app-capability-references: found no capability constants under {RUST_ROOT}")
     return found
@@ -486,27 +643,32 @@ def rust_capabilities(repo: Path) -> dict[str, str]:
 RUST_CHAR = re.compile(r"'(\\.[^']*|[^\\'])'")
 
 
+_RUST_TOKEN = re.compile(r'"(?:\\[\s\S]|[^"\\])*(?:"|\\|$)|\'(?:\\.[^\']*|[^\\\'])\'|//[^\n]*|/\*')
+_NOT_NL = re.compile(r"[^\n]")
+
+
 def rust_without_comments(text: str) -> str:
     """`text` with every Rust comment (line, block, nested block) blanked to spaces, newlines kept so line
     numbers hold; string and char literals stay as they are, and a comment marker inside one is not one."""
-    out = list(text)
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-        elif c == "'" and (char := RUST_CHAR.match(text, i)):
-            i = char.end()
-        elif text.startswith("//", i):
-            end = text.find("\n", i)
-            end = n if end < 0 else end
-            out[i:end] = " " * (end - i)
-            i = end
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
+    if "//" not in text and "/*" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = _RUST_TOKEN.search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            break
+        start = m.start()
+        if start > pos:
+            out.append(text[pos:start])
+        tok = m.group(0)
+        if tok.startswith("//"):
+            out.append(" " * len(tok))
+            pos = m.end()
+        elif tok == "/*":
+            depth, j = 1, m.end()
             while j < n and depth:
                 if text.startswith("/*", j):
                     depth, j = depth + 1, j + 2
@@ -514,10 +676,12 @@ def rust_without_comments(text: str) -> str:
                     depth, j = depth - 1, j + 2
                 else:
                     j += 1
-            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
-            i = j
+            chunk = text[start:j]
+            out.append(" " * len(chunk) if "\n" not in chunk else _NOT_NL.sub(" ", chunk))
+            pos = j
         else:
-            i += 1
+            out.append(tok)
+            pos = m.end()
     return "".join(out)
 
 

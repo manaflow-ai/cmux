@@ -32,7 +32,7 @@ rustls = { workspace = true, optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 socket2 = { workspace = true, optional = true }
 snow.workspace = true
-cmux-transport = { path = "../cmux-transport" }
+cmux-transport = { path = "../cmux-transport", default-features = false }
 # TURN long-term credentials (RFC 8489): HMAC-SHA1 keyed with MD5(username:realm:password).
 hmac = "0.12"
 sha1 = "0.10"

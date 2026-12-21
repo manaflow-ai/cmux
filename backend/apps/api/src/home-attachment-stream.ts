@@ -81,7 +81,14 @@ export class ResumableSha256 {
       b = a
       a = (t1 + t2) | 0
     }
-    for (const [i, v] of [a, b, c, dd, e, f, g, hh].entries()) h[i] = h[i]! + v
+    h[0] = h[0]! + a
+    h[1] = h[1]! + b
+    h[2] = h[2]! + c
+    h[3] = h[3]! + dd
+    h[4] = h[4]! + e
+    h[5] = h[5]! + f
+    h[6] = h[6]! + g
+    h[7] = h[7]! + hh
   }
 }
 

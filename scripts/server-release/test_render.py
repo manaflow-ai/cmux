@@ -18,6 +18,8 @@ import sys
 import tarfile
 import tempfile
 import threading
+import functools
+import multiprocessing
 import unittest
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -44,18 +46,121 @@ def archive(member="bin/cmux", symlink=False):
     return buffer.getvalue()
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_RESULTS = {}
+_FORK_CLASSES = {}
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(classes, max_workers: int = 8):
+    items = []
+    cls_map = {}
+    for cls in classes:
+        cls_map[cls.__name__] = cls
+        for name, val in sorted(cls.__dict__.items()):
+            if getattr(val, "_is_fork_case", False):
+                items.append((cls.__name__, name))
+    if not items:
+        return {}
+    prev_classes = dict(_FORK_CLASSES)
+    _FORK_CLASSES.update(cls_map)
+    try:
+        workers = min(_usable_cpus(), len(items), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    out = pool.map(_run_fork_case, items)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(out)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(item) for item in items)
+    finally:
+        _FORK_CLASSES.clear()
+        _FORK_CLASSES.update(prev_classes)
+
+
 class BootstrapJourney(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tls = tempfile.TemporaryDirectory(prefix="server-release-tls-")
+        cls.addClassCleanup(cls.tls.cleanup)
         root = Path(cls.tls.name)
         config = root / "tls.cnf"
         config.write_text('[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=127.0.0.1\n[ext]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\n')
         cls.cert = root / "cert.pem"
+        cls._key = root / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                        "-config", str(config), "-keyout", str(root / "key.pem"), "-out", str(cls.cert)],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        cls.payload = archive()
+                        "-config", str(config), "-keyout", str(cls._key), "-out", str(cls.cert)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        cls._base_payload = archive()
+        cls.payload = cls._base_payload
+        cls.requests = []
+        _FORK_RESULTS.update(_run_cases_in_fork_pool([cls], max_workers=8))
+
+    def setUp(self):
+        if not getattr(self, "_running_in_pool", False):
+            if (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+                return
+        self.temp = tempfile.TemporaryDirectory(prefix="server-release-journey-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.tools = self.root / "tools"
+        self.tools.mkdir()
+        self.work = self.root / "work"
+        self.work.mkdir()
+        cls = type(self)
+        cls.payload = cls._base_payload
         cls.requests = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -69,30 +174,15 @@ class BootstrapJourney(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        cls.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cls.cert, root / "key.pem")
-        cls.server.socket = context.wrap_socket(cls.server.socket, server_side=True)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join(timeout=5)
-        cls.tls.cleanup()
-
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="server-release-journey-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.tools = self.root / "tools"
-        self.tools.mkdir()
-        self.work = self.root / "work"
-        self.work.mkdir()
-        type(self).payload = archive()
-        type(self).requests.clear()
+        context.load_cert_chain(self.cert, self._key)
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
         self.plan = {
             "schema": 1, "version": "1.2.3", "macos_team_id": "TESTTEAM01",
             "release_keys": {"current": "11" * 32, "next": "22" * 32},
@@ -136,6 +226,7 @@ class BootstrapJourney(unittest.TestCase):
         self.assertFalse((self.root / "trace").exists())
         self.assertEqual(list(self.work.iterdir()), [], result.stderr)
 
+    @_fork_case
     def test_download_verifies_and_forwards_arguments_without_mode_overrides(self):
         result = self.run_script("--version", "1.2.3", "--channel", "beta", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -145,12 +236,14 @@ class BootstrapJourney(unittest.TestCase):
         self.assertEqual(self.requests, ["/bootstrap.tar.gz"])
         self.assertEqual(list(self.work.iterdir()), [])
 
+    @_fork_case
     def test_corrupt_archive_never_executes(self):
         for corruption in (b"x" * len(self.payload), b"truncated"):
             with self.subTest(size=len(corruption)):
                 type(self).payload = corruption
                 self.assert_not_executed(self.run_script())
 
+    @_fork_case
     def test_verified_but_unsafe_archive_never_executes(self):
         for member, symlink in (("../cmux", False), ("bin/cmux", True)):
             with self.subTest(member=member, symlink=symlink):
@@ -159,6 +252,7 @@ class BootstrapJourney(unittest.TestCase):
                     entry.update(sha256=hashlib.sha256(self.payload).hexdigest(), size=len(self.payload))
                 self.assert_not_executed(self.run_script())
 
+    @_fork_case
     def test_system_install_elevates_only_the_verified_binary(self):
         result = self.run_script("--system")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -167,6 +261,7 @@ class BootstrapJourney(unittest.TestCase):
         self.assertTrue(args[1].endswith("/unpacked/bin/cmux"))
         self.assertEqual(args[2:], ["server", "install", "--system"])
 
+    @_fork_case
     def test_root_requires_explicit_system_flag_before_network(self):
         self.env["FIXTURE_UID"] = "0"
         self.assert_not_executed(self.run_script())
@@ -175,6 +270,7 @@ class BootstrapJourney(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.root / "sudo").exists())
 
+    @_fork_case
     def test_macos_requires_strict_signature_and_matching_team(self):
         self.env.update(FIXTURE_OS="Darwin", FIXTURE_ARCH="arm64")
         result = self.run_script()
@@ -183,6 +279,7 @@ class BootstrapJourney(unittest.TestCase):
         self.assertEqual(args[:2], ["--verify", "--strict"])
         self.assertIn('-R=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "TESTTEAM01"', args)
 
+    @_fork_case
     def test_macos_signature_failure_prevents_execution(self):
         self.env.update(FIXTURE_OS="Darwin", FIXTURE_ARCH="arm64")
         for flag in ("FIXTURE_SIGN_EXIT", "FIXTURE_PUBLISHER_EXIT"):
@@ -192,6 +289,7 @@ class BootstrapJourney(unittest.TestCase):
                 del self.env[flag]
 
     @unittest.skipUnless(Path("/usr/bin/csreq").exists(), "Apple requirement parser needs macOS")
+    @_fork_case
     def test_native_macos_requirement_parses_and_rejects_an_unrelated_signer(self):
         self.env.update(FIXTURE_OS="Darwin", FIXTURE_ARCH="arm64")
         result = self.run_script()
@@ -205,23 +303,27 @@ class BootstrapJourney(unittest.TestCase):
         rejected = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "-R=" + requirement, "/usr/bin/true"], capture_output=True)
         self.assertNotEqual(rejected.returncode, 0)
 
+    @_fork_case
     def test_untrusted_tls_certificate_prevents_download_and_execution(self):
         self.tool("curl", f'exec "{shutil.which("curl")}" --noproxy "*" "$@"')
         self.assert_not_executed(self.run_script())
         self.assertEqual(self.requests, [])
 
+    @_fork_case
     def test_release_url_is_literal_shell_data(self):
         self.plan["archives"]["x86_64-linux"]["url"] = f"https://127.0.0.1:{self.server.server_port}/bootstrap'$(false).tar.gz"
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests, ["/bootstrap'$(false).tar.gz"])
 
+    @_fork_case
     def test_argument_rejection_happens_before_network(self):
         for args in (("--channel-url", "https://attacker.test"), ("--version",), ("--help",)):
             with self.subTest(args=args):
                 self.assert_not_executed(self.run_script(*args))
         self.assertEqual(self.requests, [])
 
+    @_fork_case
     def test_truncated_scripts_never_download_or_execute(self):
         script = release.render(self.plan)["install.sh"]
         invocation = script.rfind(b'if :; then main')
@@ -231,12 +333,14 @@ class BootstrapJourney(unittest.TestCase):
                 self.assertFalse((self.root / "trace").exists(), result.stderr)
                 self.assertEqual(self.requests, [])
 
+    @_fork_case
     def test_installer_failure_is_preserved_and_temporary_files_removed(self):
         self.env["FIXTURE_EXIT"] = "7"
         result = self.run_script()
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual(list(self.work.iterdir()), [])
 
+    @_fork_case
     def test_hash_fallbacks_verify_actual_download(self):
         for name in ("sha256sum", "shasum"):
             path = self.tools / name
@@ -245,6 +349,7 @@ class BootstrapJourney(unittest.TestCase):
                 result = self.run_script()
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    @_fork_case
     def test_release_is_deterministic_and_checksums_match(self):
         first = release.render(self.plan)
         self.assertEqual(first, release.render(copy.deepcopy(self.plan)))
@@ -252,6 +357,7 @@ class BootstrapJourney(unittest.TestCase):
             digest, name = line.split("  ")
             self.assertEqual(hashlib.sha256(first[name]).hexdigest(), digest)
 
+    @_fork_case
     def test_cli_writes_a_complete_candidate_and_refuses_to_mix_old_signatures(self):
         plan = self.root / "plan.json"
         plan.write_text(json.dumps(self.plan))
@@ -268,6 +374,7 @@ class BootstrapJourney(unittest.TestCase):
         for name, data in expected.items():
             self.assertEqual((output / name).read_bytes(), data)
 
+    @_fork_case
     def test_invalid_plan_creates_no_candidate(self):
         plan = self.root / "plan.json"
         plan.write_text(json.dumps({**self.plan, "operator_only": "fixture"}))
@@ -276,6 +383,7 @@ class BootstrapJourney(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output.exists())
 
+    @_fork_case
     def test_rejects_incomplete_or_untrusted_metadata(self):
         bad_plans = []
         for target in release.TARGETS:
@@ -294,6 +402,7 @@ class BootstrapJourney(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.render(plan)
 
+    @_fork_case
     def test_public_bootstrap_descriptor_refuses_unrecognized_operator_fields(self):
         for scope in ("release", "archive"):
             with self.subTest(scope=scope):
@@ -303,6 +412,7 @@ class BootstrapJourney(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.render(plan)
 
+    @_fork_case
     def test_schema_is_an_integer_not_a_json_boolean(self):
         plan = copy.deepcopy(self.plan)
         plan["schema"] = True

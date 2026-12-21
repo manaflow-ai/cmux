@@ -49,6 +49,8 @@ env:
 jobs:
   scanners:
     name: Swift source scanners (advisory)
+    # A pull request into feat-cmux-next runs ci/steps.d/ios-source-scanners.toml in the step-table linux job instead.
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     # Advisory: a red here shows on its own check but fails no run. Without this a red job failed pr-router.yml's whole
