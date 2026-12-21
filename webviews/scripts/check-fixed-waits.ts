@@ -14,6 +14,7 @@ import {
   type IndexedItem,
   type OxcNode,
 } from "./oxcAst";
+import { changedWebviewsFiles, filterBaselineForFiles } from "./changed-files-scope.mjs";
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
@@ -383,6 +384,28 @@ export function compareToBaseline(
 }
 
 const WORKER_TAG = "check-fixed-waits";
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-fixed-waits.ts",
+  "webviews/scripts/fixed-waits-baseline.tsv",
+  "webviews/scripts/oxcAst.ts",
+  "webviews/scripts/ratchet-shrink.mjs",
+];
+
+function isFixedWaitTarget(relFromWebviews: string): boolean {
+  const parts = relFromWebviews.split("/");
+  if (parts.includes("node_modules") || parts.includes("fixtures")) return false;
+  const name = parts.at(-1) ?? "";
+  if (parts[0] === "test") return /\.[cm]?[jt]sx?$/.test(name);
+  if (parts[0] === "src") return /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(name);
+  return false;
+}
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed target files, or null for a full scan. */
+export function changedFixedWaitFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed.filter(isFixedWaitTarget).map((rel) => path.join(root, rel));
+}
 
 function scanFixedWaitsBatch(batch: readonly IndexedItem<string>[]): Array<[string, string[]]> {
   const out: Array<[string, string[]]> = [];
@@ -403,32 +426,49 @@ if (
   const { items } = workerData as { items: IndexedItem<string>[] };
   parentPort.postMessage(scanFixedWaitsBatch(items));
 } else if (import.meta.main) {
+  const updateBaseline = process.argv.includes("--update-baseline");
+  const scopedFiles = updateBaseline ? null : changedFixedWaitFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
   const files: string[] = [];
-  // Every source under test/ (tests, harnesses, support and latency helpers; fixtures are data),
-  // and the tests beside src/ code.
-  function collect(directory: string, all: boolean) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name !== "node_modules" && entry.name !== "fixtures") collect(file, all);
-      } else if (all ? /\.[cm]?[jt]sx?$/.test(entry.name) : /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
-        files.push(file);
+  if (scopedFiles !== null) {
+    files.push(...scopedFiles);
+  } else {
+    // Every source under test/ (tests, harnesses, support and latency helpers; fixtures are data),
+    // and the tests beside src/ code.
+    function collect(directory: string, all: boolean) {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const file = path.join(directory, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== "node_modules" && entry.name !== "fixtures") collect(file, all);
+        } else if (all ? /\.[cm]?[jt]sx?$/.test(entry.name) : /[._](?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
+          files.push(file);
+        }
       }
     }
+    collect(path.join(root, "test"), true);
+    collect(path.join(root, "src"), false);
   }
-  collect(path.join(root, "test"), true);
-  collect(path.join(root, "src"), false);
-  const entries = await runOxcWorkers({
-    scriptUrl: import.meta.url,
-    tag: WORKER_TAG,
-    items: files,
-    runInline: scanFixedWaitsBatch,
-    merge: (parts) => parts.flat(),
-  });
+  const entries =
+    files.length === 0
+      ? []
+      : await runOxcWorkers({
+          scriptUrl: import.meta.url,
+          tag: WORKER_TAG,
+          items: files,
+          runInline: scanFixedWaitsBatch,
+          merge: (parts) => parts.flat(),
+        });
   const found = new Map<string, string[]>(entries);
   const counts = new Map([...found].map(([file, waits]) => [file, waits.length]));
-  const { grew, shrank } = compareToBaseline(found, readBaseline(), (file) => existsSync(path.join(root, file)));
-  if (process.argv.includes("--update-baseline")) {
+  const fullBaseline = readBaseline();
+  const baseline =
+    scopedFiles !== null
+      ? filterBaselineForFiles(
+          fullBaseline,
+          new Set(scopedFiles.map((file) => path.relative(root, file).replaceAll("\\", "/"))),
+        )
+      : fullBaseline;
+  const { grew, shrank } = compareToBaseline(found, baseline, (file) => existsSync(path.join(root, file)));
+  if (updateBaseline) {
     if (grew.length && existsSync(baselinePath)) {
       console.error("check-fixed-waits: refusing to raise the baseline; wait for a condition instead:");
       console.error(grew.join("\n"));
@@ -451,5 +491,9 @@ if (
     console.error(shrank.join("\n"));
   }
   if (grew.length || shrinkVerdict("check-fixed-waits", shrank)) process.exitCode = 1;
-  else console.log(`Fixed waits checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
+  else if (scopedFiles !== null) {
+    console.log(
+      `Fixed waits checked (scoped: ${scopedFiles.length} file(s), ${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`,
+    );
+  } else console.log(`Fixed waits checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

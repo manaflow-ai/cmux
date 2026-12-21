@@ -14,6 +14,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { changedWebviewsFiles } from "./changed-files-scope.mjs";
 
 export type HoverRevealViolation = {
   line: number;
@@ -307,9 +308,23 @@ function cssFiles(root: string): string[] {
   return files;
 }
 
+const GLOBAL_INPUTS = ["webviews/scripts/check-popup-hover-reveals.ts"];
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed stylesheets under `src/`, or null for a full scan. */
+export function changedPopupHoverFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  const webviewsRoot = path.resolve(import.meta.dir, "..");
+  return changed
+    .filter((rel) => rel.startsWith("src/") && rel.endsWith(".css"))
+    .map((rel) => path.join(webviewsRoot, rel));
+}
+
 export function main(): number {
   const sourceRoot = path.resolve(import.meta.dir, "../src");
-  const violations = cssFiles(sourceRoot).flatMap((file) => {
+  const scopedFiles = changedPopupHoverFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const targets = scopedFiles ?? cssFiles(sourceRoot);
+  const violations = targets.flatMap((file) => {
     const relative = path.relative(sourceRoot, file);
     return findHoverRevealViolations(readFileSync(file, "utf8"), relative).map((violation) => ({
       ...violation,
@@ -317,7 +332,11 @@ export function main(): number {
     }));
   });
   if (violations.length === 0) {
-    console.log("popup hover reveals: all reveals keep their controls open");
+    console.log(
+      scopedFiles !== null
+        ? `popup hover reveals: all reveals keep their controls open (scoped: ${scopedFiles.length} file(s))`
+        : "popup hover reveals: all reveals keep their controls open",
+    );
     return 0;
   }
   for (const violation of violations)
