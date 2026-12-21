@@ -132,6 +132,12 @@ extension TerminalSurfaceView {
     /// key spring dropped it, the geometry already counted it as sent, and the PTY kept the older grid after the landing.
     func resendShownGrid(atRest: Bool) {
         guard resendsShownGrid, isShown else { return }
+        // The reveal's own grid waits for its layout (`TerminalGridReporter.revealed`): that grid or the layout's goes
+        // with it; flushing it here would send the predicted grid before the layout corrects it.
+        if gridReports.waitsForLayout {
+            resendsShownGrid = false
+            return
+        }
         guard ownsGeometry, let grid = fittedGrid else {
             resendsShownGrid = false
             return

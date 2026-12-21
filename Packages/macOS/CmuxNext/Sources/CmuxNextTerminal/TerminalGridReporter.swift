@@ -54,6 +54,21 @@ final class TerminalGridReporter {
         coalescer.reportNow(grid)
     }
 
+    /// A grid at rest: now, in place of a revealed view's grid that waits for its layout, and nothing when the PTY
+    /// has it (``TerminalGridReportCoalescer/reportAtRest(_:)``).
+    func atRest(_ grid: TerminalGridSize) {
+        coalescer.reportAtRest(grid)
+    }
+
+    /// A revealed view's grid of its predicted size: it waits for the view's layout or the next refresh, never at once
+    /// (``TerminalGridReportCoalescer/viewSized(_:waitsForRefresh:replacesUnshown:)``).
+    func revealed(_ grid: TerminalGridSize) {
+        coalescer.viewSized(grid, waitsForRefresh: true)
+    }
+
+    /// A revealed view's grid waits for its layout.
+    var waitsForLayout: Bool { coalescer.waitsForLayout }
+
     /// The drag ended (or will not end for this view): the grid that waits goes now.
     func flush() {
         coalescer.flush()

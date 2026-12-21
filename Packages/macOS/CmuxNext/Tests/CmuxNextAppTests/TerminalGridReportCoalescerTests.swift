@@ -481,4 +481,94 @@ struct TerminalGridReportCoalescerTests {
         rig.coalescer.viewSized(next, replacesUnshown: true)
         #expect(rig.sent.grids == [ahead, first, third, next], "a later refresh's replacing grid waited: \(rig.sent.grids)")
     }
+
+    // MARK: Reveal bounce (feedback reveal-resize-bounce)
+
+    /// A revealed terminal reported the grid of its predicted size (53x205) at once, then its layout's grid (54x208, the
+    /// grid the PTY already had): the program saw 54x208, 53x205, 54x208 within 5-60 ms, and one that reads its size
+    /// late (an attached Claude Code session) saw no change and kept rows the smaller size moved. The predicted grid now
+    /// waits; the layout's grid in the same refresh takes its place and, equal to the PTY's grid, sends nothing.
+    @Test func aRevealBounceBackToThePTYsGridInsideOneRefreshSendsNothing() async throws {
+        let rig = Rig(ticking: true)
+        let ticks = try #require(rig.ticks)
+        let had = TerminalGridSize(columns: 208, rows: 54), predicted = TerminalGridSize(columns: 205, rows: 53)
+        rig.coalescer.reportNow(had)
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        ticks.refresh()
+        rig.coalescer.viewSized(predicted, waitsForRefresh: true)
+        #expect(rig.sent.grids == [had], "the predicted grid went before its layout: \(rig.sent.grids)")
+        rig.coalescer.reportAtRest(had)
+        #expect(!rig.coalescer.isWaiting, "the predicted grid still waits after the layout's grid")
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        rig.clock.advance(by: .milliseconds(100))
+        await rig.drain()
+        #expect(rig.sent.grids == [had], "the PTY saw a bounce (one SIGWINCH per entry after the first): \(rig.sent.grids)")
+    }
+
+    /// The same bounce with no frames running (a window with no presenter yet): the layout's grid still replaces the
+    /// predicted one, and the 25 ms backstop sends nothing later.
+    @Test func aRevealBounceWithNoFramesRunningSendsNothing() async throws {
+        let rig = Rig()
+        let had = Self.grid(208, 54), predicted = Self.grid(205, 53)
+        rig.coalescer.reportNow(had)
+        rig.coalescer.viewSized(predicted, waitsForRefresh: true)
+        rig.coalescer.reportAtRest(had)
+        rig.clock.advance(by: .milliseconds(100))
+        await rig.drain()
+        #expect(rig.sent.grids == [had], "a bounce reached the PTY: \(rig.sent.grids)")
+    }
+
+    /// A real resize on reveal still goes: a terminal shown at a new size (the window grew while it was parked) whose
+    /// layout keeps that size sends its grid at the next refresh, once; one whose layout lands at a third size sends
+    /// that size at once, and never the predicted one.
+    @Test func aRealResizeOnRevealStillGoesOnce() async throws {
+        let rig = Rig(ticking: true)
+        let ticks = try #require(rig.ticks)
+        let had = Self.grid(208, 54), grown = Self.grid(230, 60)
+        rig.coalescer.reportNow(had)
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        ticks.refresh()
+        rig.coalescer.viewSized(grown, waitsForRefresh: true)
+        #expect(rig.sent.grids == [had])
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        #expect(rig.sent.grids == [had, grown], "the revealed size did not reach the PTY at the next refresh: \(rig.sent.grids)")
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        ticks.refresh()
+        let predicted = Self.grid(220, 58), laidOut = Self.grid(222, 59)
+        rig.coalescer.viewSized(predicted, waitsForRefresh: true)
+        rig.coalescer.reportAtRest(laidOut)
+        rig.clock.advance(by: .milliseconds(100))
+        await rig.drain()
+        #expect(rig.sent.grids == [had, grown, laidOut], "the layout's grid did not replace the predicted one: \(rig.sent.grids)")
+    }
+
+    /// The case the coalescer's at-once rule protects stays: a size that shows (a key spring) bouncing inside one
+    /// refresh (34, 35, 34 columns) still reaches the PTY as two resizes, the first at once (RESIZE P0 7).
+    @Test func aBounceOfSizesThatShowStillReachesThePTY() async throws {
+        let rig = Rig(ticking: true)
+        let ticks = try #require(rig.ticks)
+        rig.coalescer.reportNow(Self.grid(34))
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        ticks.refresh()
+        rig.coalescer.viewSized(Self.grid(35))
+        rig.coalescer.viewSized(Self.grid(34))
+        #expect(rig.sent.grids == [Self.grid(34), Self.grid(35)], "the first grid of the refresh did not go at once")
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        #expect(rig.sent.grids == [Self.grid(34), Self.grid(35), Self.grid(34)], "the bounce back did not go at the next refresh")
+    }
+
+    /// With no just-shown grid waiting, a grid at rest is the forced report it was (`reportNow`).
+    @Test func aGridAtRestWithNothingWaitingIsSentAsBefore() {
+        let rig = Rig()
+        rig.coalescer.reportNow(Self.grid(80))
+        rig.coalescer.reportAtRest(Self.grid(80))
+        #expect(rig.sent.grids == [Self.grid(80), Self.grid(80)])
+    }
 }
