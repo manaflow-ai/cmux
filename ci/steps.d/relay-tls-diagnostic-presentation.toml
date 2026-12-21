@@ -1,0 +1,29 @@
+# Verify Relay TLS diagnostic presentation against the published CMUXMobileCore framework on macOS.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/relay-tls.yml
+# (the `diagnostic-presentation` job) so the step-table mac job runs it directly while
+# `system-keychain` stays on ephemeral macos-15 runners.
+[step.relay-tls-diagnostic-presentation]
+job = "mac"
+pr_scope = false
+timeout = 900
+title = "Relay TLS diagnostic presentation"
+about = "swift test --package-path Packages/Shared/CMUXMobileCore --filter CmxIrohConnectionCheckReportTests on macOS"
+inputs = [
+  "ci/steps.d/relay-tls-diagnostic-presentation.toml",
+  "tests/relay_tls/**",
+  "Packages/Shared/CMUXMobileCore/Sources/CMUXMobileCore/CmxIrohConnectionCheckReport.swift",
+  "Packages/Shared/CMUXMobileCore/Tests/CMUXMobileCoreTests/CmxIrohConnectionCheckReportTests.swift",
+  "scripts/select-ci-xcode.sh",
+  "scripts/ci/xcode-pins.txt",
+  ".xcode-version",
+  ".github/workflows/relay-tls.yml",
+]
+run = '''
+set -euo pipefail
+env_file="$(mktemp)"
+trap 'rm -f "$env_file"' EXIT
+GITHUB_ENV="$env_file" ./scripts/select-ci-xcode.sh
+# shellcheck disable=SC1090
+set -a && source "$env_file" && set +a
+swift test --package-path Packages/Shared/CMUXMobileCore --filter CmxIrohConnectionCheckReportTests
+'''
