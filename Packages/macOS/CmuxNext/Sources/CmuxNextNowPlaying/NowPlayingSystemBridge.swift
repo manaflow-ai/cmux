@@ -1,6 +1,6 @@
 import CmuxNextWakeups
-import Foundation
-import MediaPlayer
+public import Foundation
+public import MediaPlayer
 
 /// Hardware media key and Control Center Now Playing commands dispatched to the active source.
 public enum NowPlayingRemoteCommand: Equatable, Sendable {

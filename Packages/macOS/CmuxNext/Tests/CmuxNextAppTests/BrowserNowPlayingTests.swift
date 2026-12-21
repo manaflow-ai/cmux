@@ -1,5 +1,5 @@
 @testable import CmuxNextApp
-import CmuxNextBrowser
+@testable import CmuxNextBrowser
 import CmuxNextNowPlaying
 import CmuxNextSidebar
 import Foundation

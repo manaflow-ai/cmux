@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
-import CmuxNextBrowser
+@testable import CmuxNextBrowser
 import CmuxNextDesign
 @testable import CmuxNextNowPlaying
 @testable import CmuxNextSidebar

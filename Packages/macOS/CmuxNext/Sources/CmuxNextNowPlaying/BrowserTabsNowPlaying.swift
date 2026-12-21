@@ -80,12 +80,13 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
         }
         guard let tab = browserTab(shown.tab) else { return }
         if command == .pictureInPicture, !(shown.media.canPictureInPicture && allowsPictureInPicture()) { return }
-        let media: BrowserMediaCommand = switch command {
-        case .playPause: .playPause
-        case .previous: .previousTrack
-        case .next: .nextTrack
-        case .seek(let seconds): .seek(seconds)
-        case .pictureInPicture: .pictureInPicture
+        let media: BrowserMediaCommand
+        switch command {
+        case .playPause: media = .playPause
+        case .previous: media = .previousTrack
+        case .next: media = .nextTrack
+        case .seek(let seconds): media = .seek(seconds)
+        case .pictureInPicture: media = .pictureInPicture
         case .reveal: return
         }
         Task { [weak self] in
