@@ -127,7 +127,6 @@ def _ensure_fork_pool():
     if workers <= 1:
         return
     _FORK_STARTED = True
-    work = sorted(work, key=lambda item: (0 if item[1] in {'test_offline_duress_streams_under_parallel_git_work'} else 1))
     try:
         ctx = multiprocessing.get_context("fork")
         pool = ctx.Pool(processes=workers)
@@ -253,7 +252,6 @@ class CloudFirstByteHarnessTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(result["completed"], 3)
 
-    @_fork_case("CloudFirstByteHarnessTest")
     def test_offline_duress_streams_under_parallel_git_work(self) -> None:
         code, result = self.run_harness(
             py_command("import sys; sys.stdout.write('x' * 2000000 + 'ok'); sys.stdout.flush()"),
