@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50728045068",
+  "recorded_at": "2026-12-21T04:44:31Z",
+  "reason": "cmux-tui 4a40195e6ba5 changes the image's cmux-tui (pinned 0b3093b55a98)",
+  "dry_run": false,
+  "cmux_tui": "4a40195e6ba50f52f4723f84017100924834cc1e",
+  "fixes": [
+    {
+      "sha": "4a40195e6ba50f52f4723f84017100924834cc1e",
+      "mergedAt": "2026-12-20T20:10:59-08:00",
+      "subject": "Let Chief yield an adopted text turn without cancelling active tools (#87048)"
+    },
+    {
+      "sha": "e3e82634495de8bbb8c9019c8c6e1293e61b4681",
+      "mergedAt": "2026-12-20T20:00:09-08:00",
+      "subject": "refactor(acpmux,cmux-tui,webviews): remove remaining prompt steers, internal skills, and dynamic terminal SessionStart IDs (#87223)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T04:44:31Z",
+    "snapshot_id": "sh-bd8f1ad7d907442eaa55751fce8d06ef",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50728045068): 34 checks passed"
+  },
+  "promotion": {
+    "result": "failed",
+    "job": "failure",
+    "commit": "",
+    "image": "",
+    "revision": "ci-50728045068-1",
+    "at": null
+  },
+  "rolled_back": false
+}
