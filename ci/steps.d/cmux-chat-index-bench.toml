@@ -7,6 +7,7 @@ tier = "push"
 land_gate = true
 pr_scope = false
 alone = true
+reads_diff = false
 timeout = 900
 title = "Chat index at-scale budgets"
 about = "cargo test --locked --release -p cmux-chat-index --test scale_stress at_scale_budgets"
@@ -14,6 +15,10 @@ needs = ["rust"]
 inputs = [
   "ci/steps.d/cmux-chat-index-bench.toml",
   "cmux-tui/crates/cmux-chat-index/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
   "scripts/ci/cargo-mem-env.sh",
 ]
 run = '''
