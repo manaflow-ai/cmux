@@ -3,7 +3,7 @@ public import CmuxNextCloud
 public import Foundation
 import Observation
 /// JSON scalar value for `/v1/me/flags` (boolean or enum string).
-public enum StaffFlagValue: Sendable, Hashable, Codable {
+public nonisolated enum StaffFlagValue: Sendable, Hashable, Codable {
     case bool(Bool), string(String)
     public init(from decoder: any Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -13,34 +13,34 @@ public enum StaffFlagValue: Sendable, Hashable, Codable {
     public var displayText: String { switch self { case let .bool(b): b ? "On" : "Off"; case let .string(s): s } }
 }
 /// Wire snapshot returned by `GET` / `PATCH` / `DELETE /v1/me/flags`.
-public struct StaffFlagsSnapshot: Sendable, Hashable, Codable {
-    public enum Kind: String, Sendable, Hashable, Codable { case boolean, `enum` }
-    public struct Definition: Sendable, Hashable, Identifiable, Codable { public let key: String, type: Kind, allowedValues: [String]?, defaultValue: StaffFlagValue, description: String?, staffOverridable: Bool?; public var id: String { key } }
+public nonisolated struct StaffFlagsSnapshot: Sendable, Hashable, Codable {
+    public nonisolated enum Kind: String, Sendable, Hashable, Codable { case boolean, `enum` }
+    public nonisolated struct Definition: Sendable, Hashable, Identifiable, Codable { public let key: String, type: Kind, allowedValues: [String]?, defaultValue: StaffFlagValue, description: String?, staffOverridable: Bool?; public var id: String { key } }
     public let effective: [String: StaffFlagValue], staffEligible: Bool, personalOverrides: [String: StaffFlagValue], definitions: [Definition], sources: [String: String]?
-    private enum CodingKeys: String, CodingKey { case effective, definitions, sources; case staffEligible = "staff_eligible", personalOverrides = "personal_overrides" }
+    private nonisolated enum CodingKeys: String, CodingKey { case effective, definitions, sources; case staffEligible = "staff_eligible", personalOverrides = "personal_overrides" }
     public func normalized() -> Self { staffEligible ? self : Self(effective: effective, staffEligible: false, personalOverrides: [:], definitions: definitions, sources: nil) }
 }
 /// Server-verified `@cmux.com` Staff Flags state (`/v1/me/flags`). Trusts only server `staff_eligible == true`.
 @MainActor @Observable
 public final class StaffFlagsService {
-    public struct Credentials: Sendable {
+    public nonisolated struct Credentials: Sendable {
         public let baseURL: URL, bearer: String, team: String?, extraHeaders: [String: String]
         public init(baseURL: URL, bearer: String, team: String?, extraHeaders: [String: String] = [:]) { self.baseURL = baseURL; self.bearer = bearer; self.team = team; self.extraHeaders = extraHeaders }
     }
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     public typealias CredentialsProvider = @MainActor () async throws -> Credentials?
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable { func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) } }
-    private struct PatchBody: Encodable, Sendable {
+    private nonisolated final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable { func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) } }
+    private nonisolated struct PatchBody: Encodable, Sendable {
         let overrides: [String: StaffFlagValue?]
         func encode(to encoder: any Encoder) throws {
             var root = encoder.container(keyedBy: Root.self); var map = root.nestedContainer(keyedBy: DK.self, forKey: .overrides)
             for (k, v) in overrides { if let v { try map.encode(v, forKey: DK(stringValue: k)) } else { try map.encodeNil(forKey: DK(stringValue: k)) } }
         }
-        private enum Root: String, CodingKey { case overrides }
-        private struct DK: CodingKey { var stringValue: String; var intValue: Int? { nil }; init(stringValue: String) { self.stringValue = stringValue }; init?(intValue: Int) { nil } }
+        private nonisolated enum Root: String, CodingKey { case overrides }
+        private nonisolated struct DK: CodingKey { var stringValue: String; var intValue: Int? { nil }; init(stringValue: String) { self.stringValue = stringValue }; init?(intValue: Int) { nil } }
     }
-    private struct APIErr: Decodable { let code: String?, message: String? }
-    private enum WireOutcome: Sendable { case ok(StaffFlagsSnapshot), refused(Int, String) }
+    private nonisolated struct APIErr: Decodable, Sendable { let code: String?, message: String? }
+    private nonisolated enum WireOutcome: Sendable { case ok(StaffFlagsSnapshot), refused(Int, String) }
     public private(set) var snapshot: StaffFlagsSnapshot?
     public private(set) var isLoading = false
     public private(set) var isSaving = false
