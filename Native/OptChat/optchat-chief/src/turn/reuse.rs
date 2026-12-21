@@ -121,21 +121,14 @@ fn closed_reports(events: &[AcpmuxEvent], after: u64) -> Option<bool> {
     (!open && !ordinary).then_some(closed)
 }
 
-/// A second fold for an earlier turn on the same session. Its tools
-/// and notes belong in history, never in this prompt's answer or costs.
-pub(super) struct Between(TurnFold);
-
-impl Between {
-    pub(super) fn new(after: u64) -> Self {
-        Self(TurnFold::after(after))
-    }
-
-    pub(super) fn pending_after(&self) -> Option<u64> {
-        self.0
-            .reply_after()
+impl TurnFold {
+    pub(super) fn between_after(&self) -> Option<u64> {
+        let gap = self.between.as_deref()?;
+        gap.reply_after()
             .into_iter()
-            .chain(self.0.active_after())
-            .chain(self.0.terminal_after())
+            .chain(gap.active_after())
+            .chain(gap.terminal_after())
+            .chain(gap.completed_after)
             .min()
     }
 
@@ -154,10 +147,11 @@ impl Between {
         }
     }
 
-    pub(super) fn record(&mut self, event: &AcpmuxEvent, out: &mut Vec<Entry>) {
+    /// Earlier tools and notes belong in history, never in this
+    /// prompt's answer or costs.
+    pub(super) fn record_between(&mut self, event: &AcpmuxEvent, out: &mut Vec<Entry>) {
         if event.dir == "mux" && event.kind == "user_message" {
-            self.finish(out);
-            self.0 = TurnFold::after(event.seq);
+            self.finish_between(out);
             let text = crate::agent_chat::prompt_text(&event.msg);
             if !text.is_empty() {
                 out.push(Entry {
@@ -169,11 +163,17 @@ impl Between {
             }
             return;
         }
-        Self::notes(out, self.0.apply(event));
+        let after = self.seq();
+        let gap = self
+            .between
+            .get_or_insert_with(|| Box::new(Self::after(after)));
+        Self::notes(out, gap.apply(event));
     }
 
-    pub(super) fn finish(&mut self, out: &mut Vec<Entry>) {
-        Self::notes(out, self.0.finish(None));
+    pub(super) fn finish_between(&mut self, out: &mut Vec<Entry>) {
+        if let Some(mut gap) = self.between.take() {
+            Self::notes(out, gap.finish(None));
+        }
     }
 }
 
@@ -184,7 +184,6 @@ impl Between {
 pub(super) struct Admission<'a> {
     owner: &'a Reuse,
     after: u64,
-    log: Between,
     bracket: Option<Vec<AcpmuxEvent>>,
 }
 
@@ -193,7 +192,6 @@ impl<'a> Admission<'a> {
         Self {
             owner,
             after,
-            log: Between::new(after),
             bracket: None,
         }
     }
@@ -228,7 +226,7 @@ pub(super) fn before_start(
     }
     let ours = event.msg.get("promptId").and_then(|v| v.as_str()) == Some(prompt);
     if event.dir == "mux" && event.kind == "turn_started" && ours {
-        gap.log.finish(out);
+        fold.finish_between(out);
         // Send on the same channel before progress clears the old
         // receipt. The journal recovers this boundary if we crash.
         let _ = gap.owner.reports.send(crate::brain::Input::EarlierWork {
@@ -249,7 +247,7 @@ pub(super) fn before_start(
         return true;
     }
     if event.dir != "mux" || event.kind != "user_message" || !ours {
-        gap.log.record(event, out);
+        fold.record_between(event, out);
     }
     fold.observe_before_start(event);
     if !fold.earlier_caller_changed() {

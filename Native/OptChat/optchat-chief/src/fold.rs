@@ -143,6 +143,10 @@ pub(crate) enum QueuedStop {
 }
 #[derive(Debug, Default)]
 pub struct TurnFold {
+    /// A different caller can still be answering while a kept prompt
+    /// queues. Keep its buffers separate, but carry them with this read
+    /// whenever the recovery RPC yields to the brain.
+    pub(crate) between: Option<Box<TurnFold>>,
     /// Latest opening in a paged legacy handoff lookup.
     pub(crate) origin_prompt: (usize, Option<String>),
     /// Matching journal start, even if the prompt has since completed.
@@ -343,6 +347,7 @@ impl TurnFold {
         terminal: bool,
         active: bool,
     ) {
+        self.between = prior.between;
         self.pi = prior.pi;
         self.routes = prior.routes;
         self.scope = prior.scope;

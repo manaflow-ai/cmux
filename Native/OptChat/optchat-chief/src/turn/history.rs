@@ -31,7 +31,7 @@ impl Pending {
             background: fold.background_after(),
             completed: fold.completed_after,
             reply: fold.reply_after(),
-            between: None,
+            between: fold.between_after(),
         }
     }
 
@@ -135,6 +135,12 @@ impl Pending {
             writes.push((
                 crate::state::completed_key(session),
                 fold.completed_after.map(|n| n.to_string()),
+            ));
+        }
+        if self.between != fold.between_after() {
+            writes.push((
+                crate::state::between_key(session),
+                fold.between_after().map(|n| n.to_string()),
             ));
         }
         if self.reply != fold.reply_after() {
@@ -1057,8 +1063,6 @@ fn fold_orphan(
     {
         fold.restore_profiles(&value)?;
     }
-    let mut between_after = pending.between;
-    let mut between = super::reuse::Between::new(between_after.unwrap_or(after));
     let mut restoring = replay.is_some();
     let mut resume = |fold: &mut TurnFold| {
         if std::mem::take(&mut restoring) {
@@ -1104,11 +1108,11 @@ fn fold_orphan(
                         });
                         if !ours {
                             if event.seq > after {
-                                between.record(event, &mut entries);
+                                fold.record_between(event, &mut entries);
                             } else if pending.between.is_some_and(|cursor| event.seq > cursor) {
                                 // Reconstruct the open item only. Any entries this
                                 // prefix produced already committed with the page.
-                                between.record(event, &mut Vec::new());
+                                fold.record_between(event, &mut Vec::new());
                             }
                         }
                         fold.observe_before_start(event);
@@ -1116,7 +1120,7 @@ fn fold_orphan(
                     continue;
                 }
                 if event.seq > after && Some(event.seq) == replay_scope.admitted_at {
-                    between.finish(&mut entries);
+                    fold.finish_between(&mut entries);
                 }
                 if let Some(admitted) = replay_scope.admitted_at {
                     fold.scope.observe(event);
@@ -1140,17 +1144,6 @@ fn fold_orphan(
             // Publish each receipt with the cursor and current preview.
             // The next page may be slow or the last one on this link.
             let mut cursors = saved.changes(&orphan.session, fold);
-            let next = replay_scope
-                .admitted_at
-                .filter(|start| fold.seq() < *start)
-                .and_then(|_| between.pending_after());
-            if between_after != next {
-                cursors.push((
-                    crate::state::between_key(&orphan.session),
-                    next.map(|v| v.to_string()),
-                ));
-                between_after = next;
-            }
             if saved.terminal.is_some() || fold.terminal_after().is_some() {
                 let outputs = fold.pending_terminals();
                 let preview = if outputs.is_empty() {

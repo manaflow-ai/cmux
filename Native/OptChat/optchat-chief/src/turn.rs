@@ -2545,12 +2545,12 @@ pub fn usage_line(
 /// prompted: each prompt as a note naming where it came from, each answer
 /// as a note saying it was not posted, tool calls and results as they are.
 pub fn between_turn_entries(events: &[AcpmuxEvent], after: u64) -> Vec<Entry> {
-    let mut gap = reuse::Between::new(after);
+    let mut gap = TurnFold::after(after);
     let mut out = Vec::new();
     for event in events.iter().filter(|e| e.valid && e.seq > after) {
-        gap.record(event, &mut out);
+        gap.record_between(event, &mut out);
     }
-    gap.finish(&mut out);
+    gap.finish_between(&mut out);
     out
 }
 

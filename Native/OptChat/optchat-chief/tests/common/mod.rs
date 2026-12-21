@@ -647,6 +647,8 @@ pub struct Agents {
     pub events_error: Option<String>,
     /// Commit a prefix in the orphan fold before the next page fails.
     pub fail_fold_after: Option<u64>,
+    pub yield_fold_after: Option<u64>,
+    pub saved_fold: Option<(u64, Box<optchat_chief::fold::TurnFold>)>,
     pub failed_event_reads: usize,
     pub history_reads: Vec<(String, u64)>,
     /// Sessions whose turn was cancelled, in order.
@@ -1169,6 +1171,27 @@ impl AgentPort for FakeAgents {
         progress: &mut optchat_chief::fold::TurnFold,
         visit: &mut dyn FnMut(&mut optchat_chief::fold::TurnFold, &[AcpmuxEvent]),
     ) -> Result<(), String> {
+        // Match the continuing read in acpmux/recovery.rs. The pending
+        // RPC supplies the suffix, with only its saved TurnFold for context.
+        if matches!(pass, optchat_chief::acpmux::HistoryPass::Fold) {
+            let (saved, cut) = {
+                let mut a = self.inner.lock().unwrap();
+                (a.saved_fold.take(), a.yield_fold_after.take())
+            };
+            if let Some((cursor, prior)) = saved {
+                *progress = *prior;
+                visit(progress, &self.events(session, cursor)?);
+                return Ok(());
+            }
+            if let Some(cut) = cut {
+                let events = self.events(session, after)?;
+                let n = events.partition_point(|e| e.seq <= cut);
+                visit(progress, &events[..n]);
+                self.inner.lock().unwrap().saved_fold =
+                    Some((cut, Box::new(std::mem::take(progress))));
+                return Err("events: waiting for an adoption page".into());
+            }
+        }
         let events = self.events(session, after)?;
         let cut = self.inner.lock().unwrap().fail_fold_after;
         if matches!(pass, optchat_chief::acpmux::HistoryPass::Fold)

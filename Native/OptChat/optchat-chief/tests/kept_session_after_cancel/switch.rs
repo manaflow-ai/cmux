@@ -2993,12 +2993,35 @@ fn dequeue_with_receipt(crash: bool) {
 #[test]
 fn a_partial_gap_page_keeps_pre_admission_text_exactly_once() {
     for extra in 0..=3 {
-        lose_gap_page(extra);
+        lose_gap_page(extra, GapCut::Lost);
     }
 }
 
-fn lose_gap_page(extra: u64) {
-    let h = queued_reuse();
+enum GapCut {
+    Lost,
+    Live,
+    Slice,
+    Exit,
+}
+
+#[test]
+fn a_partial_gap_page_survives_live_foreground_progress() {
+    lose_gap_page(0, GapCut::Live);
+}
+
+#[test]
+fn a_partial_gap_page_survives_a_yield_without_rereading() {
+    lose_gap_page(0, GapCut::Slice);
+}
+
+#[test]
+fn a_partial_gap_page_suppresses_repeated_terminal_receipts() {
+    lose_gap_page(0, GapCut::Exit);
+}
+
+fn lose_gap_page(extra: u64, kind: GapCut) {
+    use serde_json::json;
+    let mut h = queued_reuse();
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
     let chunk = |text: &str| {
         update(
@@ -3006,33 +3029,95 @@ fn lose_gap_page(extra: u64) {
             serde_json::json!({"content":{"type":"text","text":text}}),
         )
     };
-    h.agents.append_events("s1",vec![
+    let mut prefix = vec![
         chunk("Closed earlier update."),
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
         serde_json::json!({"dir":"mux","kind":"user_message","msg":{"promptId":"unrelated","text":"Look at the other list."}}),
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"unrelated","turnId":"earlier"}}),
-        chunk("Apricot prefix "),
-    ]);
+    ];
+    let exit = update(
+        "tool_call_update",
+        json!({"toolCallId":"job","status":"completed","rawOutput":{"exit_code":0},"_meta":{"terminal_output":{"terminal_id":"job","data":"signed receipt 832"}}}),
+    );
+    if matches!(kind, GapCut::Exit) {
+        prefix.push(update(
+            "tool_call",
+            json!({"toolCallId":"job","title":"Bash","rawInput":{"command":"report"}}),
+        ));
+        prefix.push(exit.clone());
+    } else {
+        prefix.push(chunk("Apricot prefix "));
+    }
+    if matches!(kind, GapCut::Live) {
+        h.agents.push_events("s1", prefix);
+    } else {
+        h.agents.append_events("s1", prefix);
+    }
     let cut = h.agents.inner.lock().unwrap().events["s1"]
         .last()
         .unwrap()
         .seq
         + extra;
-    h.agents.append_events("s1",vec![
+    if matches!(kind, GapCut::Live) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while optchat_chief::state::folded(&h.chat, "s1") < cut {
+            assert!(std::time::Instant::now() < deadline, "worker missed gap");
+            tick(&mut h);
+        }
+    }
+    h.agents.hold(false);
+    let mut h = reopen(h, true);
+    let mut tail = vec![];
+    if matches!(kind, GapCut::Exit) {
+        tail.push(exit);
+        tail.push(chunk("Apricot prefix "));
+    }
+    tail.extend([
         chunk("fig suffix."),
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"earlier","stopReason":"end_turn"}}),
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
         chunk("New answer 508."),
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
     ]);
-    h.agents.hold(false);
-    let mut h = reopen(h, true);
-    h.agents.inner.lock().unwrap().fail_fold_after = Some(cut);
-    h.connect();
-    assert_eq!(optchat_chief::state::folded(&h.chat, "s1"), cut);
-    assert_eq!(posted(&h, "Apricot prefix"), 0);
-    let h = restart_at(h, true);
+    h.agents.append_events("s1", tail);
+    match kind {
+        GapCut::Lost | GapCut::Exit => {
+            h.agents.inner.lock().unwrap().fail_fold_after = Some(cut);
+            h.connect();
+            assert_eq!(optchat_chief::state::folded(&h.chat, "s1"), cut);
+            assert_eq!(posted(&h, "Apricot prefix"), 0);
+            h = restart_at(h, true);
+        }
+        GapCut::Slice => {
+            h.agents.inner.lock().unwrap().yield_fold_after = Some(cut);
+            h.connect();
+            assert!(h.agents.inner.lock().unwrap().saved_fold.is_some());
+            let deadline = std::time::Instant::now() + Duration::from_secs(6);
+            while h.agents.inner.lock().unwrap().saved_fold.is_some() || !h.brain.is_idle() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the same RPC did not resume"
+                );
+                tick(&mut h);
+            }
+            assert!(h.agents.inner.lock().unwrap().saved_fold.is_none());
+        }
+        GapCut::Live => {
+            h.connect();
+            h.settle();
+        }
+    }
     let log = h.log();
+    if matches!(kind, GapCut::Exit) {
+        assert_eq!(
+            log.iter()
+                .filter(|(k, t)| k == "echo" && t.contains("signed receipt 832"))
+                .count(),
+            1,
+            "{:?}",
+            log.iter().rev().take(9).collect::<Vec<_>>()
+        );
+    }
     for expected in ["Closed earlier update.", "Apricot prefix fig suffix."] {
         let count = log
             .iter()
