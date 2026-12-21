@@ -52,9 +52,10 @@ struct SidebarMetalRereadTests {
         print("METALREREAD visible=\(visible) headers=\(visibleHeaders) unchanged=\(unchanged) renamed=\(renamed)")
     }
 
-    /// A held drag over a header's middle: the header lays out again with its drop fill (its mark, `rowMarks`), and a
-    /// row the drag only moves keeps its drawing. Regression: the drop target was in the list-wide inputs, which only an
-    /// apply reads, so with rows that keep their drawing when they move the header never drew its fill mid-drag.
+    /// A held drag over a collapsed group's header: the header lays out again with its drop fill (its mark,
+    /// `rowMarks`), and a row the drag only moves or lifts past keeps its drawing. Regression: the drop target was in
+    /// the list-wide inputs, which only an apply reads, so with rows that keep their drawing when they move the header
+    /// never drew its fill mid-drag; and the lift laid out every row on screen again (`suppressed`).
     @Test func aDropTargetLaysOutTheRowItMarks() throws {
         let run = Run(metal: true, height: 520)
         defer { run.close() }
@@ -62,15 +63,15 @@ struct SidebarMetalRereadTests {
         metal.flush()
         _ = metal.view.surface.renderImage()
         func display(_ id: String) -> ListRowDisplay? { metal.view.engine.lastFrame.rows.first { $0.id == id }?.display }
-        let headerBefore = try #require(display("g:g"), "the g header is not drawn")
+        let headerBefore = try #require(display("g:c"), "the c header is not drawn")
         let otherBefore = try #require(display("w:w6"), "w6 is not drawn")
 
-        let header = try run.row(.group(GroupID("g")))
+        let header = try run.row(.group(GroupID("c")))
         try run.drag(.workspace(WorkspaceID("w1"))) { card in header.y + header.height / 2 - card.midY }
         _ = metal.view.surface.renderImage()
-        #expect(run.list.highlightsDropGroup(GroupID("g")), "the card over g's middle does not drop into g")
-        #expect(metal.rowMarks(run.list)[.group(GroupID("g"))] == 2, "g's drop fill is not among the Metal list's marks")
-        #expect(display("g:g") !== headerBefore, "the drop target's header kept the drawing it had with no fill")
+        #expect(run.list.highlightsDropGroup(GroupID("c")), "the card over c's header does not drop into c: \(String(describing: run.list.drag?.target))")
+        #expect(metal.rowMarks(run.list)[.group(GroupID("c"))] == 2, "c's drop fill is not among the Metal list's marks")
+        #expect(display("g:c") !== headerBefore, "the drop target's header kept the drawing it had with no fill")
         #expect(display("w:w6") === otherBefore, "a row the drop target does not mark laid out again")
         run.drop()
     }

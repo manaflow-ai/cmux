@@ -165,14 +165,14 @@ final class SidebarMetalList {
         schedule()
     }
 
-    /// Row states the list pushes to its views at once (`syncRowStates`, `suppressed`): every drawn row again.
+    /// Row states the list pushes to its views at once (`syncRowStates`): every drawn row again.
     func statesChanged() {
         statesDirty = true
         schedule()
     }
 
-    /// A drag's look painted its rows' marks (`showDragLook`): the held rows whose hover or drop fill changed lay out
-    /// again (`rowMarks`).
+    /// A drag hid rows (`suppressed`) or its look painted their marks (`showDragLook`): the rows hidden or shown again
+    /// and the held rows whose hover or drop fill changed lay out again (`rowMarks`), not every row on screen.
     func marksChanged() { schedule() }
 
     /// A tunable the rows draw from changed (`SidebarTunablesWatch`): every row again.

@@ -143,7 +143,7 @@ final class SidebarListView: NSView {
     /// Every `reload`, counted: a drag's base (`SidebarDragBaseKey`) is made again after one.
     var reloads: UInt64 = 0
     /// Rows kept invisible while a lifted view stands in for them.
-    var suppressed: Set<SidebarRowKey> = [] { didSet { if suppressed != oldValue { metal?.statesChanged() } } }
+    var suppressed: Set<SidebarRowKey> = [] { didSet { if suppressed != oldValue { metal?.marksChanged() } } }
     var openingRows: [SidebarRowKey: SidebarRowOpening] = [:] // Rows still opening their slot (`SidebarRowOpening`).
     /// The model's sections at the last `apply`, so an apply can tell a workspace new to the model from one listed again
     /// (`opensOnlyNewWorkspaces`).

@@ -44,8 +44,13 @@ struct SidebarMetalStuckFoldTests {
     /// the fleet's test hosts). Fails, with the frames up to the window, when the clip still has no height.
     static func settleHost(_ subject: SidebarListBenchSubject) throws {
         let window = try #require(subject.hostView.window, "the bench window was not made")
-        // A test host with no screen left the bench window 1×1 pt: give it the bench's size, as a screen does.
-        if window.contentLayoutRect.size != SidebarListBenchHost.windowSize {
+        // A test host with no screen left the bench window 1 pt tall: the window takes its content's fitting height,
+        // and nothing pins the sidebar's. Pin the content to the bench's size, as a screen's frame does.
+        if let content = window.contentView, window.contentLayoutRect.size != SidebarListBenchHost.windowSize {
+            NSLayoutConstraint.activate([
+                content.widthAnchor.constraint(equalToConstant: SidebarListBenchHost.windowSize.width),
+                content.heightAnchor.constraint(equalToConstant: SidebarListBenchHost.windowSize.height),
+            ])
             window.setContentSize(SidebarListBenchHost.windowSize)
         }
         window.contentView?.layoutSubtreeIfNeeded()
