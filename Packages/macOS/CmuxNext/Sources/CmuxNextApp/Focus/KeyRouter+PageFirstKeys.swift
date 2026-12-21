@@ -72,11 +72,11 @@ enum HelperPaneKeys {
     }
 }
 
-// A helper app in an any-content pane takes cmux's shortcuts only when the person said so for that app, on cmux's
-// card (RemoteLayerPanes+Shortcuts, off by default), and only while its pane's view has the keyboard: the same hand-over
-// as browser focus mode's to a web page, with its own way back. The pane decides (`takesShortcuts`, read at each key);
-// the router only asks it, here and in ``HelperPaneKeys/takes(_:focus:facts:)``.
+// A helper app in an any-content pane takes cmux's shortcuts only when the person said so for that app, on cmux's card
+// (RemoteLayerPanes+Shortcuts, off by default), and only while its pane's view has the keyboard, as browser focus mode's
+// web page does, with its own way back. The pane decides (`takesShortcuts`, at each key); the router only asks it.
 /// A pane whose app may take cmux's shortcuts (an any-content pane's view): the router asks it at each key.
+// app-type-allow: the router's seam, kept in the App so CmuxNextAppTests (no pane module) test it with a stand-in pane.
 @MainActor protocol ShortcutsTakingPane: NSView {
     /// Whether a key bound to a cmux action goes to the pane's app now instead of running.
     var takesShortcuts: Bool { get }
