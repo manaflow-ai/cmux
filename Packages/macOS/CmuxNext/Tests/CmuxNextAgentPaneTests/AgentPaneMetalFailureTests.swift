@@ -84,8 +84,8 @@ struct AgentPaneMetalFailureTests {
         let fold = try block(#require(records.items.first { MacAgentPaneMarks.plainTitle($0.title).hasPrefix("Failed after 0s") }).id)
         let line = document.top(of: fold) + Double(try #require(document.laidBlock(fold).block.lines.first).top)
         let prompt = try block("u4")
-        let gap = document.top(of: prompt) - line
-        #expect(abs(gap - (19 + 16)) < 0.5, "gap \(gap): fold top \(document.top(of: fold)) line \(line) prompt \(document.top(of: prompt)) footer \(document.top(of: try block("footer-3")))")
+        let gap = document.top(of: prompt) - line, rest = document.top(of: try block("footer-3"))
+        #expect(abs(gap - (19 + 16)) < 0.5, "gap \(gap): fold top \(document.top(of: fold)) line \(line) prompt \(document.top(of: prompt)) footer \(rest)")
     }
 
     /// The fold's time is whole seconds floored, as React's `formatDuration`.
