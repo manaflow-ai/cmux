@@ -50,25 +50,10 @@ tokio = { workspace = true, optional = true }
 [target.'cfg(unix)'.dependencies]
 cmux-unix-socket = { workspace = true, optional = true }
 
-[[test]]
-name = "handoff"
-required-features = ["server"]
-
-[[test]]
-name = "loopback"
-required-features = ["server"]
-
-[[test]]
-name = "stun_answer"
-required-features = ["server"]
-
-[[test]]
-name = "stun_check"
-required-features = ["server"]
-
 [dev-dependencies]
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
 
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+required-features = ["server"]
