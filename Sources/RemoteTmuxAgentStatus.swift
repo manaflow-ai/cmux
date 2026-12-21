@@ -3,7 +3,7 @@ import Foundation
 
 /// The bounded status contract published by the pane-bound launcher's hooks.
 struct RemoteTmuxAgentStatus: Decodable, Equatable, Sendable {
-    enum Agent: String, Decodable, Sendable { case claude, codex }
+    enum Agent: String, Decodable, Sendable { case claude, codex, pi }
     enum State: String, Decodable, Sendable { case working, blocked, idle }
 
     let agent: Agent
@@ -22,7 +22,7 @@ struct RemoteTmuxAgentStatus: Decodable, Equatable, Sendable {
         case .idle: activity = .idle
         }
         return RemoteAgentSidebarStatus(
-            statusKey: RemoteAgentSidebarStatus.statusKeyPrefix + (agent == .claude ? "claude_code" : "codex"),
+            statusKey: RemoteAgentSidebarStatus.statusKeyPrefix + (agent == .claude ? "claude_code" : agent.rawValue),
             activity: activity
         )
     }

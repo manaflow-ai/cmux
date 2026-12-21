@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pane-bound Claude/Codex hooks for the ssh-tmux control stream (Python 3.8+)."""
+"""Pane-bound Claude/Codex/Pi hooks for the ssh-tmux control stream (Python 3.8+)."""
 import base64
 import hashlib
 import json
@@ -24,9 +24,52 @@ EVENTS = {
 CODEX_MANAGEMENT = set('a apply app app-server archive cloud completion debug delete doctor exec-server features help login logout mcp mcp-server plugin remote-control review sandbox unarchive update'.split())
 CODEX_VALUES = set('-c --config -m --model -p --profile -C --cd --remote -a --ask-for-approval -s --sandbox --output-last-message --enable --disable --add-dir -i --image --local-provider --remote-auth-token-env --output-schema --color'.split())
 
+PI_MANAGEMENT = set('install remove uninstall update list config auth mcp'.split())
+PI_VALUES = set('''--agent-dir --provider --model --api-key --system-prompt --append-system-prompt
+    --name -n --session --session-id --fork --session-dir --models --tools -t --exclude-tools -xt
+    --thinking --extension -e --skill --prompt-template --theme --use-theme --mode --tui-mode'''.split())
+PI_EXTENSION = '''export default function (pi) {
+  const context = process.env.CMUX_TMUX_PI_CONTEXT;
+  if (!context) return;
+  const report = async (state) => {
+    try {
+      await pi.exec(helper[0], [...helper.slice(1), context, state], { timeout: 5000 });
+    } catch { /* A missing pane or tmux server must not affect Pi. */ }
+  };
+  pi.on("session_start", () => report("idle"));
+  pi.on("agent_start", () => report("working"));
+  // Older Pi versions lack agent_settled. Don't report idle during retries on newer Pi.
+  pi.on("agent_end", (_event, ctx) => { if (ctx.isIdle()) return report("idle"); });
+  pi.on("agent_settled", () => report("idle"));
+  pi.on("session_shutdown", () => report("clear"));
+}
+'''
+
+
+def pi_session_launch(args):
+    if os.environ.get('CMUX_PI_HOOKS_DISABLED') == '1':
+        return False
+    # Pi strips --agent-dir before dispatching first-argument subcommands.
+    start = 0
+    while args[start:start + 1] == ['--agent-dir']:
+        start += 2
+    if start < len(args) and args[start] in PI_MANAGEMENT:
+        return False
+    options = iter(args)
+    for arg in options:
+        if arg == '--':
+            break
+        if arg in ('-ne', '--no-extensions', '-h', '--help', '-v', '--version', '--list-models', '--export'):
+            return False
+        if arg in PI_VALUES and next(options, None) is None:
+            return False
+    return True
+
 
 def session_launch(agent, args):
     """Skip management/help invocations and explicit hook opt-outs."""
+    if agent == 'pi':
+        return pi_session_launch(args)
     values = CODEX_VALUES if agent == 'codex' else set('--model --settings --permission-mode --output-format --input-format --resume --allowedTools --disallowedTools'.split())
     positional = False
     index = 0
@@ -114,10 +157,17 @@ def launch(agent, args):
         pane = os.environ.get('TMUX_PANE', '')
         socket = os.environ.get('TMUX', '').rsplit(',', 2)[0]
         tmux = shutil.which('tmux')
-        if re.fullmatch(r'%[0-9]+', pane) and socket and tmux and session_launch(agent, args):
+        extension = directory / 'pi-status.ts'
+        if (re.fullmatch(r'%[0-9]+', pane) and socket and tmux and session_launch(agent, args)
+                and (agent != 'pi' or extension.is_file())):
             context = dict(agent=agent, pane=pane, socket=socket, tmux=tmux, owner=uuid.uuid4().hex)
             tmux_call(context, 'set-option', '-p', '-t', pane, '@cmux_agent_owner', context['owner'])
-            if agent == 'codex':
+            if agent == 'pi':
+                # Wait for session_start to display idle; an early Pi exit must not leave a badge.
+                report(context, 'clear')
+                os.environ['CMUX_TMUX_PI_CONTEXT'] = base64.b64encode(json.dumps(context).encode()).decode()
+                injected = ['-e', str(extension)]
+            elif agent == 'codex':
                 injected = ['--enable', 'hooks']
                 # Codex splits a -c key on every '.', even inside quotes, so the
                 # trust entries go in one inline table at hooks.state.
@@ -137,7 +187,8 @@ def launch(agent, args):
                 hooks = {event: [{'hooks': [{'type': 'command', 'command': hook_command(context, state), 'timeout': 5}]}] for event, (_, state) in EVENTS.items()}
                 # Claude merges settings hooks with the user's existing settings.
                 injected = ['--settings', json.dumps({'hooks': hooks})]
-            report(context, 'idle')
+            if agent != 'pi':
+                report(context, 'idle')
     except (OSError, ValueError, subprocess.SubprocessError):
         injected = []
     os.execv(executable, [executable, *injected, *args])
@@ -153,7 +204,11 @@ def install(session, encoded):
     script.chmod(0o600)
     bin_dir = directory / 'bin'
     bin_dir.mkdir(mode=0o700, exist_ok=True)
-    for agent in ('claude', 'codex'):
+    extension = directory / 'pi-status.ts'
+    helper = json.dumps([sys.executable, str(script), '--hook'])
+    extension.write_text('const helper = ' + helper + ';\n' + PI_EXTENSION)
+    extension.chmod(0o600)
+    for agent in ('claude', 'codex', 'pi'):
         shim = bin_dir / agent
         shim.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, str(script), '--launch', agent]) + ' "$@"\n')
         shim.chmod(0o700)
