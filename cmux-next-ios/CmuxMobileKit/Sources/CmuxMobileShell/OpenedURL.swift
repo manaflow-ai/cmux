@@ -1,5 +1,6 @@
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileSurfaces
 import Foundation
 
 /// What a URL the system hands the app opens (`onOpenURL`, a universal link): a Mac's invite for a
@@ -22,6 +23,13 @@ enum OpenedURL: Equatable {
     /// Workspaces stress bench and the performance monitor (`PerfHub`): the link's host and query.
     case devPerf(String, [String: String])
 
+    /// `cmux://surface/...`: a Live Activity's (or widget's) tap, opening what it shows (``SurfaceRoute``).
+    case surface(SurfaceRoute)
+
+    /// `cmux-dev://live-activity?fixture=NAME` (DEBUG and Demo builds only): the Live Activity demo
+    /// steps to a fixture (``MacActivityDemo``): a `MacActivityFixture` name, `all` or `end`.
+    case devLiveActivity(String)
+
     /// What `url` opens; nil when the app opens nothing for it.
     init?(url: URL) {
         #if DEBUG
@@ -41,8 +49,16 @@ enum OpenedURL: Equatable {
             self = .devPerf(host, query)
             return
         }
+        if url.scheme?.lowercased() == DevSwitchCommand.scheme, url.host?.lowercased() == "live-activity",
+           let fixture = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "fixture" })?.value,
+           !fixture.isEmpty {
+            self = .devLiveActivity(fixture)
+            return
+        }
         #endif
-        if let invite = MachineInvite(url: url) {
+        if let route = SurfaceRoute(url: url) {
+            self = .surface(route)
+        } else if let invite = MachineInvite(url: url) {
             self = .machineInvite(invite)
         } else if let link = CmuxLink(url: url) {
             self = .link(link)

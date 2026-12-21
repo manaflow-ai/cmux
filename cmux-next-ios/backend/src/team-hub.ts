@@ -3,6 +3,7 @@ import { primaryProject, type Caller } from "./auth.ts"
 import { ALIVE_WITHIN_MS, macVerdict } from "./connectivity-alerts.ts"
 import type { CachedIce } from "./ice.ts"
 import type { Env } from "./env.ts"
+import type { ActivityPlanEntry, LiveActivityTokens } from "./live-activity.ts"
 import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_PAGE } from "./push.ts"
 import { FREE_MAILBOX_LIMITS, type MailboxLimits } from "./mailbox-limits.ts";
 import { failureLog, mayServeStale, MEMBER_TTL_MS, NON_MEMBER_TTL_MS } from "./membership.ts"
@@ -547,6 +548,11 @@ export class TeamHub extends DurableObject<Env> {
     // Each Mac's standby key (PROTOCOL.md "Starting cmux from a phone"): its public point and the newest
     // `issuedAtMs` a standby socket was opened with (an older one is a replay). Never in the database.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS standby_keys (device_id TEXT PRIMARY KEY, public_key TEXT NOT NULL, last_issued INTEGER NOT NULL, updated_at INTEGER NOT NULL)`)
+    // Each phone's Live Activity push tokens (PROTOCOL.md "Live Activities"): one per Mac whose activity runs, and
+    // the phone's push-to-start token under mac ''. Never in the database: they live as long as an activity.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS live_activity_tokens (phone TEXT NOT NULL, mac TEXT NOT NULL, token TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (phone, mac))`)
+    // The last push-to-start per phone and Mac (`liveActivityPlan`); rows older than the window go.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS live_activity_starts (phone TEXT NOT NULL, mac TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (phone, mac))`)
   }
 
   // ---- RPC from the Worker -------------------------------------------------------------------
@@ -840,6 +846,55 @@ export class TeamHub extends DurableObject<Env> {
     // A removed phone's replies never reach a Mac, and a removed Mac's queue goes with it.
     this.sql.exec(`DELETE FROM mailbox WHERE mac = ? OR from_device = ?`, deviceId, deviceId)
     this.sql.exec(`DELETE FROM mailbox_seq WHERE mac = ? OR from_device = ?`, deviceId, deviceId)
+    // A removed phone's activity tokens, and every phone's token for a removed Mac.
+    this.sql.exec(`DELETE FROM live_activity_tokens WHERE phone = ? OR mac = ?`, deviceId, deviceId)
+    this.sql.exec(`DELETE FROM live_activity_starts WHERE phone = ? OR mac = ?`, deviceId, deviceId)
+  }
+
+  /**
+   * `PUT /v1/devices/:deviceId/push` with `liveActivities` (PROTOCOL.md "Live Activities"): replaces the phone's
+   * activity tokens; null forgets them (`DELETE .../push` too). The route checked the Mac ids are the owner's.
+   */
+  async setLiveActivities(owner: HubOwner, phone: string, tokens: LiveActivityTokens | null): Promise<void> {
+    this.bind(owner)
+    const now = Date.now()
+    this.sql.exec(`DELETE FROM live_activity_tokens WHERE phone = ?`, phone)
+    if (!tokens) return
+    if (tokens.pushToStart) this.sql.exec(`INSERT INTO live_activity_tokens (phone, mac, token, updated_at) VALUES (?, '', ?, ?)`, phone, tokens.pushToStart, now)
+    for (const [mac, token] of Object.entries(tokens.activities))
+      this.sql.exec(`INSERT INTO live_activity_tokens (phone, mac, token, updated_at) VALUES (?, ?, ?, ?)`, phone, mac, token, now)
+  }
+
+  /**
+   * A notify from `mac` (PROTOCOL.md "Live Activities"): per phone, its activity token for the Mac, else its
+   * push-to-start token when `mayStart` and no start for this Mac and phone went in the last `windowMs` (taking
+   * the window now, so two notifies at once start one activity).
+   */
+  async liveActivityPlan(owner: HubOwner, mac: string, phones: ReadonlyArray<{ phone: string; mayStart: boolean }>, windowMs: number): Promise<Array<ActivityPlanEntry>> {
+    this.bind(owner)
+    const now = Date.now()
+    this.sql.exec(`DELETE FROM live_activity_starts WHERE at <= ?`, now - windowMs)
+    const out: Array<ActivityPlanEntry> = []
+    for (const { phone, mayStart } of phones) {
+      const rows = this.sql.exec<{ mac: string; token: string }>(`SELECT mac, token FROM live_activity_tokens WHERE phone = ? AND mac IN (?, '')`, phone, mac).toArray()
+      const activity = rows.find((r) => r.mac === mac)?.token
+      if (activity) {
+        out.push({ phone, activity })
+        continue
+      }
+      const start = rows.find((r) => r.mac === "")?.token
+      if (!mayStart || !start) continue
+      if (this.sql.exec(`SELECT 1 FROM live_activity_starts WHERE phone = ? AND mac = ?`, phone, mac).toArray().length > 0) continue
+      this.sql.exec(`INSERT INTO live_activity_starts (phone, mac, at) VALUES (?, ?, ?)`, phone, mac, now)
+      out.push({ phone, start })
+    }
+    return out
+  }
+
+  /** Forgets activity tokens APNs reported gone (the activity ended, or the token expired). */
+  async dropLiveActivityTokens(owner: HubOwner, tokens: ReadonlyArray<string>): Promise<void> {
+    this.bind(owner)
+    for (const token of tokens) this.sql.exec(`DELETE FROM live_activity_tokens WHERE token = ?`, token)
   }
 
   /**
@@ -871,7 +926,7 @@ export class TeamHub extends DurableObject<Env> {
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
-    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "standby_keys"]) this.sql.exec(`DELETE FROM ${t}`)
+    for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "standby_keys", "live_activity_tokens", "live_activity_starts"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
   }
 

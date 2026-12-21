@@ -6,6 +6,7 @@ import struct CmuxMobileModel.MacPresenceReading
 import struct CmuxMobileModel.ServiceFailureMessage
 import struct CmuxMobileModel.TeamAppearance
 import enum CmuxMobileModel.UserFacingError
+import struct CmuxMobileSurfaces.LiveActivityTokens
 
 /// The `cmux-mobile-api` HTTP surface the app uses (PROTOCOL.md "HTTP").
 public struct LiveAPI: Sendable {
@@ -262,13 +263,27 @@ public struct LiveAPI: Sendable {
         _ = try await call("DELETE", "v1/devices/\(id)")
     }
 
-    /// `PUT /v1/devices/:id/push`: this phone's APNs token and the events it wants.
+    /// `PUT /v1/devices/:id/push`: this phone's APNs token, the events it wants and its Live Activity tokens.
     public func putPush(deviceID: String, token: String, environment: String, topic: String, kinds: [String],
-                        mutedMacs: [String] = [], previews: Bool = true) async throws {
-        // `mutedMacs` and `previews` are API 0.13.0; an older service ignores them.
-        let body: [String: Any] = ["token": token, "environment": environment, "topic": topic, "kinds": kinds,
-                                   "mutedMacs": mutedMacs, "previews": previews]
+                        mutedMacs: [String] = [], previews: Bool = true, liveActivities: LiveActivityTokens? = nil) async throws {
+        let body = Self.pushBody(token: token, environment: environment, topic: topic, kinds: kinds, mutedMacs: mutedMacs,
+                                 previews: previews, liveActivities: liveActivities)
         _ = try await call("PUT", "v1/devices/\(deviceID)/push", body: body)
+    }
+
+    /// The `PUT /v1/devices/:id/push` body. `mutedMacs` and `previews` are API 0.13.0, `liveActivities` 0.22.0
+    /// (PROTOCOL.md "Live Activities": the whole set each time, so an ended activity's token goes); an older
+    /// service ignores them. Nil leaves out `liveActivities`, and the service keeps what it has.
+    static func pushBody(token: String, environment: String, topic: String, kinds: [String], mutedMacs: [String],
+                         previews: Bool, liveActivities: LiveActivityTokens?) -> [String: Any] {
+        var body: [String: Any] = ["token": token, "environment": environment, "topic": topic, "kinds": kinds,
+                                   "mutedMacs": mutedMacs, "previews": previews]
+        if let liveActivities {
+            var tokens: [String: Any] = ["activities": liveActivities.activities]
+            if let start = liveActivities.pushToStart { tokens["pushToStart"] = start }
+            body["liveActivities"] = tokens
+        }
+        return body
     }
 
     /// What the mailbox says about a reply (`GET /v1/devices/:mac/mailbox/:id`).

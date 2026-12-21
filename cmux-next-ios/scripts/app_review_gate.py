@@ -84,6 +84,8 @@ IOS_SOURCE_DIRS = (
     "cmux-next-ios/CmuxMobileKit/Sources",
     "cmux-next-ios/NotificationContent",
     "cmux-next-ios/NotificationService",
+    "cmux-next-ios/LiveActivity",
+    "cmux-next-ios/SurfaceIntents",
     "Packages/iOS/CmuxConversation/Sources",
     # Settings > Plan and the plans screen: the App Store subscriptions.
     "Packages/iOS/CmuxMobileBilling/Sources",
@@ -137,6 +139,7 @@ PRIVACY_MANIFESTS = {
     "cmux-next-ios/App/PrivacyInfo.xcprivacy": None,
     "cmux-next-ios/NotificationContent/PrivacyInfo.xcprivacy": "cmux-next-ios/NotificationContent",
     "cmux-next-ios/NotificationService/PrivacyInfo.xcprivacy": "cmux-next-ios/NotificationService",
+    "cmux-next-ios/LiveActivity/PrivacyInfo.xcprivacy": "cmux-next-ios/LiveActivity",
 }
 # https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api
 REQUIRED_REASON_APIS = {

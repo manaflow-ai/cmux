@@ -756,6 +756,126 @@
         "ko": {"stringUnit": {"state": "translated", "value": "자동은 홈 화면을 따릅니다: 라이트, 다크, 색조 또는 투명. 나머지는 모양을 유지하지만, 색조 또는 투명 홈 화면에서는 모든 아이콘의 스타일이 바뀝니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "「自動」はホーム画面に合わせます：ライト、ダーク、色合い、クリア。ほかのアイコンは見た目を保ちますが、色合いまたはクリアのホーム画面ではすべてのアイコンのスタイルが変わります。"}}
       }
+    },
+    "mobile.settings.liveActivities": {
+      "comment": "Settings > Notifications: the switch for agents' Live Activities on the Lock Screen and in the Dynamic Island.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Activities"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live-Aktivitäten"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activités en direct"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الأنشطة المباشرة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actividades en vivo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "即時動態"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时活动"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실시간 현황"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブアクティビティ"
+          }
+        }
+      }
+    },
+    "mobile.settings.liveActivities.footer": {
+      "comment": "Settings > Notifications: under the Live Activities switch.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents at work and their questions on the Lock Screen and in the Dynamic Island, one for each Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arbeitende Agenten und ihre Fragen auf dem Sperrbildschirm und in der Dynamic Island, eine pro Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les agents au travail et leurs questions sur l’écran verrouillé et dans la Dynamic Island, une par Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الوكلاء أثناء العمل وأسئلتهم على شاشة القفل وفي Dynamic Island، واحد لكل Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los agentes trabajando y sus preguntas en la pantalla bloqueada y en la Dynamic Island, una por cada Mac."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中的代理程式及其問題會顯示在鎖定畫面和動態島，每台 Mac 一個。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作中的代理及其问题显示在锁定屏幕和灵动岛上，每台 Mac 一个。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 중인 에이전트와 질문을 잠금 화면과 Dynamic Island에 Mac마다 하나씩 표시합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業中のエージェントとその質問を、ロック画面とDynamic IslandにMacごとに1つ表示します。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

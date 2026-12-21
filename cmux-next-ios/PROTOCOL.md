@@ -190,7 +190,7 @@ Stack is unavailable, never for a user or team with no such answer and never whe
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
 | `POST /v1/diagnostics/telemetry` | A batch of the phone's telemetry records (0.21.0; "Telemetry" below) → `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?:"export_disabled"\|"telemetry_disabled"}`. Stack bearer optional: without one only a small anonymous batch (20 records, 8 KB) is taken; a bearer that does not verify is `401`. `400` for a bad envelope, `413` `payload_too_large` / `too_many_records`, `429` `rate_limited`, `502 user_unavailable` and `503 dedupe_unavailable` (both retried) |
 | `GET /v1/diagnostics/timeline` | Whether the caller's account records a verbose session timeline (`timeline-v1`; docs/OBSERVABILITY.md "Session timeline") → `200 {granted, why?:"disabled"\|"unverified"\|"not_manaflow"\|"agent_account"}`, decided from the account's verified primary email (exactly `manaflow.ai`), never from the request. `401` without a valid bearer, `502 user_unavailable` when the account cannot be looked up. A `timeline_event` record in a telemetry batch from any other caller is rejected `not_allowed` |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, `live-activity-v1` from 0.22.0 ("Live Activities"), and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -3145,6 +3145,9 @@ both. The app's levels: Only when I'm needed = `question`, `permission`;
 Needed and finished = those and `completed`, `chief`; Everything = all six
 plus `failed` and `terminal`.
 
+API 0.22.0 adds `liveActivities`, the phone's Live Activity tokens (see
+"Live Activities").
+
 ### Terminal agents' questions
 
 A terminal-hosted agent's question (Claude Code AskUserQuestion, Codex
@@ -3202,6 +3205,95 @@ label ...`, questions joined by `\u{0}`). It is pushed once per tab in 30 s,
 though Claude Code fires two hooks for it in either order (PermissionRequest
 carries no `tool_use_id`). The phone answers a notification only while that
 very question is pending on its tab; any other push is answered from the Feed card.
+
+## Live Activities (API 0.22.0, `live-activity-v1`)
+
+One Live Activity per Mac on each phone ("Agents on <Mac>", Lock Screen and
+Dynamic Island; Swift `MacActivityAttributes` in
+`CmuxMobileKit/Sources/CmuxMobileSurfaces/MacActivity.swift`). The app updates
+it while it runs; the Worker updates it by push beside each notify, and can
+start it for an ask. The Worker writes only fixed words and the event's id
+and kind, never agent output, so a sealed notify updates it with nothing of
+the box. Backward compatible: an older phone sends no tokens and gets no
+activity pushes; an older Worker ignores the field.
+
+### Registration (`PUT /v1/devices/:deviceId/push`)
+
+The body adds `liveActivities: {pushToStart?, activities?}` (Swift
+`LiveActivityTokens`):
+
+| Field | Meaning |
+| --- | --- |
+| `pushToStart` | the phone's push-to-start token (iOS 17.2+), hex, 64-512 digits |
+| `activities` | `{<Mac device id>: <hex token>}`, the update token of each Mac's running activity, at most 32 Macs |
+
+- Each PUT carries the whole set: it replaces what the Worker holds for the
+  phone. `liveActivities: null` forgets every token; a PUT without the field
+  keeps them (an older build's PUT). `DELETE .../push` and deleting the phone
+  forget them too, and deleting a Mac forgets every phone's token for it.
+- Tokens and Mac ids are lowercased. A malformed field (a token that is not
+  hex of 64-512 digits, a key that is not a UUID, more than 32 Macs) is `400`
+  and nothing changes. A Mac id that is not one of the caller's Macs in the
+  build space is dropped, not refused (a Mac removed since the phone listed it).
+- The answer's `push` echoes `liveActivities` as stored:
+  `{pushToStart: hex | null, activities: {...}}`. It is absent when the body
+  had no field, or when the tokens could not be stored (the push registration
+  itself still stands).
+- The tokens live in the owner's hub (one per user and build space), not in
+  the database: they last as long as an activity.
+
+### On notify
+
+After the alert pushes of `POST /v1/devices/:macId/notify` (and apart from
+them: nothing here changes the answer or an alert push), each phone the
+alert went to (the same kind, mute, batch and turn-end filtering) gets, for
+any kind but `terminal`:
+
+- an **update** when it holds a token for this Mac, else
+- a **start** when it holds a push-to-start token, the kind is `question` or
+  `permission`, its Show previews is on, and no start for this Mac and phone
+  went in the last 5 minutes (one start per Mac, phone and window).
+
+Headers: `apns-push-type: liveactivity`, `apns-topic: <the registration's
+topic>.push-type.liveactivity`, `apns-priority` 10 for `question`,
+`permission` and `failed`, 5 for the rest, `apns-expiration` the stale date.
+The same key, sandbox or production per registration, signs it.
+
+```json
+{"aps": {"timestamp": 1800000000, "event": "update", "stale-date": 1800003600,
+         "content-state": {"phase": "needsYou", "headline": "An agent needs you", "waiting": 1,
+                           "ask": {"eventID": "p-…", "kind": "question"}, "updatedAt": 1800000000}}}
+```
+
+A start adds `"event": "start"`, `"attributes-type": "MacActivityAttributes"`,
+`"attributes": {"macID": "<Mac device id, lowercase>", "macName": "<Mac>"}` and
+the `alert` iOS requires on a start: the previews-off banner title ("Your agent
+has a question", "Your agent needs permission") and the Mac's name, with no
+sound (the alert push already sounded). An update carries no `alert`.
+
+`content-state` (the `ContentState` keys; dates in Unix seconds, which the app
+tells from 2001-based ones by their size):
+
+| Kind | `phase` | `headline` | Other |
+| --- | --- | --- | --- |
+| `question`, `permission` | `needsYou` | "An agent needs you" | `waiting: 1`, `ask: {eventID, kind}` |
+| `completed` | `done` | "Finished" | `waiting: 0` |
+| `failed` | `failed` | "An agent stopped with an error" | `waiting: 0` |
+| `chief` | `done` | "Chief replied" | `waiting: 0` |
+| `terminal` | no activity push | | |
+
+Every state has `updatedAt`. The headlines are the Swift `Headline` enum's
+words without an agent (`ActivityPlan.swift`; the Worker's copy is
+`backend/src/live-activity.ts`, and a test pins them). `stale-date` is an hour
+after an ask and 30 minutes after an ended turn.
+
+### Pruning
+
+An activity push answered 410, `BadDeviceToken`, `Unregistered`,
+`DeviceTokenNotForTopic` or `ExpiredToken` drops that activity token (the
+activity ended); the phone's push registration stays. A key- or topic-level
+answer drops nothing. The phone sends its set again when ActivityKit hands
+out a new token.
 
 ## Sealed pushes and the reply mailbox (API 0.14.0, `feat-cmux-next-ios-push-fallback`)
 

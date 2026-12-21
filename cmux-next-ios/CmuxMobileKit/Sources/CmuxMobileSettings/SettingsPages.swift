@@ -508,6 +508,16 @@ struct NotificationsPage: View {
                     .accessibilityIdentifier("settings.notifications.macsUnavailable")
                 }
             }
+            Section {
+                Toggle(isOn: $settings.liveActivities) {
+                    SettingsLabel(verbatim: String(localized: "mobile.settings.liveActivities", defaultValue: "Live Activities", bundle: .module))
+                }
+                .accessibilityIdentifier("settings.notifications.liveActivities")
+            } footer: {
+                Text(String(localized: "mobile.settings.liveActivities.footer",
+                            defaultValue: "Agents at work and their questions on the Lock Screen and in the Dynamic Island, one for each Mac.",
+                            bundle: .module))
+            }
         }
         .settingsPage("Notifications")
         .task { await refresh() }
