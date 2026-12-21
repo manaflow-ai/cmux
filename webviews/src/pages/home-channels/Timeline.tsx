@@ -102,7 +102,14 @@ export function Timeline({
   );
   const sized = useMemo(
     () => {
-      const latestMessage = rows.findLastIndex((row) => row.kind === "message");
+      // A reverse loop, not findLastIndex: the webviews lib target is below es2023.
+      let latestMessage = -1;
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        if (rows[index]!.kind === "message") {
+          latestMessage = index;
+          break;
+        }
+      }
       return rows.map((row, index) => ({
         key: row.key,
         estimate: estimate(row),
