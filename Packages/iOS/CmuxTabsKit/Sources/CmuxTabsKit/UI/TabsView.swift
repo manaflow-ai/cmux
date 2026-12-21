@@ -897,12 +897,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if id != activeID {
             context.isInteractive = false
             context.isActivePage = false
-            // Beside the page on screen, the row is not moving and the dock is closed: nothing of
-            // it is drawn, and nothing can bring it on screen before this changes. The dock opens
-            // over stills, so its pages wake once it has opened (`dockPagesAwake`), not in the
-            // frames that open it; any other quick slide wakes them at once.
+            // Beside the page on screen, the row is not moving and the dock is closed, or the page
+            // zooms or the grid shows (`NeighbourPageVisibility`): nothing of it is drawn, and
+            // nothing can bring it on screen before this changes. The dock opens over stills, so
+            // its pages wake once it has opened (`dockPagesAwake`), not in the frames that open
+            // it; any other quick slide wakes them at once.
             let quickSliding = quickSlide.phase != .idle && (quickSlide.phase != .docking || dockPagesAwake)
-            context.isOffScreen = TabsKitDevSwitch.pausesHiddenPages && !chrome.swiping && !quickSliding && stripTapTarget == nil
+            context.isOffScreen = NeighbourPageVisibility.isOffScreen(
+                phase: zoomState.phase, pausesHiddenPages: TabsKitDevSwitch.pausesHiddenPages,
+                rowMoving: chrome.swiping || quickSliding || stripTapTarget != nil)
         }
         return context
     }
