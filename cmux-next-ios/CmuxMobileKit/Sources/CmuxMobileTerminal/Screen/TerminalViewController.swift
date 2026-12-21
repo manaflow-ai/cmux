@@ -367,6 +367,29 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
     private var measureDepth = 0
 
+    #if DEBUG
+    /// `-CmuxMobileTerminalLiveProbe rows|frames`: the scroll probe on a real session, every frame and
+    /// stall to `Documents/live-probe.ndjson` (`frames`: no pixel read per frame). The screen shown last is the one measured.
+    private func startLiveProbeIfAsked() {
+        guard let mode = UserDefaults.standard.string(forKey: "CmuxMobileTerminalLiveProbe"), !mode.isEmpty else { return }
+        let readRows = mode != "frames"
+        if let probe = TerminalScrollProbe.shared {
+            guard probe.live != nil else { return }
+            probe.sample = { [weak self] in self?.scrollProbeSample(readRows: readRows) }
+            probe.note("screen shown")
+            return
+        }
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let probe = TerminalScrollProbe()
+        probe.live = TerminalScrollProbe.LiveLog(url: documents.appendingPathComponent("live-probe.ndjson"))
+        probe.flooding = true
+        probe.sample = { [weak self] in self?.scrollProbeSample(readRows: readRows) }
+        TerminalScrollProbe.shared = probe
+        probe.start()
+        probe.note("live probe on (\(mode)), wall \(Date().timeIntervalSince1970)")
+    }
+    #endif
+
     /// Counts something the screen did, by the page's phase (`TerminalScrollProbe`; nothing without one).
     private func probeCount(_ name: String) {
         guard let probe = TerminalScrollProbe.shared else { return }
@@ -520,6 +543,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             && surface.frame.minY <= legibleTop + 0.5 && surface.frame.maxY < legibleBottom
             && scrollView.contentSize.height - surface.frame.maxY <= CGFloat(sample.spareRows) * cell.height
         sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
+        sample.fingerDown = scrollView.isTracking || scrollView.panGestureRecognizer.numberOfTouches > 0
         sample.rebuilding = rebuild != nil || replayGate.isReplaying || rebuildAwaitsReport
         sample.contentMoved = probeContentMoved
         if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading || scrollView.isTracking {
@@ -1149,6 +1173,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        #if DEBUG
+        startLiveProbeIfAsked()
+        #endif
         registerEdgeEffectScrollView()
         // The first still of a launch finds its image context made (`TerminalPresentedCopy.warm`).
         TerminalPresentedCopy.warm()

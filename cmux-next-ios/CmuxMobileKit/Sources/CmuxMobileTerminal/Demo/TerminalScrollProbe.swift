@@ -44,6 +44,13 @@ import QuartzCore
 ///   (`rebuildsCrossed`). `placed`: how far the line at the top was from where it had been, for
 ///   each rebuild read on both sides (a jump when further than the page moves meanwhile).
 ///
+/// - **A bounce past the oldest row.** `topBounce`: how far UIKit took the page past the first row and
+///   how far below the top of the band the rows were drawn (`TerminalTopBounce`: never the whole band).
+///
+/// - **A real session.** `-CmuxMobileTerminalLiveProbe rows|frames` turns the probe on for the terminal
+///   on screen and writes every frame, stall, timed step, note and rebuild to
+///   `Documents/live-probe.ndjson` as it happens (`LiveLog`).
+///
 /// Counters the screen reports besides (`count`): what it did on the main thread per frame
 /// while a finger or a fling owned the page. `note` keeps a timeline of what the screen did
 /// (a fetch asked, a reset, a replay parsed, a place restored), in the report's `timeline`.
@@ -96,6 +103,10 @@ public final class TerminalScrollProbe {
         public var bandAtEnd = false
         /// UIKit's deceleration moves the page (no finger on it).
         public var decelerating = false
+        /// A finger is on the page.
+        public var fingerDown = false
+        /// How far up the rows are drawn from where UIKit has the page (a bounce past the oldest row).
+        public var topLift: CGFloat = 0
         /// A mirror is being rebuilt and its rows are not placed yet: no row is where its number says.
         public var rebuilding = false
         /// How far rebuilds have moved the content under the page so far (points, summed).
@@ -165,6 +176,9 @@ public final class TerminalScrollProbe {
         var ms = 0.0, bareMs = 0.0, longestBareMs = 0.0, bareRunMs = 0.0
     }
     private var swap = Swap()
+    /// The page past the oldest row: frames, how far UIKit had it and how far the rows were drawn
+    /// from the top of the band a person reads (`TerminalTopBounce`), and that band's height.
+    private var topBounce = (frames: 0, pagePt: 0.0, shownPt: 0.0, bandPt: 0.0)
     private var timeline: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
@@ -292,6 +306,26 @@ public final class TerminalScrollProbe {
 
     public init() {}
 
+    /// A flight recorder for a real session (`-CmuxMobileTerminalLiveProbe`): every display frame, stall,
+    /// timed step, note and rebuild as one line of JSON, in order, appended off the main thread.
+    public final class LiveLog: @unchecked Sendable {
+        private let queue = DispatchQueue(label: "cmuxMobile.terminal.scroll-probe.live", qos: .utility)
+        private let handle: FileHandle?
+        public init(url: URL) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            handle = try? FileHandle(forWritingTo: url)
+        }
+        public func line(_ text: String) {
+            queue.async { [handle] in handle?.write(Data((text + "\n").utf8)) }
+        }
+    }
+    public var live: LiveLog?
+    private var liveCountersAt: CFTimeInterval = 0
+    private func liveQuoted(_ text: String) -> String {
+        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: " ") + "\""
+    }
+
     public func start() {
         guard token == nil else { return }
         startedAt = CACurrentMediaTime()
@@ -332,6 +366,7 @@ public final class TerminalScrollProbe {
 
     /// Something the screen did, for the report's timeline (seconds since the probe started).
     public func note(_ text: String) {
+        if let live { live.line(String(format: "{\"k\":\"note\",\"t\":%.4f,\"text\":%@}", CACurrentMediaTime() - startedAt, liveQuoted(text))) }
         guard timeline.count < 600 else { return }
         timeline.append(String(format: "%.3f %@%@ %@", CACurrentMediaTime() - startedAt, flooding ? "F" : "-", step.isEmpty ? "" : " [\(step)]", text))
     }
@@ -342,6 +377,10 @@ public final class TerminalScrollProbe {
     public func worked(_ name: String, start: CFTimeInterval, end: CFTimeInterval, cpuMs: Double, at: Int, depth: Int = 0,
                        thread: String = "main") {
         let ms = (end - start) * 1000
+        if let live, ms >= (thread == "main" ? 2 : 6), name != "probe-sample" || ms >= 4 {
+            live.line(String(format: "{\"k\":\"work\",\"t\":%.4f,\"name\":%@,\"ms\":%.2f,\"cpu\":%.2f,\"at\":%d,\"depth\":%d,\"thread\":%@}",
+                             start - startedAt, liveQuoted(name), ms, cpuMs, at, depth, liveQuoted(thread)))
+        }
         var entry = work[name] ?? Work(thread: thread)
         entry.count += 1
         entry.totalMs += ms
@@ -367,6 +406,10 @@ public final class TerminalScrollProbe {
     /// still over it went) closes it. One that is never released closes at the next reset, or 3 s on.
     public func rebuild(_ step: String, rows: Int, bytes: Int = 0, how: String = "") {
         let now = CACurrentMediaTime()
+        if let live {
+            live.line(String(format: "{\"k\":\"rebuild\",\"t\":%.4f,\"step\":%@,\"rows\":%d,\"bytes\":%d,\"how\":%@}",
+                             now - startedAt, liveQuoted(step), rows, bytes, liveQuoted(how)))
+        }
         if step == "reset" {
             closeRebuild(at: now)
             guard rebuilds.count < 24 else { return }
@@ -402,6 +445,12 @@ public final class TerminalScrollProbe {
         let now = CACurrentMediaTime()
         let ms = (now - sent) * 1000
         stallMaxMs = max(stallMaxMs, ms)
+        if let live, ms >= 12, sent >= lastStallEnd {
+            let ran = recentWork.filter { $0.end > sent && $0.start < now }.sorted { $0.start < $1.start }
+                .map { String(repeating: ">", count: $0.depth) + String(format: "%@ %.1f", $0.name, ($0.end - $0.start) * 1000) }
+            live.line(String(format: "{\"k\":\"stall\",\"t\":%.4f,\"ms\":%.1f,\"ran\":%@}", sent - startedAt, ms, liveQuoted(ran.joined(separator: ", "))))
+            if ms < Self.stallFloorMs { lastStallEnd = now }
+        }
         // The rebuild the wait was in: the open one, or one that closed inside the wait.
         var rebuild = openRebuild ?? -1
         if rebuild < 0, let closed = closedRebuild, closed.at >= sent { rebuild = closed.index }
@@ -494,6 +543,26 @@ public final class TerminalScrollProbe {
         } else {
             swap.bareRunMs = 0
         }
+        if let live {
+            let now = CACurrentMediaTime()
+            if let sample {
+                let empty = Self.emptyRows(sample)
+                live.line(String(format: "{\"k\":\"f\",\"t\":%.4f,\"ms\":%.2f,\"nom\":%.2f,\"ph\":\"%@\",\"skip\":%d,\"blank\":%d,\"held\":%d,\"replay\":%d,\"rebuild\":%d,\"disp\":%d,\"dispEnd\":%d,\"band\":%d,\"finger\":%d,\"decel\":%d,\"off\":%.1f,\"bottom\":%.1f,\"content\":%.1f,\"legTop\":%.1f,\"legBot\":%.1f,\"surfY\":%.1f,\"top\":%d,\"cell\":%.2f,\"rows\":%d,\"empty\":%d,\"lead\":%d,\"moved\":%.1f,\"lift\":%.1f,\"note\":%@}",
+                                 now - startedAt, frame.interval * 1000, frame.nominal * 1000, sample.phase.rawValue, sample.skip ? 1 : 0,
+                                 sample.blank ? 1 : 0, sample.held ? 1 : 0, sample.replaying ? 1 : 0, sample.rebuilding ? 1 : 0,
+                                 sample.displaced ? 1 : 0, sample.displacedToEnd ? 1 : 0, sample.bandAtEnd ? 1 : 0, sample.fingerDown ? 1 : 0,
+                                 sample.decelerating ? 1 : 0, sample.offsetY, sample.bottomY, sample.contentHeight, sample.legibleTop,
+                                 sample.legibleBottom, sample.surfaceMinY, sample.presentedTop, sample.cellHeight,
+                                 empty?.rows ?? -1, empty?.empty ?? -1, empty?.leading ?? -1, sample.contentMoved, sample.topLift, liveQuoted(sample.note)))
+            } else {
+                live.line(String(format: "{\"k\":\"f\",\"t\":%.4f,\"ms\":%.2f,\"nom\":%.2f,\"ph\":\"none\"}", now - startedAt, frame.interval * 1000, frame.nominal * 1000))
+            }
+            if now - liveCountersAt >= 2 {
+                liveCountersAt = now
+                let all = counters.sorted { $0.key < $1.key }.map { "\(liveQuoted($0.key)):\($0.value)" }.joined(separator: ",")
+                live.line(String(format: "{\"k\":\"counters\",\"t\":%.4f,\"c\":{%@}}", now - startedAt, all))
+            }
+        }
         if tracksTop, let sample { trackFling(sample, seconds: frame.interval) }
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
@@ -501,6 +570,12 @@ public final class TerminalScrollProbe {
             lastOffsetY = nil
             lastCPU = nil
             return
+        }
+        if sample.legibleTop < 0 {
+            topBounce.frames += 1
+            topBounce.pagePt = max(topBounce.pagePt, Double(-sample.legibleTop))
+            topBounce.shownPt = max(topBounce.shownPt, Double(-sample.legibleTop - sample.topLift))
+            topBounce.bandPt = Double(sample.legibleBottom - sample.legibleTop)
         }
         let key = sample.phase.rawValue + (flooding ? "+flood" : "")
         var bucket = buckets[key] ?? Bucket()
@@ -920,6 +995,8 @@ public final class TerminalScrollProbe {
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
                 "rebuilt": rebuilt, "timeline": timeline, "work": workRows, "rebuilds": rebuildRows, "stalls": stallRows,
                 "stallMaxMs": tenth(stallMaxMs), "fling": flung,
+                "topBounce": ["frames": topBounce.frames, "pageMaxPt": tenth(topBounce.pagePt), "shownMaxPt": tenth(topBounce.shownPt),
+                              "bandPt": tenth(topBounce.bandPt)] as [String: Any],
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
                 "followLag": followLagLog]
     }
