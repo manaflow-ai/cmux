@@ -33,6 +33,8 @@ mod agents_doctor;
 #[cfg(unix)]
 mod api_tokens;
 #[cfg(unix)]
+mod staff_flags;
+#[cfg(unix)]
 mod app;
 pub(crate) mod app_action_help;
 #[cfg(unix)]
@@ -78,7 +80,6 @@ mod fs_stranded;
 mod share_requests;
 #[cfg(unix)]
 pub(crate) mod ssh_native;
-// `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
@@ -232,12 +233,10 @@ mod repo_remote;
 pub(crate) mod runnable_link;
 #[cfg(unix)]
 mod safe_mode;
-// Like the other scopes its dispatch is in (`run`, `#[cfg(unix)]`): Unix only.
 #[cfg(unix)]
 mod repro;
 #[cfg(unix)]
 mod sandbox_run;
-// `cmux search QUERY`: sessions, workspaces, scrollback and browser history (cli/search.rs).
 #[cfg(unix)]
 mod search;
 #[cfg(unix)]
@@ -1184,6 +1183,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| automation::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
         .or_else(|| api_tokens::run_if_requested(args))
+        .or_else(|| staff_flags::run_if_requested(args))
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
         .or_else(|| live_code::run_if_requested(args))
