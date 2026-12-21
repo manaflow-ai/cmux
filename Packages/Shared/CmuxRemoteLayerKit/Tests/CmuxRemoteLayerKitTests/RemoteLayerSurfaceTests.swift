@@ -8,8 +8,9 @@ import Testing
 struct RemoteLayerSurfaceTests {
     typealias Message = RemoteLayerMessage
 
-    @Test func oneConnectionHasSeparateWindowsAndKeepsAccessAfterClosing() async throws {
-        guard !NSScreen.screens.isEmpty else { return }
+    /// Needs a display: reports skipped, not passed, on a headless runner.
+    @Test(.enabled("needs a display") { await MainActor.run { !NSScreen.screens.isEmpty } })
+    func oneConnectionHasSeparateWindowsAndKeepsAccessAfterClosing() async throws {
         _ = NSApplication.shared
         var pair: [Int32] = [-1, -1]
         try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
@@ -117,8 +118,8 @@ struct RemoteLayerSurfaceTests {
 extension RemoteLayerSurfaceTests {
     /// Hiding a pane mid tracking loop (a menu open) ends tracking: the loop's end callback cannot reach a dropped
     /// observer, so a pane shown again would keep hover frozen and keys raw (PR #86827 review).
+    /// Headless: an off-screen window and the input state only, no display or real tracking loop.
     @Test func hidingDuringTrackingLoopResetsTracking() {
-        guard !NSScreen.screens.isEmpty else { return }
         _ = NSApplication.shared
         let surface = RemoteLayerSurface(view: NSView())
         surface.pause(false)
