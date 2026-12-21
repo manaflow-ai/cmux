@@ -714,5 +714,118 @@ class WebviewsTypecheckCleanHeadReuseTest(unittest.TestCase):
                         self.assertTrue(s_audit.posts[0][3])
 
 
+
+
+class WebSubareasCleanHeadReuseTest(unittest.TestCase):
+    """Pure-tree `web_subareas.py has <area> || exit 0` steps promote genuine routed passes to diff-free tree keys,
+    refuse react-apps-check-fleet.sh, never cache `not routed` skips, and never falsely evict on audited skips."""
+
+    def test_gate_detection_accepts_pure_tree_subareas_and_refuses_react_apps_fleet(self):
+        pure = ci_steps.Step(
+            name="chat-flow-shift-budget",
+            job="web-browser",
+            run="python3 -I scripts/ci/web_subareas.py has chat_flow || exit 0\nbun test test/chat-flow.test.ts\n",
+        )
+        react_fleet = ci_steps.Step(
+            name="react-apps-check",
+            job="web-browser",
+            run="python3 -I scripts/ci/web_subareas.py has react_apps || exit 0\nbash scripts/ci/react-apps-check-fleet.sh\n",
+        )
+        self.assertTrue(ci_steps._uses_web_subareas_gate(pure))
+        self.assertTrue(ci_steps._clean_head_tree_candidate(pure))
+        self.assertFalse(ci_steps._uses_web_subareas_gate(react_fleet))
+        self.assertFalse(ci_steps._clean_head_tree_candidate(react_fleet))
+
+    def test_not_routed_skip_never_caches_nor_evicts_while_routed_pass_reuses_across_diffs(self):
+        # Use a single step.run driven by TEST_SUBAREA_MODE so all 5 cases share the exact same step_key.
+        shared_run = (
+            "# python3 -I scripts/ci/web_subareas.py has chat_flow || exit 0\n"
+            'if [ "${TEST_SUBAREA_MODE:-pass}" = skip ]; then\n'
+            "  echo 'web subarea chat_flow: not routed by 2 changed paths'\n"
+            "  exit 0\n"
+            "fi\n"
+            "echo 'web subarea chat_flow: routed by 1 changed paths'\n"
+            '[ "${TEST_SUBAREA_MODE:-pass}" = fail ] && exit 1\n'
+            "exit 0\n"
+        )
+        files = [("webviews/src/chat.tsx", "100644", "a" * 40), ("docs/readme.md", "100644", "b" * 40)]
+        step = ci_steps.Step(
+            name="chat-flow-shift-budget",
+            job="web-browser",
+            run=shared_run,
+            inputs=("webviews/**",),
+        )
+        tbl = ci_steps.Table(steps={step.name: step}, setup={}, tools={}, jobs=("web-browser",))
+
+        class MemStore:
+            write = True
+            write_down = False
+            shadow = False
+            nodiff_reuse = True
+            clean_reuse = True
+            error = ""
+            url = "https://mem.test"
+            stored = 0
+
+            def __init__(self):
+                self.entries = {}
+                self.posts = []
+
+            def lookup(self, key, step, audit=False):
+                return self.entries.get((step, key))
+
+            def post(self, key, step, status, seconds, audit=False):
+                self.posts.append((step, key, status, audit))
+                if status == "pass":
+                    self.entries[(step, key)] = {"run_url": "https://run/1", "runner": "r1", "seconds": seconds}
+                    self.stored += 1
+                elif status == "fail":
+                    self.entries.pop((step, key), None)
+
+        store = MemStore()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with unittest.mock.patch.object(ci_steps, "tracked_files", return_value=files), \
+                    unittest.mock.patch.object(ci_steps, "head_tree", return_value="t" * 40), \
+                    unittest.mock.patch.object(ci_steps, "job_blocks", return_value={}):
+                # 1. Unrouted skip MUST NOT write a fake pass!
+                with unittest.mock.patch.dict(os.environ, {"CI_STEP_AUDIT_PERCENT": "0", "TEST_SUBAREA_MODE": "skip"}):
+                    rc = ci_steps.run_job(tbl, "web-browser", ["webviews/src/chat.tsx"], root=root, store=store, out=io.StringIO())
+                self.assertEqual(rc, 0)
+                self.assertEqual(store.posts, [])
+
+                # 2. Genuine routed pass writes under the diff-free tree key!
+                with unittest.mock.patch.dict(os.environ, {"CI_STEP_AUDIT_PERCENT": "0", "TEST_SUBAREA_MODE": "pass"}):
+                    rc2 = ci_steps.run_job(tbl, "web-browser", ["webviews/src/chat.tsx"], root=root, store=store, out=io.StringIO())
+                self.assertEqual(rc2, 0)
+                self.assertEqual(len(store.posts), 1)
+                self.assertEqual(store.posts[0][2], "pass")
+
+                # 3. Different PR diff on the same tree gets instant cache HIT!
+                out3 = io.StringIO()
+                with unittest.mock.patch.dict(os.environ, {"CI_STEP_AUDIT_PERCENT": "0", "TEST_SUBAREA_MODE": "pass"}):
+                    rc3 = ci_steps.run_job(tbl, "web-browser", ["webviews/src/chat.tsx", "docs/readme.md"], root=root, store=store, out=out3)
+                self.assertEqual(rc3, 0)
+                self.assertIn("Reused:", out3.getvalue())
+                self.assertEqual(len(store.posts), 1)
+
+                # 4. Audited unrouted skip does NOT falsely evict the genuine stored pass!
+                with unittest.mock.patch.dict(os.environ, {"TEST_SUBAREA_MODE": "skip"}), \
+                        unittest.mock.patch.object(ci_steps, "audited", return_value=True):
+                    rc4 = ci_steps.run_job(tbl, "web-browser", ["webviews/src/chat.tsx"], root=root, store=store, out=io.StringIO())
+                self.assertEqual(rc4, 0)
+                self.assertEqual(len(store.posts), 1)
+                self.assertEqual(len(store.entries), 1)
+
+                # 5. Audited routed FAILURE DOES evict the stored key!
+                with unittest.mock.patch.dict(os.environ, {"TEST_SUBAREA_MODE": "fail"}), \
+                        unittest.mock.patch.object(ci_steps, "audited", return_value=True):
+                    rc5 = ci_steps.run_job(tbl, "web-browser", ["webviews/src/chat.tsx"], root=root, store=store, out=io.StringIO())
+                self.assertEqual(rc5, 1)
+                self.assertEqual(store.posts[-1][2], "fail")
+                self.assertTrue(store.posts[-1][3])
+                self.assertEqual(store.entries, {})
+
+
 if __name__ == "__main__":
     unittest.main()

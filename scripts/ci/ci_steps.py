@@ -748,6 +748,7 @@ _DIFF_READ_MARKERS = (
     "shell_guards_reading_changes.py",
     "acpmux_protocol_ir_gate.py",
     "test_ci_owned_pool_sources.py",
+    "react-apps-check-fleet.sh",
     "git diff",
 )
 
@@ -783,10 +784,32 @@ def _new_red_only_tree_candidate(step: Step) -> bool:
     return uses_new_red_only(step) and not any(marker in step.run for marker in _DIFF_READ_MARKERS)
 
 
+# Pure-tree steps gated by `python3 -I scripts/ci/web_subareas.py has <subarea> || exit 0`:
+# when the diff does not touch <subarea>, web_subareas.py prints `web subarea <subarea>: not routed by N changed paths`
+# and exits 1 (short-circuiting to exit 0 without running tests). Those unrun skips are marked `Result.not_routed=True`
+# and NEVER stored as passes (nor counted as false-hit evictions on audit), while a full routed pass depends only on the
+# head tree (e.g. agent-pane-real-acpmux, chat-flow-shift-budget, web-tests-1..4, web-production-build, web-instant-navigation).
+_WEB_SUBAREAS_HAS_RE = re.compile(r"web_subareas\.py\s+has\s+([a-z0-9_]+)\s*\|\|\s*exit\s+0")
+_WEB_SUBAREAS_NOT_ROUTED_RE = re.compile(r"^web subarea [a-z0-9_]+: not routed by \d+ changed paths$", re.M)
+
+
+def _uses_web_subareas_gate(step: Step) -> bool:
+    """Whether STEP short-circuits via `web_subareas.py has <subarea> || exit 0` and otherwise runs a pure-tree
+    check with no diff/base reads (excludes react-apps-check-fleet.sh via _DIFF_READ_MARKERS)."""
+    return bool(_WEB_SUBAREAS_HAS_RE.search(step.run)) and not any(
+        marker in step.run for marker in _DIFF_READ_MARKERS
+    )
+
+
 def _clean_head_tree_candidate(step: Step) -> bool:
-    """A base-fallback step whose clean head pass (CI_NEW_RED_ONLY_EXCUSED_FILE empty) depends only on the head
-    tree: pure-tree new_red_only.sh steps and fast_gate_webviews_checks.py --only typecheck."""
-    return _new_red_only_tree_candidate(step) or _uses_webviews_typecheck_gate(step)
+    """A diff-gated or base-fallback step whose genuine full-tree pass depends only on the head tree:
+    pure-tree new_red_only.sh steps, fast_gate_webviews_checks.py --only typecheck, and pure-tree
+    web_subareas.py has <subarea> || exit 0 steps."""
+    return (
+        _new_red_only_tree_candidate(step)
+        or _uses_webviews_typecheck_gate(step)
+        or _uses_web_subareas_gate(step)
+    )
 
 
 @dataclass
@@ -798,6 +821,7 @@ class Result:
     reused: str = ""  # the run whose pass this step reused; empty when it ran
     skipped: bool = False  # an alone step not started, or a remote one stopped: a blocking step had failed
     excused: bool = False  # True when new_red_only.sh excused a head failure against HEAD^1
+    not_routed: bool = False  # True when web_subareas.py has <area> || exit 0 skipped without running tests
 
     @property
     def ok(self) -> bool:
@@ -1732,7 +1756,7 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
                                 else f"it failed again (exit {second.code})"), flush=True)
     return Result(step, second.code, result.seconds + second.seconds,
                   f"{result.output}\n[infra retry: {p.name}]\n{second.output}",
-                  skipped=second.skipped, excused=second.excused)
+                  skipped=second.skipped, excused=second.excused, not_routed=second.not_routed)
 
 
 def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
@@ -1786,14 +1810,19 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
             excused = os.path.getsize(excused_path) > 0
         except OSError:
             excused = False
-        if not excused and _uses_webviews_typecheck_gate(step) and any(m in out for m in _WEBVIEWS_EXCUSED_OUTPUT_MARKERS):
+        if not excused and _uses_webviews_typecheck_gate(step) and any(m in (out or "") for m in _WEBVIEWS_EXCUSED_OUTPUT_MARKERS):
             excused = True
+        not_routed = (
+            code == 0
+            and _uses_web_subareas_gate(step)
+            and bool(_WEB_SUBAREAS_NOT_ROUTED_RE.search(out or ""))
+        )
     finally:
         try:
             os.unlink(excused_path)
         except OSError:
             pass
-    return Result(step, code, time.monotonic() - start, out or "", excused=excused)
+    return Result(step, code, time.monotonic() - start, out or "", excused=excused, not_routed=not_routed)
 
 
 def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
@@ -1990,7 +2019,7 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
     posts: list[tuple[str, str, str, float, bool]] = []
     for r in results:
         rec = records.get(r.step.name)
-        if rec is None or r.reused or r.skipped or r.code is None:
+        if rec is None or r.reused or r.skipped or r.not_routed or r.code is None:
             continue
         clean_pass = r.ok and not r.excused
         row = {"step": r.step.name, "full_key": rec["key"], "full_hit": rec["hit"], "actual": "pass" if r.ok else "fail",
@@ -2335,7 +2364,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
         posts: list[tuple[str, str, str, float, bool]] = []
         for r in results:
             key = keys.get(r.step.name)
-            if not key or r.reused or r.skipped or r.code is None:
+            if not key or r.reused or r.skipped or r.not_routed or r.code is None:
                 continue
             if r.ok and not r.excused:
                 posts.append((key, r.step.name, "pass", r.seconds, r.step.name in audit))
