@@ -83,16 +83,26 @@ extension SidebarMetalList {
         return view
     }
 
-    /// Lays out and displays `view` and every layer under it, so its layers hold what it shows now.
+    /// Lays out and displays `view` and every layer under it, so its layers hold what it shows now. A shown subview that
+    /// AppKit has not given a layer yet (it makes them lazily) gets one, so it displays and compiles as the others do;
+    /// the walk follows the views too (`SidebarMetalLayerCompiler.children(of:)`), as AppKit adds their layers lazily.
     static func settle(_ view: NSView) {
         view.layoutSubtreeIfNeeded()
+        giveLayers(under: view)
         view.displayIfNeeded()
         guard let layer = view.layer else { return }
         var pending = [layer]
         while let next = pending.popLast() {
             next.layoutIfNeeded()
             next.displayIfNeeded()
-            pending.append(contentsOf: next.sublayers ?? [])
+            pending.append(contentsOf: SidebarMetalLayerCompiler.children(of: next))
+        }
+    }
+
+    private static func giveLayers(under view: NSView) {
+        for subview in view.subviews where !subview.isHidden {
+            if subview.layer == nil { subview.wantsLayer = true }
+            giveLayers(under: subview)
         }
     }
 }

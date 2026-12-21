@@ -33,7 +33,7 @@ struct SidebarMetalLayerCompiler {
     mutating func compile(_ row: NSView, into builder: inout ListDisplayBuilder) {
         guard let layer = row.layer else { return }
         let frame = CGRect(origin: origin, size: row.bounds.size)
-        visit(layer, row: row, frame: frame, topDown: Self.rendersTopDown(layer), opacity: 1, tag: nil, into: &builder)
+        visit(layer, row: row, frame: frame, topDown: row.isFlipped, opacity: 1, tag: nil, into: &builder)
     }
 
     // MARK: Walk
@@ -62,19 +62,24 @@ struct SidebarMetalLayerCompiler {
         }
         // A bar clipped round by its layer (a group's rail, `GroupLineView`): one rounded rectangle.
         if let bar = Self.roundedBar(layer) {
-            emitFill(layer, frame: frame, opacity: alpha, tag: tag, into: &b)
+            emitFill(layer, frame: frame, topDown: topDown, opacity: alpha, tag: tag, into: &b)
             rects += 1
             b.rect(frame, fill: bar, radius: min(layer.cornerRadius, min(frame.width, frame.height) / 2),
-                   corners: Self.corners(layer.maskedCorners, topDown: Self.rendersTopDown(layer)), opacity: alpha,
+                   corners: Self.corners(layer.maskedCorners, topDown: topDown), opacity: alpha,
                    tag: tag ?? .none)
             return
         }
         if Self.drawsPixels(layer) || (layer.mask != nil && Self.fade(of: layer, frame: frame) == nil) {
             emitPicture(layer, view: view, row: row, frame: frame, topDown: topDown, opacity: alpha, tag: tag, into: &b)
+            // `render(in:)` draws the layer's sublayers only: the subviews whose layers AppKit has not added draw on top.
+            let detached = Self.detachedSubviewLayers(of: layer)
+            if !detached.isEmpty {
+                visit(detached, of: layer, row: row, frame: frame, topDown: topDown, opacity: alpha, tag: tag, into: &b)
+            }
             return
         }
-        emitFill(layer, frame: frame, opacity: alpha, tag: tag, into: &b)
-        let children = (layer.sublayers ?? []).filter { $0 !== layer.mask }
+        emitFill(layer, frame: frame, topDown: topDown, opacity: alpha, tag: tag, into: &b)
+        let children = Self.children(of: layer)
         guard !children.isEmpty else { return }
         if let fade = Self.fade(of: layer, frame: frame) {
             b.clip(fade.clip, fadeTrailing: fade.trailing, fadeLeading: fade.leading) { b in
@@ -95,7 +100,7 @@ struct SidebarMetalLayerCompiler {
         for child in children {
             guard let childFrame = self.frame(of: child, in: layer, parentFrame: frame, row: row, topDown: topDown)
             else { continue }
-            visit(child, row: row, frame: childFrame, topDown: topDown != child.isGeometryFlipped, opacity: opacity,
+            visit(child, row: row, frame: childFrame, topDown: Self.topDown(of: child, under: topDown), opacity: opacity,
                   tag: tag, into: &b)
         }
     }
@@ -116,14 +121,14 @@ struct SidebarMetalLayerCompiler {
 
     // MARK: Rectangles
 
-    private mutating func emitFill(_ layer: CALayer, frame: CGRect, opacity: CGFloat, tag: ListTag?,
+    private mutating func emitFill(_ layer: CALayer, frame: CGRect, topDown: Bool, opacity: CGFloat, tag: ListTag?,
                                    into b: inout ListDisplayBuilder) {
         let fill = layer.backgroundColor.map(ListColor.init(cgColor:))
         let stroke = layer.borderWidth > 0 ? layer.borderColor.map { ListStroke(width: layer.borderWidth, color: ListColor(cgColor: $0)) } : nil
         guard (fill?.a ?? 0) > 0.001 || stroke != nil else { return }
         rects += 1
         b.rect(frame, fill: fill ?? .clear, radius: min(layer.cornerRadius, min(frame.width, frame.height) / 2),
-               corners: Self.corners(layer.maskedCorners, topDown: Self.rendersTopDown(layer)), stroke: stroke,
+               corners: Self.corners(layer.maskedCorners, topDown: topDown), stroke: stroke,
                opacity: opacity, tag: tag ?? .none)
     }
 
@@ -184,7 +189,7 @@ struct SidebarMetalLayerCompiler {
                 if let spin = next.animation(forKey: key) as? CABasicAnimation, spin.keyPath?.contains("rotation") == true,
                    spin.repeatCount > 1_000 || spin.repeatDuration > 1_000 { return (next, spin) }
             }
-            pending.append(contentsOf: next.sublayers ?? [])
+            pending.append(contentsOf: children(of: next))
         }
         return nil
     }
@@ -198,7 +203,7 @@ struct SidebarMetalLayerCompiler {
                 return ListColor(cgColor: color)
             }
             if let color = next.backgroundColor, color.alpha > 0 { return ListColor(cgColor: color) }
-            pending.append(contentsOf: next.sublayers ?? [])
+            pending.append(contentsOf: children(of: next))
         }
         return nil
     }
@@ -275,15 +280,30 @@ struct SidebarMetalLayerCompiler {
         }
     }
 
-    /// Whether `layer`'s space runs top-down on screen (the flags of it and every layer above it combine; the window's
-    /// root space runs bottom-up), as ``GlyphMask`` places glyphs.
-    static func rendersTopDown(_ layer: CALayer) -> Bool {
-        var flipped = false
-        var node: CALayer? = layer
-        while let current = node {
-            if current.isGeometryFlipped { flipped.toggle() }
-            node = current.superlayer
+    /// Whether `child`'s space runs top-down on screen, under a parent whose space does when `parentTopDown`: a view's
+    /// layer runs as its view's space (AppKit flips it to match, whether or not it is in its superview's layer yet), a
+    /// plain sublayer flips its parent's when its geometry is flipped.
+    static func topDown(of child: CALayer, under parentTopDown: Bool) -> Bool {
+        if let view = child.delegate as? NSView { return view.isFlipped }
+        return parentTopDown != child.isGeometryFlipped
+    }
+
+    // MARK: Children
+
+    /// `layer`'s children in draw order: its own sublayers (but its mask), then the layer of each of its view's subviews
+    /// that AppKit has not added to them. AppKit adds a subview's layer to its superview's lazily, so a row laid out and
+    /// displayed in a window can hold subviews whose layers stand alone (the title, the status indicator): the views,
+    /// not `sublayers` alone, say what a view's layer shows.
+    static func children(of layer: CALayer) -> [CALayer] {
+        (layer.sublayers ?? []).filter { $0 !== layer.mask } + detachedSubviewLayers(of: layer)
+    }
+
+    /// The layers of `layer`'s view's subviews that are not among `layer`'s sublayers, in subview order.
+    static func detachedSubviewLayers(of layer: CALayer) -> [CALayer] {
+        guard let view = layer.delegate as? NSView, !view.subviews.isEmpty else { return [] }
+        return view.subviews.compactMap { subview in
+            guard let sublayer = subview.layer, sublayer.superlayer !== layer else { return nil }
+            return sublayer
         }
-        return flipped
     }
 }
