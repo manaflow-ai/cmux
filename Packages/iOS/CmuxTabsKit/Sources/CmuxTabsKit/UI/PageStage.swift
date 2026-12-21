@@ -41,6 +41,7 @@ final class PageStage {
     private var flightKeyBegin = 0.0
     private var follow: CGPoint = .zero
     private var lastFrame: PageFrame = .empty
+    private var background: UIColor = .clear
     #if DEBUG
     /// Media time the running flight's first frame reached the render server (frame logs).
     private(set) var committedAt: Double?
@@ -58,11 +59,29 @@ final class PageStage {
 
     // MARK: SwiftUI's side
 
-    /// The island's content and the screen's wish for the page, from the screen's body.
-    func update(content: AnyView, glyph: AnyView, background: UIColor, placement: Placement, scroll: GridScrollTracker,
-                transaction: Transaction) {
-        controller.setContent(content, glyph: glyph, transaction: transaction)
-        view.clipInner.backgroundColor = background
+    /// One live page of the row (the active tab's, a strip neighbour's, a page kept unseen while
+    /// a card lands in its place), each in a hosting controller of its own (`PageStageController`).
+    struct PageSlot {
+        var id: AnyHashable
+        var content: AnyView
+        /// Its place in the row, from the active page.
+        var x: CGFloat
+        /// Drawn (a page kept unseen under a landing card is not).
+        var shown: Bool
+        /// The page that takes touches and is read by accessibility.
+        var active: Bool
+    }
+
+    /// The island's pages and the screen's wish for the page, from the screen's body. A page that
+    /// leaves the row leaves the window at once; one the row may bring back (`keep`: the active
+    /// page's strip neighbours) is kept out of the window as it was, the rest are let go.
+    func update(pages: [PageSlot], keep: Set<AnyHashable>, glyph: AnyView, background: UIColor, placement: Placement,
+                scroll: GridScrollTracker, transaction: Transaction) {
+        controller.setPages(pages, keep: keep, transaction: transaction)
+        controller.setGlyph(glyph)
+        self.background = background
+        view.pageBackdrop.backgroundColor = background
+        view.clipInner.backgroundColor = lastFrame.spread > 0 ? .clear : background
         if self.scroll !== scroll {
             self.scroll = scroll
             scroll.onOriginChange = { [weak self] origin in self?.gridScrolled(origin) }
@@ -291,6 +310,10 @@ final class PageStage {
         v.clipOuter.layer.cornerRadius = wide ? 0 : f.radius
         v.clipInner.bounds = CGRect(origin: .zero, size: clip.size)
         v.clipInner.layer.cornerRadius = wide ? 0 : f.leadingRadius
+        // The clip's own fill shows where a card's content is offset up (its bottom); a row of
+        // live pages is filled by each page (and the active page's backdrop), never across the
+        // strip, where the neighbours' stills show through while they mount.
+        v.clipInner.backgroundColor = wide ? .clear : background
         v.pageView.center = CGPoint(x: f.pageOrigin.x + (wide ? f.spread : 0), y: f.pageOrigin.y)
         v.pageView.transform = CGAffineTransform(scaleX: f.scale, y: f.scale)
         let shadow = PageStageView.shadowFrame(f.rect)
@@ -328,53 +351,90 @@ extension PageFrame {
                                  closeOpacity: 0, fadeAlphas: [1, 1])
 }
 
-/// The island's view controller: the stage's views, and the hosting controllers of the live pages
-/// and of the card's close glyph, as its children.
+/// The island's view controller: the stage's views, a hosting controller per live page, and the
+/// card's close glyph's, as its children.
 @MainActor
 final class PageStageController: UIViewController {
     let stageView = PageStageView()
-    private var host: UIHostingController<AnyView>?
+    /// The live pages' hosts, by tab; a host out of the window (its page left the row) is kept
+    /// only while its tab is in `keep`.
+    private var hosts: [AnyHashable: UIHostingController<AnyView>] = [:]
+    private var plan = PageHosts<AnyHashable>()
     private var glyphHost: UIHostingController<AnyView>?
     weak var stage: PageStage?
 
     override func loadView() { view = stageView }
 
-    func setContent(_ content: AnyView, glyph: AnyView, transaction: Transaction) {
-        if let host {
-            if transaction.animation != nil, !transaction.disablesAnimations {
-                // The landing's dissolve (`LandingPage`) runs in the pages' own update.
-                withTransaction(transaction) {
-                    host.rootView = content
-                    host.view.setNeedsLayout()
-                    host.view.layoutIfNeeded()
+    /// Tabs with a host now, in and out of the window (tests and probes).
+    var hostedPageIDs: Set<AnyHashable> { Set(hosts.keys) }
+    /// Tabs whose page is in the window now.
+    var attachedPageIDs: Set<AnyHashable> { Set(hosts.filter { $0.value.view.superview != nil }.keys) }
+
+    func setPages(_ pages: [PageStage.PageSlot], keep: Set<AnyHashable>, transaction: Transaction) {
+        let change = plan.update(row: pages.map(\.id), keep: keep)
+        for id in change.detach { if let host = hosts[id] { detach(host) } }
+        for id in change.drop { hosts[id] = nil }
+        let animated = transaction.animation != nil && !transaction.disablesAnimations
+        var frames: [(UIView, CGFloat)] = []
+        for page in pages {
+            let host: UIHostingController<AnyView>
+            if let existing = hosts[page.id] {
+                host = existing
+                if animated {
+                    // The landing's dissolve (`LandingPage`) runs in the page's own update.
+                    withTransaction(transaction) {
+                        host.rootView = page.content
+                        host.view.setNeedsLayout()
+                        host.view.layoutIfNeeded()
+                    }
+                } else {
+                    host.rootView = page.content
                 }
             } else {
-                host.rootView = content
+                host = UIHostingController(rootView: page.content)
+                host.safeAreaRegions = []
+                host.sizingOptions = []
+                host.view.backgroundColor = .clear
+                hosts[page.id] = host
             }
-        } else {
-            let h = UIHostingController(rootView: content)
-            h.safeAreaRegions = []
-            h.sizingOptions = []
-            h.view.backgroundColor = .clear
-            addChild(h)
-            stageView.pageView.addSubview(h.view)
-            h.didMove(toParent: self)
-            host = h
-            stageView.hostedPage = h.view
+            if host.view.superview == nil { attach(host) }
+            host.view.alpha = page.shown ? 1 : 0
+            host.view.isUserInteractionEnabled = page.active
+            host.view.accessibilityElementsHidden = !page.active
+            frames.append((host.view, page.x))
         }
+        // The row's order is the list's (the active page under a page kept unseen above it).
+        for (v, _) in frames { stageView.pageView.bringSubviewToFront(v) }
+        stageView.pageFrames = frames
+    }
+
+    func setGlyph(_ glyph: AnyView) {
         if let glyphHost {
             glyphHost.rootView = glyph
-        } else {
-            let g = UIHostingController(rootView: glyph)
-            g.safeAreaRegions = []
-            g.view.backgroundColor = .clear
-            g.view.isUserInteractionEnabled = false
-            addChild(g)
-            stageView.closeView.addSubview(g.view)
-            g.didMove(toParent: self)
-            glyphHost = g
-            stageView.hostedGlyph = g.view
+            return
         }
+        let g = UIHostingController(rootView: glyph)
+        g.safeAreaRegions = []
+        g.view.backgroundColor = .clear
+        g.view.isUserInteractionEnabled = false
+        addChild(g)
+        stageView.closeView.addSubview(g.view)
+        g.didMove(toParent: self)
+        glyphHost = g
+        stageView.hostedGlyph = g.view
+    }
+
+    private func attach(_ host: UIHostingController<AnyView>) {
+        addChild(host)
+        stageView.pageView.addSubview(host.view)
+        host.didMove(toParent: self)
+    }
+
+    /// Out of the window: nothing of the page lays out, draws or is committed while it is away.
+    private func detach(_ host: UIHostingController<AnyView>) {
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
     }
 }
 
@@ -393,7 +453,10 @@ final class PageStageView: UIView {
     let fade = CAGradientLayer()
     var closeSize: CGFloat = 30 { didSet { setNeedsLayout() } }
     var pageSize: CGSize = .zero { didSet { if pageSize != oldValue { setNeedsLayout() } } }
-    var hostedPage: UIView? { didSet { setNeedsLayout() } }
+    /// The live pages' views and their places in the row (`PageStageController.setPages`).
+    var pageFrames: [(UIView, CGFloat)] = [] { didSet { setNeedsLayout() } }
+    /// The active page's fill, under the row (the page background the pages draw on).
+    let pageBackdrop = UIView()
     var hostedGlyph: UIView? { didSet { setNeedsLayout() } }
     var fadeLocations: [CGFloat] = [0, 1] { didSet { fade.locations = fadeLocations.map { NSNumber(value: Double($0)) } } }
     var shadowRadius: CGFloat = -1
@@ -413,6 +476,8 @@ final class PageStageView: UIView {
         followView.addSubview(clipOuter)
         clipOuter.addSubview(clipInner)
         clipInner.addSubview(pageView)
+        pageView.addSubview(pageBackdrop)
+        pageBackdrop.isUserInteractionEnabled = false
         followView.addSubview(closeView)
         clipOuter.clipsToBounds = true
         clipInner.clipsToBounds = true
@@ -437,10 +502,11 @@ final class PageStageView: UIView {
         CATransaction.setDisableActions(true)
         fade.frame = bounds
         CATransaction.commit()
-        if let hostedPage {
-            let size = pageSize == .zero ? bounds.size : pageSize
-            pageView.bounds = CGRect(origin: .zero, size: size)
-            hostedPage.frame = CGRect(origin: .zero, size: size)
+        let size = pageSize == .zero ? bounds.size : pageSize
+        pageView.bounds = CGRect(origin: .zero, size: size)
+        pageBackdrop.frame = CGRect(origin: .zero, size: size)
+        for (v, x) in pageFrames {
+            v.frame = CGRect(x: x, y: 0, width: size.width, height: size.height)
         }
         closeView.bounds = CGRect(x: 0, y: 0, width: closeSize, height: closeSize)
         hostedGlyph?.frame = CGRect(x: 0, y: 0, width: closeSize, height: closeSize)
@@ -481,7 +547,9 @@ final class PageStageView: UIView {
 struct PageIsland: UIViewControllerRepresentable {
     let stage: PageStage
     let placement: PageStage.Placement
-    let content: AnyView
+    let pages: [PageStage.PageSlot]
+    /// Tabs whose page may come back to the row (`PageStage.update`).
+    let keep: Set<AnyHashable>
     let glyph: AnyView
     let background: Color
     let size: CGSize
@@ -508,7 +576,12 @@ struct PageIsland: UIViewControllerRepresentable {
         if v.fadeLocations != fadeLocations { v.fadeLocations = fadeLocations }
         v.setShadow(radius: cardRadius, scale: env.displayScale)
         let traits = UITraitCollection(userInterfaceStyle: env.colorScheme == .dark ? .dark : .light)
-        stage.update(content: AnyView(content.environment(\.self, env)), glyph: AnyView(glyph.environment(\.self, env)),
+        let pages = pages.map { page in
+            var p = page
+            p.content = AnyView(page.content.environment(\.self, env))
+            return p
+        }
+        stage.update(pages: pages, keep: keep, glyph: AnyView(glyph.environment(\.self, env)),
                      background: UIColor(background).resolvedColor(with: traits), placement: placement, scroll: scroll,
                      transaction: context.transaction)
     }

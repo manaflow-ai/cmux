@@ -951,9 +951,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // The live pages are built here, between the zoom's frames; where they are drawn is the
         // frame's (`placedPage`, read in a `ZoomFrameReader`), so a frame of the zoom moves them
         // without running this body or theirs.
-        let rows = pageRows(phase: phase)
+        let pages = pageSlots(phase: phase)
+        let keep = pageKeepIDs
         ZoomFrameReader(zoom: zoomDriver) { zoom in
-            placedPage(rows, zoom: zoom, phase: phase, asCard: asCard)
+            placedPage(pages, keep: keep, zoom: zoom, phase: phase, asCard: asCard)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         // Hidden under its lifted long-press preview too.
@@ -971,11 +972,31 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     /// The page layer's pages: the active tab's, and with the paged strip the live pages beside it
-    /// (`livePageTabs`), each at its own place in the row: one view per tab, kept as the active tab
-    /// changes, so landing on a page moves nothing in it.
-    @ViewBuilder private func pageRows(phase: TabZoomState.Phase) -> some View {
-        ForEach(pageLayerTabs, id: \.viewID) { tab in
-            let isActive = tab.id == activeID
+    /// (`livePageTabs`), each at its own place in the row: one host per tab in the stage
+    /// (`PageStageController`), kept as the active tab changes, so landing on a page moves nothing
+    /// in it. A page that leaves the row (a neighbour while the page zooms or the grid shows) is
+    /// out of the window until it comes back, not a mounted view told to pause.
+    private func pageSlots(phase: TabZoomState.Phase) -> [PageStage.PageSlot] {
+        pageLayerTabs.map { tab in
+            PageStage.PageSlot(id: AnyHashable(tab.viewID), content: AnyView(pageContent(tab, phase: phase)), x: livePageX(tab.id),
+                               // The page kept until the zoom lands (`LandingPage.departing`) is not drawn.
+                               shown: !landingPage.keepsUnseen(tab.id, active: activeID), active: tab.id == activeID)
+        }
+    }
+
+    /// Tabs whose page may come back to the row: the active page's strip neighbours. Their pages
+    /// stay built (out of the window) while the page zooms or the grid shows.
+    private var pageKeepIDs: Set<AnyHashable> {
+        guard livePagesOn else { return [] }
+        let entries = stripEntries
+        let near = StripLivePages.indices(count: entries.count, active: stripActiveIndex)
+        return Set(near.compactMap { i -> AnyHashable? in
+            if case .tab(let tab) = entries[i] { AnyHashable(tab.viewID) } else { nil }
+        })
+    }
+
+    /// One live page: the tab's content, or its card standing in.
+    @ViewBuilder private func pageContent(_ tab: TabsKitTab, phase: TabZoomState.Phase) -> some View {
             // A card opened from the grid: its frozen card is the page until the zoom lands
             // (`LandingPage`); the live page is not built in the flight.
             let landing = landingPage.cardStandsIn(for: tab.id)
@@ -1014,31 +1035,21 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
-            .offset(x: livePageX(tab.id))
-            // The page kept until the zoom lands (`LandingPage.departing`) is not drawn.
-            .opacity(landingPage.keepsUnseen(tab.id, active: activeID) ? 0 : 1)
-            .allowsHitTesting(isActive)
-            .accessibilityHidden(!isActive)
-        }
     }
 
     /// The page layer: the pages in the stage (`PageStage`), which places and moves them, and on
     /// the settled grid the card's close button. Read in a `ZoomFrameReader` for what a settled
     /// place follows (a toolbar swipe, a card's swipe), never for a frame of the zoom: a flight's
     /// frames are the render server's, a finger's the stage's.
-    @ViewBuilder private func placedPage<Rows: View>(_ rows: Rows, zoom: TabZoomDriver, phase: TabZoomState.Phase,
-                                                     asCard: Bool) -> some View {
+    @ViewBuilder private func placedPage(_ pages: [PageStage.PageSlot], keep: Set<AnyHashable>, zoom: TabZoomDriver,
+                                         phase: TabZoomState.Phase, asCard: Bool) -> some View {
         let settled = phase == .page
         // Without the card end: reading it reads the grid's scroll, and a scroll frame would run
         // this again (the settled card follows the scroll in the stage, `GridScrollTracker`).
         let geometry = pageFrameGeometry(withCardEnd: false)
         let placement = pagePlacement(phase: phase, geometry: geometry)
         ZStack(alignment: .topLeading) {
-            PageIsland(stage: pageStage, placement: placement,
-                       content: AnyView(ZStack(alignment: .topLeading) {
-                           theme.colors.pageBackground
-                           rows
-                       }.frame(width: size.width, height: size.height, alignment: .topLeading)),
+            PageIsland(stage: pageStage, placement: placement, pages: pages, keep: keep,
                        glyph: AnyView(CardCloseGlyph()), background: theme.colors.pageBackground, size: size,
                        closeSize: theme.metrics.cardClose, cardRadius: overviewLayout.cardRadius,
                        fadeLocations: geometry.fadeLocations, scroll: gridScroll, geometry: { pageFrameGeometry() })
