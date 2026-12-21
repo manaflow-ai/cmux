@@ -8,8 +8,10 @@ title = "Swift calls only home rules ops cmux-home-rules answers"
 about = "check-home-rules-ops.py: every op the Swift app sends cmux-home-rules is one its ops.rs lists"
 inputs = [
   "Packages/macOS/CmuxNext/Sources/**.swift",
-  "cmux-tui/crates/cmux-home-rules/src/**",
+  "cmux-tui/crates/cmux-home-rules/src/**/*.rs",
   "scripts/cmux-next/check-home-rules-ops.py",
 ]
 pr_scope = false
+# reads_diff = false: checks Swift calls against cmux-home-rules ops on the tree, never the diff.
+reads_diff = false
 run = "python3 scripts/cmux-next/check-home-rules-ops.py --self-test && python3 scripts/cmux-next/check-home-rules-ops.py"

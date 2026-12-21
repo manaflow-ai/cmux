@@ -4,6 +4,8 @@
 [step.generated-merge-tests]
 job = "linux"
 timeout = 900
+# reads_diff = false: runs test_generated_merge.py on throwaway fixtures built from the tree, never the diff.
+reads_diff = false
 title = "Generated files merge without a person"
 about = "tests/test_generated_merge.py: generated_merge.py regenerates a conflicted generated file, and every generated file routes through its driver (.gitattributes); about 5.5 min"
 inputs = [

@@ -26,10 +26,7 @@ pub(super) fn dispatch(
         ResourceOperation::CredentialVerify => {
             Ok(mux.verify_launch_credential(required_string(&request.fields, "credential")?))
         }
-        ResourceOperation::CredentialMint => mux.mint_acp_session_credential(
-            required_string(&request.fields, "acp_session")?,
-            optional_string(&request.fields, "agent")?.as_deref(),
-        ),
+        ResourceOperation::CredentialMint => mint(mux, &request),
         ResourceOperation::CredentialRotate => {
             mux.rotate_launch_keys(request.envelope.idempotency_key.as_deref().unwrap_or_default())
         }
@@ -38,5 +35,49 @@ pub(super) fn dispatch(
             "credential router received an operation it does not own",
             json!({}),
         )),
+    }
+}
+
+/// `credential.mint`: exactly one of `acp_session` (a credential for an
+/// acpmux ACP session) and `helper` (a helper app's access and credential,
+/// with `pid`, the helper's own process).
+fn mint(mux: &Arc<Mux>, request: &ParsedResourceRequest) -> Result<Value, ResourceError> {
+    let invalid =
+        |field: &str, reason: &str| ResourceError::validation_invalid(Some(field), reason);
+    let acp_session = optional_string(&request.fields, "acp_session")?;
+    let helper = optional_string(&request.fields, "helper")?;
+    let agent = optional_string(&request.fields, "agent")?;
+    let access = optional_string(&request.fields, "access")?;
+    let name = optional_string(&request.fields, "name")?;
+    let pid = match request.fields.get("pid") {
+        None => None,
+        Some(pid) => Some(
+            pid.as_u64()
+                .and_then(|pid| u32::try_from(pid).ok())
+                .ok_or_else(|| invalid("pid", "pid_is_a_process_id"))?,
+        ),
+    };
+    match (acp_session, helper) {
+        (Some(acp_session), None) => {
+            if access.is_some() || name.is_some() || pid.is_some() {
+                return Err(invalid("helper", "access_and_name_need_helper"));
+            }
+            mux.mint_acp_session_credential(&acp_session, agent.as_deref())
+        }
+        (None, Some(helper)) => {
+            if agent.is_some() {
+                return Err(invalid("agent", "agent_needs_acp_session"));
+            }
+            let access = match access.as_deref() {
+                Some("none") => None,
+                Some(level) => Some(
+                    crate::launch_credential::HelperAccess::from_wire(level)
+                        .ok_or_else(|| invalid("access", "unknown_access"))?,
+                ),
+                None => return Err(invalid("access", "access_required")),
+            };
+            mux.grant_helper(&helper, access, name.as_deref(), pid)
+        }
+        _ => Err(invalid("acp_session", "exactly_one_of_acp_session_and_helper")),
     }
 }

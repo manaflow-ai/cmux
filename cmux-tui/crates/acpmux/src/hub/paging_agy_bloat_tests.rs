@@ -1,0 +1,261 @@
+//! Regression tests for retroactive rescue of bloated Antigravity `subagent_progress` journals
+//! and filtering of ignored Antigravity child-scoped bare tool updates on parent transcript pages.
+
+use super::*;
+use crate::store::{EventRecord, SessionMeta, Store};
+
+const OPEN_LIMIT: usize = 400;
+const OPEN_BYTES: usize = 128 * 1024;
+
+fn hub(store: Box<dyn Store>) -> Arc<Hub> {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    Hub::new(cfg, store)
+}
+
+fn meta(id: &str) -> SessionMeta {
+    serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": id, "name": "agy chat", "harness": "antigravity",
+        "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 2,
+    }))
+    .unwrap()
+}
+
+fn transcript(omit: bool) -> EventFilter {
+    EventFilter::parse(Some(&json!(["transcript"]))).unwrap().omitting_superseded(omit)
+}
+
+fn prompt(seq: u64, text: &str) -> EventRecord {
+    EventRecord {
+        seq,
+        at: seq,
+        dir: "mux".into(),
+        kind: "user_message".into(),
+        msg: json!({"text": text}),
+        host_seq: None,
+    }
+}
+
+fn agent(seq: u64, kind: &str, update: Value) -> EventRecord {
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": "a", "update": update}
+    });
+    EventRecord { seq, at: seq, dir: "in".into(), kind: kind.into(), msg, host_seq: None }
+}
+
+fn chunk(seq: u64, id: &str, text: &str) -> EventRecord {
+    agent(
+        seq,
+        "agent_message_chunk",
+        json!({"sessionUpdate": "agent_message_chunk", "messageId": id, "content": {"type": "text", "text": text}}),
+    )
+}
+
+/// Retroactive rescue of a legacy bloated AGY journal: repeated cumulative `subagent_progress`
+/// records (with duplicated `parentMessages`) and AGY child-scoped bare tool updates must not
+/// crowd out visible parent transcript rows on a byte-bounded parent page, while preserving every
+/// unique `parentMessages` ID, Claude/Codex child tool records, nested AGY lifecycle records, and
+/// explicit per-subagent log reads.
+#[test]
+fn legacy_bloated_subagent_progress_and_agy_child_tools_do_not_crowd_out_parent_pages() {
+    let hub = hub(Box::new(crate::store::MemoryStore::default()));
+    hub.store.save(&meta("c")).unwrap();
+
+    let child_uuid = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+    let pad = "x".repeat(4000);
+    let mut seq = 0u64;
+    let mut next = || {
+        seq += 1;
+        seq
+    };
+
+    // Parent turn 1 (older)
+    hub.store.append("c", &prompt(next(), "parent prompt 1")).unwrap();
+    hub.store.append("c", &chunk(next(), "m1", "parent reply 1")).unwrap();
+
+    // 40 legacy bloated subagent_progress ticks carrying cumulative parentMessages in BOTH
+    // params.update and params._meta.acpmux.subagents[0], interleaved with 40 AGY child bare tool calls.
+    let mut cumulative = Vec::new();
+    let mut raw_bloat_bytes = 0usize;
+    for tick in 0..40usize {
+        if tick == 0 || tick == 20 {
+            cumulative.push(json!({
+                "id": format!("sub_agy:{tick}"),
+                "at": 1000 + tick as u64,
+                "text": format!("report {tick} {pad}")
+            }));
+        }
+        let mut rec = agent(
+            next(),
+            "subagent_progress",
+            json!({
+                "sessionUpdate": "subagent_progress",
+                "subagentSessionId": "sub_agy",
+                "agentId": child_uuid,
+                "tokens": (tick as u64 + 1) * 100,
+                "toolUses": tick as u64 + 1,
+                "elapsedMs": (tick as u64 + 1) * 1000,
+                "action": format!("step {tick}"),
+                "model": "gemini-3",
+                "parentMessages": cumulative,
+            }),
+        );
+        rec.msg["params"]["_meta"] = json!({
+            "acpmux": {
+                "subagents": [{
+                    "id": "sub_agy",
+                    "state": "running",
+                    "agentId": child_uuid,
+                    "background": true,
+                    "startedAt": 1000,
+                    "tokens": (tick as u64 + 1) * 100,
+                    "toolUses": tick as u64 + 1,
+                    "elapsedMs": (tick as u64 + 1) * 1000,
+                    "action": format!("step {tick}"),
+                    "model": "gemini-3",
+                    "parentMessages": cumulative,
+                }]
+            }
+        });
+        raw_bloat_bytes += serde_json::to_vec(&rec.msg).unwrap().len();
+        hub.store.append("c", &rec).unwrap();
+
+        let mut child_tool = agent(
+            next(),
+            "tool_call",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": format!("{child_uuid}:call_{tick}"),
+                "title": format!("child cmd {tick}"),
+                "rawOutput": pad,
+            }),
+        );
+        child_tool.msg["params"]["_meta"] = json!({"acpmux": {"subagent": "sub_agy"}});
+        raw_bloat_bytes += serde_json::to_vec(&child_tool.msg).unwrap().len();
+        hub.store.append("c", &child_tool).unwrap();
+    }
+
+    // Claude/Codex child tool call (non-UUID toolCallId): MUST stay on parent transcript pages.
+    let mut claude_child = agent(
+        next(),
+        "tool_call",
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "toolu_01ABC",
+            "title": "Read file",
+        }),
+    );
+    claude_child.msg["params"]["_meta"] = json!({"acpmux": {"subagent": "sub_claude"}});
+    let claude_seq = claude_child.seq;
+    hub.store.append("c", &claude_child).unwrap();
+
+    // Nested AGY lifecycle tool call (carries _meta.acpmux.subagents): MUST stay on parent pages.
+    let mut nested_spawn = agent(
+        next(),
+        "tool_call",
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("{child_uuid}:invoke_nested"),
+            "name": "invoke_subagent",
+        }),
+    );
+    nested_spawn.msg["params"]["_meta"] = json!({
+        "acpmux": {
+            "subagent": "sub_agy",
+            "subagents": [{"id": "nested_1", "parent": "sub_agy", "state": "running"}]
+        }
+    });
+    let nested_seq = nested_spawn.seq;
+    hub.store.append("c", &nested_spawn).unwrap();
+
+    // Parent turn 2 (newest)
+    hub.store.append("c", &prompt(next(), "parent prompt 2")).unwrap();
+    hub.store.append("c", &chunk(next(), "m2", "parent reply 2")).unwrap();
+
+    let page = hub
+        .events_page("c", 0, Some(u64::MAX), OPEN_LIMIT, Some(OPEN_BYTES), true, &transcript(true))
+        .unwrap();
+    let rescued_bytes: usize =
+        page.events.iter().map(|r| serde_json::to_vec(&r.msg).unwrap().len()).sum();
+    println!(
+        "agy-retroactive-rescue raw_bloat_bytes={raw_bloat_bytes} rescued_page_bytes={rescued_bytes} rescued_events={} has_more={}",
+        page.events.len(),
+        page.has_more
+    );
+
+    assert!(!page.has_more, "rescued page must fit all parent turns in one 128 KiB page");
+    let kinds: Vec<&str> = page.events.iter().map(|r| r.kind.as_str()).collect();
+    assert_eq!(
+        kinds.iter().filter(|&&k| k == "user_message").count(),
+        2,
+        "both parent turns must be visible in the page: {kinds:?}"
+    );
+    let progress_records: Vec<&EventRecord> =
+        page.events.iter().filter(|r| r.kind == "subagent_progress").collect();
+    assert_eq!(
+        progress_records.len(),
+        1,
+        "only the newest non-redundant subagent_progress should survive: {}",
+        progress_records.len()
+    );
+    assert!(
+        progress_records[0].msg.pointer("/params/update/parentMessages").is_none(),
+        "duplicate params.update.parentMessages should be stripped"
+    );
+    let kept_ids: Vec<&str> = progress_records[0]
+        .msg
+        .pointer("/params/_meta/acpmux/subagents/0/parentMessages")
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(|m| m.get("id").and_then(Value::as_str))
+        .collect();
+    assert_eq!(kept_ids, vec!["sub_agy:0", "sub_agy:20"], "zero parentMessages lost");
+    assert!(
+        page.events.iter().any(|r| r.seq == claude_seq),
+        "Claude/Codex child tool call must stay on parent transcript pages"
+    );
+    assert!(
+        page.events.iter().any(|r| r.seq == nested_seq),
+        "nested AGY lifecycle record with _meta.acpmux.subagents must stay on parent pages"
+    );
+    assert!(
+        !page.events.iter().any(|r| {
+            r.kind == "tool_call"
+                && r.msg
+                    .pointer("/params/update/toolCallId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.starts_with(&format!("{child_uuid}:call_")))
+        }),
+        "ignored AGY child bare tool calls must not leak into parent transcript pages"
+    );
+
+    // Explicit subagent read STILL sees the AGY child's own tool calls.
+    let sub_page = hub
+        .events_page(
+            "c",
+            0,
+            Some(u64::MAX),
+            OPEN_LIMIT,
+            Some(OPEN_BYTES),
+            true,
+            &transcript(true).of_subagent(Some("sub_agy")),
+        )
+        .unwrap();
+    assert!(
+        sub_page.events.iter().any(|r| {
+            r.msg
+                .pointer("/params/update/toolCallId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(&format!("{child_uuid}:call_")))
+        }),
+        "explicit subagent page must still return the child's own tool calls"
+    );
+}

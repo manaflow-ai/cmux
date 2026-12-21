@@ -31,6 +31,42 @@ export function opensToFields(
 
 /// The fields of a call's input, in the order the harness sent them, or nil when the input is not
 /// an object with at least one argument (the caller then shows it as it came).
+function isEmptyObject(value: object): boolean {
+  if (Array.isArray(value)) return value.length === 0;
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) return false;
+  }
+  return true;
+}
+
+function shortScalarList(value: unknown[]): string | undefined {
+  const len = value.length;
+  if (len === 0) return undefined;
+  let total = 0;
+  let needsClean = false;
+  for (let i = 0; i < len; i += 1) {
+    const entry = value[i];
+    if (typeof entry === "string") {
+      if (entry.includes("\n")) return undefined;
+      total += entry.length + (i > 0 ? 2 : 0);
+      if (!needsClean && entry.includes("</")) needsClean = true;
+    } else if (typeof entry === "number" || typeof entry === "boolean") {
+      total += String(entry).length + (i > 0 ? 2 : 0);
+    } else {
+      return undefined;
+    }
+    if (total > 120) return undefined;
+  }
+  if (!needsClean) return (value as (string | number | boolean)[]).join(", ");
+  let out = "";
+  for (let i = 0; i < len; i += 1) {
+    if (i > 0) out += ", ";
+    const entry = value[i];
+    out += typeof entry === "string" ? cleanText(entry) : String(entry);
+  }
+  return out;
+}
+
 export function inputFields(args: unknown, source?: string): InputField[] | undefined {
   const input = typeof args === "string" ? parseObject(args) : args;
   if (!isRecord(input)) return undefined;
@@ -39,7 +75,9 @@ export function inputFields(args: unknown, source?: string): InputField[] | unde
   const raw = source ?? (typeof args === "string" ? args : undefined);
   const exact = raw && losesNumbers(raw) ? rawMembers(raw) : undefined;
   const fields: InputField[] = [];
-  for (const [key, value] of Object.entries(input)) {
+  for (const key in input) {
+    if (!Object.hasOwn(input, key)) continue;
+    const value = input[key];
     if (value === undefined) continue;
     const spelled = exact?.get(key);
     if (spelled !== undefined && losesNumbers(spelled)) {
@@ -48,24 +86,27 @@ export function inputFields(args: unknown, source?: string): InputField[] | unde
     }
     // An empty argument is still one the agent passed: it shows as the JSON it is, so the opened
     // call names every argument (generic calls have no Raw to fall back on).
-    if (value === null || value === "" || (typeof value === "object" && Object.keys(value).length === 0)) {
+    if (value === null || value === "" || (typeof value === "object" && isEmptyObject(value))) {
       fields.push({ key, text: JSON.stringify(value), look: "value" });
     } else if (typeof value === "string") {
       // Without the context a host injects into it (`<system-reminder>`), as the request reads.
-      const text = cleanText(value).replace(/\n$/, "");
+      const cleaned = cleanText(value);
+      const text = cleaned.length > 0 && cleaned.charCodeAt(cleaned.length - 1) === 10 ? cleaned.slice(0, -1) : cleaned;
       if (!text.trim()) continue;
       fields.push({
         key,
         text,
         look: (text.includes("\n") && MARKDOWN.test(text)) || INLINE_MARKDOWN.test(text) ? "markdown" : "prose",
       });
-    } else if (Array.isArray(value) && value.length > 0 && value.every(isScalar) && value.join(", ").length <= 120) {
-      // A short list of words or numbers reads as one line ("bug, frontend"), not a bracketed tree.
-      fields.push({
-        key,
-        text: value.map((entry) => (typeof entry === "string" ? cleanText(entry) : entry)).join(", "),
-        look: "prose",
-      });
+    } else if (Array.isArray(value)) {
+      const list = shortScalarList(value);
+      if (list !== undefined) {
+        // A short list of words or numbers reads as one line ("bug, frontend"), not a bracketed tree.
+        fields.push({ key, text: list, look: "prose" });
+      } else {
+        const text = prettyValue(value);
+        if (text) fields.push({ key, text, look: "tree" });
+      }
     } else if (typeof value === "object") {
       const text = prettyValue(value);
       if (text) fields.push({ key, text, look: "tree" });
@@ -81,6 +122,7 @@ export function inputFields(args: unknown, source?: string): InputField[] | unde
 export function argsSource(tool: { title: string; inputSummary?: string }): string | undefined {
   const input = tool.inputSummary;
   if (!input || tool.title.trim().startsWith("mcp__")) return input;
+  if (!input.includes("arguments") && !input.includes("\\u")) return input;
   return rawMembers(input)?.get("arguments") ?? input;
 }
 
@@ -141,25 +183,47 @@ function parseJSONText(text: string): unknown {
 /// the text is not one object.
 export function rawMembers(text: string): Map<string, string> | undefined {
   const source = text.trim();
-  if (!source.startsWith("{") || parseObject(source) === undefined) return undefined;
+  if (!source.startsWith("{")) return undefined;
+  try {
+    JSON.parse(source);
+  } catch {
+    return undefined;
+  }
   const members = new Map<string, string>();
+  const len = source.length;
+  let nextBackslash = source.indexOf("\\");
   let depth = 0;
   let start = 1;
-  let inString = false;
   const take = (end: number) => {
     const member = source.slice(start, end);
     const colon = keyEnd(member);
     if (colon > 0) members.set(JSON.parse(member.slice(0, colon).trim()) as string, member.slice(colon + 1).trim());
   };
-  for (let index = 1; index < source.length; index++) {
-    const char = source[index];
-    if (inString) {
-      if (char === "\\") index++;
-      else if (char === '"') inString = false;
-    } else if (char === '"') inString = true;
-    else if (char === "{" || char === "[") depth++;
-    else if ((char === "}" || char === "]") && depth > 0) depth--;
-    else if (depth === 0 && (char === "," || char === "}")) {
+  for (let index = 1; index < len; index += 1) {
+    const code = source.charCodeAt(index);
+    if (code === 34) {
+      const q = source.indexOf('"', index + 1);
+      if (q < 0) break;
+      if (nextBackslash >= 0 && nextBackslash < index + 1) {
+        nextBackslash = source.indexOf("\\", index + 1);
+      }
+      if (nextBackslash < 0 || nextBackslash > q) {
+        index = q;
+        continue;
+      }
+      let j = nextBackslash;
+      while (j < len) {
+        const c = source.charCodeAt(j);
+        if (c === 92) j += 2;
+        else if (c === 34) break;
+        else j += 1;
+      }
+      index = j;
+    } else if (code === 123 || code === 91) {
+      depth += 1;
+    } else if ((code === 125 || code === 93) && depth > 0) {
+      depth -= 1;
+    } else if (depth === 0 && (code === 44 || code === 125)) {
       take(index);
       start = index + 1;
     }
@@ -194,10 +258,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /// `plain`); the keys are labels it skips.
 export function fieldsText(fields: readonly InputField[], plain: (markdown: string) => string): string {
   return fields.map((field) => (field.look === "markdown" ? plain(field.text) : field.text)).join("\n");
-}
-
-function isScalar(value: unknown): value is string | number | boolean {
-  return (
-    (typeof value === "string" && !value.includes("\n")) || typeof value === "number" || typeof value === "boolean"
-  );
 }

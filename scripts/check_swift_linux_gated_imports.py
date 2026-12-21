@@ -12,9 +12,11 @@ Usage: check_swift_linux_gated_imports.py [REPO_ROOT]. Exit 1 with one line per 
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 LIST = "scripts/ci/swift-linux-packages.txt"
@@ -73,35 +75,87 @@ def packages(root: Path) -> list[Path]:
     return out
 
 
+_GATED_SCAN_CTX: tuple[list[str], str, str, int] | None = None
+
+
+def _scan_gated_slice(args: tuple[int, int]) -> list[tuple[int, list[str]]]:
+    assert _GATED_SCAN_CTX is not None
+    start, stride = args
+    swift_paths, root_str, root_prefix, prefix_len = _GATED_SCAN_CTX
+    out: list[tuple[int, list[str]]] = []
+    for pos in range(start, len(swift_paths), stride):
+        full = swift_paths[pos]
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        if b"#if" not in raw or b"import" not in raw or (b"Testing" not in raw and b"XCTest" not in raw):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root_str)
+        seen = set()
+        file_findings: list[str] = []
+        for number, module in scan(text):
+            if module in seen:
+                continue
+            seen.add(module)
+            file_findings.append(
+                f"{rel}:{number}: uses {module} outside every #if, but imports it only "
+                f"inside one: Linux builds this package ({LIST}) and fails there; import {module} outside the #if"
+            )
+        if file_findings:
+            out.append((pos, file_findings))
+    return out
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
-    findings = []
     pkgs = packages(root)
+    root_str = str(root)
+    root_prefix = root_str.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    all_swift: list[str] = []
     for package in pkgs:
         if not package.is_dir():
             continue
-        swift_paths: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(package):
-            dirnames[:] = [d for d in dirnames if d != ".build"]
+        swift_paths: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(str(package)):
+            dirnames[:] = [
+                d for d in dirnames
+                if d != ".build" and not d.endswith(".xcstrings.d")
+            ]
             for fname in filenames:
                 if fname.endswith(".swift"):
-                    swift_paths.append(Path(dirpath) / fname)
-        for path in sorted(swift_paths):
-            raw = path.read_bytes()
-            if b"#if" not in raw or b"import" not in raw or (b"Testing" not in raw and b"XCTest" not in raw):
-                continue
-            text = raw.decode("utf-8", errors="replace")
-            if "\r" in text:
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
-            seen = set()
-            for number, module in scan(text):
-                if module in seen:
-                    continue
-                seen.add(module)
-                findings.append(
-                    f"{path.relative_to(root)}:{number}: uses {module} outside every #if, but imports it only "
-                    f"inside one: Linux builds this package ({LIST}) and fails there; import {module} outside the #if"
-                )
+                    swift_paths.append(os.path.join(dirpath, fname))
+        swift_paths.sort()
+        all_swift.extend(swift_paths)
+    global _GATED_SCAN_CTX
+    prev_ctx = _GATED_SCAN_CTX
+    _GATED_SCAN_CTX = (all_swift, root_str, root_prefix, prefix_len)
+    try:
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(all_swift) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_gated_slice", None) is _scan_gated_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_gated_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_gated_slice((0, 1))]
+        else:
+            parts = [_scan_gated_slice((0, 1))]
+    finally:
+        _GATED_SCAN_CTX = prev_ctx
+    ordered = [entry for part in parts for entry in part]
+    ordered.sort(key=lambda entry: entry[0])
+    findings = [finding for _, file_findings in ordered for finding in file_findings]
     for finding in findings:
         print(f"::error::{finding}")
     if findings:

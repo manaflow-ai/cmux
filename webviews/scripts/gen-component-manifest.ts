@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseGalleryFileEntries, runInBoundedWorkers, type GalleryEntry } from "./oxcAstWalk";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -71,56 +72,33 @@ const firstSentence = (s: string) => {
   return sentence.length > 220 ? `${sentence.slice(0, 217).trimEnd()}...` : sentence;
 };
 
-function galleryEntries(): (Entry & { covers: string[] })[] {
-  const out: (Entry & { covers: string[] })[] = [];
-  for (const file of walk(SRC).filter((f) => /\.gallery\.tsx$/.test(f))) {
-    const text = readFileSync(file, "utf8");
-    if (!text.includes("componentEntry")) continue;
-    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "componentEntry") {
-        const arg = node.arguments[0];
-        if (arg && ts.isObjectLiteralExpression(arg)) out.push(readEntry(arg, file, sf));
+const GALLERY_WORKER = join(HERE, "oxcAstWalk.ts");
+
+function walkGalleryFiles(dir: string): string[] {
+  const out: string[] = [];
+  const visit = (cur: string) => {
+    for (const d of readdirSync(cur, { withFileTypes: true })) {
+      if (d.isDirectory()) {
+        if (d.name !== "node_modules" && d.name !== "generated") visit(join(cur, d.name));
+      } else if (d.name.endsWith(".gallery.tsx")) {
+        out.push(join(cur, d.name));
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
-  }
-  return out;
+    }
+  };
+  visit(dir);
+  return out.sort();
 }
 
-const keyName = (p: ts.ObjectLiteralElementLike) =>
-  p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null;
-const field = (o: ts.ObjectLiteralExpression, key: string) =>
-  o.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && keyName(p) === key)?.initializer;
-
-function readEntry(o: ts.ObjectLiteralExpression, file: string, sf: ts.SourceFile): Entry & { covers: string[] } {
-  const str = (e?: ts.Expression) => (e && ts.isStringLiteralLike(e) ? e.text : "");
-  const covers = field(o, "covers");
-  const variants = field(o, "variants");
-  const vs: Variant[] = [];
-  if (variants && ts.isObjectLiteralExpression(variants)) {
-    for (const p of variants.properties) {
-      const name = keyName(p);
-      if (!name || !ts.isPropertyAssignment(p) || !ts.isObjectLiteralExpression(p.initializer)) continue;
-      const props = field(p.initializer, "props");
-      const note = field(p.initializer, "note");
-      vs.push({
-        name,
-        props: props && ts.isObjectLiteralExpression(props) ? oneLine(props.getText(sf)) : null,
-        note: str(note) || null,
-      });
-    }
-  }
-  vs.sort((a, b) => a.name.localeCompare(b.name));
-  return {
-    id: str(field(o, "id")),
-    title: str(field(o, "title")),
-    file: rel(file),
-    experimental: field(o, "experimental")?.kind === ts.SyntaxKind.TrueKeyword,
-    variants: vs,
-    covers: covers && ts.isArrayLiteralExpression(covers) ? covers.elements.map((e) => str(e)).filter(Boolean) : [],
-  };
+async function galleryEntries(): Promise<GalleryEntry[]> {
+  const files = walkGalleryFiles(SRC);
+  const chunks = await runInBoundedWorkers<string, GalleryEntry[], string>(
+    "gallery",
+    GALLERY_WORKER,
+    files,
+    (slice, srcRoot) => slice.flatMap((file) => parseGalleryFileEntries(file, readFileSync(file, "utf8"), srcRoot)),
+    { payload: SRC, minItemsPerWorker: 64 },
+  );
+  return chunks.flat();
 }
 
 let cachedCompilerOptions: ts.CompilerOptions | undefined;
@@ -142,23 +120,81 @@ function compilerOptions(): ts.CompilerOptions {
     { noEmit: true },
     configPath,
   );
-  cachedCompilerOptions = { ...parsed.options, noEmit: true };
+  // UI/kit components are browser React modules; skip ambient Node/Bun/Vite global types (`types: []`)
+  // so ts.createProgram does not parse 160+ unused `@types/node`, `undici-types`, and `bun-types` `.d.ts` files.
+  cachedCompilerOptions = { ...parsed.options, noEmit: true, types: [] };
   return cachedCompilerOptions;
+}
+
+function createCachedCompilerHost(options: ts.CompilerOptions): ts.CompilerHost {
+  const base = ts.createCompilerHost(options);
+  const sfCache = new Map<string, ts.SourceFile | undefined>();
+  const fileExistsCache = new Map<string, boolean>();
+  const dirExistsCache = new Map<string, boolean>();
+  const realpathCache = new Map<string, string>();
+  return {
+    ...base,
+    getSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) {
+      if (!shouldCreateNewSourceFile && sfCache.has(fileName)) return sfCache.get(fileName);
+      const sf = base.getSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
+      sfCache.set(fileName, sf);
+      return sf;
+    },
+    fileExists(fileName) {
+      let cached = fileExistsCache.get(fileName);
+      if (cached === undefined) {
+        cached = base.fileExists(fileName);
+        fileExistsCache.set(fileName, cached);
+      }
+      return cached;
+    },
+    directoryExists: base.directoryExists
+      ? (dir) => {
+          let cached = dirExistsCache.get(dir);
+          if (cached === undefined) {
+            cached = base.directoryExists!(dir);
+            dirExistsCache.set(dir, cached);
+          }
+          return cached;
+        }
+      : undefined,
+    realpath: base.realpath
+      ? (p) => {
+          let cached = realpathCache.get(p);
+          if (cached === undefined) {
+            cached = base.realpath!(p);
+            realpathCache.set(p, cached);
+          }
+          return cached;
+        }
+      : undefined,
+  };
 }
 
 type BuildContext = { host?: ts.CompilerHost; program?: ts.Program };
 
-function build(ctx?: BuildContext): Component[] {
-  const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
-  const options = compilerOptions();
-  const host = ctx?.host ?? ts.createCompilerHost(options);
-  const program = ts.createProgram(files, options, host, ctx?.program);
-  if (ctx) {
-    ctx.host = host;
-    ctx.program = program;
+async function build(ctx?: BuildContext): Promise<Component[]> {
+  // Overlap bounded-worker gallery AST parsing with main-thread TypeScript program creation.
+  const entriesPromise = galleryEntries();
+  entriesPromise.catch(() => {});
+  let program: ts.Program;
+  let checker: ts.TypeChecker;
+  let entries: GalleryEntry[];
+  try {
+    const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
+    const options = compilerOptions();
+    const host = ctx?.host ?? createCachedCompilerHost(options);
+    program = ts.createProgram(files, options, host, ctx?.program);
+    if (ctx) {
+      ctx.host = host;
+      ctx.program = program;
+    }
+    checker = program.getTypeChecker();
+    entries = await entriesPromise;
+  } catch (err) {
+    await entriesPromise.catch(() => {});
+    throw err;
   }
-  const checker = program.getTypeChecker();
-  const entries = galleryEntries();
   const entriesByCover = new Map<string, (Entry & { covers: string[] })[]>();
   for (const entry of entries) {
     for (const cover of new Set(entry.covers)) {
@@ -390,8 +426,8 @@ function page(c: Component): string {
   return out.join("\n") + "\n";
 }
 
-function render(ctx?: BuildContext): Map<string, string> {
-  const all = build(ctx);
+async function render(ctx?: BuildContext): Promise<Map<string, string>> {
+  const all = await build(ctx);
   const files = new Map<string, string>();
   const names = new Map<Component, string>(all.map((c) => [c, pageName(c, all)]));
   files.set(
@@ -424,13 +460,13 @@ function render(ctx?: BuildContext): Map<string, string> {
 }
 
 const buildContext: BuildContext = {};
-const files = render(buildContext);
+const files = await render(buildContext);
 if (process.argv.includes("--check")) {
   // The outputs are gitignored (no committed generated files), so there is nothing on disk to compare:
   // the check is that the source still generates, and generates the same bytes twice. Reusing the
   // compiler host and parsed SourceFiles via `ts.createProgram(..., oldProgram)` keeps a fresh
   // type-checker and full render pass while avoiding re-parsing unchanged library `.d.ts` files.
-  const again = render(buildContext);
+  const again = await render(buildContext);
   const problems: string[] = [];
   for (const [f, text] of files) if (again.get(f) !== text) problems.push(`${rel(f)} differs between two runs`);
   if (![...files.keys()].some((f) => f.startsWith(DOCS))) problems.push("no component was found");

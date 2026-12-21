@@ -92,17 +92,30 @@ class Site:
 
 _SCRIPT_LEX = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(/\*[\s\S]*?\*/|(?<!:)//[^\n]*)""")
 _CSS_COMMENT = re.compile(r"/\*[\s\S]*?\*/")
+_NOT_NL_RE = re.compile(r"[^\n]")
+_CSS_VAR_HINT = re.compile(r"--[\w-]")
+_CSS_VAR_HINT_B = re.compile(rb"--[A-Za-z0-9_\-\x80-\xff]")
 
 
 def _blank(match: re.Match) -> str:
-    return re.sub(r"[^\n]", " ", match.group(0))
+    s = match.group(0)
+    return " " * len(s) if "\n" not in s else _NOT_NL_RE.sub(" ", s)
+
+
+def _blank_script_match(m: re.Match) -> str:
+    if m.group(1):
+        return m.group(0)
+    s = m.group(0)
+    return " " * len(s) if "\n" not in s else _NOT_NL_RE.sub(" ", s)
 
 
 def blank_comments(text: str, script: bool) -> str:
     """Comments blanked with spaces, newlines kept. Scripts: // and /* */ outside strings; CSS: /* */."""
     if not script:
-        return _CSS_COMMENT.sub(_blank, text)
-    return _SCRIPT_LEX.sub(lambda m: m.group(0) if m.group(1) else _blank(m), text)
+        return _CSS_COMMENT.sub(_blank, text) if "/*" in text else text
+    if "//" not in text and "/*" not in text:
+        return text
+    return _SCRIPT_LEX.sub(_blank_script_match, text)
 
 
 TOKEN_EXPR = re.compile(r"\bMOTION_[A-Z_]+|\bSPINNER_PERIOD_MS\b|\bmotionMs\(|\bfoldMs\(|--cmux-motion-")
@@ -184,7 +197,10 @@ class WebDefs:
     def __init__(self, scale: dict):
         self.scale = scale
         self.defs: dict[str, list[str]] = {}
-        self._cache: dict[str, Resolved] = {}
+        # token -> (Resolved, visited var names); reusable at any depth when visited is disjoint from `seen`.
+        self._cache: dict[str, tuple[Resolved, frozenset]] = {}
+        self._active_deps: list[set[str]] = []
+        self._active_cycled: list[bool] = []
 
     def add(self, name: str, value: str) -> None:
         self.defs.setdefault(name, []).append(value.strip())
@@ -193,13 +209,27 @@ class WebDefs:
 
     def resolve(self, token: str, seen: frozenset = frozenset()) -> Resolved:
         token = token.strip()
-        if not seen:
-            cached = self._cache.get(token)
-            if cached is not None:
-                return cached
-        res = self._resolve_uncached(token, seen)
-        if not seen:
-            self._cache[token] = res
+        cached = self._cache.get(token)
+        if cached is not None:
+            res, deps = cached
+            if not seen or deps.isdisjoint(seen):
+                if self._active_deps:
+                    self._active_deps[-1].update(deps)
+                return res
+        deps_here: set[str] = set()
+        self._active_deps.append(deps_here)
+        self._active_cycled.append(False)
+        try:
+            res = self._resolve_uncached(token, seen)
+        finally:
+            cycled = self._active_cycled.pop()
+            self._active_deps.pop()
+        if self._active_deps:
+            self._active_deps[-1].update(deps_here)
+            if cycled:
+                self._active_cycled[-1] = True
+        if not cycled:
+            self._cache[token] = (res, frozenset(deps_here))
         return res
 
     def _resolve_uncached(self, token: str, seen: frozenset) -> Resolved:
@@ -221,18 +251,24 @@ class WebDefs:
             return Resolved(True, self.scale["steps"].get(step.group(1)), name)
         if _CMUX_PERIOD_RE.match(name):
             return Resolved(True, self.scale["spinner"] if "spinner" in name else literal_ms(fallback or ""), name)
-        if name.startswith("--cmux-") and name in self.defs and name not in seen:
-            inner = [self.resolve(value, seen | {name}) for value in self.defs[name]]
-            values = [r.ms for r in inner if r.ms is not None]
-            return Resolved(True, max(values) if values else None, name)
-        if name in self.defs and name not in seen:
-            results = [self.resolve(value, seen | {name}) for value in self.defs[name]]
-            # A 0 definition is an off switch (motion off, no entrance), not a duration of its own.
-            results = [r for r in results if r.tokened or (r.ms is not None and r.ms >= 1)]
-            if results:
-                tokened = all(r.tokened for r in results)
-                values = [r.ms for r in results if r.ms is not None]
-                return Resolved(tokened, max(values) if values else None, next((r.token for r in results if r.token), None))
+        if name in self.defs:
+            if name in seen:
+                if self._active_cycled:
+                    self._active_cycled[-1] = True
+            else:
+                if self._active_deps:
+                    self._active_deps[-1].add(name)
+                if name.startswith("--cmux-"):
+                    inner = [self.resolve(value, seen | {name}) for value in self.defs[name]]
+                    values = [r.ms for r in inner if r.ms is not None]
+                    return Resolved(True, max(values) if values else None, name)
+                results = [self.resolve(value, seen | {name}) for value in self.defs[name]]
+                # A 0 definition is an off switch (motion off, no entrance), not a duration of its own.
+                results = [r for r in results if r.tokened or (r.ms is not None and r.ms >= 1)]
+                if results:
+                    tokened = all(r.tokened for r in results)
+                    values = [r.ms for r in results if r.ms is not None]
+                    return Resolved(tokened, max(values) if values else None, next((r.token for r in results if r.token), None))
         if fallback:
             inner = self.resolve(fallback, seen)
             return Resolved(inner.tokened, inner.ms, inner.token, inner.raw_literal)
@@ -287,6 +323,8 @@ MOTION_CONST = re.compile(r"(?:^|_)(?:FADE|FOLD|SHIFT|GLIDE|SLIDE|SWIPE|MOTION|A
 INTENT_NAME = re.compile(r"hover-reveal|dwell|intent", re.I)
 CAMEL = {"transitionDuration": "transition-duration", "animationDuration": "animation-duration",
          "WebkitTransition": "transition"}
+
+
 def _line_index(text: str):
     starts = [0]
     for m in re.finditer("\n", text):
@@ -332,7 +370,12 @@ def scan_web_file(surface: str, rel: str, text: str, defs: WebDefs, out: list[Si
                   pre_body: str | None = None) -> None:
     script = rel.endswith((".ts", ".tsx"))
     body = pre_body if pre_body is not None else blank_comments(text, script)
-    has_decl = any(k in body for k in (_DECL_SCRIPT_NEEDLES if script else _DECL_CSS_NEEDLES))
+    has_decl = (
+        "transition" in body
+        or "animation" in body
+        or (script and "Transition" in body)
+        or ("--" in body and _CSS_VAR_HINT.search(body) is not None)
+    )
     has_tw = "duration-" in body
     has_ms = script and "_MS" in body
     has_anim = script and ".animate" in body
@@ -479,23 +522,57 @@ def web_files(root: Path, trees: tuple[str, ...]) -> list[str]:
 
 
 _WEB_VAR_DEF = re.compile(r"(?<![\w-])(--[\w-]+)\s*:\s*([^;{}\n]*)")
+_WEB_SCRIPT_ANY_B = (b"transition", b"animation", b"Transition", b"duration-", b"_MS", b".animate")
+_WEB_CSS_ANY_B = (b"transition", b"animation", b"duration-")
 
 
-def scan_web(root: Path, scale: dict) -> list[Site]:
+def _read_bytes_cached(root_str: str, rel: str, raw_cache: dict[str, bytes] | None) -> bytes | None:
+    if raw_cache is not None:
+        cached = raw_cache.get(rel)
+        if cached is not None:
+            return cached
+    try:
+        with open(os.path.join(root_str, rel), "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return None
+    if raw_cache is not None:
+        raw_cache[rel] = raw
+    return raw
+
+
+def scan_web(
+    root: Path,
+    scale: dict,
+    *,
+    _raw_cache: dict[str, bytes] | None = None,
+    _body_cache: dict[str, str] | None = None,
+) -> list[Site]:
     defs = WebDefs(scale)
     texts: dict[str, tuple[str, str, str]] = {}
     root_str = str(root)
     for surface, trees in WEB_TREES.items():
         for rel in web_files(root, trees):
-            try:
-                with open(os.path.join(root_str, rel), encoding="utf-8") as handle:
-                    text = handle.read()
-            except (UnicodeDecodeError, OSError):
+            raw = _read_bytes_cached(root_str, rel, _raw_cache)
+            if raw is None:
                 continue
             script = rel.endswith((".ts", ".tsx"))
+            needles = _WEB_SCRIPT_ANY_B if script else _WEB_CSS_ANY_B
+            has_non_var = any(n in raw for n in needles)
+            has_var = b"--" in raw and _CSS_VAR_HINT_B.search(raw) is not None
+            if not has_non_var and not has_var:
+                continue
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
             body = blank_comments(text, script)
+            if _body_cache is not None:
+                _body_cache[rel] = body
             texts[rel] = (surface, text, body)
-            if "--" in body:
+            if has_var and "--" in body:
                 for m in _WEB_VAR_DEF.finditer(body):
                     defs.add(m.group(1), m.group(2).strip().strip("\"'`"))
     sites: list[Site] = []
@@ -537,7 +614,7 @@ def swift_code(line: str) -> str:
     return line
 
 
-def scan_native(root: Path) -> list[Site]:
+def scan_native(root: Path, *, _raw_cache: dict[str, bytes] | None = None) -> list[Site]:
     base = root / NATIVE_SOURCES
     sites: list[Site] = []
     if not base.exists():
@@ -552,9 +629,8 @@ def scan_native(root: Path) -> list[Site]:
             rel = full[prefix_len:].replace(os.sep, "/")
             if rel.startswith(NATIVE_TOKEN_DIRS):
                 continue
-            with open(full, "rb") as handle:
-                raw = handle.read()
-            if NATIVE_PREFILTER_B.search(raw) is None:
+            raw = _read_bytes_cached(root_str, rel, _raw_cache)
+            if raw is None or NATIVE_PREFILTER_B.search(raw) is None:
                 continue
             lines = raw.decode("utf-8").splitlines()
             for index, line in enumerate(lines):
@@ -683,6 +759,7 @@ def rust_tokens(root: Path, scale: dict) -> list[Site]:
 
 # --- The inventory -----------------------------------------------------------------------------------------------
 
+
 @dataclass
 class Inventory:
     sites: list[Site] = field(default_factory=list)
@@ -694,9 +771,19 @@ class Inventory:
         return out
 
 
-def inventory(root: Path = REPO) -> Inventory:
+def inventory(
+    root: Path = REPO,
+    *,
+    _raw_cache: dict[str, bytes] | None = None,
+    _body_cache: dict[str, str] | None = None,
+) -> Inventory:
     scale = load_scale(root)
-    sites = scan_native(root) + native_tokens(root, scale) + scan_web(root, scale) + rust_tokens(root, scale)
+    sites = (
+        scan_native(root, _raw_cache=_raw_cache)
+        + native_tokens(root, scale)
+        + scan_web(root, scale, _raw_cache=_raw_cache, _body_cache=_body_cache)
+        + rust_tokens(root, scale)
+    )
     return Inventory(sites)
 
 
@@ -761,6 +848,8 @@ def colour_allowed(lines: list[str], index: int) -> bool:
     here = lines[index] if index < len(lines) else ""
     above = lines[index - 1] if 0 < index <= len(lines) else ""
     return bool(COLOUR_ALLOW.search(here) or (COLOUR_ALLOW.search(above) and COMMENT_LINE.match(above)))
+
+
 HEX = re.compile(r"(?<![\w&#-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
 FUNC_COLOUR = re.compile(r"(?<![\w-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(\s*(?!var\(|from\b)[\d.+-]")
 SWIFT_COLOUR = re.compile(
@@ -798,12 +887,21 @@ def colour_files(root: Path) -> list[str]:
     return sorted(files)
 
 
-def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
+_WEB_COLOUR_NEEDLES_RE = re.compile("|".join(re.escape(t) for t in _WEB_COLOUR_NEEDLES))
+
+
+def raw_colours(
+    root: Path = REPO,
+    *,
+    _raw_cache: dict[str, bytes] | None = None,
+    _body_cache: dict[str, str] | None = None,
+) -> dict[str, list[tuple[int, str]]]:
     out: dict[str, list[tuple[int, str]]] = {}
     root_str = str(root)
     for rel in colour_files(root):
-        with open(os.path.join(root_str, rel), "rb") as handle:
-            raw = handle.read()
+        raw = _read_bytes_cached(root_str, rel, _raw_cache)
+        if raw is None:
+            continue
         swift = rel.endswith(".swift")
         if swift:
             if b"Color" not in raw and not (b".init(" in raw and (b"red:" in raw or b"Red:" in raw)):
@@ -818,8 +916,12 @@ def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
         if "\r" in text:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         is_css = rel.endswith(".css")
-        body = blank_comments(text, not is_css) if not swift else "\n".join(
-            "" if l.strip().startswith(("//", "*")) else swift_code(l) for l in text.splitlines())
+        if not swift:
+            cached_body = _body_cache.get(rel) if _body_cache is not None else None
+            body = cached_body if cached_body is not None else blank_comments(text, not is_css)
+        else:
+            body = "\n".join(
+                "" if l.strip().startswith(("//", "*")) else swift_code(l) for l in text.splitlines())
         hits = []
         text_lines = text.splitlines()
         for index, line in enumerate(body.split("\n")):
@@ -830,7 +932,7 @@ def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
             elif is_css:
                 # A stylesheet's declarations are check-design-tokens.ts's; a page-local palette
                 # (`--x: #fff` outside the token files) is this ratchet's.
-                if "--" not in line or not any(tok in line for tok in _WEB_COLOUR_NEEDLES):
+                if "--" not in line or _WEB_COLOUR_NEEDLES_RE.search(line) is None:
                     continue
                 found = []
                 for m in _CSS_VAR_DECL_RE.finditer(line):
@@ -838,7 +940,7 @@ def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
                     found += HEX.findall(value) + FUNC_COLOUR.findall(value)
             else:
                 # A script: colours inside string literals or CSS templates.
-                if not any(tok in line for tok in _WEB_COLOUR_NEEDLES):
+                if _WEB_COLOUR_NEEDLES_RE.search(line) is None:
                     continue
                 found = HEX.findall(line) + FUNC_COLOUR.findall(line)
                 found = [f for f in found if re.search(r"[\"'`][^\"'`]*" + re.escape(f), line)]

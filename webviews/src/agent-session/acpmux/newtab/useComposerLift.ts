@@ -442,7 +442,8 @@ export function useComposerLift(
       const pending: PendingFieldGrowth = { field: target, to: detail.to, animation: detail.animation };
       pendingGrowthRef.current = pending;
       growthQueued = true;
-      const seq = ++growthSeq;
+      growthSeq = growthSeq + 1;
+      const seq = growthSeq;
 
       // Run after the field's ResizeObserver/edit task finishes (before paint in the same frame),
       // matching listDockMotion.ts so layout writes never retrigger ResizeObserver in the same round.

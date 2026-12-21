@@ -250,56 +250,8 @@ fn asking_log() -> Log {
     log
 }
 
-/// The recovery's fold of the log runs with the chat's permissions lock free, and a withdrawal
-/// that lands during it is applied when its request is admitted, as when it waited for the lock.
-#[tokio::test]
-async fn a_withdrawal_during_the_recovery_fold_is_not_lost() {
-    let log = asking_log();
-    let (hub, root) = hub_with(1, &log).await;
-    let session = hub.resolve("chat0").unwrap();
-    let (h, s) = (hub.clone(), session.clone());
-    super::journal::AFTER_RECOVERY_FOLD.with(|hook| {
-        hook.set(Some(Box::new(move || {
-            assert!(s.permissions.try_lock().is_ok(), "the fold held the permissions lock");
-            h.withdraw_permission(&s, Some("inc"), &json!(7));
-        })))
-    });
-    let work = hub.recovery_work(&session, "inc", log.host_seq);
-    assert_eq!(work.requests.len(), 1);
-    let key = super::super::permission_groups::AgentRequestKey::new(Some("inc"), &json!(7));
-    {
-        let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(state.active_requests.contains(&key), "the recovered request was not admitted");
-        assert!(
-            state.cancelled_requests.contains(&key),
-            "the withdrawal during the fold vanished before recovery admitted its request"
-        );
-        assert_eq!(state.recovering, 0);
-        assert!(state.unseen_withdrawn.is_empty() && state.unseen_finished.is_empty());
-    }
-    hub.shutdown_all().await;
-    let _ = std::fs::remove_dir_all(root);
-}
-
-/// A cancel of every pending ask during the fold leaves none of its requests active, as when it
-/// waited for the lock and cleared them after they were admitted.
-#[tokio::test]
-async fn a_cancel_during_the_recovery_fold_leaves_no_request_active() {
-    let log = asking_log();
-    let (hub, root) = hub_with(1, &log).await;
-    let session = hub.resolve("chat0").unwrap();
-    let (h, s) = (hub.clone(), session.clone());
-    super::journal::AFTER_RECOVERY_FOLD
-        .with(|hook| hook.set(Some(Box::new(move || h.cancel_pending_permissions(&s)))));
-    let work = hub.recovery_work(&session, "inc", log.host_seq);
-    assert_eq!(work.requests.len(), 1);
-    {
-        let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(state.active_requests.is_empty(), "a request cleared during the fold came back");
-    }
-    hub.shutdown_all().await;
-    let _ = std::fs::remove_dir_all(root);
-}
+#[path = "hosts_concurrent_recovery_tests.rs"]
+mod concurrent_recovery;
 
 /// The bench: how long a row's read of a chat's pending asks (`Session::pending_permissions`,
 /// which every delivery's row takes, `waiting_cut`) waits while a restart's recovery folds the

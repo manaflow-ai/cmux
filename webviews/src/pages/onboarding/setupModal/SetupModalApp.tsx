@@ -133,6 +133,10 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
 
 function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: SetupCallFn }) {
   const close = () => call("cmux.onboarding.setup.close");
+  const restore = state.classicRestoreProgress;
+  const restoreDone = restore?.restored === true;
+  const classicMessage = [restore?.notice, state.classicMessage].filter(Boolean).join(" ");
+  const restorePercent = restoreDone ? 100 : Math.min(99, Math.max(0, Math.round((restore?.fraction ?? 0) * 100)));
   return (
     <div className="sm-scrim">
       <div className="sm-dialog sm-welcome" role="dialog" aria-modal="true" aria-labelledby="sm-welcome-title">
@@ -161,24 +165,37 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
             ))}
           </div>
         </div>
-        {state.classicMessage && <p role="status">{state.classicMessage}</p>}
+        {restore && !restore.notice && (
+          <div className="sm-classic-restore" role="status" aria-live="polite">
+            <div className="sm-classic-restore-heading">
+              <strong>{restoreDone ? "Classic workspaces restored" : "Restoring Classic workspaces"}</strong>
+              <span>
+                {restore.handled} of {restore.total} ({restorePercent}%)
+              </span>
+            </div>
+            <div className="sm-classic-restore-track" aria-hidden="true">
+              <div className="sm-classic-restore-fill" style={{ width: `${restorePercent}%` }} />
+            </div>
+            {!restoreDone && (
+              <p className="sm-classic-restore-note">You can dismiss this welcome while the restore continues.</p>
+            )}
+          </div>
+        )}
+        {classicMessage && <p role="status">{classicMessage}</p>}
         <footer>
           {state.canSwitchToClassic && (
             <div className="sm-welcome-return">
               <ClassicSwitchButton disabled={state.switchingToClassic} call={call} />
             </div>
           )}
-          <Button bare type="button" className="imm-quiet-link sm-welcome-skip" onClick={close}>
-            Skip setup
-          </Button>
           <Button
             bare
             type="button"
             className="imm-primary-full sm-primary-cta"
             disabled={state.switchingToClassic}
-            onClick={() => call("cmux.onboarding.setup.begin")}
+            onClick={close}
           >
-            Set up cmux
+            Continue
           </Button>
         </footer>
       </div>
@@ -411,7 +428,7 @@ export function SetupModalApp({
           call("cmux.onboarding.setup.togglePeek", { peeking: false });
           return;
         }
-        call(state.upgradingClassic ? "cmux.onboarding.setup.begin" : "cmux.onboarding.setup.next");
+        call(state.upgradingClassic ? "cmux.onboarding.setup.close" : "cmux.onboarding.setup.next");
       }
     };
     window.addEventListener("keydown", onKeyDown);

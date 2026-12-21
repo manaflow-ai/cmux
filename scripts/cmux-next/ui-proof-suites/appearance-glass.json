@@ -42,7 +42,9 @@
       "settings caption",
       "appearance"
     ],
-    "routes": ["settings"]
+    "routes": [
+      "settings"
+    ]
   },
   "fixture": {
     "id": "settings-themes-glass",
@@ -52,17 +54,96 @@
     "host_world": {
       "workspaces": 2,
       "sessions": 2,
-      "themes": ["dark", "light"],
+      "themes": [
+        "dark",
+        "light"
+      ],
       "theme": "dark",
-      "viewport": {"width": 1200, "height": 780}
+      "viewport": {
+        "width": 1200,
+        "height": 780
+      }
     }
   },
+  "web_shots": [
+    {
+      "name": "glass-system-floating",
+      "label": "Floating glass surface material",
+      "gallery": "ui.glass-system/floating-b1",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "wallpaper-switch-light-dark",
+      "label": "Settings wallpaper light/dark switch",
+      "gallery": "settings.wallpaper-switch/segmented-light-dark",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "settings-theme-tokens",
+      "label": "Settings theme token swatches",
+      "gallery": "pages.settings.theme-tokens",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    }
+  ],
   "steps": [
-    {"name": "Open Settings window", "action": "ui.goto", "args": {"route": "settings"}, "wait_ms": 400},
-    {"name": "Capture dark Settings glass", "shot": "settings-dark", "keyframe": true},
-    {"name": "Switch appearance to light mode", "action": "theme.set", "args": {"mode": "light"}, "wait_ms": 350},
-    {"name": "Capture light Settings contrast", "shot": "settings-light", "keyframe": true},
-    {"name": "Restore dark mode", "action": "theme.set", "args": {"mode": "dark"}, "wait_ms": 300}
+    {
+      "name": "Open Settings window",
+      "action": "ui.goto",
+      "args": {
+        "route": "settings"
+      },
+      "wait_ms": 400
+    },
+    {
+      "name": "Capture dark Settings glass",
+      "shot": "settings-dark",
+      "keyframe": true
+    },
+    {
+      "name": "Switch appearance to light mode",
+      "action": "theme.set",
+      "args": {
+        "mode": "light"
+      },
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture light Settings contrast",
+      "shot": "settings-light",
+      "keyframe": true
+    },
+    {
+      "name": "Restore dark mode",
+      "action": "theme.set",
+      "args": {
+        "mode": "dark"
+      },
+      "wait_ms": 300
+    }
   ],
   "assertions": [
     "wcag_contrast_pass",

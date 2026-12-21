@@ -298,3 +298,18 @@ fn the_brains_value_is_sorted_json_without_empty_facts() {
         r#"{"app":{"chief_title":"Chief","user_name":""},"executable":"/b","home":"/h"}"#
     );
 }
+
+#[test]
+fn only_named_review_preferences_are_in_the_owner_payload() {
+    let model = "direct:morph-ultra/morph-kimik31";
+    let reply = op(
+        "owner_brains_value",
+        json!({"executable":"/b","home":"/h","memoryReview":"0","memoryReviewModel":model,
+            "compactorModel":"summary","secret":"not a review setting"}),
+    );
+    let payload: Value = serde_json::from_str(reply["value"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["app"]["memory_review"], "0");
+    assert_eq!(payload["app"]["memory_review_model"], model);
+    assert_eq!(payload["app"]["secret"], Value::Null);
+    assert_eq!(payload["app"]["compactor_model"], Value::Null);
+}

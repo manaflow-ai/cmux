@@ -353,7 +353,7 @@ impl Hub {
                         if automatic {
                             // The normal daemon retry owns admission and its account's wait.
                             // Join its exact prompt outcome without submitting another effect.
-                            let mut changes = self.subscribe();
+                            let mut changes = self.subscribe_control();
                             while !self.knows_prompt(&session, &waiting_id, true) {
                                 // Asked again on this chat's records only: the admission that
                                 // takes the prompt writes one. Every chat's event read the

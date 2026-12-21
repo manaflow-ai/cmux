@@ -110,14 +110,19 @@ async function ask<T>(url: string, route: string, body: Record<string, unknown>)
   return JSON.parse(text) as T;
 }
 
-/** A pooled Chromium this process holds until it gives the lease back (`release`) or exits. */
-export function sharedBrowserEndpoint(url: string): Promise<{ wsEndpoint: string; lease: string }> {
-  return ask<{ wsEndpoint: string; lease: string }>(url, "/chromium", {});
+export type SharedBrowserEngine = "chromium" | "webkit";
+
+/** A pooled browser this process holds until it gives the lease back (`release`) or exits. */
+export function sharedBrowserEndpoint(
+  url: string,
+  engine: SharedBrowserEngine = "chromium",
+): Promise<{ wsEndpoint: string; lease: string }> {
+  return ask<{ wsEndpoint: string; lease: string }>(url, `/${engine}`, {});
 }
 
-/** Gives a lease back to its pool; the broker also takes it back once this process exits. */
-export function release(url: string, lease: string): Promise<void> {
-  return ask(url, "/release", { lease }).then(
+/** Gives a lease back to its pool; with `broken: true`, stops and evicts it instead of returning it to the idle pool. */
+export function release(url: string, lease: string, options?: { broken?: boolean }): Promise<void> {
+  return ask(url, "/release", { lease, ...(options?.broken ? { broken: true } : {}) }).then(
     () => {},
     () => {},
   );
@@ -132,6 +137,18 @@ export function sharedViteAddress(url: string, key: ViteKey): Promise<SharedAddr
 
 /** The shared server's control routes (sharedServers.vite.ts), under its own origin. */
 export const SHARED_CONTROL = "/__cmux_shared";
+
+/** Whether `server` is a stand-in for a pooled Vite dev server from sharedServers.serve.ts. */
+export function isSharedViteServer(server: unknown): boolean {
+  return typeof server === "object" && server !== null && (server as { shared?: unknown }).shared === true;
+}
+
+/** Control base URL (`http://host:port/__cmux_shared`) for a shared Vite dev server. */
+export function sharedControlUrl(server: { httpServer: { address: () => unknown } | null }): string {
+  const address = server.httpServer!.address() as Partial<SharedAddress>;
+  const host = address.family === "IPv6" ? `[${address.address ?? "::1"}]` : (address.address ?? "127.0.0.1");
+  return `http://${host}:${address.port}${SHARED_CONTROL}`;
+}
 
 /**
  * What files read of a dev server they started; anything else throws, naming the way out. Its
@@ -194,21 +211,33 @@ type LaunchingType = {
  * Under the runner: `browserType.launch` connects to a Chromium the run lends this file when it may (shareableLaunch,
  * sharesFromSource). Falls back to its own launch when the broker cannot be reached.
  */
-export function shareBrowserLaunches(browserType: LaunchingType, url: string, log = console.warn) {
+export function shareBrowserLaunches(
+  browserType: LaunchingType,
+  url: string,
+  log = console.warn,
+  engine: SharedBrowserEngine = "chromium",
+) {
   const launch = browserType.launch.bind(browserType);
   browserType.launch = async (options?: unknown) => {
     if (!shareableLaunch(options)) return launch(options);
     let lent: { wsEndpoint: string; lease: string };
     try {
-      lent = await sharedBrowserEndpoint(url);
+      lent = await sharedBrowserEndpoint(url, engine);
     } catch (error) {
-      log(`shared browser unavailable, launching this file's own: ${String(error)}`);
+      log(`shared ${engine} unavailable, launching this file's own: ${String(error)}`);
       return launch(options);
     }
     const timeout = (options as { timeout?: number } | undefined)?.timeout;
-    const browser = (await browserType.connect(lent.wsEndpoint, timeout === undefined ? {} : { timeout })) as {
-      on: (event: "disconnected", listener: () => void) => void;
-    };
+    let browser: { on: (event: "disconnected", listener: () => void) => void };
+    try {
+      browser = (await browserType.connect(lent.wsEndpoint, timeout === undefined ? {} : { timeout })) as {
+        on: (event: "disconnected", listener: () => void) => void;
+      };
+    } catch (error) {
+      await release(url, lent.lease, { broken: true });
+      log(`shared ${engine} connect failed, launching this file's own: ${String(error)}`);
+      return launch(options);
+    }
     // Disconnecting (browser.close(), or the connection dropping) closes this file's contexts on the server;
     // the browser then goes back to the pool for the next file.
     browser.on("disconnected", () => void release(url, lent.lease));
@@ -254,28 +283,51 @@ function testFile(): string | null {
  * Called once from test/preload.ts. Under the runner (CMUX_WEB_TEST_SHARED_SERVERS), routes this file's plain
  * Chromium launches and Vite servers to the run's shared ones; otherwise does nothing.
  */
-export async function installSharedServers(chromium: LaunchingType, env: Env = process.env) {
+function readSharedConfig(
+  env: Env,
+): { url: string; source: string; shares: { browser: boolean; vite: boolean } } | null {
   const url = sharedServersUrl(env);
-  if (!url) return;
+  if (!url) return null;
   // One file per process, as the runner runs them: with several, one file's needs would decide for all.
   const file = testFile();
-  if (!file) return;
+  if (!file) return null;
   let source: string;
   try {
     source = readFileSync(file, "utf8");
   } catch {
-    return;
+    return null;
   }
   const shares = sharesFromSource(source);
   // One half alone, to tell which one a file needs its own of.
   if (env.CMUX_WEB_TEST_SHARED_BROWSER === "0") shares.browser = false;
   if (env.CMUX_WEB_TEST_SHARED_VITE === "0") shares.vite = false;
-  if (shares.browser) shareBrowserLaunches(chromium, url);
+  return { url, source, shares };
+}
+
+/** Synchronous half of installSharedServers: wraps Playwright browser launches when Playwright loads. */
+export function installSharedBrowserLaunches(chromium: LaunchingType, env: Env = process.env, webkit?: LaunchingType) {
+  const config = readSharedConfig(env);
+  if (!config?.shares.browser) return;
+  shareBrowserLaunches(chromium, config.url, console.warn, "chromium");
+  if (webkit && env.CMUX_WEB_TEST_SHARED_WEBKIT !== "0") {
+    shareBrowserLaunches(webkit, config.url, console.warn, "webkit");
+  }
+}
+
+/** Vite half of installSharedServers: does not require importing Playwright eagerly. */
+export async function installSharedViteServer(env: Env = process.env) {
+  const config = readSharedConfig(env);
+  if (!config) return;
   // Only files that drive a browser import Vite for a dev server; a jsdom file never pays for loading it here.
-  if (shares.vite && /\bcreateServer\b|requireBrowserLane|playwright/.test(source)) {
+  if (config.shares.vite && /\bcreateServer\b|requireBrowserLane|playwright/.test(config.source)) {
     const { mock } = await import("bun:test");
     const vite = await import("vite");
-    const createServer = sharedCreateServer(vite.createServer, url);
+    const createServer = sharedCreateServer(vite.createServer, config.url);
     await mock.module("vite", () => ({ ...vite, createServer }));
   }
+}
+
+export async function installSharedServers(chromium: LaunchingType, env: Env = process.env, webkit?: LaunchingType) {
+  installSharedBrowserLaunches(chromium, env, webkit);
+  await installSharedViteServer(env);
 }

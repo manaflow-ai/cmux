@@ -10,6 +10,7 @@ host.sh has them, with fakes for the build steps only.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
@@ -44,7 +45,8 @@ def pair_up_head() -> str:
 
 
 def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=cwd, env=ENV, check=True, capture_output=True, text=True,
+                          timeout=60).stdout.strip()
 
 
 PRELUDE = """set -euo pipefail
@@ -58,125 +60,206 @@ build_app() { echo "$(git -C "$src" rev-parse HEAD)" >"$root/built"; eval "${T_D
 ensure_device() { :; }; ensure_axe_set() { :; }
 udid=U; bundle_id=B; app=A; owner=o
 """
+_FUNCTIONS_PRELUDE = PRELUDE + "".join(function_source(f) for f in ("state_set", "index_lock_clear", "src_at", "checkout"))
+_PAIR_UP_HEAD = pair_up_head()
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
 
 
 class CheckoutStopsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.up = self.tmp / "up"
-        self.up.mkdir()
-        git(self.up, "init", "-q", "-b", "main")
-        (self.up / "f").write_text("a\n")
-        git(self.up, "add", "f")
-        git(self.up, "commit", "-q", "-m", "a")
-        self.old = git(self.up, "rev-parse", "HEAD")
-        (self.up / "f").write_text("b\n")
-        git(self.up, "commit", "-q", "-am", "b")
-        self.new = git(self.up, "rev-parse", "HEAD")
-        self.root = self.tmp / "pair"
-        self.root.mkdir()
-        self.src = self.root / "src"
-        self.lock = self.src / ".git" / "index.lock"
-        self.state = self.root / "state.json"
-        # The pair was built at the old commit before.
-        done = self.checkout(self.old)
-        self.assertEqual((done.returncode, done.stdout.strip()), (0, self.old), done.stderr)
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._base_tmp = Path(tempfile.mkdtemp(prefix="ios-live-base-")).resolve()
+        cls.up = cls._base_tmp / "up"
+        cls.up.mkdir()
+        git(cls.up, "init", "-q", "-b", "main")
+        (cls.up / "f").write_text("a\n")
+        git(cls.up, "add", "f")
+        git(cls.up, "commit", "-q", "-m", "a")
+        cls.old = git(cls.up, "rev-parse", "HEAD")
+        (cls.up / "f").write_text("b\n")
+        git(cls.up, "commit", "-q", "-am", "b")
+        cls.new = git(cls.up, "rev-parse", "HEAD")
+        cls._tmpl_pair = cls._base_tmp / "pair"
+        cls._tmpl_pair.mkdir()
+        done = cls._bash_in(cls._tmpl_pair, f'checkout "{cls.old}"\n')
+        assert (done.returncode, done.stdout.strip()) == (0, cls.old), done.stderr
+        shutil.rmtree(cls._tmpl_pair / "src" / ".git" / "hooks", ignore_errors=True)
 
-    def bash(self, body: str, **env: str) -> subprocess.CompletedProcess:
-        script = PRELUDE + "".join(function_source(f) for f in ("state_set", "index_lock_clear", "src_at", "checkout")) + body
-        return subprocess.run(["bash", "-c", script], env=dict(ENV, T_ROOT=str(self.root), T_UP=self.up.as_uri(), **env),
-                              capture_output=True, text=True)
+        scenarios = (
+            "receipt_base",
+            "failing_checkout",
+            "git_checkout_failing",
+            "stale_lock_no_git",
+            "stale_lock_live_git",
+            "lock_outside_src",
+            "head_moved_during_build",
+            "commit_missing",
+        )
+        workers = min(_usable_cpus(), len(scenarios), 8)
+        if workers >= 2:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                cls._results = dict(pool.map(cls._run_scenario, scenarios))
+        else:
+            cls._results = dict(cls._run_scenario(name) for name in scenarios)
 
-    def checkout(self, ref: str, **env: str) -> subprocess.CompletedProcess:
-        return self.bash(f'checkout "{ref}"\n', **env)
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls._base_tmp, ignore_errors=True)
 
-    def pair_up(self, ref: str, **env: str) -> subprocess.CompletedProcess:
-        return self.bash(FAKES + f'ref="{ref}"; patch=""\n' + pair_up_head(), **env)
+    @classmethod
+    def _bash_in(cls, root: Path, body: str, **env: str) -> subprocess.CompletedProcess:
+        script = _FUNCTIONS_PRELUDE + body
+        return subprocess.run(
+            ["bash", "-c", script],
+            env=dict(ENV, T_ROOT=str(root), T_UP=cls.up.as_uri(), **env),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
 
-    def head(self) -> str:
-        return git(self.src, "rev-parse", "HEAD")
+    @classmethod
+    def _pair_up_in(cls, root: Path, ref: str, **env: str) -> subprocess.CompletedProcess:
+        return cls._bash_in(root, FAKES + f'ref="{ref}"; patch=""\n' + _PAIR_UP_HEAD, **env)
 
-    def leave_lock(self, age_s: int) -> None:
-        self.lock.write_bytes(b"")
+    @staticmethod
+    def _leave_lock(lock: Path, age_s: int) -> None:
+        lock.write_bytes(b"")
         then = time.time() - age_s
-        os.utime(self.lock, (then, then))
+        os.utime(lock, (then, then))
 
-    def git_named_process_in_src(self) -> subprocess.Popen:
-        """A live process named git whose working directory is the pair's src (as a running `git checkout` there)."""
-        p = subprocess.Popen(["git", "60"], executable=shutil.which("sleep"), cwd=self.src)
-        self.addCleanup(p.wait)
-        self.addCleanup(p.kill)
-        return p
+    @classmethod
+    def _run_scenario(cls, name: str):
+        case_tmp = Path(tempfile.mkdtemp(prefix=f"ios-live-{name}-")).resolve()
+        try:
+            root = case_tmp / "pair"
+            shutil.copytree(cls._tmpl_pair, root, symlinks=True)
+            src = root / "src"
+            lock = src / ".git" / "index.lock"
+            state = root / "state.json"
+            built = root / "built"
+            extra = {}
+
+            if name == "receipt_base":
+                done = cls._pair_up_in(root, cls.new)
+            elif name == "failing_checkout":
+                cls._leave_lock(lock, 5)
+                done = cls._pair_up_in(root, cls.new)
+            elif name == "git_checkout_failing":
+                cls._leave_lock(lock, 5)
+                script = "index_lock_clear() { :; }\n" + f'base="$(checkout "{cls.new}")"; echo "went on with $base"\n'
+                done = cls._bash_in(root, script)
+            elif name == "stale_lock_no_git":
+                cls._leave_lock(lock, 6000)
+                done = cls._pair_up_in(root, cls.new)
+            elif name == "stale_lock_live_git":
+                cls._leave_lock(lock, 6000)
+                p = subprocess.Popen(["git", "60"], executable=shutil.which("sleep"), cwd=src)
+                extra["live_pid"] = p.pid
+                try:
+                    done = cls._pair_up_in(root, cls.new)
+                finally:
+                    p.kill()
+                    p.wait()
+            elif name == "lock_outside_src":
+                other = root / "test-src" / ".git"
+                other.mkdir(parents=True)
+                (other / "index.lock").write_bytes(b"")
+                os.utime(other / "index.lock", (1, 1))
+                cls._leave_lock(lock, 6000)
+                done = cls._pair_up_in(root, cls.new)
+                extra["other_lock_exists"] = (other / "index.lock").exists()
+            elif name == "head_moved_during_build":
+                done = cls._pair_up_in(root, cls.new, T_DURING_BUILD=f'git -C "$src" checkout -q --detach {cls.old}')
+            elif name == "commit_missing":
+                done = cls._pair_up_in(root, "1" * 40)
+            else:
+                raise AssertionError(f"unknown scenario: {name}")
+
+            return name, {
+                "done": done,
+                "lock_path": str(lock),
+                "lock_exists": lock.exists(),
+                "state_exists": state.exists(),
+                "state_text": state.read_text() if state.exists() else "",
+                "built_exists": built.exists(),
+                "built_text": built.read_text().strip() if built.exists() else "",
+                "head": git(src, "rev-parse", "HEAD"),
+                **extra,
+            }
+        finally:
+            shutil.rmtree(case_tmp, ignore_errors=True)
 
     def test_pair_up_receipt_base_is_the_built_head(self) -> None:
-        done = self.pair_up(self.new)
+        data = self._results["receipt_base"]
+        done = data["done"]
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(json.loads(self.state.read_text())["base"], self.new)
-        self.assertEqual((self.root / "built").read_text().strip(), self.new)
-        self.assertEqual(self.head(), self.new)
+        self.assertEqual(json.loads(data["state_text"])["base"], self.new)
+        self.assertEqual(data["built_text"], self.new)
+        self.assertEqual(data["head"], self.new)
 
     def test_pair_up_with_a_failing_checkout_exits_nonzero_and_writes_no_receipt(self) -> None:
         # A young lock with nobody holding it is not the tool's to remove, so git's own checkout would fail on it.
-        self.leave_lock(5)
-        done = self.pair_up(self.new)
+        data = self._results["failing_checkout"]
+        done = data["done"]
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("nothing was checked out", done.stderr)
-        self.assertFalse(self.state.exists(), "a receipt was written for a commit that was not checked out")
-        self.assertFalse((self.root / "built").exists(), "the build ran on the commit that was already there")
-        self.assertEqual(self.head(), self.old)
+        self.assertFalse(data["state_exists"], "a receipt was written for a commit that was not checked out")
+        self.assertFalse(data["built_exists"], "the build ran on the commit that was already there")
+        self.assertEqual(data["head"], self.old)
 
     def test_git_checkout_failing_stops_checkout(self) -> None:
         # The incident's own failure, with the lock check out of the way: git refuses, checkout must not print a sha.
-        self.leave_lock(5)
-        script = "index_lock_clear() { :; }\n" + f'base="$(checkout "{self.new}")"; echo "went on with $base"\n'
-        done = self.bash(script)
+        data = self._results["git_checkout_failing"]
+        done = data["done"]
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertNotIn("went on", done.stdout)
         self.assertIn("index.lock", done.stderr)
         self.assertIn(f"git checkout of {self.new[:12]}", done.stderr)
-        self.assertEqual(self.head(), self.old)
+        self.assertEqual(data["head"], self.old)
 
     def test_stale_lock_with_no_git_is_removed_and_said(self) -> None:
-        self.leave_lock(6000)
-        done = self.pair_up(self.new)
+        data = self._results["stale_lock_no_git"]
+        done = data["done"]
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn(f"removed the stale {self.lock}", done.stderr)
-        self.assertFalse(self.lock.exists())
-        self.assertEqual(json.loads(self.state.read_text())["base"], self.new)
-        self.assertEqual(self.head(), self.new)
+        self.assertIn(f"removed the stale {data['lock_path']}", done.stderr)
+        self.assertFalse(data["lock_exists"])
+        self.assertEqual(json.loads(data["state_text"])["base"], self.new)
+        self.assertEqual(data["head"], self.new)
 
     def test_stale_lock_with_a_live_git_in_src_is_kept(self) -> None:
-        self.leave_lock(6000)
-        p = self.git_named_process_in_src()
-        done = self.pair_up(self.new)
+        data = self._results["stale_lock_live_git"]
+        done = data["done"]
         self.assertNotEqual(done.returncode, 0, done.stdout)
-        self.assertIn(f"a git process (pid {p.pid}) is working in", done.stderr)
-        self.assertTrue(self.lock.exists(), "a lock a live git holds was removed")
-        self.assertFalse(self.state.exists())
-        self.assertEqual(self.head(), self.old)
+        self.assertIn(f"a git process (pid {data['live_pid']}) is working in", done.stderr)
+        self.assertTrue(data["lock_exists"], "a lock a live git holds was removed")
+        self.assertFalse(data["state_exists"])
+        self.assertEqual(data["head"], self.old)
 
     def test_a_lock_outside_src_is_never_touched(self) -> None:
-        other = self.root / "test-src" / ".git"
-        other.mkdir(parents=True)
-        (other / "index.lock").write_bytes(b"")
-        os.utime(other / "index.lock", (1, 1))
-        self.leave_lock(6000)
-        self.assertEqual(self.pair_up(self.new).returncode, 0)
-        self.assertTrue((other / "index.lock").exists())
+        data = self._results["lock_outside_src"]
+        self.assertEqual(data["done"].returncode, 0)
+        self.assertTrue(data["other_lock_exists"])
 
     def test_head_that_moved_during_the_build_writes_no_receipt(self) -> None:
-        done = self.pair_up(self.new, T_DURING_BUILD=f'git -C "$src" checkout -q --detach {self.old}')
+        data = self._results["head_moved_during_build"]
+        done = data["done"]
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn(f"is at {self.old}, not {self.new}", done.stderr)
-        self.assertFalse(self.state.exists())
+        self.assertFalse(data["state_exists"])
 
     def test_a_commit_origin_lacks_fails_and_leaves_the_tree(self) -> None:
-        done = self.pair_up("1" * 40)
+        data = self._results["commit_missing"]
+        done = data["done"]
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertIn("no commit", done.stderr)
-        self.assertFalse(self.state.exists())
-        self.assertEqual(self.head(), self.old)
+        self.assertFalse(data["state_exists"])
+        self.assertEqual(data["head"], self.old)
 
 
 if __name__ == "__main__":

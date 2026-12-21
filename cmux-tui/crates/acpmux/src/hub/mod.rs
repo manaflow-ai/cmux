@@ -181,6 +181,7 @@ mod harness_sandbox;
 mod harness_view;
 mod harness_watch;
 mod health_view;
+mod new_chat_trio;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
 mod held_append_bench;
@@ -446,8 +447,10 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod shared_session_id;
 mod turns_file;
 pub use shared::Shared;
+pub use shared_session_id::SharedSessionId;
 mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
@@ -799,9 +802,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
-
 pub use idle::IDLE_CHILD;
-
 /// Events the hub's background readers missed because they fell behind its event ring
 /// ([`Hub::lagged_reader`]), since the daemon started.
 pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
@@ -810,7 +811,7 @@ pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
 /// `remote` carries the peer name and the peer's summary when the session lives elsewhere.
 #[derive(Debug, Clone)]
 pub struct HubEvent {
-    pub session_id: String,
+    pub session_id: SharedSessionId,
     pub record: Arc<EventRecord>,
     pub remote: Option<RemoteRef>,
     /// The record's `session/update` line as attached connections that read it raw get it (every
@@ -1023,6 +1024,12 @@ pub struct PromptOptions {
     /// first): its room is not checked again (`queue_admission.rs`), so a prompt it accepted is
     /// never refused for room.
     pub admitted: bool,
+    /// The echo already logged when an accepted steer falls back to the
+    /// normal queue. Editing that queue row retires just this echo.
+    pub fallback_steer_seq: Option<u64>,
+    /// The exact queue row that Send now took. A successful readmission
+    /// replaces its original echo even when this steer is queued again.
+    pub from_queue_turn: Option<String>,
     /// A queued prompt sent now (`queue.rs` `steer_queued`): it steers in even past the running
     /// turn's cap (`turn_cap.rs`).
     pub send_now: bool,

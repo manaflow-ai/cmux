@@ -2743,6 +2743,7 @@ class Workspace:
     keep_awake: Union[bool, MissingType] = field(default=MISSING)
     key: Union[str, MissingType] = field(default=MISSING)
     kind: Union[Literal['normal', 'home', 'app'], MissingType] = field(default=MISSING)
+    label: Union[str, None, MissingType] = field(default=MISSING)
     marked_unread: Union[bool, MissingType] = field(default=MISSING)
     name_revision: Union[str, MissingType] = field(default=MISSING)
     name_source: Union[NameSource, MissingType] = field(default=MISSING)
@@ -5600,6 +5601,14 @@ class SetWindowTitleRequest:
 
 
 @dataclass(frozen=True)
+class SetWorkspaceLabelRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/set-workspace-label/request'
+    workspace: Union[Id, None, MissingType] = field(default=MISSING)
+    key: Union[str, None, MissingType] = field(default=MISSING)
+    label: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class SetWorkspaceMetadataRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-workspace-metadata/request'
     workspace: Union[Id, None, MissingType] = field(default=MISSING)
@@ -7776,6 +7785,7 @@ __all__ = [
     'SetTerminalTailPinRequest',
     'SetViewportPaneWidthRequest',
     'SetWindowTitleRequest',
+    'SetWorkspaceLabelRequest',
     'SetWorkspaceMetadataRequest',
     'ShellReadRequest',
     'ShellRunRequest',

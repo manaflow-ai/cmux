@@ -1,0 +1,29 @@
+{
+  "id": "menus-hold-still-rows",
+  "title": "The menus the first menus-hold-still pass left out hold still while agents work: the SwiftUI chat rows' bubble hold menu and answer More (Bookmark, Pin, Read Aloud, Edit and Resend), the Agent Chats rows' hold menus, the Chief translation indicator's menu, the Files and Artifacts rows' menus and the open file's More, the Event Inspector's More and a page's back and forward history menus are not rebuilt by streamed tokens, live chat updates, records, other tabs' titles or conversation changes they do not show",
+  "source": [
+    "regression:menus-hold-still",
+    "aziz:2026-12-18"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/ChatHoldMenusStillTests",
+    "CmuxMobileAgentChatTests/SessionPagesMenusStillTests",
+    "CmuxMobileWorkspacesTests/AgentChatsRowMenuStillTests",
+    "CmuxMobileWorkspacesTests/TabsHistoryMenusStillTests",
+    "CmuxMobileChiefTests/ChiefTranslationMenuStillTests"
+  ],
+  "ui": [],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MenuSnapshot.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Translate.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishActions.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatRowView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishScreens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/ArtifactsBrowser.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/ArtifactPreview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift"
+  ]
+}

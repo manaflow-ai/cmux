@@ -1125,6 +1125,16 @@ selected memory for the node, the input and any size correction. Turns,
 image descriptions, reaction classification and memory reviews keep
 their own routes.
 
+The nightly review updates durable memory files. It follows the active
+review harness independently of the summary picker. For Pi with a Morph
+Ultra model, Chief can run this review as a text request without tools.
+It shares the model's rate limit with summaries and records usage as
+`memory_review`. If Pi extensions could change the account, the review
+stays paused. To explicitly select the static Pi profile for the review,
+set `OPTCHAT_MEMORY_REVIEW_MODEL=direct:morph-ultra/morph-dsv41flash`
+when launching Chief with Pi. This override requires an active Pi review
+route. It does not apply to reactions, images or other harnesses.
+
 Chief reads a literal HTTPS endpoint and key together from Pi's
 `~/.pi/agent/models.json` or OpenCode's `opencode/opencode.json` in the
 XDG config directory. A configured proxy stays in use. Before a call,

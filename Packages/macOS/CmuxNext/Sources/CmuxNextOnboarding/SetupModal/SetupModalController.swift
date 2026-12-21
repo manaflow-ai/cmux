@@ -55,6 +55,9 @@ public final class SetupModalController {
     ) {
         self.state = SetupModalState(model: model, mobileQRURL: mobileQRURL)
         self.state.onRequestClose = { [weak self] completed in
+            // A response from the page also confirms it appeared, even when
+            // WebKit has not delivered the first-frame notification yet.
+            self?.recordFirstPaint()
             self?.dismiss(completed: completed)
         }
         self.state.onPeekChange = { [weak self] _ in
@@ -322,6 +325,25 @@ public final class SetupModalPresenter {
 
     public init() {}
 
+    public func classicSwitch(in window: NSWindow, available: Bool,
+                              perform: @escaping @MainActor () async -> String?) -> (@MainActor () async -> String?)? {
+        guard available else { return nil }
+        return { [weak window] in
+            guard let window else { return nil }
+            #if DEBUG
+            // Exercise confirmation in Onboarding Paths without downloading or replacing an app.
+            let spec = CmuxDialogSpec(usesTransientMaterial: false, title: "Switch back to cmux Classic?",
+                                      lines: ["This preview keeps your workspaces open. No app will be installed."],
+                                      buttons: [.cancel("Cancel"), CmuxDialogButton(id: "preview", title: "Preview switch", role: .default)],
+                                      identifier: "cmux.onboarding.preview-classic")
+            let result = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+            return result.button == "preview" ? "Preview complete. You’re still in cmux v2." : nil
+            #else
+            return await perform()
+            #endif
+        }
+    }
+
     public func noteQuitDuringDemo(immersivePresented: Bool, defaults: UserDefaults) {
         if immersivePresented { FirstLaunchOnboarding(defaults: defaults).markDemoFinished() }
     }
@@ -334,6 +356,7 @@ public final class SetupModalPresenter {
         upgradingClassic: Bool = false,
         onSwitchToClassic: (@MainActor () async -> String?)? = nil,
         prepareClassicSetup: (@MainActor () async -> Void)? = nil,
+        onClose: (@MainActor (Bool) -> Void)? = nil,
         makeModel: () -> OnboardingModel
     ) {
         if let existing = controller, existing.isPresented { return }
@@ -347,7 +370,9 @@ public final class SetupModalPresenter {
         modal.state.upgradingClassic = upgradingClassic
         modal.state.onSwitchToClassic = onSwitchToClassic
         modal.onClose = { [weak self] _ in
-            if self?.controller?.didPresent == true { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
+            let didPresent = self?.controller?.didPresent == true
+            if didPresent, !upgradingClassic { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
+            onClose?(didPresent)
             self?.controller = nil
             cookieSyncGate?.setHeldForImmersive(false)
         }

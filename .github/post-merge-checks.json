@@ -134,7 +134,7 @@
     },
     "cmux-next-live-code-seed.yml": {
       "kind": "publish",
-      "why": "saves the base commit's live code DerivedData seed to the NEXT cache bucket (scripts/live-code/seed.sh); a publish to a live store, no verdict on a change"
+      "why": "publishes the live code DerivedData seed of the base tip to R2 (next-cache-writer), at most once per 60 min window; a cache seed, not a verdict"
     },
     "sync-reviewed-release-producers.yml": {
       "kind": "publish",
@@ -208,10 +208,6 @@
       "kind": "publish",
       "why": "places and compiles the DEV Release build of each feat-cmux-next landing"
     },
-    "cmux-next-live-code-seed.yml": {
-      "kind": "publish",
-      "why": "publishes the live code DerivedData seed of the base tip to R2 (next-cache-writer), at most once per 60 min window; a cache seed, not a verdict"
-    },
     "cmux-next-fast-tier-seed.yml": {
       "kind": "publish",
       "why": "seeds the fast tier's cache from the base"
@@ -254,7 +250,7 @@
     },
     "cmux-rd-release.yml": {
       "kind": "publish",
-      "why": "publishes the cmux-rd GitHub release (tag, archive, checksums, attestation) when the base's cmux-rd-host version changes; a publish, not a verdict on a change"
+      "why": "tags and publishes a cmux-rd release from the base"
     },
     "cmux-tui-artifacts.yml": {
       "kind": "publish",
@@ -382,7 +378,7 @@
     },
     "rivals-nightly.yml": {
       "kind": "publish",
-      "why": "records the rivals head-to-head on the bench Mac from the base and publishes the page to R2 (rivals/v1); a measurement, not a verdict on a change"
+      "why": "benches shipped rival apps on a fleet Mac, a probe of live systems"
     },
     "vault-edge-e2e.yml": {
       "kind": "publish",
@@ -398,47 +394,15 @@
     },
     "cloud-machine-rollout-step.yml": {
       "kind": "publish",
-      "why": "the Cloud machine channel's staged-rollout ring gate (RFD 0224 phase 3): re-signs and publishes the next share on a schedule; a push of its own file only registers it"
+      "why": "steps the Cloud machine channel's staged rollout from the signed channel file (RFD 0224 phase 3); a push of its own file only registers it"
     },
     "cmux-config-ring.yml": {
       "kind": "publish",
       "why": "signs and publishes the config rings from the base (RFD 0224)"
     },
-    "cmux-rd-release.yml": {
-      "kind": "publish",
-      "why": "tags and publishes a cmux-rd release from the base"
-    },
-    "chat-size-ladder.yml": {
-      "kind": "publish",
-      "why": "a push of its own file only registers it for dispatch (#60144) and starts no job; its merge runs come from the post-merge batch suite chat-size-ladder"
-    },
-    "cmux-next-agent-conn-chaos.yml": {
-      "kind": "publish",
-      "why": "a push of its own file only registers it for dispatch (#60144); its route job needs a pull_request and its chaos job skips a push"
-    },
-    "cmux-next-ios-gestures-tip.yml": {
-      "kind": "check",
-      "why": "the gesture matrix on the feat-cmux-next tip once per 30 minutes by design (#65817, RFD 0023 tier B: \"everything else runs once post-merge, batched\"); a red names the window's tip"
-    },
-    "cmux-patch-bundle.yml": {
-      "kind": "publish",
-      "why": "signs and publishes the patch bundles to files.cmux.com from the base (RFD 0224 phase 5, #65326)"
-    },
-    "device-hub-logs.yml": {
-      "kind": "publish",
-      "why": "a push only registers this dispatch-only log reader; its job skips"
-    },
-    "rivals-nightly.yml": {
-      "kind": "publish",
-      "why": "benches shipped rival apps on a fleet Mac, a probe of live systems"
-    },
     "chat-size-ladder.yml": {
       "kind": "check",
       "why": "the post-merge batch calls it (cmux-next-post-merge.yml); a push of its own file only registers the dispatch and its jobs skip"
-    },
-    "cloud-machine-rollout-step.yml": {
-      "kind": "publish",
-      "why": "steps the Cloud machine channel's staged rollout from the signed channel file (RFD 0224 phase 3); a push of its own file only registers it"
     },
     "cmux-next-agent-conn-chaos.yml": {
       "kind": "check",
@@ -451,6 +415,10 @@
     "cmux-patch-bundle.yml": {
       "kind": "publish",
       "why": "signs and publishes the patch bundles hosts apply (RFD 0224 phase 5)"
+    },
+    "device-hub-logs.yml": {
+      "kind": "publish",
+      "why": "a push only registers this dispatch-only log reader; its job skips"
     },
     "cloud-move-matrix.yml": {
       "kind": "publish",
@@ -475,6 +443,14 @@
     "publish-extension-examples.yml": {
       "kind": "publish",
       "why": "publishes the built example extensions to the extension-examples branch so their folder links install"
+    },
+    "cloudflare-relay.yml": {
+      "kind": "publish",
+      "why": "deploys the Cloudflare relay worker to staging on push to feat-cmux-next; its PR checks moved to ci/steps.d/cloudflare-relay.toml (#87521)"
+    },
+    "cas-replay.yml": {
+      "kind": "publish",
+      "why": "measures RFD 0166 W1/B1/U2/A1 scoreboard replay bytes against published artifacts on feat-cmux-next pushes; PR unit, workflow, and cmux-cas crate tests run in ci/steps.d/cas-replay-tests.toml (and W1 build/replay in ci/steps.d/cmux-cas-replay.toml)"
     }
   }
 }

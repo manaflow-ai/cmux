@@ -1,0 +1,29 @@
+# Shell integration prompt tests across zsh, bash, and fish (tests/test_shell_claude_rereports_pwd.py).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/cmux-next-shell-integration.yml
+# so the step-table linux job and land gates run them directly with content-addressed step caching.
+[step.shell-integration]
+job = "linux"
+# reads_diff = false: pure-tree shell integration tests over Resources/shell-integration/**; never reads git diff or HEAD^1.
+reads_diff = false
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "cmux-next shell integration (zsh, bash, fish)"
+about = "tests/test_shell_claude_rereports_pwd.py: first prompt after claude re-reports $PWD across zsh, bash, and fish"
+inputs = [
+  "ci/steps.d/shell-integration.toml",
+  "Resources/shell-integration/**",
+  "tests/test_shell_claude_rereports_pwd.py",
+  ".github/workflows/cmux-next-shell-integration.yml",
+  "scripts/ci/apt-retry.sh",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+if ! command -v zsh >/dev/null 2>&1 || ! command -v fish >/dev/null 2>&1; then
+  bash scripts/ci/apt-retry.sh -y zsh fish
+fi
+zsh --version
+fish --version
+python3 tests/test_shell_claude_rereports_pwd.py
+'''

@@ -20,7 +20,7 @@
 //! Opens, reads and read-only closes never count: the reload a hint
 //! triggers reads the watched file, and a watched ancestor such as /etc
 //! sees an open on every process start. Events that arrive within
-//! [`QUIET`] of each other are one burst and give one hint; the consumer
+//! `QUIET` of each other are one burst and give one hint; the consumer
 //! then reads the latest state (the owner's `reload` reports a change only
 //! when the effective settings changed).
 //!

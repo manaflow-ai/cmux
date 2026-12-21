@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Step 0 and 1 of scripts/sign-cmux-bundle.sh: stamp the cmux server launchd
 # plists from the FINAL bundle id, then Developer ID sign every Mach-O helper
-# under Contents/Resources/bin and Contents/Resources/libexec.
+# under Contents/Resources/bin and Contents/Resources/libexec, and the sample
+# helper app under Contents/Library/RemoteLayerSample.
 #
 #   scripts/sign-cmux-bundle-helpers.sh <app-path> <helper-entitlements> <signing-identity>
 #
@@ -28,6 +29,7 @@ IDENTITY="$3"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FILE_TOOL="${CMUX_FILE_TOOL:-/usr/bin/file}"
 SERVER_HELPER_STAMP_TOOL="${CMUX_BUNDLE_SERVER_HELPER_TOOL:-$SCRIPT_DIR/cmux-next/bundle-server-helper.sh}"
+STRIP_RPATHS_TOOL="${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-$SCRIPT_DIR/cmux-next/strip-toolchain-rpaths.sh}"
 if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then
   TS_FLAG=(--timestamp=none)
 else
@@ -68,4 +70,19 @@ for helper_dir in bin libexec; do
     cmux_codesign_parallel_run "$helper_dir/$(basename "$helper")"       "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$HELPER_ENTITLEMENTS" "$helper"
   done
 done
+# 1b. The sample helper app (scripts/cmux-next/bundle-remote-layer-sample.sh), a pane helper cmux starts from
+# inside its own bundle: the hardened runtime, no entitlements, its own identifier. cmux takes it as its own code
+# by this signature (RemoteLayerOwnCode), so notarization and the check must both see the app's team on it.
+sample="$APP_PATH/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample"
+if [[ -f "$sample" && -x "$sample" && ! -L "$sample" ]]; then
+  # Strip any host Xcode/MetalToolchain LC_RPATH before Developer ID signing (covers prebuilt/cached
+  # apps produced before bundle-remote-layer-sample.sh stripped them as well as fresh builds).
+  if [[ -x "$STRIP_RPATHS_TOOL" ]] && [[ -n "${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-}" || ( "$(uname -s)" == Darwin && -x /usr/bin/otool && "$(/usr/bin/file -b "$sample" 2>/dev/null || true)" == *Mach-O* ) ]]; then
+    echo "==> stripping non-bundled toolchain rpaths from Library/RemoteLayerSample/cmux-remote-layer-sample"
+    "$STRIP_RPATHS_TOOL" "$sample"
+  fi
+  echo "==> signing sample helper Library/RemoteLayerSample/cmux-remote-layer-sample (no entitlements)"
+  cmux_codesign_parallel_run "remote-layer-sample" \
+    "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --identifier cmux-remote-layer-sample "$sample"
+fi
 cmux_codesign_parallel_wait

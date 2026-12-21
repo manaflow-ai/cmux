@@ -23,7 +23,12 @@ export function splitLines(text: string | undefined | null): string[] {
   if (!text) return [];
   const lines = text.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
-  return lines.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+  if (!text.includes("\r")) return lines;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (line.charCodeAt(line.length - 1) === 13) lines[i] = line.slice(0, -1);
+  }
+  return lines;
 }
 
 type Op = { type: "context" | "add" | "del"; text: string };
@@ -37,50 +42,50 @@ function myers(a: string[], b: string[]): Op[] | undefined {
   const v = new Int32Array(2 * max + 3);
   const trace: Int32Array[] = [];
   for (let d = 0; d <= max; d += 1) {
-    trace.push(v.slice());
+    if (d > 0) trace.push(v.slice(offset - d, offset + d + 1));
     for (let k = -d; k <= d; k += 2) {
       let x =
-        k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
+        k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!) ? v[offset + k + 1]! : v[offset + k - 1]! + 1;
       let y = x - k;
       while (x < n && y < m && a[x] === b[y]) {
         x += 1;
         y += 1;
       }
       v[offset + k] = x;
-      if (x >= n && y >= m) return backtrack(trace, a, b, offset, d);
+      if (x >= n && y >= m) return backtrack(trace, a, b, d);
     }
   }
   return undefined;
 }
 
-function backtrack(trace: Int32Array[], a: string[], b: string[], offset: number, steps: number): Op[] {
+function backtrack(trace: Int32Array[], a: string[], b: string[], steps: number): Op[] {
   const ops: Op[] = [];
   let x = a.length;
   let y = b.length;
   for (let d = steps; d > 0; d -= 1) {
-    const v = trace[d];
+    const v = trace[d - 1]!;
     const k = x - y;
-    const down = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
+    const down = k === -d || (k !== d && v[d + k - 1]! < v[d + k + 1]!);
     const previousK = down ? k + 1 : k - 1;
-    const previousX = v[offset + previousK];
+    const previousX = v[d + previousK]!;
     const previousY = previousX - previousK;
     while (x > previousX && y > previousY) {
       x -= 1;
       y -= 1;
-      ops.push({ type: "context", text: a[x] });
+      ops.push({ type: "context", text: a[x]! });
     }
     if (down) {
       y -= 1;
-      ops.push({ type: "add", text: b[y] });
+      ops.push({ type: "add", text: b[y]! });
     } else {
       x -= 1;
-      ops.push({ type: "del", text: a[x] });
+      ops.push({ type: "del", text: a[x]! });
     }
   }
   while (x > 0 && y > 0) {
     x -= 1;
     y -= 1;
-    ops.push({ type: "context", text: a[x] });
+    ops.push({ type: "context", text: a[x]! });
   }
   return ops.reverse();
 }
@@ -89,49 +94,55 @@ export function diffLines(oldText: string | undefined | null, newText: string | 
   const a = splitLines(oldText);
   const b = splitLines(newText);
   let prefix = 0;
-  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
+  const minLen = a.length < b.length ? a.length : b.length;
+  while (prefix < minLen && a[prefix] === b[prefix]) prefix += 1;
   let suffix = 0;
-  while (
-    suffix < a.length - prefix &&
-    suffix < b.length - prefix &&
-    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
-  )
-    suffix += 1;
-  const middleA = a.slice(prefix, a.length - suffix);
-  const middleB = b.slice(prefix, b.length - suffix);
-  const middle = myers(middleA, middleB) ?? [
-    ...middleA.map((text) => ({ type: "del" as const, text })),
-    ...middleB.map((text) => ({ type: "add" as const, text })),
-  ];
-  return [
-    ...a.slice(0, prefix).map((text) => ({ type: "context" as const, text })),
-    ...middle,
-    ...a.slice(a.length - suffix).map((text) => ({ type: "context" as const, text })),
-  ];
+  const maxSuffix = minLen - prefix;
+  while (suffix < maxSuffix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix += 1;
+
+  const out: Op[] = [];
+  for (let i = 0; i < prefix; i += 1) out.push({ type: "context", text: a[i]! });
+  const aMidEnd = a.length - suffix;
+  const bMidEnd = b.length - suffix;
+  if (prefix < aMidEnd || prefix < bMidEnd) {
+    const middleA = a.slice(prefix, aMidEnd);
+    const middleB = b.slice(prefix, bMidEnd);
+    const middle = myers(middleA, middleB);
+    if (middle) {
+      for (let i = 0; i < middle.length; i += 1) out.push(middle[i]!);
+    } else {
+      for (let i = 0; i < middleA.length; i += 1) out.push({ type: "del", text: middleA[i]! });
+      for (let i = 0; i < middleB.length; i += 1) out.push({ type: "add", text: middleB[i]! });
+    }
+  }
+  for (let i = aMidEnd; i < a.length; i += 1) out.push({ type: "context", text: a[i]! });
+  return out;
 }
 
 /// Groups a diff into hunks with `CONTEXT_LINES` of context, numbering lines from `firstLine`.
 export function diffHunks(ops: Op[], firstLine = 1, context = CONTEXT_LINES): DiffHunk[] {
+  const total = ops.length;
   const numbered: DiffLine[] = [];
   let oldLine = firstLine;
   let newLine = firstLine;
-  for (const op of ops) {
-    if (op.type === "context") numbered.push({ ...op, oldLine: oldLine++, newLine: newLine++ });
-    else if (op.type === "del") numbered.push({ ...op, oldLine: oldLine++ });
-    else numbered.push({ ...op, newLine: newLine++ });
-  }
-  const changed = numbered.flatMap((line, index) => (line.type === "context" ? [] : [index]));
   const hunks: DiffHunk[] = [];
   let start = -1;
   let end = -1;
-  for (const index of changed) {
-    if (start >= 0 && index - context <= end + 1) {
-      end = Math.min(numbered.length - 1, index + context);
-      continue;
+  for (let i = 0; i < total; i += 1) {
+    const op = ops[i]!;
+    if (op.type === "context") {
+      numbered.push({ type: "context", text: op.text, oldLine: oldLine++, newLine: newLine++ });
+    } else {
+      if (op.type === "del") numbered.push({ type: "del", text: op.text, oldLine: oldLine++ });
+      else numbered.push({ type: "add", text: op.text, newLine: newLine++ });
+      if (start >= 0 && i - context <= end + 1) {
+        end = Math.min(total - 1, i + context);
+      } else {
+        if (start >= 0) hunks.push({ lines: numbered.slice(start, end + 1) });
+        start = Math.max(0, i - context);
+        end = Math.min(total - 1, i + context);
+      }
     }
-    if (start >= 0) hunks.push({ lines: numbered.slice(start, end + 1) });
-    start = Math.max(0, index - context);
-    end = Math.min(numbered.length - 1, index + context);
   }
   if (start >= 0) hunks.push({ lines: numbered.slice(start, end + 1) });
   return hunks;
@@ -139,8 +150,14 @@ export function diffHunks(ops: Op[], firstLine = 1, context = CONTEXT_LINES): Di
 
 /// The rows of the turn `rowId` belongs to: from its user message up to the next one. A steer goes
 /// on with the turn (turnStart.ts), so the turn runs past it.
-export function turnRows(rows: AcpmuxRow[], rowId: string): AcpmuxRow[] {
-  const index = rows.findIndex((row) => row.id === rowId);
+export function turnRows(rows: readonly AcpmuxRow[], rowId: string): AcpmuxRow[] {
+  let index = -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i]!.id === rowId) {
+      index = i;
+      break;
+    }
+  }
   if (index < 0) return [];
   let start = index;
   while (start > 0 && !opensTurn(rows[start])) start -= 1;
@@ -157,35 +174,97 @@ export const endsTurn = (row: AcpmuxRow) => row.kind === "turnSummary" && !row.c
 /// leaves out (`toolFiles` `displayPath`).
 export function commonDirectory(paths: string[]): string {
   if (paths.length === 0) return "";
-  const split = paths.map((path) => path.split("/").slice(0, -1));
-  let shared = 0;
-  while (split.every((parts) => shared < parts.length && parts[shared] === split[0][shared])) shared += 1;
-  return shared ? `${split[0].slice(0, shared).join("/")}/` : "";
+  const first = paths[0]!;
+  let dirEnd = first.lastIndexOf("/");
+  if (dirEnd < 0) return "";
+  for (let i = 1; i < paths.length; i += 1) {
+    const p = paths[i]!;
+    const pSlash = p.lastIndexOf("/");
+    if (pSlash < 0) return "";
+    const limit = dirEnd < pSlash ? dirEnd : pSlash;
+    let lastSlash = -1;
+    let matched = true;
+    for (let j = 0; j <= limit; j += 1) {
+      const c = first.charCodeAt(j);
+      if (c !== p.charCodeAt(j)) {
+        matched = false;
+        break;
+      }
+      if (c === 47) lastSlash = j;
+    }
+    if (matched) dirEnd = limit;
+    else {
+      if (lastSlash < 0) return "";
+      dirEnd = lastSlash;
+    }
+  }
+  return first.slice(0, dirEnd + 1);
 }
 
 /// Every file the turn's tool calls changed, in the order first changed, each edit in turn. A file a
 /// Write rewrote with old contents unknown (model.ts `contentsUnknown`) is left out, with any other
 /// edit to it, so nothing counts, diffs or undoes it: the edited-files card lists its path without
 /// counts (`plainEditLabels`).
-export function turnFiles(rows: AcpmuxRow[]): TurnFile[] {
-  return toolFiles(
-    rows.flatMap((row) => (row.kind === "activity" ? (row.items ?? []).flatMap((item) => item.tool ?? []) : [])),
-    { known: true },
-  );
+export function turnFiles(rows: readonly AcpmuxRow[]): TurnFile[] {
+  const tools: Tool[] = [];
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    for (let i = 0; i < row.items.length; i += 1) {
+      const tool = row.items[i]!.tool;
+      if (tool) tools.push(tool);
+    }
+  }
+  return toolFiles(tools, { known: true });
 }
 
 /// The last activity row whose tool calls changed the file at `path` (one of its spellings: the same
 /// canonical path, model.ts `pathKey`), and the file's path in that row's turn, where its diff opens.
 /// Undefined when no diff names it.
 export function lastChange(rows: readonly AcpmuxRow[], path: string): { rowId: string; path: string } | undefined {
-  const diffs = (row: AcpmuxRow) =>
-    row.kind === "activity" ? (row.items ?? []).flatMap((item) => item.tool?.diffs ?? []) : [];
-  const canonical = rows.flatMap(diffs).find((diff) => diff.path === path && diff.canonical)?.canonical;
-  const isIt = (file: PathRef) => file.path === path || (canonical !== undefined && file.canonical === canonical);
-  const row = [...rows].reverse().find((candidate) => diffs(candidate).some(isIt));
-  if (!row) return undefined;
-  const file = turnFiles(turnRows([...rows], row.id)).find(isIt);
-  return { rowId: row.id, path: file?.path ?? path };
+  let canonical: string | undefined;
+  outer: for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    for (let i = 0; i < row.items.length; i += 1) {
+      const diffs = row.items[i]!.tool?.diffs;
+      if (!diffs) continue;
+      for (let d = 0; d < diffs.length; d += 1) {
+        const diff = diffs[d]!;
+        if (diff.path === path && diff.canonical) {
+          canonical = diff.canonical;
+          break outer;
+        }
+      }
+    }
+  }
+  let matchedRow: AcpmuxRow | undefined;
+  findRow: for (let r = rows.length - 1; r >= 0; r -= 1) {
+    const row = rows[r]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    for (let i = 0; i < row.items.length; i += 1) {
+      const diffs = row.items[i]!.tool?.diffs;
+      if (!diffs) continue;
+      for (let d = 0; d < diffs.length; d += 1) {
+        const diff = diffs[d]!;
+        if (diff.path === path || (canonical !== undefined && diff.canonical === canonical)) {
+          matchedRow = row;
+          break findRow;
+        }
+      }
+    }
+  }
+  if (!matchedRow) return undefined;
+  const files = turnFiles(turnRows(rows, matchedRow.id));
+  let matchedPath = path;
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    if (file.path === path || (canonical !== undefined && file.canonical === canonical)) {
+      matchedPath = file.path;
+      break;
+    }
+  }
+  return { rowId: matchedRow.id, path: matchedPath };
 }
 
 /// The paths the turn's edits changed with no diff `turnFiles` counts: an edit whose call carried
@@ -193,14 +272,23 @@ export function lastChange(rows: readonly AcpmuxRow[], path: string): { rowId: s
 /// still a tool call's change (turnCheckpoint.ts `turnDisplay`), not one made outside them. Not a
 /// path only failed calls named: they changed nothing (the card still lists it, as failed).
 export function turnPathsOnly(rows: readonly AcpmuxRow[]): PathRef[] {
-  const edits = rows.flatMap((row) =>
-    row.kind === "activity"
-      ? (row.items ?? []).filter((item) => item.tool?.kind === "edit" || item.tool?.kind === "fileChange")
-      : [],
-  );
-  return plainEditLabels(edits).flatMap(({ path, canonical, failed }) =>
-    path && !failed ? [canonical ? { path, canonical } : { path }] : [],
-  );
+  const edits: AcpmuxActivity[] = [];
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r]!;
+    if (row.kind !== "activity" || !row.items) continue;
+    for (let i = 0; i < row.items.length; i += 1) {
+      const item = row.items[i]!;
+      const kind = item.tool?.kind;
+      if (kind === "edit" || kind === "fileChange") edits.push(item);
+    }
+  }
+  const labels = plainEditLabels(edits);
+  const out: PathRef[] = [];
+  for (let i = 0; i < labels.length; i += 1) {
+    const { path, canonical, failed } = labels[i]!;
+    if (path && !failed) out.push(canonical ? { path, canonical } : { path });
+  }
+  return out;
 }
 
 /// A tool call's path as the agent wrote it, with its canonical path when acpmux recorded one.
@@ -213,22 +301,30 @@ export type PathRef = { path: string; canonical?: string };
 /// Write wrote.
 export function toolFiles(tools: readonly Tool[], { known = false }: { known?: boolean } = {}): TurnFile[] {
   // An edit still waiting for its permission has changed nothing yet.
-  const changes = (tool: Tool) => (tool.status === "pending" ? [] : (tool.diffs ?? []));
-  const unknown = new Set(
-    known
-      ? tools.flatMap((tool) =>
-          tool.status === "failed"
-            ? []
-            : changes(tool).flatMap((change) => (contentsUnknown(change) ? [pathKey(change)] : [])),
-        )
-      : [],
-  );
+  let unknown: Set<string> | undefined;
+  if (known) {
+    for (let t = 0; t < tools.length; t += 1) {
+      const tool = tools[t]!;
+      if (tool.status === "failed" || tool.status === "pending" || !tool.diffs) continue;
+      for (let d = 0; d < tool.diffs.length; d += 1) {
+        const change = tool.diffs[d]!;
+        if (contentsUnknown(change)) {
+          unknown ??= new Set();
+          unknown.add(pathKey(change));
+        }
+      }
+    }
+  }
   // One file per canonical path (model.ts `pathKey`), under the spelling its first edit used.
   const files = new Map<string, TurnFile>();
-  for (const tool of tools)
-    for (const change of changes(tool)) {
+  for (let t = 0; t < tools.length; t += 1) {
+    const tool = tools[t]!;
+    if (tool.status === "pending" || !tool.diffs) continue;
+    const diffs = tool.diffs;
+    for (let d = 0; d < diffs.length; d += 1) {
+      const change = diffs[d]!;
       const key = pathKey(change);
-      if (unknown.has(key) || (known && tool.status === "failed" && contentsUnknown(change))) continue;
+      if ((unknown && unknown.has(key)) || (known && tool.status === "failed" && contentsUnknown(change))) continue;
       let file = files.get(key);
       if (!file) {
         file = {
@@ -245,16 +341,25 @@ export function toolFiles(tools: readonly Tool[], { known = false }: { known?: b
       }
       file.edits.push(fileEdit(tool.id, change));
     }
+  }
   const list = [...files.values()];
-  const base = commonDirectory(list.map((file) => file.path));
-  for (const file of list) {
+  const paths: string[] = [];
+  for (let i = 0; i < list.length; i += 1) paths.push(list[i]!.path);
+  const base = commonDirectory(paths);
+  for (let i = 0; i < list.length; i += 1) {
+    const file = list[i]!;
     file.displayPath = file.path.slice(base.length);
-    for (const edit of file.edits)
-      for (const hunk of edit.hunks)
-        for (const line of hunk.lines) {
-          if (line.type === "add") file.additions += 1;
-          else if (line.type === "del") file.deletions += 1;
+    for (let e = 0; e < file.edits.length; e += 1) {
+      const hunks = file.edits[e]!.hunks;
+      for (let h = 0; h < hunks.length; h += 1) {
+        const lines = hunks[h]!.lines;
+        for (let l = 0; l < lines.length; l += 1) {
+          const type = lines[l]!.type;
+          if (type === "add") file.additions += 1;
+          else if (type === "del") file.deletions += 1;
         }
+      }
+    }
   }
   return list;
 }
@@ -282,14 +387,30 @@ export function editPatch(file: TurnFile, edit: DiffEdit): string {
     file.created ? "--- /dev/null" : `--- a/${name}`,
     file.deleted ? "+++ /dev/null" : `+++ b/${name}`,
   ];
-  for (const hunk of edit.hunks) {
-    const oldLines = hunk.lines.filter((line) => line.type !== "add");
-    const newLines = hunk.lines.filter((line) => line.type !== "del");
-    const oldStart = oldLines[0]?.oldLine ?? Math.max(0, (newLines[0]?.newLine ?? 1) - 1);
-    const newStart = newLines[0]?.newLine ?? Math.max(0, (oldLines[0]?.oldLine ?? 1) - 1);
-    lines.push(`@@ -${oldStart},${oldLines.length} +${newStart},${newLines.length} @@`);
-    for (const line of hunk.lines)
+  for (let h = 0; h < edit.hunks.length; h += 1) {
+    const hunkLines = edit.hunks[h]!.lines;
+    let oldCount = 0;
+    let newCount = 0;
+    let firstOld: number | undefined;
+    let firstNew: number | undefined;
+    for (let i = 0; i < hunkLines.length; i += 1) {
+      const line = hunkLines[i]!;
+      if (line.type !== "add") {
+        if (oldCount === 0) firstOld = line.oldLine;
+        oldCount += 1;
+      }
+      if (line.type !== "del") {
+        if (newCount === 0) firstNew = line.newLine;
+        newCount += 1;
+      }
+    }
+    const oldStart = firstOld ?? Math.max(0, (firstNew ?? 1) - 1);
+    const newStart = firstNew ?? Math.max(0, (firstOld ?? 1) - 1);
+    lines.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+    for (let i = 0; i < hunkLines.length; i += 1) {
+      const line = hunkLines[i]!;
       lines.push(`${line.type === "add" ? "+" : line.type === "del" ? "-" : " "}${line.text}`);
+    }
   }
   return `${lines.join("\n")}\n`;
 }
@@ -299,7 +420,10 @@ export function editPatch(file: TurnFile, edit: DiffEdit): string {
 /// earlier call's diff arrives late.
 export const hunkKey = (file: TurnFile, editIndex: number, hunkIndex: number) => {
   const toolId = file.edits[editIndex]!.toolId;
-  const inCall = file.edits.slice(0, editIndex).filter((edit) => edit.toolId === toolId).length;
+  let inCall = 0;
+  for (let i = 0; i < editIndex; i += 1) {
+    if (file.edits[i]!.toolId === toolId) inCall += 1;
+  }
   return `${toolId}\u0000${file.path}\u0000${inCall}\u0000${hunkIndex}`;
 };
 
@@ -307,10 +431,30 @@ export const hunkKey = (file: TurnFile, editIndex: number, hunkIndex: number) =>
 /// finds the file. Ranges use the edit's line numbers when they are known; a bare fragment
 /// has none, and its context lines place it.
 export function hunkPatch(file: TurnFile, edit: DiffEdit, hunk: DiffHunk): string {
-  const oldLines = hunk.lines.filter((line) => line.type !== "add");
-  const newLines = hunk.lines.filter((line) => line.type !== "del");
-  const range = (lines: DiffLine[], key: "oldLine" | "newLine") => `${lines[0]?.[key] ?? 0},${lines.length}`;
-  const header = edit.numbered ? `@@ -${range(oldLines, "oldLine")} +${range(newLines, "newLine")} @@` : "@@";
-  const body = hunk.lines.map((line) => `${line.type === "add" ? "+" : line.type === "del" ? "-" : " "}${line.text}`);
-  return [`--- ${file.path}`, `+++ ${file.path}`, header, ...body].join("\n");
+  const hunkLines = hunk.lines;
+  let header = "@@";
+  if (edit.numbered) {
+    let oldCount = 0;
+    let newCount = 0;
+    let firstOld: number | undefined;
+    let firstNew: number | undefined;
+    for (let i = 0; i < hunkLines.length; i += 1) {
+      const line = hunkLines[i]!;
+      if (line.type !== "add") {
+        if (oldCount === 0) firstOld = line.oldLine;
+        oldCount += 1;
+      }
+      if (line.type !== "del") {
+        if (newCount === 0) firstNew = line.newLine;
+        newCount += 1;
+      }
+    }
+    header = `@@ -${firstOld ?? 0},${oldCount} +${firstNew ?? 0},${newCount} @@`;
+  }
+  const out = [`--- ${file.path}`, `+++ ${file.path}`, header];
+  for (let i = 0; i < hunkLines.length; i += 1) {
+    const line = hunkLines[i]!;
+    out.push(`${line.type === "add" ? "+" : line.type === "del" ? "-" : " "}${line.text}`);
+  }
+  return out.join("\n");
 }
