@@ -1060,9 +1060,37 @@ def covered_python_tests(steps: list[Step], root: Path = ROOT) -> set[str]:
     return covered
 
 
+def _step_built_inputs(step: Step) -> tuple[str, ...]:
+    raw = getattr(step, "built_inputs", ())
+    if not raw:
+        return ()
+    return tuple(str(p) for p in raw if p)
+
+
+def _has_unbuilt_inputs(step: Step, root: Path) -> bool:
+    built = _step_built_inputs(step)
+    return bool(built) and any(not (root / p).is_file() for p in built)
+
+
+def _built_inputs_digest(step: Step, root: Path) -> list[list[str]] | None:
+    built = _step_built_inputs(step)
+    if not built:
+        return []
+    digests: list[list[str]] = []
+    for rel in sorted(set(built)):
+        target = root / rel
+        try:
+            data = target.read_bytes()
+        except OSError:
+            return None
+        digests.append([rel, hashlib.sha256(data).hexdigest()])
+    return digests
+
+
 def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
-             env: dict[str, str], blocks: Mapping[str, str] | None = None,
-             covered: list[str] | None = None) -> str:
+             env: Mapping[str, str], blocks: Mapping[str, str] | None = None,
+             covered: list[str] | None = None,
+             built_hashes: list[list[str]] | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
     result_key = _result_key()
@@ -1087,6 +1115,8 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
     }
     if covered and step.name.startswith("python-tests-reading-changes"):
         doc["covered"] = covered
+    if built_hashes:
+        doc["built_inputs"] = built_hashes
     return result_key.digest(doc)
 
 
@@ -1424,8 +1454,14 @@ class PrismActionCache:
         results: dict[str, dict | None] = {name: None for name, _key, _audit in items}
         if self.down or not items:
             return results
-        present = self.has_many([(key, name) for name, key, _audit in items])
-        to_fetch = [(name, key, is_audit) for name, key, is_audit in items if (key, name) in present]
+        unique: list[tuple[str, str, bool]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        for name, key, is_audit in items:
+            if (name, key) not in seen_pairs:
+                seen_pairs.add((name, key))
+                unique.append((name, key, is_audit))
+        present = self.has_many([(key, name) for name, key, _audit in unique])
+        to_fetch = [(name, key, is_audit) for name, key, is_audit in unique if (key, name) in present]
         if not to_fetch:
             return results
         if len(to_fetch) == 1:
@@ -1437,6 +1473,9 @@ class PrismActionCache:
         for (name, _key, _audit), hit in zip(to_fetch, fetched):
             results[name] = hit
         return results
+
+    def prefetch(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        return self.lookup_many(items)
 
     def post(self, key: str, step: str, outcome: str, seconds: float, audit: bool = False) -> None:
         if "@shadow-" in step or not self.write or self.read_only or self.write_down:
@@ -1500,7 +1539,8 @@ class StepResults:
     """The fleet controller's step-result store. Every error is a miss and a write that did not happen."""
 
     def __init__(self, url: str, write: bool, meta: dict[str, str], timeout: float = 4.0,
-                 oidc: tuple[str, str] | None = None, prism_ac: PrismActionCache | None = None) -> None:
+                 oidc: tuple[str, str] | None = None, prism_ac: PrismActionCache | None = None,
+                 batch: bool | None = None) -> None:
         # With oidc (the job's ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN) the store is the controller's public route,
         # which takes a GitHub Actions OIDC token: the Linux runner pool is off the tailnet, so the tailnet route
         # timed out there and nothing was ever stored (2026-11-25).
@@ -1530,6 +1570,11 @@ class StepResults:
         self._oidc_tokens: dict[str, tuple[str, float]] = {}
         self._state_lock = threading.Lock()
         self.prism_ac = prism_ac
+        self._batch_supported = (
+            bool(batch)
+            if batch is not None
+            else os.environ.get("CI_STEP_RESULTS_BATCH", "").lower() in ("1", "true", "on")
+        )
 
     def failed(self, what: str, err: Exception) -> None:
         with self._state_lock:
@@ -1585,7 +1630,8 @@ class StepResults:
             # with zero Tailscale or controller dependency; fleet pool jobs with CI_STEP_RESULTS=on keep the controller.
             if switch not in ("on", "1", "true"):
                 return prism_ac
-            return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac)
+            batch = env.get("CI_STEP_RESULTS_BATCH", "").lower() in ("1", "true", "on")
+            return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac, batch=batch)
         write = True
         if env.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
             try:
@@ -1605,10 +1651,11 @@ class StepResults:
             # A GitHub VM is not on the tailnet, but can still hit public HTTPS prism-blobs /ac/ when configured.
             return prism_ac
         oidc = (env.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""), env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""))
+        batch = env.get("CI_STEP_RESULTS_BATCH", "").lower() in ("1", "true", "on")
         if all(oidc):
             return cls(env.get("CI_STEP_RESULTS_PUBLIC_URL") or PUBLIC_CONTROLLER, write, meta, oidc=oidc,
-                       prism_ac=prism_ac)
-        return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac)
+                       prism_ac=prism_ac, batch=batch)
+        return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac, batch=batch)
 
     def lookup(self, key: str, step: str, audit: bool = False) -> dict | None:
         if self.down:
@@ -1642,22 +1689,103 @@ class StepResults:
                 return None
         return found if isinstance(found, dict) and found.get("key") == key else None
 
+    def _lookup_batch(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None] | None:
+        """Single-round-trip POST <url>/batch lookup via deadline_http; returns None to fall back to GETs."""
+        if self.down or not self._batch_supported or not items:
+            return None
+        http = _deadline_http()
+        payload = json.dumps({
+            "items": [{"step": name, "key": key, "audit": bool(is_audit)} for name, key, is_audit in items],
+        }).encode("utf-8")
+        batch_url = f"{self.url}/batch"
+        for attempt in range(RETRY_CALLS):
+            if self.down:
+                return None
+            hdrs: dict[str, str] = {}
+            try:
+                hdrs = self.headers("lookup")
+                req = urllib.request.Request(
+                    batch_url,
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json", "Accept": "application/json", **hdrs},
+                )
+                status, raw, _resp_headers = http.request(
+                    req,
+                    seconds=self.call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=2 << 20,
+                    raise_errors=False,
+                )
+            except (OSError, ValueError) as err:
+                if isinstance(err, OSError) and not self.down and attempt + 1 < RETRY_CALLS:
+                    continue
+                self.failed("batch lookup", err)
+                self.down = isinstance(err, OSError)
+                return None
+            if status in (404, 405, 501):
+                with self._state_lock:
+                    self._batch_supported = False
+                return None
+            if status == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                self._invalidate_oidc("lookup", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                continue
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            if status != 200:
+                self.failed("batch lookup", RuntimeError(f"HTTP {status}"))
+                return None
+            try:
+                doc = json.loads(raw.decode("utf-8"))
+            except ValueError as err:
+                self.failed("batch lookup", err)
+                return None
+            raw_results = doc.get("results") if isinstance(doc, dict) else None
+            if not isinstance(raw_results, dict):
+                return None
+            out: dict[str, dict | None] = {}
+            for name, key, _is_audit in items:
+                hit = raw_results.get(name)
+                out[name] = hit if isinstance(hit, dict) and hit.get("key") == key else None
+            return out
+        return None
+
     def lookup_many(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
-        """Look up candidates in the controller, falling back to prism-blobs /ac/ (batched via POST /ac/has) on misses."""
+        """Look up candidates in the controller (single-round-trip /batch when enabled, else bounded parallel GETs),
+        short-circuiting cleanly when controller is down, and falling back to prism-blobs /ac/ (batched POST /ac/has)."""
         if not items:
             return {}
-        with ThreadPoolExecutor(max_workers=min(16, len(items))) as pool:
-            found = dict(zip(
-                (name for name, _k, _a in items),
-                pool.map(lambda it: self.lookup(it[1], it[0], it[2]), items),
-            ))
+        unique: list[tuple[str, str, bool]] = []
+        seen_names: set[str] = set()
+        for name, key, is_audit in items:
+            if name not in seen_names:
+                seen_names.add(name)
+                unique.append((name, key, is_audit))
+        found: dict[str, dict | None] = {name: None for name, _k, _a in unique}
+        if not self.down:
+            batched = self._lookup_batch(unique) if self._batch_supported and len(unique) > 1 else None
+            if batched is not None:
+                found.update(batched)
+            elif not self.down:
+                if len(unique) == 1:
+                    name, key, is_audit = unique[0]
+                    found[name] = self.lookup(key, name, is_audit)
+                else:
+                    with ThreadPoolExecutor(max_workers=min(16, len(unique))) as pool:
+                        found = dict(zip(
+                            (name for name, _k, _a in unique),
+                            pool.map(lambda it: self.lookup(it[1], it[0], it[2]), unique),
+                        ))
         if self.prism_ac is not None:
-            missed = [it for it in items if not found.get(it[0])]
+            missed = [it for it in unique if not found.get(it[0])]
             if missed:
                 for name, hit in self.prism_ac.lookup_many(missed).items():
                     if hit:
                         found[name] = hit
         return found
+
+    def prefetch(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        return self.lookup_many(items)
 
     def post(self, key: str, step: str, outcome: str, seconds: float, audit: bool = False) -> None:
         if self.prism_ac is not None and "@shadow-" not in step:
@@ -1991,11 +2119,17 @@ def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None
         if kinds:
             records[s.name] = {"key": keys[s.name], "hit": bool(found.get(s.name)), "shadow": kinds, "would": {}}
     asks = [(name, kind, key) for name, r in records.items() for kind, key in r["shadow"].items()]
-    if asks:
-        with ThreadPoolExecutor(max_workers=min(16, len(asks))) as pool:
-            hits = list(pool.map(lambda a: store.lookup(a[2], f"{a[0]}@shadow-{a[1]}"), asks))
-        for (name, kind, _key), hit in zip(asks, hits):
-            records[name]["would"][kind] = bool(hit)
+    if asks and not (getattr(store, "down", False) and getattr(store, "prism_ac", None) is None):
+        if hasattr(store, "lookup_many"):
+            batch_items = [(f"{name}@shadow-{kind}", key, False) for name, kind, key in asks]
+            batched = store.lookup_many(batch_items)
+            for name, kind, _key in asks:
+                records[name]["would"][kind] = bool(batched.get(f"{name}@shadow-{kind}"))
+        else:
+            with ThreadPoolExecutor(max_workers=min(16, len(asks))) as pool:
+                hits = list(pool.map(lambda a: store.lookup(a[2], f"{a[0]}@shadow-{a[1]}"), asks))
+            for (name, kind, _key), hit in zip(asks, hits):
+                records[name]["would"][kind] = bool(hit)
     return records
 
 
@@ -2066,15 +2200,32 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
     """Ask the store for each reusable step's key: the reused results, every step's key, the audited names. SHADOW,
     a dict, is filled with shadow_lookups' records when the store does shadow keys."""
     candidates = [s for s in steps if reusable(s)]
-    files = tracked_files(root) if candidates else None
+    ready_candidates: list[Step] = []
+    deferred_candidates: list[Step] = []
+    ready_built_hashes: dict[str, list[list[str]]] = {}
+    for s in candidates:
+        if _has_unbuilt_inputs(s, root):
+            deferred_candidates.append(s)
+            continue
+        bh = _built_inputs_digest(s, root)
+        if bh is None:
+            deferred_candidates.append(s)
+            continue
+        ready_candidates.append(s)
+        if bh:
+            ready_built_hashes[s.name] = bh
+    files = tracked_files(root) if ready_candidates else None
     tree = head_tree(root) if files is not None else None
     if files is None or tree is None:
+        if deferred_candidates:
+            print(f"step-results prefetch: 0/0 hits in 0 ms, {len(deferred_candidates)} deferred (built_inputs)",
+                  file=out)
         return [], {}, set()
-    blocks = job_blocks(root, env, (s.job for s in candidates))
+    blocks = job_blocks(root, env, (s.job for s in ready_candidates))
     covered = (
         sorted(covered_python_tests(steps, root))
         if env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0"
-        and any(s.name.startswith("python-tests-reading-changes") for s in candidates)
+        and any(s.name.startswith("python-tests-reading-changes") for s in ready_candidates)
         else []
     )
     use_nodiff = bool(getattr(store, "nodiff_reuse", False))
@@ -2087,26 +2238,39 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
             else paths,
             env, blocks,
             covered=covered if s.name.startswith("python-tests-reading-changes") else None,
+            built_hashes=ready_built_hashes.get(s.name),
         )
-        for s in candidates
+        for s in ready_candidates
     }
-    lookup_items = [(s.name, keys[s.name], audited(keys[s.name], env)) for s in candidates]
-    if hasattr(store, "lookup_many"):
-        found = store.lookup_many(lookup_items)
-    else:
-        with ThreadPoolExecutor(max_workers=min(16, len(candidates))) as pool:
-            found = dict(zip(keys, pool.map(lambda it: store.lookup(it[1], it[0], it[2]), lookup_items)))
+    audit_flags = {s.name: audited(keys[s.name], env) for s in ready_candidates}
+    lookup_items = [(s.name, keys[s.name], audit_flags[s.name]) for s in ready_candidates]
+    t0 = time.monotonic()
+    found: dict[str, dict | None] = {}
+    try:
+        if hasattr(store, "lookup_many"):
+            found = store.lookup_many(lookup_items) or {}
+        else:
+            with ThreadPoolExecutor(max_workers=min(16, max(1, len(ready_candidates)))) as pool:
+                found = dict(zip(keys, pool.map(lambda it: store.lookup(it[1], it[0], it[2]), lookup_items)))
+    except Exception as err:  # fail-closed: prefetch errors never crash the job
+        print(f"::warning title=Step results::prefetch failed ({type(err).__name__}: {err}); running steps without reuse",
+              file=out)
+        found = {}
+    elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+    hit_count = sum(1 for hit in found.values() if hit)
+    deferred_note = f", {len(deferred_candidates)} deferred (built_inputs)" if deferred_candidates else ""
+    print(f"step-results prefetch: {hit_count}/{len(lookup_items)} hits in {elapsed_ms} ms{deferred_note}", file=out)
     if shadow is not None and getattr(store, "shadow", False):
         try:
-            shadow.update(shadow_lookups(table, candidates, paths, store, env, root, files, tree, blocks, keys, found,
-                                         skip_nodiff=use_nodiff, skip_clean=use_clean))
+            shadow.update(shadow_lookups(table, ready_candidates, paths, store, env, root, files, tree, blocks, keys,
+                                         found, skip_nodiff=use_nodiff, skip_clean=use_clean))
         except Exception as err:  # a shadow is a measurement: it never fails the job
             print(f"::warning title=Step results::shadow keys not computed: {err}", file=out)
     reused, audit = [], set()
     for name, hit in found.items():
-        if not hit:
+        if not hit or name not in keys:
             continue
-        if audited(keys[name], env):
+        if audit_flags.get(name):
             audit.add(name)
             print(f"Step {name}: a pass under its key ({hit.get('run_url', '?')}); audited, so it runs anyway.",
                   file=out)
@@ -2266,6 +2430,64 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             remote_runs = [remote_pool.submit(run_remote, s) for s in remote] if remote_pool else []
             with ThreadPoolExecutor(max_workers=max(limit, 1)) as pool:
 
+                deferred_lock = threading.Lock()
+                deferred_tree_cache: dict[str, object] = {}
+
+                def check_deferred_reuse(step: Step) -> Result | None:
+                    if store is None or not _step_built_inputs(step) or not reusable(step):
+                        return None
+                    with deferred_lock:
+                        if step.name in keys:
+                            return None
+                    bh = _built_inputs_digest(step, root)
+                    if not bh:
+                        return None
+                    with deferred_lock:
+                        if "files" not in deferred_tree_cache:
+                            deferred_tree_cache["files"] = tracked_files(root)
+                            deferred_tree_cache["tree"] = (
+                                head_tree(root) if deferred_tree_cache["files"] is not None else None
+                            )
+                            deferred_tree_cache["blocks"] = (
+                                job_blocks(root, env, (step.job,)) if deferred_tree_cache["files"] is not None else {}
+                            )
+                        d_files = deferred_tree_cache["files"]
+                        d_tree = deferred_tree_cache["tree"]
+                        d_blocks = deferred_tree_cache["blocks"]
+                    if d_files is None or d_tree is None:
+                        return None
+                    use_nodiff = bool(getattr(store, "nodiff_reuse", False))
+                    use_clean = bool(getattr(store, "clean_reuse", False))
+                    k = step_key(
+                        step, table, d_files, d_tree,
+                        None if ((use_nodiff and not step.reads_diff)
+                                 or (use_clean and step.key != "diff" and _clean_head_tree_candidate(step)))
+                        else paths,
+                        env, d_blocks,
+                        built_hashes=bh,
+                    )
+                    is_audit = audited(k, env)
+                    with deferred_lock:
+                        keys[step.name] = k
+                    try:
+                        hit = store.lookup(k, step.name, is_audit)
+                    except Exception as err:
+                        print(f"::warning title=Step results::deferred lookup for {step.name} failed ({err}); running step",
+                              file=out)
+                        return None
+                    if not hit:
+                        return None
+                    if is_audit:
+                        with deferred_lock:
+                            audit.add(step.name)
+                        print(f"Step {step.name}: a pass under its key ({hit.get('run_url', '?')}); audited, so it runs anyway.",
+                              file=out)
+                        return None
+                    where = f"ran {hit.get('at', '?')} on {hit.get('runner') or '?'}, {hit.get('seconds', '?')} s"
+                    return Result(step, 0, 0.0,
+                                  f"Reused: this step's inputs (key {k[:16]}) passed in {hit.get('run_url', '?')} "
+                                  f"({where}); it did not run again.", reused=hit.get("run_url") or "?")
+
                 def run_and_print(step: Step) -> Result:
                     # fail_fast: once a blocking step is red the job is red and the re-run runs every step again,
                     # so a step not yet started would only spend the machine (253 of 493 linux runs were red on
@@ -2276,6 +2498,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         print(f"::notice title=Step table::step {step.name} skipped: blocking step "
                               f"{red_name[0]} failed (fail-fast)", file=out)
                         return Result(step, 0, 0.0, "", skipped=True)
+                    deferred_hit = check_deferred_reuse(step)
+                    if deferred_hit is not None:
+                        print_log(deferred_hit, out)
+                        return deferred_hit
                     stop = red if fail_fast and not alone_on_red else None
                     result = run_step(step, env, stop)
                     if stop is not None and result.code is None and stop.is_set() and red_name \

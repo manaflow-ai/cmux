@@ -827,5 +827,217 @@ class WebSubareasCleanHeadReuseTest(unittest.TestCase):
                 self.assertEqual(store.entries, {})
 
 
+
+class BatchedStepPrefetchTest(unittest.TestCase):
+    """Wave 10: single-round-trip batched prefetching in ci_steps.py (controller /batch + PrismActionCache /ac/has),
+    deferred built_inputs safety, audit eviction preservation, and fail-closed error handling."""
+
+    def _start_batch_controller(self, entries: dict[str, dict], *, support_batch: bool = True):
+        import http.server
+        import json
+        import threading
+        import urllib.parse
+
+        calls: list[tuple[str, str]] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b""
+                calls.append(("POST", self.path))
+                if self.path == "/v1/ci/step-results/batch":
+                    if not support_batch:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    req = json.loads(raw.decode("utf-8"))
+                    out = {}
+                    for item in req.get("items") or []:
+                        step = item["step"]
+                        rec = entries.get(step)
+                        out[step] = rec if rec and rec.get("key") == item["key"] else None
+                    body = json.dumps({"results": out}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def do_GET(self):
+                calls.append(("GET", self.path))
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                step = (qs.get("step") or [""])[0]
+                key = (qs.get("key") or [""])[0]
+                rec = entries.get(step)
+                if rec and rec.get("key") == key:
+                    body = json.dumps(rec).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}", calls
+
+    def test_controller_batch_resolves_multiple_steps_in_one_round_trip_and_falls_back_on_404(self) -> None:
+        k1, k2, k3 = "a" * 64, "b" * 64, "c" * 64
+        entries = {
+            "s1": {"key": k1, "step": "s1", "run_url": "https://run/1", "seconds": 12.0},
+            "s3": {"key": k3, "step": "s3", "run_url": "https://run/3", "seconds": 30.0},
+        }
+        base, calls = self._start_batch_controller(entries, support_batch=True)
+        store = ci_steps.StepResults(base, True, {"repo": "o/r"}, batch=True)
+        found = store.lookup_many([("s1", k1, False), ("s2", k2, False), ("s3", k3, False)])
+        self.assertEqual(found["s1"]["run_url"], "https://run/1")
+        self.assertIsNone(found["s2"])
+        self.assertEqual(found["s3"]["run_url"], "https://run/3")
+        self.assertEqual(calls, [("POST", "/v1/ci/step-results/batch")])
+
+        # When controller does not yet expose /batch (404), latch _batch_supported=False and fall back to GETs.
+        base404, calls404 = self._start_batch_controller(entries, support_batch=False)
+        store404 = ci_steps.StepResults(base404, True, {"repo": "o/r"}, batch=True)
+        found404 = store404.lookup_many([("s1", k1, False), ("s2", k2, False)])
+        self.assertEqual(found404["s1"]["run_url"], "https://run/1")
+        self.assertIsNone(found404["s2"])
+        self.assertFalse(store404._batch_supported)
+        self.assertEqual([m for m, _p in calls404].count("POST"), 1)
+        self.assertEqual([m for m, _p in calls404].count("GET"), 2)
+
+    def test_reuse_passes_batches_upfront_logs_summary_and_defers_unbuilt_inputs(self) -> None:
+        import io
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s_ready = ci_steps.Step(name="ready-step", job="linux", run="echo ready", inputs=("a.txt",), reads_diff=False)
+            # Attach dynamic built_inputs (not materialized yet) without altering Step dataclass schema.
+            s_deferred = SimpleNamespace(**{
+                **{f: getattr(ci_steps.Step(name="deferred-step", job="linux", run="exit 99", inputs=("a.txt",), reads_diff=False), f)
+                   for f in ci_steps.Step.__dataclass_fields__},
+                "built_inputs": ("dist/out.bin",),
+            })
+            setup_cmd = f"mkdir -p '{root}/dist' && printf compiled > '{root}/dist/out.bin'"
+            table = ci_steps.Table(
+                jobs={"linux": "Linux"},
+                steps={"ready-step": s_ready, "deferred-step": s_deferred},
+                setup={"linux": setup_cmd},
+            )
+            files = [("a.txt", "100644", "1" * 40)]
+
+            class CountingStore:
+                error = ""
+                url = "http://mock"
+                shadow = False
+                nodiff_reuse = True
+                clean_reuse = True
+                stored = 0
+                write = True
+                write_down = False
+
+                def __init__(self):
+                    self.batch_calls = []
+                    self.single_calls = []
+
+                def lookup_many(self, items):
+                    self.batch_calls.append(list(items))
+                    return {name: {"key": key, "run_url": f"https://run/{name}", "runner": "r1", "seconds": 5.0}
+                            for name, key, _a in items}
+
+                def lookup(self, key, step, audit=False):
+                    self.single_calls.append((step, key, audit))
+                    return {"key": key, "run_url": f"https://run/{step}", "runner": "r1", "seconds": 4.0}
+
+                def post(self, *_a, **_kw):
+                    pass
+
+            store = CountingStore()
+            out = io.StringIO()
+            with mock.patch.object(ci_steps, "route", return_value={"linux": ["ready-step", "deferred-step"]}),                     mock.patch.object(ci_steps, "tracked_files", return_value=files),                     mock.patch.object(ci_steps, "head_tree", return_value="t" * 40),                     mock.patch.object(ci_steps, "job_blocks", return_value={}),                     mock.patch.object(ci_steps, "audited", return_value=False):
+                rc = ci_steps.run_job(table, "linux", ["a.txt"], out=out, store=store, root=root)
+            self.assertEqual(rc, 0)
+            # Upfront batch prefetch probed ONLY ready-step (deferred-step had unbuilt dist/out.bin).
+            self.assertEqual(len(store.batch_calls), 1)
+            self.assertEqual([n for n, _k, _a in store.batch_calls[0]], ["ready-step"])
+            # After setup materialized dist/out.bin, deferred-step was looked up post-build and reused (never ran exit 99).
+            self.assertEqual([s for s, _k, _a in store.single_calls], ["deferred-step"])
+            text = out.getvalue()
+            self.assertIn("step-results prefetch: 1/1 hits in ", text)
+            self.assertIn("1 deferred (built_inputs)", text)
+            self.assertEqual(text.count("Reused:"), 2)
+
+    def test_prefetch_error_fails_closed_and_audited_step_still_executes_and_evicts(self) -> None:
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s_ok = ci_steps.Step(name="ok-step", job="linux", run="echo ran-ok", inputs=("a.txt",), reads_diff=False)
+            s_fail = ci_steps.Step(name="audit-fail", job="linux", run="exit 1", inputs=("a.txt",), reads_diff=False)
+            table = ci_steps.Table(jobs={"linux": "Linux"}, steps={"ok-step": s_ok, "audit-fail": s_fail}, setup={})
+            files = [("a.txt", "100644", "1" * 40)]
+
+            # 1. Exploding lookup_many fails closed to running steps without crashing.
+            class BrokenBatchStore:
+                error = ""
+                shadow = False
+                nodiff_reuse = True
+                clean_reuse = True
+
+                def lookup_many(self, _items):
+                    raise TimeoutError("simulated prefetch timeout")
+
+            out_err = io.StringIO()
+            with mock.patch.object(ci_steps, "tracked_files", return_value=files),                     mock.patch.object(ci_steps, "head_tree", return_value="t" * 40),                     mock.patch.object(ci_steps, "job_blocks", return_value={}),                     mock.patch.object(ci_steps, "audited", return_value=False):
+                reused, keys, audit = ci_steps.reuse_passes(
+                    table, [s_ok], ["a.txt"], BrokenBatchStore(), {}, root, out=out_err
+                )
+            self.assertEqual(reused, [])
+            self.assertEqual(audit, set())
+            self.assertIn("ok-step", keys)
+            self.assertIn("prefetch failed (TimeoutError", out_err.getvalue())
+
+            # 2. Audited hit from batch prefetch still runs and posts fail eviction!
+            class AuditBatchStore:
+                error = ""
+                url = "http://mock"
+                shadow = False
+                nodiff_reuse = True
+                clean_reuse = True
+                stored = 0
+                write = True
+                write_down = False
+
+                def __init__(self):
+                    self.posts = []
+
+                def lookup_many(self, items):
+                    return {name: {"key": key, "run_url": "https://run/old", "runner": "r1", "seconds": 9.0}
+                            for name, key, _a in items}
+
+                def post(self, key, step, outcome, seconds, audit=False):
+                    self.posts.append((step, outcome, audit))
+
+            astore = AuditBatchStore()
+            out_audit = io.StringIO()
+            with mock.patch.object(ci_steps, "route", return_value={"linux": ["audit-fail"]}),                     mock.patch.object(ci_steps, "tracked_files", return_value=files),                     mock.patch.object(ci_steps, "head_tree", return_value="t" * 40),                     mock.patch.object(ci_steps, "job_blocks", return_value={}),                     mock.patch.object(ci_steps, "audited", return_value=True):
+                rc = ci_steps.run_job(table, "linux", ["a.txt"], out=out_audit, store=astore, root=root)
+            self.assertEqual(rc, 1)
+            self.assertEqual(astore.posts, [("audit-fail", "fail", True)])
+            self.assertIn("failed its audit", out_audit.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
