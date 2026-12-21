@@ -27,6 +27,7 @@ struct HandoffSteer {
     /// Steer `promptId`s already announced with `steer_read` on a handoff.
     read_emitted: std::collections::HashSet<String>,
     fallback: Option<Value>,
+    handed_off: bool,
 }
 
 /// Each chat's handoffs, by its acpmux session id, kept beside the chat's `Session` (only agy
@@ -39,10 +40,50 @@ fn handoffs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String
     HANDOFFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A guard for the opening prompt cannot follow a later AGY
+/// handoff, even though both prompts share the same mux turn id.
+pub(in crate::hub) fn handed_over(session: &Session, turn: &str) -> bool {
+    handoffs()
+        .get(&session.id)
+        .is_some_and(|h| h.turn_id == turn && (h.next_gen > 1 || !h.live.contains(&0)))
+}
+
 /// Lets go of chat `id`'s handoffs once no prompt waits and nothing is kept.
 fn release_idle(all: &mut std::collections::HashMap<String, HandoffSteer>, id: &str) {
     if all.get(id).is_some_and(|h| h.live.is_empty() && h.fallback.is_none()) {
         all.remove(id);
+    }
+}
+
+/// Suppresses fallback publication during daemon shutdown handoff while keeping live steer
+/// generations visible until the host is detached (`shutdown.rs`).
+pub(in crate::hub) fn mark_handoffs_for_handoff(
+    session_ids: &[String],
+    end_agents: bool,
+    keep: &std::collections::HashSet<String>,
+) {
+    let mut all = handoffs();
+    for id in session_ids {
+        if (!end_agents || keep.contains(id))
+            && let Some(h) = all.get_mut(id)
+        {
+            h.handed_off = true;
+            h.fallback = None;
+        }
+    }
+}
+
+/// Clears [`HANDOFFS`] entries for handed-off sessions after host detachment and waiter teardown.
+pub(in crate::hub) fn clear_handoffs_for_handoff(
+    session_ids: &[String],
+    end_agents: bool,
+    keep: &std::collections::HashSet<String>,
+) {
+    let mut all = handoffs();
+    for id in session_ids {
+        if !end_agents || keep.contains(id) {
+            all.remove(id);
+        }
     }
 }
 
@@ -55,7 +96,7 @@ pub(in crate::hub) struct HandoffSlot {
 }
 
 impl HandoffSlot {
-    pub(super) fn new(session: &Session, turn_id: &str) -> Self {
+    pub(in crate::hub) fn new(session: &Session, turn_id: &str) -> Self {
         Self {
             session_id: session.id.clone(),
             ended: session.steer_end.clone(),
@@ -65,7 +106,7 @@ impl HandoffSlot {
         }
     }
 
-    pub(super) fn enter(&self, steer: bool, prompt_id: Option<String>) {
+    pub(in crate::hub) fn enter(&self, steer: bool, prompt_id: Option<String>) {
         self.previous.get_or_init(|| self.ended.borrow().as_ref().map(|(id, _)| id.clone()));
         let mut all = handoffs();
         let g = if !steer {
@@ -79,6 +120,7 @@ impl HandoffSlot {
             h.tap_live.insert(0, None);
             h.read_emitted.clear();
             h.fallback = None;
+            h.handed_off = false;
             0
         } else if let Some(h) = all.get_mut(&self.session_id)
             && h.turn_id == self.turn_id
@@ -165,7 +207,8 @@ impl Drop for HandoffSlot {
             };
             h.live.remove(&g);
             h.tap_live.remove(&g);
-            let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
+            let fallback =
+                if !h.handed_off && h.live.is_empty() { h.fallback.take() } else { None };
             release_idle(&mut all, &self.session_id);
             fallback
         };
@@ -177,18 +220,38 @@ impl Drop for HandoffSlot {
 
 /// Replay handoffs in wire order before the restored turn accepts a new
 /// steer. An earlier end_turn is provisional while a later prompt runs.
+/// Each adopted steer carries its recorded `promptId` and whether its response
+/// was already logged before restart so `tap_live` tracks only unanswered
+/// requests that will still arrive through `tap.rs`.
 pub(in crate::hub) fn adopt_handoffs(
     session: &Session,
     turn_id: &str,
-    steers: usize,
+    prompt_logged: bool,
+    steers: &[(Option<String>, bool)],
 ) -> Vec<HandoffSlot> {
-    (0..=steers)
-        .map(|index| {
+    let slots: Vec<HandoffSlot> = std::iter::once(None)
+        .chain(steers.iter().map(|(prompt_id, _)| prompt_id.clone()))
+        .enumerate()
+        .map(|(index, prompt_id)| {
             let slot = HandoffSlot::new(session, turn_id);
-            slot.enter(index != 0, None);
+            slot.enter(index != 0, prompt_id);
             slot
         })
-        .collect()
+        .collect();
+    if prompt_logged || steers.iter().any(|(_, logged)| *logged) {
+        let mut all = handoffs();
+        if let Some(h) = all.get_mut(&session.id).filter(|h| h.turn_id == turn_id) {
+            if prompt_logged {
+                h.tap_live.remove(&0);
+            }
+            for (index, (_, logged)) in steers.iter().enumerate() {
+                if *logged {
+                    h.tap_live.remove(&((index as u64) + 1));
+                }
+            }
+        }
+    }
+    slots
 }
 
 type PromptAnswer = tokio::sync::oneshot::Receiver<Result<Value, RpcError>>;
@@ -257,13 +320,27 @@ impl Hub {
             Some((h.turn_id.clone(), newly_read))
         };
         if let Some((turn_id, newly_read)) = handoff {
-            {
+            let emit_now = {
                 let mut st =
                     session.stream.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                st.reply_segment = None;
-                st.open_message = None;
-            }
-            if let Some(prompt_id) = newly_read {
+                if st.is_reply_streaming_actively() {
+                    // `agy acp` resolves the earlier prompt `end_turn` immediately on RPC handoff
+                    // even while Gemini is still mid-sentence streaming text. Keep `reply_segment`
+                    // intact so the rest of the sentence stays in one bubble, and defer `steer_read`
+                    // until `cuts_reply` or a step-boundary `usage_update` ends the streaming reply.
+                    if let Some(prompt_id) = newly_read {
+                        st.deferred_handoff_steer_reads.push((turn_id.clone(), prompt_id));
+                    }
+                    None
+                } else {
+                    st.reply_segment = None;
+                    st.reply_streaming_active = false;
+                    st.last_reply_chunk_at = None;
+                    st.open_message = None;
+                    newly_read
+                }
+            };
+            if let Some(prompt_id) = emit_now {
                 let msg = json!({"promptId": prompt_id, "turnId": turn_id});
                 self.append(session, "mux", "steer_read", msg);
             }

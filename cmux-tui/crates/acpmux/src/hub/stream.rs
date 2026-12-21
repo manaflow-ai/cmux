@@ -48,10 +48,26 @@ pub(super) struct StreamState {
     /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
     pub(super) agent_worked: bool,
     pub(super) reply_chars: usize,
+    /// Whether the current `reply_segment` is actively streaming text (set on `agent_message_chunk`,
+    /// cleared on a step-boundary `usage_update` or `cuts_reply`).
+    pub(super) reply_streaming_active: bool,
+    /// When the most recent `agent_message_chunk` arrived in the active reply stream.
+    pub(super) last_reply_chunk_at: Option<std::time::Instant>,
+    /// Deferred `steer_read` announcements (`(turn_id, prompt_id)`) for an Antigravity mid-turn
+    /// steer handoff (`handoff.rs`) that arrived while `reply_segment` was actively streaming.
+    /// Flushed once `cuts_reply` or a step-boundary `usage_update` ends the streaming reply instead
+    /// of splitting it mid-word.
+    pub(super) deferred_handoff_steer_reads: Vec<(String, String)>,
 }
 
 /// Largest trailing message text kept for the error comparison.
 const TRAILING_LIMIT: usize = 64 * 1024;
+
+/// How long after the most recent `agent_message_chunk` an Antigravity reply segment is still
+/// considered actively streaming when no step-boundary `usage_update` or `cuts_reply` has arrived
+/// yet. Live AGY intra-segment chunk gaps are p50=138ms, p95=369ms, p99=664ms; pauses while waiting
+/// on background subagents last 10s-4m.
+const AGY_ACTIVE_STREAM_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Updates that neither end nor continue the message that is streaming.
 const NEUTRAL_UPDATES: &[&str] = &[
@@ -210,6 +226,15 @@ pub(super) fn stamp_reply_segment(value: &mut Value, segment: &str) {
 }
 
 impl StreamState {
+    /// Whether a reply segment is actively streaming text right now: open segment, not ended by a
+    /// step-boundary `usage_update` or `cuts_reply`, and a chunk arrived within
+    /// [`AGY_ACTIVE_STREAM_WINDOW`].
+    pub(super) fn is_reply_streaming_actively(&self) -> bool {
+        self.reply_segment.is_some()
+            && self.reply_streaming_active
+            && self.last_reply_chunk_at.is_some_and(|t| t.elapsed() < AGY_ACTIVE_STREAM_WINDOW)
+    }
+
     /// The reply segment of an `agent_message_chunk` of message `id` in turn `turn` (None: no
     /// turn, the agent's own text between turns), starting a new one when the message or the turn
     /// changed or the last one was cut. Numbered within the turn, a turn's ids are unique by its
@@ -327,6 +352,7 @@ impl Hub {
         let mut superseded = None;
         let mut retrying = None;
         let mut segment = None;
+        let mut deferred_steer_reads = Vec::new();
         // Read before the stream lock: the turn's lock is never taken under it.
         let turn_id =
             (kind == "agent_message_chunk").then(|| session.turn().map(|t| t.turn_id)).flatten();
@@ -339,6 +365,10 @@ impl Hub {
                 "agent_message_chunk" => {
                     let id = update.get("messageId").and_then(Value::as_str);
                     segment = Some(st.reply_segment_for(turn_id.as_deref(), id, segment_boot()));
+                    if update.get("content").is_some_and(has_text) {
+                        st.reply_streaming_active = true;
+                        st.last_reply_chunk_at = Some(std::time::Instant::now());
+                    }
                     if let Some((old, notice)) = st.retry_from.take()
                         && let Some(new) = id
                         && new != old
@@ -389,9 +419,24 @@ impl Hub {
                         }
                     }
                 }
+                "usage_update" => {
+                    // Step-boundary usage ends the active reply stream (e.g. Gemini pausing to
+                    // wait on background subagents) so automatic steering resumes immediately.
+                    // Keep `reply_segment` intact unless a deferred mid-stream steer handoff is
+                    // waiting to cut it.
+                    st.reply_streaming_active = false;
+                    st.last_reply_chunk_at = None;
+                    if !st.deferred_handoff_steer_reads.is_empty() {
+                        st.reply_segment = None;
+                        deferred_steer_reads.append(&mut st.deferred_handoff_steer_reads);
+                    }
+                }
                 _ => {
                     if cuts_reply(kind, update) {
                         st.reply_segment = None;
+                        st.reply_streaming_active = false;
+                        st.last_reply_chunk_at = None;
+                        deferred_steer_reads.append(&mut st.deferred_handoff_steer_reads);
                     }
                     if !NEUTRAL_UPDATES.contains(&kind) {
                         // A tool call or user chunk ends the message: a
@@ -422,6 +467,10 @@ impl Hub {
                 "message_superseded",
                 json!({"oldMessageId": old, "newMessageId": new, "reason": "harness_retry", "source": "codex", "notice": notice, "turnId": turn_id}),
             );
+        }
+        for (read_turn_id, prompt_id) in deferred_steer_reads {
+            let msg = json!({"promptId": prompt_id, "turnId": read_turn_id});
+            self.append(session, "mux", "steer_read", msg);
         }
         segment
     }

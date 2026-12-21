@@ -5,7 +5,7 @@
 //! a turn an acpmux notice ("Background command finished") started after that report, under its
 //! goal, which only said again what the report said.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;

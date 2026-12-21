@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار رسائل الوكلاء فقط"
+            "value" : "من وكلاء آخرين"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži samo poruke agenata"
+            "value" : "Od drugih agenata"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis kun agentbeskeder"
+            "value" : "Fra andre agenter"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Nur Agent-Nachrichten anzeigen"
+            "value" : "Von anderen Agenten"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Only Agent Messages"
+            "value" : "From Other Agents"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar solo mensajes de agentes"
+            "value" : "De otros agentes"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher uniquement les messages des agents"
+            "value" : "D’autres agents"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra solo i messaggi degli agenti"
+            "value" : "Da altri agenti"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "エージェントのメッセージのみ表示"
+            "value" : "他のエージェントから"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញតែសាររបស់ភ្នាក់ងារ"
+            "value" : "ពីភ្នាក់ងារផ្សេងទៀត"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "에이전트 메시지만 표시"
+            "value" : "다른 에이전트에서"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis bare agentmeldinger"
+            "value" : "Fra andre agenter"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż tylko wiadomości agentów"
+            "value" : "Od innych agentów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar só mensagens de agentes"
+            "value" : "De outros agentes"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать только сообщения агентов"
+            "value" : "От других агентов"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงเฉพาะข้อความของเอเจนต์"
+            "value" : "จากเอเจนต์อื่น"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Yalnızca ajan mesajlarını göster"
+            "value" : "Diğer ajanlardan"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати лише повідомлення агентів"
+            "value" : "Від інших агентів"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Chỉ hiện tin nhắn của tác tử"
+            "value" : "Từ tác tử khác"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "仅显示智能体消息"
+            "value" : "来自其他智能体"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "僅顯示代理程式訊息"
+            "value" : "來自其他代理程式"
           }
         }
       }

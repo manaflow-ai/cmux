@@ -3,7 +3,7 @@
 //! start host-posted (`[a1] started: TITLE`, Lucas's latency plan item 3),
 //! with no extra Chief turn; a spawn turn that said something gets neither.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

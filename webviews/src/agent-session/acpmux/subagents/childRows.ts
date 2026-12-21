@@ -2,9 +2,9 @@
 // transcript's rules in direct.ts. Its text is a reply, its thoughts and tool calls fold into
 // activity rows, and the subagents it spawned between two pieces of its text draw as one group
 // row, so nesting reads the same at every level.
-import { appendThought, backgroundTask, mergeToolItem, textFromContent, withRecipient } from "../toolActivity";
+import { backgroundTask, mergeToolItem, textFromContent, withRecipient } from "../toolActivity";
 import { translate } from "../i18n";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isCompletedPlumbingTool, isPlumbingCall } from "../hiddenTools";
 import { SUBAGENTS, type Event, type Subagent } from "./subagentFold";
 
@@ -24,12 +24,16 @@ export function childRows(
 
 type Group = { row: string; ids: string[] };
 
+const countsAsTool = (item: AcpmuxActivity | undefined): boolean =>
+  item !== undefined && item.kind === "tool" && !isCompletedPlumbingTool(item.tool);
+
 /// One subagent's append-only source log, folded once per entry. Keep unchanged rows and tool
 /// items by identity so an expanded child group does no sibling render/output work per chunk.
 /// A rebuilt session owns a fresh view; previously published rows/items are never mutated.
 export class ChildRowView {
   private readonly rows = new Map<string, AcpmuxRow>();
   private readonly tools = new Map<string, string>();
+  private readonly rowToolIndices = new Map<string, Map<string, number>>();
   private readonly plumbing = new Set<string>();
   private readonly groups: Group[] = [];
   private reply: string | undefined;
@@ -42,9 +46,24 @@ export class ChildRowView {
 
   constructor(private readonly id: string) {}
 
+  private toolIndexMap(rowId: string): Map<string, number> {
+    let map = this.rowToolIndices.get(rowId);
+    if (!map) {
+      map = new Map();
+      this.rowToolIndices.set(rowId, map);
+    }
+    return map;
+  }
+
   update(entries: readonly ChildEntry[], agents: ReadonlyMap<string, Subagent>, version: number): AcpmuxRow[] {
     const { id, rows, tools, groups } = this;
     let { reply, replyMessageId, activity, group } = this;
+    // Copy-on-write sets scoped strictly to this `update()` call: rows/items cloned here have not
+    // yet been published, so subsequent entries in the same batch update them in O(1) without
+    // mutating any previously published snapshot.
+    const ownedRows = new Set<string>();
+    const ownedItems = new Set<string>();
+    const ownedThoughtTail = new Set<string>();
     // A resume marks the already-folded tail entry settled after the fact.
     if (this.cursor > 0 && entries[this.cursor - 1]?.settled) reply = activity = undefined;
     for (; this.cursor < entries.length; this.cursor += 1) {
@@ -54,6 +73,7 @@ export class ChildRowView {
           group = { row: `${id}:${SUBAGENTS}-${event.seq}`, ids: [] };
           groups.push(group);
           rows.set(group.row, { id: group.row, version: 1, at: event.at, kind: SUBAGENTS, subagents: [] });
+          ownedRows.add(group.row);
         }
         group.ids.push(spawned);
         reply = undefined;
@@ -63,24 +83,28 @@ export class ChildRowView {
       const kind = update?.sessionUpdate;
       const text = textFromContent(update?.content);
       if (kind === "omitted") {
-        rows.set(`${id}:omitted-${event.seq}`, {
-          id: `${id}:omitted-${event.seq}`,
+        const rowId = `${id}:omitted-${event.seq}`;
+        rows.set(rowId, {
+          id: rowId,
           version,
           at: event.at,
           kind: "notice",
           text: translate("workflow.contentOmitted"),
         });
+        ownedRows.add(rowId);
         reply = undefined;
         activity = undefined;
         group = undefined;
       } else if (kind === "user_message_chunk" && text) {
-        rows.set(`${id}:user-${event.seq}`, {
-          id: `${id}:user-${event.seq}`,
+        const rowId = `${id}:user-${event.seq}`;
+        rows.set(rowId, {
+          id: rowId,
           version,
           at: event.at,
           kind: "user",
           text,
         });
+        ownedRows.add(rowId);
         reply = undefined;
         activity = undefined;
         group = undefined;
@@ -89,20 +113,35 @@ export class ChildRowView {
         if (messageId && replyMessageId && messageId !== replyMessageId) {
           if (reply) {
             const prior = rows.get(reply);
-            if (prior) rows.set(reply, { ...prior, version: prior.version + 1, streaming: false });
+            if (prior) {
+              if (ownedRows.has(reply)) {
+                prior.version += 1;
+                prior.streaming = false;
+              } else {
+                rows.set(reply, { ...prior, version: prior.version + 1, streaming: false });
+                ownedRows.add(reply);
+              }
+            }
           }
           reply = undefined;
         }
         const rowId = reply ?? `${id}:assistant-${event.seq}`;
         const existing = rows.get(rowId);
-        rows.set(rowId, {
-          id: rowId,
-          version: (existing?.version ?? 0) + 1,
-          at: existing?.at ?? event.at,
-          kind: "assistant",
-          text: `${existing?.text ?? ""}${text}`,
-          streaming: false,
-        });
+        if (existing && ownedRows.has(rowId)) {
+          existing.version += 1;
+          existing.text = `${existing.text ?? ""}${text}`;
+          existing.streaming = false;
+        } else {
+          rows.set(rowId, {
+            id: rowId,
+            version: (existing?.version ?? 0) + 1,
+            at: existing?.at ?? event.at,
+            kind: "assistant",
+            text: `${existing?.text ?? ""}${text}`,
+            streaming: false,
+          });
+          ownedRows.add(rowId);
+        }
         reply = rowId;
         if (messageId) replyMessageId = messageId;
         activity = undefined;
@@ -110,14 +149,49 @@ export class ChildRowView {
       } else if (kind === "agent_thought_chunk" && text) {
         const rowId = activity ?? `${id}:activity-${event.seq}`;
         const existing = rows.get(rowId);
-        rows.set(rowId, {
-          id: rowId,
-          version: (existing?.version ?? 0) + 1,
-          at: existing?.at ?? event.at,
-          kind: "activity",
-          toolCount: existing?.toolCount ?? 0,
-          items: appendThought(existing?.items ?? [], text, event.at),
-        });
+        let items: AcpmuxActivity[];
+        if (existing?.items && ownedItems.has(rowId)) {
+          items = existing.items;
+        } else {
+          items = [...(existing?.items ?? [])];
+          ownedItems.add(rowId);
+          ownedThoughtTail.delete(rowId);
+        }
+        const last = items.length > 0 ? items[items.length - 1] : undefined;
+        if (last?.kind === "thought" && !last.tool) {
+          if (ownedThoughtTail.has(rowId)) {
+            last.text += text;
+            if (event.at !== undefined) last.endedAt = event.at;
+          } else {
+            items[items.length - 1] = {
+              ...last,
+              text: last.text + text,
+              ...(event.at !== undefined && { endedAt: event.at }),
+            };
+            ownedThoughtTail.add(rowId);
+          }
+        } else {
+          items.push({
+            kind: "thought",
+            text,
+            ...(event.at !== undefined && { startedAt: event.at, endedAt: event.at }),
+          });
+          ownedThoughtTail.add(rowId);
+        }
+        if (existing && ownedRows.has(rowId)) {
+          existing.version += 1;
+          existing.items = items;
+        } else {
+          rows.set(rowId, {
+            id: rowId,
+            version: (existing?.version ?? 0) + 1,
+            at: existing?.at ?? event.at,
+            kind: "activity",
+            toolCount: existing?.toolCount ?? 0,
+            items,
+          });
+          ownedRows.add(rowId);
+        }
         activity = rowId;
         reply = undefined;
       } else if (kind === "tool_call" || kind === "tool_call_update") {
@@ -138,25 +212,42 @@ export class ChildRowView {
         }
         const rowId = known ?? activity ?? `${id}:activity-${event.seq}`;
         const existing = rows.get(rowId);
-        const items = [...(existing?.items ?? [])];
-        const index = items.findIndex((item) => item.tool?.id === callId);
-        const item = mergeToolItem(
-          index >= 0 ? items[index] : undefined,
-          withRecipient(update, event.msg?.params),
-          callId,
-          text,
-          event.at,
-        );
-        if (index >= 0) items[index] = item;
-        else items.push(item);
-        rows.set(rowId, {
-          id: rowId,
-          version: (existing?.version ?? 0) + 1,
-          at: existing?.at ?? event.at,
-          kind: "activity",
-          toolCount: items.filter((entry) => entry.kind === "tool" && !isCompletedPlumbingTool(entry.tool)).length,
-          items,
-        });
+        let items: AcpmuxActivity[];
+        if (existing?.items && ownedItems.has(rowId)) {
+          items = existing.items;
+        } else {
+          items = [...(existing?.items ?? [])];
+          ownedItems.add(rowId);
+          ownedThoughtTail.delete(rowId);
+        }
+        const indexMap = this.toolIndexMap(rowId);
+        const index = indexMap.get(callId) ?? -1;
+        const prevItem = index >= 0 ? items[index] : undefined;
+        const item = mergeToolItem(prevItem, withRecipient(update, event.msg?.params), callId, text, event.at);
+        if (index >= 0) {
+          items[index] = item;
+        } else {
+          indexMap.set(callId, items.length);
+          items.push(item);
+          ownedThoughtTail.delete(rowId);
+        }
+        const nextToolCount =
+          (existing?.toolCount ?? 0) + (countsAsTool(item) ? 1 : 0) - (countsAsTool(prevItem) ? 1 : 0);
+        if (existing && ownedRows.has(rowId)) {
+          existing.version += 1;
+          existing.toolCount = nextToolCount;
+          existing.items = items;
+        } else {
+          rows.set(rowId, {
+            id: rowId,
+            version: (existing?.version ?? 0) + 1,
+            at: existing?.at ?? event.at,
+            kind: "activity",
+            toolCount: nextToolCount,
+            items,
+          });
+          ownedRows.add(rowId);
+        }
         tools.set(callId, rowId);
         if (!known) activity = rowId;
         if (!plumbing) reply = undefined;
@@ -168,7 +259,7 @@ export class ChildRowView {
         const task = backgroundTask(update, event.at);
         const rowId = task ? tools.get(task.toolCallId) : undefined;
         const existing = rowId ? rows.get(rowId) : undefined;
-        const index = existing?.items?.findIndex((item) => item.tool?.id === task!.toolCallId) ?? -1;
+        const index = rowId && task ? (this.rowToolIndices.get(rowId)?.get(task.toolCallId) ?? -1) : -1;
         const item = index >= 0 ? existing!.items![index]! : undefined;
         const tool = item?.tool;
         const ended = task?.state !== "running";
@@ -180,7 +271,14 @@ export class ChildRowView {
           tool &&
           (ended || (tool.background?.state ?? "running") === "running")
         ) {
-          const items = [...existing.items!];
+          let items: AcpmuxActivity[];
+          if (ownedItems.has(rowId)) {
+            items = existing.items!;
+          } else {
+            items = [...existing.items!];
+            ownedItems.add(rowId);
+            ownedThoughtTail.delete(rowId);
+          }
           items[index] = {
             ...item,
             tool: {
@@ -193,7 +291,13 @@ export class ChildRowView {
               },
             },
           };
-          rows.set(rowId, { ...existing, version: existing.version + 1, items });
+          if (ownedRows.has(rowId)) {
+            existing.version += 1;
+            existing.items = items;
+          } else {
+            rows.set(rowId, { ...existing, version: existing.version + 1, items });
+            ownedRows.add(rowId);
+          }
         }
       }
       if (settled) reply = activity = undefined;
@@ -218,7 +322,8 @@ export class ChildRowView {
     if (!source) this.streamed = undefined;
     else {
       if (this.streamed?.source !== source) this.streamed = { source, row: { ...source, streaming: true } };
-      const at = out.indexOf(source);
+      const lastIndex = out.length - 1;
+      const at = lastIndex >= 0 && out[lastIndex] === source ? lastIndex : out.indexOf(source);
       if (at >= 0) out[at] = this.streamed.row;
     }
     return out;

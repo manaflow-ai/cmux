@@ -10,6 +10,10 @@ extension ShellWindow {
     /// top-row tab bar's empty space drags its pane instead (`PaneSwapDrag`).
     override func sendEvent(_ event: NSEvent) {
         if (windowController as? WindowController)?.services.onboarding.immersiveController?.blocksMouseEvent(event, in: self) == true { return }; if WindowOverlayHost.takeEventFromBelow(event, in: self) { return } // a press or scroll on a toast is the toast's
+        // Hit-test the modal before divider, workspace focus and titlebar drag policies.
+        if (windowController as? WindowController)?.services.onboarding.setupModalController?.ownsInput(in: self) == true {
+            return super.sendEvent(event)
+        }
         cursorRectHold?.windowWillSend(event, in: self)
         if presses.willSend(event, in: self) { return } // a divider press keeps the page's key; others' first click
         // A press in a workspace shown beside the focused one (`sidebar.multiView`) focuses it before it lands there.

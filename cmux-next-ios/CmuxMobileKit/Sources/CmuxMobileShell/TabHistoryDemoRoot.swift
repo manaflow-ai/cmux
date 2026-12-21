@@ -122,7 +122,6 @@ final class TabHistoryDemoFixture {
         self.back = max(0, back)
         let native = NativeBrowserTabs.unsaved()
         native.preference = { .phone }
-        native.seedWindow = .zero
         let url = URL(string: Self.pages[0])
         let tab = WorkspaceTab(id: tabID, kind: .browser, title: "Terminal emulator", url: url)
         let workspace = Workspace(id: "history-workspace", macID: "demo", title: "Agent research",

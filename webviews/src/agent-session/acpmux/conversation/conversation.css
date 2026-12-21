@@ -2070,9 +2070,18 @@ img.cv-user__image {
 .cv-table {
   border-collapse: collapse;
   font-size: var(--cv-table-size, calc(var(--cv-font-size) * 0.875));
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
   letter-spacing: var(--cv-table-tracking, 0px);
   line-height: var(--cv-table-line-height, calc(var(--cv-font-size) * 23 / 14));
   width: auto;
+}
+/* Inline code inside tables scales with the table's smaller text (0.875x) instead of staying at
+   prose's 13px, and uses tighter pill padding and radius so numeric pills (`20×`, `<4s`, `$0`,
+   `10% → 0.5%`) sit cleanly beside surrounding punctuation without looking oversized. */
+.cv-table .cv-code {
+  font-size: calc(var(--cv-code-size, calc(var(--cv-font-size) * 13 / 14)) * 0.875);
+  padding: calc(var(--ds-space-fixed-1) * 0.25) calc(var(--ds-space-fixed-1) * 0.75);
+  border-radius: var(--ds-radius-sm);
 }
 .cv-table th,
 .cv-table td {
@@ -7446,21 +7455,21 @@ a.cv-sha:focus-visible {
      line is mounted (VirtualTranscript `liveLineMounted`), doubled to keep the specificity of the `:has()` it
      replaces. Never a `:has()` on the scroller: every
      node inserted under it checks again. */
-  .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: var(--agent-motion-arrive, 80ms);
     animation-duration: var(--cv-exit-lead);
   }
-  [data-live-swap="wait"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  [data-live-swap="wait"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
-  :is([data-live-swap="exit"], [data-live-swap="quick"], [data-live-swap="slide"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  :is([data-live-swap="exit"], [data-live-swap="quick"], [data-live-swap="slide"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: var(--cv-exit-lead);
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
-  [data-live-swap="quick"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  [data-live-swap="quick"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-duration: var(--cv-exit-lead);
   }
-  :is([data-live-swap="before"], [data-live-swap="cross"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  :is([data-live-swap="before"], [data-live-swap="cross"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: 0s;
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
@@ -7514,7 +7523,8 @@ a.cv-sha:focus-visible {
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) .cv-user .cv-enter,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-thinking.acpmux-row--enter,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-working + .acpmux-thinking.acpmux-row--enter,
-  .acpmux-thinking.acpmux-row--enter[data-send-thinking] {
+  .acpmux-thinking.acpmux-row--enter[data-send-thinking],
+  .acpmux-worked.acpmux-row--enter[data-send-thinking] {
     animation: none;
   }
 }
@@ -7571,7 +7581,8 @@ a.cv-sha:focus-visible {
      and later, so it wins: since #55713 a sent prompt's "Working for" (`.acpmux-worked`) stands between
      it and its thinking row from the send, so the sibling selectors no longer reach it and this mark
      alone carries the send clock. */
-  .acpmux-row.acpmux-thinking.acpmux-row--enter[data-send-thinking]:not(.acpmux-user) {
+  .acpmux-row.acpmux-thinking.acpmux-row--enter[data-send-thinking]:not(.acpmux-user),
+  .acpmux-row.acpmux-worked.acpmux-row--enter[data-send-thinking]:not(.acpmux-user) {
     animation-duration: var(--agent-motion-send-fade, var(--agent-motion-send, 180ms));
     animation-timing-function: var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1));
   }

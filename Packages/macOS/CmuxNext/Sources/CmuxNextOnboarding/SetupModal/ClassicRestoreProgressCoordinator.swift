@@ -1,0 +1,104 @@
+import Foundation
+
+/// A count of handled entries includes skipped and failed workspaces. Only the
+/// final migration result can confirm that everything was restored.
+struct ClassicRestoreDisplay: Equatable, Encodable {
+    let fraction: Double
+    let handled: Int
+    let total: Int
+    let restored: Bool
+    let notice: String?
+}
+
+/// Keeps Classic restore progress in the welcome and hands it to a dismissible
+/// native continuation panel when the welcome closes.
+@MainActor
+public final class ClassicRestoreProgressCoordinator {
+    private let modal: () -> SetupModalController?
+    private let showPanel: (ClassicImportProgress) -> Void
+    private let updatePanel: (ClassicImportProgress) -> Void
+    private let dismissPanel: () -> Void
+    private var progress: ClassicImportProgress?
+    private var deferred: ClassicRestoreDisplay?
+    public private(set) var waitingForWelcome: Bool
+
+    public init(
+        waitingForWelcome: Bool = false,
+        modal: @escaping () -> SetupModalController?,
+        showPanel: @escaping (ClassicImportProgress) -> Void,
+        updatePanel: @escaping (ClassicImportProgress) -> Void,
+        dismissPanel: @escaping () -> Void
+    ) {
+        self.waitingForWelcome = waitingForWelcome
+        self.modal = modal
+        self.showPanel = showPanel
+        self.updatePanel = updatePanel
+        self.dismissPanel = dismissPanel
+    }
+
+    public func publish(_ update: ClassicImportProgress) {
+        // The last tick precedes the ledger write, which can still fail. Keep
+        // the previous count visible until finish confirms the outcome.
+        guard update.total > 0, update.handled < update.total else { return }
+        let pending = ClassicImportProgress(fraction: min(update.fraction, 0.99), handled: update.handled, total: update.total)
+        progress = pending
+        let display = ClassicRestoreDisplay(fraction: pending.fraction, handled: pending.handled,
+                                            total: pending.total, restored: false, notice: nil)
+        if waitingForWelcome {
+            deferred = display
+        } else if let modal = modal(), modal.isPresented, modal.state.upgradingClassic {
+            modal.state.classicRestoreProgress = display
+            dismissPanel()
+        } else {
+            showPanel(pending)
+            updatePanel(pending)
+        }
+    }
+
+    /// Return the same warning to the toast even when the welcome closed early.
+    @discardableResult
+    public func finish(_ outcome: ClassicMigrationOutcome?, failure: String,
+                       summarize: (ClassicImportSummary) -> String) -> String? {
+        let final = Self.conclusion(outcome, total: progress?.total ?? 0, failure: failure, summarize: summarize)
+        progress = nil
+        if waitingForWelcome {
+            deferred = final
+        } else if let modal = modal(), modal.isPresented, modal.state.upgradingClassic {
+            modal.state.classicRestoreProgress = final
+        }
+        dismissPanel()
+        return final?.notice
+    }
+
+    static func conclusion(_ outcome: ClassicMigrationOutcome?, total: Int, failure: String,
+                           summarize: (ClassicImportSummary) -> String) -> ClassicRestoreDisplay? {
+        func warning(_ notice: String) -> ClassicRestoreDisplay {
+            ClassicRestoreDisplay(fraction: 0, handled: outcome?.opened.count ?? 0, total: total, restored: false, notice: notice)
+        }
+        guard let outcome else { return warning(failure) }
+        let summary = outcome.summary
+        let skipped = summary.leftCloudVMs || summary.leftSSH || summary.leftSSHScrollback || summary.leftTabs
+        if !outcome.failures.isEmpty {
+            return warning(skipped ? failure + " " + summarize(summary) : failure)
+        }
+        if skipped { return warning(summarize(summary)) }
+        if outcome.decision?.reason == "classic_running" { return warning(outcome.notice ?? failure) }
+        guard total > 0 else { return nil }
+        guard outcome.confirmed, outcome.opened.count == total else { return warning(failure) }
+        return ClassicRestoreDisplay(fraction: 1, handled: total, total: total, restored: true, notice: nil)
+    }
+
+    /// A silent update may have finished the restore before the user returns.
+    public func welcomeDidOpen(in state: SetupModalState) {
+        guard waitingForWelcome else { return }
+        waitingForWelcome = false
+        state.classicRestoreProgress = deferred
+        deferred = nil
+    }
+
+    public func modalDidClose() {
+        guard !waitingForWelcome, let progress else { return }
+        showPanel(progress)
+        updatePanel(progress)
+    }
+}

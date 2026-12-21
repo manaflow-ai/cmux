@@ -23,11 +23,15 @@ so none goes between `cmd &` and the `$!` or `wait -n` that is meant for cmd.
 """
 from __future__ import annotations
 
+import functools
+import multiprocessing
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -75,11 +79,33 @@ def hits(text: str) -> list[str]:
             for r in found]
 
 
-def shell_files() -> list[Path]:
+@functools.lru_cache(maxsize=1)
+def _cached_shell_files() -> tuple[Path, ...]:
     listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "scripts"], capture_output=True,
-                            check=True).stdout.decode().split("\0")
-    return [ROOT / rel for rel in listed if rel and not (ROOT / rel).is_symlink() and (ROOT / rel).is_file()
-            and is_shell(ROOT / rel)]
+                            check=True, timeout=60).stdout
+    paths = [ROOT / p.decode() for p in listed.split(b"\0") if p]
+    return tuple(p for p in paths if not p.is_symlink() and p.is_file() and is_shell(p))
+
+
+def shell_files() -> list[Path]:
+    return list(_cached_shell_files())
+
+
+_HERE_STRING_FILES: tuple[Path, ...] | None = None
+
+
+def _scan_here_strings_slice(args: tuple[int, int]) -> list[tuple[int, list[str]]]:
+    assert _HERE_STRING_FILES is not None
+    start, stride = args
+    files = _HERE_STRING_FILES
+    out: list[tuple[int, list[str]]] = []
+    for pos in range(start, len(files), stride):
+        path = files[pos]
+        file_hits = hits(path.read_text(errors="replace"))
+        if file_hits:
+            rel = path.relative_to(ROOT)
+            out.append((pos, [f"{rel}: {h}" for h in file_hits]))
+    return out
 
 
 class NoHereStrings(unittest.TestCase):
@@ -157,7 +183,38 @@ class NoHereStrings(unittest.TestCase):
         self.assertEqual(found, [], "PlistBuddy reads /dev/stdin; give it a file:\n" + "\n".join(found))
 
     def test_no_here_strings_in_scripts(self) -> None:
-        found = [f"{p.relative_to(ROOT)}: {h}" for p in shell_files() for h in hits(p.read_text(errors="replace"))]
+        files = _cached_shell_files()
+        global _HERE_STRING_FILES
+        prev_files = _HERE_STRING_FILES
+        _HERE_STRING_FILES = files
+        try:
+            try:
+                cpus = len(os.sched_getaffinity(0))
+            except (AttributeError, OSError):
+                cpus = os.cpu_count() or 1
+            workers = min(cpus, 8)
+            if (
+                len(files) >= 64
+                and workers >= 2
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_here_strings_slice", None) is _scan_here_strings_slice
+            ):
+                slices = [(w, workers) for w in range(workers)]
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        parts = pool.map(_scan_here_strings_slice, slices)
+                        pool.close()
+                        pool.join()
+                except (OSError, ValueError):
+                    parts = [_scan_here_strings_slice((0, 1))]
+            else:
+                parts = [_scan_here_strings_slice((0, 1))]
+        finally:
+            _HERE_STRING_FILES = prev_files
+        ordered = [entry for part in parts for entry in part]
+        ordered.sort(key=lambda entry: entry[0])
+        found = [item for _, file_hits in ordered for item in file_hits]
         self.assertEqual(found, [], f"{len(found)} here-strings; write `< <(printf '%s\\n' \"$x\")` "
                                     "(see this test's docstring):\n" + "\n".join(found[:80]))
 

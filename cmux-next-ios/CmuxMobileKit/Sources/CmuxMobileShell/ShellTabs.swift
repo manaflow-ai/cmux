@@ -56,7 +56,7 @@ struct ShellTabs: View {
             shell: shell,
             tabs: RootTab.shown(feedEnabled: shell.feedEnabled),
             selected: shell.tab,
-            badges: [.workspaces: shell.tabBadges.workspaces, .feed: shell.tabBadges.feed],
+            badges: [.chief: shell.tabBadges.chief, .workspaces: shell.tabBadges.workspaces, .feed: shell.tabBadges.feed],
             icons: icons,
             page: { [store, billing, toastSlot] tab in
                 AnyView(ShellTabPage(shell: shell, tab: tab)

@@ -19,7 +19,7 @@ mock = ["dep:cmux-scope"]
 anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
-cmux-egress.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
 cmux-process.workspace = true
 cmux-scope = { workspace = true, optional = true }
 reqwest.workspace = true
@@ -31,7 +31,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 # Seeded-secret tests: the gate sends each request to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 tokio = { workspace = true, features = ["test-util"] }
 # The `mock` stand-in for this crate's own tests.
 cmux-no-checkout = { path = ".", features = ["mock"] }

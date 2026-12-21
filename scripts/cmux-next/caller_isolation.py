@@ -205,29 +205,42 @@ def _runs_on_caller(stack: list[Scope]) -> bool:
 ACTOR_DECL = re.compile(r"\bactor\s+([A-Za-z_]\w*)")
 
 
+_BRACE = re.compile(r"[{}]")
+
+
 def actor_names(masked_texts) -> set[str]:
     """The names of the actors declared in MASKED_TEXTS (so `extension Name` is read as actor-isolated)."""
-    return {name for text in masked_texts for name in ACTOR_DECL.findall(text)}
+    return {name for text in masked_texts if "actor" in text for name in ACTOR_DECL.findall(text)}
 
 
-def caller_isolated_spans(masked_text: str, default_main: bool, actors: set[str] = frozenset()) -> list[list[tuple[int, bool]]]:
+def caller_isolated_spans(
+    masked_text: str,
+    default_main: bool,
+    actors: set[str] = frozenset(),
+    *,
+    stop_line: int | None = None,
+) -> list[list[tuple[int, bool]]]:
     """For each line, where its code runs on its caller's actor or the main actor in an async function, by
     lexical scope over MASKED_TEXT (comments and string contents blanked): (column, runs on the caller) at
     column 0 and after each brace, so a one-line `Task.detached { ... }` is off the caller inside its braces."""
     masked_lines = masked_text.split("\n")
+    limit = len(masked_lines) if stop_line is None else min(stop_line, len(masked_lines))
     default_type = "main" if default_main else "none"
     result = []
     stack: list[Scope] = []
-    for number, code in enumerate(masked_lines):
+    for number in range(limit):
+        code = masked_lines[number]
         spans = [(0, _runs_on_caller(stack))]
-        for column, char in enumerate(code):
-            if char == "{":
-                stack.append(_classify(_statement_header(masked_lines, number, column), stack, default_type, actors))
-            elif char == "}" and stack:
-                stack.pop()
-            else:
-                continue
-            spans.append((column + 1, _runs_on_caller(stack)))
+        if "{" in code or "}" in code:
+            for bm in _BRACE.finditer(code):
+                column = bm.start()
+                if bm.group(0) == "{":
+                    stack.append(_classify(_statement_header(masked_lines, number, column), stack, default_type, actors))
+                elif stack:
+                    stack.pop()
+                else:
+                    continue
+                spans.append((column + 1, _runs_on_caller(stack)))
         result.append(spans)
     return result
 
@@ -244,18 +257,33 @@ def _at(spans: list[tuple[int, bool]], column: int) -> bool:
 def hits(lines: list[str], masked_text: str, default_main: bool, blocking: list[re.Pattern],
          actors: set[str] = frozenset()) -> list[int]:
     """0-based indexes of the lines of a file with a blocking call in a caller-isolated async function."""
-    scoped = caller_isolated_spans(masked_text, default_main, actors)
+    if "async" not in masked_text and "MainActor.run" not in masked_text and "Task" not in masked_text:
+        return []
+    all_blocking = (*blocking, *EXTRA_BLOCKING)
+    active = [rx for rx in all_blocking if rx.search(masked_text)]
+    if not active:
+        return []
+    masked_lines = masked_text.split("\n")
+    candidates: list[tuple[int, list[int]]] = []
+    for index, code in enumerate(masked_lines):
+        if COMMENT_LINE.match(lines[index]):
+            continue
+        cols = [
+            match.start()
+            for rx in active
+            for match in rx.finditer(code)
+            if not AWAITED.search(code[:match.start()])
+        ]
+        if cols and not _escaped(lines, index):
+            candidates.append((index, cols))
+    if not candidates:
+        return []
+    scoped = caller_isolated_spans(masked_text, default_main, actors, stop_line=candidates[-1][0] + 1)
     out = []
-    for index, code in enumerate(masked_text.split("\n")):
+    for index, cols in candidates:
         spans = scoped[index]
-        if not any(on for _, on in spans) or COMMENT_LINE.match(lines[index]):
-            continue
-        if not any(_at(spans, match.start()) and not AWAITED.search(code[:match.start()])
-                   for rx in list(blocking) + EXTRA_BLOCKING for match in rx.finditer(code)):
-            continue
-        if _escaped(lines, index):
-            continue
-        out.append(index)
+        if any(_at(spans, col) for col in cols):
+            out.append(index)
     return out
 
 

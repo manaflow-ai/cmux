@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test as bunTest } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -641,9 +642,9 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
   });
 
   const haveXvfb = ["/usr/bin/Xvfb", "/usr/bin/xprop", "/usr/bin/xauth", "/usr/bin/mcookie"].every((f) => existsSync(f));
-  (haveXvfb ? test : test.skip)("the root property writer against a real Xvfb with a cookie (runs where Xvfb and xprop are installed)", async () => {
+  (haveXvfb ? test : bunTest.skip)("the root property writer against a real Xvfb with a cookie (runs where Xvfb and xprop are installed)", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-root-prop-"));
-    const display = `:${200 + Math.floor(Math.random() * 500)}`;
+    const display = `:${200 + Math.floor(Math.random() * 250)}`;
     const auth = path.join(dir, "Xauthority");
     // The cookie first: Xvfb reads its -auth file once, at start.
     const cookie = (await runChild("/usr/bin/mcookie", [])).stdout.trim();
@@ -703,9 +704,9 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
   });
 
   const haveXvfbAlone = ["/usr/bin/Xvfb", "/usr/bin/xauth", "/usr/bin/mcookie"].every((f) => existsSync(f));
-  (haveXvfbAlone ? test : test.skip)("the desktop check fails loudly on a black display and passes once a window is mapped (runs where Xvfb is installed)", async () => {
+  (haveXvfbAlone ? test : bunTest.skip)("the desktop check fails loudly on a black display and passes once a window is mapped (runs where Xvfb is installed)", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-desktop-check-"));
-    const display = `:${200 + Math.floor(Math.random() * 500)}`;
+    const display = `:${450 + Math.floor(Math.random() * 250)}`;
     const auth = path.join(dir, "Xauthority");
     const cookie = (await runChild("/usr/bin/mcookie", [])).stdout.trim();
     expect((await runChild("/usr/bin/xauth", ["-q", "-f", auth, "add", display, ".", cookie])).status).toBe(0);

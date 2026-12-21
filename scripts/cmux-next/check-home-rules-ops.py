@@ -21,10 +21,12 @@ in a variable. Run: python3 scripts/cmux-next/check-home-rules-ops.py [--root DI
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
 import re
 import sys
 import tempfile
+import threading
 
 RULES = "cmux-tui/crates/cmux-home-rules/src"
 SWIFT = "Packages/macOS/CmuxNext/Sources"
@@ -118,52 +120,302 @@ def prefix_of(expr: str, param: str, text: str) -> str | None:
 def wrappers(files: dict[str, str]) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
     """(caller -> prefix, caller -> declaring file): HomeRules' own calls and every static wrapper that
     forwards its op parameter to a known caller, to a fixed point."""
+    candidates: list[tuple[str, str, str, str, str, str]] = []
+    for path, text in files.items():
+        if "static" not in text or "String" not in text:
+            continue
+        func_matches = list(STATIC_FUNC_RE.finditer(text))
+        if not func_matches:
+            continue
+        type_matches = [(tm.start(), tm.group(1)) for tm in TYPE_RE.finditer(text)]
+        t_idx = 0
+        owner: str | None = None
+        for m in func_matches:
+            pos = m.start()
+            while t_idx < len(type_matches) and type_matches[t_idx][0] < pos:
+                owner = type_matches[t_idx][1]
+                t_idx += 1
+            if not owner:
+                continue
+            candidates.append((path, owner, m.group(1), m.group(2), text[m.end(): m.end() + 600], text))
+
     callers = dict(BASE_CALLERS)
     where: dict[tuple[str, str], str] = {}
+    caller_res: dict[tuple[str, str], re.Pattern[str]] = {
+        key: re.compile(r"\b" + key[0] + r"\." + key[1] + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,")
+        for key in callers
+    }
     changed = True
     while changed:
         changed = False
-        for path, text in files.items():
-            for m in STATIC_FUNC_RE.finditer(text):
-                func, param = m.group(1), m.group(2)
-                owner = enclosing_type(text, m.start())
-                if not owner or (owner, func) in callers:
+        for path, owner, func, param, body, text in candidates:
+            if (owner, func) in callers:
+                continue
+            for key, cprefix in list(callers.items()):
+                ctype, cfunc = key
+                if ctype not in body or cfunc not in body:
                     continue
-                body = text[m.end(): m.end() + 600]
-                for (ctype, cfunc), cprefix in list(callers.items()):
-                    call = re.search(r"\b" + ctype + r"\." + cfunc + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,", body)
-                    if not call:
-                        continue
-                    own = prefix_of(call.group(1), param, text)
-                    if own is None:
-                        continue
-                    callers[(owner, func)] = cprefix + own
-                    where[(owner, func)] = path
-                    changed = True
-                    break
+                call = caller_res[key].search(body)
+                if not call:
+                    continue
+                own = prefix_of(call.group(1), param, text)
+                if own is None:
+                    continue
+                new_key = (owner, func)
+                callers[new_key] = cprefix + own
+                where[new_key] = path
+                caller_res[new_key] = re.compile(
+                    r"\b" + owner + r"\." + func + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,"
+                )
+                changed = True
+                break
     return callers, where
 
 
 def called_ops(files: dict[str, str]) -> list[tuple[str, int, str, str]]:
     """(file, line, op as called, caller) for every literal op name passed to a known caller."""
     callers, where = wrappers(files)
+    compiled = [
+        (
+            ctype,
+            cfunc,
+            prefix,
+            where.get((ctype, cfunc)),
+            re.compile(r"\b" + ctype + r"\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]'),
+            re.compile(r"\bSelf\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]'),
+            f"{ctype}.{cfunc}",
+        )
+        for (ctype, cfunc), prefix in callers.items()
+    ]
     out = []
     for path, text in files.items():
-        for (ctype, cfunc), prefix in callers.items():
-            names = [ctype] + (["Self"] if where.get((ctype, cfunc)) == path else [])
-            for name in names:
-                for m in re.finditer(r"\b" + name + r"\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]', text):
+        if '"' not in text:
+            continue
+        for ctype, cfunc, prefix, decl_path, type_re, self_re, label in compiled:
+            if ctype in text and cfunc in text:
+                for m in type_re.finditer(text):
                     literal = m.group(1)
                     if "\\(" in literal:
                         continue  # an interpolated name: not a fixed op
                     line = text.count("\n", 0, m.start()) + 1
-                    out.append((path, line, prefix + literal, f"{ctype}.{cfunc}"))
+                    out.append((path, line, prefix + literal, label))
+            if decl_path == path and "Self." in text and cfunc in text:
+                for m in self_re.finditer(text):
+                    literal = m.group(1)
+                    if "\\(" in literal:
+                        continue  # an interpolated name: not a fixed op
+                    line = text.count("\n", 0, m.start()) + 1
+                    out.append((path, line, prefix + literal, label))
     return out
+
+
+_BASE_COMPILED = tuple(
+    (
+        ctype,
+        cfunc,
+        prefix,
+        ctype.encode("ascii"),
+        cfunc.encode("ascii"),
+        re.compile(r"\b" + ctype + r"\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]'),
+        f"{ctype}.{cfunc}",
+    )
+    for (ctype, cfunc), prefix in BASE_CALLERS.items()
+)
+_PASS2_SPECS: list[tuple[str, str, str, str | None, bytes, bytes, re.Pattern[str], re.Pattern[str], str]] = []
+
+
+def _decode_utf8_replace(raw: bytes) -> str:
+    text = raw.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+
+def _home_rules_pass1_chunk(
+    chunk: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str, str, str, str, str]], list[tuple[str, int, str, str]], list[tuple[str, str]]]:
+    candidates: list[tuple[str, str, str, str, str, str]] = []
+    base_calls: list[tuple[str, int, str, str]] = []
+    quoted_files: list[tuple[str, str]] = []
+    for full, rel in chunk:
+        with open(full, "rb") as f:
+            raw = f.read()
+        has_quote = b'"' in raw
+        if has_quote:
+            quoted_files.append((full, rel))
+        want_cand = b"static" in raw and b"func" in raw and b"String" in raw
+        want_base = has_quote and b"HomeRules" in raw and b"call" in raw
+        if not want_cand and not want_base:
+            continue
+        text = _decode_utf8_replace(raw)
+        if want_cand:
+            func_matches = list(STATIC_FUNC_RE.finditer(text))
+            if func_matches:
+                type_matches = [(tm.start(), tm.group(1)) for tm in TYPE_RE.finditer(text)]
+                t_idx = 0
+                owner: str | None = None
+                for m in func_matches:
+                    pos = m.start()
+                    while t_idx < len(type_matches) and type_matches[t_idx][0] < pos:
+                        owner = type_matches[t_idx][1]
+                        t_idx += 1
+                    if owner:
+                        candidates.append((rel, owner, m.group(1), m.group(2), text[m.end(): m.end() + 600], text))
+        if want_base:
+            for ctype, cfunc, prefix, _, _, type_re, label in _BASE_COMPILED:
+                if ctype in text and cfunc in text:
+                    for m in type_re.finditer(text):
+                        literal = m.group(1)
+                        if "\\(" in literal:
+                            continue
+                        line = text.count("\n", 0, m.start()) + 1
+                        base_calls.append((rel, line, prefix + literal, label))
+    return candidates, base_calls, quoted_files
+
+
+def _home_rules_pass2_chunk(chunk: list[tuple[str, str]]) -> list[tuple[str, int, str, str]]:
+    out: list[tuple[str, int, str, str]] = []
+    specs = _PASS2_SPECS
+    for full, rel in chunk:
+        with open(full, "rb") as f:
+            raw = f.read()
+        matched_any = False
+        for _, _, _, decl_path, ctype_b, cfunc_b, _, _, _ in specs:
+            if (ctype_b in raw and cfunc_b in raw) or (decl_path == rel and b"Self." in raw and cfunc_b in raw):
+                matched_any = True
+                break
+        if not matched_any:
+            continue
+        text = _decode_utf8_replace(raw)
+        for ctype, cfunc, prefix, decl_path, _, _, type_re, self_re, label in specs:
+            if ctype in text and cfunc in text:
+                for m in type_re.finditer(text):
+                    literal = m.group(1)
+                    if "\\(" in literal:
+                        continue
+                    line = text.count("\n", 0, m.start()) + 1
+                    out.append((rel, line, prefix + literal, label))
+            if decl_path == rel and "Self." in text and cfunc in text:
+                for m in self_re.finditer(text):
+                    literal = m.group(1)
+                    if "\\(" in literal:
+                        continue
+                    line = text.count("\n", 0, m.start()) + 1
+                    out.append((rel, line, prefix + literal, label))
+    return out
+
+
+def _fast_called_ops(root: str) -> list[tuple[str, int, str, str]]:
+    global _PASS2_SPECS
+    base = os.path.join(root, SWIFT)
+    work: list[tuple[str, str]] = []
+    root_norm = os.path.normpath(root)
+    root_prefix = root_norm.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    for dirpath, _, files in os.walk(base):
+        for name in files:
+            if name.endswith(".swift"):
+                full = os.path.join(dirpath, name)
+                rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root)
+                work.append((full, rel))
+
+    workers = min(os.cpu_count() or 1, 8)
+    can_fork = (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_home_rules_pass1_chunk", None) is _home_rules_pass1_chunk
+    )
+    candidates: list[tuple[str, str, str, str, str, str]] = []
+    calls: list[tuple[str, int, str, str]] = []
+    quoted_files: list[tuple[str, str]] = []
+    if can_fork:
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                for c_part, b_part, q_part in pool.map(_home_rules_pass1_chunk, chunks):
+                    candidates.extend(c_part)
+                    calls.extend(b_part)
+                    quoted_files.extend(q_part)
+        except (OSError, ValueError):
+            can_fork = False
+            candidates, calls, quoted_files = _home_rules_pass1_chunk(work)
+    else:
+        candidates, calls, quoted_files = _home_rules_pass1_chunk(work)
+
+    callers = dict(BASE_CALLERS)
+    where: dict[tuple[str, str], str] = {}
+    caller_res: dict[tuple[str, str], re.Pattern[str]] = {
+        key: re.compile(r"\b" + key[0] + r"\." + key[1] + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,")
+        for key in callers
+    }
+    changed = True
+    while changed:
+        changed = False
+        for path, owner, func, param, body, text in candidates:
+            if (owner, func) in callers:
+                continue
+            for key, cprefix in list(callers.items()):
+                ctype, cfunc = key
+                if ctype not in body or cfunc not in body:
+                    continue
+                call = caller_res[key].search(body)
+                if not call:
+                    continue
+                own = prefix_of(call.group(1), param, text)
+                if own is None:
+                    continue
+                new_key = (owner, func)
+                callers[new_key] = cprefix + own
+                where[new_key] = path
+                caller_res[new_key] = re.compile(
+                    r"\b" + owner + r"\." + func + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,"
+                )
+                changed = True
+                break
+
+    extra_specs = [
+        (
+            ctype,
+            cfunc,
+            prefix,
+            where.get((ctype, cfunc)),
+            ctype.encode("utf-8"),
+            cfunc.encode("utf-8"),
+            re.compile(r"\b" + ctype + r"\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]'),
+            re.compile(r"\bSelf\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]'),
+            f"{ctype}.{cfunc}",
+        )
+        for (ctype, cfunc), prefix in callers.items()
+        if (ctype, cfunc) not in BASE_CALLERS
+    ]
+    if extra_specs and quoted_files:
+        _PASS2_SPECS = extra_specs
+        try:
+            if (
+                can_fork
+                and len(quoted_files) >= 256
+                and getattr(sys.modules.get(__name__), "_home_rules_pass2_chunk", None) is _home_rules_pass2_chunk
+            ):
+                chunk_size = max(64, (len(quoted_files) + workers * 4 - 1) // (workers * 4))
+                chunks = [quoted_files[i:i + chunk_size] for i in range(0, len(quoted_files), chunk_size)]
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        for part in pool.map(_home_rules_pass2_chunk, chunks):
+                            calls.extend(part)
+                except (OSError, ValueError):
+                    calls.extend(_home_rules_pass2_chunk(quoted_files))
+            else:
+                calls.extend(_home_rules_pass2_chunk(quoted_files))
+        finally:
+            _PASS2_SPECS = []
+    return calls
 
 
 def check(root: str) -> int:
     ops = rust_ops(root)
-    calls = called_ops(swift_files(root))
+    calls = _fast_called_ops(root)
     bad = [c for c in calls if c[2] not in ops]
     for path, line, op, caller in sorted(bad):
         print(f"{path}:{line}: {caller} calls home rules op {op!r}, which cmux-home-rules does not list "

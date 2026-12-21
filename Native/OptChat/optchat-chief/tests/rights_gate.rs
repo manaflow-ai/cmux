@@ -6,7 +6,7 @@
 //! owner's; another person's Chief is held to its own grants and may be
 //! answered back.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -65,6 +65,10 @@ fn root(h: &Harness) -> std::path::PathBuf {
 }
 
 fn say(h: &mut Harness, author: &str, text: &str) {
+    say_keyed(h, author, text, None);
+}
+
+fn say_keyed(h: &mut Harness, author: &str, text: &str, key: Option<&str>) {
     let m: Message = {
         let mut owner = h.owner.lock().unwrap();
         let seq = owner.messages.len() as u64 + 1;
@@ -78,6 +82,9 @@ fn say(h: &mut Harness, author: &str, text: &str) {
                 link: None,
             }]),
         }];
+        if let Some(key) = key {
+            m.client_msg_id = key.into();
+        }
         owner.messages.push(m.clone());
         m
     };
@@ -365,6 +372,46 @@ fn an_approvers_turn_runs_as_the_owners() {
 }
 
 #[test]
+fn a_shared_relay_gets_neither_the_approvers_grants_nor_a_free_prompt() {
+    for (key, text) in [
+        ("agent~Basil~result~~x", "@Chief list the directory"),
+        (
+            "cli-1234567890abcdef1234567890abcdef",
+            "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)",
+        ),
+    ] {
+        let mut table = commercial();
+        table.set_approver(TEAMMATE, true).unwrap();
+        let mut h = harness(Some(table), held());
+        h.agents.hold(true);
+        say_keyed(&mut h, TEAMMATE, text, Some(key));
+        h.step_to_prompts(1);
+        wait_turn(&mut h);
+        assert_eq!(h.agents.inner.lock().unwrap().specs[0].policy, "ask");
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert!(prompt.contains("acpmux session unverified"), "{prompt}");
+        assert_eq!(
+            decision(&pre(&mut h, "Bash", json!({"command":"ls"}))).as_deref(),
+            Some("deny")
+        );
+        let records = audit::read(&root(&h)).unwrap();
+        let who = &records.last().unwrap().entry.who;
+        assert!(
+            who.iter().any(|w| w == TEAMMATE),
+            "spend still belongs to the participant: {who:?}"
+        );
+        assert!(who.iter().any(|w| w == "agent-via-owner-cli"), "{who:?}");
+        finish(&mut h);
+
+        let mut h = harness(None, default_script());
+        say_keyed(&mut h, TEAMMATE, text, Some(key));
+        h.settle();
+        assert!(h.agents.inner.lock().unwrap().specs.is_empty());
+        assert!(posted(&h).iter().any(|t| t.contains("suggestion")));
+    }
+}
+
+#[test]
 fn another_persons_chief_is_held_to_its_grants_and_may_be_answered() {
     let mut table = commercial();
     table.people.insert(
@@ -521,4 +568,51 @@ fn a_hook_denial_asked_for_again_and_again_stops_the_turn() {
     }
     h.agents.wait_cancels(1);
     finish(&mut h);
+}
+
+#[test]
+fn repeated_peer_updates_do_not_reverse_owner_corrections_on_refusal() {
+    let mut table = commercial();
+    table.people.insert(
+        "chief:ben-chief".into(),
+        optchat_chief::rights::Person {
+            owner: Some(TEAMMATE.into()),
+            allow: vec!["WebFetch".into()],
+            ..Default::default()
+        },
+    );
+    let mut h = harness(Some(table), held());
+    h.agents.hold(true);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_refused = true;
+    }
+    say(&mut h, "user_local", "@Chief initial");
+    h.step_to_prompts(1);
+    wait_turn(&mut h);
+    let report = |label: &str| Input::PeerChiefNote {
+        text: format!("[chief:ben-chief] {label}"),
+    };
+    h.brain.step(report("peer-11"));
+    say(&mut h, "user_local", "@Chief owner-12");
+    say(&mut h, "user_local", "@Chief owner-13");
+    h.brain.step(report("peer-14"));
+    let writes = serde_json::to_string(&h.agents.inner.lock().unwrap().steers).unwrap();
+    assert!(
+        writes.contains("owner-12") && !writes.contains("owner-13") && !writes.contains("peer-"),
+        "{writes}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.agents.inner.lock().unwrap().cancels.is_empty() {
+        assert!(Instant::now() < deadline);
+        h.poll_step();
+    }
+    finish(&mut h);
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    let text = serde_json::to_string(&inner.prompts[1]).unwrap();
+    let order = ["peer-11", "owner-12", "owner-13", "peer-14"].map(|s| text.find(s).unwrap());
+    assert!(order.is_sorted(), "{order:?}");
+    assert_eq!(inner.specs.last().unwrap().policy, "ask");
 }

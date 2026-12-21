@@ -26,9 +26,11 @@ capsule) says why on its line: `// radius-allow: <reason>` (Swift) or `/* radius
 
   python3 scripts/cmux-next/check-button-radius.py [ROOT]
 """
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
 WEB_ROOT = "webviews/src"
@@ -66,6 +68,10 @@ STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 
 
 def swift_findings(rel, text):
+    if "Radius" not in text:
+        return []
+    if "Button" not in os.path.basename(rel) and "Button" not in text and "button" not in text:
+        return []
     is_button_file = "Button" in os.path.basename(rel) or bool(BUTTON_TYPE.search(text))
     out = []
     for number, raw in enumerate(text.splitlines(), 1):
@@ -101,26 +107,36 @@ CSS_PASS = re.compile(r"--ds-radius-control\b|--cmux-button-radius\b")
 CSS_KEYWORD = re.compile(r"^\s*(?:0|0px|inherit|unset|initial)\s*(?:!important)?\s*$")
 
 
+_CSS_NON_NL_RE = re.compile(r"[^\n]")
+_CSS_BRACE_RE = re.compile(r"[{}]")
+_COMBINATOR_RE = re.compile(r"\s*[\s>+~]\s*")
+_PSEUDO_RE = re.compile(r"::?[\w-]+(\([^)]*\))?")
+
+
 def subject_is_button(selector):
     for part in selector.split(","):
         # The subject is the last compound selector: `.x-button svg` rounds the svg, not the button.
-        compound = re.split(r"\s*[\s>+~]\s*", part.strip())[-1] if part.strip() else ""
-        compound = re.sub(r"::?[\w-]+(\([^)]*\))?", "", compound)
+        stripped = part.strip()
+        compound = _COMBINATOR_RE.split(stripped)[-1] if stripped else ""
+        compound = _PSEUDO_RE.sub("", compound)
         if BUTTON_SUBJECT.search(" " + compound):
             return True
     return False
 
 
 def css_findings(text):
+    if "border" not in text or "-radius" not in text:
+        return []
     out = []
     # Keep the allow comments' positions: mark the lines that carry one, then drop comments.
-    allowed = {text.count("\n", 0, m.start()) + 1 for m in ALLOW_CSS.finditer(text)}
-    bare = CSS_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+    allowed = {text.count("\n", 0, m.start()) + 1 for m in ALLOW_CSS.finditer(text)} if "radius-allow:" in text else set()
+    bare = CSS_COMMENT.sub(lambda m: _CSS_NON_NL_RE.sub(" ", m.group()), text) if "/*" in text else text
     stack = []
     start = 0
-    for index, char in enumerate(bare):
-        if char == "{":
-            selector = bare[start:index].strip().split(";")[-1].strip()
+    for m in _CSS_BRACE_RE.finditer(bare):
+        index = m.start()
+        if m.group() == "{":
+            selector = bare[start:index].strip().rsplit(";", 1)[-1].strip()
             parent = stack[-1] if stack else ""
             if "&" in selector:
                 selector = ",".join(selector.replace("&", p.strip() or "") for p in (parent.split(",") or [""]))
@@ -130,19 +146,17 @@ def css_findings(text):
                 selector = selector
             stack.append(selector)
             start = index + 1
-        elif char == "}":
+        else:
             body = bare[start:index]
             if stack:
                 check_body(stack[-1], body, start, bare, allowed, out)
                 stack.pop()
             start = index + 1
-        elif char == ";" and stack:
-            pass
     return out
 
 
 def check_body(selector, body, offset, bare, allowed, out):
-    if selector.startswith("@") or not subject_is_button(selector):
+    if selector.startswith("@") or "border" not in body or "-radius" not in body or not subject_is_button(selector):
         return
     # Only this rule's own declarations: a nested rule's body is judged with its own selector.
     depth, own = 0, []
@@ -167,6 +181,8 @@ TSX_PASS = re.compile(r"^rounded-(?:control|none|\[var\(--ds-radius-control\)\]|
 
 
 def tsx_findings(text):
+    if "<button" not in text or "rounded" not in text:
+        return []
     out = []
     for match in TSX_BUTTON.finditer(text):
         classes = next(group for group in match.groups() if group is not None)
@@ -181,31 +197,91 @@ def tsx_findings(text):
     return out
 
 
+_WALK_SKIP_DIRS = frozenset({
+    "node_modules", "dist", "build", "__tests__", "test", "tests",
+    "gallery", "prototypes", "prototype",
+})
+
+
 def walk(root, base, suffixes):
-    top = os.path.join(root, base)
+    root_norm = os.path.normpath(root)
+    root_prefix = root_norm.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    top = os.path.join(root_norm, base)
     for directory, dirs, files in os.walk(top):
         # Galleries and prototypes are dev surfaces that compare looks; they draw what they compare.
-        dirs[:] = [d for d in dirs if d not in ("node_modules", "dist", "build", "__tests__", "test", "tests",
-                                                 "gallery", "prototypes", "prototype")]
+        dirs[:] = [d for d in dirs if d not in _WALK_SKIP_DIRS]
         for name in files:
             if name.endswith(suffixes) and ".test." not in name and ".spec." not in name and ".gallery" not in name:
                 path = os.path.join(directory, name)
-                yield os.path.relpath(path, root).replace(os.sep, "/"), path
+                rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
+                if os.sep != "/":
+                    rel = rel.replace(os.sep, "/")
+                yield rel, path
+
+
+def _scan_radius_chunk(chunk):
+    out = []
+    for kind, rel, path in chunk:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if kind == "swift":
+            if b"Radius" not in raw:
+                continue
+            if "Button" not in os.path.basename(rel) and b"Button" not in raw and b"button" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            for n, what in swift_findings(rel, text):
+                out.append((rel, n, what))
+        elif kind == "css":
+            if b"border" not in raw or b"-radius" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            for n, what in css_findings(text):
+                out.append((rel, n, what))
+        else:
+            if b"<button" not in raw or b"rounded" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            for n, what in tsx_findings(text):
+                out.append((rel, n, what))
+    return out
 
 
 def main(argv):
     root = os.path.abspath(argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(__file__), "..", ".."))
+    work = [("swift", rel, path) for rel, path in walk(root, SWIFT_ROOT, (".swift",)) if rel not in SKIP]
+    work.extend(
+        ("css" if rel.endswith(".css") else "tsx", rel, path)
+        for rel, path in walk(root, WEB_ROOT, (".css", ".tsx"))
+    )
     findings = []
-    for rel, path in walk(root, SWIFT_ROOT, (".swift",)):
-        if rel in SKIP:
-            continue
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            findings += [(rel, n, what) for n, what in swift_findings(rel, handle.read())]
-    for rel, path in walk(root, WEB_ROOT, (".css", ".tsx")):
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
-        found = css_findings(text) if rel.endswith(".css") else tsx_findings(text)
-        findings += [(rel, n, what) for n, what in found]
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_radius_chunk", None) is _scan_radius_chunk
+    ):
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                for part in pool.map(_scan_radius_chunk, chunks):
+                    findings.extend(part)
+                pool.close()
+                pool.join()
+        except (OSError, ValueError):
+            findings = _scan_radius_chunk(work)
+    else:
+        findings = _scan_radius_chunk(work)
     if findings:
         for rel, number, what in findings:
             print(f"{rel}:{number}: a button's corner off the tab's: {what}")

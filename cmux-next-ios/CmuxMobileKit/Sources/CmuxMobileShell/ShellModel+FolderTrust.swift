@@ -4,8 +4,8 @@ import CmuxMobileModel
 import SwiftUI
 import UIKit
 
-/// The Mac's folder trust question for a chat start it refused (``FolderTrustAsk``: New Task, New
-/// Agent Chat With…, a new chat tab on an older Mac), asked here as the Mac's pane asks it: "Trust
+/// The Mac's folder trust question for a chat start it refused (``FolderTrustAsk``: New Task, a
+/// started chat's pick of another agent, a new chat tab on an older Mac), asked here as the Mac's pane asks it: "Trust
 /// this folder?", or for a folder the person marked Don't Trust the Mac's receipt, each with Trust
 /// Folder and Not Now (T45, Aziz: "Everything should be allowed by default"). For a user's home
 /// folder "Start in this home folder?" comes first, as the Mac's pane asks before its trust

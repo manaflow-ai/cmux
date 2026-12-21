@@ -594,6 +594,7 @@ export function HomeChannelsPage({
                 actions={rowActions}
                 chiefs={sheetState.chiefs}
                 cloudError={cloudOn ? snap.cloudError : undefined}
+                loading={snap.loading}
               />
               <section
                 className={`lg-main${snap.thread && !chiefPage ? " with-sheet" : ""}`}

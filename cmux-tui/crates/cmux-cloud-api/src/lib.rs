@@ -122,6 +122,91 @@ pub use http::{Auth, Failure};
 pub const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 use session::redact;
 
+pub const CLOUD_BACKEND_REQUEST_HEADER: &str = "X-Cmux-Cloud-Backend";
+pub const CLOUD_BACKEND_RESOLVED_HEADER: &str = "X-Cmux-Resolved-Cloud-Backend";
+pub const CLOUD_COHORT_REASON_HEADER: &str = "X-Cmux-Cloud-Cohort-Reason";
+
+/// Parses `"v1"` or `"v3"` (case-insensitive); empty or unrecognized values fail closed to `None`.
+pub fn parse_cloud_backend(raw: Option<&str>) -> Option<&'static str> {
+    let trimmed = raw?.trim();
+    if trimmed.eq_ignore_ascii_case("v1") {
+        Some("v1")
+    } else if trimmed.eq_ignore_ascii_case("v3") {
+        Some("v3")
+    } else {
+        None
+    }
+}
+
+/// Whether `api` targets a production cmux origin (including trailing-dot FQDNs) or fails to parse.
+pub fn is_production_api_origin(raw: &str) -> bool {
+    let Some(raw_host) = reqwest::Url::parse(raw.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    else {
+        return true;
+    };
+    let host = raw_host.trim_end_matches('.');
+    host.is_empty()
+        || host == "cmux.com"
+        || host.ends_with(".cmux.com")
+        || matches!(
+            host,
+            "cloud-api.cmux.dev" | "api.cmux.dev" | "vm.cmux.dev" | "platform.cmux.dev"
+        )
+}
+
+pub fn is_cloud_vm_call(call: &str) -> bool {
+    call.starts_with("machine.") || call.starts_with("vm.")
+}
+
+pub fn allows_debug_cloud_backend_override() -> bool {
+    cfg!(debug_assertions) || matches!(cmux_build_space::process(), Ok(Some(_)))
+}
+
+pub fn effective_cloud_backend_with_gate(
+    raw: Option<&str>,
+    api: &str,
+    call: &str,
+    allow_debug_override: bool,
+) -> Option<&'static str> {
+    (allow_debug_override && is_cloud_vm_call(call) && !is_production_api_origin(api))
+        .then(|| parse_cloud_backend(raw))
+        .flatten()
+}
+
+pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Option<&'static str> {
+    effective_cloud_backend_with_gate(raw, api, call, allows_debug_cloud_backend_override())
+}
+
+pub(crate) fn diagnostics_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    status_code: u16,
+) -> Option<CloudBackendDiagnostics> {
+    let resolved = parse_cloud_backend(
+        headers.get("x-cmux-resolved-cloud-backend").and_then(|v| v.to_str().ok()),
+    )?;
+    let cohort_reason = headers
+        .get("x-cmux-cloud-cohort-reason")
+        .and_then(|v| v.to_str().ok())
+        .map(|r| r.trim().to_owned())
+        .filter(|r| !r.is_empty());
+    Some(CloudBackendDiagnostics {
+        resolved_backend: resolved.to_owned(),
+        cohort_reason,
+        status_code,
+    })
+}
+
+/// Server-reported Cloud backend resolution captured from response headers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CloudBackendDiagnostics {
+    pub resolved_backend: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohort_reason: Option<String>,
+    pub status_code: u16,
+}
+
 /// One call as the app sends it.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,6 +224,9 @@ pub struct Request {
     /// The build points at a loopback backend: a refused connection is `no_backend`.
     #[serde(default)]
     pub local_only: bool,
+    /// Debug-only Cloud VM backend cohort override (`"v1"` or `"v3"`). Unrecognized values fail closed.
+    #[serde(default)]
+    pub cloud_backend: Option<String>,
     #[serde(default)]
     pub args: Map<String, Value>,
 }
@@ -162,24 +250,43 @@ pub fn parse(input: &[u8]) -> Result<(Request, Zeroizing<Vec<u8>>), String> {
 
 /// Runs one call.
 pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Value, Failure> {
+    perform_with_diagnostics(request, tail).await.0
+}
+
+/// Runs one call and returns any valid `X-Cmux-Resolved-Cloud-Backend` diagnostic reported by the server.
+pub async fn perform_with_diagnostics(
+    request: &Request,
+    tail: Zeroizing<Vec<u8>>,
+) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
     // The GitHub App status, repository list and clone token send Authorization alone: their team
     // is in the query or the body. The feature flags send no team: the app's flags are the
     // install's and the person's, never a team's. Connect GitHub names its team in the team header, as every op
     // does: `team` when given, else the request's.
     let http = match request.call.as_str() {
         "owner.github_app" | "owner.github_repos" | "owner.github_clone_token" | "owner.flags" => {
-            Http::new(&Request { team: None, ..request.clone() })?
+            Http::new(&Request { team: None, ..request.clone() })
         }
         "owner.github_connect" if request.args.contains_key("team") => {
-            let team = owner::team_id(text(&request.args, "team")?)?;
-            Http::new(&Request { team: Some(team.to_owned()), ..request.clone() })?
+            let team = match text(&request.args, "team").and_then(owner::team_id) {
+                Ok(team) => team,
+                Err(err) => return (Err(err), None),
+            };
+            Http::new(&Request { team: Some(team.to_owned()), ..request.clone() })
         }
-        _ => Http::new(request)?,
+        _ => Http::new(request),
+    };
+    let http = match http {
+        Ok(http) => http,
+        Err(err) => return (Err(err), None),
     };
     let args = &request.args;
-    match request.call.as_str() {
-        "machine.io" if request.auth == Auth::Stack => Err(not_on_this_cloud("machine.io")),
-        "machine.io" => machine::worker(request).await,
+    if request.call == "machine.io" {
+        if request.auth == Auth::Stack {
+            return (Err(not_on_this_cloud("machine.io")), None);
+        }
+        return machine::worker_with_diagnostics(request).await;
+    }
+    let result = match request.call.as_str() {
         "machine.chief_start" => chief_machine::perform(request, &http, &tail).await,
         "machine.chief_resize" => chief_resize::perform(request, &http).await,
         "machine.fork" if request.auth == Auth::Stack => Err(not_on_this_cloud("machine.fork")),
@@ -217,7 +324,8 @@ pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Valu
         call if call.starts_with("owner.") => owner::run(&http, call, args).await,
         call if call.starts_with("previews.") => previews::run(request, call, args).await,
         other => Err(Failure::Transport(format!("no cloud api call {other:?}"))),
-    }
+    };
+    (result, http.take_diagnostics())
 }
 
 /// The calls classic cmux.com's `/api/vm` served that cmux-platform does not yet: each answers
@@ -245,10 +353,22 @@ fn not_on_this_cloud(call: &str) -> Failure {
 
 /// The answer line.
 pub fn answer_line(result: &Result<Value, Failure>) -> String {
-    match result {
-        Ok(body) => json!({ "ok": true, "body": body }).to_string(),
-        Err(failure) => json!({ "ok": false, "error": failure.json() }).to_string(),
+    answer_line_with_diagnostics(result, None)
+}
+
+/// The answer line, optionally attaching server-reported Cloud backend diagnostics when present.
+pub fn answer_line_with_diagnostics(
+    result: &Result<Value, Failure>,
+    diagnostics: Option<&CloudBackendDiagnostics>,
+) -> String {
+    let mut line = match result {
+        Ok(body) => json!({ "ok": true, "body": body }),
+        Err(failure) => json!({ "ok": false, "error": failure.json() }),
+    };
+    if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut line) {
+        object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
     }
+    line.to_string()
 }
 
 /// Every call [`perform`] answers.
@@ -388,6 +508,9 @@ pub(crate) fn optional_text<'a>(args: &'a Map<String, Value>, name: &str) -> Opt
 pub(crate) fn optional_int(args: &Map<String, Value>, name: &str) -> Option<i64> {
     args.get(name).and_then(Value::as_i64)
 }
+
+#[cfg(test)]
+mod cloud_backend_tests;
 
 #[cfg(test)]
 mod tests;
