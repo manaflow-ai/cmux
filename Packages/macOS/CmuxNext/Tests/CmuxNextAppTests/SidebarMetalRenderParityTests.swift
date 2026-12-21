@@ -90,7 +90,29 @@ struct SidebarMetalRenderParityTests {
         if let metalList = metal.list.metal {
             print("METALCOUNTERS {\"state\":\"\(name)\",\"rows\":\(metalList.counters.rowsDrawn),\"rects\":\(metalList.counters.rects),\"texts\":\(metalList.counters.texts),\"pictures\":\(metalList.counters.pictures),\"spinners\":\(metalList.counters.spinners),\"dropped\":\(metalList.counters.dropped)}")
         }
+        if state.name == "groups", !state.dark { Self.dumpTrees(old: old, metal: metal) }
         #expect(diff.max < 256)
+    }
+
+    /// One workspace row's layer tree on each list (`METALTREE` lines): what each render had to draw.
+    static func dumpTrees(old: Run, metal: Run) {
+        let key = SidebarRowKey.workspace(WorkspaceID("w2"))
+        print("METALTREE old rowViews=\(old.list.rowViews.count) subviews=\(old.list.subviews.count) listLayer=\(old.list.layer != nil) windowVisible=\(old.window.isVisible) occlusion=\(old.window.occlusionState.rawValue)")
+        if let view = old.list.rowViews[key] { dump(view.layer, "old", 0) } else { print("METALTREE old: no view for w2") }
+        guard let list = metal.list.metal, let row = metal.list.displayed.row(for: key) else { return }
+        let template = list.template(for: key, in: metal.list)
+        metal.list.configure(template, row: row, animated: false)
+        SidebarMetalList.settle(template)
+        print("METALTREE metal template=\(type(of: template)) frame=\(template.frame) superview=\(String(describing: template.superview.map { type(of: $0) })) window=\(template.window != nil)")
+        dump(template.layer, "metal", 0)
+    }
+
+    static func dump(_ layer: CALayer?, _ side: String, _ depth: Int) {
+        guard let layer, depth < 7 else { return }
+        let view = layer.delegate as? NSView
+        let label = (view as? NSTextField)?.stringValue ?? (layer as? CATextLayer).map { "\($0.string ?? "")" } ?? ""
+        print("METALTREE \(side) \(String(repeating: "  ", count: depth))\(type(of: layer)) view=\(view.map { "\(type(of: $0))" } ?? "-") hidden=\(layer.isHidden)/\(view?.isHidden ?? false) op=\(layer.opacity) frame=\(layer.frame) contents=\(layer.contents != nil) mask=\(layer.mask != nil) bg=\(layer.backgroundColor != nil) subs=\(layer.sublayers?.count ?? 0) '\(label.prefix(20))'")
+        for child in layer.sublayers ?? [] { dump(child, side, depth + 1) }
     }
 }
 
