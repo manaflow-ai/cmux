@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import dataclasses
+import functools
 import math
 import os
 import pathlib
@@ -41,18 +42,27 @@ SKIP_DIR_NAMES = frozenset({
 })
 
 _MASK_ALL_RE = re.compile(
-    r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"
+    r"//[^\n]*|/\*[^*]*(?:\*(?!/)[^*]*)*\*/|\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*'|`[^`\\]*(?:\\.[^`\\]*)*`"
 )
 _NON_NEWLINE_RE = re.compile(r"[^\n]")
+_SKIP_DIR_ALL = SKIP_DIR_NAMES | frozenset({"tests", "benches", "examples"})
+_TEST_NAME_SUFFIXES = ("Tests.swift", "Test.swift", "_test.rs", "_tests.rs")
+_TEST_EXACT_NAMES = frozenset({"tests.rs", "test.rs"})
+_PY_ONLY_REGEX_TOKENS = (r"\b", r"\s", r"\d", r"\w", "(?")
 
 
 def _blank_preserve_newlines(match: re.Match[str]) -> str:
-    return _NON_NEWLINE_RE.sub(" ", match.group(0))
+    s = match.group(0)
+    if "\n" not in s:
+        return " " * len(s)
+    return _NON_NEWLINE_RE.sub(" ", s)
 
 
 def _blank_comments_keep_strings(match: re.Match[str]) -> str:
     s = match.group(0)
-    if s.startswith("//") or s.startswith("/*"):
+    if s[0] == "/":
+        if "\n" not in s:
+            return " " * len(s)
         return _NON_NEWLINE_RE.sub(" ", s)
     return s
 
@@ -177,47 +187,54 @@ class DoctorReport:
 
 
 def is_test_or_generated_path(rel_path: str) -> bool:
-    parts = rel_path.split("/")
-    for part in parts[:-1]:
-        if part in SKIP_DIR_NAMES or part.endswith("Tests") or part in ("tests", "benches", "examples"):
-            return True
-    name = parts[-1]
+    slash = rel_path.rfind("/")
+    if slash >= 0:
+        for part in rel_path[:slash].split("/"):
+            if part in _SKIP_DIR_ALL or part.endswith("Tests"):
+                return True
+        name = rel_path[slash + 1 :]
+    else:
+        name = rel_path
+    if name.endswith(_TEST_NAME_SUFFIXES) or name in _TEST_EXACT_NAMES:
+        return True
     lower = name.lower()
-    if any(
-        tok in lower
-        for tok in (".test.", ".spec.", ".stories.", ".bench.", ".generated.", ".d.ts")
-    ):
+    if lower.startswith("test_"):
         return True
-    if (
-        name.endswith("Tests.swift")
-        or name.endswith("Test.swift")
-        or name.endswith("_test.rs")
-        or name.endswith("_tests.rs")
-        or name in ("tests.rs", "test.rs")
-        or lower.startswith("test_")
-    ):
-        return True
-    return False
+    return (
+        ".test." in lower
+        or ".spec." in lower
+        or ".stories." in lower
+        or ".bench." in lower
+        or ".generated." in lower
+        or ".d.ts" in lower
+    )
 
 
 def mask_c_style_comments_and_strings(text: str, keep_strings: bool = False) -> str:
     """Replace // and /* */ comments (and optionally quoted strings) with spaces, preserving newlines."""
     if keep_strings:
+        if "//" not in text and "/*" not in text:
+            return text
         return _MASK_ALL_RE.sub(_blank_comments_keep_strings, text)
+    if "/" not in text and '"' not in text and "'" not in text and "`" not in text:
+        return text
     return _MASK_ALL_RE.sub(_blank_preserve_newlines, text)
+
+
+@functools.lru_cache(maxsize=16)
+def _delim_re(open_ch: str, close_ch: str) -> re.Pattern[str]:
+    return re.compile(f"[{re.escape(open_ch)}{re.escape(close_ch)}]")
 
 
 def find_matching_delimiter(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
     depth = 0
-    n = len(text)
-    for i in range(open_idx, n):
-        c = text[i]
-        if c == open_ch:
+    for m in _delim_re(open_ch, close_ch).finditer(text, open_idx):
+        if m.group(0) == open_ch:
             depth += 1
-        elif c == close_ch:
+        else:
             depth -= 1
             if depth == 0:
-                return i
+                return m.start()
     return -1
 
 
@@ -296,7 +313,37 @@ def _count_tracked_pack_files(root: pathlib.Path, pack: DoctorPack) -> int | Non
     return count
 
 
-def _collect_via_git_grep(root: pathlib.Path, pack: DoctorPack) -> list[tuple[str, pathlib.Path]] | None:
+def _path_in_roots(rel: str, roots: Sequence[str]) -> bool:
+    if not roots:
+        return True
+    for r in roots:
+        prefix = r.rstrip("/")
+        if prefix in ("", ".") or rel == prefix or rel.startswith(prefix + "/"):
+            return True
+    return False
+
+
+def _git_ls_files(root: pathlib.Path, args: Sequence[str], *, others: bool = False) -> list[str] | None:
+    if not (root / ".git").exists():
+        return None
+    cmd = ["git", "-C", str(root), "ls-files"]
+    if others:
+        cmd.extend(["--others", "--exclude-standard"])
+    cmd.append("--")
+    cmd.extend(args)
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.splitlines()
+
+
+def _collect_via_git_grep(
+    root: pathlib.Path,
+    pack: DoctorPack,
+    untracked_all: list[str] | None = None,
+    prematched_out: set[str] | None = None,
+    untracked_future: concurrent.futures.Future[list[str] | None] | None = None,
+) -> list[tuple[str, pathlib.Path]] | None:
     if not pack.prefilter_pattern or not (root / ".git").exists():
         return None
     roots = [r for r in pack.roots if (root / r).exists()] if pack.roots else ["."]
@@ -307,15 +354,25 @@ def _collect_via_git_grep(root: pathlib.Path, pack: DoctorPack) -> list[tuple[st
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode not in (0, 1):
         return None
-    candidates = proc.stdout.splitlines()
+    grep_hits = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if prematched_out is not None and not any(tok in pack.prefilter_pattern for tok in _PY_ONLY_REGEX_TOKENS):
+        prematched_out.update(grep_hits)
+    candidates = list(grep_hits)
     # Include any newly created untracked source files under the pack roots
-    untracked = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "--", *pathspecs],
-        capture_output=True,
-        text=True,
-    )
-    if untracked.returncode == 0 and untracked.stdout:
-        candidates.extend(untracked.stdout.splitlines())
+    if untracked_future is not None:
+        untracked_all = untracked_future.result()
+    if untracked_all is not None:
+        for rel in untracked_all:
+            if rel.endswith(pack.extensions) and _path_in_roots(rel, pack.roots):
+                candidates.append(rel)
+    else:
+        untracked = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "--", *pathspecs],
+            capture_output=True,
+            text=True,
+        )
+        if untracked.returncode == 0 and untracked.stdout:
+            candidates.extend(untracked.stdout.splitlines())
     results: list[tuple[str, pathlib.Path]] = []
     seen: set[str] = set()
     for rel in candidates:
@@ -365,6 +422,12 @@ def collect_pack_files(
     root: pathlib.Path,
     pack: DoctorPack,
     changed_only: set[str] | None = None,
+    *,
+    tracked_all: list[str] | None = None,
+    untracked_all: list[str] | None = None,
+    tracked_future: concurrent.futures.Future[list[str] | None] | None = None,
+    untracked_future: concurrent.futures.Future[list[str] | None] | None = None,
+    prematched_out: set[str] | None = None,
 ) -> tuple[list[tuple[str, pathlib.Path]], int]:
     results: list[tuple[str, pathlib.Path]] = []
     seen: set[str] = set()
@@ -373,7 +436,7 @@ def collect_pack_files(
         for rel in sorted(changed_only):
             if not rel.endswith(pack.extensions):
                 continue
-            if pack.roots and not any(rel == r or rel.startswith(r.rstrip("/") + "/") for r in pack.roots):
+            if pack.roots and not _path_in_roots(rel, pack.roots):
                 continue
             if is_test_or_generated_path(rel):
                 continue
@@ -383,14 +446,26 @@ def collect_pack_files(
                 results.append((rel, full))
         return results, len(results)
 
-    git_hits = _collect_via_git_grep(root, pack)
+    def _tracked_count() -> int | None:
+        files_list = tracked_future.result() if tracked_future is not None else tracked_all
+        if files_list is not None:
+            return sum(
+                1
+                for rel in files_list
+                if _path_in_roots(rel, pack.roots)
+                and rel.endswith(pack.extensions)
+                and not is_test_or_generated_path(rel)
+            )
+        return _count_tracked_pack_files(root, pack)
+
+    git_hits = _collect_via_git_grep(root, pack, untracked_all=untracked_all, prematched_out=prematched_out, untracked_future=untracked_future)
     if git_hits is not None:
-        tracked_count = _count_tracked_pack_files(root, pack)
+        tracked_count = _tracked_count()
         return git_hits, (tracked_count if tracked_count is not None else len(git_hits))
 
     rg_hits = _collect_via_rg(root, pack)
     if rg_hits is not None:
-        tracked_count = _count_tracked_pack_files(root, pack)
+        tracked_count = _tracked_count()
         return rg_hits, (tracked_count if tracked_count is not None else len(rg_hits))
 
     scan_roots = [root / r for r in pack.roots] if pack.roots else [root]
@@ -405,7 +480,7 @@ def collect_pack_files(
         for dirpath, dirnames, filenames in os.walk(scan_root):
             dirnames[:] = [
                 d for d in dirnames
-                if d not in SKIP_DIR_NAMES and not d.endswith("Tests") and d not in ("tests", "benches", "examples")
+                if d not in _SKIP_DIR_ALL and not d.endswith("Tests")
             ]
             dp = pathlib.Path(dirpath)
             for fname in filenames:
@@ -425,21 +500,38 @@ def _scan_pack(
     root: pathlib.Path,
     pack: DoctorPack,
     changed_only: set[str] | None,
+    *,
+    tracked_all: list[str] | None = None,
+    untracked_all: list[str] | None = None,
+    tracked_future: concurrent.futures.Future[list[str] | None] | None = None,
+    untracked_future: concurrent.futures.Future[list[str] | None] | None = None,
 ) -> tuple[list[Finding], int]:
-    targets, file_count = collect_pack_files(root, pack, changed_only=changed_only)
+    prematched: set[str] = set()
+    targets, file_count = collect_pack_files(
+        root,
+        pack,
+        changed_only=changed_only,
+        tracked_all=tracked_all,
+        untracked_all=untracked_all,
+        tracked_future=tracked_future,
+        untracked_future=untracked_future,
+        prematched_out=prematched,
+    )
     prefilter = pack.compiled_prefilter()
+    should_scan_raw = pack.should_scan_raw
+    scan_file = pack.scan_file
     findings: list[Finding] = []
     for rel, full in targets:
         try:
             raw = full.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if prefilter is not None and not prefilter.search(raw):
+        if should_scan_raw is not None and not should_scan_raw(rel, raw):
             continue
-        if pack.should_scan_raw is not None and not pack.should_scan_raw(rel, raw):
+        if prefilter is not None and rel not in prematched and not prefilter.search(raw):
             continue
         masked = mask_c_style_comments_and_strings(raw, keep_strings=False)
-        raw_findings = pack.scan_file(rel, raw, masked)
+        raw_findings = scan_file(rel, raw, masked)
         if not raw_findings:
             continue
         raw_lines = raw.splitlines()
@@ -473,8 +565,43 @@ def run_doctor(
             all_findings.extend(fnds)
             total_files += cnt
     else:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pack_list))) as pool:
-            futures = [pool.submit(_scan_pack, root, pack, changed_only) for pack in pack_list]
+        tracked_all: list[str] | None = None
+        untracked_all: list[str] | None = None
+        shared_roots: list[str] | None = None
+        if changed_only is None and (root / ".git").exists():
+            if all(p.roots for p in pack_list):
+                seen_r: set[str] = set()
+                shared_roots = []
+                for p in pack_list:
+                    for r in p.roots:
+                        if r not in seen_r and (root / r).exists():
+                            seen_r.add(r)
+                            shared_roots.append(r)
+            else:
+                shared_roots = ["."]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pack_list) + 2)) as pool:
+            fut_tracked: concurrent.futures.Future[list[str] | None] | None = None
+            fut_untracked: concurrent.futures.Future[list[str] | None] | None = None
+            if shared_roots is not None:
+                if shared_roots:
+                    fut_tracked = pool.submit(_git_ls_files, root, shared_roots, others=False)
+                    fut_untracked = pool.submit(_git_ls_files, root, shared_roots, others=True)
+                else:
+                    tracked_all = []
+                    untracked_all = []
+            futures = [
+                pool.submit(
+                    _scan_pack,
+                    root,
+                    pack,
+                    changed_only,
+                    tracked_all=tracked_all,
+                    untracked_all=untracked_all,
+                    tracked_future=fut_tracked,
+                    untracked_future=fut_untracked,
+                )
+                for pack in pack_list
+            ]
             for fut in futures:
                 fnds, cnt = fut.result()
                 all_findings.extend(fnds)
