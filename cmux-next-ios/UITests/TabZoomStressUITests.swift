@@ -44,6 +44,60 @@ final class TabZoomStressUITests: XCTestCase {
     @MainActor func testEasySafari() { bench(.easy, shape: "safari", appearance: "dark") }
     @MainActor func testEasyViewport() { bench(.easy, shape: "viewport", appearance: "light") }
 
+    /// A card tapped while the grid arrives, alone on M: each tap opens its card, and Done brings
+    /// the page back after it. The bench's M runs from 434ca472 on lost these taps and then every
+    /// Done after them: the screen sat on the grid under a keyboard that covered Done ("reset to
+    /// page: still on overview", 2026-12-21).
+    @MainActor func testEasyCardWhileArriving() {
+        fixture = .easy
+        shape = "safari"
+        launch(appearance: "dark")
+        defer { app.terminate() }
+        guard openStrip() else { return }
+        calibrate()
+        for rep in 0..<4 {
+            measure("T1", "tabs", rep, toOverview: true) { tap(tabsPoint) }
+            measure("T2", "done", rep, toOverview: false) { tap(donePoint) }
+        }
+        let pair = neighbourCards()
+        var opened = 0, keyboards = 0, stuck = 0
+        var notes: [String] = []
+        for rep in 0..<Self.reps {
+            let target = rep % 2 == 0 ? pair.1 : pair.0
+            let at = midFlight(toOverview: true, 0.18)
+            let got = measureRows("T5", "card-while-arriving", rep, count: 2) { taps([(tabsPoint, 0), (target, at)]) }
+            let opens = got.contains { ($0["toOverview"] as? Bool) == false }
+            let keyboard = app.keyboards.firstMatch.exists
+            if opens { opened += 1 }
+            if keyboard { keyboards += 1 }
+            // Back on a page, unmeasured: Done (or nothing, when the card opened).
+            var tries = 0
+            while state != "page", tries < 3 {
+                tries += 1
+                consumed = rows().count
+                tap(donePoint)
+                if waitRows(1, timeout: 8).isEmpty { state = onGrid() ? "overview" : "page" }
+                pause(0.5)
+            }
+            if state != "page" { stuck += 1 }
+            let note = "TABZOOM_ARRIVE rep=\(rep) rows=\(got.map { $0["endPhase"] as? String ?? "?" }) opened=\(opens) keyboard=\(keyboard) "
+                + "doneTries=\(tries) back=\(state == "page")"
+            print(note)
+            notes.append(note)
+            if keyboard || state != "page" { shot("arrive-\(rep)") }
+            if state != "page" { break }
+        }
+        let result = "TABZOOM_ARRIVE_RESULT reps=\(notes.count) opened=\(opened) keyboard=\(keyboards) stuck=\(stuck)"
+        print(result)
+        let attachment = XCTAttachment(string: (notes + [result]).joined(separator: "\n"))
+        attachment.name = "tabzoom-arrive"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertEqual(stuck, 0, "Done brought the page back after every card tapped while the grid arrived")
+        XCTAssertEqual(keyboards, 0, "no keyboard came up over the grid")
+        XCTAssertEqual(opened, Self.reps, "every card tapped while the grid arrived opened")
+    }
+
     static let reps = 10
     static let coldWorkspaces = 12
 
