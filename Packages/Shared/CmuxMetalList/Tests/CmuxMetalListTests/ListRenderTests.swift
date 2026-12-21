@@ -94,8 +94,38 @@ func printDifferenceMap(_ name: String, _ a: [UInt8], _ b: [UInt8], width: Int, 
     }
 }
 
+/// The whole-image shift (in pixels, from -1 to 1 in quarters) that best lines `a` up with `b`, by mean difference:
+/// tells a placement error from a shape difference in a fleet log.
+func bestShift(_ a: [UInt8], _ b: [UInt8], width: Int, height: Int) -> String {
+    func sample(_ x: Double, _ y: Double, _ c: Int) -> Double {
+        let x0 = Int(x.rounded(.down)), y0 = Int(y.rounded(.down))
+        let fx = x - Double(x0), fy = y - Double(y0)
+        func at(_ x: Int, _ y: Int) -> Double {
+            Double(a[(min(height - 1, max(0, y)) * width + min(width - 1, max(0, x))) * 4 + c])
+        }
+        let top = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx
+        let bottom = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx
+        return top * (1 - fy) + bottom * fy
+    }
+    var best = (dx: 0.0, dy: 0.0, mean: Double.infinity)
+    for qx in -4...4 {
+        for qy in -4...4 {
+            let dx = Double(qx) / 4, dy = Double(qy) / 4
+            var total = 0.0
+            for y in 2..<(height - 2) {
+                for x in 2..<(width - 2) {
+                    total += abs(sample(Double(x) + dx, Double(y) + dy, 1) - Double(b[(y * width + x) * 4 + 1]))
+                }
+            }
+            let mean = total / Double((width - 4) * (height - 4))
+            if mean < best.mean { best = (dx, dy, mean) }
+        }
+    }
+    return "dx=\(best.dx) dy=\(best.dy) mean=\(best.mean)"
+}
+
 /// The same row drawn by CoreGraphics and CoreText (the platform's own drawing), at `scale`.
-func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: Bool) -> CGImage {
+func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: Bool, quantize: Bool = true) -> CGImage {
     let width = Int(240 * scale), height = Int(44 * scale)
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -123,6 +153,8 @@ func referenceImage(_ presenter: GoldenRowPresenter, scale: CGFloat, smoothing: 
     context.setShouldSmoothFonts(smoothing)
     context.setAllowsFontSubpixelPositioning(true)
     context.setShouldSubpixelPositionFonts(true)
+    context.setAllowsFontSubpixelQuantization(quantize)
+    context.setShouldSubpixelQuantizeFonts(quantize)
     context.textPosition = CGPoint(x: GoldenRowPresenter.textOrigin.x, y: 44 - GoldenRowPresenter.textOrigin.y)
     CTLineDraw(line, context)
     return context.makeImage()!
@@ -195,6 +227,10 @@ func goldenMatchesThisOS() -> Bool {
             if result.over32 >= 0.003 {
                 printDifferenceMap(name, pixels(metal), pixels(reference), width: metal.width, height: metal.height,
                                    scale: Int(scale))
+                let exact = referenceImage(presenter, scale: scale, smoothing: false, quantize: false)
+                let unquantized = diff(pixels(metal), pixels(exact))
+                print("METALLIST-PIXELS \(name) against-unquantized mean=\(unquantized.mean) max=\(unquantized.max) over32=\(unquantized.over32)")
+                print("METALLIST-SHIFT \(name) \(bestShift(pixels(metal), pixels(reference), width: metal.width, height: metal.height))")
             }
             #expect(result.mean < 1.0, "mean channel difference \(result.mean) at \(scale)x")
             #expect(result.over32 < 0.003, "\(result.over32) of pixels differ by more than 32/255 at \(scale)x")
