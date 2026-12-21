@@ -1,3 +1,4 @@
 [[test]]
 path = "tests/test_ci_slice13_step_migration.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Run directly via Changed test files run on PRs touching its inputs (lane derived by --write). Run it yourself: python3 tests/test_ci_slice13_step_migration.py"
