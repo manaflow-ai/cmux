@@ -43,7 +43,7 @@ cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-process.workspace = true
 cmux-scope.workspace = true
 async-trait.workspace = true
-axum = { workspace = true, optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"], optional = true }
 base64.workspace = true
 bytes.workspace = true
 cmux-pty = { workspace = true, optional = true }
@@ -66,12 +66,12 @@ cmux-wg = { workspace = true, optional = true }
 diffy = { workspace = true, optional = true }
 flate2.workspace = true
 fs4.workspace = true
-futures-util.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink", "std"] }
 getrandom.workspace = true
 ghostty-vt = { workspace = true, optional = true }
 hmac.workspace = true
 http.workspace = true
-hyper = { workspace = true, optional = true }
+hyper = { version = "1", default-features = false, features = ["http1", "server"], optional = true }
 hyper-util = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 libc.workspace = true
