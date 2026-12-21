@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-20",
+  "author": "msb-mac-measure lane (claude opus 5.5)",
+  "owner": "the author of 84cb0dd8 (the metal-sidebar prototype; lane msb-mac-metal)",
+  "receipt": "Review (claude opus subagent 28efd3d8, read-only): SHIP at 8aee938332bfea555abc271a6f9212d31c41df17",
+  "expiry": "2027-01-03",
+  "row": "observer_sites",
+  "allow": 2,
+  "why": "Counted because the ratchet's scope covers every local .package(path:) package the app's manifest names, and the list bench's CmuxMetalListCore dependency names the whole CmuxMetalList package. The two sites are in the CmuxMetalList target, which nothing in the app links or compiles: MetalListView+macOS.swift's didBecomeKey/didResignKey observers on the view's own window (object: window), removed and added again in viewDidMoveToWindow. The owner moves them onto a window adapter before that target links into the app, or before the expiry; the bench adds no observer of its own."
+}
