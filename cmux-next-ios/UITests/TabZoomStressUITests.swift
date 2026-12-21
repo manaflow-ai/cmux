@@ -178,9 +178,11 @@ final class TabZoomStressUITests: XCTestCase {
         guard openStrip() else { return }
         calibrate()
         let pair = neighbourCards()
-        let stages: [(String, CGPoint?)] = [("terminal1", nil), ("chat2", pair.1), ("terminal1-again", pair.0), ("chat2-again", pair.1)]
-        for (index, (name, card)) in stages.enumerated() {
-            if let card {
+        let names = ["terminal1", "chat2", "terminal1-again", "chat2-again"]
+        let opens: [CGPoint?] = [nil, pair.1, pair.0, pair.1]
+        for index in 0..<names.count {
+            let name = names[index]
+            if let card = opens[index] {
                 measure("T1", "tabs-to-open-\(name)", index, toOverview: true) { tap(tabsPoint) }
                 measure("T3", "open-\(name)", index, toOverview: false) { tap(card) }
             }
