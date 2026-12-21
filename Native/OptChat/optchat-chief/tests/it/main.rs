@@ -6,7 +6,6 @@
 //! process env/cwd, owning nested submodules, or carrying crate-level `#![...]` attributes
 //! keep standalone `[[test]]` entries in `Cargo.toml`.
 
-#[allow(dead_code)]
 #[path = "../common/mod.rs"]
 mod common;
 
