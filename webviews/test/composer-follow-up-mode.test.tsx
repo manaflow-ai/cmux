@@ -287,7 +287,7 @@ test("actively streaming assistant reply: default steer mode keeps Return and an
   const snap = chat(true, true, { rows: streamingRows });
   const { field, sent } = await composer(snap, "Steer mid-stream");
   const send = host.querySelector<HTMLButtonElement>("button.acpmux-send")!;
-  expect(send.title).toBe("↵ steer · ⌘↵ queue");
+  expect(send.title).toBe("↩ steer · ⌘↩ queue");
   await press(field, {});
   expect(sent).toEqual([{ text: "Steer mid-stream", steer: true }]);
 
