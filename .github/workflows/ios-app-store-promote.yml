@@ -39,7 +39,8 @@ on:
         type: string
 
 concurrency:
-  group: ios-app-store-promotion
+  # Serialize operations for one verified build without evicting a different build.
+  group: ios-app-store-promotion-${{ inputs.upload_run }}-${{ inputs.build_number }}
   cancel-in-progress: false
 
 permissions:
