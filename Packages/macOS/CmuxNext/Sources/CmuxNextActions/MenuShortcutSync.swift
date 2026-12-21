@@ -11,7 +11,8 @@ import CmuxNextCompat
 ///
 /// It observes the inputs of ``ActionRegistry/effectiveShortcut(for:)`` and rewrites the rows in place, so an
 /// open menu stays open. One settings reload that rebinds many actions is one walk of the menu, not one per action.
-public enum MenuShortcutSync {
+public struct MenuShortcutSync {
+    public init() {}
     /// Starts following `registry` for `menu` and returns `menu`. The task ends at the first change after `menu` is gone.
     public static func following(_ menu: NSMenu, registry: ActionRegistry) -> NSMenu {
         // task-owner: lives as long as the menu (weak); event-driven (Observation)
