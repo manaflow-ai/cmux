@@ -9,11 +9,22 @@ import UIKit
 @MainActor
 @Observable
 final class TabZoomDriver {
-    private(set) var state = TabZoomState(motion: TabZoomDriver.variant)
+    /// Changes on every frame of the zoom: read only by the views that draw a frame (the moving
+    /// page's rect, the grid's settle, the bars' fade), and by gesture handlers.
+    private(set) var state = TabZoomState(motion: TabZoomDriver.variant) {
+        didSet {
+            let c = ZoomCourse(state)
+            if c != course { course = c }
+        }
+    }
+    /// `state` between its frames (`ZoomCourse`): what the tabs screen's body reads.
+    private(set) var course = ZoomCourse(TabZoomState(motion: TabZoomDriver.variant))
     /// The transition's taste (`-tabs-transition NAME`), read once per launch.
     nonisolated static let variant = TabTransitionVariant.fromEnvironment()
     /// The cards' close buttons and titles (their own clock after 0.96).
     private(set) var chrome = CardChrome()
+    /// How far the page has zoomed toward its card: 0 on the page, 1 on the card (clamped).
+    var progress: Double { min(1, max(0, state.progress)) }
     /// How far the grid shows: 0 on the page, 1 at rest (the spring may overshoot; clamped). While a
     /// cut-short flight finishes (`departing`) the grid is no further along than it is.
     var shown: Double {
@@ -24,7 +35,11 @@ final class TabZoomDriver {
     /// A flight to the grid that a card tapped on the arriving grid cut short (`openWhileArriving`):
     /// it keeps its own position and curve, stepped on the same frames as `state`, until it is on its
     /// card (`TabZoomState.arrivedAtOverview`). The page it carried is drawn from a still of it.
-    private(set) var departing: TabZoomState?
+    private(set) var departing: TabZoomState? {
+        didSet { if (departing != nil) != isDeparting { isDeparting = departing != nil } }
+    }
+    /// Whether `departing` runs: what the screen's body reads to mount its layer.
+    private(set) var isDeparting = false
     @ObservationIgnored var onSettle: ((TabZoomState.Phase) -> Void)?
     /// The zoom just turned toward the page (a tap, a reversal, a pinch
     /// released that way). Called in the same update as the change, before

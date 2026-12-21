@@ -61,6 +61,26 @@ struct NewTabZoom: Equatable, Sendable {
     }
 }
 
+/// The zoom between its frames: its phase, where it heads and its motion, without the progress
+/// that changes on every frame. The tabs screen's body reads this (`TabZoomDriver.course`), never
+/// the whole `TabZoomState`: it is set only when one of these changes, so a frame of the zoom
+/// re-runs only the views that draw the frame, not the screen and everything in it.
+struct ZoomCourse: Equatable, Sendable {
+    var phase: TabZoomState.Phase
+    var headingToOverview: Bool
+    var motion: TabTransitionVariant
+
+    init(_ state: TabZoomState) {
+        phase = state.phase
+        headingToOverview = state.headingToOverview
+        motion = state.motion
+    }
+
+    var gridInteractive: Bool { phase == .overview }
+    var pageInteractive: Bool { phase == .page }
+    var showsOverview: Bool { phase != .page }
+}
+
 /// The page <-> tab overview transition as one progress value driven by an
 /// interruptible spring: 0 is the full page, 1 is the tab's card in the grid.
 /// Every entry point (tabs button, Done, card tap, new tab, pinch) moves the
