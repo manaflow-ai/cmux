@@ -330,13 +330,14 @@ final class ListRenderer {
                 let glyph = display.glyphs[index]
                 let pen = place.point(SIMD2(Float(item.frame.minX + glyph.x) + dx, Float(item.frame.minY) + glyph.y + dy))
                 // The quarter pixel the pen falls in; the atlas draws each quarter as CoreGraphics' default text
-                // drawing draws any position inside it (ListGlyphAtlas.rasterize). Worked out in Double and in
-                // CoreGraphics' order (line origin plus glyph position, then the screen's scale), so a pen on a
-                // quantization boundary falls on the side CoreGraphics' does.
+                // drawing draws any position inside it (ListGlyphAtlas.rasterize). Worked out in Double, in
+                // CoreGraphics' order (line origin plus glyph position, then the screen's scale), and a millionth of
+                // a pixel to the right: a pen exactly on a pixel or quarter (sums of advances often are) belongs to
+                // the one it starts, as CoreGraphics places it, not to the one before by a rounding error.
                 var whole = pen.x
                 var subpixel = 0
                 if s == 1 {
-                    let x = (Double(item.frame.minX) + glyph.x + place.originX + Double(dx)) * place.scaleX
+                    let x = (Double(item.frame.minX) + glyph.x + place.originX + Double(dx)) * place.scaleX + 1e-6
                     let floorX = x.rounded(.down)
                     whole = Float(floorX)
                     subpixel = min(ListGlyphAtlas.subpixelSteps - 1, Int(((x - floorX) * Double(steps)).rounded(.down)))
