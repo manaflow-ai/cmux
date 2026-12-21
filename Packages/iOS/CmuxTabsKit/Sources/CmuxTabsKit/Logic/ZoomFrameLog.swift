@@ -78,6 +78,9 @@ struct ZoomFrameLog: Equatable, Sendable {
     private var began = 0.0
     private var input: Double?
     private var movedAt: Double?
+    /// It moved before any frame was logged (its first step was taken in the call): the next
+    /// frame logged is its first moving frame.
+    private var movesAtNextFrame = false
     private var nominal: Double?
     private var pendingRetarget: Double?
     private var retargets = 0
@@ -95,6 +98,7 @@ struct ZoomFrameLog: Equatable, Sendable {
         began = time
         motionStart = nil
         movedAt = nil
+        movesAtNextFrame = false
         nominal = nil
         pendingRetarget = nil
         retargets = 0
@@ -104,9 +108,14 @@ struct ZoomFrameLog: Equatable, Sendable {
         self.toOverview = toOverview
     }
 
-    /// The frame just logged is the zoom's first moving frame.
+    /// The frame just logged is the zoom's first moving frame. Before any frame is logged, the
+    /// first frame to come is: a start is never on screen before a frame shows it.
     mutating func moved() {
         guard last != nil, motionStart == nil else { return }
+        guard !intervals.isEmpty else {
+            movesAtNextFrame = true
+            return
+        }
         motionStart = intervals.count
         movedAt = last
     }
@@ -129,6 +138,11 @@ struct ZoomFrameLog: Equatable, Sendable {
         if nominal > 0 { self.nominal = min(self.nominal ?? nominal, nominal) }
         intervals.append(time - last)
         self.last = time
+        if movesAtNextFrame {
+            movesAtNextFrame = false
+            motionStart = intervals.count
+            movedAt = time
+        }
         if let pending = pendingRetarget {
             retargetWorst = max(retargetWorst, time - pending)
             pendingRetarget = nil
