@@ -158,7 +158,11 @@ async fn local_sessions_get_the_browser_and_computer_use_tools_and_skills() {
     // A settings file that does not mention MCP: every agent chat still gets
     // the cmux MCP server (cx-wx93i: on by default, `mcp.enabled: false` is off).
     let cmux_json = root.join("cmux-next.json");
-    std::fs::write(&cmux_json, r#"{"agents": {"chats": {"enabled": true}}}"#).unwrap();
+    std::fs::write(
+        &cmux_json,
+        r#"{"agents": {"chats": {"enabled": true}}, "experiments": {"forum": true}}"#,
+    )
+    .unwrap();
     // SAFETY: the only test in this binary; set before any session starts.
     unsafe {
         std::env::set_var("CMUX_AGENT_TOOLS_BIN_DIR", &bin);
@@ -461,7 +465,12 @@ async fn local_sessions_get_the_browser_and_computer_use_tools_and_skills() {
 fn the_background_shell_hook_rewrites_only_where_bg_start_is_there() {
     let home = std::env::temp_dir().join(format!("acpmux-bg-hook-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
-    let call = |session: &str, background: bool, command: &str, agent: Option<&str>| -> String {
+    let call_with = |session: &str,
+                     background: bool,
+                     command: &str,
+                     agent: Option<&str>,
+                     slow_fg: bool|
+     -> String {
         use std::io::Write;
         let mut child = daemon_env::acpmux(&home.join("scratch"))
             .arg("__bg-hook")
@@ -469,6 +478,8 @@ fn the_background_shell_hook_rewrites_only_where_bg_start_is_there() {
             // As a harness runs it: no ACPMUX_HOME (`agent::harness_command`), so the argument
             // alone says where the config is.
             .env_remove("ACPMUX_HOME")
+            .env_remove("CMUX_NEXT_CONFIG_FILE")
+            .env("ACPMUX_SLOW_FOREGROUND", if slow_fg { "1" } else { "0" })
             .env("ACPMUX_SESSION_ID", session)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -485,9 +496,14 @@ fn the_background_shell_hook_rewrites_only_where_bg_start_is_there() {
         assert!(out.status.success(), "the hook failed: {out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
+    let call = |session: &str, background: bool, command: &str, agent: Option<&str>| -> String {
+        call_with(session, background, command, agent, false)
+    };
     let run_command =
         |session: &str, background: bool, command: &str| call(session, background, command, None);
     let run = |session: &str, background: bool| run_command(session, background, "npm run dev");
+    let run_slow =
+        |session: &str, background: bool| call_with(session, background, "npm run dev", None, true);
     // The rewritten call's command, checked to be a `process start` of `command`.
     let started = |answer: &str, command: &str| -> String {
         let answer: Value = serde_json::from_str(answer).unwrap();
@@ -519,11 +535,13 @@ fn the_background_shell_hook_rewrites_only_where_bg_start_is_there() {
     assert!(a().contains("updatedInput") && b().contains("updatedInput"));
     assert_eq!((a(), b()), (String::new(), String::new()), "interleaved retries were stranded");
     assert_eq!(run_command("with", false, "git status"), "", "a quick foreground call runs");
-    // A known-slow foreground call starts as a task too; the same call again runs.
-    let slow = started(&run("with", false), "npm run dev");
+    // Known-slow foreground rewriting is off by default; with ACPMUX_SLOW_FOREGROUND=1 it rewrites
+    // once and lets a repeat run in the foreground.
+    assert_eq!(run("with", false), "", "slow-foreground rewriting stays off by default");
+    let slow = started(&run_slow("with", false), "npm run dev");
     assert!(slow.contains("'--slow' 'a dev server"), "{slow}");
-    assert_eq!(run("with", false), "", "the same slow call again runs in the foreground");
-    let slow: Value = serde_json::from_str(&run("without", false)).unwrap();
+    assert_eq!(run_slow("with", false), "", "the same slow call again runs in the foreground");
+    let slow: Value = serde_json::from_str(&run_slow("without", false)).unwrap();
     let reason = slow["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
     assert!(reason.contains("run_in_background: true"), "{reason}");
     assert_eq!(run("without", true), "", "no acpmux server: the native background shell runs");

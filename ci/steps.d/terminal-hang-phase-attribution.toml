@@ -3,6 +3,8 @@
 # (alongside terminal-hang-release-gate in ci/steps.toml) so the step-table mac job runs it directly.
 [step.terminal-hang-phase-attribution]
 job = "mac"
+# reads_diff = false: pure-tree SwiftPM tests of CMUXMobileCore/CmuxSentryTelemetry (CmuxEgress local path dep included in inputs); never reads git diff or HEAD^1.
+reads_diff = false
 pr_scope = false
 timeout = 900
 title = "Terminal hang diagnostics (phase attribution)"
@@ -10,6 +12,7 @@ about = "swift test for CMUXMobileCore TerminalWorkIntervalTests and CmuxSentryT
 inputs = [
   "ci/steps.d/terminal-hang-phase-attribution.toml",
   "Packages/Shared/CMUXMobileCore/**",
+  "Packages/Shared/CmuxEgress/**", # SwiftPM local path dep
   "Packages/Shared/CmuxSentryTelemetry/**",
   "cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
   "scripts/select-ci-xcode.sh",

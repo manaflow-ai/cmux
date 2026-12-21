@@ -6,6 +6,8 @@
 [step.ios-flows-manifest]
 job = "linux"
 timeout = 300
+# reads_diff = false: select_flows.py --check verifies flows.json against the tree's test files, never the diff.
+reads_diff = false
 title = "The iOS flows manifest names only tests that exist"
 about = "cmux-next-ios/FlowSuite/select_flows.py --check: every UI, kit and swift suite flows.json names exists in the tree, every regression row has a flow, every path matches something"
 # One directory each (no `**`), so a pull request's narrow route still reaches the deleting change: the UI suites

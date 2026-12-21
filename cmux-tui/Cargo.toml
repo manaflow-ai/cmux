@@ -844,6 +844,15 @@ codegen-units = 16
 [profile.release.build-override]
 strip = false
 
+# External dependencies carry no DWARF line tables even when a channel exports
+# CARGO_PROFILE_RELEASE_DEBUG=line-tables-only for Sentry dSYM symbolication
+# (matching [profile.dev.package."*"] below). Workspace crates still emit line
+# tables for crash symbolication while all ~450+ third-party dependency crates
+# share identical kache/sccache keys across local dev, fill-kache, nightly, RC,
+# and Release builds (and cut dsymutil link time).
+[profile.release.package."*"]
+debug = false
+
 [profile.release.package.cmux-tui]
 opt-level = "z"
 codegen-units = 1
@@ -946,9 +955,15 @@ strip = false
 [profile.test.build-override]
 strip = false
 
+# External dependencies are never built incrementally by Cargo, yet Cargo's default
+# dev codegen-units flips between 256 (CARGO_INCREMENTAL=1/unset on dev boxes) and
+# 16 (CARGO_INCREMENTAL=0 under kache/sccache in CI and fill-kache). Pinning 16 on
+# external dependencies aligns kache/sccache keys across local dev, fill-kache, and
+# CI while workspace crates keep 256 for fast incremental edits.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+codegen-units = 16
 
 # acpmux's own code does not make its tests faster when optimized (rbx,
 # 2026-10-17: cargo nextest -p acpmux 16.2 s at opt-level 1, 16.5 s at 0), but

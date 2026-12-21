@@ -36,7 +36,7 @@ public final class SetupModalState {
     /// Progress for the automatic Classic restore. It is shown in Lucas's welcome
     /// while that modal is open, then the native continuation panel takes over if
     /// the person dismisses the welcome before the restore finishes.
-    public internal(set) var classicRestoreProgress: ClassicImportProgress?
+    var classicRestoreProgress: ClassicRestoreDisplay?
     @ObservationIgnored var prepareClassicSetup: (@MainActor () async -> Void)?
     @ObservationIgnored var onSwitchToClassic: (@MainActor () async -> String?)?
     public private(set) var switchingToClassic = false
