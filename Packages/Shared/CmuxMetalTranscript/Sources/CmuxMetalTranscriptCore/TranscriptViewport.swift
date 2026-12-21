@@ -16,6 +16,10 @@ public final class TranscriptViewport {
     public var prefetchScreens: Double = 2
     /// The distance from the bottom within which a reader counts as at the bottom.
     public var bottomSlack: Double = 4
+    /// Device pixels per point: a frame's blocks start on whole pixels, so a card drawn in slices meets on a pixel
+    /// edge and its 1 px ring lands crisp at any offset (verify 558bb23 7c: a seam under a heading in an opened
+    /// message's card, the Details card's top edge soft over two rows).
+    public var scale: Double = 1
 
     /// Called when background layout changed heights (the host redraws, and on the phone sets content size and
     /// offset).
@@ -67,6 +71,18 @@ public final class TranscriptViewport {
         } else if block < anchor {
             offset = min(max(0, offset + delta), maxOffset)
         }
+    }
+
+    /// Runs `edit`, the reader's own (a disclosure they pressed on item `id`), keeping that item's row where it was on
+    /// screen, as a web page keeps the row a reader clicks: what opens under it grows down, and the view follows the
+    /// bottom after only if it is still there (verify 558bb23: a fold opened at the bottom moved its row up 64-130).
+    public func keeping(itemID id: String?, _ edit: () -> Void) {
+        let row = { (id: String) in self.document.items.firstIndex { $0.id == id }.map { self.document.firstBlock(ofItem: $0) } }
+        guard let id, let before = row(id) else { edit(); return }
+        let screen = document.top(of: before) - offset
+        edit()
+        guard let after = row(id) else { return }
+        setOffset(document.top(of: after) - screen, byReader: true)
     }
 
     /// The block at the top of the viewport (the reading anchor).
@@ -173,7 +189,7 @@ public final class TranscriptViewport {
         var y = document.top(of: range.lowerBound) - offset
         for index in range {
             let laid = document.laidBlock(index).block
-            visible.append(VisibleBlock(index: index, block: laid, y: y))
+            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale).rounded() / scale : y))
             y += document.heights.height(index)
         }
         prefetchAround(range)

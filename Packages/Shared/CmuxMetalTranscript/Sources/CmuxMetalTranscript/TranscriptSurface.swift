@@ -56,6 +56,7 @@ public final class TranscriptSurface {
         hoveredItem = nil
         controlPressed = false
         selection = nil
+        caret = nil
         drag = nil
         renderer.pruneImages(keeping: Set(items.map(\.id)))
         visibleChanged()
@@ -87,6 +88,7 @@ public final class TranscriptSurface {
         if let current = drag, max(current.anchorLower.block, current.anchorUpper.block) >= document.blockCount {
             drag = current.clamped(blockCount: document.blockCount)
         }
+        if let current = caret, current.upper.block >= document.blockCount { caret = current.clamped(blockCount: document.blockCount) }
         visibleChanged()
         viewport.contentChanged()
         needsDraw = true
@@ -105,6 +107,7 @@ public final class TranscriptSurface {
             selection = current.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
         }
         drag = drag?.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
+        caret = caret?.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
         visibleChanged()
         if firstBlock < anchor { viewport.applyHeightChange(block: firstBlock, delta: document.totalHeight - before, anchor: anchor) }
         viewport.contentChanged()
@@ -231,20 +234,26 @@ public final class TranscriptSurface {
     // MARK: Press-and-drag selection
 
     private var drag: TranscriptSelectionDrag?
+    /// Where the last press that was not a shift-press landed: a plain click leaves no selection but this caret,
+    /// which a shift-click extends from, as on a web page (verifier on 558bb23: a shift-click after a click
+    /// selected nothing).
+    private var caret: TranscriptSelection?
     private var followedBeforeDrag = false
     private var autoscrolledDuringDrag = false
 
     public var isSelecting: Bool { drag != nil }
 
     /// A press at `point`: one click starts a caret (no highlight until the drag moves), two a word, three a
-    /// paragraph. `extending` (shift) grows the current selection from its anchor instead. While the press is
-    /// held the transcript stops following a streaming reply, so the text under the pointer stays put.
+    /// paragraph. `extending` (shift) grows the current selection from its anchor instead (with none, from the last
+    /// click's caret). While the press is held the transcript stops following a streaming reply, so the text under
+    /// the pointer stays put.
     public func beginSelection(at point: CGPoint, granularity: TranscriptSelectionGranularity, extending: Bool) {
         guard let position = viewport.position(at: point) else { return }
-        if extending, let current = selection {
+        if extending, let current = selection ?? caret {
             drag = TranscriptSelectionDrag(extending: current, granularity)
         } else {
             drag = TranscriptSelectionDrag(at: position, granularity, in: document)
+            if !extending { caret = TranscriptSelection(anchor: position, focus: position) }
         }
         followedBeforeDrag = viewport.followsBottom
         autoscrolledDuringDrag = false

@@ -15,11 +15,15 @@ public struct PlacedControl: Sendable {
     /// Fills drawn under the control's content while hovered and while pressed (`TranscriptPalette.clear`: none).
     public var hover: ColorIndex
     public var pressed: ColorIndex
+    /// The ink of the glyphs and icons inside the control while it is hovered (a button's `:hover { color }`;
+    /// `TranscriptPalette.clear`: their own).
+    public var hoverInk: ColorIndex
 
     public init(rect: CGRect, action: String, label: String, radius: Float = 6,
-                hover: ColorIndex = TranscriptPalette.clear, pressed: ColorIndex = TranscriptPalette.clear) {
+                hover: ColorIndex = TranscriptPalette.clear, pressed: ColorIndex = TranscriptPalette.clear,
+                hoverInk: ColorIndex = TranscriptPalette.clear) {
         self.rect = rect; self.action = action; self.label = label; self.radius = radius
-        self.hover = hover; self.pressed = pressed
+        self.hover = hover; self.pressed = pressed; self.hoverInk = hoverInk
     }
 }
 
@@ -34,6 +38,14 @@ extension LaidBlock {
     /// The index of the control under `point` (block coordinates), the topmost when they overlap.
     public func controlIndex(at point: CGPoint) -> Int? {
         controls.lastIndex { $0.rect.contains(point) }
+    }
+
+    /// The ink a glyph or icon at `point` takes while control `hovered` of this block is hovered: the control's
+    /// `hoverInk` when the point is inside it, else nil (its own colour).
+    public func hoverInk(at point: CGPoint, hovered: Int?) -> ColorIndex? {
+        guard let hovered, hovered < controls.count, controls[hovered].hoverInk != TranscriptPalette.clear,
+              controls[hovered].rect.contains(point) else { return nil }
+        return controls[hovered].hoverInk
     }
 }
 
@@ -62,5 +74,16 @@ extension TranscriptDocument {
 extension PlacedIcon {
     /// Whether the icon draws on item `item` while the pointer is over `hovered`: one that reveals on hover (a Shell
     /// card's Wrap lines, `.cv-shell:hover .cv-shell__wrap`) only while its item is hovered.
+    public func isDrawn(item: Int, hovered: Int?) -> Bool { !revealsOnHover || hovered == item }
+}
+
+extension PlacedGlyph {
+    /// Drawn only while the pointer is over its item: a row's hover-only words (a received message's age,
+    /// `.cv-received__hover`). Not in the block's text, so never selected or copied.
+    public var revealsOnHover: Bool {
+        get { pad & 1 != 0 }
+        set { pad = newValue ? pad | 1 : pad & ~1 }
+    }
+
     public func isDrawn(item: Int, hovered: Int?) -> Bool { !revealsOnHover || hovered == item }
 }

@@ -94,7 +94,7 @@ nonisolated struct AgentPaneMetalRecords {
             streaming = nil
             promptSeq = record["seq"] as? Int
             var ops: [Op] = endFooter().map { [$0] } ?? []
-            let delivered = AgentPaneMetalReceived.rows(msg, id: "u\(seq)")
+            let delivered = AgentPaneMetalReceived.rows(msg, id: "u\(seq)", at: record["at"] as? Double)
             opener = delivered.map { $0.notice ? .notice : .message } ?? .person
             ops += placeCards(after: AgentPaneMetalFailure.demote(&liveFailures, opener: opener, in: &items))
             let date = AgentPaneMetalDates.line(promptAt: record["at"] as? Double, first: !prompted, fromStart: fromStart,

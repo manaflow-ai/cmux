@@ -25,6 +25,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func scrollWheel(with event: NSEvent) {
         let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 16
         surface.scroll(by: -Double(delta))
+        pointer = point(event)
         if pressedControl == nil {
             let control = surface.viewport.control(at: point(event))
             if control != surface.hoveredControl { surface.hoveredControl = control }
@@ -39,6 +40,8 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = point(event)
+        pointer = point
+        surface.hoveredItem = surface.viewport.item(at: point)
         mouseDownPoint = point
         pressedInsideSelection = false
         if event.clickCount == 1, let control = surface.viewport.control(at: point) {
@@ -90,6 +93,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     override public func mouseUp(with event: NSEvent) {
         let point = point(event)
+        pointer = point
         defer { mouseDownPoint = nil; dragPointer = nil; pressedInsideSelection = false; pressedControl = nil }
         if let pressed = pressedControl {
             surface.controlPressed = false
@@ -244,6 +248,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func cursorUpdate(with event: NSEvent) { updateCursor(at: point(event)) }
     override public func mouseMoved(with event: NSEvent) {
         let point = point(event)
+        pointer = point
         let control = surface.viewport.control(at: point), item = surface.viewport.item(at: point)
         if control != surface.hoveredControl || item != surface.hoveredItem {
             surface.hoveredControl = control
@@ -254,6 +259,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     }
 
     override public func mouseExited(with event: NSEvent) {
+        pointer = nil
         if surface.hoveredControl != nil, !surface.controlPressed {
             surface.hoveredControl = nil
             setNeedsRedraw()

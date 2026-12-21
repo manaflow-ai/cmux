@@ -212,4 +212,116 @@ struct AgentPaneMetalAgentTurnsTests {
         #expect(MacAgentPaneMarks.plainTitle(card.title).split(separator: Character(MacAgentPaneMarks.field),
                                                                 omittingEmptySubsequences: false).dropFirst(4).first ?? "" == "")
     }
+
+    // MARK: verify 558bb23 (7c, fold anchor)
+
+    /// The view as the Mac host builds it: the records' items in a document, a 300 pt viewport following the bottom.
+    static func view(_ items: [TranscriptItem]) -> TranscriptViewport {
+        let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
+        document.setItems(items)
+        let viewport = TranscriptViewport(document: document)
+        viewport.setHeight(300)
+        viewport.scrollToBottom()
+        _ = viewport.frame()
+        return viewport
+    }
+
+    /// Applies a toggle's ops as the Mac host does (`MetalTranscriptNSView.replaceItem`: the document, then the view).
+    static func apply(_ ops: [AgentPaneMetalRecords.Op], to viewport: TranscriptViewport) {
+        for op in ops {
+            switch op {
+            case .replace(let index, let item): viewport.document.replaceItem(at: index, with: item)
+            case .append(let item): viewport.document.append([item])
+            default: break
+            }
+            viewport.contentChanged()
+        }
+    }
+
+    /// Opening a fold keeps the row the reader pressed where it was on screen, as React does; what it opens grows down
+    /// and the view stops following the bottom (verify 558bb23 7-am-1..3: the row moved up 64 and 130 pt).
+    @Test func openingAFoldKeepsItsRow() throws {
+        let prompts: [[String: Any]] = [["text": "Hello"], Self.inbox(["## Planning the layout\n- the shelf packer", "Which step failed first?"])]
+        func screen(_ viewport: TranscriptViewport, _ id: String) throws -> Double {
+            let item = try #require(viewport.document.items.firstIndex { $0.id == id })
+            return viewport.document.top(of: viewport.document.firstBlock(ofItem: item)) - viewport.offset
+        }
+        for id in ["u4", "u4-m0"] {
+            var records = Self.turns(prompts)
+            if id != "u4" { _ = records.toggle("u4") }
+            let kept = Self.view(records.items), moved = Self.view(records.items)
+            let before = try screen(kept, id)
+            let ops = records.toggle(id)
+            kept.keeping(itemID: id) { Self.apply(ops, to: kept) }
+            Self.apply(ops, to: moved)
+            _ = kept.frame()
+            _ = moved.frame()
+            let after = try screen(kept, id), pinned = try screen(moved, id)
+            #expect(abs(after - before) < 0.5, "\(id)")
+            #expect(!kept.followsBottom)
+            // Pinned to the bottom, the row would have gone up by what opened under it.
+            #expect(pinned < before - 30, "\(id)")
+        }
+    }
+
+    /// An opened message's card is drawn a slice per block: every slice starts on a whole device pixel and meets the
+    /// next on one at any offset, so no seam shows under its heading and Details' top edge is one crisp row (verify
+    /// 558bb23 7c: a rule under each heading; a soft two-row top edge).
+    @Test func anOpenedMessagesCardMeetsOnWholePixels() throws {
+        var records = Self.turns([Self.agentMessage("## Second note\n- one **bold** point and `code`")])
+        _ = records.toggle("u1")
+        let viewport = Self.view(records.items)
+        viewport.scale = 2
+        let body = try #require(viewport.document.items.firstIndex { $0.id == "u1-body" })
+        viewport.setOffset(viewport.document.top(of: viewport.document.firstBlock(ofItem: body)) - 40.3, byReader: true)
+        let card = viewport.frame().blocks.filter { Int(viewport.document.blocks[$0.index].item) == body }
+        #expect(card.count == 2)
+        for block in card {
+            let pixels: Double = block.y * 2
+            #expect(pixels.rounded() == pixels)
+        }
+        for (upper, lower) in zip(card, card.dropFirst()) {
+            let end: Double = upper.y + Double(upper.block.height)
+            #expect(end == lower.y)
+        }
+    }
+
+    /// Pointed at, the line shows the message's age at its end (ReceivedActions' MessageTime: "18 minutes ago"), never
+    /// copied; Details takes the text's ink while pointed at (`.cv-received__more:hover`), as React's (verify 558bb23
+    /// 7c: no age; "Details" stayed grey).
+    @Test func aPointedLineShowsItsAgeAndDetailsLights() throws {
+        let now: Double = Date().timeIntervalSince1970 * 1000
+        let sent: Double = now - 18 * 60_000 - 5000
+        let msg = Self.agentMessage(AgentPaneMetalReceivedTests.envelope("## Second note", id: "msg_v1"), msgID: "msg_v1")
+        var records = AgentPaneMetalRecords(harness: "claude")
+        let record: [String: Any] = ["seq": 1, "dir": "mux", "kind": "user_message", "at": sent, "msg": msg]
+        _ = records.take(record)
+        _ = records.toggle("u1")
+        func laid(_ id: String) throws -> LaidBlock {
+            let item = try #require(records.items.first { $0.id == id })
+            return try #require(AgentPaneMetalReceivedTests.laid(item))
+        }
+        let line = try laid("u1")
+        #expect(line.text == "cli Second note")
+        let age = line.glyphs.filter(\.revealsOnHover)
+        #expect(!age.isEmpty && line.glyphs.contains { !$0.revealsOnHover })
+        #expect(age.allSatisfy { $0.isDrawn(item: 0, hovered: 0) && !$0.isDrawn(item: 0, hovered: nil) })
+        // Its end 16 in from the column's (the opened card's right edge).
+        let right: CGFloat = try #require(laid("u1-body").rects.first).rect.maxX
+        let end: CGFloat = try #require(age.map { CGFloat($0.x) }.max())
+        #expect(end < right - 16)
+        #expect(end > right - 30)
+        let en = Locale(identifier: "en_US")
+        #expect(MacAgentPanePresenter.messageAge(at: sent, now: now, locale: en) == "18 minutes ago")
+        #expect(MacAgentPanePresenter.messageAge(at: now - 30_000, now: now, locale: en) == "just now")
+        #expect(MacAgentPanePresenter.messageAge(at: now - 26 * 3_600_000, now: now, locale: en) == "yesterday")
+        let details = try laid("u1-details")
+        let toggle = try #require(details.controls.first { $0.action == "toggle" })
+        let word = try #require(details.glyphs.first)
+        let onWord = CGPoint(x: CGFloat(word.x) + 1, y: CGFloat(word.y) - 4)
+        #expect(details.hoverInk(at: onWord, hovered: 0) == toggle.hoverInk)
+        #expect(toggle.hoverInk != TranscriptPalette.clear)
+        #expect(toggle.hoverInk != word.color)
+        #expect(details.hoverInk(at: onWord, hovered: nil) == nil)
+    }
 }

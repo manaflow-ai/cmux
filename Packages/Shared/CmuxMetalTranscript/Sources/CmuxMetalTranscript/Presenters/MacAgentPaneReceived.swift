@@ -10,12 +10,26 @@ import Foundation
 /// at its sides, the first line 7.5 after it, the chevron's ink 8 after what ends the line. A first line narrower
 /// than 24 is not drawn (AgentMessageRow `MIN_PREVIEW_PX`). Copy reads the line as a sentence, "name first line".
 ///
-/// Fields: `received`, the sender's name, the first line, the sender's tone (0 to 4, agentTones.ts).
+/// Fields: `received`, the sender's name, the first line, the sender's tone (0 to 4, agentTones.ts), and when it came
+/// (ms since 1970; optional): pointed at, the line shows the message's age at its end (``messageAge(at:now:locale:)``).
 extension MacAgentPanePresenter {
     func receivedLine(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let name = fields.count > 1 ? fields[1] : "", first = fields.count > 2 ? fields[2] : ""
         let tone = fields.count > 3 ? min(4, max(0, Int(fields[3]) ?? 0)) : 0
         let mid = top + 16, open = MacAgentPaneMarks.isOpen(item)
+        // Pointed at, the message's age (`.cv-received__hover`'s MessageTime: 12 px muted, its end 16 in from the
+        // column's; verify 558bb23 7c "18 minutes ago"). Hidden at rest but still holding its room, as `opacity: 0`.
+        var age: TextLayout?
+        if fields.count > 4, let at = Double(fields[4]) {
+            var words = DisplayBuilder()
+            words.append(Self.messageAge(at: at, now: Date().timeIntervalSince1970 * 1000), font: caption,
+                         color: MacColor.muted.index)
+            let laid = TextLayoutEngine.layout(words, fonts: context.fonts, left: 0, top: mid - 9, width: 100_000,
+                                               lineHeight: .fixed(18), wrap: false)
+            age = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - 16 - laid.maxLineWidth, top: mid - 9,
+                                          width: 100_000, lineHeight: .fixed(18), wrap: false)
+        }
+        let trail = age.map { $0.maxLineWidth + 8 } ?? 0
         var builder = DisplayBuilder()
         builder.append(name, font: row, color: MacColor.agentTagInk.index)
         let nameWidth = TextLayoutEngine.layout(builder, fonts: context.fonts, left: 0, top: 0, width: 100_000,
@@ -24,7 +38,7 @@ extension MacAgentPanePresenter {
         // The first line's room: up to the chevron's, at the column's end.
         let previewLeft = chip.maxX + 7.5
         let cut = ellipsized(first, font: row, color: MacColor.muted.index, left: previewLeft, top: top + 6,
-                             width: col.right - 18 - previewLeft, context: context)
+                             width: col.right - 18 - trail - previewLeft, context: context)
         let shown = !first.isEmpty && cut.maxLineWidth >= 24
         if shown { builder.append(" " + cut.string.string, font: row, color: MacColor.muted.index) }
         // One run, so the line copies as one sentence; the first line moves over to its place after the chip.
@@ -45,9 +59,43 @@ extension MacAgentPanePresenter {
             PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
                        color: MacColor.muted.index),
         ]
+        text.glyphs += (age?.glyphs ?? []).map { glyph in
+            var glyph = glyph
+            glyph.revealsOnHover = true
+            return glyph
+        }
         let controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.maxX + 4 - (col.left - 4), height: 28),
                                       action: "toggle", label: shown ? "\(name) \(first)" : name, radius: 6)]
         return finish(text, height: top + 32, rects: [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)],
                       icons: icons, controls: controls)
+    }
+
+    /// A message's age as the pane writes it (relativeTime.ts `messageAge`): "just now" under a minute, then whole
+    /// minutes, hours and days floored ("18 minutes ago", "yesterday"), and from a week its date ("Oct 18", the year
+    /// only when it is not this one). A time past `now` reads as just sent.
+    public static func messageAge(at: Double, now: Double, locale: Locale = .current) -> String {
+        let age = (max(0, now - at) / 1000).rounded(.down)
+        if age >= 7 * 86_400 {
+            let format = DateFormatter()
+            format.locale = locale
+            let date = Date(timeIntervalSince1970: at / 1000)
+            let year = { (day: Date) in Calendar.current.component(.year, from: day) }
+            let sameYear = year(date) == year(Date(timeIntervalSince1970: now / 1000))
+            format.setLocalizedDateFormatFromTemplate(sameYear ? "MMMd" : "MMMdyyyy")
+            return format.string(from: date)
+        }
+        let units: [(Calendar.Component, Double)] = [(.day, 86_400), (.hour, 3_600), (.minute, 60)]
+        let words = RelativeDateTimeFormatter()
+        words.locale = locale
+        words.dateTimeStyle = .named
+        words.unitsStyle = .full
+        guard let unit = units.first(where: { age >= $0.1 }) else {
+            // English only by design (Claude's wording); every other language gets the formatter's own word.
+            return locale.identifier.lowercased().hasPrefix("en") ? "just now"
+                : words.localizedString(from: DateComponents(second: 0))
+        }
+        var parts = DateComponents()
+        parts.setValue(-Int(age / unit.1), for: unit.0)
+        return words.localizedString(from: parts)
     }
 }
