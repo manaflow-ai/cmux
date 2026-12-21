@@ -13,7 +13,7 @@ public import CmuxNextSettings
 /// `action`: `open` (`fixture`, default `mixed-10k`; `size` for the huge sets; `appearance` `light`|`dark`; `screen`, a
 /// screen's name; `width`, `height`; `stream`: append the `stream` fixture to the newest item at 30 chunks a second),
 /// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
-/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those, `table-tool` a Shell call with a wide table; `text`: one Markdown reply; `session`: a fixture's items as acpmux records into
+/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those, `table-tool` a Shell call with a wide table; `text`: one Markdown reply; `stream`: that reply, or the stream fixture's, streamed; `session`: a fixture's items as acpmux records into
 /// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
 /// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `press` (`x`, `y`: points from the
 /// Metal side's top-left; the control there runs as a click's would, for a window that is not key, which takes no
@@ -88,6 +88,14 @@ public final class AgentPaneMetalDebug {
         case "close":
             screen?.window.close()
             return state()
+        case "inject" where params["stream"]?.boolValue == true:
+            // A prompt, then a reply streamed a few words at a time (`text`, else 6 KB of the stream fixture's Markdown).
+            let fixture = TranscriptFixtures.items(.stream(bytes: 6_000)).first.map { String(decoding: $0.text, as: UTF8.self) }
+            guard let session = AgentPaneMetalStream.start(params["text"]?.stringValue ?? fixture ?? "",
+                                                           session: params["session"]?.stringValue) else {
+                return .object(["error": .string("no agent chat pane with the Metal side (turn on `live` and open a chat)")])
+            }
+            return .object(["session": .string(session), "streaming": .bool(true)])
         case "inject":
             let fixture = params["fixture"]?.stringValue ?? "mixed-40"
             var items = TranscriptFixtures.Set(name: fixture, size: params["size"]?.intValue).map { TranscriptFixtures.items($0) } ?? []
