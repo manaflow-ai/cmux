@@ -38,8 +38,14 @@ public final class SidebarListBenchSession {
             }
         }
         if let state = params["pose"]?.stringValue {
-            if let appearance = params["appearance"]?.stringValue { setAppearance(appearance) }
-            return JSONValue(foundation: subject.pose(state)) ?? .null
+            var answer: [String: Any] = [:]
+            if let appearance = params["appearance"]?.stringValue {
+                let look = await setAppearance(appearance)
+                answer["theme_dark"] = look.dark
+                answer["theme_route"] = look.route
+            }
+            answer.merge(subject.pose(state)) { _, pose in pose }
+            return JSONValue(foundation: answer) ?? .null
         }
         guard params["run"]?.boolValue == true else { return .object(["error": .string("use run or pose")]) }
         func list(_ key: String, _ fallback: [String]) -> [String] {
@@ -61,8 +67,14 @@ public final class SidebarListBenchSession {
         return await ListBenchDriver(subject: measured, options: options).runLines()
     }
 
-    private func setAppearance(_ appearance: String) {
-        subject.hostView.window?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+    /// The look for a still: the app's appearance, a second for the resolver and the scopes to repaint, then the check.
+    private func setAppearance(_ appearance: String) async -> ListBenchAppearance.Look {
+        ListBenchAppearance.begin(appearance)
+        let frames = ListBenchFrames(view: subject.hostView)
+        frames.start()
+        await frames.idle(1)
+        frames.stop()
+        return ListBenchAppearance.settle(appearance, view: subject.hostView)
     }
 
     /// The Mac, its OS, the list's screen (refresh, scale) and the window size, for each record.
