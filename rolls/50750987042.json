@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50750987042",
+  "recorded_at": "2026-12-21T07:36:49Z",
+  "reason": "cmux-tui e9cb6c4be9ae changes the image's cmux-tui (pinned 511ef35b4c47)",
+  "dry_run": false,
+  "cmux_tui": "e9cb6c4be9aef351c004346ffae492965b4684eb",
+  "fixes": [
+    {
+      "sha": "8e51bb3f33719b4a87e35959378d41954253e646",
+      "mergedAt": "2026-12-21T06:54:31Z",
+      "subject": "perf(rust): decouple remaining core library crates from per-commit build stamps (#87520)"
+    },
+    {
+      "sha": "876354c471c3f996a63aee4e315ac916a4f71215",
+      "mergedAt": "2026-12-20T21:28:02-08:00",
+      "subject": "refactor(acpmux,ci): gate Claude bundled skills on agents.guidance.claude and prefetch hot-verify tree inputs (#87499)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-21T07:36:49Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
