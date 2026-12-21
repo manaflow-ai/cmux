@@ -229,7 +229,7 @@ fn transformed(map: Map, value: &Value) -> Option<Value> {
     }
 }
 
-fn owned(path: &[&str]) -> Vec<String> {
+pub(super) fn owned(path: &[&str]) -> Vec<String> {
     path.iter().map(|part| (*part).to_owned()).collect()
 }
 
