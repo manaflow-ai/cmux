@@ -1286,3 +1286,21 @@ opt-level = 1
 
 [profile.fast-test.package.libsqlite3-sys]
 opt-level = 1
+
+# Keep hot crypto, compression, regex, and JSON dependencies optimized at -O2
+# so simulation, protocol, and daemon tests stay fast while the remaining
+# third-party crates compile at opt-level 0.
+[profile.fast-test.package.blake3]
+opt-level = 2
+
+[profile.fast-test.package.zstd-sys]
+opt-level = 2
+
+[profile.fast-test.package.regex-automata]
+opt-level = 2
+
+[profile.fast-test.package.serde_json]
+opt-level = 2
+
+[profile.fast-test.package.sha2]
+opt-level = 2
