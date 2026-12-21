@@ -223,6 +223,66 @@ async fn already_canceling_main_only_reply_spares_subagents_and_process() {
     assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_spares_the_antigravity_agent_tree() {
+    recovered_agy(false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_followed_by_ordinary_stop_spares_the_antigravity_agent_tree() {
+    recovered_agy(true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_retries_only_a_refused_antigravity_main_agent() {
+    recovered_agy(false, true).await;
+}
+
+async fn recovered_agy(repeat: bool, refuse_first: bool) {
+    let env = if refuse_first {
+        "FAKE_AGY_REFUSE_FIRST_THEN_ALREADY_CANCELING"
+    } else {
+        "FAKE_AGY_REFUSE_SECOND_MAIN_ONLY"
+    };
+    let (hub, s, dir) = chat_with_env(true, &[(env, "1")]).await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    let id = s.turn().unwrap().prompt_id;
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":id}}});
+    // "working" can arrive before the opening writer has relinquished
+    // its lease. Repeat only a side-effect-free refusal, as Chief does.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        match hub.conditional_cancel(&s, &params).await {
+            Err(e) if e.code == -32030 && tokio::time::Instant::now() < deadline => {
+                assert!(cancels(&dir).is_empty());
+                assert!(!hub.prompt_is_stopped(&s, &id).unwrap());
+                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            }
+            answer => {
+                answer.unwrap();
+                break;
+            }
+        }
+    }
+    if repeat {
+        hub.cancel(&s).await.unwrap();
+    }
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert_eq!(
+        got.len(),
+        if refuse_first { 2 } else { 1 },
+        "a main-only Stop cannot escalate to the entire tree: {got:?}"
+    );
+    for line in &got {
+        main_only_of_its_conversation(line);
+    }
+    assert!(!escalation_steps(&hub, &s).iter().any(|st| st[0] == "restart"));
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid);
+}
+
 /// When `escalate_stop` falls back from a refused main-only probe to `session/cancel` for the
 /// FIRST time on this turn, the fallback gets a full `CANCEL_GRACE` (10s) after the main-only
 /// probe finishes rather than a truncated `INTERRUPT_GRACE` (5s minus probe time), so an agent

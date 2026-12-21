@@ -62,25 +62,15 @@ fn a_server_leaves_out_instructions_already_in_the_system_prompt() {
         let left_out = crate::tool_env::sync_scope(env(true), || make(&Arc::default()).unwrap());
         assert_eq!(left_out.instructions, None, "{}", left_out.name);
     }
-    // The acpmux server's follow its tool allowlist: none without the tools they name.
-    let only_send = std::collections::HashMap::from([(
-        crate::agent_tools::MCP_TOOLS_ENV.to_owned(),
-        "acpmux_send".to_owned(),
-    )]);
+    // Even when GitHub status is available, acpmux adds no instructions to the prompt.
     let name = crate::acpmux_mcp_names::SERVER_NAME;
-    assert_eq!(crate::tool_env::sync_scope(only_send, || instructions_of(name)), None);
-    let all = crate::tool_env::sync_scope(Default::default(), || instructions_of(name));
-    let all = all.unwrap();
-    assert!(all.contains(crate::github_status::STEER), "{all}");
-    assert!(!all.contains("bg_start"), "{all}");
-    let just_github = std::collections::HashMap::from([(
-        crate::agent_tools::MCP_TOOLS_ENV.to_owned(),
-        "acpmux_github_status".to_owned(),
-    )]);
-    assert_eq!(
-        crate::tool_env::sync_scope(just_github, || instructions_of(name)).as_deref(),
-        Some(crate::github_status::STEER)
-    );
+    for allow in [None, Some("acpmux_send"), Some("acpmux_github_status")] {
+        let mut vars = std::collections::HashMap::new();
+        if let Some(tool) = allow {
+            vars.insert(crate::agent_tools::MCP_TOOLS_ENV.to_owned(), tool.to_owned());
+        }
+        assert_eq!(crate::tool_env::sync_scope(vars, || instructions_of(name)), None, "{allow:?}");
+    }
 }
 
 #[test]

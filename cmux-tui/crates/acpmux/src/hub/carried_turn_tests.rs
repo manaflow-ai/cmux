@@ -388,3 +388,229 @@ async fn a_carried_turn_of_mixed_senders_is_never_the_wrong_ones() {
         assert_eq!(next.device.as_deref(), want, "{ids:?}");
     }
 }
+
+/// An ordinary Stop follows a carry. A recovered, prompt-specific
+/// request from an earlier client owns no steer in the successor.
+#[tokio::test]
+async fn a_recovered_stop_cannot_follow_a_carry_at_the_writer() {
+    let (hub, s) = chat().await;
+    let one = TurnInfo::prompted("test", "work", "t-recover", "p-recover", Control::Local);
+    *s.turn.lock().unwrap() = Some(one.clone());
+    let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
+    *hub.cancel_write_seam.lock().unwrap() = Some((arrived_tx, release_rx));
+    let stop = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.conditional_cancel(
+                &s,
+                &json!({"_meta":{"acpmux":{"ifRunningPromptId":"p-recover"}}}),
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), arrived).await.unwrap().unwrap();
+    let two =
+        hub.carried_turn(&s, Some(&one), &Carried { seq: 1, prompt_ids: vec!["p-other".into()] }).0;
+    assert_eq!(two.prompt_id, "p-other");
+    hub.take_turn(&s, &one.turn_id, Some(two.clone()));
+    assert_eq!(Hub::carried_on(&s, &one).unwrap().turn_id, two.turn_id);
+    release.send(()).unwrap();
+    stop.await.unwrap().unwrap();
+    assert!(s.cancel_delivered.lock().unwrap().is_none(), "delivered to another prompt");
+    assert!(!s.marked_stopping(&two.turn_id), "scheduled an escalation for another prompt");
+    assert!(!s.marked_stopping(&one.turn_id));
+    assert_eq!(s.turn().unwrap().prompt_id, "p-other");
+}
+
+#[tokio::test]
+async fn a_recovered_stop_is_retryable_while_a_steer_can_carry() {
+    let (hub, s) = chat().await;
+    let turn = TurnInfo::prompted("test", "work", "t", "p", Control::Local);
+    *s.turn.lock().unwrap() = Some(turn);
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":"p"}}});
+    let epoch = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    s.steer_now.lock().unwrap().waiting.insert("pending".into(), None);
+    assert_eq!(hub.conditional_cancel(&s, &params).await.unwrap_err().code, -32030);
+    assert!(!s.marked_stopping("t"));
+    assert!(!s.cancelled_since(epoch, Some("t")));
+    assert!(!hub.prompt_is_stopped(&s, "p").unwrap());
+    s.steer_now.lock().unwrap().waiting.clear();
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    assert!(s.marked_stopping("t") && !s.marked_stopping("next"));
+    assert!(s.cancelled_since(epoch, Some("t")) && !s.cancelled_since(epoch, Some("next")));
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    assert_eq!(s.cancels.load(std::sync::atomic::Ordering::SeqCst), epoch + 1);
+}
+
+#[tokio::test]
+async fn a_recovered_stop_fences_a_prompt_between_its_last_epoch_check_and_the_writer() {
+    let (hub, s) = chat().await;
+    let (shown, showing) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    *hub.family_write_seam.lock().unwrap() = Some((shown, released));
+    let pending = tokio::spawn({
+        let (hub, s) = (hub.clone(), s.clone());
+        async move {
+            hub.prompt(
+                &s,
+                vec![json!({"type":"text","text":"never send this prompt"})],
+                "test",
+                false,
+            )
+            .await
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), showing).await.unwrap().unwrap();
+    let turn = s.turn().unwrap();
+    assert_eq!(s.unwritten_prompt.lock().unwrap().as_ref(), Some(&(turn.turn_id.clone(), false)));
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":turn.prompt_id}}});
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    release.send(()).unwrap();
+    let result = pending.await.unwrap();
+    let sent: Vec<_> = hub
+        .events(&s.id, 0, 200)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.dir == "out" && (e.kind == "session/prompt" || e.kind == "session/cancel"))
+        .map(|e| e.kind)
+        .collect();
+    assert!(sent.is_empty(), "{sent:?} {result:?}");
+    assert!(result.is_err() || result.unwrap()["stopReason"] == "cancelled");
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_waits_for_the_carried_turn_to_be_durable() {
+    let (hub, s) = chat().await;
+    let first = TurnInfo::prompted("test", "work", "A", "original", Control::Local);
+    *s.turn.lock().unwrap() = Some(first.clone());
+    let (next, continues) =
+        hub.carried_turn(&s, Some(&first), &Carried { seq: 3, prompt_ids: vec!["next".into()] });
+    hub.take_turn(&s, &first.turn_id, Some(next.clone()));
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":"next"}}});
+    assert_eq!(hub.conditional_cancel(&s, &params).await.unwrap_err().code, -32030);
+    assert!(!hub.prompt_is_stopped(&s, "next").unwrap());
+    hub.begin_carried(
+        &s,
+        &first.turn_id,
+        &next,
+        &Carried { seq: 3, prompt_ids: vec!["next".into()] },
+        &continues,
+    );
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    assert!(hub.prompt_is_stopped(&s, "next").unwrap());
+}
+
+#[tokio::test]
+async fn a_recovered_stop_waits_for_the_ordinary_turn_to_be_durable() {
+    let (hub, s) = chat().await;
+    *s.unwritten_prompt.lock().unwrap() = Some(("t".into(), false));
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":"p"}}});
+    assert_eq!(hub.conditional_cancel(&s, &params).await.unwrap_err().code, -32030);
+    assert!(!s.marked_stopping("t"));
+    assert!(!hub.prompt_is_stopped(&s, "p").unwrap());
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_cannot_settle_a_resumed_claude_before_the_synthetic_prompt() {
+    let (hub, s) = chat().await;
+    *s.unwritten_prompt.lock().unwrap() = Some(("t".into(), false));
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    let seq = hub.append(&s, "mux", "turn_started", json!({"turnId":"t","promptId":"p"})).seq;
+    s.publish_started_prompt("t", seq, true);
+    hub.conditional_cancel(&s, &json!({"_meta":{"acpmux":{"ifRunningPromptId":"p"}}}))
+        .await
+        .unwrap();
+    let records = hub.events(&s.id, 0, 200).unwrap();
+    let stop = records.iter().find(|e| e.kind == "stopping").unwrap();
+    assert_eq!(stop.msg["fencedBeforeSend"], false);
+    assert!(s.unwritten_prompt.lock().unwrap().is_none());
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_does_not_let_a_targeted_steer_pass_the_first_prompt() {
+    let (hub, s) = chat().await;
+    let mut turn = TurnInfo::prompted("test", "work", "t", "p", Control::Local);
+    turn.turn_seq = 3;
+    *s.unwritten_prompt.lock().unwrap() = Some(("t".into(), false));
+    *s.turn.lock().unwrap() = Some(turn);
+    let params =
+        json!({"_meta":{"acpmux":{"ifRunningPromptId":"p","steer":true,"steerOnly":true}}});
+    assert!(s.guarded_steer(&params).is_err());
+    *s.unwritten_prompt.lock().unwrap() = None;
+    assert_eq!(s.guarded_steer(&params).unwrap().as_deref(), Some("t"));
+    s.steer_now.lock().unwrap().adopted_steer =
+        Some(("t".into(), std::collections::HashSet::from(["1".to_string()])));
+    assert!(s.guarded_steer(&params).is_err());
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_does_not_hold_shutdown_for_an_answered_prompt() {
+    let (hub, s) = chat().await;
+    let child = hub.child_for(&s).await.unwrap();
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    hub.resume_prompt_stop(&s, &child, "t", false, false);
+    assert!(s.recovered_stop("t"));
+    tokio::task::yield_now().await;
+    hub.take_turn(&s, "t", None).unwrap();
+    let report = hub.scope.close(std::time::Duration::from_millis(500)).await;
+    assert!(report.joined(), "{report}");
+    hub.shutdown_all().await;
+}
+
+fn stopped_inbound() -> (Arc<Hub>, Arc<Session>) {
+    let hub =
+        Hub::new(crate::config::Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let s = hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s0", "name": "stopped", "harness": "claude",
+            "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2
+        }))
+        .unwrap(),
+    );
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    drop(s.replay_stopped_turn("t".to_owned(), false));
+    (hub, s)
+}
+
+#[tokio::test]
+async fn a_full_stop_barrier_keeps_its_owner_through_shutdown() {
+    let (hub, s) = stopped_inbound();
+    let tx = s.inbound_tx();
+    for _ in 0..tx.max_capacity() {
+        let (done, _) = tokio::sync::oneshot::channel();
+        tx.try_send(crate::agent::Inbound::Barrier(done)).unwrap();
+    }
+    s.take_answered_turn(&hub.scope, "t", None).unwrap();
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+    let report = hub.scope.close(std::time::Duration::from_millis(500)).await;
+    assert!(report.joined(), "{report}");
+    // A queued request drained ahead of shutdown still belongs to t.
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+}
+
+#[tokio::test]
+async fn a_stop_barrier_releases_after_ack_and_replay_releases_on_drop() {
+    let (hub, s) = stopped_inbound();
+    let mut rx = s.inbound_rx().lock().await.take().unwrap();
+    let next = TurnInfo::prompted("test", "work", "next", "q", Control::Local);
+    s.take_answered_turn(&hub.scope, "t", Some(next)).unwrap();
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("t"));
+    let Some(crate::agent::Inbound::Barrier(done)) = rx.recv().await else {
+        panic!("expected barrier")
+    };
+    done.send(()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(s.inbound_request_turn().as_deref(), Some("next"));
+    }
+    let replay = s.replay_stopped_turn("old".to_owned(), false);
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("old"));
+    drop(replay);
+    assert_eq!(s.inbound_request_turn().as_deref(), Some("next"));
+}

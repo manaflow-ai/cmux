@@ -88,7 +88,7 @@ if os.environ.get("FAKE_AGY_NO_LOG") != "1":
         f.write("I1210 server.go:1486] Language server listening on random port at %d for HTTP\n"
                 % server.server_port)
 
-STEER_MODE = os.environ.get("FAKE_AGY_STEER") == "1"
+STEER_MODE = os.environ.get("FAKE_AGY_STEER") in ("1", "text")
 STREAM_MODE = os.environ.get("FAKE_AGY_STREAM_MODE", "")
 STREAM_GATE = os.environ.get("FAKE_AGY_STREAM_GATE", "")
 pending = []
@@ -239,7 +239,7 @@ for line in sys.stdin:
             update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}
             send({"jsonrpc": "2.0", "method": "session/update",
                   "params": {"sessionId": "agy-1", "update": update}})
-            if STEER_MODE:
+            if os.environ.get("FAKE_AGY_STEER") == "1":
                 tool = {
                     "sessionUpdate": "tool_call",
                     "toolCallId": "work-%d" % len(seen),

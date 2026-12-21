@@ -35,7 +35,7 @@ pub(super) fn stopped_before_prompt() -> RpcError {
 }
 
 /// Whether `e` is [`stopped_before_prompt`]: the turn it ends is the Stop's, cancelled, not failed.
-fn is_stopped_before_prompt(e: &RpcError) -> bool {
+pub(super) fn is_stopped_before_prompt(e: &RpcError) -> bool {
     e.data.as_ref().is_some_and(|d| d.get("reason").and_then(Value::as_str) == Some("stopped"))
 }
 
@@ -76,6 +76,11 @@ impl Hub {
         // that epoch through the write checks instead of sampling it after startup.
         let mut cancels = session.cancels.load(Ordering::SeqCst);
         let prompt_id = opts.prompt_id.take().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+        if let Some(start) = admission.steer_epoch.as_ref()
+            && (start.stopped(session) || self.prompt_is_stopped(session, &prompt_id)?)
+        {
+            return Err(stopped_before_prompt());
+        }
         // A held agent message released, or a queued one sent now, may still name its uploads.
         let mut blocks = blocks;
         let web = opts.control == Control::Web;
@@ -110,6 +115,7 @@ impl Hub {
             && super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
                 .is_none();
         if persons
+            && !(opts.steer_only && opts.interrupt_turn.is_some())
             && session.has_pending_permissions()
             && let Some(answered) = self.prompt_answers_question(session, &blocks, control).await
         {
@@ -120,7 +126,7 @@ impl Hub {
             }
             return Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":receipt}}));
         }
-        let mut on_accepted = self.with_host_pressure(opts.on_accepted);
+        let mut on_accepted = self.with_host_pressure(opts.on_accepted.take());
         // The prompts this one replaced (`supersede.rs`), named in its acceptance: set where it
         // is committed (queued, started, or steered in), never before a refusal.
         let supersede = opts.supersede.clone();
@@ -268,14 +274,11 @@ impl Hub {
         // too (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let trigger_held = trigger || running.as_ref().is_some_and(|t| t.trigger);
-        if steer
-            && opts.steer_only
-            && opts.interrupt_turn.as_deref().is_some_and(|expected| {
-                running.as_ref().is_none_or(|turn| turn.turn_id != expected)
-            })
-        {
-            return Err(super::turn_cap::steer_unavailable(capped));
-        }
+        let target = session.correction_target(steer, &opts, running.as_ref(), capped)?;
+        let correction = match target {
+            Some(turn) => session.await_correction(turn).await?,
+            None => None,
+        };
         let held_back = trigger_held
             || capped
             || notice_held
@@ -284,8 +287,11 @@ impl Hub {
             || prompt_held
             || codex_held
             || persons_held;
-        let steer_now =
-            steer && running.is_some() && session.steering.load(Ordering::SeqCst) && !held_back;
+        let steer_now = steer
+            && (opts.steer_only || correction.is_some())
+            && running.is_some()
+            && session.steering.load(Ordering::SeqCst)
+            && !held_back;
         if steer && opts.steer_only && !steer_now {
             if review_held && running.is_some() {
                 return Err(super::inbox::review_box_steer_refused());
@@ -313,9 +319,15 @@ impl Hub {
             let opts = PromptOptions { prompt_id: Some(prompt_id), on_accepted: None, ..opts };
             // Boxed: the steer's future stays out of this one, which every prompt's caller holds
             // on its stack (a debug build's test thread has little room).
-            return Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
+            let target = super::steer_end::SteerTarget { turn_id: &turn_id, delivery: correction };
+            return Box::pin(self.steer_turn(session, blocks, client, target, opts, &mut accept))
                 .await;
         }
+        let yielding = steer && running.is_some() && correction.is_none();
+        if yielding {
+            session.queue_during_yield(&prompt_id);
+        }
+        drop(correction);
         // An automatic continuation runs only while its chat still ends on the cut turn.
         let after_turn = opts.after_turn.clone();
         let fired = opts.fired;
@@ -454,6 +466,7 @@ impl Hub {
             // agent's message stop a review box's review, or go ahead of the person's prompt that
             // waits (`inbox.rs`).
             interrupt: opts.interrupt
+                && !yielding
                 && !capped
                 && !rate_held
                 && !review_held
@@ -468,6 +481,8 @@ impl Hub {
             replaced: &replaced,
             no_queue: opts.no_queue,
             admitted: opts.admitted,
+            fallback_steer_seq: opts.fallback_steer_seq,
+            steer_epoch: admission.steer_epoch.as_ref(),
             after_turn: after_turn.is_some(),
             steer_on_start,
             agent_steer,
@@ -495,11 +510,7 @@ impl Hub {
             admission.claimed_direct_turn();
         }
         admitted();
-        // A normal Stop releases the next queued prompt. Its cancellation epoch starts
-        // when it acquires the turn; an immediately admitted prompt keeps its entry epoch.
-        if waiting {
-            cancels = session.cancels.load(Ordering::SeqCst);
-        }
+        cancels = admission.cancel_epoch_at_claim(session, waiting, cancels)?;
         #[cfg(test)]
         {
             let seam = self.prompt_start_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -607,7 +618,7 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
-        let text = prompt_text(&blocks);
+        let mut text = prompt_text(&blocks);
         // A subagent retry waits out Claude Code's own turn (`subagent_retry.rs`); a person's
         // never waits: `start_turn` refuses it then.
         if !no_queue {
@@ -717,9 +728,10 @@ impl Hub {
                 let _ = release.await;
             }
         }
-        // An agent message's turn takes the agent messages waiting behind it (`digest.rs`), once
-        // the turn has started, so none leaves the queue for a turn that never runs. A forum push
-        // is no agent's message: it never leads one.
+        let cut = fired.and(after_turn.as_deref());
+        let origin = provenance.as_ref();
+        let quoted = self.quote_after_exit(session, cut, origin, &mut blocks, &mut text);
+        // Take waiting agent messages only after their leading turn starts.
         let parts = self.take_joined(session, &run, &prompt_id, &turn_id, joined);
         // The message that leads it goes back with them when the account's limit refuses the
         // turn before its model read it (`digest.rs` `requeue_unread`).
@@ -753,7 +765,7 @@ impl Hub {
         // Another agent's message leaves its sender and words, not its envelope (`prompt_line.rs`).
         let line = super::prompt_line::prompt_line(&text, client, provenance.as_ref());
         // A turn that took in the messages behind its own shows them all, as its last prompt does.
-        if digested
+        if (digested || quoted)
             && let Some(t) = session.turn.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
             && t.turn_id == turn_id
         {
@@ -826,6 +838,10 @@ impl Hub {
         // never started queues it again as it came (`unstarted_prompt.rs`).
         let msg = json!({"text": text, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "cloudMobile": run.cloud_mobile, "trustGate": run.trust_gate, "phoneAsApp": self.phone_record(control, run.full_access_device.as_deref())});
         let msg = crate::prompt_provenance::marked(msg, provenance.as_ref());
+        let mut msg = msg;
+        if let Some(origin) = opts.from_queue_turn.as_deref() {
+            crate::no_panic::JsonExt::set(&mut msg, "fromQueueTurn", json!(origin));
+        }
         self.append_prompt(session, msg, &blocks, display_parts.as_ref());
         if trigger {
             self.start_trigger_background(session, &turn_id);
@@ -1065,6 +1081,7 @@ impl Hub {
                 json!({"prompt": short_text(&text, 200), "promptLine": if line == shown.0 { std::mem::take(&mut shown.1) } else { super::auto_resume::shown_line(&line) }, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile, "device": self.recorded_device(control, device.as_deref())}),
             )
             .seq;
+        session.publish_started_prompt(&turn_id, turn_seq, resumed);
         crate::gauges::prompt_leg(|l| &l.to_turn_started);
         // The chat's page before the turn changes it (`turn_shots.rs`), off the turn's path.
         super::turn_shots::turn_began(session, &turn_id);
@@ -1078,10 +1095,7 @@ impl Hub {
         let stopped = session.cancels.load(Ordering::SeqCst) != cancels
             || session.stops.load(Ordering::SeqCst) != stops;
         let control = {
-            let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(t) = turn.as_mut() {
-                t.turn_seq = turn_seq;
-            }
+            let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
             turn.as_ref().map_or(control, |t| t.control)
         };
         let wire = match wire {
@@ -1228,15 +1242,11 @@ impl Hub {
             Self::drain_inbound(session).await;
             let stderr =
                 session.stderr_tail.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
-            let dead_limit = e.message.starts_with("agent process closed")
-                && is_limit_error(&stderr)
-                && !super::turn_errors::is_usage_limit_error(&stderr)
-                && !super::turn_errors::is_gateway_error(&stderr);
-            let mut target = if ((is_limit_error(&e.message)
-                && !super::turn_errors::is_usage_limit_error(&e.message)
-                && !super::turn_errors::is_gateway_error(&e.message))
-                || dead_limit)
+            let mut target = if super::turn_errors::auth_fallback(&e.message, &stderr)
                 && session.stops.load(Ordering::SeqCst) == stops
+                // A guarded yield ends this prompt without advancing the ordinary
+                // Stop counter. It must not be sent to another account either.
+                && !super::stop_cause::settles(session, &turn_id)
                 && !child.ended_on_purpose()
             {
                 self.fallback_profile(session).await
@@ -1251,7 +1261,9 @@ impl Hub {
                 unstartable = Some((to.clone(), why.message));
                 target = None;
             }
-            if let Some(to) = target {
+            if let Some(to) = target
+                && !super::stop_cause::settles(session, &turn_id)
+            {
                 let from = session.read_meta(|m| m.harness.clone());
                 // Before the failover is logged: a /context answer the old agent sends from here
                 // on is not logged after it as the fallback's.
@@ -1368,7 +1380,8 @@ impl Hub {
                                     .map_or(Ok(w), Err)
                             });
                             let stopped = session.cancels.load(Ordering::SeqCst) != cancels
-                                || session.stops.load(Ordering::SeqCst) != stops;
+                                || session.stops.load(Ordering::SeqCst) != stops
+                                || super::stop_cause::settles(session, &turn_id);
                             let fence = family_gate
                                 .take()
                                 .map(|hold| self.hold_until_written(session, hold));
@@ -1571,17 +1584,6 @@ impl EndUnderWay<'_> {
 impl Drop for EndUnderWay<'_> {
     fn drop(&mut self) {
         self.clear();
-    }
-}
-
-/// Clears `slot` when it names `turn_id`; whether it did.
-fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
-    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_deref() == Some(turn_id) {
-        *slot = None;
-        true
-    } else {
-        false
     }
 }
 
