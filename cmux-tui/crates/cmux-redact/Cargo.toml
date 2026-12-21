@@ -27,7 +27,7 @@ memchr.workspace = true
 # Every pattern uses `regex::bytes` with `.unicode(false)`; skip the seven Unicode tables.
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
 serde.workspace = true
-toml.workspace = true
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 base64.workspace = true
