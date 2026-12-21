@@ -21,7 +21,7 @@ struct AgentPaneMetalTailTests {
         try Data("{\"events\":[".utf8).write(to: broken)
 
         let kept = await AgentPaneMetalSide.keptTail("chat", file: file)
-        #expect(kept.how.hasPrefix("tail file (wait "))
+        #expect(kept.how.hasPrefix("tail file (start "))
         // The page of records the feed takes, parsed once off the main thread, with the chat's harness.
         let batch = try #require(kept.batch)
         #expect(batch.harness == "claude")
