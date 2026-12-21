@@ -44,6 +44,14 @@ final class PageStage {
     #if DEBUG
     /// Media time the running flight's first frame reached the render server (frame logs).
     private(set) var committedAt: Double?
+    /// Media time the running flight stops moving on screen (`PageFlightFrames.motionEnd`), once
+    /// its begin is known (frame logs: the window a screen recording is read in).
+    var motionEndAt: Double? {
+        guard let begin = flight?.begin ?? lastFlightBegin, let frames = lastFlightFrames else { return nil }
+        return begin + frames.motionEnd()
+    }
+    private var lastFlightBegin: Double?
+    private var lastFlightFrames: PageFlightFrames?
     #endif
 
     var view: PageStageView { controller.stageView }
@@ -168,6 +176,9 @@ final class PageStage {
         let begin = media - flightKeyBegin
         self.flight?.begin = begin
         #if DEBUG
+        lastFlightBegin = begin
+        #endif
+        #if DEBUG
         committedAt = media
         #endif
         return begin
@@ -208,6 +219,10 @@ final class PageStage {
         self.flight = flight
         flightFrames = frames
         flightGeometry = g
+        #if DEBUG
+        lastFlightBegin = flight.begin
+        lastFlightFrames = frames
+        #endif
         flightKeyBegin = frames.times.first ?? 0
         let v = view
         let explicitBegin: CFTimeInterval? = flight.begin.map { v.layer.convertTime($0 + flightKeyBegin, from: nil) }

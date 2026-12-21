@@ -156,14 +156,18 @@ final class TabZoomDriver {
         renderedFlight = false
         let retargets = renderRetargets
         renderRetargets = []
+        let windowStart = frameLog.windowStart
         guard var summary = frameLog.end(maxFPS: maxFPS, longTurns: turns, endPhase: phase) else { return }
         var extra: [String: Any] = ["renderServer": rendered, "mainMissed": summary.missed, "mainMissedWorstMs": summary.missedWorstMs,
-                                    "mainInputMs": summary.inputMs, "mainFrames": summary.frames]
+                                    "mainInputMs": summary.inputMs, "mainFrames": summary.frames,
+                                    // The window's start (the input) on the media clock, beside the row's
+                                    // `mediaEnd`/`wallEnd`: where it is in a screen recording of the run.
+                                    "inputMedia": (windowStart * 1000).rounded() / 1000]
         if rendered, let committed = renderer?.committedAt {
             // The flight ran on the render server: its frames are the display's from the commit
             // that carried it to its settle, whatever the main thread's were.
             let r = RenderFrames(vsyncs: vsyncs.map { RenderFrames.Vsync(vsync: $0.vsync, target: $0.target) },
-                                 committed: committed, input: frameLog.windowStart, settled: CACurrentMediaTime(), retargets: retargets)
+                                 committed: committed, input: windowStart, settled: CACurrentMediaTime(), retargets: retargets)
             summary.missed = r.missed
             summary.missedWorstMs = r.missedWorstMs
             summary.inputMs = r.inputMs
@@ -174,7 +178,9 @@ final class TabZoomDriver {
             summary.firstMs = r.firstMs
             if r.nominalMs > 0 { summary.nominalMs = r.nominalMs }
             extra["renderFrames"] = r.frames
-            extra["committedMs"] = ((committed - frameLog.windowStart) * 10000).rounded() / 10
+            extra["committedMs"] = ((committed - windowStart) * 10000).rounded() / 10
+            extra["committedMedia"] = (committed * 1000).rounded() / 1000
+            if let end = renderer?.motionEndAt { extra["motionEndMedia"] = (end * 1000).rounded() / 1000 }
         }
         TransitionProbe.write(summary, extra: extra)
     }

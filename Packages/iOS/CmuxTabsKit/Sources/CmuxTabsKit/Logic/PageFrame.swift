@@ -160,6 +160,22 @@ struct PageFlightFrames: Equatable, Sendable {
         }
     }
 
+    /// The trajectory time after which the page's rect moves less than `tolerance` points from where
+    /// it ends (a spring's tail the display no longer shows): the end of the motion a screen
+    /// recording of the flight sees.
+    func motionEnd(tolerance: CGFloat = 1.0 / 3) -> Double {
+        guard let last = frames.last else { return times.last ?? 0 }
+        let end = last.rect
+        for i in frames.indices.reversed() {
+            let r = frames[i].rect
+            if abs(r.minX - end.minX) > tolerance || abs(r.minY - end.minY) > tolerance
+                || abs(r.maxX - end.maxX) > tolerance || abs(r.maxY - end.maxY) > tolerance {
+                return times[min(i + 1, times.count - 1)]
+            }
+        }
+        return times.first ?? 0
+    }
+
     /// Key times for Core Animation: each moment's fraction of the span from the first to the last.
     var keyTimes: [Double] {
         guard let first = times.first, let last = times.last, last > first else { return times.map { _ in 0 } }

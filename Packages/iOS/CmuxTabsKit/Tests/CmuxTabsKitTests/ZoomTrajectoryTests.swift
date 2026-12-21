@@ -133,6 +133,21 @@ struct ZoomTrajectoryTests {
         }
     }
 
+    /// The recorded motion ends where the page stops moving by a third of a point: inside the
+    /// flight, and every frame after it is within that of the card.
+    @Test func theMotionEndsWhereThePageStopsMoving() {
+        let g = Self.geometry()
+        var s = TabZoomState(motion: .safari)
+        s.go(toOverview: true)
+        let frames = PageFlightFrames(trajectory: ZoomTrajectory(from: s), geometry: g)
+        let end = frames.motionEnd()
+        #expect(end > frames.times[0] && end <= frames.times[frames.times.count - 1])
+        let last = frames.frames[frames.frames.count - 1].rect
+        for (t, f) in zip(frames.times, frames.frames) where t > end {
+            #expect(abs(f.rect.minY - last.minY) <= 1.0 / 3 && abs(f.rect.maxX - last.maxX) <= 1.0 / 3)
+        }
+    }
+
     /// The grid moved under a flight (a workspace update added tabs, so the card is elsewhere):
     /// the rest of the flight eases to the new card from the frame on screen, and lands on it.
     @Test func aWorkspaceUpdateMidZoomReaimsWithoutAJump() {
