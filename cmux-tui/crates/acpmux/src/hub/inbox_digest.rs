@@ -442,6 +442,7 @@ impl Hub {
         let blocks = vec![json!({"type": "text", "text": text})];
         let run = PromptRun {
             size: super::queue_admission::content_bytes(&blocks, None).into(),
+            images: Default::default(),
             blocks: blocks.clone(),
             display_parts: None,
             control,
