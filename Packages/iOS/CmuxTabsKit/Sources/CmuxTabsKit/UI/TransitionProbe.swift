@@ -30,7 +30,22 @@ enum TransitionProbe {
             MainActor.assumeIsolated { TransitionProbe.runLoop(activity, at: now) }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        // An uncaught exception's name and reason, for a bench whose app crashed: the crash
+        // report keeps the throw's stack but not its reason (`Documents/tabs-exception.txt`). An
+        // earlier launch's goes first.
+        if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(exceptionFile))
+        }
+        NSSetUncaughtExceptionHandler { exception in
+            let text = "\(exception.name.rawValue): \(exception.reason ?? "")\n"
+                + exception.callStackSymbols.prefix(24).joined(separator: "\n") + "\n"
+            guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+            try? Data(text.utf8).write(to: dir.appendingPathComponent(TransitionProbe.exceptionFile))
+        }
     }
+
+    /// Where the uncaught exception handler writes, beside the frame log.
+    nonisolated static let exceptionFile = "tabs-exception.txt"
 
     fileprivate static func touches(_ event: UIEvent) {
         guard event.type == .touches, let touches = event.allTouches else { return }

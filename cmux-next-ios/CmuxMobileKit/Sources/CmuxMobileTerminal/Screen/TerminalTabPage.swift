@@ -549,8 +549,10 @@ final class TerminalPageHome: UIViewController {
     /// Takes the controller from wherever it is: from its parent, and its view from wherever it
     /// still is. A page SwiftUI took out can leave the controller with no parent while its view is
     /// still inside that page's view (kept a moment for the removal); UIKit refuses a child whose
-    /// view another controller's view holds (`UIViewControllerHierarchyInconsistency`: the tab
-    /// bench's app crashed so in `adopt`, at base and at head).
+    /// view another controller's view holds (`UIViewControllerHierarchyInconsistency`). The tab
+    /// bench's app crashed in `adopt` at base and at head; this is one refusal that ends there
+    /// (`TerminalPageHomeTests`), and the bench crashed in `adopt` once more after it, its reason
+    /// not yet known (`TransitionProbe` now keeps an uncaught exception's reason).
     func adopt(_ controller: UIViewController) {
         guard controller.parent !== self else { return }
         let parent = controller.parent
