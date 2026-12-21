@@ -135,7 +135,9 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
   const close = () => call("cmux.onboarding.setup.close");
   const restore = state.classicRestoreProgress;
   const restorePercent = restore ? Math.min(100, Math.max(0, Math.round(restore.fraction * 100))) : 0;
-  const restoreDone = restore ? restore.fraction >= 1 || (restore.total > 0 && restore.handled >= restore.total) : false;
+  const restoreDone = restore
+    ? restore.fraction >= 1 || (restore.total > 0 && restore.handled >= restore.total)
+    : false;
   return (
     <div className="sm-scrim">
       <div className="sm-dialog sm-welcome" role="dialog" aria-modal="true" aria-labelledby="sm-welcome-title">
@@ -176,9 +178,7 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
               <div className="sm-classic-restore-fill" style={{ width: `${restorePercent}%` }} />
             </div>
             <p className="sm-classic-restore-note">
-              {restoreDone
-                ? "Your workspaces are ready."
-                : "You can dismiss this welcome while the restore continues."}
+              {restoreDone ? "Your workspaces are ready." : "You can dismiss this welcome while the restore continues."}
             </p>
           </div>
         )}
