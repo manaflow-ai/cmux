@@ -114,12 +114,18 @@ private struct UpdateMetadataView: View {
     }
 }
 
+public extension EnvironmentValues {
+    /// The running app's version the update prompt compares an offer against; nil reads the main bundle's.
+    @Entry var updateRunningVersion: String? = nil
+}
+
 /// Before classic installs cmux NEXT, say what changes: new tabs, shortcuts and themes.
 private struct NextEditionNoticeView: View {
     let item: SUAppcastItem
+    @Environment(\.updateRunningVersion) private var running
 
     var body: some View {
-        if let notice = EditionPreference.nextEditionNotice(offered: item.displayVersionString) {
+        if let notice = EditionPreference.nextEditionNotice(offered: item.displayVersionString, running: running) {
             Text(notice)
                 .cmuxFont(size: 11)
                 .foregroundColor(.secondary)
