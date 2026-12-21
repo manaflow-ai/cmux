@@ -1756,3 +1756,60 @@ fn wrapper_harnesses_as_they_run_now_let_an_idle_chat_end() {
     assert!(matches!(census(&found, &leader, &other, None), Census::Busy { pid: 11, .. }));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// npm writes its title (`npm exec` and its positional args) over the argv of the process `npx`
+/// runs as, so the server the harness started for `npx -y chrome-devtools-mcp@latest` reads
+/// `npm exec chrome-devtools-mcp@latest` then empty words (`npm_title.rs`). Before, it was never
+/// the configured server: it, the package's `node` and the headless Chrome under it kept every idle
+/// session with that server up, refused `not_idle (process)` (a customer's 45 finished Chief
+/// helpers, about 14 GB, for days).
+#[test]
+fn an_npx_server_that_npm_renamed_lets_a_harness_end() {
+    let (root, node) = node_on_path();
+    let mut servers = from_json(Some(&json!({
+        "chrome-devtools": {"command": "npx", "args": ["-y", "chrome-devtools-mcp@latest", "--headless"]},
+    })));
+    servers[0].resolved = Some("/usr/local/bin/npx".into());
+    servers[0].interpreter = Some(node.clone());
+    // As the kernel reads it: the title, then what is left of the other argv words.
+    let renamed = |title: &str, empty: usize, exe: &str| Identity {
+        exe: exe.into(),
+        argv: std::iter::once(title.to_owned())
+            .chain(std::iter::repeat_n(String::new(), empty))
+            .collect(),
+        cwd: None,
+        exec: None,
+    };
+    let title = "npm exec chrome-devtools-mcp@latest --headless";
+    let tree = |server: Identity| {
+        let found = [
+            under(12, 10, title),
+            under(13, 12, "node /u/.npm/_npx/1/node_modules/.bin/chrome-devtools-mcp --headless"),
+            under(14, 13, "/u/.cache/chrome/mac_arm-1/chrome --headless=new"),
+            under(15, 14, "/u/.cache/chrome/mac_arm-1/chrome --type=renderer"),
+        ];
+        let who = |pid: u32| match pid {
+            10 => Some(identity(vec!["claude".into()])),
+            12 => Some(server.clone()),
+            pid => Some(identity(
+                found.iter().find(|p| p.pid == pid)?.args.split(' ').map(str::to_owned).collect(),
+            )),
+        };
+        classify(&found, 10, &servers, Some(&root.to_string_lossy()), who)
+    };
+    assert!(matches!(tree(renamed(title, 3, &node)), Census::Clear));
+    // macOS pads the title's word with spaces in `ps`; the argv word itself may end in them.
+    assert!(matches!(tree(renamed(&format!("{title}   "), 3, &node)), Census::Clear));
+    for (other, why) in [
+        (renamed(title, 3, "/usr/bin/python3"), "another interpreter"),
+        (renamed("npm exec chrome-devtools-mcp@latest", 3, &node), "other args"),
+        (renamed("npm exec other-mcp --headless", 3, &node), "another package"),
+        (
+            Identity { argv: vec![title.into(), "--x".into()], ..renamed(title, 0, &node) },
+            "a word that is not empty after the title",
+        ),
+    ] {
+        assert!(matches!(tree(other), Census::Busy { pid: 12, .. }), "{why}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
