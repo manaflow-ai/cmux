@@ -27,8 +27,12 @@ struct ChatPickerModel: Equatable {
     var markScale: CGFloat
     /// The effort chip right of the model, its levels with the model's default marked.
     var effort: ChatEffortMenu?
+    /// Dark appearance: the logos are drawn for it. A value here, not the view's own environment
+    /// read, so the view has no dynamic property and its `==` alone decides a rebuild.
+    var dark: Bool
 
-    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, markScale: CGFloat) {
+    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, markScale: CGFloat, dark: Bool) {
+        self.dark = dark
         loading = store.newChatPickerLoading
         currentModelID = store.currentModelID
         currentModelName = store.currentModelName
@@ -75,7 +79,6 @@ struct ChatPickerMenu: View, Equatable {
     let model: ChatPickerModel
     /// The composer's one actions object (the same instance on every run).
     let actions: ChatPickerMenuActions
-    @Environment(\.colorScheme) private var appearance
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.store === rhs.store && lhs.actions === rhs.actions && lhs.model == rhs.model
@@ -165,7 +168,7 @@ struct ChatPickerMenu: View, Equatable {
                 Text(title)
                 if let name = model.currentModelName ?? model.currentModelID { Text(name) }
             } icon: {
-                if let mark = AgentPickerList.mark(model.family, dark: appearance == .dark, checked: true) {
+                if let mark = AgentPickerList.mark(model.family, dark: model.dark, checked: true) {
                     mark
                 } else {
                     Image(systemName: "checkmark")
@@ -305,7 +308,7 @@ struct ChatPickerMenu: View, Equatable {
     @ViewBuilder private func otherAgentRow(_ row: AgentPickerList.Row) -> some View {
         let agent = row.agent
         let models = AgentNewChatChoices.models(of: agent)
-        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: appearance == .dark)
+        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: model.dark)
         if let reason = agent.unavailableReason {
             // The Mac's words for why its launcher can't run now (acpmux `unavailable`): two texts,
             // no icon, so iOS draws the reason as the row's subtitle.

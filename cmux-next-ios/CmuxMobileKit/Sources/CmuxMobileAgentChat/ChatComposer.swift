@@ -504,7 +504,7 @@ struct ChatComposer: View {
         let actions = pickerActions
         actions.pick.run = { pick in agentSwitch?.pick(pick.harness, pick.model) }
         return ChatPickerMenu(store: store,
-                              model: ChatPickerModel(store, agentSwitch: agentSwitch, ownRow: pillOwnRow, markScale: glyph.scale),
+                              model: ChatPickerModel(store, agentSwitch: agentSwitch, ownRow: pillOwnRow, markScale: glyph.scale, dark: appearance == .dark),
                               actions: actions)
             .equatable()
             // Ahead of the Spacer: at large text sizes the model's name truncates rather than the

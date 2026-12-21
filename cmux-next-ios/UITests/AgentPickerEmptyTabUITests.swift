@@ -162,7 +162,7 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         // The model menu lists models only: no Mode row (Aziz, 2026-12-18: "this should just be a
         // simple list of all models").
         picker.tap()
-        XCTAssertTrue(row(app, harness).waitForExistence(timeout: 5), "the \(harness) row\n\(app.debugDescription)")
+        XCTAssertTrue(row(app, pickModel).waitForExistence(timeout: 5), "the picked model is in the menu\n\(app.debugDescription)")
         XCTAssertFalse(row(app, "Mode").exists, "no Mode row in the model menu\n\(app.debugDescription)")
         attach(app, "\(shot)-8-menu-started")
         app.terminate()
