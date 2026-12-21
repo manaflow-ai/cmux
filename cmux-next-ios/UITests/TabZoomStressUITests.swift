@@ -783,16 +783,17 @@ final class TabZoomStressUITests: XCTestCase {
         }
     }
 
-    /// Taps one right after the other, in one record: each comes down as the one before it lifts
-    /// (each held 50 ms), so the second comes down while the first tap's action is still on its way
-    /// to the screen. Paths that share an offset play together, as fingers down at once: the first
-    /// version gave every path the record's lead, and the "page tap" came down with the tabs
-    /// button and lifted before the zoom (2026-12-21).
+    /// Taps one right after the other, in one record: XCTest plays each path as the one before it
+    /// lifts (each held 50 ms; the idle time between paths is dropped), so the second comes down
+    /// while the first tap's action is still on its way to the screen. Paths that share an offset
+    /// play together, as fingers down at once (the first version: the "page tap" came down with
+    /// the tabs button and lifted before the zoom), and a path whose offset is the one before it's
+    /// lift came apart into stray touches (2026-12-21); 100 ms apart they play back to back.
     @MainActor
     private func tapsBackToBack(_ points: [CGPoint]) {
         guard let kit = AzizFlings.Kit(), let record = kit.record() else { return }
         for (index, point) in points.enumerated() {
-            let down = AzizFlings.lead + 0.05 * Double(index)
+            let down = AzizFlings.lead + 0.1 * Double(index)
             guard let path = kit.path(at: point, offset: down) else { continue }
             kit.lift(path, at: down + 0.05)
             kit.add(path, to: record)
