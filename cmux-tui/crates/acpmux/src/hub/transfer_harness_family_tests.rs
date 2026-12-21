@@ -104,3 +104,39 @@ fn as_the_base_profile_takes_a_custom_family() {
         .unwrap();
     assert_eq!(got.as_deref(), Some("claude"));
 }
+
+#[test]
+fn numbered_antigravity_profiles_map_one_to_one_onto_antigravity() {
+    let target: Config = serde_json::from_value(json!({"harnesses": {
+        "antigravity": {"argv": ["/usr/local/bin/agy", "acp"]},
+        "claude": {"argv": ["claude-agent-acp"]},
+        "codex": {"argv": ["codex-acp"]},
+    }}))
+    .unwrap();
+    let source: Config = serde_json::from_value(json!({"harnesses": {
+        "antigravity-6": {"family": "antigravity-6", "argv": ["/opt/bin/agy", "acp"]},
+        "antigravity-7": {"family": "antigravity-7", "argv": ["/opt/bin/custom-wrapper", "acp"]},
+    }}))
+    .unwrap();
+
+    for name in ["antigravity-6", "antigravity-7"] {
+        let family = source.family(name).unwrap();
+        let agent = base_agent(name, &source.harnesses[name]);
+        assert_eq!(agent, "antigravity", "{name} base_agent");
+        let auto = received_harness(&target, name, None, Some(&family), Some(&agent)).unwrap();
+        assert_eq!(auto.as_deref(), Some("antigravity"), "{name} auto mapping");
+        let explicit =
+            received_harness(&target, name, Some("antigravity"), Some(&family), Some(&agent))
+                .unwrap();
+        assert_eq!(explicit.as_deref(), Some("antigravity"), "{name} --as antigravity");
+        // Preflight manifest has harnessFamily but no harnessAgent: still maps cleanly.
+        let preflight =
+            received_harness(&target, name, Some("antigravity"), Some(&family), None).unwrap();
+        assert_eq!(preflight.as_deref(), Some("antigravity"), "{name} preflight --as antigravity");
+        // Cross-agent --as must still be refused.
+        assert!(
+            received_harness(&target, name, Some("codex"), Some(&family), Some(&agent)).is_err(),
+            "{name} must not map onto codex"
+        );
+    }
+}

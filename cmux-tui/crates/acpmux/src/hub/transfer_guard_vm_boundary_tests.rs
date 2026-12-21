@@ -103,3 +103,155 @@ async fn the_import_keeps_the_boundary_its_own_guard_set() {
     assert!(!super::super::transfer::kept_vm_boundary(true, Some(&hub_move)));
     assert!(!super::super::transfer::kept_vm_boundary(true, None), "an unguarded import never");
 }
+
+fn hub_with_harnesses(dir: &std::path::Path, vm_host: Option<bool>) -> Arc<Hub> {
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {
+            "antigravity": {"argv": ["/usr/local/bin/agy", "acp"]},
+            "claude": {"kind": "claude-stdio", "argv": ["/usr/local/bin/claude"]},
+            "codex": {"argv": ["/usr/local/bin/codex", "app-server"]}
+        }
+    }))
+    .unwrap();
+    cfg.vm_host = vm_host;
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    Hub::new(cfg.clone(), crate::store::open(&cfg.store, dir).unwrap())
+}
+
+#[tokio::test]
+async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_plain_peer_refuse() {
+    let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work = std::fs::canonicalize(&work).unwrap();
+    let hub = hub_with_harnesses(&dir, None);
+    let manifest = json!({
+        "schema": crate::transfer_preflight::TRANSFER_SCHEMA,
+        "transferId": "t-agy-vm",
+        "sessionId": uuid::Uuid::now_v7().to_string(),
+        "harnessFamily": "antigravity-6",
+        "harnessAgent": "antigravity",
+        "session": {"harness": "antigravity-6"},
+        "files": [{"path": "session.json", "size": 10}],
+    });
+
+    // Dedicated Linux VM boundary peer guard admits antigravity-6 -> antigravity.
+    let vm_guard = Guard {
+        control: Control::Peer,
+        roots: vec![work.clone()],
+        owner: false,
+        vm_boundary: true,
+    };
+    let admitted = hub.receive_admission(&manifest, Some(&vm_guard), None, false).await;
+    if cfg!(target_os = "linux") {
+        assert_eq!(admitted.unwrap().as_deref(), Some("antigravity"));
+    } else {
+        assert!(admitted.is_err(), "macOS must refuse non-asking antigravity receive");
+    }
+
+    // Negative: plain peer guard (vmBoundary: false) MUST still refuse antigravity.
+    let plain_peer = Guard {
+        control: Control::Peer,
+        roots: vec![work.clone()],
+        owner: false,
+        vm_boundary: false,
+    };
+    let err = hub.receive_admission(&manifest, Some(&plain_peer), None, false).await.unwrap_err();
+    assert_eq!(
+        err.data.as_ref().and_then(|d| d.get("reason")),
+        Some(&json!("remote.mode_not_asking"))
+    );
+
+    // Negative: Web guard MUST still refuse antigravity.
+    let web_guard = Guard {
+        control: Control::Web,
+        roots: vec![work.clone()],
+        owner: false,
+        vm_boundary: false,
+    };
+    let err = hub.receive_admission(&manifest, Some(&web_guard), None, false).await.unwrap_err();
+    assert_eq!(
+        err.data.as_ref().and_then(|d| d.get("reason")),
+        Some(&json!("remote.mode_not_asking"))
+    );
+
+    // Negative: vmHost: false MUST refuse even with vmBoundary: true.
+    let disabled_hub = hub_with_harnesses(&dir, Some(false));
+    let err =
+        disabled_hub.receive_admission(&manifest, Some(&vm_guard), None, false).await.unwrap_err();
+    assert_eq!(
+        err.data.as_ref().and_then(|d| d.get("reason")),
+        Some(&json!("remote.mode_not_asking"))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn vm_boundary_guard_session_grants_vm_host_approve_all_unless_explicit_policy_set() {
+    let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work = std::fs::canonicalize(&work).unwrap();
+    let hub = hub_with_harnesses(&dir, None);
+    let guard = Guard {
+        control: Control::Peer,
+        roots: vec![work.clone()],
+        owner: false,
+        vm_boundary: true,
+    };
+
+    // Unset policy on source -> approve-all (vmHost) on Linux VM boundary, ask on macOS.
+    let bundle_none = dir.join("bundle-none");
+    std::fs::create_dir_all(&bundle_none).unwrap();
+    std::fs::write(
+        bundle_none.join("session.json"),
+        json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": uuid::Uuid::now_v7().to_string(),
+            "name": "agy-moved",
+            "harness": "antigravity",
+            "cwd": work,
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (meta, _) = hub.guard_session(&bundle_none, &guard, None, &json!({}), None).await.unwrap();
+    if cfg!(target_os = "linux") {
+        assert_eq!(meta.permission_policy.as_deref(), Some("approve-all"));
+        assert_eq!(meta.policy_source.as_deref(), Some(super::super::policy_source::VM_HOST));
+        assert!(meta.vm_boundary);
+    } else {
+        assert_eq!(meta.permission_policy.as_deref(), Some("ask"));
+        assert!(!meta.vm_boundary);
+    }
+
+    // Explicit narrow policy (ask) on source is preserved even at a VM boundary.
+    let bundle_ask = dir.join("bundle-ask");
+    std::fs::create_dir_all(&bundle_ask).unwrap();
+    std::fs::write(
+        bundle_ask.join("session.json"),
+        json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": uuid::Uuid::now_v7().to_string(),
+            "name": "claude-ask",
+            "harness": "claude",
+            "cwd": work,
+            "permissionPolicy": "ask",
+            "policySource": super::super::policy_source::SET,
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (meta_ask, _) =
+        hub.guard_session(&bundle_ask, &guard, None, &json!({}), None).await.unwrap();
+    assert_eq!(meta_ask.permission_policy.as_deref(), Some("ask"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

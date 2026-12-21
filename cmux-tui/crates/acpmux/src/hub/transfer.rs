@@ -598,12 +598,7 @@ impl Hub {
         let unavailable = super::credentials::credential_needed;
         let (profile, defaults) = {
             let config = self.config.read().await;
-            let profile = super::resolve::session_profile_checked(
-                &config,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
+            let profile = super::resolve::session_profile_for_meta_checked(&config, meta)
             .map_err(|_| unavailable())?;
             (profile, config.defaults_for(&meta.harness))
         };

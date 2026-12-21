@@ -409,7 +409,7 @@ impl Hub {
         let (profile, defaults) = {
             let cfg = self.config.read().await;
             let profile =
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+                super::resolve::session_profile_for_meta(&cfg, &meta)
                     .map_err(RpcError::invalid_params)?;
             (profile, cfg.defaults_for(&meta.harness))
         };

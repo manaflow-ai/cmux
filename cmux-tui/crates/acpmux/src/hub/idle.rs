@@ -293,7 +293,7 @@ impl Hub {
         let Some(sid) = meta.agent_session_id.clone() else { return };
         let profile = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
         };
         let Ok(profile) = profile else { return };
         let store = meta.claude_store(&profile.env);

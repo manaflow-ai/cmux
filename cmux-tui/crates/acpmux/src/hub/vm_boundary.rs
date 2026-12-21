@@ -130,6 +130,25 @@ pub fn vm_boundary_peer_approves(
     vm_boundary && !macos && from_peer && approve_all_allowed
 }
 
+/// Whether `cfg` accepts a caller's VM boundary on this platform: Linux only
+/// (a Mac's Seatbelt sandbox always runs, and another platform runs no remote
+/// Claude at all), and `vmHost` is not explicitly disabled (`Some(false)`).
+pub fn config_takes_vm_boundary(cfg: &crate::config::Config) -> bool {
+    cfg!(target_os = "linux") && cfg.vm_host != Some(false)
+}
+
+/// Whether a remote-origin session must pass `web_modes::remote_start_for_config`:
+/// always true unless the session carries a caller-asserted VM boundary on a
+/// Linux host whose config accepts it (`config_takes_vm_boundary`). Never relaxed
+/// on macOS, for Web/Device callers, or when `vmHost: false`.
+pub fn remote_profile_requires_asking_mode(
+    remote_origin: bool,
+    vm_boundary: bool,
+    cfg: &crate::config::Config,
+) -> bool {
+    remote_origin && !(vm_boundary && config_takes_vm_boundary(cfg))
+}
+
 impl Hub {
     /// Whether this machine takes a caller's VM boundary now: Linux only (a
     /// Mac's Seatbelt sandbox always runs, and another platform runs no remote
@@ -137,7 +156,7 @@ impl Hub {
     /// owner's per-machine toggle). Read at each spawn, so the toggle applies
     /// to the spawns after it with no restart.
     pub async fn takes_vm_boundary(&self) -> bool {
-        cfg!(target_os = "linux") && self.config.read().await.vm_host != Some(false)
+        config_takes_vm_boundary(&*self.config.read().await)
     }
 
     /// Admits a request that is not the person's own ([`owner`] false: a Web

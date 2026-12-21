@@ -283,12 +283,11 @@ impl Hub {
         peer_token: Option<String>,
         wait: bool,
     ) -> Result<Value, RpcError> {
-        self.add_peer_lending(name, url, token, peer_token, None, wait).await
+        self.add_peer_lending(name, url, token, peer_token, None, None, wait).await
     }
 
-    /// `add_peer`, saying whether this Mac lends the peer its GitHub login (`github_broker.rs`);
-    /// None keeps what a re-add of the same machine had. A re-add of the same machine that says
-    /// it (Add Machine on a peer added before) keeps the saved tokens it does not name.
+    /// `add_peer` with optional GitHub lending and local-socket VM boundary override.
+    #[allow(clippy::too_many_arguments)]
     pub async fn add_peer_lending(
         &self,
         name: &str,
@@ -296,6 +295,7 @@ impl Hub {
         token: Option<String>,
         peer_token: Option<String>,
         github_broker: Option<bool>,
+        vm_boundary: Option<bool>,
         wait: bool,
     ) -> Result<Value, RpcError> {
         crate::session_name::validate(name).map_err(RpcError::invalid_params)?;
@@ -314,10 +314,9 @@ impl Hub {
         let mut cfg = self.config.write().await;
         self.peer_config_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let pc = {
-            // A re-add of the same machine keeps the VM boundary its config gave it
-            // (`vm_boundary.rs`); `peer_add` itself never turns it on.
-            let vm_boundary =
-                cfg.peers.get(name).is_some_and(|old| old.url == url && old.vm_boundary);
+            // Explicit `vmBoundary` (unix socket only) sets it; omitted, same-URL re-add keeps it.
+            let vm_boundary = vm_boundary
+                .unwrap_or_else(|| cfg.peers.get(name).is_some_and(|old| old.url == url && old.vm_boundary));
             let same = cfg.peers.get(name).filter(|old| old.url == url);
             let (token, peer_token) = match same {
                 Some(old) if github_broker.is_some() => (
@@ -447,8 +446,7 @@ impl Hub {
         }
     }
 
-    /// `_acpmux/peer_add {name, url, token?, peerToken?, githubBroker?, wait?}`: the unix socket
-    /// only (`remote_guard.rs`).
+    /// `_acpmux/peer_add {name, url, token?, peerToken?, githubBroker?, vmBoundary?, wait?}` (unix socket only).
     pub async fn add_peer_from(&self, params: &Value) -> Result<Value, RpcError> {
         let text = |k: &str| params.get(k).and_then(Value::as_str);
         let required =
@@ -458,7 +456,8 @@ impl Hub {
         let peer_token = text("peerToken").map(str::to_owned);
         let wait = params.get("wait").and_then(Value::as_bool).unwrap_or(false);
         let github_broker = params.get("githubBroker").and_then(Value::as_bool);
-        self.add_peer_lending(name, url, token, peer_token, github_broker, wait).await
+        let vm = params.get("vmBoundary").and_then(Value::as_bool);
+        self.add_peer_lending(name, url, token, peer_token, github_broker, vm, wait).await
     }
 
     /// Reconnect a configured peer now (its daemon was restarted), without

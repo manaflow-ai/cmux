@@ -21,6 +21,31 @@ use super::*;
 use crate::config::HarnessKind;
 use cmux_json::JsonSet as _;
 
+/// Whether a returning non-`cmux-harness` bundle replaces `existing` on the same base agent
+/// (for example `antigravity-6` mapped onto `antigravity` on a dedicated VM and moved back).
+pub(super) fn replaces_moved_session(
+    cfg: &crate::config::Config,
+    existing: &SessionMeta,
+    incoming: &SessionMeta,
+) -> bool {
+    if incoming.harness == "cmux-harness" {
+        return existing.harness == incoming.harness
+            && existing.agent_session_id == incoming.agent_session_id;
+    }
+    if existing.harness == incoming.harness {
+        return true;
+    }
+    let agent_of = |name: &str, fam: Option<&str>| {
+        cfg.harnesses
+            .get(name)
+            .map(|p| crate::config::base_agent(name, p))
+            .or_else(|| fam.map(|f| crate::config::canonical_antigravity_agent(f).to_owned()))
+            .unwrap_or_else(|| crate::config::name_agent(name))
+    };
+    agent_of(&existing.harness, existing.family.as_deref())
+        == agent_of(&incoming.harness, incoming.family.as_deref())
+}
+
 /// The longest `from` (serialized) a guarded finish records.
 const MAX_FROM: usize = 4 << 10;
 const MAX_ROOTS: usize = 16;
@@ -368,8 +393,8 @@ impl Hub {
         &self,
         guard: &Guard,
         manifest: &Value,
+        harness: &str,
     ) -> Result<(), RpcError> {
-        let harness = manifest["session"]["harness"].as_str().unwrap_or("");
         let family = {
             let cfg = self.config.read().await;
             let profile = cfg.harnesses.get(harness).filter(|p| p.kind != HarnessKind::Terminal);
@@ -385,14 +410,16 @@ impl Hub {
             ));
         }
         // A guarded chat lands as a remote one (`guard_session`), and its agent starts only
-        // under the remote start rule (`spawn.rs`, `resolve::admit_remote_profile`). A chat
-        // that rule refuses here would land and refuse every prompt sent to it (the ring run
-        // of 2026-11-24: sends right after the move answered "no reviewed asking mode", each
-        // a lost message). Refused here instead, before the source freezes it, so the chat
+        // under the remote start rule (`spawn.rs`, `resolve::admit_remote_profile`) unless it
+        // lands at a dedicated Linux VM boundary (`Guard::vm_boundary` on a `peer` guard while
+        // `takes_vm_boundary()` holds). A chat that rule refuses here would land and refuse every
+        // prompt sent to it. Refused here instead, before the source freezes it, so the chat
         // stays where its prompts run. A same-person hub move (`owner`) keeps the source's
         // origin instead; one that was remote there is checked at finish, where its session
         // file says so.
-        if !guard.owner {
+        let vm_boundary_peer =
+            guard.control == Control::Peer && guard.vm_boundary && self.takes_vm_boundary().await;
+        if !guard.owner && !vm_boundary_peer {
             self.remote_startable(harness).await?;
         }
         let (mut native, mut native_bytes) = (0usize, 0u64);
@@ -451,7 +478,7 @@ impl Hub {
         let mut meta: SessionMeta = serde_json::from_slice(&raw)
             .map_err(|e| RpcError::invalid_params(format!("parse session.json: {e}")))?;
         // An approve-all an older daemon or a vmHost machine gave asks here (`policy_source.rs`).
-        super::policy_source::settle_imported_grant(&mut meta);
+        let cleared_grant = super::policy_source::settle_imported_grant(&mut meta);
         let wanted = cwd.map_or_else(|| meta.cwd.to_string_lossy().into_owned(), str::to_owned);
         meta.cwd = guard.folder(&wanted).await.ok_or_else(|| {
             guard_error("cwd", format!("{wanted:?} is not a folder under the move's roots"))
@@ -480,8 +507,19 @@ impl Hub {
         // whose harness cannot ask (`policy_unenforceable`: benchecho, chief), so it took its
         // prompts into the inbox and never answered (offload round-trip probe, 2026-11-28 10:54Z:
         // "inbox; threadId from:...", no turn in 90 s). Any other guarded receive asks.
+        let vm_host_peer = super::vm_boundary_peer_approves(
+            guard.vm_boundary && self.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            guard.control == Control::Peer,
+            self.approve_all_allowed(),
+        );
         if !guard.owner {
-            meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+            if vm_host_peer && (meta.permission_policy.is_none() || cleared_grant) {
+                meta.permission_policy = Some(PermissionPolicy::ApproveAll.to_string());
+                meta.policy_source = Some(super::policy_source::VM_HOST.to_owned());
+            } else {
+                meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+            }
         }
         // Under the Web's control everything must ask. A peer guard moves the person's chat
         // between their own machines, and a peer's prompts have no mode rule at dispatch, so it

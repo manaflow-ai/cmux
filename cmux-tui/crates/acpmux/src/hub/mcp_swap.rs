@@ -138,7 +138,7 @@ impl Hub {
         }
         let kind = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
                 .map(|p| p.kind)
         };
         if kind != Ok(crate::config::HarnessKind::ClaudeStdio) {

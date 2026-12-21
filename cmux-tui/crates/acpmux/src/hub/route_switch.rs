@@ -391,7 +391,7 @@ impl Hub {
         let meta = session.meta();
         let config = self.config.read().await;
         let Ok(profile) =
-            super::resolve::session_profile(&config, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&config, &meta)
         else {
             return false;
         };
@@ -412,12 +412,7 @@ impl Hub {
         let meta = session.meta();
         let (dir, home, profile) = {
             let config = self.config.read().await;
-            let Ok(profile) = super::resolve::session_profile(
-                &config,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            ) else {
+            let Ok(profile) = super::resolve::session_profile_for_meta(&config, &meta) else {
                 return None;
             };
             let family = crate::config::derive_family(&meta.harness, &profile);
@@ -463,12 +458,7 @@ impl Hub {
         let (dir, state, profile) = {
             let config = self.config.read().await;
             let (dir, state) = routes::places(&config);
-            let profile = super::resolve::session_profile(
-                &config,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
+            let profile = super::resolve::session_profile_for_meta(&config, &meta)
             .ok();
             (dir, state, profile)
         };

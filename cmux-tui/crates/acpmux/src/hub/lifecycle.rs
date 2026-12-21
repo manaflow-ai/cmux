@@ -166,8 +166,7 @@ impl Hub {
             preset_plain,
         ) = {
             let cfg = self.config.read().await;
-            let r =
-                self.resolve_new(&cfg, harness, &preset, model.as_deref(), remote, cwd.as_deref())?;
+            let r = self.resolve_new_with_boundary(&cfg, harness, &preset, model.as_deref(), remote, vm_boundary, cwd.as_deref())?;
             // Held to asking: checked on this profile, under this read (`require_asking.rs`).
             if require_asking {
                 let adopting = adopt.is_some();

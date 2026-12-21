@@ -86,7 +86,7 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
     let (profile, defaults) = {
         let cfg = hub.config.read().await;
         let profile =
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
                 .map_err(RpcError::invalid_params)?;
         (profile, cfg.defaults_for(&meta.harness))
     };

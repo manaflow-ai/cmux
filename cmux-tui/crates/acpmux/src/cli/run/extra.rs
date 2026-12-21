@@ -4,11 +4,10 @@ use super::*;
 use crate::placement::reach;
 use anyhow::Context;
 
-fn peer_add_params(name: &str, url: &str, token: Option<&str>) -> Value {
+fn peer_add_params(name: &str, url: &str, token: Option<&str>, vm_boundary: bool) -> Value {
     let mut params = json!({"name": name, "url": url, "wait": false});
-    if let Some(token) = token {
-        cmux_json::JsonSet::set(&mut params, "token", json!(token));
-    }
+    if let Some(t) = token { cmux_json::JsonSet::set(&mut params, "token", json!(t)); }
+    if vm_boundary { cmux_json::JsonSet::set(&mut params, "vmBoundary", json!(true)); }
     params
 }
 
@@ -1662,12 +1661,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Host(cmd) => {
             let client = connect(true).await?;
             let v = match cmd {
-                PeerCmd::Add { name, url, token } => {
+                PeerCmd::Add { name, url, token, vm_boundary } => {
                     let url = url.unwrap_or_else(|| format!("ssh://{name}"));
                     let has_token = token.is_some();
                     // Save and start reconnecting without waiting for ssh's
                     // connect timeout. `host ls` reports the probe result.
-                    let p = peer_add_params(&name, &url, token.as_deref());
+                    let p = peer_add_params(&name, &url, token.as_deref(), vm_boundary);
                     let reply = client.request("_acpmux/peer_add", p).await?;
                     let connected = reply
                         .get("peers")

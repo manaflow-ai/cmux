@@ -98,6 +98,7 @@ use std::sync::OnceLock;
 mod agent_home_folder;
 use agent_home_folder::mark_made_by_acpmux;
 mod cancel_owner;
+mod vm_boundary;
 mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
@@ -1009,6 +1010,7 @@ pub(super) async fn settle_web_session_mode(
         let _ = hub.kill(s, true).await;
         return Err(no_reviewed_asking_mode());
     }
+    if vm_boundary::settle_skips(hub, s, peer, cloud_mobile).await { return Ok(()); }
     if mode_asks(hub, &s.meta(), cloud_mobile).await {
         return Ok(());
     }
@@ -1152,16 +1154,12 @@ pub(super) async fn web_starts_asking(
     // A remote chain never resumes a local harness session (REMOTE-FLOOR v3).
     let web = control == crate::hub::Control::Web;
     let cloud_mobile = web && is_cloud_mobile(params);
-    // A session whose caller asked for the VM boundary this machine takes
-    // (`hub/vm_boundary.rs`): the owner's peer daemon's session with no policy
-    // stays without one, and `requests.rs` starts it approve-all.
+    // VM boundary peer (`hub/vm_boundary.rs`): stays without forced `ask` and starts approve-all.
     let vm_host_peer = crate::hub::vm_boundary_peer_approves(
-        vm_boundary && hub.takes_vm_boundary().await,
-        cfg!(target_os = "macos"),
-        control == crate::hub::Control::Peer,
-        hub.approve_all_allowed(),
+        vm_boundary && hub.takes_vm_boundary().await, cfg!(target_os = "macos"),
+        control == crate::hub::Control::Peer, hub.approve_all_allowed(),
     );
-    if m == method::SESSION_NEW && !owner {
+    if m == method::SESSION_NEW && !owner && !vm_host_peer {
         let meta = params.pointer("/_meta/acpmux");
         let pick = |key: &str| {
             meta.and_then(|m| m.get(key))
@@ -1360,6 +1358,7 @@ pub(super) async fn web_starts_asking(
     }
     let meta = s.meta();
     if sets_mode {
+        if vm_boundary::mode_switch_allowed(hub, &meta, owner, control).await { return Ok(()); }
         // The decision `_acpmux/web_modes` reports as `asks`.
         let (id, value) = if m == method::SESSION_SET_MODE {
             (None, params.get("modeId").and_then(Value::as_str))

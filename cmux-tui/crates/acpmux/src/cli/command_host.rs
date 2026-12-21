@@ -15,6 +15,9 @@ pub enum PeerCmd {
         url: Option<String>,
         #[arg(long)]
         token: Option<String>,
+        /// Dedicated VM whose isolation boundary is the VM itself (sets `vmBoundary: true`).
+        #[arg(long)]
+        vm_boundary: bool,
     },
     /// List your machines and their connection state.
     Ls,

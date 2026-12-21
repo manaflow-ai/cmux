@@ -683,7 +683,7 @@ impl Hub {
     ) -> std::collections::BTreeMap<String, String> {
         let resolved = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
                 .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
         };
         let spawned = match resolved {

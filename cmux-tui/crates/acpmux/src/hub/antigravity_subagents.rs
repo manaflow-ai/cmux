@@ -549,12 +549,7 @@ impl Hub {
         let meta = session.meta();
         let resolved = {
             let cfg = self.config.read().await;
-            super::super::resolve::session_profile(
-                &cfg,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
+            super::super::resolve::session_profile_for_meta(&cfg, &meta)
             .ok()
             .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
         };
@@ -582,12 +577,7 @@ impl Hub {
         let meta = session.meta();
         let isolated = env_antigravity_home(&meta.session_env).or_else(|| {
             let cfg = self.config.try_read().ok()?;
-            let profile = super::super::resolve::session_profile(
-                &cfg,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
+            let profile = super::super::resolve::session_profile_for_meta(&cfg, &meta)
             .ok()?;
             env_antigravity_home(&profile.env)
                 .or_else(|| env_antigravity_home(&cfg.defaults_for(&meta.harness).env))

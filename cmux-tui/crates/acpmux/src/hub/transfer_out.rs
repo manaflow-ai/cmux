@@ -574,7 +574,7 @@ impl Hub {
         let meta = session.meta();
         let config = self.config.read().await;
         let profile =
-            super::resolve::session_profile(&config, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&config, &meta)
                 .ok();
         let family = profile
             .as_ref()
