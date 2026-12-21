@@ -60,41 +60,39 @@ struct AgentPickerList: Equatable {
             ?? group.first
     }
 
-    /// The agent's mark as a menu row's icon, in its own colors (a menu tints a template image).
-    /// `checked`: the provider whose model is in force, its mark with a check badge in its corner
-    /// (iOS draws no checkmark on a submenu row). Nil for an agent with no mark.
+    /// The agent's mark as a menu row's icon, in its own colors (a menu tints a template image),
+    /// after a checkmark column: `checked` draws the check there, left of the logo, as iOS checks a
+    /// row (a submenu row has no checkmark of its own on iOS); unchecked rows keep the column empty
+    /// so every logo lines up (Aziz, 2026-12-21: the check "to the left of the icon, not on the
+    /// icon"). Nil for an agent with no mark.
     @MainActor static func mark(_ agent: String, dark: Bool, checked: Bool = false) -> Image? {
         let key = "\(agent.lowercased())|\(dark)|\(checked)"
         if let cached = markCache[key] { return cached }
         guard let spec = AgentBrandCatalog.spec(forAgent: agent, pointSize: 20),
               let image = AgentBrandRenderer.image(spec, pixelSize: 60, style: .brand, dark: dark) else { return nil }
-        var ui = UIImage(cgImage: image, scale: 3, orientation: .up)
-        if checked { ui = badged(ui, dark: dark) }
-        let mark = Image(uiImage: ui.withRenderingMode(.alwaysOriginal))
+        let logo = UIImage(cgImage: image, scale: 3, orientation: .up)
+        let mark = Image(uiImage: withCheckColumn(logo, checked: checked, dark: dark).withRenderingMode(.alwaysOriginal))
         markCache[key] = mark
         return mark
     }
 
-    /// `logo` with a filled check badge on its lower trailing corner, ringed in the menu's own
-    /// background so it reads apart from the logo.
-    @MainActor static func badged(_ logo: UIImage, dark: Bool) -> UIImage {
-        let size = logo.size
+    /// `logo` after a column as wide as it, the check (in the menu's text color) drawn in the
+    /// column when `checked`.
+    @MainActor static func withCheckColumn(_ logo: UIImage, checked: Bool, dark: Bool) -> UIImage {
+        let side = logo.size.height
+        let size = CGSize(width: logo.size.width + side, height: side)
         let format = UIGraphicsImageRendererFormat()
         format.scale = logo.scale
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            logo.draw(in: CGRect(origin: .zero, size: size))
-            let badge = size.width * 0.55
-            let rect = CGRect(x: size.width - badge - 1.5, y: size.height - badge - 1.5, width: badge, height: badge)
-            (dark ? UIColor(white: 0.17, alpha: 1) : UIColor(white: 0.97, alpha: 1)).setFill()
-            UIBezierPath(ovalIn: rect.insetBy(dx: -1.5, dy: -1.5)).fill()
-            UIColor.systemBlue.setFill()
-            UIBezierPath(ovalIn: rect).fill()
-            let config = UIImage.SymbolConfiguration(pointSize: badge * 0.55, weight: .bold)
-            if let check = UIImage(systemName: "checkmark", withConfiguration: config)?
-                .withTintColor(.white, renderingMode: .alwaysOriginal) {
-                let c = check.size
-                check.draw(in: CGRect(x: rect.midX - c.width / 2, y: rect.midY - c.height / 2, width: c.width, height: c.height))
+            if checked {
+                let config = UIImage.SymbolConfiguration(pointSize: side * 0.6, weight: .semibold)
+                if let check = UIImage(systemName: "checkmark", withConfiguration: config)?
+                    .withTintColor(dark ? .white : .black, renderingMode: .alwaysOriginal) {
+                    let c = check.size
+                    check.draw(in: CGRect(x: (side - c.width) / 2, y: (side - c.height) / 2, width: c.width, height: c.height))
+                }
             }
+            logo.draw(in: CGRect(x: side, y: 0, width: logo.size.width, height: side))
         }
     }
 
