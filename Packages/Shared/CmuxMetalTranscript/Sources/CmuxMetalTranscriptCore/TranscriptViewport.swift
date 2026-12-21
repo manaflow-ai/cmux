@@ -189,7 +189,9 @@ public final class TranscriptViewport {
         var y = document.top(of: range.lowerBound) - offset
         for index in range {
             let laid = document.laidBlock(index).block
-            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale).rounded() / scale : y))
+            // Half a pixel rounds up on both sides of the viewport's top: `rounded()` took a block above it (y < 0)
+            // down and the next one up, a pixel apart for a whole-pixel height (verify 627660d 3-code-stray-line).
+            visible.append(VisibleBlock(index: index, block: laid, y: scale > 0 ? (y * scale + 0.5).rounded(.down) / scale : y))
             y += document.heights.height(index)
         }
         prefetchAround(range)

@@ -249,7 +249,7 @@ final class TranscriptRenderer {
             // (verify 627660d 3-code-stray-line).
             let step = position + 1 < visible.count ? Float(visible[position + 1].y - block.y - Double(block.block.height)) : 0
             for rect in block.block.rects {
-                let joins = step != 0 && abs(step) < 1 && rect.rect.maxY >= block.block.height - 0.001
+                let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
                 instances.append(QuadInstance(
                     origin: SIMD2(Float(rect.rect.minX) * scale, (top + Float(rect.rect.minY)) * scale),
