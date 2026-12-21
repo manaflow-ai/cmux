@@ -1630,7 +1630,7 @@ class StepResults:
             # with zero Tailscale or controller dependency; fleet pool jobs with CI_STEP_RESULTS=on keep the controller.
             if switch not in ("on", "1", "true"):
                 return prism_ac
-            batch = env.get("CI_STEP_RESULTS_BATCH", "").lower() in ("1", "true", "on")
+            batch = env.get("CI_STEP_RESULTS_BATCH", "1").lower() not in ("0", "false", "off")
             return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac, batch=batch)
         write = True
         if env.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
@@ -1651,7 +1651,7 @@ class StepResults:
             # A GitHub VM is not on the tailnet, but can still hit public HTTPS prism-blobs /ac/ when configured.
             return prism_ac
         oidc = (env.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""), env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""))
-        batch = env.get("CI_STEP_RESULTS_BATCH", "").lower() in ("1", "true", "on")
+        batch = env.get("CI_STEP_RESULTS_BATCH", "1").lower() not in ("0", "false", "off")
         if all(oidc):
             return cls(env.get("CI_STEP_RESULTS_PUBLIC_URL") or PUBLIC_CONTROLLER, write, meta, oidc=oidc,
                        prism_ac=prism_ac, batch=batch)

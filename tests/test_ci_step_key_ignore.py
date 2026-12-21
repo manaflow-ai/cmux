@@ -1039,5 +1039,37 @@ class BatchedStepPrefetchTest(unittest.TestCase):
             self.assertEqual(astore.posts, [("audit-fail", "fail", True)])
             self.assertIn("failed its audit", out_audit.getvalue())
 
+    def test_from_env_enables_controller_batch_by_default_for_oidc_and_tailnet_with_opt_out(self) -> None:
+        oidc_store = ci_steps.StepResults.from_env({
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+            "GITHUB_RUN_ID": "123",
+            "ACTIONS_ID_TOKEN_REQUEST_URL": "https://oidc.example/token",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "req-tok",
+        })
+        self.assertIsInstance(oidc_store, ci_steps.StepResults)
+        self.assertTrue(oidc_store._batch_supported)
+
+        tailnet_store = ci_steps.StepResults.from_env({
+            "CI_STEP_RESULTS": "on",
+            "CI_STEP_RESULTS_URL": "http://127.0.0.1:18765",
+        })
+        self.assertIsInstance(tailnet_store, ci_steps.StepResults)
+        self.assertTrue(tailnet_store._batch_supported)
+
+        opted_out = ci_steps.StepResults.from_env({
+            "CI_STEP_RESULTS": "on",
+            "CI_STEP_RESULTS_URL": "http://127.0.0.1:18765",
+            "CI_STEP_RESULTS_BATCH": "0",
+        })
+        self.assertIsInstance(opted_out, ci_steps.StepResults)
+        self.assertFalse(opted_out._batch_supported)
+
+        # Direct constructor without env flag stays False for backwards compatibility with legacy mock servers.
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CI_STEP_RESULTS_BATCH", None)
+            direct = ci_steps.StepResults("http://127.0.0.1:1", True, {})
+            self.assertFalse(direct._batch_supported)
+
 if __name__ == "__main__":
     unittest.main()
