@@ -974,7 +974,6 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextAgentActivity",
-        "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
@@ -1665,7 +1664,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHibernation",
       "targets": [
-        "CmuxNextBridge",
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextSettings",
@@ -2102,7 +2100,6 @@
         "CmuxNextKeepAwake",
         "CmuxNextMobile",
         "CmuxNextPages",
-        "CmuxNextRemoteBrowser",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
@@ -2385,6 +2382,7 @@
         "CmuxNextBrowser",
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextMobile",
         "CmuxNextRemoteView"
       ],
       "packages": []
