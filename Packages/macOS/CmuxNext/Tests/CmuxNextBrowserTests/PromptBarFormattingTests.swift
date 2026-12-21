@@ -76,4 +76,15 @@ import Testing
         #expect(!bar.detailLabel.isHidden)
         #expect(bar.detailLabel.stringValue.contains("1. In System Settings"))
     }
+
+    @Test func externalAppMatchingSentenceWordEmphasizesQuotedAppNotProse() {
+        let bar = PromptBarView(frame: NSRect(x: 0, y: 0, width: 420, height: 120))
+        bar.show(BrowserPrompt(kind: .openExternalApp(app: "page", scheme: "page"), origin: "") { _ in })
+
+        let text = bar.messageLabel.attributedStringValue
+        let proseRange = (text.string as NSString).range(of: "This page")
+        let quotedRange = (text.string as NSString).range(of: "“page”")
+        #expect((text.attribute(.font, at: proseRange.location + 5, effectiveRange: nil) as? NSFont) == BrowserMetrics.bodyFont)
+        #expect((text.attribute(.font, at: quotedRange.location + 1, effectiveRange: nil) as? NSFont) == BrowserMetrics.emphasizedFont)
+    }
 }

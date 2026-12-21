@@ -242,9 +242,11 @@ final class PromptBarView: NSView {
             setMessage(realm.map { Strings.authPromptRealm(host: host, realm: $0) } ?? Strings.authPrompt(host: host),
                        emphasized: [host, realm ?? ""])
         case .openExternalApp(let app, _):
-            setMessage(Strings.externalAppPrompt(origin: site, app: app), emphasized: [site, app])
+            let text = Strings.externalAppPrompt(origin: site, app: app)
+            setMessage(text, emphasized: [site, text.contains("“\(app)”") ? "“\(app)”" : app])
         case .noAppForScheme(let scheme):
-            setMessage(Strings.externalAppNone(origin: site, scheme: scheme), emphasized: [site, "\(scheme):"])
+            let text = Strings.externalAppNone(origin: site, scheme: scheme)
+            setMessage(text, emphasized: [site, text.contains("“\(scheme):”") ? "“\(scheme):”" : "\(scheme):"])
         case .screenShareSources(let helper, _, let justGranted):
             let question = Strings.screenSharePick(site)
             if justGranted { setHeadline(Strings.screenShareHelperReady(helper), detail: question, detailEmphasized: [site]) }
