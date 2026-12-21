@@ -103,14 +103,15 @@ public struct TerminalEnvironment: Sendable {
     /// `PATH`, `SHELL` and data dirs. `cli` (`BundledCLIEnvironment`) then
     /// puts the bundled `cmux` first on `PATH` and wraps that integration so
     /// it stays first after the user's startup files. `prefersGhosttyTerm`
-    /// (`terminal.term`, read per terminal) picks `TERM` (``term(prefersGhosttyTerm:home:fs:)``). One `terminal_spawn_environment`
-    /// op builds it in Rust (`terminal_env::spawn`).
+    /// (`terminal.term`, read per terminal) picks `TERM`; `ghosttyConfigFiles` (read per terminal) carries
+    /// Ghostty's `command` and `env` (`ghostty_launch`). One op builds it in Rust (`terminal_env::spawn`).
     public func shared(
         base: [String: String] = ProcessInfo.processInfo.environment,
         overrides: [String: String] = [:],
         login: (@Sendable () async -> [String: String]?)? = nil,
         integration: @escaping @Sendable () async -> GhosttyShellIntegration? = TerminalEnvironment.noIntegration,
         cli: BundledCLIEnvironment? = nil,
+        ghosttyConfigFiles: (@MainActor @Sendable () -> [String])? = nil,
         prefersGhosttyTerm: @escaping @MainActor @Sendable () -> Bool = { false }
     ) -> @Sendable () async -> [String: String] {
         {
@@ -120,6 +121,7 @@ public struct TerminalEnvironment: Sendable {
             if let captured { request["login"] = captured }
             if let integration = await integration() { request["integration"] = integration.json }
             if let cli { request["cli"] = cli.json }
+            if let ghosttyConfigFiles { request["launch"] = ["configFiles": await ghosttyConfigFiles()] }
             return DaemonLaunchRules.call("terminal_spawn_environment", request) as? [String: String]
                 ?? overrides
         }
