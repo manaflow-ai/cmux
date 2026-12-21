@@ -9,12 +9,20 @@ import UIKit
 /// Drag to reorder, the list's side (cmux-next-ios/docs/workspace-drag-reorder.md): from the lift
 /// to the drop no model from the Macs moves a row; after the drop the row stays where it was dropped
 /// until a model shows it there, and a refusal (or the wait's limit) shows the Mac's order animated.
+///
+/// Each test runs against both lists: the UICollectionView one and the Metal one (`WorkspacesMetalController`),
+/// which share the rules (`WorkspacesRowDropHolding`).
 @MainActor
 @Suite(.serialized) struct WorkspacesDragSettleTests {
+    enum ListKind: String, CaseIterable, CustomTestStringConvertible {
+        case collection, metal
+        var testDescription: String { rawValue }
+    }
+
     struct Host {
         let window: UIWindow
-        let list: WorkspacesListController
-        let view: WorkspacesCollectionView
+        let list: any WorkspacesDragSettleList
+        let view: UIView
         let actions: WorkspacesCollectionActions
     }
 
@@ -26,12 +34,22 @@ import UIKit
         return model
     }
 
-    private func host() -> Host {
+    private func host(_ kind: ListKind = .collection) -> Host {
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
-        let list = WorkspacesListController(control: WorkspacesListControl())
-        let view = list.makeView()
+        let list: any WorkspacesDragSettleList
+        let view: UIView
+        switch kind {
+        case .collection:
+            let controller = WorkspacesListController(control: WorkspacesListControl())
+            view = controller.makeView()
+            list = controller
+        case .metal:
+            let controller = WorkspacesMetalController(control: WorkspacesListControl())
+            view = controller.makeView()
+            list = controller
+        }
         let screen = UIViewController()
         view.frame = screen.view.bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -57,8 +75,8 @@ import UIKit
         host.list.shownItemIDs(inSection: "recent").map { String($0.dropFirst("ws.".count)) }
     }
 
-    @Test func aMacReorderMidDragWaitsForTheDrop() {
-        let host = host()
+    @Test(arguments: ListKind.allCases) func aMacReorderMidDragWaitsForTheDrop(_ kind: ListKind) {
+        let host = host(kind)
         defer { host.window.isHidden = true }
         host.list.update(model: Self.model([0, 1, 2, 3, 4]), actions: host.actions, animated: false, membershipKey: 0)
         turn()
@@ -80,8 +98,8 @@ import UIKit
         #expect(shown(host) == ["w4", "w0", "w1", "w2", "w3", "w5"])
     }
 
-    @Test func theDroppedRowStaysUntilAModelShowsIt() {
-        let host = host()
+    @Test(arguments: ListKind.allCases) func theDroppedRowStaysUntilAModelShowsIt(_ kind: ListKind) {
+        let host = host(kind)
         defer { host.window.isHidden = true }
         // The list moved w0 to the end on the drop.
         host.list.update(model: Self.model([1, 2, 3, 4, 0]), actions: host.actions, animated: false, membershipKey: 0)
@@ -109,8 +127,8 @@ import UIKit
         #expect(host.list.dropSettle == nil)
     }
 
-    @Test func aRefusalAfterTheDropShowedSlidesBackOnTheAnswer() {
-        let host = host()
+    @Test(arguments: ListKind.allCases) func aRefusalAfterTheDropShowedSlidesBackOnTheAnswer(_ kind: ListKind) {
+        let host = host(kind)
         defer { host.window.isHidden = true }
         host.list.update(model: Self.model([1, 2, 0]), actions: host.actions, animated: false, membershipKey: 0)
         turn()
@@ -130,8 +148,8 @@ import UIKit
         #expect(host.list.animatedApplyCount == animated + 1)
     }
 
-    @Test func aDropRefusedBeforeAnyModelPutsTheLastModelBack() {
-        let host = host()
+    @Test(arguments: ListKind.allCases) func aDropRefusedBeforeAnyModelPutsTheLastModelBack(_ kind: ListKind) {
+        let host = host(kind)
         defer { host.window.isHidden = true }
         host.list.update(model: Self.model([0, 1, 2]), actions: host.actions, animated: false, membershipKey: 0)
         turn()
@@ -152,8 +170,8 @@ import UIKit
         #expect(shown(host) == ["w0", "w1", "w2"])
     }
 
-    @Test func aRefusalSlidesTheRowBack() {
-        let host = host()
+    @Test(arguments: ListKind.allCases) func aRefusalSlidesTheRowBack(_ kind: ListKind) {
+        let host = host(kind)
         defer { host.window.isHidden = true }
         host.list.update(model: Self.model([1, 2, 3, 4, 0]), actions: host.actions, animated: false, membershipKey: 0)
         turn()
@@ -171,8 +189,8 @@ import UIKit
         #expect(host.list.dropSettle == nil)
     }
 
-    @Test func pastTheLimitTheMacsOrderShows() {
-        let host = host()
+    @Test(arguments: ListKind.allCases) func pastTheLimitTheMacsOrderShows(_ kind: ListKind) {
+        let host = host(kind)
         defer { host.window.isHidden = true }
         host.list.update(model: Self.model([1, 2, 0]), actions: host.actions, animated: false, membershipKey: 0)
         turn()
@@ -196,26 +214,47 @@ import UIKit
     @Test func theGapFollowsTheFingerNotThePlaceholder() throws {
         let host = host()
         defer { host.window.isHidden = true }
-        host.list.update(model: Self.model([0, 1, 2, 3, 4]), actions: host.actions, animated: false, membershipKey: 0)
+        let list = try #require(host.list as? WorkspacesListController)
+        let view = try #require(host.view as? WorkspacesCollectionView)
+        list.update(model: Self.model([0, 1, 2, 3, 4]), actions: host.actions, animated: false, membershipKey: 0)
         turn()
-        host.view.layoutIfNeeded()
+        view.layoutIfNeeded()
         let drag = RowDrag(id: "ws.w4", item: WorkspacesApplyPerFrameTests.row(4), section: "recent")
         func frame(_ item: Int) throws -> CGRect {
-            try #require(host.view.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame)
+            try #require(view.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame)
         }
         // Between w1 and w2: w4 lands before w2 (item 2 of the list without w4).
         let between = try (frame(1).maxY + frame(2).minY) / 2
-        #expect(host.list.destination(at: CGPoint(x: 100, y: between), for: drag, in: host.view)?.item == 2)
+        #expect(list.destination(at: CGPoint(x: 100, y: between), for: drag, in: view)?.item == 2)
         // Over w2's upper half and lower half.
-        #expect(try host.list.destination(at: CGPoint(x: 100, y: frame(2).midY - 4), for: drag, in: host.view)?.item == 2)
-        #expect(try host.list.destination(at: CGPoint(x: 100, y: frame(2).midY + 4), for: drag, in: host.view)?.item == 3)
+        #expect(try list.destination(at: CGPoint(x: 100, y: frame(2).midY - 4), for: drag, in: view)?.item == 2)
+        #expect(try list.destination(at: CGPoint(x: 100, y: frame(2).midY + 4), for: drag, in: view)?.item == 3)
         // Over w4's own cell: after w3, its own place.
-        #expect(try host.list.destination(at: CGPoint(x: 100, y: frame(4).midY), for: drag, in: host.view)?.item == 4)
+        #expect(try list.destination(at: CGPoint(x: 100, y: frame(4).midY), for: drag, in: view)?.item == 4)
         // Above the first row: the top.
-        #expect(host.list.destination(at: CGPoint(x: 100, y: -40), for: drag, in: host.view)?.item == 0)
+        #expect(list.destination(at: CGPoint(x: 100, y: -40), for: drag, in: view)?.item == 0)
         #expect(WorkspacesListController.dropLineY(above: CGRect(x: 0, y: 0, width: 10, height: 40),
                                                    below: CGRect(x: 0, y: 44, width: 10, height: 40)) == 42)
         #expect(WorkspacesListController.dropLineY(above: nil, below: nil) == nil)
+    }
+}
+
+/// What the settle tests drive, in either list.
+@MainActor
+protocol WorkspacesDragSettleList: WorkspacesRowDropHolding {
+    func update(model: WorkspacesListModel, actions: WorkspacesCollectionActions, animated: Bool, membershipKey: Int)
+    func shownItemIDs(inSection section: String) -> [String]
+    func showDropped(_ sections: [ListSectionIDs])
+    var animatedApplyCount: Int { get }
+}
+
+extension WorkspacesListController: WorkspacesDragSettleList {}
+
+extension WorkspacesMetalController: WorkspacesDragSettleList {
+    func update(model: WorkspacesListModel, actions: WorkspacesCollectionActions, animated: Bool, membershipKey: Int) {
+        update(model: model, actions: actions, metal: WorkspacesMetalActions(tap: { _, _ in }, pressBegan: { _, _ in },
+                                                                            accessibility: { _, _, _ in }, rename: { _, _, _ in }),
+               animated: animated, membershipKey: membershipKey)
     }
 }
 #endif
