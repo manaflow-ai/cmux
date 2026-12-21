@@ -77,7 +77,7 @@ import Testing
         #expect(bar.detailLabel.stringValue.contains("1. In System Settings"))
     }
 
-    @Test func externalAppMatchingSentenceWordEmphasizesQuotedAppNotProse() {
+    @Test func externalAppMatchingSentenceWordEmphasizesInsertedAppNotProse() {
         let bar = PromptBarView(frame: NSRect(x: 0, y: 0, width: 420, height: 120))
         bar.show(BrowserPrompt(kind: .openExternalApp(app: "page", scheme: "page"), origin: "") { _ in })
 
@@ -86,5 +86,18 @@ import Testing
         let quotedRange = (text.string as NSString).range(of: "“page”")
         #expect((text.attribute(.font, at: proseRange.location + 5, effectiveRange: nil) as? NSFont) == BrowserMetrics.bodyFont)
         #expect((text.attribute(.font, at: quotedRange.location + 1, effectiveRange: nil) as? NSFont) == BrowserMetrics.emphasizedFont)
+    }
+
+    @Test func attributedMarkedTracksInsertedAppInFrenchGuillemetsWithoutBoldingProse() {
+        let text = PromptBarView.attributedMarked(
+            { mark in "Cette page veut ouvrir « \(mark("page")) »." },
+            baseFont: BrowserMetrics.bodyFont,
+            emphasizedFont: BrowserMetrics.emphasizedFont
+        )
+        #expect(text.string == "Cette page veut ouvrir « page ».")
+        let proseRange = (text.string as NSString).range(of: "Cette page")
+        let appRange = (text.string as NSString).range(of: "« page »")
+        #expect((text.attribute(.font, at: proseRange.location + 6, effectiveRange: nil) as? NSFont) == BrowserMetrics.bodyFont)
+        #expect((text.attribute(.font, at: appRange.location + 2, effectiveRange: nil) as? NSFont) == BrowserMetrics.emphasizedFont)
     }
 }

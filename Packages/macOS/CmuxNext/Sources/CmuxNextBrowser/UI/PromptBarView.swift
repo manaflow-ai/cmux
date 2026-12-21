@@ -145,11 +145,9 @@ final class PromptBarView: NSView {
                 addButton(PageInfoStrings.promptAllowThisTime, prominent: false, response: .allowOnce)
                 addButton(PageInfoStrings.promptAllowWhileVisiting, prominent: true, response: .allow)
             }
-        case .alert:
-            addButton(Strings.ok, prominent: true, response: .accept)
+        case .alert: addButton(Strings.ok, prominent: true, response: .accept)
         case .confirm:
-            addButton(Strings.cancel, prominent: false, response: .cancel)
-            addButton(Strings.ok, prominent: true, response: .accept)
+            addButton(Strings.cancel, prominent: false, response: .cancel); addButton(Strings.ok, prominent: true, response: .accept)
         case .beforeUnload(let isReload):
             addButton(Strings.cancel, prominent: false, response: .cancel)
             addButton(isReload ? Strings.beforeUnloadReload : Strings.beforeUnloadLeave, prominent: true, response: .accept)
@@ -172,8 +170,7 @@ final class PromptBarView: NSView {
             alwaysCheck.isHidden = prompt.origin.isEmpty
             addButton(Strings.cancel, prominent: false, response: .cancel)
             addButton(Strings.externalAppOpen, prominent: true, response: nil)
-        case .noAppForScheme:
-            addButton(Strings.ok, prominent: true, response: .accept)
+        case .noAppForScheme: addButton(Strings.ok, prominent: true, response: .accept)
         case .screenShareSources(_, let sources, _):
             picker.show(sources)
             picker.isHidden = false
@@ -196,8 +193,7 @@ final class PromptBarView: NSView {
                 addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
             }
         case .systemCaptureOff:
-            addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
-            addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
+            addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel); addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
         case .savePassword(_, let update):
             // An update is for a saved sign-in: Chromium's update bubble has no Never either.
             if !update { addButton(Strings.passwordNever, prominent: false, response: .deny) }
@@ -221,72 +217,78 @@ final class PromptBarView: NSView {
         let site = Self.displayOrigin(prompt.origin)
         switch prompt.kind {
         case .permission(let kind):
-            let text = switch kind {
-            case .camera: Strings.permissionCamera(site)
-            case .microphone: Strings.permissionMicrophone(site)
-            case .cameraAndMicrophone: Strings.permissionCameraAndMicrophone(site)
-            case .automaticDownloads: Strings.permissionAutomaticDownloads(site)
-            case .screenShare: Strings.permissionScreenShare(site)
-            case .clipboard: Strings.permissionClipboard(site)
-            case .location: Strings.permissionLocation(site)
-            case .notifications: Strings.permissionNotifications(site)
-            case .localNetwork: Strings.permissionLocalNetwork(site)
-            case .loopbackNetwork: Strings.permissionLoopbackNetwork(site)
+            setMarkedMessage { mark in
+                let origin = mark(site)
+                return switch kind {
+                case .camera: Strings.permissionCamera(origin)
+                case .microphone: Strings.permissionMicrophone(origin)
+                case .cameraAndMicrophone: Strings.permissionCameraAndMicrophone(origin)
+                case .automaticDownloads: Strings.permissionAutomaticDownloads(origin)
+                case .screenShare: Strings.permissionScreenShare(origin)
+                case .clipboard: Strings.permissionClipboard(origin)
+                case .location: Strings.permissionLocation(origin)
+                case .notifications: Strings.permissionNotifications(origin)
+                case .localNetwork: Strings.permissionLocalNetwork(origin)
+                case .loopbackNetwork: Strings.permissionLoopbackNetwork(origin)
+                }
             }
-            setMessage(text, emphasized: [site])
         case .alert(let message), .confirm(let message), .textInput(let message, _):
             setHeadline(Strings.dialogFrom(site), detail: message.isEmpty ? nil : message)
         case .beforeUnload(let isReload):
             setHeadline(isReload ? Strings.beforeUnloadReloadTitle : Strings.beforeUnloadLeaveTitle, detail: Strings.beforeUnloadMessage)
         case .credentials(let host, let realm):
-            setMessage(realm.map { Strings.authPromptRealm(host: host, realm: $0) } ?? Strings.authPrompt(host: host),
-                       emphasized: [host, realm ?? ""])
+            setMarkedMessage { m in realm.map { Strings.authPromptRealm(host: m(host), realm: m($0)) } ?? Strings.authPrompt(host: m(host)) }
         case .openExternalApp(let app, _):
-            let text = Strings.externalAppPrompt(origin: site, app: app)
-            setMessage(text, emphasized: [site, text.contains("“\(app)”") ? "“\(app)”" : app])
+            setMarkedMessage { mark in Strings.externalAppPrompt(origin: mark(site), app: mark(app)) }
         case .noAppForScheme(let scheme):
-            let text = Strings.externalAppNone(origin: site, scheme: scheme)
-            setMessage(text, emphasized: [site, text.contains("“\(scheme):”") ? "“\(scheme):”" : "\(scheme):"])
+            setMarkedMessage { mark in Strings.externalAppNone(origin: mark(site), scheme: mark(scheme)) }
         case .screenShareSources(let helper, _, let justGranted):
-            let question = Strings.screenSharePick(site)
-            if justGranted { setHeadline(Strings.screenShareHelperReady(helper), detail: question, detailEmphasized: [site]) }
-            else { setMessage(question, emphasized: [site]) }
+            if justGranted { setHeadline(Strings.screenShareHelperReady(helper), detailMarked: { Strings.screenSharePick($0(site)) }) }
+            else { setMarkedMessage { Strings.screenSharePick($0(site)) } }
         case .helperCaptureOff(let helper, let stage):
             switch stage {
-            case .ask: setMessage(Strings.helperCaptureAsk(helper: helper, origin: site), emphasized: [site, helper])
-            case .needed: setMessage(Strings.helperCaptureSteps(helper: helper), emphasized: [helper], paragraphSpacing: Metrics.space1)
+            case .ask: setMarkedMessage { mark in Strings.helperCaptureAsk(helper: mark(helper), origin: mark(site)) }
+            case .needed: setMarkedMessage(paragraphSpacing: Metrics.space1) { mark in Strings.helperCaptureSteps(helper: mark(helper)) }
             case .stillOff:
                 let parts = Self.splitHeadlineAndDetail(Strings.helperCaptureStepsStillOff(helper: helper))
-                setHeadline(parts.headline, detail: parts.detail, detailEmphasized: [helper], detailParagraphSpacing: Metrics.space1)
-            case .notRunning: setMessage(Strings.helperCaptureNotRunning(helper: helper, origin: site), emphasized: [site, helper])
+                setHeadline(parts.headline, detailMarked: parts.detail.map { _ in
+                    { mark in Self.splitHeadlineAndDetail(Strings.helperCaptureStepsStillOff(helper: mark(helper))).detail ?? "" }
+                }, detailParagraphSpacing: Metrics.space1)
+            case .notRunning: setMarkedMessage { mark in Strings.helperCaptureNotRunning(helper: mark(helper), origin: mark(site)) }
             }
         case .helperLocationOff(let helper, let reason):
-            setMessage(Strings.helperLocationOff(helper: helper, reason: reason, origin: site), emphasized: [site, helper])
+            setMarkedMessage { mark in Strings.helperLocationOff(helper: mark(helper), reason: reason, origin: mark(site)) }
         case .systemCaptureOff(let capture):
-            setMessage(Strings.systemCaptureOff(capture, origin: site), emphasized: [site])
+            setMarkedMessage { mark in Strings.systemCaptureOff(capture, origin: mark(site)) }
         case .savePassword(let username, let update):
-            let question = update ? Strings.passwordUpdatePrompt(site) : Strings.passwordSavePrompt(site)
-            if username.isEmpty { setMessage(question, emphasized: [site]) } else { setHeadline(question, detail: username) }
+            if username.isEmpty { setMarkedMessage { update ? Strings.passwordUpdatePrompt($0(site)) : Strings.passwordSavePrompt($0(site)) } }
+            else { setHeadline(update ? Strings.passwordUpdatePrompt(site) : Strings.passwordSavePrompt(site), detail: username) }
         case .verificationOffer(let offer):
             let sender = Self.displayOrigin(offer.senderSite)
-            let text = offer.code.map { Strings.verificationCodeOffer(site: sender, code: $0) } ?? Strings.verificationLinkOffer(site: sender)
-            setMessage(text, emphasized: [sender, offer.code ?? ""])
+            setMarkedMessage { m in offer.code.map { Strings.verificationCodeOffer(site: m(sender), code: m($0)) } ?? Strings.verificationLinkOffer(site: m(sender)) }
         }
     }
 
-    private func setMessage(_ text: String, emphasized terms: [String] = [], paragraphSpacing: CGFloat = 0) {
-        messageLabel.attributedStringValue = Self.attributed(text, emphasized: terms, baseFont: BrowserMetrics.bodyFont,
-                                                             emphasizedFont: BrowserMetrics.emphasizedFont, paragraphSpacing: paragraphSpacing)
+    private func setMarkedMessage(paragraphSpacing: CGFloat = 0, _ build: (_ mark: (String) -> String) -> String) {
+        messageLabel.attributedStringValue = Self.attributedMarked(build, baseFont: BrowserMetrics.bodyFont,
+                                                                   emphasizedFont: BrowserMetrics.emphasizedFont,
+                                                                   paragraphSpacing: paragraphSpacing)
         detailLabel.stringValue = ""
         detailLabel.isHidden = true
     }
 
-    private func setHeadline(_ headline: String, detail: String?, detailEmphasized: [String] = [], detailParagraphSpacing: CGFloat = 0) {
-        messageLabel.attributedStringValue = Self.attributed(headline, baseFont: BrowserMetrics.emphasizedFont, emphasizedFont: BrowserMetrics.emphasizedFont)
-        if let detail, !detail.isEmpty {
-            detailLabel.attributedStringValue = Self.attributed(detail, emphasized: detailEmphasized, baseFont: BrowserMetrics.bodyFont,
-                                                                emphasizedFont: BrowserMetrics.emphasizedFont, paragraphSpacing: detailParagraphSpacing)
-            detailLabel.isHidden = false
+    private func setHeadline(_ headline: String, detail: String?) {
+        setHeadline(headline, detailMarked: detail.flatMap { text in text.isEmpty ? nil : { _ in text } })
+    }
+
+    private func setHeadline(_ headline: String, detailMarked: (((String) -> String) -> String)?, detailParagraphSpacing: CGFloat = 0) {
+        messageLabel.attributedStringValue = Self.attributedMarked({ _ in headline }, baseFont: BrowserMetrics.emphasizedFont,
+                                                                   emphasizedFont: BrowserMetrics.emphasizedFont)
+        if let detailMarked {
+            detailLabel.attributedStringValue = Self.attributedMarked(detailMarked, baseFont: BrowserMetrics.bodyFont,
+                                                                      emphasizedFont: BrowserMetrics.emphasizedFont,
+                                                                      paragraphSpacing: detailParagraphSpacing)
+            detailLabel.isHidden = detailLabel.stringValue.isEmpty
         } else {
             detailLabel.stringValue = ""
             detailLabel.isHidden = true
@@ -344,24 +346,27 @@ final class PromptBarView: NSView {
         return (!headline.isEmpty && !detail.isEmpty) ? (headline, detail) : (text, nil)
     }
 
-    /// Builds an attributed prompt message with comfortable line spacing and `emphasizedFont` on key terms.
-    static func attributed(_ text: String, emphasized terms: [String] = [], baseFont: NSFont,
-                           emphasizedFont: NSFont, lineSpacing: CGFloat = 3, paragraphSpacing: CGFloat = 0) -> NSAttributedString {
+    /// Builds an attributed prompt message with comfortable line spacing, applying `emphasizedFont` to the
+    /// exact ranges wrapped by `mark(...)` regardless of locale word order or quotation punctuation.
+    static func attributedMarked(_ build: (_ mark: (String) -> String) -> String, baseFont: NSFont,
+                                 emphasizedFont: NSFont, lineSpacing: CGFloat = 3,
+                                 paragraphSpacing: CGFloat = 0) -> NSAttributedString {
+        let open: Character = "\u{E000}", close: Character = "\u{E001}"
+        let raw = build { term in
+            guard !term.isEmpty, !term.contains(open), !term.contains(close) else { return term }
+            return "\(open)\(term)\(close)"
+        }
+        var plain = "", ranges: [NSRange] = [], startUTF16: Int?
+        for ch in raw {
+            if ch == open, startUTF16 == nil { startUTF16 = plain.utf16.count }
+            else if ch == close, let s = startUTF16 { ranges.append(NSRange(location: s, length: plain.utf16.count - s)); startUTF16 = nil }
+            else { plain.append(ch) }
+        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
         if paragraphSpacing > 0 { paragraph.paragraphSpacing = paragraphSpacing }
-        let result = NSMutableAttributedString(string: text, attributes: [.font: baseFont, .paragraphStyle: paragraph])
-        let source = text as NSString
-        var searchStart = 0
-        for term in terms where !term.isEmpty {
-            let remaining = NSRange(location: searchStart, length: source.length - searchStart)
-            var found = remaining.length > 0 ? source.range(of: term, range: remaining) : NSRange(location: NSNotFound, length: 0)
-            if found.location == NSNotFound, searchStart > 0 { found = source.range(of: term) }
-            if found.location != NSNotFound {
-                result.addAttribute(.font, value: emphasizedFont, range: found)
-                searchStart = NSMaxRange(found)
-            }
-        }
+        let result = NSMutableAttributedString(string: plain, attributes: [.font: baseFont, .paragraphStyle: paragraph])
+        for range in ranges where range.length > 0 { result.addAttribute(.font, value: emphasizedFont, range: range) }
         return result
     }
 }
