@@ -746,6 +746,8 @@ _DIFF_READ_MARKERS = (
     "--changed-range",
     "python_tests_reading_changes.py",
     "shell_guards_reading_changes.py",
+    "acpmux_protocol_ir_gate.py",
+    "test_ci_owned_pool_sources.py",
     "git diff",
 )
 
@@ -1109,6 +1111,10 @@ class StepResults:
         # Proven nodiff real-key promotion: steps with `reads_diff = false` key directly on the diff-free tree key
         # (paths=None) so passes reuse across any change list on the same matched input tree. Off: CI_STEP_NODIFF_REUSE=off.
         self.nodiff_reuse = os.environ.get("CI_STEP_NODIFF_REUSE", "1").lower() not in ("off", "0", "false")
+        # Clean-head-pass tree-key reuse for pure-tree new_red_only.sh steps: when head passes cleanly
+        # (CI_NEW_RED_ONLY_EXCUSED_FILE empty), the verdict depends only on the head tree; base-excused passes
+        # are never stored and audited base-excused runs evict any stale pass. Off: CI_STEP_CLEAN_REUSE=off.
+        self.clean_reuse = os.environ.get("CI_STEP_CLEAN_REUSE", "1").lower() not in ("off", "0", "false")
         self._oidc_lock = threading.Lock()
         self._oidc_tokens: dict[str, tuple[str, float]] = {}
         self._state_lock = threading.Lock()
@@ -1526,7 +1532,7 @@ def parse_only(text: str | None) -> list[str]:
 def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None, store: StepResults,
                    env: dict[str, str], root: Path, files: list[tuple[str, str, str]], tree: str,
                    blocks: Mapping[str, str], keys: Mapping[str, str], found: Mapping[str, dict | None],
-                   *, skip_nodiff: bool = False) -> dict:
+                   *, skip_nodiff: bool = False, skip_clean: bool = False) -> dict:
     """Each candidate's shadow keys and whether the store has a pass under each (the module's "Shadow keys"):
     {step: {"key": real key, "hit": bool, "shadow": {kind: key}, "would": {kind: bool}}}. Nothing is skipped."""
     base_states = None
@@ -1538,6 +1544,8 @@ def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None
         kinds = shadow_keys(s, table, files, tree, paths, env, blocks, base_states)
         if skip_nodiff:
             kinds.pop("nodiff", None)
+        if skip_clean:
+            kinds.pop("clean", None)
         if kinds:
             records[s.name] = {"key": keys[s.name], "hit": bool(found.get(s.name)), "shadow": kinds, "would": {}}
     asks = [(name, kind, key) for name, r in records.items() for kind, key in r["shadow"].items()]
@@ -1628,9 +1636,16 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         else []
     )
     use_nodiff = bool(getattr(store, "nodiff_reuse", False))
+    use_clean = bool(getattr(store, "clean_reuse", False))
     keys = {
-        s.name: step_key(s, table, files, tree, None if (use_nodiff and not s.reads_diff) else paths, env, blocks,
-                         covered=covered if s.name.startswith("python-tests-reading-changes") else None)
+        s.name: step_key(
+            s, table, files, tree,
+            None if ((use_nodiff and not s.reads_diff)
+                     or (use_clean and s.key != "diff" and _new_red_only_tree_candidate(s)))
+            else paths,
+            env, blocks,
+            covered=covered if s.name.startswith("python-tests-reading-changes") else None,
+        )
         for s in candidates
     }
     with ThreadPoolExecutor(max_workers=min(16, len(candidates))) as pool:
@@ -1639,7 +1654,7 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
     if shadow is not None and getattr(store, "shadow", False):
         try:
             shadow.update(shadow_lookups(table, candidates, paths, store, env, root, files, tree, blocks, keys, found,
-                                         skip_nodiff=use_nodiff))
+                                         skip_nodiff=use_nodiff, skip_clean=use_clean))
         except Exception as err:  # a shadow is a measurement: it never fails the job
             print(f"::warning title=Step results::shadow keys not computed: {err}", file=out)
     reused, audit = [], set()

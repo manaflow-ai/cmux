@@ -42,7 +42,21 @@ source ../scripts/ci/cmux-tui-release-profile.sh "${CMUX_TUI_RELEASE_PROFILE:-re
 profile_argv=(${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARGV[@]}"})
 
 # The script prints one `--features=...` argument or nothing.
-acpmux_features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux/Cargo.toml "$t" acpmux)"
+# Package-qualified on acpmux-standalone so it works both when folded into group 1 alongside
+# cmux-tui and when invoked alone in the sequential fallback.
+acpmux_features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
+
+cas_script="../scripts/cmux-next/tui_binary_cas.py"
+cas_state="${TUI_BIN_CAS_STATE:-}"
+if [[ -z "$cas_state" && -n "${TUI_BIN_CAS_SHIM_DIR:-}" && -f "$(dirname "$TUI_BIN_CAS_SHIM_DIR")/state.json" ]]; then
+  cas_state="$(dirname "$TUI_BIN_CAS_SHIM_DIR")/state.json"
+fi
+acpmux_cas_hit=false
+if [[ -n "$cas_state" && -f "$cas_state" && -f "$cas_script" ]] && \
+    python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("target") == sys.argv[2] else 1)' "$cas_state" "$t" 2>/dev/null && \
+    python3 "$cas_script" is-hit --state "$cas_state" --bin acpmux-standalone; then
+  acpmux_cas_hit=true
+fi
 
 gib=$((mem / 1024 / 1024 / 1024))
 if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
@@ -55,16 +69,36 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   # The terminal holder (std and libc only) is its own invocation so its features do not unify
   # with the daemon's; the daemon starts every holder from a copy found beside its executable.
   # The app host runs each app's JS next to the daemon (cmux-tui-core::apps). Unix only.
+  # acpmux-standalone builds in group 1 alongside cmux-tui so the acpmux crate and its ~600
+  # shared deps compile once instead of twice (matching the Linux musl legs, #67153). When
+  # per-binary CAS already has a verified hit for acpmux-standalone, omit it from group 1 and
+  # restore it afterwards so a TUI-only edit does not relink acpmux-standalone.
+  lead_bins="cmux-tui cmux-tui-hook cmux-tui-host"
+  lead_cmd="$(cb) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
+  giant_lock_env=()
+  if [[ "$acpmux_cas_hit" != true ]]; then
+    lead_bins="$lead_bins acpmux-standalone"
+    lead_cmd="$lead_cmd -p acpmux-standalone --bin acpmux-standalone${acpmux_features:+ $acpmux_features}"
+    if [[ "${CARGO_PROFILE_RELEASE_LTO:-}" != off ]]; then
+      giant_lock_env=(
+        CARGO_GROUPS_HEAVY="${CARGO_GROUPS_HEAVY:-1}"
+        CARGO_GROUPS_LOCK_GIANTS="${CARGO_GROUPS_LOCK_GIANTS:-1}"
+        CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-cmux_tui acpmux_standalone}"
+      )
+    fi
+  else
+    echo "[tui-binary-cas] HIT acpmux-standalone -> omitted from macOS lead cargo group"
+  fi
   # cmux-tui leads: group 1 gets the critical path's tokens, the others one each (the preread
   # first left cmux-tui at one token, scripts/ci/macos-cross.sh's job 141196300186).
-  ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
-    "cmux-tui cmux-tui-hook cmux-tui-host" "$(cb) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+  env ${giant_lock_env[@]+"${giant_lock_env[@]}"} \
+    ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
+    "$lead_bins" "$lead_cmd" \
     ${preread_group[@]+"${preread_group[@]}"} \
     "cmux-holder" "$(cb) -p cmux-holder --bin cmux-holder" \
     "cmux-app-host" "$(cb) -p cmux-app-host --bin cmux-app-host" \
     "cmux-relay" "$(cb) -p cmux-relay --bin cmux-relay" \
-    "chatmux-relay" "$(cb) -p chatmux-relay --bin chatmux-relay" \
-    "acpmux-standalone" "$(cb) -p acpmux-standalone --bin acpmux-standalone $acpmux_features"
+    "chatmux-relay" "$(cb) -p chatmux-relay --bin chatmux-relay"
   # cargo-groups.sh gathers the binaries only; the dSYM upload reads every .dSYM from
   # target/<triple>/release, so bring each group's beside its binary.
   # Each group's release/<bin>.dSYM is cargo's relative link to deps/<bin>-<hash>.dSYM in that group's dir.
@@ -72,6 +106,13 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   # does not exist: the Sentry upload skipped it and build_result.py pack failed on it (cmux run
   # 49114832138, "acpmux-standalone.dSYM does not exist"), so no at-once Mac leg ever stored a result.
   # -L copies the bundle the link names. tests/test_ci_mac_dsym_gather.py.
+  # Warm APFS clones from before acpmux-standalone folded into group 1 may still carry a stale
+  # target/groups/{6,7}/<triple>/release/acpmux-standalone.dSYM; prune any stale copy before the
+  # gather loop so it never clobbers group 1's fresh target/<triple>/release/acpmux-standalone.dSYM.
+  for stale_acpmux_dsym in target/groups/*/"$t"/release/acpmux-standalone.dSYM; do
+    [[ -e "$stale_acpmux_dsym" || -L "$stale_acpmux_dsym" ]] || continue
+    rm -rf "$stale_acpmux_dsym"
+  done
   for dsym in target/groups/*/"$t"/release/*.dSYM; do
     [[ -d "$dsym" ]] || continue
     rm -rf "target/$t/release/${dsym##*/}"
@@ -92,8 +133,19 @@ else
   cargo build -p cmux-app-host --bin cmux-app-host --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
   cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
   cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"}
-  cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"} \
-    ${acpmux_features:+"$acpmux_features"}
+  if [[ "$acpmux_cas_hit" != true ]]; then
+    cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" ${profile_argv[@]+"${profile_argv[@]}"} \
+      ${acpmux_features:+"$acpmux_features"}
+  else
+    echo "[tui-binary-cas] HIT acpmux-standalone -> omitted from macOS sequential cargo builds"
+  fi
+fi
+if [[ "$acpmux_cas_hit" == true ]]; then
+  if ! python3 "$cas_script" restore-into --state "$cas_state" --bin acpmux-standalone --target-dir "$PWD/target"; then
+    echo "[tui-binary-cas] warning: restore-into failed for acpmux-standalone; falling back to cargo build" >&2
+    cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" \
+      ${profile_argv[@]+"${profile_argv[@]}"} ${acpmux_features:+"$acpmux_features"}
+  fi
 fi
 # As the Linux legs: the build id only in this binary, staged as acpmux.
 cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"

@@ -376,11 +376,51 @@ cmd_all() {
     if [[ -f "$tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       preread_group=("cmux-launch-preread" "cd $(q "$tui") && $tui_build -p cmux-launch-preread --bin cmux-launch-preread")
     fi
+    local cas_script="$repo_root/scripts/cmux-next/tui_binary_cas.py"
+    local cas_state="${TUI_BIN_CAS_STATE:-}"
+    if [[ -z "$cas_state" && -n "${TUI_BIN_CAS_SHIM_DIR:-}" && -f "$(dirname "$TUI_BIN_CAS_SHIM_DIR")/state.json" ]]; then
+      cas_state="$(dirname "$TUI_BIN_CAS_SHIM_DIR")/state.json"
+    fi
+    local acpmux_cas_hit=false
+    if [[ -n "$cas_state" && -f "$cas_state" && -f "$cas_script" ]] && \
+        python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("target") == sys.argv[2] else 1)' "$cas_state" "$t" 2>/dev/null && \
+        python3 "$cas_script" is-hit --state "$cas_state" --bin acpmux-standalone; then
+      acpmux_cas_hit=true
+    fi
+    # acpmux-standalone builds in group 1 alongside cmux-tui so the acpmux crate and its ~600
+    # shared deps compile once instead of twice (matching the Linux musl legs in
+    # cmux-tui-build-package.yml, #67153). In the combined invocation the features are
+    # package-qualified (`acpmux-standalone/...`). When per-binary CAS already has a verified
+    # hit for acpmux-standalone, omit it from group 1 and restore it afterwards so a TUI-only
+    # edit does not relink acpmux-standalone.
+    local lead_group=()
+    if [[ "$acpmux_cas_hit" != true ]]; then
+      lead_group=(
+        "cmux-tui cmux-tui-hook cmux-tui-host acpmux-standalone" "cd $(q "$tui") && $stamps $tui_build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux-standalone/Cargo.toml" "$t" acpmux-standalone)"
+      )
+    else
+      echo "[tui-binary-cas] HIT acpmux-standalone -> omitted from Darwin lead cargo group"
+      lead_group=(
+        "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
+      )
+    fi
+    # Group 1 is the one giant group (cmux-tui, acpmux, cmux-tui-core, both bins); lock the two
+    # LTO bin links (GIANT_LOCK_ON_REQUEST in scripts/ci/cargo-groups.sh) so they never link at
+    # once below CARGO_GROUPS_UNLOCK_GIB (64 GiB).
+    local giant_lock_env=()
+    if [[ "$acpmux_cas_hit" != true && "${CARGO_PROFILE_RELEASE_LTO:-}" != off ]]; then
+      giant_lock_env=(
+        CARGO_GROUPS_HEAVY="${CARGO_GROUPS_HEAVY:-1}"
+        CARGO_GROUPS_LOCK_GIANTS="${CARGO_GROUPS_LOCK_GIANTS:-1}"
+        CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-cmux_tui acpmux_standalone}"
+      )
+    fi
     # cmux-tui leads: cargo-groups.sh gives group 1 the critical path's tokens and the others one
     # each, and with the preread first (4 s) the cmux-tui group built at one token for 80 min of a
     # 95 min leg (job 141196300186, 2026-11-29).
-    "$repo_root/scripts/ci/cargo-groups.sh" "$target_dir" "$t" \
-      "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+    env ${giant_lock_env[@]+"${giant_lock_env[@]}"} \
+      "$repo_root/scripts/ci/cargo-groups.sh" "$target_dir" "$t" \
+      "${lead_group[@]}" \
       ${preread_group[@]+"${preread_group[@]}"} \
       "cmux-holder" "cd $(q "$tui") && $stamps $tui_build -p cmux-holder --bin cmux-holder" \
       "cmux-app-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-app-host --bin cmux-app-host" \
@@ -388,9 +428,14 @@ cmd_all() {
       "cmux-cloud" "cd $(q "$repo_root/first-party-apps/cloud/server") && $build --bin cmux-cloud" \
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
       "cmux-relay" "cd $(q "$tui") && $stamps $tui_build -p cmux-relay --bin cmux-relay" \
-      "chatmux-relay" "cd $(q "$tui") && $stamps $tui_build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $tui_build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      "chatmux-relay" "cd $(q "$tui") && $stamps $tui_build -p chatmux-relay --bin chatmux-relay"
     echo "all $t: $(( $(date +%s) - start )) s"
+    if [[ "$acpmux_cas_hit" == true ]]; then
+      if ! python3 "$cas_script" restore-into --state "$cas_state" --bin acpmux-standalone --target-dir "$target_dir"; then
+        echo "[tui-binary-cas] warning: restore-into failed for acpmux-standalone; falling back to cargo build" >&2
+        bash -c "cd $(q "$tui") && CARGO_TARGET_DIR=$(q "$target_dir") $stamps $tui_build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux-standalone/Cargo.toml" "$t" acpmux-standalone)"
+      fi
+    fi
     local r="$target_dir/$t/release"
     # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
     # that leaves its sources alone does not recompile the acpmux lib (the lib took 390 s of this
