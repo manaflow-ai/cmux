@@ -88,13 +88,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     /// conversation.css: --cv-column clamp(720px, 100%, 800px); --cv-inset max(--cv-edge, (100% - column) / 2); a row
-    /// runs from inset + --cv-lead to the far inset. --cv-edge 17.5 and --cv-lead 12.5 are measured off the React pane
-    /// at 2x (a 428 px pane: rows 30 to 410.5).
+    /// runs from inset + --cv-lead - --cv-lead-outset (8 under 297.5 px of content) to the far inset. --cv-edge 17.5
+    /// and --cv-lead 12.5 are measured off the React pane at 2x (a 428 px pane: rows 30 to 410.5).
     func column(_ width: CGFloat) -> Column {
-        let edge: CGFloat = 17.5, lead: CGFloat = 12.5
-        let measure = max(720, min(width, 800))
-        let inset = max(edge, (width - measure) / 2)
-        return Column(left: inset + lead, right: width - inset)
+        let edge: CGFloat = 17.5, lead: CGFloat = 12.5, measure = max(720, min(width, 800))
+        let inset = max(edge, (width - measure) / 2), outset = min(8, max(0, (297.5 - (width - 2 * inset)) * 1000))
+        return Column(left: inset + lead - outset, right: width - inset)
     }
 
     // MARK: Spacing (transcriptGrid.ts:319-395)
@@ -460,11 +459,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             imageFrame = CGRect(x: col.proseLeft, y: height + 4, width: width, height: width * item.imageSize.height / item.imageSize.width)
             height = (imageFrame?.maxY ?? height) + 8
         } else if picture {
-            // `.cv-tool-visual`: the picture covers the whole 34 x 24 chip at radius 4 (`object-fit: cover`), not
-            // inset by its ring (verify 9fd0e4ac chip-zoom: Metal drew 32 x 22); the ring (`--cv-media-outline`)
-            // holds the chip's shape until the picture loads.
+            // `.cv-tool-visual`: the picture covers the whole 34 x 24 chip (`object-fit: cover`), not inset by its ring
+            // (verify 9fd0e4ac chip-zoom); its corners are the loaded picture's own `--cv-media-radius` 8, inside the
+            // chip's 4 (chips.css `.cv-thumb--sized .cv-thumb__img`; verify 7ca739aa chip-image-zoom: Metal drew 4).
             let chip = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
-            rects.append(PlacedRect(rect: chip, color: TranscriptPalette.clear, radius: 4, strokeWidth: 1,
+            rects.append(PlacedRect(rect: chip, color: TranscriptPalette.clear, radius: 8, strokeWidth: 1,
                                     strokeColor: MacColor.imageOutline.index))
             imageFrame = chip
         }
@@ -477,11 +476,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                           action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
         }
-        // The chip crops to cover at radius 4 (`.cv-tool-visual`); the opened picture keeps its shape at `.cv-thumb`'s 10.
+        // The chip crops to cover at the picture's radius 8; the opened picture keeps its shape at `.cv-thumb`'s 10.
         let chip = picture && !opened(item)
         text.glyphs += glyphs
         return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
-                      imageRadius: chip ? 4 : 10, imageFills: chip)
+                      imageRadius: chip ? 8 : 10, imageFills: chip)
     }
 
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the

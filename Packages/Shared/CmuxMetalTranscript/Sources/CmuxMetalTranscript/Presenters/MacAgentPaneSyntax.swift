@@ -82,6 +82,11 @@ enum MacAgentPaneSyntax {
                     out.append((i..<j, .function))
                 } else if language == .rust, rustPrimitives.contains(word) {
                     out.append((i..<j, .type))
+                } else if language == .rust, Self.isRustTypeName(word), next >= end || bytes[next] != ascii("!"),
+                          !(next + 1 < end && bytes[next] == ascii(":") && bytes[next + 1] == ascii(":")) {
+                    // The Rust grammar's `types`: a capitalized name is `entity.name.type.rust` wherever it stands
+                    // (`Vec<Shelf>`, `&[Block]`, `Line {`), not a macro (`!`) nor a path's namespace (`Vec::new`).
+                    out.append((i..<j, .type))
                 }
                 i = j
                 continue
@@ -111,6 +116,12 @@ enum MacAgentPaneSyntax {
             i += 1
         }
         return out
+    }
+
+    /// A name the Rust grammar reads as a type: `_?[A-Z][A-Za-z0-9_]*`.
+    private static func isRustTypeName(_ word: String) -> Bool {
+        let bytes = Array(word.utf8), start = bytes.first == ascii("_") ? 1 : 0
+        return start < bytes.count && bytes[start] >= ascii("A") && bytes[start] <= ascii("Z")
     }
 
     /// The scope a grammar gives the name after a declaring keyword.

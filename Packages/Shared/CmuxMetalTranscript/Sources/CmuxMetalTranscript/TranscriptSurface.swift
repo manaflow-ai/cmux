@@ -12,6 +12,8 @@ public final class TranscriptSurface {
     public var selection: TranscriptSelection? { didSet { needsDraw = true } }
     /// The control under the pointer, and whether the press is on it (TranscriptControls.swift).
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
+    /// The item under the pointer (``PlacedIcon/revealsOnHover``).
+    public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public private(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
@@ -51,6 +53,7 @@ public final class TranscriptSurface {
     public func setItems(_ items: [TranscriptItem]) {
         document.setItems(items)
         hoveredControl = nil
+        hoveredItem = nil
         controlPressed = false
         selection = nil
         drag = nil
@@ -154,6 +157,7 @@ public final class TranscriptSurface {
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
+        overlay.hoveredItem = hoveredItem
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible

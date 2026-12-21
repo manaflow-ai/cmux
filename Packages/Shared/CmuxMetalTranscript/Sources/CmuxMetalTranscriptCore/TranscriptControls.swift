@@ -44,6 +44,11 @@ extension TranscriptViewport {
               let index = laid.controlIndex(at: hit.local) else { return nil }
         return TranscriptControlRef(block: hit.index, index: index)
     }
+
+    /// The index of the item under a viewport point (its icons that reveal on hover show).
+    public func item(at point: CGPoint) -> Int? {
+        hit(point).map { Int(document.blocks[$0.index].item) }
+    }
 }
 
 extension TranscriptDocument {
@@ -52,4 +57,10 @@ extension TranscriptDocument {
         guard ref.block < blockCount, let laid = cachedBlock(ref.block), ref.index < laid.controls.count else { return nil }
         return (items[Int(blocks[ref.block].item)].id, laid.controls[ref.index])
     }
+}
+
+extension PlacedIcon {
+    /// Whether the icon draws on item `item` while the pointer is over `hovered`: one that reveals on hover (a Shell
+    /// card's Wrap lines, `.cv-shell:hover .cv-shell__wrap`) only while its item is hovered.
+    public func isDrawn(item: Int, hovered: Int?) -> Bool { !revealsOnHover || hovered == item }
 }

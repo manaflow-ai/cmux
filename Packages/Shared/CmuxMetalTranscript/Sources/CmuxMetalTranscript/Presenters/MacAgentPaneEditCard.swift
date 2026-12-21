@@ -38,7 +38,8 @@ extension MacAgentPanePresenter {
         // The words sit at the head's top (12 in), Undo beside them while wide, else on the line under them.
         let wordsTop = top + 11.5, textLeft = box.maxX + 12.5
         var undo = DisplayBuilder()
-        undo.append("Undo", font: bodyBold, color: MacColor.text.index)
+        // `font: inherit` (EditedFilesCard.css): the card's regular weight at the reading size, never bold.
+        undo.append("Undo", font: body, color: MacColor.text.index)
         let undoWidth = fit == .glyph ? -5 : TextLayoutEngine.layout(undo, fonts: context.fonts, left: 0, top: 0, width: 200,
                                                                      lineHeight: .fixed(20), wrap: false).maxLineWidth
         // The button: 6 in, the label, 5, the 14 px glyph, 5 (a glyph alone: 6, the glyph, 6). On its own line its
@@ -59,7 +60,8 @@ extension MacAgentPanePresenter {
                                                                      top: button.minY + 4, width: 200, lineHeight: .fixed(20), wrap: false)
         text.glyphs += countLine.glyphs + (undoLine?.glyphs ?? []) + (file?.glyphs ?? [])
         let icons = [
-            PlacedIcon(rect: CGRect(x: box.midX - 10, y: box.midY - 10, width: 20, height: 20), name: MacAgentPaneMarks.icon("diff.file"),
+            // `.acpmux-edited-icon > svg`: 24 px (`--ds-space-5`), muted.
+            PlacedIcon(rect: CGRect(x: box.midX - 12, y: box.midY - 12, width: 24, height: 24), name: MacAgentPaneMarks.icon("diff.file"),
                        color: MacColor.muted.index),
             PlacedIcon(rect: CGRect(x: button.maxX - 19, y: button.midY - 7, width: 14, height: 14),
                        name: MacAgentPaneMarks.icon("action.undo"), color: MacColor.text.index),
