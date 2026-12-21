@@ -1,0 +1,71 @@
+# bench-relevance-pr.yml's bench job (advisory / not required): runs area count budgets and
+# 3-repeat baseline benches for the PR's changed paths.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/bench-relevance-pr.yml
+# so the step-table linux job runs it directly without spawning a separate workflow job.
+[step.bench-relevance-pr]
+job = "linux"
+reads_diff = true
+tier = "push"
+land_gate = false
+pr_scope = false
+timeout = 600
+title = "Benches against nightly baselines (not required)"
+about = "cmux-bench for-paths --checks and --run --baselines --base-ref HEAD^1 (bench-relevance-pr.yml bench)"
+inputs = [
+  "ci/steps.d/bench-relevance-pr.toml",
+  "webviews/src/**",
+  "webviews/bench/**",
+  "webviews/package.json",
+  "webviews/bun.lock",
+  "scripts/bench/**",
+  "docs/benches/**",
+  ".github/workflows/bench-relevance-pr.yml",
+]
+ignore = ["**/*.md"]
+run = '''
+set -uo pipefail
+tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/bench-relevance-pr.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+paths="$tmp/paths.txt"
+if ! git rev-parse -q --verify HEAD^1 >/dev/null 2>&1 || ! git diff --name-only HEAD^1 HEAD > "$paths" || [ ! -s "$paths" ]; then
+  echo "::notice title=Bench baselines::no HEAD^1 diff paths to measure; skipping (fail open)"
+  exit 0
+fi
+
+need_bun="$(python3 -I scripts/bench/cmux-bench for-paths --stdin --json < "$paths" 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    doc = json.load(sys.stdin)
+except Exception:
+    print("false"); sys.exit()
+cmds = [c for a in doc.get("areas", []) for c in (a.get("run") or []) + (a.get("checks") or [])]
+print("true" if any(" bun " in f" {c} " for c in cmds) else "false")
+')" || need_bun=false
+
+if [ "$need_bun" = "true" ]; then
+  export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+  mkdir -p "$CI_TOOLS/bin"
+  if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+    flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+  fi
+  case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+  (cd webviews && flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile >/dev/null) || true
+fi
+
+python3 -I scripts/bench/cmux-bench for-paths --stdin --markdown --checks --timeout 60 < "$paths"
+code=$?
+if [ "$code" -ne 0 ]; then
+  echo "::error title=Count budgets::an area's count budget is over (for-paths --checks exited $code)"
+  exit 1
+fi
+
+python3 -I scripts/bench/cmux-bench for-paths --stdin --markdown --run --timeout 150 --repeats 3 --baselines \
+  --base-ref HEAD^1 < "$paths"
+code=$?
+if [ "$code" -eq 1 ]; then
+  echo "::error title=Bench baselines::3 of 3 repeats are >15% over the area's nightly baseline, or a bench is over its budget_s"
+  exit 1
+elif [ "$code" -ne 0 ]; then
+  echo "::warning title=Bench baselines::for-paths --run exited $code; fail open"
+fi
+'''
