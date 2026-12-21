@@ -12,7 +12,9 @@ Must work with multi-select."
    shows the destination list (Chief first and picked by default, then Recents, Agents, Terminals, with
    search; Chief drawn as its monogram, the avatar the app last had) above the Workspaces list's inline
    composer card, open: the items as 100 pt tiles and file chips, the message, the destination and the
-   round send button in the app's accent (`ShareComposerCard`; its measures are pinned to
+   round send button in the app's accent, and the composer's **+** attach menu (Photos & Videos,
+   Files, Paste Image while the clipboard has one) adding items after the shared ones, up to 20 in
+   all (`ShareAttachMenu`; no Camera: an app extension cannot use it) (`ShareComposerCard`; its measures are pinned to
    `InlineTaskComposer`'s by `ShareComposerParityTests`). Send writes the job (`job.json` last, so a half-written job is never read) and opens the
    app with `<app>://share?job=<uuid>`.
 2. **The list** comes from `ShareSnapshots.save`, which the app writes when it goes to the background:
@@ -25,8 +27,9 @@ Must work with multi-select."
      the composer's own 100 MB limit).
    - Agent chat: files uploaded to the Mac with the chat's uploader, then one prompt with the text and
      images inline.
-   - Terminal: files uploaded with the terminal uploader, then their Mac paths (shell-quoted) and the
-     text pasted as a bracketed paste and submitted.
+   - Terminal: files uploaded with the terminal uploader, then the text and their Mac paths
+     (shell-quoted) pasted as one bracketed paste, always followed by Return: an agent CLI running
+     there takes it as its prompt, a shell runs it as a command (`cat '/…/Crash report.pdf'`).
    A job for an offline Mac waits for it ("Sends when it's back"); nothing sends while the app is
    locked or in the background. Jobs older than 7 days are dropped.
 4. **States in the sheet**: signed out, no Mac paired, app never opened, build without the App Group,
@@ -60,7 +63,8 @@ These steps need a person signed in to the Apple Developer account with 2FA:
 ## Verify
 
 - Unit tests: `swift test --filter CmuxMobileShareTests` in `CmuxMobileKit` (inbox, claim, file names,
-  directory, recents, snapshot, share URL).
+  directory, recents, snapshot, share URL, attach and the filled buttons' contrast);
+  `CmuxMobileShellTests/ShareTerminalSendTests` (a terminal share is always submitted).
 - Signer: `python3 ios/tests/test_cnx_review.py SignerTests` (the group only where the profile grants it).
 - The sheet's states without the share sheet (DEBUG): `cmux-dev://share-preview?state=STATE`
   (`single`, `multi`, `text`, `video`, `file`, `chief`, `loading`, `failed-item`, `offline`, `stale`,

@@ -30,6 +30,7 @@ private struct ShareDeliveryOverlay: View {
                                 retry: { deliveries.retry(shown.id) },
                                 dismiss: { withAnimation(.snappy) { deliveries.dismiss(shown.id) } },
                                 open: { deliveries.open(shown.id) })
+                .shareLook(ShareSnapshots.look())
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -91,6 +92,7 @@ final class SharePreview {
         func cancel() { preview?.close() }
         func finish() { preview?.close() }
         func openAppAlone() async -> Bool { preview?.close(); return true }
+        func inbox() async -> ShareInbox? { await ShareSpace.resolved()?.inbox }
     }
 }
 

@@ -67,6 +67,24 @@ public protocol ShareSheetHost: AnyObject {
     func finish()
     /// Opens cmux on its own (sign in, pair a Mac): the extension then goes.
     func openAppAlone() async -> Bool
+    /// The App Group's inbox the share's files go into (nil: this build has none), for the items
+    /// added in the sheet with the attach menu.
+    func inbox() async -> ShareInbox?
+}
+
+/// Something added in the sheet with the attach menu: a photo or video from the Photos picker or a
+/// pasted image (an item provider, as a shared item is), or a file from the Files picker.
+public enum ShareSheetSource {
+    case provider(NSItemProvider)
+    case file(URL)
+}
+
+/// The attach menu's pickers. No camera: an app extension cannot use it (App Extension
+/// Programming Guide, "Some APIs Are Unavailable to App Extensions").
+public enum ShareAttachPicker: String, Identifiable, Sendable {
+    case photos
+    case files
+    public var id: String { rawValue }
 }
 
 @MainActor @Observable
@@ -112,7 +130,11 @@ public final class ShareSheetModel {
     public var selectedID: String?
     public var phase: Phase = .editing
     public private(set) var recents: ShareRecents
+    /// The attach menu's picker on screen (Photos or Files), presented by the sheet.
+    public var picking: ShareAttachPicker?
     @ObservationIgnored public weak var host: ShareSheetHost?
+    /// The reads of items added in the sheet, cancelled with the sheet.
+    @ObservationIgnored private var adding: [Task<Void, Never>] = []
     @ObservationIgnored let now: () -> Date
 
     public init(jobID: UUID = UUID(), snapshot: ShareSnapshot?, availability: Availability? = nil, recents: ShareRecents,
@@ -153,6 +175,52 @@ public final class ShareSheetModel {
 
     public func remove(_ item: ShareSheetItem) {
         items.removeAll { $0.id == item.id }
+    }
+
+    /// How many more items fit (the shared ones and the added ones share ``ShareLimits/maxItems``).
+    public var room: Int { max(0, ShareLimits.maxItems - items.count) }
+    public var isFull: Bool { room == 0 }
+
+    /// Adds what was picked in the sheet after the items already there, as many as fit; each shows
+    /// at once as a placeholder and is copied into the share's folder as a shared item is.
+    @discardableResult public func add(_ sources: [ShareSheetSource]) -> Task<Void, Never>? {
+        let taken: [(ShareSheetSource, ShareSheetItem)] = sources.compactMap { source -> (ShareSheetSource, ShareSheetItem)? in
+            switch source {
+            case .provider(let provider): ShareItemImport.placeholder(for: provider).map { (source, $0) }
+            case .file(let url): (source, ShareItemImport.placeholder(forFile: url))
+            }
+        }
+        .prefix(room)
+        .map { $0 }
+        guard !taken.isEmpty else { return nil }
+        items.append(contentsOf: taken.map(\.1))
+        let job = jobID
+        let task = Task { [weak self] in
+            let inbox = await self?.host?.inbox()
+            for (source, placeholder) in taken {
+                if Task.isCancelled { return }
+                guard let inbox else { self?.update(ShareItemImport.failed(placeholder)); continue }
+                let item: ShareSheetItem = switch source {
+                case .provider(let provider): await ShareItemImport.load(provider, as: placeholder, into: inbox, job: job)
+                case .file(let url): await ShareItemImport.load(fileAt: url, as: placeholder, into: inbox, job: job)
+                }
+                self?.update(item)
+            }
+        }
+        adding.append(task)
+        return task
+    }
+
+    /// Opens the attach menu's picker.
+    public func pick(_ picker: ShareAttachPicker) {
+        guard !isFull, phase != .sending else { return }
+        picking = picker
+    }
+
+    /// The attach menu's Paste Image: the clipboard's images, added.
+    public func pasteImages() {
+        guard !isFull, phase != .sending else { return }
+        add(ShareItemImport.pastedImageProviders().map(ShareSheetSource.provider))
     }
 
     /// Updates an item as its copy goes (the loader's callback).
@@ -223,6 +291,7 @@ public final class ShareSheetModel {
     }
 
     public func cancel() {
+        adding.forEach { $0.cancel() }
         host?.cancel()
     }
 

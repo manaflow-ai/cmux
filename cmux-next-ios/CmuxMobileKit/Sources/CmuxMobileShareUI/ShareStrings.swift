@@ -32,6 +32,12 @@ public enum ShareStrings {
         String(localized: "mobile.share.error.save", defaultValue: "Couldn’t hand this to cmux. Try again.", bundle: .module)
     }
     static var openCmux: String { String(localized: "mobile.share.openCmux", defaultValue: "Open cmux", bundle: .module) }
+    static var attach: String { String(localized: "mobile.share.attach", defaultValue: "Attach", bundle: .module) }
+    static var attachPhotos: String {
+        String(localized: "mobile.share.attach.photos", defaultValue: "Photos & Videos", bundle: .module)
+    }
+    static var attachFiles: String { String(localized: "mobile.share.attach.files", defaultValue: "Files", bundle: .module) }
+    static var pasteImage: String { String(localized: "mobile.share.attach.paste", defaultValue: "Paste Image", bundle: .module) }
     static var removeItem: String { String(localized: "mobile.share.item.remove", defaultValue: "Remove", bundle: .module) }
 
     // States without a destination list.

@@ -72,12 +72,17 @@ enum ShareMedia {
         return AgentAttachment(kind: .image, name: "\(base.isEmpty ? "Photo" : base).\(image.fileExtension)", data: image.data)
     }
 
-    /// What a terminal gets, as its composer's Send with attachments: the files' quoted paths on
-    /// the Mac, then the message (``ComposerSubmit/init(attachmentPaths:text:pressReturn:)``).
+    /// What a terminal gets, then Return (Aziz, 2026-12-21: a share to a terminal is submitted, to
+    /// the agent CLI running there or as the shell's command): the message, then the files' quoted
+    /// paths on the Mac, so a command reads as typed (`cat 'Crash report.pdf'`) and an agent's
+    /// prompt names its files after it.
+    static func terminalSend(paths: [String], text: String) -> (line: String, submit: Bool) {
+        (terminalLine(paths: paths, text: text), true)
+    }
+
     static func terminalLine(paths: [String], text: String) -> String {
         let quoted = paths.map(ComposerSubmit.shellQuoted).joined(separator: " ")
-        if quoted.isEmpty { return text }
-        return text.isEmpty ? quoted + " " : quoted + " " + text
+        return [text.trimmingCharacters(in: .whitespacesAndNewlines), quoted].filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 #endif

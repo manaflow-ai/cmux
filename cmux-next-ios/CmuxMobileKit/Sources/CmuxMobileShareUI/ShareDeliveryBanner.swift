@@ -106,10 +106,7 @@ public struct ShareDeliveryBanner: View {
         switch delivery.phase {
         case .failed:
             Button(ShareStrings.retry, action: retry)
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .buttonStyle(ShareProminentButtonStyle(compact: true))
                 .accessibilityIdentifier("share.delivery.retry")
             closeButton
         case .sent:

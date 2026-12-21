@@ -146,4 +146,6 @@ final class ExtensionShareHost: ShareSheetHost {
     func finish() {
         controller?.close(cancelled: false)
     }
+
+    func inbox() async -> ShareInbox? { space?.inbox }
 }

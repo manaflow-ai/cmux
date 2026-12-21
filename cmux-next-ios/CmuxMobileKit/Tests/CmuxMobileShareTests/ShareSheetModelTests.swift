@@ -152,6 +152,7 @@ private final class RecordingHost: ShareSheetHost {
     func cancel() {}
     func finish() { finished = true }
     func openAppAlone() async -> Bool { true }
+    func inbox() async -> ShareInbox? { nil }
 }
 
 private extension ShareSheetItem {

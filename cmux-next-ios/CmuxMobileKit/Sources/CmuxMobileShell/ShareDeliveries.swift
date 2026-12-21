@@ -23,8 +23,9 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "share")
 ///   ``ChiefSession/send(_:asksForAlerts:)``, whose outbox waits for the Mac and resends.
 /// - An agent's chat: its files uploaded to the Mac first (the bar shows their bytes), then one
 ///   prompt with the photos inline and the files by their paths on the Mac.
-/// - A terminal: every item uploaded to the tab's folder, then their quoted paths and the message
-///   as one bracketed paste, with Return when there is a message.
+/// - A terminal: every item uploaded to the tab's folder, then the message and their quoted paths
+///   as one bracketed paste, always followed by Return: an agent CLI there takes it as a prompt, a
+///   shell runs it.
 ///
 /// One share is sent at a time, in the order they came. A share whose Mac is offline waits
 /// (``ShareDelivery/Phase/waiting(mac:)``) and goes when its Mac comes back; a failed one stays
@@ -338,9 +339,9 @@ public final class ShareDeliveries {
             done += item.byteCount
         }
         set(job.id, .sending)
-        let line = ShareMedia.terminalLine(paths: paths, text: job.text)
+        let send = ShareMedia.terminalSend(paths: paths, text: job.text)
         do {
-            try await live.pasteIntoTerminal(tabID: tabID, macID: macID, text: line, submit: !job.text.isEmpty)
+            try await live.pasteIntoTerminal(tabID: tabID, macID: macID, text: send.line, submit: send.submit)
             return .sent
         } catch let failure as LiveCoordinator.TerminalPasteFailure {
             switch failure.reason {

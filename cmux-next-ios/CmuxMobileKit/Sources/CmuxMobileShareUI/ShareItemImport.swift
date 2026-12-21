@@ -45,38 +45,81 @@ public enum ShareItemImport {
 
     /// The providers that are items (photos, videos, files), with a placeholder for each.
     public static func placeholders(for providers: [NSItemProvider]) -> [(NSItemProvider, ShareSheetItem)] {
-        providers.prefix(ShareLimits.maxItems).compactMap { provider in
-            guard let kind = kind(of: provider.registeredTypeIdentifiers) else { return nil }
-            let name = provider.suggestedName ?? defaultName(kind)
-            return (provider, ShareSheetItem(kind: kind, name: name, uti: bestType(of: provider, kind: kind)?.identifier ?? "public.data"))
-        }
+        providers.prefix(ShareLimits.maxItems).compactMap { provider in placeholder(for: provider).map { (provider, $0) } }
+    }
+
+    /// The placeholder for one provider that is an item (nil: text or a link, the message's).
+    public static func placeholder(for provider: NSItemProvider) -> ShareSheetItem? {
+        guard let kind = kind(of: provider.registeredTypeIdentifiers) else { return nil }
+        let name = provider.suggestedName ?? defaultName(kind)
+        return ShareSheetItem(kind: kind, name: name, uti: bestType(of: provider, kind: kind)?.identifier ?? "public.data")
     }
 
     /// Copies `provider`'s item into the share's folder and returns it ready (or failed).
     public static func load(_ provider: NSItemProvider, as placeholder: ShareSheetItem, into inbox: ShareInbox,
                             job: UUID) async -> ShareSheetItem {
-        var item = placeholder
         do {
-            let (file, type, name) = try await copy(provider, kind: item.kind, into: inbox, job: job)
-            let url = inbox.folder(job).appendingPathComponent(file)
-            item.file = file
-            item.uti = type.identifier
-            item.name = name
-            item.byteCount = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            switch item.kind {
-            case .image:
-                item.thumbnail = imageThumbnail(url)
-            case .video:
-                let (thumb, duration) = await videoThumbnail(url)
-                item.thumbnail = thumb
-                item.duration = duration
-            case .file:
-                item.thumbnail = await fileThumbnail(url)
-            }
-            item.state = .ready
+            let (file, type, name) = try await copy(provider, kind: placeholder.kind, into: inbox, job: job)
+            return await ready(placeholder, file: file, type: type, name: name, inbox: inbox, job: job)
         } catch {
-            item.state = .failed(ShareStrings.couldNotRead(item.name))
+            return failed(placeholder)
         }
+    }
+
+    /// A file picked in the sheet (the attach menu's Files): its kind from its type, so a photo
+    /// from Files is a photo tile as a shared one is.
+    public static func placeholder(forFile url: URL) -> ShareSheetItem {
+        let type = UTType(filenameExtension: url.pathExtension) ?? .data
+        let kind: ShareJob.Item.Kind = type.conforms(to: .image) ? .image
+            : type.conforms(to: .movie) || type.conforms(to: .audiovisualContent) ? .video : .file
+        return ShareSheetItem(kind: kind, name: url.lastPathComponent, uti: type.identifier)
+    }
+
+    /// Copies a picked file (security scoped, as the Files picker hands it) into the share's folder.
+    public static func load(fileAt url: URL, as placeholder: ShareSheetItem, into inbox: ShareInbox,
+                            job: UUID) async -> ShareSheetItem {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let file = try inbox.adopt(url, named: url.lastPathComponent, into: job)
+            let type = UTType(filenameExtension: url.pathExtension) ?? .data
+            return await ready(placeholder, file: file, type: type, name: url.lastPathComponent, inbox: inbox, job: job)
+        } catch {
+            return failed(placeholder)
+        }
+    }
+
+    /// The image providers on the clipboard (the attach menu's Paste Image). Reading them is what
+    /// asks the person to allow the paste, so this runs on the tap, never while drawing.
+    public static func pastedImageProviders(_ pasteboard: UIPasteboard = .general) -> [NSItemProvider] {
+        pasteboard.itemProviders.filter { kind(of: $0.registeredTypeIdentifiers) == .image }
+    }
+
+    static func ready(_ placeholder: ShareSheetItem, file: String, type: UTType, name: String, inbox: ShareInbox,
+                      job: UUID) async -> ShareSheetItem {
+        var item = placeholder
+        let url = inbox.folder(job).appendingPathComponent(file)
+        item.file = file
+        item.uti = type.identifier
+        item.name = name
+        item.byteCount = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        switch item.kind {
+        case .image:
+            item.thumbnail = imageThumbnail(url)
+        case .video:
+            let (thumb, duration) = await videoThumbnail(url)
+            item.thumbnail = thumb
+            item.duration = duration
+        case .file:
+            item.thumbnail = await fileThumbnail(url)
+        }
+        item.state = .ready
+        return item
+    }
+
+    static func failed(_ placeholder: ShareSheetItem) -> ShareSheetItem {
+        var item = placeholder
+        item.state = .failed(ShareStrings.couldNotRead(item.name))
         return item
     }
 

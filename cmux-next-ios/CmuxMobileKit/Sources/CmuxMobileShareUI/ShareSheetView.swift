@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxMobileShare
 import CmuxSpinner
+import PhotosUI
 import SwiftUI
 
 /// The Share extension's sheet: what was shared, an optional message, and where it goes (Chief,
@@ -30,12 +31,31 @@ public struct ShareSheetView: View {
         }
         // The app's accent on every check and dot, as the send button has it.
         .tint(ShareLook(model.snapshot.look).accent)
+        .shareLook(model.snapshot.look)
         // The composer stays under every page: a workspace's chats as much as the first list.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.availability == .ready, model.phase != .handedOff(opened: false) {
                 ShareComposerCard(model: model, focused: $messageFocused)
             }
         }
+        // The attach menu's pickers: what is picked joins the shared items.
+        .sheet(isPresented: picking(.photos)) {
+            SharePhotoPicker(limit: model.room) { providers in
+                model.picking = nil
+                model.add(providers.map(ShareSheetSource.provider))
+            }
+            .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: picking(.files), allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            model.add(urls.map(ShareSheetSource.file))
+        }
+    }
+
+    private func picking(_ picker: ShareAttachPicker) -> Binding<Bool> {
+        Binding(get: { model.picking == picker }, set: { shown in
+            if shown { model.picking = picker } else if model.picking == picker { model.picking = nil }
+        })
     }
 
     @ViewBuilder private var content: some View {
@@ -138,9 +158,12 @@ struct ShareComposerCard: View {
             .accessibilityIdentifier("share.failure")
     }
 
-    /// Where it goes (a tap puts the keyboard away so the list shows) and send.
+    /// Attach, where it goes (a tap puts the keyboard away so the list shows) and send.
     private var bottomRow: some View {
         HStack(spacing: 2) {
+            ShareAttachMenu(model: model, full: model.isFull, sending: model.phase == .sending,
+                            canPaste: UIPasteboard.general.hasImages)
+                .equatable()
             Button { focused.wrappedValue = false } label: {
                 HStack(spacing: 6) {
                     if let selected = model.selected {
@@ -160,7 +183,7 @@ struct ShareComposerCard: View {
             Spacer(minLength: 0)
             sendButton
         }
-        .padding(.leading, 8)
+        .padding(.leading, 2)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
     }
@@ -209,20 +232,26 @@ public enum ShareComposerMetrics {
     public static let fileChipHeight: CGFloat = 60
 }
 
-/// The app's accent (written into the snapshot by the app), else the system's; and the
-/// composer's quiet fill (`cmuxMobileFill`).
+/// The app's accent (written into the snapshot by the app), else the app's default, neutral one
+/// (black on light, white on dark); what goes on it; and the composer's quiet fill (`cmuxMobileFill`).
+/// Every filled button takes both, so its words read on any accent (white words on the white
+/// dark-mode accent were invisible, Aziz 2026-12-21).
 struct ShareLook {
     let accent: Color
     let onAccent: Color
 
+    static let neutral = Color(.label)
+    static let onNeutral = Color(.systemBackground)
+
     init(_ look: ShareSnapshot.Look?) {
-        guard let look else {
-            accent = .accentColor
-            onAccent = .white
-            return
+        if let look, let accent = Self.dynamic(light: look.accentLight, dark: look.accentDark),
+           let onAccent = Self.dynamic(light: look.onAccentLight, dark: look.onAccentDark) {
+            self.accent = accent
+            self.onAccent = onAccent
+        } else {
+            accent = Self.neutral
+            onAccent = Self.onNeutral
         }
-        accent = Self.dynamic(light: look.accentLight, dark: look.accentDark) ?? .accentColor
-        onAccent = Self.dynamic(light: look.onAccentLight, dark: look.onAccentDark) ?? .white
     }
 
     static let fill = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
@@ -238,6 +267,36 @@ struct ShareLook {
         guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
         return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
                        blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var shareLook = ShareLook(nil)
+}
+
+public extension View {
+    /// The look the sheet's and the delivery banner's filled buttons take (the app's accent).
+    func shareLook(_ look: ShareSnapshot.Look?) -> some View {
+        environment(\.shareLook, ShareLook(look))
+    }
+}
+
+/// A filled capsule in the app's accent with its words in the color made for it
+/// (``ShareLook/onAccent``), never the system's white.
+struct ShareProminentButtonStyle: ButtonStyle {
+    var compact = false
+    @Environment(\.shareLook) private var look
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(compact ? .subheadline.weight(.semibold) : .body.weight(.semibold))
+            .foregroundStyle(look.onAccent)
+            .padding(.horizontal, compact ? 12 : 24)
+            .padding(.vertical, compact ? 6 : 12)
+            .background(look.accent, in: Capsule())
+            .opacity(configuration.isPressed ? 0.75 : enabled ? 1 : 0.4)
+            .contentShape(Capsule())
     }
 }
 
@@ -787,6 +846,87 @@ public struct ShareChiefMonogram: View {
     }
 }
 
+/// The composer's attach menu (`InlineComposerMenus.attachMenu`): Photos & Videos, Files, and Paste
+/// Image while the clipboard holds one; no Camera, which an app extension cannot use. Its own view
+/// of plain values compared by ``==`` (the model by identity; its body reads none of the model's
+/// state), so a letter typed in the message re-runs the card and leaves an open menu as it is
+/// (cmux-next-ios/CLAUDE.md, "Menus that hold still").
+struct ShareAttachMenu: View, Equatable {
+    let model: ShareSheetModel
+    let full: Bool
+    let sending: Bool
+    let canPaste: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.full == rhs.full && lhs.sending == rhs.sending && lhs.canPaste == rhs.canPaste
+    }
+
+    var body: some View {
+        Menu {
+            #if DEBUG
+            let _ = ShareMenuBuilds.count += 1
+            #endif
+            Button(ShareStrings.attachPhotos, systemImage: "photo.on.rectangle") { model.pick(.photos) }
+                .accessibilityIdentifier("share.attach.photos")
+            Button(ShareStrings.attachFiles, systemImage: "folder") { model.pick(.files) }
+                .accessibilityIdentifier("share.attach.files")
+            if canPaste {
+                Button(ShareStrings.pasteImage, systemImage: "doc.on.clipboard") { model.pasteImages() }
+                    .accessibilityIdentifier("share.attach.paste")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color(.secondaryLabel))
+                .frame(width: ShareComposerMetrics.target, height: ShareComposerMetrics.target)
+                .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .disabled(full || sending)
+        .accessibilityLabel(ShareStrings.attach)
+        .accessibilityIdentifier("share.attach")
+    }
+}
+
+#if DEBUG
+/// How many times the attach menu's rows were built (a test types into the card and expects none).
+@MainActor enum ShareMenuBuilds {
+    static var count = 0
+}
+#endif
+
+/// The system photo picker (it runs out of process: no Photos permission, and it works inside the
+/// Share extension), handing back each pick's item provider so it loads as a shared photo does.
+struct SharePhotoPicker: UIViewControllerRepresentable {
+    let limit: Int
+    let done: ([NSItemProvider]) -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .any(of: [.images, .videos])
+        configuration.selectionLimit = max(1, limit)
+        configuration.selection = .ordered
+        // The original (HEIC, MOV), not a JPEG or H.264 copy made first.
+        configuration.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: PHPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    @MainActor final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let done: ([NSItemProvider]) -> Void
+        init(done: @escaping ([NSItemProvider]) -> Void) { self.done = done }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            done(results.map(\.itemProvider))
+        }
+    }
+}
+
 struct ShareEmptyState: View {
     let symbol: String
     let title: String
@@ -801,10 +941,9 @@ struct ShareEmptyState: View {
             Text(title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
             Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button(action: perform) {
-                Text(action).font(.body.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 4)
+                Text(action)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(ShareProminentButtonStyle())
             .padding(.top, 6)
             .accessibilityIdentifier("share.emptyAction")
             Spacer()
