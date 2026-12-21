@@ -44,6 +44,31 @@ pub type AddTabsToTabGroupResult = T::TabGroupOutcome;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiDescribeRequest {
+    pub method: String,
+}
+
+#[rustfmt::skip]
+pub type ApiDescribeResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiListRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiListResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiLlmsRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiLlmsResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApplyLayoutRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub cols: Optional<u16>,
@@ -514,7 +539,7 @@ pub struct CloseTabsRequest {
 pub type CloseTabsResult = T::JsonValue;
 
 #[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CloseTerminalRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub expected_generation: Optional<String>,
@@ -524,7 +549,10 @@ pub struct CloseTerminalRequest {
     pub mutation_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub origin: Optional<String>,
-    pub terminal_id: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub tab: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub terminal_incarnation: Optional<String>,
 }
@@ -1831,6 +1859,14 @@ pub struct DeleteWorkspaceGroupRequest {
 pub type DeleteWorkspaceGroupResult = T::JsonValue;
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DescribeApiRequest {
+}
+
+#[rustfmt::skip]
+pub type DescribeApiResult = T::JsonValue;
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DetachAttachedViewRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -2308,6 +2344,8 @@ pub type ListWorkspaceGroupsResult = T::JsonValue;
 pub struct ListWorkspacesRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub after: Optional<u64>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub have: Optional<T::ListWorkspacesHave>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub known: Optional<T::ListWorkspacesKnown>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -3494,9 +3532,12 @@ pub struct ResizeSurfaceRequest {
 }
 
 #[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ResolveTerminalRequest {
-    pub terminal_id: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub tab: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
 }
 
 #[rustfmt::skip]
@@ -3616,7 +3657,7 @@ pub struct SendRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub flow: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
-    pub key: Optional<String>,
+    pub input_id: Optional<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub paste: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -3632,6 +3673,8 @@ pub struct SendRequest {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SendResult {
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub duplicate: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub queued: Option<bool>,
 }
@@ -4030,6 +4073,20 @@ pub struct SetWindowTitleRequest {
 
 #[rustfmt::skip]
 pub type SetWindowTitleResult = T::EmptyResult;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SetWorkspaceLabelRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub key: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub label: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub workspace: Optional<T::Id>,
+}
+
+#[rustfmt::skip]
+pub type SetWorkspaceLabelResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -4699,6 +4756,18 @@ impl CmuxClient {
         self.execute(&ADD_TABS_TO_TAB_GROUP_METADATA, &request)
     }
 
+    pub fn api_describe(&mut self, request: ApiDescribeRequest) -> Result<ApiDescribeResult> {
+        self.execute(&API_DESCRIBE_METADATA, &request)
+    }
+
+    pub fn api_list(&mut self, request: ApiListRequest) -> Result<ApiListResult> {
+        self.execute(&API_LIST_METADATA, &request)
+    }
+
+    pub fn api_llms(&mut self, request: ApiLlmsRequest) -> Result<ApiLlmsResult> {
+        self.execute(&API_LLMS_METADATA, &request)
+    }
+
     pub fn apply_layout(&mut self, request: ApplyLayoutRequest) -> Result<T::ApplyLayoutResult> {
         self.execute(&APPLY_LAYOUT_METADATA, &request)
     }
@@ -4905,6 +4974,10 @@ impl CmuxClient {
     }
 
     pub fn close_terminal(&mut self, request: CloseTerminalRequest) -> Result<T::CloseTerminalResult> {
+        if !request.tab.is_missing() {
+            self.require_protocol_field("close-terminal", 12)?;
+            self.require_capability_field("close-terminal", "terminal-by-tab-v1")?;
+        }
         self.execute(&CLOSE_TERMINAL_METADATA, &request)
     }
 
@@ -5282,6 +5355,10 @@ impl CmuxClient {
         self.execute(&DELETE_WORKSPACE_GROUP_METADATA, &request)
     }
 
+    pub fn describe_api(&mut self, request: DescribeApiRequest) -> Result<DescribeApiResult> {
+        self.execute(&DESCRIBE_API_METADATA, &request)
+    }
+
     pub fn detach_attached_view(&mut self, request: DetachAttachedViewRequest) -> Result<DetachAttachedViewResult> {
         if !request.view.is_missing() {
             self.require_protocol_field("detach-attached-view", 12)?;
@@ -5468,6 +5545,10 @@ impl CmuxClient {
         if !request.after.is_missing() {
             self.require_protocol_field("list-workspaces", 12)?;
             self.require_capability_field("list-workspaces", "list-workspaces-page-v1")?;
+        }
+        if !request.have.is_missing() {
+            self.require_protocol_field("list-workspaces", 12)?;
+            self.require_capability_field("list-workspaces", "list-workspaces-have-v1")?;
         }
         if !request.known.is_missing() {
             self.require_protocol_field("list-workspaces", 12)?;
@@ -6058,6 +6139,10 @@ impl CmuxClient {
     }
 
     pub fn resolve_terminal(&mut self, request: ResolveTerminalRequest) -> Result<T::ResolveTerminalResult> {
+        if !request.tab.is_missing() {
+            self.require_protocol_field("resolve-terminal", 12)?;
+            self.require_capability_field("resolve-terminal", "terminal-by-tab-v1")?;
+        }
         self.execute(&RESOLVE_TERMINAL_METADATA, &request)
     }
 
@@ -6103,8 +6188,8 @@ impl CmuxClient {
         if !request.expect_foreground.is_missing() {
             self.require_capability_field("send", "send-expect-foreground-v1")?;
         }
-        if !request.key.is_missing() {
-            self.require_capability_field("send", "send-key-v1")?;
+        if !request.input_id.is_missing() {
+            self.require_capability_field("send", "send-input-id-v1")?;
         }
         if request.paste.is_some() {
             self.require_protocol_field("send", 7)?;
@@ -6328,6 +6413,10 @@ impl CmuxClient {
 
     pub fn set_window_title(&mut self, request: SetWindowTitleRequest) -> Result<SetWindowTitleResult> {
         self.execute(&SET_WINDOW_TITLE_METADATA, &request)
+    }
+
+    pub fn set_workspace_label(&mut self, request: SetWorkspaceLabelRequest) -> Result<SetWorkspaceLabelResult> {
+        self.execute(&SET_WORKSPACE_LABEL_METADATA, &request)
     }
 
     pub fn set_workspace_metadata(&mut self, request: SetWorkspaceMetadataRequest) -> Result<SetWorkspaceMetadataResult> {

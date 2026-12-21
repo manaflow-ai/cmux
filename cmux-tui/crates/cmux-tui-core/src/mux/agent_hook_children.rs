@@ -145,7 +145,7 @@ impl Mux {
         terminal_id: &TerminalPublicId,
         kind: &str,
         sequence: u64,
-        notification: Option<&(String, String, NotificationLevel)>,
+        notification: Option<&agent_types::AgentHookNotification>,
     ) -> FinishGate {
         let mut children = self.agent_hook_children.lock().unwrap_or_else(|e| e.into_inner());
         match kind {
@@ -170,14 +170,18 @@ impl Mux {
                 FinishGate::Notify
             }
             "agent.turn.completed" => {
-                let (Some(entry), Some((title, body, level))) =
+                let (Some(entry), Some(notice)) =
                     (children.get_mut(terminal_id).filter(|e| !e.running.is_empty()), notification)
                 else {
                     return FinishGate::Notify;
                 };
                 entry.running.values_mut().for_each(|background| *background = true);
-                let (title, body, level) = (title.clone(), body.clone(), *level);
-                entry.held = Some(HeldFinish { sequence, title, body, level });
+                entry.held = Some(HeldFinish {
+                    sequence,
+                    title: notice.title.clone(),
+                    body: notice.body.clone(),
+                    level: notice.level,
+                });
                 FinishGate::Hold
             }
             _ => FinishGate::Notify,

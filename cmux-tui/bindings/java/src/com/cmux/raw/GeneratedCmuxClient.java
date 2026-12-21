@@ -29,6 +29,21 @@ public abstract class GeneratedCmuxClient {
         return TabGroupOutcome.fromWire(result);
     }
 
+    public final Object apiDescribe(ApiDescribeRequest request) throws CmuxException {
+        Object result = execute(Commands.API_DESCRIBE, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
+    public final Object apiList() throws CmuxException {
+        Object result = execute(Commands.API_LIST, Map.of());
+        return Wire.immutableJson(result);
+    }
+
+    public final Object apiLlms() throws CmuxException {
+        Object result = execute(Commands.API_LLMS, Map.of());
+        return Wire.immutableJson(result);
+    }
+
     public final ApplyLayoutResult applyLayout(ApplyLayoutRequest request) throws CmuxException {
         Object result = execute(Commands.APPLY_LAYOUT, request.toWire());
         return ApplyLayoutResult.fromWire(result);
@@ -570,6 +585,11 @@ public abstract class GeneratedCmuxClient {
 
     public final Object deleteWorkspaceGroup(DeleteWorkspaceGroupRequest request) throws CmuxException {
         Object result = execute(Commands.DELETE_WORKSPACE_GROUP, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
+    public final Object describeApi() throws CmuxException {
+        Object result = execute(Commands.DESCRIBE_API, Map.of());
         return Wire.immutableJson(result);
     }
 
@@ -1379,6 +1399,11 @@ public abstract class GeneratedCmuxClient {
     public final EmptyResult setWindowTitle(SetWindowTitleRequest request) throws CmuxException {
         Object result = execute(Commands.SET_WINDOW_TITLE, request.toWire());
         return EmptyResult.fromWire(result);
+    }
+
+    public final Object setWorkspaceLabel(SetWorkspaceLabelRequest request) throws CmuxException {
+        Object result = execute(Commands.SET_WORKSPACE_LABEL, request.toWire());
+        return Wire.immutableJson(result);
     }
 
     public final Object setWorkspaceMetadata(SetWorkspaceMetadataRequest request) throws CmuxException {

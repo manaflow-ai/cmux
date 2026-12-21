@@ -201,6 +201,15 @@ if [[ "$cmd" != list ]]; then
   name="${1:-}"; [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "NAME must be lower case letters, digits and dashes"
   shift
 fi
+# A warm slot whose app sits on another volume (an AWS Mac's /Volumes/ephemeral0) keeps its copy under the slot's own
+# side root (loop.py side_root: ~/Library/Caches/cmux-warm/slot-X/side-root), and a call without CMUX_SIDE_ROOT
+# answered "no side instance warm-b" (2026-12-16). With no root given and no copy of that name in the default root,
+# a slot's side root that holds it is the root.
+if [[ -z "${CMUX_SIDE_ROOT:-}" && -n "$name" && ! -e "$root/$name/.side-instance" ]]; then
+  for slot_root in "$HOME"/Library/Caches/cmux-warm/slot-*/side-root; do
+    if [[ -f "$slot_root/$name/.side-instance" ]]; then root="$(cd "$slot_root" && pwd -P)"; break; fi
+  done
+fi
 dir="$root/$name"
 marker="$dir/.side-instance"
 
@@ -261,6 +270,11 @@ cli_env() {
   local tag
   tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
   if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
+  # A --neutral-shell copy is under capture (a look, a readback): its CLI says so too, so a prompt it sends names no
+  # machine (acpmux cli/sender.rs under_capture) and the transcript shows no "via CLI on <worker>" in the shots.
+  local capture
+  capture="$("$buddy" -c "Print :LSEnvironment:CMUX_CAPTURE_SHELL_HOME" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$capture" ]]; then printf 'export CMUX_CAPTURE_SHELL_HOME=%q\n' "$capture"; else echo "unset CMUX_CAPTURE_SHELL_HOME"; fi
   # --fresh: the copy's daemons run with HOME=NAME/home (their sockets are scoped by it), while the app keeps its
   # acpmux home under the account's (Swift reads the account's home, never HOME): the CLI gets both.
   if grep -qx 'fresh=1' "$marker"; then
@@ -340,6 +354,13 @@ copy_pids() {
     sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
     if (pid ~ /^[0-9]+$/ && index($0, ENVIRON["CMUX_COPY_PREFIX"]) == 1) print pid
   }'
+}
+pids_alive() {
+  local p
+  for p in "$@"; do
+    if kill -0 "$p" 2>/dev/null; then return 0; fi
+  done
+  return 1
 }
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
@@ -1230,12 +1251,31 @@ PY
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
+    term_s="${SIDE_INSTANCE_STOP_TERM_SECONDS:-8}"
+    [[ "$term_s" =~ ^[1-9][0-9]*$ ]] || term_s=8
+    helper_term_s="${SIDE_INSTANCE_STOP_HELPER_TERM_SECONDS:-5}"
+    [[ "$helper_term_s" =~ ^[1-9][0-9]*$ ]] || helper_term_s=5
+    kill_s="${SIDE_INSTANCE_STOP_KILL_SECONDS:-5}"
+    [[ "$kill_s" =~ ^[1-9][0-9]*$ ]] || kill_s=5
+    term_ticks=$((term_s * 10))
+    helper_ticks=$((helper_term_s * 10))
+    kill_ticks=$((kill_s * 10))
     if running; then
       recorded="$(pid_of)"
       side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
-      for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
-      kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"
+      for (( _i = 0; _i < term_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        # A wedged copy (frozen main thread / modal sheet) ignores TERM indefinitely: escalate to KILL
+        # after the grace period (running proved the pid is still this copy's own executable, never a
+        # reused pid). Before, stop waited 30 s and died without KILL, leaving the wedged copy alive.
+        ( trap '' PIPE; echo "side-instance: $name: pid $recorded ignored TERM for ${term_s} s, sending KILL" >&2 ) || true
+        kill -KILL "$recorded" 2>/dev/null || true
+        for (( _i = 0; _i < kill_ticks; _i++ )); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.1; done
+      fi
+      if kill -0 "$recorded" 2>/dev/null && running; then
+        die "$name (pid $recorded) is still running after KILL"
+      fi
     fi
     rm -f "$dir/pid"
     park_stop
@@ -1244,16 +1284,19 @@ PY
     if [[ -n "$left" ]]; then
       # shellcheck disable=SC2086 # one pid per word
       kill -TERM $left 2>/dev/null || true
-      for _ in $(seq 1 75); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
-      # A helper that ignores TERM for 15 s gets KILL: copy_pids matches only executables inside this
+      # Poll kill -0 on the known pids (zero forks per tick), then re-scan copy_pids once they exit.
+      # shellcheck disable=SC2086 # one pid per word
+      for (( _i = 0; _i < helper_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
+      # A helper that ignores TERM gets KILL: copy_pids matches only executables inside this
       # copy's own bundle, so nothing else can be hit. Before, stop died here and hot-verify marked a
       # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
       left="$(copy_pids)"
       if [[ -n "$left" ]]; then
-        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2 ) || true
+        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for ${helper_term_s} s, sending KILL: $(echo $left)" >&2 ) || true
         # shellcheck disable=SC2086 # one pid per word
         kill -KILL $left 2>/dev/null || true
-        for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
+        # shellcheck disable=SC2086 # one pid per word
+        for (( _i = 0; _i < kill_ticks; _i++ )); do pids_alive $left || break; /bin/sleep 0.1; done
       fi
       if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run after KILL: $(copy_pids | tr '\n' ' ')"; fi
     fi
@@ -1320,6 +1363,13 @@ PY
         [[ -n "$new" ]] && break
         /bin/sleep 0.5
       done
+      if [[ -z "$new" && "$cmd" == open-settings ]]; then
+        # Settings opens as a tab of the main window by default ("Open Settings in: Tab"), so no window appears: the
+        # old fallback shot whatever other window it found (a hidden or half-drawn one) and the PNG came out blank
+        # (2026-12-16, a leased slot). Settings is then the main window's.
+        sleep 1
+        new="$(python3 -I "$sw" "$sock" list | awk '$2 == "main" && $3 == "visible" && $1 > 0 {id=$1} END {print id}')"
+      fi
       if [[ -z "$new" ]]; then
         # Already open (a second run): the action raised it again, so shoot the newest visible window that is not main.
         new="$(python3 -I "$sw" "$sock" list | awk -v pal="$([[ "$cmd" == open-palette ]] && echo 1 || echo 0)" '$3 == "visible" && $2 != "main" && $1 > 0 && ($2 == "panel") == (pal == 1) {id=$1} END {print id}')"

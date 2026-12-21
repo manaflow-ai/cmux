@@ -118,6 +118,7 @@ import { sentPasteJoin } from "../agent-session/acpmux/conversation/sentPasteJoi
 import { sentMessageLook } from "../agent-session/acpmux/conversation/sentMessageLook.experiment";
 import { readingLook } from "../agent-session/acpmux/readingLook.experiment";
 import { highContrastLook } from "../agent-session/acpmux/highContrastLook.experiment";
+import { transcriptColorLook } from "../agent-session/acpmux/transcriptColor.experiment";
 import { contextRingLook } from "../agent-session/acpmux/contextRingLook.experiment";
 import { shortcutKeycaps } from "../agent-session/acpmux/shortcutKeycaps.experiment";
 import { glassToolbarLook } from "../agent-session/acpmux/header/glassToolbar.experiment";
@@ -279,6 +280,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
   sentMessageLook,
   readingLook,
   highContrastLook,
+  transcriptColorLook,
   contextRingLook,
   contextRingMotion,
   planUsageLook,

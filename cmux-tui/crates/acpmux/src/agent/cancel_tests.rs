@@ -4,6 +4,7 @@ use serde_json::json;
 
 fn pending() -> Arc<Mutex<Pending>> {
     Arc::new(Mutex::new(Pending {
+        prompt: None,
         map: HashMap::new(),
         orphans: Default::default(),
         cancelled: Default::default(),
@@ -99,4 +100,20 @@ async fn a_cancelled_request_within_forgets_its_entry_and_tells_the_agent() {
     assert_eq!(cancels.len(), 1, "{cancels:?}");
     agent.kill().await;
     let _ = std::fs::remove_dir_all(&hold);
+}
+
+/// A prompt's answer nobody waits for (its turn was settled `outcome_unknown`) goes to the
+/// claimer of one; other unwaited answers are still kept by id.
+#[tokio::test]
+async fn an_unwaited_prompt_answer_reaches_its_claimer() {
+    let pending = pending();
+    let (tx, rx) = oneshot::channel();
+    let mut p = pending.lock().await;
+    p.orphans.claim(tx);
+    p.orphans.push(&Value::from(1), Ok(json!({"other": true})));
+    assert_eq!(p.orphans.len(), 1, "no stopReason: kept by id");
+    p.orphans.push(&Value::from(2), Ok(json!({"stopReason": "end_turn"})));
+    assert_eq!(p.orphans.len(), 1, "the claimed answer is not kept too");
+    drop(p);
+    assert_eq!(rx.await.unwrap()["stopReason"], "end_turn");
 }

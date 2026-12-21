@@ -44,7 +44,7 @@ def validate(env, read=get, ls_remote=None):
     ref = env["GITHUB_REF"]
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF_PROTECTED"] == "true"
-            and (ref == "refs/heads/main" or ref.startswith("refs/heads/rc/"))
+            and (ref in ("refs/heads/main", "refs/heads/feat-cmux-next") or ref.startswith("refs/heads/rc/"))
             and env["GITHUB_WORKFLOW_REF"] == f"{REPO}/.github/workflows/release.yml@{ref}",
             "expected a protected release preparation")
     require(re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", tag) and re.fullmatch("[0-9a-f]{40}", sha)
@@ -138,7 +138,7 @@ guard let raw = Data(base64Encoded: args[2]) else { exit(1) }
 let key = try Curve25519.Signing.PublicKey(rawRepresentation: raw)
 let bytes = try Data(contentsOf: URL(fileURLWithPath: args[1]), options: .mappedIfSafe)
 guard let sig = Data(base64Encoded: args[3]), key.isValidSignature(sig, for: bytes) else { exit(1) }
-""", text=True, check=True, timeout=120, env={k: v for k, v in env.items() if k != "GH_TOKEN"})
+""", text=True, check=True, timeout=120, env={k: v for k, v in env.items() if k not in ("GH_TOKEN", "GH_APP_TOKEN")})
     record["verified_at"] = int(time.time())
     start = time.monotonic()
     if record["draft"]:

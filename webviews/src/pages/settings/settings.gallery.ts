@@ -184,6 +184,22 @@ const host: Partial<HostLists> = {
         dismissed: false,
       },
       {
+        // Another cmux build on this Mac (`cmux import --from KEY` dry run): Import adds, Replace asks first.
+        id: "cmux.install.com.cmuxterm.app.nightly",
+        kind: "cmuxInstall",
+        title: "cmux NIGHTLY",
+        facts: "12 new · 3 different",
+        benefit:
+          "Your settings, keybindings, themes and setup from cmux NIGHTLY come over. Values you already set here are kept.",
+        state: "ready",
+        primary: { action: "start", title: "Import" },
+        secondary: [
+          { action: "replace", title: "Replace Differing…" },
+          { action: "dismiss", title: "Not Now" },
+        ],
+        dismissed: false,
+      },
+      {
         id: "agents.claudeCode",
         kind: "claudeCode",
         title: "Claude Code",
@@ -362,6 +378,11 @@ export const heightChangingVariants: Record<string, SettingsPageVariant> = {
 };
 
 const variants: Record<string, SettingsPageVariant> = {
+  "work-style-terminals": variant("general", {
+    focus: "tabs.newTabTemplate",
+    options: { values: { "tabs.newTabTemplate": "terminal" } },
+    note: "Workflow > Work style set to Terminals: Cmd-T and Cmd-N open a terminal, not the New Tab page.",
+  }),
   "model-picker-placement-inherited": variant("chat", {
     focus: "agentPane.display.harnessPlacement",
     host: { ...host, harness_placement: "left" },

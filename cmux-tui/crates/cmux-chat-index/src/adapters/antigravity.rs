@@ -6,8 +6,8 @@
 //! conversations (`nesting_depth > 0`) belong to their parent. Times are RFC 3339 text with a
 //! space (`2026-10-01 10:00:00.123456+00:00`).
 //!
-//! Listing only: the app has no supported way to take a message from another program, and no
-//! transcript this index reads, so a row opens read only.
+//! Resumable through acpmux adopt: adopting a Desktop conversation clones its SQLite database
+//! and `brain/<id>` directory into the Antigravity CLI store without modifying Desktop's store.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
@@ -111,7 +111,7 @@ fn query(conn: &Connection, db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             source_path: db.to_path_buf(),
             originator: None,
             archived: false,
-            resume: Resume::ReadOnly,
+            resume: Resume::Adopt,
         });
     }
     Ok(entries)

@@ -284,6 +284,13 @@ Five everyday commands, three groups for the rest:
 | `daemon restart` | Stop and start the daemon, keeping hosted sessions so they resume after startup. |
 | `daemon shutdown [--end-agents]` (also `daemon stop`) | Stop the daemon; the user sessions' hosted agents keep running for the next daemon (a restart or an update), as with SIGTERM. `--end-agents` also ends every agent host it owns, exits 0 only when none is left, and names any host that survives SIGKILL. `--keep-agents` is accepted and changes nothing (a plain stop of builds before 2026-10-15 ended the agents). |
 
+A plain agent send (CLI or MCP) defaults to `result` (action). For an unrelated idle chat,
+the inbox holds it for the next turn with a 15-minute deadline. Explicit `fyi` messages
+have a 60-minute deadline. A host pressure warning changes neither the class nor its deadline.
+Use `--within` to shorten the deadline, or `question` or `block` to wake the chat right away.
+An agent's `--wait` send defaults to `question`. The session that started the chat or gave
+it its first work sends a prompt directly.
+
 The older flat spellings (`acpmux kill NAME`, `acpmux status`) still work but are hidden from
 help, as do the old names for machines: `acpmux host` (and `hosts`, `peer`), `host place`
 (now `machine pick`), `host vm-host` (now `machine dedicated`) and the `--host` flag (now
@@ -1769,10 +1776,11 @@ ACP agent: `initialize`, `session/new`, `session/load`, `session/list`, `session
 `session/set_config_option`, `session/close`, `session/delete`. Session ids are acpmux ids;
 a name works anywhere a `sessionId` is expected.
 
-`session/load` replays at most the chat's newest 100,000 records. When it leaves older ones out,
-its answer says so in `_meta.acpmux.replayTruncated: {skipped, total, limit}` (records are numbered
-from 1, so `skipped` older of `total`), and the daemon logs it; page further back with
-`_acpmux/events`.
+`session/load` replays at most the chat's newest 100,000 records and 24 MiB of serialized
+notifications (coalescing adjacent `agent_message_chunk` and `agent_thought_chunk` text updates).
+When it leaves older records out, its answer says so in
+`_meta.acpmux.replayTruncated: {skipped, total, limit, byteBudget?}` (records are numbered from 1,
+so `skipped` older of `total`), and the daemon logs it; page further back with `_acpmux/events`.
 
 `session/new` accepts `_meta.acpmux: {agent, name, policy}`. `session/prompt` accepts
 `_meta.acpmux: {steer: true, promptId}`. Its response still comes at the end of the turn and adds

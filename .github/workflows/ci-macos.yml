@@ -54,7 +54,7 @@ on:
         default: ""
         type: string
       # Set only when pr_runner is persistent and has a root count: the root
-      # label (glaeda-root-<class>-xcode-<version>). glaeda runs a
+      # label (pr_runner_pool.py root label). glaeda runs a
       # canonical-root job (admission, cli-product-tests: the shell
       # regressions) only on a mini
       # whose root is free, so each of them
@@ -65,7 +65,7 @@ on:
         default: ""
         type: string
       # Set only beside pr_root_runner, when CI_OWNED_POOL_SLOTS gives the
-      # gui label a count: glaeda-gui-<class>-xcode-<version>. Each mini has
+      # gui label a count (pr_runner_pool.py gui label). Each mini has
       # one gui token and one runner carrying this label, whose listener
       # stops while the token or every root is taken. The jobs that hold the
       # token (cli-product-tests) take it
@@ -78,7 +78,7 @@ on:
         type: string
       # Set only beside pr_root_runner, when an idle root runner kept a build
       # of this run's merge base: the JSON array ["<root label>",
-      # "glaeda-runner-<name>"] (pr_runner_pool.py, warm affinity). Compile
+      # "<runner label>"] (pr_runner_pool.runner_label(), warm affinity). Compile
       # admission's attempt 1 takes it as its runs-on; retries do not.
       pr_admission_runner:
         required: false
@@ -118,7 +118,7 @@ on:
         type: string
       # Set only when pr_runner is persistent with a root count and machines
       # beyond its root runners: the pool's side label
-      # (glaeda-side-<class>-xcode-<version>). swift-package-tests takes it in
+      # (pr_runner_pool.py side label). swift-package-tests takes it in
       # place of pr_runner, so it never holds a mini's root runner.
       pr_side_runner:
         required: false
@@ -1213,7 +1213,7 @@ jobs:
       # root's) start from cheaply, for the queue janitor to record against
       # this root runner (owned_warm_state.py), so a later run merging onto
       # one of them, or re-pushing the same pull request, can ask for this Mac
-      # by its static glaeda-runner- label (pr_runner_pool.py, warm affinity).
+      # by its static runner label (pr_runner_pool.runner_label()) (pr_runner_pool.py, warm affinity).
       # It also carries every root's stamp, which the picker scores by
       # distance (warm_distance.distance_route()); it runs after the warm
       # distance record above, which adds this build's own files to the stamp.
@@ -2454,9 +2454,28 @@ jobs:
           source scripts/ci/lib/fleet-cache-fallback.sh
           release_build() {
             local fleet_cache_settings=()
+            local size_opt_args=()
+            local setting cas_limit_bytes cas_dir cas_free_kib
             while IFS= read -r setting; do
               fleet_cache_settings+=("$setting")
             done < <(CMUX_FLEET_CAS_DERIVED_DATA="$PWD/build-universal" bash scripts/ci/fleet-compilation-cache.sh)
+            cas_limit_bytes=3221225472
+            cas_dir=/Users/Shared
+            for setting in ${fleet_cache_settings[@]+"${fleet_cache_settings[@]}"}; do
+              case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+            done
+            while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+            cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+            if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+              cas_limit_bytes=10737418240
+            fi
+            if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+              # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+              source scripts/cmux-next/lib/swift-size-opt.sh
+              while IFS= read -r setting; do
+                [[ -n "$setting" ]] && size_opt_args+=("$setting")
+              done < <(swift_size_opt_xcodebuild_args)
+            fi
             CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Release -derivedDataPath build-universal \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
@@ -2464,8 +2483,9 @@ jobs:
               ARCHS="$RELEASE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_LIMIT_SIZE=3221225472 \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
               ${fleet_cache_settings[@]+"${fleet_cache_settings[@]}"} \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon-Nightly build
           }

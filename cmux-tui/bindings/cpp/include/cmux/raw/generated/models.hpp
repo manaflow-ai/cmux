@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "22f02f1396b3ecd0ad46133ff003e3b72d6371819085b0d140b4a70b374b6890";
+inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -125,6 +125,7 @@ struct LayoutUndoUndone;
 struct ListAgentsResult;
 struct ListPersonalKnown;
 struct ListTerminalsResult;
+struct ListWorkspacesHave;
 struct ListWorkspacesKnown;
 struct ListWorkspacesSince;
 struct ListWorkspacesSnapshot;
@@ -297,6 +298,9 @@ struct ZoomPaneResult;
 struct AckTabNotificationsRequest;
 struct AddScreensToScreenGroupRequest;
 struct AddTabsToTabGroupRequest;
+struct ApiDescribeRequest;
+struct ApiListRequest;
+struct ApiLlmsRequest;
 struct ApplyLayoutRequest;
 struct AttachSurfaceRequest;
 struct BindConversationTabSessionRequest;
@@ -439,6 +443,7 @@ struct DeleteSavedTabGroupRequest;
 struct DeleteSavedTabGroupResult;
 struct DeleteTerminalCommandsRequest;
 struct DeleteWorkspaceGroupRequest;
+struct DescribeApiRequest;
 struct DetachAttachedViewRequest;
 struct DetachClientRequest;
 struct DeviceSetupRequest;
@@ -615,6 +620,7 @@ struct SetTerminalKeepRequest;
 struct SetTerminalTailPinRequest;
 struct SetViewportPaneWidthRequest;
 struct SetWindowTitleRequest;
+struct SetWorkspaceLabelRequest;
 struct SetWorkspaceMetadataRequest;
 struct ShellReadRequest;
 struct ShellRunRequest;
@@ -983,6 +989,19 @@ struct AgentSessionSource {
     Field<std::string> host_name{};
     Field<std::string> session{};
     friend bool operator==(const AgentSessionSource&, const AgentSessionSource&) = default;
+};
+
+struct ApiDescribeRequest {
+    std::string method{};
+    friend bool operator==(const ApiDescribeRequest&, const ApiDescribeRequest&) = default;
+};
+
+struct ApiListRequest {
+    friend bool operator==(const ApiListRequest&, const ApiListRequest&) = default;
+};
+
+struct ApiLlmsRequest {
+    friend bool operator==(const ApiLlmsRequest&, const ApiLlmsRequest&) = default;
 };
 
 struct AppliedPane {
@@ -1782,7 +1801,8 @@ struct CloseTerminalRequest {
     Field<std::uint64_t> expected_revision{};
     Field<std::string> mutation_id{};
     Field<std::string> origin{};
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     Field<std::string> terminal_incarnation{};
     friend bool operator==(const CloseTerminalRequest&, const CloseTerminalRequest&) = default;
 };
@@ -3096,6 +3116,10 @@ struct DeleteWorkspaceGroupRequest {
     friend bool operator==(const DeleteWorkspaceGroupRequest&, const DeleteWorkspaceGroupRequest&) = default;
 };
 
+struct DescribeApiRequest {
+    friend bool operator==(const DescribeApiRequest&, const DescribeApiRequest&) = default;
+};
+
 struct DetachAttachedViewRequest {
     Field<std::string> lease{};
     Id surface{};
@@ -4052,6 +4076,12 @@ struct ListWorkspaceGroupsRequest {
     friend bool operator==(const ListWorkspaceGroupsRequest&, const ListWorkspaceGroupsRequest&) = default;
 };
 
+struct ListWorkspacesHave {
+    std::string digests{};
+    std::vector<Id> ids{};
+    friend bool operator==(const ListWorkspacesHave&, const ListWorkspacesHave&) = default;
+};
+
 struct ListWorkspacesKnown {
     Field<std::string> generation{};
     Field<std::uint64_t> pane_revision{};
@@ -4075,6 +4105,7 @@ struct ListWorkspacesSnapshot {
 
 struct ListWorkspacesRequest {
     Field<std::uint64_t> after{};
+    Field<ListWorkspacesHave> have{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
     Field<ListWorkspacesSince> since{};
@@ -5352,7 +5383,8 @@ struct ResizedEvent {
 };
 
 struct ResolveTerminalRequest {
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     friend bool operator==(const ResolveTerminalRequest&, const ResolveTerminalRequest&) = default;
 };
 
@@ -5366,6 +5398,7 @@ struct ResolveTerminalResult {
     std::optional<std::string> screen_id{};
     std::optional<Id> surface{};
     std::optional<std::string> tab_id{};
+    std::optional<std::vector<std::string>> tabs{};
     std::string terminal_id{};
     std::optional<std::string> terminal_incarnation{};
     std::optional<std::string> terminal_resource_id{};
@@ -5592,7 +5625,7 @@ struct SendRequest {
     Field<SendExpectAgent> expect_agent{};
     Field<std::string> expect_foreground{};
     Field<std::uint64_t> flow{};
-    Field<std::string> key{};
+    Field<std::string> input_id{};
     std::optional<bool> paste{};
     std::optional<bool> submit{};
     Field<Id> surface{};
@@ -5602,6 +5635,7 @@ struct SendRequest {
 };
 
 struct SendResult {
+    std::optional<bool> duplicate{};
     std::optional<bool> queued{};
     friend bool operator==(const SendResult&, const SendResult&) = default;
 };
@@ -6172,6 +6206,13 @@ struct SetViewportPaneWidthRequest {
 struct SetWindowTitleRequest {
     std::string title{};
     friend bool operator==(const SetWindowTitleRequest&, const SetWindowTitleRequest&) = default;
+};
+
+struct SetWorkspaceLabelRequest {
+    Field<std::string> key{};
+    Field<std::string> label{};
+    Field<Id> workspace{};
+    friend bool operator==(const SetWorkspaceLabelRequest&, const SetWorkspaceLabelRequest&) = default;
 };
 
 struct SetWorkspaceMetadataRequest {
@@ -6801,11 +6842,13 @@ struct Workspace {
     Field<std::string> app{};
     Field<std::string> color{};
     Field<std::string> group{};
+    std::optional<std::string> h{};
     Field<std::string> icon{};
     Id id{};
     std::optional<bool> keep_awake{};
     std::optional<std::string> key{};
     std::optional<WorkspaceKind> kind{};
+    Field<std::string> label{};
     std::optional<bool> marked_unread{};
     std::string name{};
     std::optional<std::string> name_revision{};
@@ -6836,6 +6879,7 @@ struct Tree {
     std::optional<std::string> epoch{};
     std::optional<std::string> generation{};
     std::optional<std::vector<WorkspaceGroup>> groups{};
+    std::optional<bool> held{};
     std::optional<std::uint64_t> lines_written_before_read{};
     std::optional<std::uint64_t> next{};
     std::optional<std::vector<Id>> order{};
@@ -6843,6 +6887,8 @@ struct Tree {
     std::optional<std::uint64_t> pane_revision{};
     std::optional<std::string> registry_id{};
     std::optional<std::vector<Id>> removed{};
+    std::optional<std::vector<std::vector<Id>>> renumbered{};
+    std::optional<std::string> renumbered_h{};
     std::optional<std::uint64_t> seq{};
     std::optional<bool> since_stale{};
     std::optional<std::string> snapshot{};
@@ -7842,6 +7888,12 @@ template <>
 struct Codec<ListTerminalsResult> {
     static Result<Json> encode(const ListTerminalsResult& value);
     static Result<ListTerminalsResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ListWorkspacesHave> {
+    static Result<Json> encode(const ListWorkspacesHave& value);
+    static Result<ListWorkspacesHave> decode(const Json& value);
 };
 
 template <>
@@ -8877,6 +8929,24 @@ struct Codec<AddTabsToTabGroupRequest> {
 };
 
 template <>
+struct Codec<ApiDescribeRequest> {
+    static Result<Json> encode(const ApiDescribeRequest& value);
+    static Result<ApiDescribeRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiListRequest> {
+    static Result<Json> encode(const ApiListRequest& value);
+    static Result<ApiListRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiLlmsRequest> {
+    static Result<Json> encode(const ApiLlmsRequest& value);
+    static Result<ApiLlmsRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<ApplyLayoutRequest> {
     static Result<Json> encode(const ApplyLayoutRequest& value);
     static Result<ApplyLayoutRequest> decode(const Json& value);
@@ -9726,6 +9796,12 @@ template <>
 struct Codec<DeleteWorkspaceGroupRequest> {
     static Result<Json> encode(const DeleteWorkspaceGroupRequest& value);
     static Result<DeleteWorkspaceGroupRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<DescribeApiRequest> {
+    static Result<Json> encode(const DescribeApiRequest& value);
+    static Result<DescribeApiRequest> decode(const Json& value);
 };
 
 template <>
@@ -10782,6 +10858,12 @@ template <>
 struct Codec<SetWindowTitleRequest> {
     static Result<Json> encode(const SetWindowTitleRequest& value);
     static Result<SetWindowTitleRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<SetWorkspaceLabelRequest> {
+    static Result<Json> encode(const SetWorkspaceLabelRequest& value);
+    static Result<SetWorkspaceLabelRequest> decode(const Json& value);
 };
 
 template <>

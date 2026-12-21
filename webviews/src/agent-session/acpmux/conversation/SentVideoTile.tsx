@@ -234,11 +234,29 @@ function useReadVideo(video: SentVideo): { video: SentVideo; sizing: boolean } {
   return { video: resolved, sizing };
 }
 
+/// The waits before a poster whose read failed is read again, in ms; the last repeats while the tile
+/// shows.
+const posterRetry = { delaysMs: [2_000, 5_000, 15_000, 60_000] as readonly number[] };
+
 /// The first frame: the pane's own bytes before acpmux's echo, else read by its id (imageEntries.ts).
+/// A read that failed (the pane drew the chat before its connection had a session again, a restart to
+/// update, a reconnect) is read again on its own: the tile has no Retry, and it stayed an empty tile
+/// for good though acpmux keeps the frame (Leo, 2026-12-16: "and how come the video thumb previews
+/// disappeared after i sent and after i restarted to update!?").
 function Poster({ video, width, height }: { video: SentVideo; width: number; height: number }) {
   const { promptImage } = useContext(TurnActionsContext);
   const image = video.poster!;
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: promptImage }, video);
+  const retry = useRef(shown.retry);
+  retry.current = shown.retry;
+  const tries = useRef(0);
+  useEffect(() => {
+    if (shown.status === "ready") tries.current = 0;
+    if (shown.status !== "failed") return;
+    const delays = posterRetry.delaysMs;
+    const timer = setTimeout(() => retry.current(), delays[Math.min(tries.current++, delays.length - 1)]);
+    return () => clearTimeout(timer);
+  }, [shown.status, image.id]);
   // A poster never read (imageEntries.ts IMAGE_READ_MS) leaves the tile its plain slot with the play
   // glyph: the video still plays; only its picture is missing.
   if (shown.src === undefined)

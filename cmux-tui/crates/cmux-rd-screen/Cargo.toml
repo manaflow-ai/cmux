@@ -10,9 +10,14 @@ description = "The WebRTC screen stream's rules (Packages/Shared/CmuxVNCWebRTC):
 [lints]
 workspace = true
 
+[features]
+default = ["ticket"]
+# Hub ticket JWS verification and WebRTC fingerprint signing (`ticket` module and `screen_ticket_*` JSON ops via `p256`).
+ticket = ["dep:p256"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
 # The ticket's fingerprint signatures (ECDSA P-256 SHA-256), as cmux-hub-host checks them.
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"], optional = true }

@@ -1666,6 +1666,9 @@
         },
         "list-workspaces": {
           "name": "ListWorkspacesRequest",
+          "omit": [
+            "have"
+          ],
           "fields": {
             "known": {
               "type": "JSONValue"
@@ -3390,6 +3393,19 @@
             }
           },
           "response": "WorkspaceMetadataResult"
+        },
+        "set-workspace-label": {
+          "name": "SetWorkspaceLabelRequest",
+          "doc": [
+            "The name the workspace's sidebar row shows (`workspace-label-v1`), so other clients name it the same way.",
+            "In memory on the daemon; nil or blank clears it. Emits `workspace-presentation-changed` when it changes."
+          ],
+          "workspace_ref": true,
+          "order": [
+            "workspace",
+            "label"
+          ],
+          "response": "ChangedResponse"
         },
         "put-blob": {
           "name": "PutBlobRequest",
@@ -5540,6 +5556,7 @@
             "color",
             "icon",
             "title",
+            "label",
             "pinned",
             "marked_unread",
             "unread_count",
@@ -5608,6 +5625,12 @@
             "title": {
               "doc": [
                 "Custom sidebar title that overrides `name` for display (`workspace-metadata-v1`)."
+              ]
+            },
+            "label": {
+              "doc": [
+                "The name the sidebar row shows, as the app published it (`workspace-label-v1`, `set-workspace-label`);",
+                "nil until it does. `WorkspaceLabelPublisher` compares against it, so an unchanged label is never sent again."
               ]
             },
             "pinned": {

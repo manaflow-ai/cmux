@@ -1,4 +1,4 @@
-//! `cmux machine preview PORT` on a Cloud machine (sans I/O but [`share`]): the agent socket line
+//! `cmux machine preview PORT` on a Cloud machine (sans I/O but `share`): the agent socket line
 //! `{"machine_preview": {"port"}}` and the two platform routes it becomes, both as this machine's
 //! own `vm` install with the machine filled in here, never by the caller:
 //!
@@ -12,6 +12,7 @@
 
 use serde_json::{Value, json};
 
+#[cfg(feature = "daemon")]
 use super::apps_call::AppsCall;
 use super::github::refusal;
 
@@ -37,11 +38,13 @@ pub fn links_path(machine: &str, port: u16) -> String {
 }
 
 /// One POST as this machine, through the same send the apps routes use.
+#[cfg(feature = "daemon")]
 fn post(path: String) -> AppsCall {
     AppsCall { method: "POST".to_owned(), path, body: Some(json!({})), idempotency_key: None }
 }
 
 /// The calls, in order.
+#[cfg(feature = "daemon")]
 pub fn calls(machine: &str, port: u16) -> [AppsCall; 2] {
     [post(refresh_path(machine)), post(links_path(machine, port))]
 }
@@ -109,6 +112,6 @@ machine, then ask again."
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "daemon"))]
 #[path = "machine_preview_tests.rs"]
 mod tests;

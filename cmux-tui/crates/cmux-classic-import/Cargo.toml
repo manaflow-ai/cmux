@@ -11,7 +11,8 @@ description = "The one-time move from classic cmux: reads classic's saved sessio
 workspace = true
 
 [dependencies]
-cmux-config.workspace = true
+# Only `jsonc::parse`: skip plist, notify, chrono-tz, regex, schema and app_ops.
+cmux-config = { path = "../cmux-config", default-features = false }
 cmux-file-lock.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }

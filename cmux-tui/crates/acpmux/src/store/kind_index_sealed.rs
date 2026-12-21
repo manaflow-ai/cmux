@@ -17,7 +17,7 @@ use super::*;
 use std::io::{Seek as _, SeekFrom};
 
 /// A compressed copy's schema; a plain copy's is `SCHEMA`.
-pub(super) const SCHEMA_ZST: &str = "acpmux.kind-index.v6.zst";
+pub(super) const SCHEMA_ZST: &str = "acpmux.kind-index.v7.zst";
 /// About how many bytes of lines one chunk holds: a page reads a few lines of one or two.
 const CHUNK_RAW: usize = 64 * 1024;
 const LEVEL: i32 = 3;

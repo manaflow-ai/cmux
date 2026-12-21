@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-09",
+  "row": "app_lines",
+  "allow": 91,
+  "why": "Any-content panes: every App line conforms to or calls an App-owned type (InternalPageProvider, InternalPageFocusing, AppServices, PaneController, AppControl), as every other page provider does (MacScreenPageService and about 25 more). The logic is in CmuxNextRemoteLayerPane; the App builds the provider, registers it at launch beside PhoneHandlers (so a restored tab finds it) and forwards to RemoteLayerPanes. Verified: a restored route opens its session paused and never starts a helper, routes restore from the local daemon only, debug.remote_layer is DEBUG-only, the weak captures are held by the page store.",
+  "author": "claude opus 5.5 (remote-layer-panes lane)",
+  "owner": "remote-layer-panes lane (move with the page provider protocol when it leaves the App)",
+  "receipt": "Review (independent-reviewer-remote-layer-panes, claude subagent): SHIP at cec4b7e04efddf8771d39c9b306708435e2bb06c",
+  "expiry": "2027-01-09"
+}

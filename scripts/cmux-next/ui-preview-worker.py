@@ -157,10 +157,11 @@ HEAVY_SCENES = {
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
     "menu-bar": "cmux-ui-actions",  # CmuxNextActions: MenuBarUiScene
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
+    "remote-layer-states": "cmux-ui-agentpane",  # CmuxNextRemoteLayerPane: RemoteLayerUiScene
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
-    "UiAgentPaneHost": ("agentpane-native",),
+    "UiAgentPaneHost": ("agentpane-native", "remote-layer-states"),
     "UiScreenHost": ("mac-screen-home",),
     "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
@@ -185,6 +186,7 @@ SWIFT_SCENES = {
     "CmuxNextCloudUI": ("env-secrets",),
     "CmuxNextActions": ("action-menus", "menu-bar"),
     "CmuxNextAccounts": ("accounts-section",),
+    "CmuxNextRemoteLayerPane": ("remote-layer-states",),
 }
 # A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
 # page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),
@@ -306,6 +308,63 @@ def cap_build_out(pkg: Path, cap: int = BUILD_OUT_CAP_BYTES, size: Callable[[Pat
         return 0
     shutil.rmtree(out, ignore_errors=True)
     return got
+
+
+def prune_missing_workspace_artifacts(pkg: Path) -> list[str]:
+    """Drop entries from PKG/.build/workspace-state.json whose artifact path is missing on disk (or an xcframework
+    lacking Info.plist), keeping `.build/out` warm. SwiftPM never re-downloads a binaryTarget listed in
+    workspace-state.json after disk reclaim or an interrupted extract wipes `.build/artifacts/`, failing every
+    subsequent `swift build` with `There is no XCFramework found at ...` until those stale records are removed."""
+    ws = pkg / ".build" / "workspace-state.json"
+    if not ws.is_file():
+        return []
+    try:
+        doc = json.loads(ws.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(doc, dict):
+        return []
+    obj = doc.get("object")
+    if not isinstance(obj, dict):
+        return []
+    arts = obj.get("artifacts")
+    if not isinstance(arts, list) or not arts:
+        return []
+    artifacts_root = (pkg / ".build" / "artifacts").resolve()
+    kept = []
+    pruned: list[str] = []
+    for entry in arts:
+        if not isinstance(entry, dict):
+            kept.append(entry)
+            continue
+        raw_path = entry.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            kept.append(entry)
+            continue
+        art_path = Path(raw_path)
+        kind = entry.get("kind")
+        is_xcf = (isinstance(kind, dict) and "xcframework" in kind) or raw_path.endswith(".xcframework")
+        present = (art_path.is_dir() and (art_path / "Info.plist").is_file()) if is_xcf else art_path.exists()
+        if present:
+            kept.append(entry)
+            continue
+        pruned.append(str(entry.get("targetName") or art_path.name))
+        if art_path.exists() or art_path.is_symlink():
+            try:
+                if art_path.resolve().is_relative_to(artifacts_root):
+                    if art_path.is_dir() and not art_path.is_symlink():
+                        shutil.rmtree(art_path, ignore_errors=True)
+                    else:
+                        art_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if not pruned:
+        return []
+    obj["artifacts"] = kept
+    tmp = ws.with_name(f".{ws.name}.tmp")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, ws)
+    return pruned
 SHOOT_SECONDS = 180
 # A peer's /shoot: its fetch, checkout, incremental build and shoot of one side (a cold build answers past it, and that
 # look names the timeout; the next push finds the Mac's .build warm).
@@ -319,6 +378,51 @@ PULL_STALE_S = 90  # no Mac asked for a job this long: a Swift ask fails at once
 SWIFT_GRACE_S = 20
 PULL = "pull"  # worker.swift_peer under --swift-pull: a pulling Mac shoots the Swift scenes
 REACH_SECONDS = PEER_SECONDS + 120  # --swift-reach: the reach's connect and lease on top of the peer's own bound
+
+PROFILE_TOKEN_DEFAULT = "~/.config/cmux-ci/profile-token"
+
+
+def profile_token_admission(path: str | None = None, host: str | None = None, run=subprocess.run,
+                           environ=os.environ) -> tuple[bool, str]:
+    """Return whether this display worker may enter the look pool.
+
+    The file checks prevent an absent or malformed token from registering.  The read-only
+    ``cmux-ci workers`` probe is the controller-side check, so a token minted for another
+    host, expired, or revoked is refused before the worker starts its follow/claim loops.
+    The probe command is injectable for tests and for fleet hosts that wrap the client.
+    """
+    token_path = Path(os.path.expanduser(path or environ.get("CMUX_CI_PROFILE_TOKEN_FILE", PROFILE_TOKEN_DEFAULT)))
+    try:
+        st = token_path.stat()
+    except OSError:
+        return False, f"host-bound profile token missing at {token_path}"
+    if not token_path.is_file():
+        return False, f"host-bound profile token path is not a regular file: {token_path}"
+    if st.st_uid != os.getuid():
+        return False, f"host-bound profile token is owned by another user: {token_path}"
+    if st.st_mode & 0o777 != 0o600:
+        return False, f"host-bound profile token must be mode 0600: {token_path}"
+    try:
+        token = token_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False, f"host-bound profile token is unreadable: {token_path}"
+    if not re.fullmatch(r"cmuxpt_[A-Za-z0-9_-]+", token):
+        return False, f"host-bound profile token is malformed: {token_path}"
+    command = shlex.split(environ.get("CMUX_CI_PROFILE_TOKEN_PROBE", "cmux-ci workers --online"))
+    if "{host}" in command:
+        command = [host if part == "{host}" else part for part in command]
+    elif host:
+        command.extend(["--name", host])
+    try:
+        probe_environ = dict(environ)
+        probe_environ["CMUX_CI_PROFILE_TOKEN_FILE"] = str(token_path)
+        result = run(command, env=probe_environ, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return False, f"host-bound profile token probe failed: {err}"
+    if result.returncode:
+        detail = (result.stderr or "").strip().splitlines()[-1:] or [f"exit {result.returncode}"]
+        return False, f"host-bound profile token was not admitted by cmux-ci: {detail[0]}"
+    return True, "host-bound profile token admitted by cmux-ci"
 
 
 class SwiftPulls:
@@ -1384,6 +1488,10 @@ class Worker:
             self.ensure_ghosttykit()
         for tree in drop_stale_build_trees(pkg):
             log(f"removed {tree}: the native build system's tree, stale since swiftbuild took the package")
+        if missing := prune_missing_workspace_artifacts(pkg):
+            shown = ", ".join(missing[:6]) + (f", +{len(missing) - 6} more" if len(missing) > 6 else "")
+            log(f"pruned {len(missing)} missing SwiftPM binary artifact(s) from workspace-state.json ({shown}): "
+                "SwiftPM will re-fetch them while keeping .build/out warm")
         if freed := cap_build_out(pkg):
             log(f"removed {pkg / '.build/out'}: {freed / 1024**3:.1f} GiB, over its {BUILD_OUT_CAP_BYTES // 1024**3} GiB cap")
             cold = True
@@ -2129,17 +2237,26 @@ class Worker:
         """TIP's Swift scenes into the shot cache, one scene per swift_lock hold; BUSY() true (a push waits or looks)
         stops it between scenes, unfinished, for the next poll. A finished tip joins the warmed tips."""
         began, shot, errors = time.monotonic(), [], []
+        failed_products: dict[str, str] = {}
         for scene in self.swift_scenes_here():
             if busy():
                 return {"tip": tip, "shot": shot, "stopped": True, "s": round(time.monotonic() - began, 3)}
             if self.is_cached("swift", tip, [scene]):
+                continue
+            product = HEAVY_SCENES.get(scene, SHELL_PRODUCT)
+            if product in failed_products:
+                errors.append(f"{scene}: skipped ({product} build failed)")
                 continue
             try:
                 with self.swift_lock:
                     self.swift_side(tip, [scene], BASE_BRANCH)
                 shot.append(scene)
             except LookError as err:  # this scene's push shoots its before itself, as before the warm
-                errors.append(f"{scene}: {err}")
+                msg = str(err)
+                errors.append(f"{scene}: {msg}")
+                if (f"the {product} swift build" in msg or "swift build exited" in msg
+                        or "There is no XCFramework found" in msg):
+                    failed_products[product] = msg
         self.note_warm_tip(tip)
         return {"tip": tip, "shot": shot, "errors": errors, "s": round(time.monotonic() - began, 3)}
 
@@ -3117,6 +3234,11 @@ def command_serve(args) -> int:
     worker = Worker(Path(args.state), args.public, args.send, args.publish_receipts)
     worker.drop_old_web_shots()
     worker.swift_on = not args.no_swift
+    if worker.swift_on:
+        admitted, reason = profile_token_admission(host=worker.host)
+        if not admitted:
+            log(f"refusing display-worker registration: {reason}")
+            return 3
     worker.swift_peer = PULL if args.swift_pull else (args.swift_peer or "")
     worker.swift_reach = (args.swift_reach or "") if args.swift_pull else ""
     bind = args.bind or tailnet_address() or "127.0.0.1"

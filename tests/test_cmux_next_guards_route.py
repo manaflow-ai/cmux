@@ -18,6 +18,12 @@ import unittest
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -31,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def callers():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        workflow = yaml.safe_load(path.read_text())
+        workflow = _safe_load_yaml(path.read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
         for job in (workflow.get("jobs") or {}).values():
             if job.get("uses") == "./.github/workflows/ci-guards.yml":
@@ -40,7 +46,7 @@ def callers():
 
 class CmuxNextGuardsRouteTests(unittest.TestCase):
     def test_control_plane_guards_use_the_small_linux_pool(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
@@ -67,7 +73,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "scripts/ci"))
         import run_ci_guards  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
         push = triggers.get("push") or {}
         self.assertIn("feat-cmux-next", push.get("branches") or [])
@@ -101,7 +107,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("--keep-going", args)
         self.assertIn('python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/release-notary.json"', script)
         # The command runs every step of the group (no step dropped), as one parallel unit.
-        workflow_steps = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text())
+        workflow_steps = _safe_load_yaml((ROOT / ".github/workflows/ci-guards.yml").read_text())
         group_steps = [step["name"] for step in workflow_steps["jobs"]["workflow-guard-tests"]["steps"]
                        if "'release-notary'" in str(step.get("if", ""))
                        and step["name"] not in run_ci_guards.DEPENDENCY_STEPS and "uses" not in step]
@@ -121,13 +127,13 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # 2026-11-05 08:24Z). A pull request runs the group in the CI guard group's head-and-base comparison
         # (guards_new_reds.py), which fails on a step red on the change and not on its base; a push runs
         # the release-notary job, judged at its tip, so a base red fails the push that caused it.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         triggers = workflow.get(True) or workflow.get("on") or {}
         # Since #75106 a pull request into feat-cmux-next runs this as pr-router.yml's callee, not by a trigger of its
         # own: the router starts on every feat-cmux-next pull request and calls it.
         self.assertNotIn("pull_request", triggers)
         self.assertIn("workflow_call", triggers)
-        router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
+        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
         router_pull = (router.get(True) or router.get("on") or {})["pull_request"]
         self.assertIn("feat-cmux-next", router_pull.get("branches") or [])
         self.assertNotIn("paths", router_pull)
@@ -177,7 +183,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         # head. In the PR's shared group (cancel-in-progress) the ready_for_review run cancelled the draft's run and
         # then skipped, so the head had no guard verdict: 4 of the 10 heads marked ready while their run was going,
         # 03:34Z-04:40Z 2026-11-27 (cmux#60334's b44fdf65, run 45929725137). So that event gets a group of its own.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         # A pr-router.yml callee since #75106: the router's event types for it (pr_router.json) still include it.
         callee = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]["cmux-next-guards.yml"]
         self.assertIn("ready_for_review", callee["types"])
@@ -198,7 +204,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "scripts/ci"))
         import detect_linux_guard_changes  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         group = workflow["jobs"]["ci-guard-group"]
         steps = {step.get("name"): step for step in group["steps"]}
         changes = steps["Changed files"]["run"]
@@ -219,7 +225,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
     def test_release_notary_has_ghostty_next_for_the_toolchain_notices(self):
         # toolchain_notices.py fails on a missing ghostty-next/build.zig.zon by
         # design; the guard checkout has no submodules.
-        workflow = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/ci-guards.yml").read_text())
         steps = workflow["jobs"]["workflow-guard-tests"]["steps"]
         init = [s for s in steps if s.get("name") == "Initialize ghostty-next for the toolchain notices"]
         self.assertEqual(len(init), 1, "release-notary must initialize ghostty-next before the license compliance test")
@@ -238,7 +244,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         bounds = jobs["ios-placeholder-bounds"]
         self.assertIn("workflow-start-lint", bounds["needs"])
@@ -290,7 +296,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         # A step of workflow-start-lint, not a job of its own (2026-11-30): the job billed a whole minute for a
         # runner start, a checkout and under a second of git (3,183 jobs a day). The lint job's checkout is depth 2,
@@ -350,7 +356,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]
         shelf = jobs["app-store-shelf-pr"]
         self.assertIn("workflow-start-lint", shelf["needs"])
         self.assertIn("(needs.workflow-start-lint.outputs.app_store_shelf != 'false' || "
@@ -406,7 +412,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         jobs = workflow["jobs"]
         job = jobs["spec-checks"]
         self.assertIn("workflow-start-lint", job["needs"])
@@ -414,15 +420,19 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches take the owned ctl-linux slots (#78308), named literally: no variable read (goal
-        # linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py). Fork pull requests and other owners stay on
+        # Own branches take the owned ctl-linux slots (#78308), named literally. The one variable read is the
+        # overflow switch (#84377: a secret-free check on the packed slot waited in its hook for a pool machine while
+        # the pool was full), with the ctl label as its fallback and no container while it is on: the one form
+        # tests/test_ci_linux_runs_on_no_variable.py allows. Fork pull requests and other owners stay on
         # GitHub-hosted Ubuntu (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
         self.assertEqual(values, {"ubuntu-24.04", "cmux-ctl-linux-x64"})
-        self.assertEqual(unresolved, set())
+        self.assertEqual(unresolved, {"vars.CI_OVERFLOW_LINUX"})
+        self.assertTrue(job["runs-on"].endswith("|| vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}"), job["runs-on"])
+        self.assertIn("!vars.CI_OVERFLOW_LINUX && ", job["container"])
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
         self.assertTrue(any('python3 -I scripts/ci/spec_checks.py run "${base[@]}"' in r and "--base HEAD^1" in r
@@ -495,7 +505,7 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         import subprocess  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
 
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
         lint = workflow["jobs"]["workflow-start-lint"]
         check = next(s for s in lint["steps"] if s.get("if") == "steps.touched.outputs.vt_link_graph == 'true'")
         static = next(s for s in workflow["jobs"]["static-checks"]["steps"]

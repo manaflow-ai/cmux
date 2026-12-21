@@ -90,6 +90,7 @@ fn a_dropped_merge_tree_claim_is_free_while_a_forked_child_keeps_its_descriptor(
 
 fn git_in(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(root)
@@ -192,7 +193,12 @@ fn parallel_scan_preserves_order_dedups_shared_heads_and_reuses_walk_memo() {
     use std::process::Command;
 
     let run = |dir: &Path, args: &[&str]| {
-        let out = Command::new("git").current_dir(dir).args(args).output().expect("git must run");
+        let out = Command::new("git")
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("git must run");
         assert!(
             out.status.success(),
             "git {:?} failed: {}",
@@ -282,4 +288,33 @@ fn parallel_scan_preserves_order_dedups_shared_heads_and_reuses_walk_memo() {
     assert_eq!(cost2.facts_read, 0);
     assert_eq!(cost2.facts_reused, 4);
     crate::walk_memo::reset_for_test();
+}
+
+#[test]
+fn ignored_output_keeps_a_nested_checkout_and_archives_a_regular_build_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("main");
+    let outer = temp.path().join("outer");
+    std::fs::create_dir(&root).unwrap();
+    git_in(&root, &["init", "-q"]);
+    std::fs::write(root.join(".gitignore"), "/target/\n/.build\n").unwrap();
+    for name in ["Cargo.toml", "Package.swift", "lib.rs"] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-qm", "base"]);
+    git_in(&root, &["worktree", "add", "--detach", outer.to_str().unwrap()]);
+    std::fs::write(outer.join(".build"), "local configuration").unwrap();
+    let repo = scan(&root.join(".git"), &[]).unwrap();
+    let before = rescan(&repo, &outer).unwrap().facts.unwrap();
+    assert_eq!(before.ignored_data, vec![".build".to_string()]);
+    assert!(before.build_output.is_empty());
+    assert!(before.unarchivable.is_none());
+
+    let inner = outer.join("target/inner");
+    git_in(&root, &["worktree", "add", "--detach", inner.to_str().unwrap()]);
+    std::fs::write(inner.join("lib.rs"), "only here").unwrap();
+    let after = rescan(&repo, &outer).unwrap().facts.unwrap();
+    assert!(after.unarchivable.is_some());
+    assert!(after.build_output.is_empty(), "trim must leave the child alone");
 }

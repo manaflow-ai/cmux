@@ -459,11 +459,19 @@ export function captureTurnEnd(
 /// is drawn whole where it lands, never slid across the bubble. O(rows mounted).
 function landsAcrossPerson(nodes: readonly HTMLElement[], after: readonly AcpmuxRow[], kept: ReadonlySet<string>) {
   const crosses = new Set<string>();
-  const person = new Set(nodes.filter(isPersonMessage).map((node) => node.dataset.rowId!));
+  const person = new Set<string>();
+  for (const node of nodes) if (isPersonMessage(node)) person.add(node.dataset.rowId!);
   if (person.size === 0) return crosses;
-  const placeAfter = new Map(after.map((row, index) => [row.id, index]));
   // Each kept row's count of the person's kept messages above it, before and after the swap.
-  const personAt = after.flatMap((row, index) => (person.has(row.id) ? [index] : []));
+  const placeAfter = new Map<string, number>();
+  const personAboveAfter = new Int32Array(after.length);
+  let seenPerson = 0;
+  for (let index = 0; index < after.length; index += 1) {
+    const id = after[index]!.id;
+    placeAfter.set(id, index);
+    personAboveAfter[index] = seenPerson;
+    if (person.has(id)) seenPerson += 1;
+  }
   let above = 0;
   for (const node of nodes) {
     const id = node.dataset.rowId!;
@@ -473,7 +481,7 @@ function landsAcrossPerson(nodes: readonly HTMLElement[], after: readonly Acpmux
     }
     const at = placeAfter.get(id);
     if (at === undefined || !kept.has(id)) continue;
-    if (personAt.filter((index) => index < at).length !== above) crosses.add(id);
+    if (personAboveAfter[at]! !== above) crosses.add(id);
   }
   return crosses;
 }
@@ -812,7 +820,24 @@ function endOnReaderScroll(
   };
 }
 
-/// Where `nodes` lie in the view without any fold translate: offset parent's top plus their offsets. All read before any write.
+/// Inline vertical offset from `style.transform` (`RowFrame` places composited rows like
+/// `LIVE_THINKING` with `top: 0; transform: translateY(placedTop)` so downward travel produces zero
+/// CLS). Reading `style.transform` costs no layout and ignores Web Animations on CSS `translate`.
+function inlineTranslateY(node: HTMLElement): number {
+  const transform = node.style.transform;
+  if (!transform) return 0;
+  const matchY = /translateY\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i.exec(transform);
+  if (matchY) return Number.parseFloat(matchY[1]!) || 0;
+  const match3d = /translate3d\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*,/i.exec(transform);
+  if (match3d) return Number.parseFloat(match3d[1]!) || 0;
+  const match2d = /translate\(\s*[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:px)?\s*\)/i.exec(transform);
+  if (match2d) return Number.parseFloat(match2d[1]!) || 0;
+  return 0;
+}
+
+/// Where `nodes` lie in the view without any fold translate: offset parent's top plus their offsets
+/// (including any composited `style.transform` vertical translate used in place of `top`). All read
+/// before any write.
 function layoutTops(nodes: readonly HTMLElement[]): number[] {
   const parents = new Map<Element | null, number>();
   return nodes.map((node) => {
@@ -822,7 +847,7 @@ function layoutTops(nodes: readonly HTMLElement[]): number[] {
       top = parent ? parent.getBoundingClientRect().top + parent.clientTop : 0;
       parents.set(parent, top);
     }
-    return top + node.offsetTop;
+    return top + node.offsetTop + inlineTranslateY(node);
   });
 }
 
@@ -1232,6 +1257,7 @@ export function playTurnEnd(
   const retainedPaths = new Map<HTMLElement, RetainedFoldPath>();
   // What the fold moves, declared while it plays (contract `turn-end`, motionContract.ts): every box it animates, filled in as passes find them, with `strict`, so a box the fold doesn't play is a shift even if pushed -- "No row above it moves, no row below it is pushed or pulled". The judge reads boxes after transforms, so these moves need declaring; a box moved by layout change is not here and is flagged.
   const played: Element[] = [];
+  const playedSet = new Set<Element>();
   // Except rows above everything changed that the fold carries *up* (`risen`). Declaring every animated box declared the jump too: a turn appending a row lifted every row above it (judged scenario, base: 208 px, every frame marked targeted), so the gate read 0. Coming *down* is the fold's own doing ("everything above it comes down to meet the folded line") and stays declared; rising means the end added height under drawn rows, which the contract forbids ("No row above it moves"), however gracefully the fold slid it. `strict` and scope are unchanged.
   const risen = new Set<Element>();
   fold.release = declareMove({
@@ -1306,9 +1332,14 @@ export function playTurnEnd(
     track(animation);
     // A row the fold carries up from above everything the swap changed is played, never declared.
     if (risen.has(node)) {
-      const at = played.indexOf(node);
-      if (at >= 0) played.splice(at, 1);
-    } else if (!played.includes(node)) played.push(node);
+      if (playedSet.delete(node)) {
+        const at = played.indexOf(node);
+        if (at >= 0) played.splice(at, 1);
+      }
+    } else if (!playedSet.has(node)) {
+      playedSet.add(node);
+      played.push(node);
+    }
     return animation;
   };
   /// A copy's ink going to 0 on the exit's clock, `offset` ms into it (a stagger's step). A copy whose
@@ -1335,7 +1366,10 @@ export function playTurnEnd(
       fill: "both",
     });
     track(animation);
-    if (!played.includes(copy)) played.push(copy);
+    if (!playedSet.has(copy)) {
+      playedSet.add(copy);
+      played.push(copy);
+    }
     return animation;
   };
   // Rows the swap kept, by id; a row it took away left its copy, and its id may return as a new row
@@ -1437,19 +1471,19 @@ export function playTurnEnd(
     const tops = layoutTops(nodes);
     // Read with the places, for `bandSeen`: what the reader can see this pass.
     viewNow = scroller?.getBoundingClientRect();
-    const snapshotTops = layoutTops([...snapshots.values()]);
+    const snapshotList = [...snapshots.values()];
+    const snapshotTops = layoutTops(snapshotList);
+    const snapshotTopByNode = new Map<HTMLElement, number>();
+    for (let i = 0; i < snapshotList.length; i += 1) snapshotTopByNode.set(snapshotList[i]!, snapshotTops[i]!);
     /// Where each row is DRAWN this pass (its rect, so a running translate counts), against `tops`, where
     /// it is laid out. Read in the pass's read phase so it costs no layout; `restart` says why.
     const drawnTop = new Map<HTMLElement, number>();
     const preciseHeights = new Map<HTMLElement, number>();
-    nodes.forEach((node, index) => {
+    for (const node of nodes) {
       const box = node.getBoundingClientRect();
       drawnTop.set(node, box.top);
       preciseHeights.set(node, box.height);
-      // RowFrame places the new live line with translateY and top: 0. It only fades, so its
-      // drawn top is also its landing position. offsetTop would test clearance at the thread's top.
-      if (node.dataset.rowId === LIVE_LINE && !was.has(LIVE_LINE) && node.style.transform) tops[index] = box.top;
-    });
+    }
     for (const snapshot of snapshots.values()) drawnTop.set(snapshot, snapshot.getBoundingClientRect().top);
     // The lowest kept row, where it was drawn, and how far from its place it starts. A row arriving under
     // it (next turn's prompt, live line and reply during the fold) moves with it: placed and drawn at
@@ -1983,9 +2017,8 @@ export function playTurnEnd(
       // `swap`: the subagent block is drawn at its landing at once, fading in over the move while its
       // snapshot, held where it was drawn, fades out.
       if (subagent === "swap" && snapshot && Math.abs(delta) >= 0.5 && clip < 0.5) {
-        const order = [...snapshots.values()].indexOf(snapshot);
         // Where the slide starts the row (`from`): its drawn top, carried with rows mounted above since.
-        snapshotPlaces.push([snapshot, from - snapshotTops[order]!]);
+        snapshotPlaces.push([snapshot, from - snapshotTopByNode.get(snapshot)!]);
         restart(
           node,
           moving,
@@ -2070,9 +2103,10 @@ export function playTurnEnd(
       retainedCovers.set(node, { key, animation });
     }
     for (const [snapshot, offset] of snapshotPlaces) snapshot.style.translate = `0 ${offset}px`;
+    const placedById = new Map(nodes.map((node, index) => [node.dataset.rowId!, { node, index }]));
     // A snapshot whose row did not move (or is not drawn) pictures nothing that changes: drop it.
     for (const [id, snapshot] of snapshots) {
-      const row = nodes.find((node) => node.dataset.rowId === id);
+      const row = placedById.get(id)?.node;
       if (row && moving.has(row)) continue;
       for (const animation of moving.get(snapshot)?.animations ?? []) {
         animation.cancel();
@@ -2087,7 +2121,6 @@ export function playTurnEnd(
       tail = holds;
       if (fold.timer !== undefined) arm();
     }
-    const placedById = new Map(nodes.map((node, index) => [node.dataset.rowId!, { node, index }]));
     type Boundary = { row: Drawn; node: HTMLElement; index: number };
     const boundaries = new Map<HTMLElement, { above?: Boundary; below?: Boundary }>();
     for (const step of [1, -1]) {
@@ -2222,7 +2255,7 @@ export function playTurnEnd(
         .filter((boundary) => boundary !== undefined)
         .at(-1);
       if (!first || !below || nodes.length === 0) return;
-      const parentTop = tops[0]! - nodes[0]!.offsetTop;
+      const parentTop = tops[0]! - nodes[0]!.offsetTop - inlineTranslateY(nodes[0]!);
       // The line over the work was out of the window at turn end (long turn, read at its bottom): the
       // card starts at the first folded row's top and lands under the folded line.
       const header = nodes.findIndex((node) => node.classList.contains(`acpmux-${WORKED}`));

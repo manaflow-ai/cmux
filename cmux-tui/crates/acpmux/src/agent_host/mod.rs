@@ -383,7 +383,7 @@ pub struct Adopt {
 /// comes back ran forever. It ends its harness group, as `Terminate` does, once no controller
 /// was connected for `idle_ms` and its agent is idle by everything the host can see: no request
 /// either side sent waits for its answer, no fenced line waits for its receipt, every entry a
-/// next daemon needs was logged, Claude Code runs no subagent or background shell, and nothing
+/// next daemon needs was logged, no subagent (Claude Code or ACP/Antigravity) or background shell runs, and nothing
 /// but the harness and its MCP servers runs under it (the idle pass's census,
 /// `hub/idle_census.rs`). What it cannot tell keeps it running. That is the end the daemon's
 /// own idle hibernation (`hub/idle.rs`) gives an idle agent: the next prompt resumes it.

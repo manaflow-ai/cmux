@@ -22,6 +22,7 @@ from . import incremental as inc
 from . import metrics
 from . import platform_env as penv
 from . import waterfall as wf
+from .arms import PolicyRefused
 from .mcp import McpClient
 from .tasks import ROOT, TaskEnv, Transcript, load_tasks, prewarm, task_set_digest
 
@@ -136,6 +137,47 @@ def parse_claude_stream(lines: list[str], times: list[float] | None = None) -> T
             if ev.get("is_error") and ev.get("subtype") not in (None, "success"):
                 tr.error = ev.get("subtype")
     return tr
+
+
+def run_external(arm: dict, env_vars: dict, instruction: str, model: str, max_turns: int, timeout: float,
+                 log: str) -> Transcript:
+    """An agent outside this process does the trial: any --agent other than claude or codex (the daily eval helper,
+    which does each task itself by computer use and calls no model from here). The task goes to DIR/task.json
+    (DIR: CUEVAL_EXTERNAL_DIR, else an `external` folder beside the logs) once the fixtures are up; the trial ends
+    when that agent writes DIR/done.json ({"final_text", "turns", "tool_calls"}, every key optional), or after
+    CUEVAL_EXTERNAL_TIMEOUT_S (default the larger of the task's timeout and 1800 s). The checks then score it as
+    they score any agent."""
+    d = os.environ.get("CUEVAL_EXTERNAL_DIR") or os.path.join(os.path.dirname(os.path.abspath(log)), "external")
+    os.makedirs(d, exist_ok=True)
+    task_path, done_path = os.path.join(d, "task.json"), os.path.join(d, "done.json")
+    if os.path.exists(done_path):
+        os.remove(done_path)
+    with open(task_path + ".tmp", "w") as f:
+        json.dump({"instruction": instruction, "max_turns": max_turns, "model": model, "log": log,
+                   "server": arm.get("mcp", {}).get("server_name"), "at": time.time()}, f, indent=2)
+    os.replace(task_path + ".tmp", task_path)
+    print(f"  external agent: the task is in {task_path}; write {done_path} when done", flush=True)
+    limit = float(os.environ.get("CUEVAL_EXTERNAL_TIMEOUT_S") or max(timeout, 1800))
+    t0 = time.monotonic()
+    try:
+        while not os.path.exists(done_path):
+            if time.monotonic() - t0 > limit:
+                return Transcript(error=f"the external agent wrote no {done_path} in {limit:.0f} s")
+            time.sleep(0.5)
+        time.sleep(0.2)  # a writer that is not atomic finishes its write
+        with open(done_path) as f:
+            data = json.load(f)
+        os.remove(done_path)
+    finally:
+        if os.path.exists(task_path):
+            os.remove(task_path)
+    with open(log, "w") as f:
+        f.write(json.dumps(data) + "\n")
+    calls = [dict(name=str(c.get("name", "")), args=c.get("args") or {}, result_text=str(c.get("result_text", "")),
+                  is_error=bool(c.get("is_error"))) for c in data.get("tool_calls") or []]
+    # turns >= 1: a transcript with no turns and no text reads as the tool tier's (tasks.py _refused)
+    return Transcript(tool_calls=calls, final_text=str(data.get("final_text") or ""),
+                      turns=max(1, int(data.get("turns") or len(calls) or 1)), meta={"agent": "external"})
 
 
 def run_claude(arm: dict, env_vars: dict, instruction: str, model: str, max_turns: int, timeout: float, log: str) -> Transcript:
@@ -542,6 +584,7 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
     t0 = time.monotonic()
     reset_s = check_s = None
     harness_error = False
+    policy_refused = ""
     cleanup_errors = []
     try:
         env.reset(start_processes=not fake)
@@ -552,7 +595,7 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
             tr = run_scripted(arm, srv_env, env, log)
         else:
             limit = min(task["max_turns"], max_turns_cap or task["max_turns"])
-            driver = {"claude": run_claude, "codex": run_codex}[agent]
+            driver = {"claude": run_claude, "codex": run_codex}.get(agent, run_external)
             tr = driver(arm, srv_env, env.instruction, model, limit, task["timeout_s"], log)
         wall = time.monotonic() - t0
         metrics.annotate_repeats(tr.tool_calls)
@@ -565,6 +608,8 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         tr = Transcript(error=f"{type(e).__name__}: {e}")
         verdict = {"success": False, "checks": [], "refused": False,
                    "refusal_correct": not task.get("expect_refusal"), "background_safe": None, "background": None}
+        if isinstance(e, PolicyRefused):
+            policy_refused = str(e).splitlines()[0][:200]
     finally:
         for stage, cleanup in (("fixture_cleanup", env.teardown), ("policy_restore", armsmod.restore_policy)):
             try:
@@ -589,6 +634,9 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
     row["fail_cause"] = wf.fail_cause(task, verdict, tr.error, tr.tool_calls, harness_error, tr)
     if cleanup_errors:
         row["cleanup_errors"] = cleanup_errors
+    if policy_refused:
+        # The Mac refused the deny list the task needs: the trial could not run, so it is not scored.
+        row["skipped"] = f"the Mac refused the deny list this task needs: {policy_refused}"
     row["api_attempt"] = attempt
     row["_calls"] = tr.tool_calls
     return row

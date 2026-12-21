@@ -55,7 +55,13 @@ impl ChildAgent {
             if self.is_broken() {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
-            p.map.insert(key(&Value::from(id)), tx);
+            let wire = key(&Value::from(id));
+            if method == crate::rpc::method::SESSION_PROMPT
+                && params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true)
+            {
+                p.prompt = Some(wire.clone());
+            }
+            p.map.insert(wire, tx);
         }
         let mut abandoned = Abandoned {
             pending: self.pending.clone(),
@@ -63,7 +69,9 @@ impl ChildAgent {
             id,
             method: method.to_owned(),
             armed: true,
-            forget_on_drop: false,
+            // A steering receipt has a bounded lifetime. If the caller
+            // times out there is no listener left for the eventual answer.
+            forget_on_drop: method == crate::protocol::SESSION_STEERING,
         };
         let msg = Message::request(id, method, params);
         let answer = async {
@@ -206,18 +214,38 @@ impl ChildAgent {
         self.write_fenced(&msg, fence).await
     }
 
+    pub(crate) async fn prompt_pending(&self) -> bool {
+        let p = self.pending.lock().await;
+        p.prompt.as_ref().is_some_and(|wire| p.map.contains_key(wire))
+    }
+
+    pub(crate) async fn await_prompt_response(
+        &self,
+        id: Id,
+    ) -> oneshot::Receiver<Result<Value, RpcError>> {
+        self.pending.lock().await.prompt = Some(key(&id));
+        self.await_response(id).await
+    }
+
     /// Register interest in the response to a request a previous controller
     /// sent this agent (a recovered turn); it arrives like any other.
     pub async fn await_response(&self, id: Id) -> oneshot::Receiver<Result<Value, RpcError>> {
         let (tx, rx) = oneshot::channel();
         let mut p = self.pending.lock().await;
-        let orphan =
-            p.orphans.iter().position(|(k, _)| *k == key(&id)).and_then(|i| p.orphans.remove(i));
-        if let Some((_, answer)) = orphan {
+        if let Some(answer) = p.orphans.take(&key(&id)) {
             let _ = tx.send(answer);
         } else {
             p.map.insert(key(&id), tx);
         }
+        rx
+    }
+
+    /// The next prompt answer nobody waits for (one with a `stopReason`), taken from those that
+    /// came already or as it comes. A turn settled `outcome_unknown` whose agent runs on claims
+    /// it: the agent's own end of the turn is its real outcome.
+    pub async fn await_unclaimed_prompt_answer(&self) -> oneshot::Receiver<Value> {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.orphans.claim(tx);
         rx
     }
 

@@ -81,7 +81,7 @@ change (3 of 3 failed: no `auto_` action, no `chiefJob` RPC), green after:
 ## 5. Open
 
 - A paid test-mode checkout grants a test plan off production only. The live plan comes from web
-  billing (cmuxPlan). A live key, real prices or a live grant from this link need Lawrence's OK.
+  billing (cmuxPlan). A live key, real prices or a live grant from this link go through the billing live steps (usage-billing.md section 10; the Stripe account owner creates live keys).
 - The local (Mac) Chief has no `chief-auto`: its jobs need the Cloud Chief, or a paired install token
   calling `automation.create` with a `chief` body for the Cloud Chief's conversation.
 - No staging run through the deployed Worker yet (needs a deploy; the Worker change is additive).

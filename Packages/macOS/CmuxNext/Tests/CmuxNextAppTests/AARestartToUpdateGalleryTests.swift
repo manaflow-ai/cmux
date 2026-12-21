@@ -8,7 +8,7 @@ import Foundation
 import Testing
 
 /// Stills of the Update Ready card's Restart to Update in its three layouts (`SidebarUpdateCardLayout`:
-/// card, compact, button only) for Leo's pick, now that a nightly downloads and unpacks by itself and
+/// card, compact, button only) to choose from, now that a nightly downloads and unpacks by itself and
 /// that click is all that is left (Leo 2026-11-10: "you simply click and it restarts with the new
 /// version"; 2026-11-07: "we're gonna need a more, probably a more prominent sort of button"). Each
 /// layout ready and installing, dark and light, at the sidebar's default width. Written under
@@ -38,7 +38,7 @@ import Testing
         #expect(Set(heights).count == SidebarUpdateCardLayout.allCases.count, "two layouts share a height: \(heights)")
         #expect(SidebarUpdateCardView.height(for: card, layout: .compact) < SidebarUpdateCardView.height(for: card, layout: .card))
         #expect(SidebarUpdateCardView.height(for: card, layout: .button) < SidebarUpdateCardView.height(for: card, layout: .card))
-        #expect(SidebarTunables.updateCardLayout.defaultValue == .card, "the default layout changed without Leo's pick")
+        #expect(SidebarTunables.updateCardLayout.defaultValue == .card, "the default layout changed without a chosen layout")
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_TEST_REQUIRE_GUI"] == "1"))

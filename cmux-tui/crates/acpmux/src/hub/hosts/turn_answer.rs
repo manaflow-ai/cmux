@@ -1,0 +1,102 @@
+//! Settle a turn using the host’s replayed answers and any forced stop.
+
+use super::*;
+
+/// Whether a logged steer answer (a JSON-RPC response) ended its turn: any
+/// stop reason but Claude Code's `steered` (`steer_end.rs`).
+pub(super) fn steer_answer_ends_turn(msg: &Value) -> bool {
+    msg.pointer("/result/stopReason").and_then(Value::as_str).is_some_and(|r| r != "steered")
+}
+
+pub(super) fn logged_response(
+    msg: &Value,
+) -> tokio::sync::oneshot::Receiver<Result<Value, RpcError>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = tx.send(response_result(msg));
+    rx
+}
+
+/// The answer that settles a recovered turn: its own prompt's, the first
+/// steer answer that ends the turn (`steered` answers do not), or the end
+/// acpmux forces on turn `turn_id` (`ended`: Stop past its grace, `cancel.rs`;
+/// a stalled turn, `stalled_turn.rs`). Without that last one Stop never ended
+/// a turn an adopted host ran whose agent did not answer the cancel.
+pub(super) async fn turn_answer(
+    own: tokio::sync::oneshot::Receiver<Result<Value, RpcError>>,
+    steers: Vec<tokio::sync::oneshot::Receiver<Result<Value, RpcError>>>,
+    mut ended: tokio::sync::watch::Receiver<Option<(String, Value)>>,
+    turn_id: &str,
+    slots: Vec<crate::hub::steer_end::HandoffSlot>,
+) -> Result<Value, RpcError> {
+    use futures::StreamExt;
+    let prompts = async move {
+        if !slots.is_empty() {
+            return crate::hub::steer_end::adopted_handoff_answer(slots, own, steers).await;
+        }
+        let mut ending = steers
+            .into_iter()
+            .map(|rx| async move {
+                match rx.await {
+                    Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) != Some("steered") => {
+                        Some(Ok(v))
+                    }
+                    _ => None,
+                }
+            })
+            .collect::<futures::stream::FuturesUnordered<_>>()
+            .filter_map(std::future::ready);
+        tokio::select! {
+            r = own => r.unwrap_or_else(|_| Err(RpcError::internal("agent response channel dropped"))),
+            Some(r) = ending.next() => r,
+        }
+    };
+    // acpmux ended this turn itself: Stop past its grace, or a stalled turn.
+    // The end may have come already, before this task ran.
+    let forced = async {
+        loop {
+            if let Some((turn, answer)) = ended.borrow_and_update().clone()
+                && turn == turn_id
+            {
+                return answer;
+            }
+            if ended.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        answer = forced => Ok(answer),
+        result = prompts => result,
+    }
+}
+
+pub(super) fn response_result(msg: &Value) -> Result<Value, RpcError> {
+    match msg.get("error") {
+        Some(e) if !e.is_null() => {
+            Err(serde_json::from_value(e.clone())
+                .unwrap_or_else(|_| RpcError::internal("agent error")))
+        }
+        _ => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+    }
+}
+
+/// Adopts Antigravity steer handoff slots for a recovered turn, carrying each
+/// steer's recorded `promptId` and whether its response was already logged.
+pub(super) fn adopt_work_handoffs(
+    session: &Session,
+    turn_id: &str,
+    work: &OpenWork,
+) -> Vec<crate::hub::steer_end::HandoffSlot> {
+    let adopted_steers: Vec<(Option<String>, bool)> = work
+        .steers
+        .iter()
+        .map(|(id, logged)| (work.steer_prompts.get(&id.to_string()).cloned(), logged.is_some()))
+        .collect();
+    crate::hub::steer_end::adopt_handoffs(
+        session,
+        turn_id,
+        work.prompt_response.is_some(),
+        &adopted_steers,
+    )
+}

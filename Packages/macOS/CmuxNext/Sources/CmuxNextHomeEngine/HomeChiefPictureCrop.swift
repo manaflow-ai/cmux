@@ -93,7 +93,14 @@ public nonisolated struct HomeChiefPictureCrop: Hashable, Sendable {
         guard let plan,
               let square = image.cropping(to: CGRect(x: plan.source.x, y: plan.source.y, width: plan.source.width, height: plan.source.height))
         else { throw CocoaError(.fileReadCorruptFile) }
-        let pixels = plan.pixels
+        let picture = try Self.png(square, pixels: plan.pixels)
+        guard picture.data.count > HomeChiefFiles.maximumPictureBytes else { return picture }
+        // Incompressible RGBA at 512 px can exceed the registry limit by the PNG overhead.
+        // Keep transparency and the same crop, with room for headers and scanline filters.
+        return try Self.png(square, pixels: 480)
+    }
+
+    private static func png(_ square: CGImage, pixels: Int) throws -> ChiefAvatarPicture {
         guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)

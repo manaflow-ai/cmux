@@ -1,0 +1,18 @@
+{
+  "id": "chief-return-keeps-place",
+  "title": "Back in the app after a while, the Chief conversation keeps the reader's place and the composer keeps its keyboard while the link to the Mac comes back",
+  "source": ["aziz:2026-12-18"],
+  "kit": ["CmuxMobileChiefTests/ChiefRelinkKeepsStoreTests", "CmuxMobileChiefTests/ChiefComposerContinuityTests"],
+  "ui": ["ChiefReturnKeepsPlaceUITests", "ChiefComposerContinuityUITests"],
+  "swift": [{"package": "Packages/iOS/CmuxConversation", "filter": "ConversationStoreRebindTests"}],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacConversationScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefRelinkDemo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/UITests/ChiefReturnKeepsPlaceUITests.swift"
+  ]
+}

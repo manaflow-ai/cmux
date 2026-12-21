@@ -1,0 +1,15 @@
+{
+  "caption": "See cmux.com beside a chat and terminal in the opening tour preview.",
+  "frameInterval": 0.25,
+  "steps": [
+    { "title": "Open a fresh workspace", "wait": 4 },
+    {
+      "title": "Open the tour and reveal the split panes",
+      "rpc": { "method": "debug.onboarding", "params": { "action": "immersive", "stage": "splash", "mute": true } },
+      "wait": 6,
+      "clip": true
+    },
+    { "title": "Show the finished preview", "wait": 1 }
+  ],
+  "crop": [0.19, 0.19, 0.64, 0.62]
+}

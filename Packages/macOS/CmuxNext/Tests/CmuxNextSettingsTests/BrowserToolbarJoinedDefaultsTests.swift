@@ -36,7 +36,8 @@ import Testing
     }
 
     /// Lawrence's file: DevTools pinned before the profile button existed. After the launch pass the
-    /// toolbar pins the profile button and keeps his DevTools, written in toolbar order like Show in Toolbar.
+    /// toolbar pins the profile button and keeps his DevTools, written in toolbar order like Show in Toolbar
+    /// (the profile last since #77190), and the retired zoom id is not written back.
     @Test func aListStoredBeforeTheProfileButtonGainsIt() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         let settings = try await controller(#"{ "browser": { "toolbarButtons": ["media", "zoom", "downloads", "devTools"] } }"#)
@@ -48,7 +49,7 @@ import Testing
         #expect(pinned.contains("profile"), "the profile button is still unpinned: \(pinned)")
         #expect(pinned.contains("devTools"), "the person's own pin was lost: \(pinned)")
         let list = try await stored(settings)
-        #expect(list == ["media", "zoom", "downloads", "profile", "devTools"], "the list is not in toolbar order: \(String(describing: list))")
+        #expect(list == ["media", "downloads", "devTools", "profile"], "the list is not in toolbar order: \(String(describing: list))")
     }
 
     /// The pass runs once per button: a person who unpins the profile button afterwards keeps it unpinned.
@@ -58,7 +59,7 @@ import Testing
         let marker = try marker()
         #expect(try await settings.addJoinedBrowserToolbarDefaults(marker: marker) == ["profile"])
         let list = try await stored(settings)
-        #expect(list == ["profile", "devTools"], "the list is not in toolbar order: \(String(describing: list))")
+        #expect(list == ["devTools", "profile"], "the list is not in toolbar order: \(String(describing: list))")
 
         try await settings.setSetting(at: BrowserToolbarButtonsSetting.configPath, to: .array([.string("devTools")]), by: .user)
         #expect(try await settings.addJoinedBrowserToolbarDefaults(marker: marker).isEmpty, "a second launch pinned it again")
@@ -66,7 +67,8 @@ import Testing
     }
 
     /// A stored copy of the first default becomes today's default once the profile joins it: the key goes, so the
-    /// list follows the default again. No stored list or a managed one is left alone.
+    /// list follows the default again (since #77190 the profile alone, the first default's buttons showing while
+    /// they have something to show). No stored list or a managed one is left alone.
     @Test func aCopyOfTheFirstDefaultFollowsTheDefaultAgain() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         let settings = try await controller(#"{ "browser": { "toolbarButtons": ["media", "zoom", "downloads"] } }"#)

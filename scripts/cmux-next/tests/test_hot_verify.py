@@ -734,6 +734,14 @@ class PlanTest(unittest.TestCase):
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CMUXCommit": commit, "CFBundleVersion": "1"}))
         return app
 
+    def fake_web_app(self, commit: str) -> Path:
+        """A fake app that declares the fixture's web ABI, so a web-only change plans no build."""
+        app = self.fake_app(commit)
+        abi = app / hv.hot().APP_ABI
+        abi.parent.mkdir(parents=True, exist_ok=True)
+        abi.write_text('{"abi": 3}\n')
+        return app
+
     def test_run_on_uncarried_app_change_exits_3_with_its_plan_and_makes_no_copy(self):
         """A resource or manifest change still needs a complete build and makes no copy."""
         head = self.fx.change({"Packages/macOS/CmuxNext/Resources/Info.plist": "plist\n"})
@@ -748,6 +756,66 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(any("Swift" in why for why in result["plan"]["build"]), result["plan"]["build"])
         self.assertEqual((result["side"], result["copy"]), ("try-test", None))
         self.assertEqual(made, [])
+
+    def test_failed_run_plan_preserves_the_existing_copy(self):
+        app = self.fake_app(self.fx.base)
+        with unittest.mock.patch.object(hv, "plan", side_effect=hv.LookError("plan unavailable")), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop:
+            code, text = self.cli("run", "--source", f"sha:{self.fx.base}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("plan unavailable", text)
+        stop.assert_not_called()
+
+    def test_failed_copy_inspection_preserves_the_existing_copy(self):
+        app = self.fake_web_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        with unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "state", side_effect=OSError("state unavailable")), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop, \
+                unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("state unavailable", text)
+        stop.assert_not_called()
+
+    def test_failed_existing_copy_stop_aborts_replacement(self):
+        app = self.fake_web_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        for remake in (None, "another golden app"):
+            for raises in (False, True):
+                with self.subTest(remake=remake, raises=raises):
+                    side = unittest.mock.Mock()
+                    side.name = "try-test"
+                    side.exists.return_value = True
+                    side.state.return_value = {}
+                    side.running_pid.return_value = None
+                    side.run.return_value = "try-test: pid 123"
+                    side.app.return_value = app
+                    side.socket.return_value = "/tmp/try-test.sock"
+                    if raises:
+                        side.stop.side_effect = [OSError("stop failed"), []]
+                    else:
+                        side.stop.return_value = ["stop failed"]
+                    with unittest.mock.patch.object(hv, "Side", return_value=side), \
+                            unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                            unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                            unittest.mock.patch.object(hv, "reusable_copy", return_value=remake), \
+                            unittest.mock.patch.object(hv, "copy_socket", return_value="/tmp/try-test.sock"), \
+                            unittest.mock.patch.object(hv, "apply_web", return_value={}) as apply_web, \
+                            unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+                        code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                              "--repo", str(self.fx.repo), "--side", "try-test")
+                    self.assertEqual(code, hv.EXIT_FAILED)
+                    self.assertIn("stop failed", text)
+                    side.stop.assert_called_once()
+                    side.run.assert_not_called()
+                    side.remember.assert_not_called()
+                    apply_web.assert_not_called()
 
     def test_swift_app_fallback_is_only_for_the_carried_swift_layer(self):
         self.assertTrue(hv.can_build_swift_app({"needs_build": True, "build": {"Swift": ["App.swift"]}}))
@@ -1151,6 +1219,7 @@ class PlanTest(unittest.TestCase):
         app = self.fake_app(self.fx.base)
         head = self.fx.change({"cmux-tui/crates/cmux-tui/src/lib.rs": "pub fn broken() {}\n"})
         launched = []
+        stopped = []
         tmp = self.tmp.name
 
         class FakeSide:
@@ -1172,6 +1241,7 @@ class PlanTest(unittest.TestCase):
                 return Path(tmp) / "try-test.app"
 
             def stop(self, keep_dev_server_of=None):
+                stopped.append(self.name)
                 return []
 
         with unittest.mock.patch.object(hv, "Side", FakeSide), \
@@ -1183,10 +1253,17 @@ class PlanTest(unittest.TestCase):
                                   "--repo", str(self.fx.repo), "--side", "try-test")
         self.assertEqual(code, hv.EXIT_FAILED)
         self.assertEqual(launched, [])
+        self.assertEqual(stopped, ["try-test"])
         self.assertIn("no published daemon", text)
+        result = json.loads(text.strip().splitlines()[-1])
+        self.assertIsNone(result["run_to_socket_s"])
+        self.assertIsNone(result["run_to_apply_complete_s"])
+
+    def test_run_receipt_retains_socket_time_when_web_apply_fails(self):
+        self.assert_run_app_case(swift=False, fail_overlay=True)
 
     def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False,
-                            owner_pid_env="", expected_owner_pid=None):
+                            owner_pid_env="", expected_owner_pid=None, fail_overlay=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1200,6 +1277,7 @@ class PlanTest(unittest.TestCase):
         (built / "Contents").mkdir(parents=True)
         calls = []
         stops = []
+        clock_s = [100.0]
 
         tmp = self.tmp.name
         class FakeSide:
@@ -1215,6 +1293,10 @@ class PlanTest(unittest.TestCase):
 
             def run(self, *args, **kwargs):
                 calls.append(args)
+                if args[0] == "make":
+                    clock_s[0] += 4
+                if args[0] == "launch":
+                    clock_s[0] += 2
                 return "try-test: pid 123" if args[0] == "launch" else ""
 
             def remember(self, **fields):
@@ -1240,25 +1322,46 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
             scratch_paths.append(scratch)
+            clock_s[0] += 7
+            if fail_overlay:
+                raise hv.LookError("test overlay failed")
             return {"how": "test overlay"}
 
+        def answer_socket(*args):
+            clock_s[0] += 3
+            return "/tmp/try-test.sock"
+
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "time", wraps=hv.time) as clock, \
                 unittest.mock.patch.object(hv, "Side", FakeSide), \
                 unittest.mock.patch.object(hv, "build_swift_app", return_value=built) as app_build, \
                 unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo) as rules_for, \
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
                 unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
-                unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.object(hv, "control_socket", side_effect=answer_socket), \
                 unittest.mock.patch.dict(os.environ, {"CMUX_SIDE_TRY_OWNER_PID": owner_pid_env}), \
                 unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            clock.monotonic.side_effect = lambda: clock_s[0]
             code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
                                   "--repo", str(self.fx.repo), "--side", "try-test")
-        self.assertEqual(code, 0)
         result = json.loads(text.strip().splitlines()[-1])
+        socket_s = 5 + (4 if any(call[0] == "make" for call in calls) else 0)
+        self.assertEqual(result["run_to_socket_s"], socket_s)
+        if fail_overlay:
+            self.assertEqual(code, hv.EXIT_FAILED)
+            self.assertIsNone(result["run_to_apply_complete_s"])
+            self.assertIsNone(result["edit_to_live_s"])
+            self.assertIn("test overlay failed", text)
+            return stops
+        self.assertEqual(code, 0)
         if nothing:
             rules_for.assert_not_called()
         else:
             rules_for.assert_called()
+        apply_s = 0 if swift or nothing else 7
+        self.assertEqual(result["run_to_apply_complete_s"], socket_s + apply_s)
+        self.assertEqual(result["edit_to_live_s"], apply_s)
+        self.assertLessEqual(result["run_to_apply_complete_s"], result["phases"]["total"])
         if swift:
             self.assertEqual(result["applied"]["app"]["how"], "fleet app build (re-sealed side instance)")
             self.assertEqual(calls[0][:3], ("make", "--from", str(built)))
@@ -1552,7 +1655,7 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         ran = []
 
         def run(argv, **_kw):
-            ran.append(Path(argv[0]).name)
+            ran.append(Path(argv[1] if argv[0] == "bash" else argv[0]).name)
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         side = unittest.mock.Mock(env=lambda: {})
@@ -1630,7 +1733,7 @@ class PublishedPullRequestWebTest(unittest.TestCase):
                 unittest.mock.patch.object(hv, "starting_dev_server", return_value=True), \
                 unittest.mock.patch.object(hv.os, "killpg", side_effect=lambda pid, sig: order.append(("kill", pid))), \
                 unittest.mock.patch.object(hv.subprocess, "run",
-                                           side_effect=lambda argv, **_kw: order.append(tuple(argv[1:3]))):
+                                           side_effect=lambda argv, **_kw: order.append(tuple(argv[2:4]))):
             self.assertEqual(side.stop(), [])
         self.assertEqual(order, [("kill", 99), ("server", "off")])
         self.assertIsNone(remember.call_args.kwargs["dev_server_starter_pid"])
@@ -2013,7 +2116,7 @@ class KeptWebTest(unittest.TestCase):
             ran = []
 
             def run(argv, **_kw):
-                ran.append(Path(argv[0]).name)
+                ran.append(Path(argv[1] if argv[0] == "bash" else argv[0]).name)
                 return subprocess.CompletedProcess(argv, 0, "", "")
             with unittest.mock.patch.object(hv, "git", return_value=self.TREE), \
                     unittest.mock.patch.object(hv, "tree_web_key", return_value=self.KEY), \
@@ -2073,7 +2176,7 @@ class WebPrefetchTest(unittest.TestCase):
             done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, tree, self.side(), Path("/s"), settle=False,
                                 prefetch=prefetch)
         self.assertEqual(done["key"], self.KEY)
-        self.assertEqual(ran[0][:3], [str(hv.HERE / "web-overlay.sh"), "install", "/b"])
+        self.assertEqual(ran[0][:4], ["bash", str(hv.HERE / "web-overlay.sh"), "install", "/b"])
         self.assertTrue({"key", "fetch", "waited", "install"} <= set(done["steps_ms"]), done["steps_ms"])
 
     def test_no_published_pointer_hashes_without_reading_the_pointers_again(self):
@@ -2114,7 +2217,7 @@ class WebPrefetchTest(unittest.TestCase):
             def log_message(self, *_args):
                 pass
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}"
 
@@ -2190,7 +2293,7 @@ class KeptDevServerTest(unittest.TestCase):
             done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
         self.assertEqual(done["port"], 5173)
         self.assertIn("reused", done)
-        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
+        served = [argv for argv in ran if argv[0] == "bash" and Path(argv[1]).name == "web-overlay.sh"]
         self.assertEqual(len(served), 1)
         self.assertEqual(served[0][-1], "5173")
         self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173, "dev_server_head": "a" * 40},
@@ -2319,7 +2422,7 @@ class GoldenCopyTest(unittest.TestCase):
         ran, slept = [], []
 
         def run(argv, **_kw):
-            ran.append(Path(argv[1] if argv[0] == sys.executable else argv[0]).name)
+            ran.append(Path(argv[1] if argv[0] in (sys.executable, "bash") else argv[0]).name)
             return subprocess.CompletedProcess(argv, 0, key + "\n" if argv[0] == sys.executable else "", "")
 
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache)}), \
@@ -2336,7 +2439,7 @@ class GoldenCopyTest(unittest.TestCase):
         # tree id the apply records for a repeat try. Not added by the kept dev server change.
         self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
         self.assertEqual(slept, [])
-        self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
+        self.assertEqual(popen.call_args.args[0][:5], ["bash", str(hv.HERE / "web-overlay.sh"), "server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)
         side.remember.assert_called_with(dev_server_starter_pid=4242)
 
@@ -3120,6 +3223,65 @@ class VideoTest(unittest.TestCase):
     def test_the_look_clip_name_is_one_a_steps_file_cannot_take(self):
         self.assertIsNone(hv.SHOT_NAME.fullmatch(hv.LOOK_CLIP))
 
+    class FakeCopy:
+        """A copy answering window.record (WindowRecordControl.swift): start writes the movie and its frames."""
+
+        def __init__(self, has_method=True):
+            self.has_method = has_method
+            self.calls = []
+            self.state = {"capturing": False, "written": False}
+            self.path = None
+
+        def rpc(self, sock, method, params=None, timeout=None):
+            if method != hv.SELF_RECORD or not self.has_method:
+                return {"error": "unknown method"}
+            action = (params or {}).get("action")
+            self.calls.append(action)
+            if action == "start":
+                self.path = Path(params["path"])
+                self.state = {"capturing": True, "written": False}
+                return {"starting": True, "width": 3840, "height": 2400, "windows": "app", "fps": params["fps"]}
+            if action == "stop":
+                self.path.write_bytes(b"movie")
+                frames = [[10.0 + i / 120, "complete", True] for i in range(241)]
+                Path(str(self.path) + ".frames.json").write_text(json.dumps({"frames": frames}))
+                Path(str(self.path) + ".scan").write_bytes(b"scan")
+                self.state = {"capturing": False, "written": True, "complete": 241, "same_tick": 0}
+            return dict(self.state)
+
+    def test_a_copy_with_window_record_films_itself_at_120_fps(self):
+        """Leo, 2026-12-14: 120 Hz videos on every UI PR. The copy films its own windows; no recorder process runs."""
+        kit, recorder = self.kit()
+        copy = self.FakeCopy()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc), \
+                    unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                video = hv.Video(out, kit, sock="/tmp/copy.sock")
+                self.assertIsNone(video.start(123))
+                self.assertEqual(video.name, hv.SELF_RECORD)
+                self.assertTrue(video.running)
+                mp4 = video.stop()
+            self.assertEqual(mp4, out / "video.mp4")
+            self.assertEqual(mp4.read_bytes(), b"movie")
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["video.mp4"])
+        self.assertEqual(recorder.calls, [])
+        self.assertFalse(video.running)
+        self.assertTrue(video.facts["window"])
+        self.assertEqual(video.facts["fps"], 120)
+        self.assertEqual(video.facts["frames_per_s"], 120.0)
+        self.assertEqual(copy.calls[:2], ["read", "start"])
+
+    def test_a_copy_without_window_record_keeps_the_kit_recorder(self):
+        kit, recorder = self.kit()
+        copy = self.FakeCopy(has_method=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc):
+                video = hv.Video(Path(tmp), kit, sock="/tmp/copy.sock")
+                self.assertEqual(video.start(123), 4242)
+        self.assertEqual(video.name, "cua-driver")
+        self.assertNotIn("self_record", video.facts)
+
     def test_without_a_kit_record_window_records(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(hv.Video(Path(tmp)).name, "record-window")
@@ -3660,12 +3822,106 @@ class IsolatedHarnessTest(unittest.TestCase):
                 failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
             self.assertEqual(failed, hv.NO_OCR)
 
+    def test_state_chat_uses_a_single_offline_agent_without_modifying_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "steps.json"
+            data = {"steps": [{"chat": {"prompt": "until-cancel", "harness": "codex"}},
+                              {"chat": {"prompt": "subagents: 3"}}],
+                    "tunables": {"sidebar.bottomControls": "accountRow"}}
+            original = json.dumps(data)
+            state.write_text(original)
+            cleanup = [{"chat": {"prompt": "done", "harness": "claude"}}]
+            path = hv.fake_chat_state(data["steps"], root, str(state), {"cleanup": cleanup})
+            saved = json.loads(Path(path).read_text())
+            self.assertEqual(state.read_text(), original)
+            self.assertEqual(saved["tunables"], data["tunables"])
+            self.assertEqual(saved["fakeHarness"]["id"], "codex")
+            self.assertEqual(saved["fakeHarness"]["env"]["FAKE_STABLE_IDS"], hv.LOOK_ID_SEED)
+            self.assertTrue(all(s["chat"]["harness"] == "codex" for s in data["steps"] + cleanup))
+
+    def test_chat_scenarios_preserve_custom_fake_options_and_bind_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for explicit in (True, False):
+                with self.subTest(explicit=explicit):
+                    steps = [{"chat": {"prompt": "hi", "harness": "codex"}}]
+                    flow = {"fakeHarness": {"id": "fixture", "family": "claude",
+                                            "env": {"FAKE_STABLE_IDS": "scene"}}}
+                    state = root / "input.json"
+                    state.write_text(json.dumps({**flow, "steps": steps}))
+                    path = hv.fake_chat_state(steps, root, str(state) if explicit else None,
+                                              None if explicit else flow)
+                    self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"], flow["fakeHarness"])
+                    self.assertEqual(steps[0]["chat"]["harness"], "fixture")
+
+    def test_no_chat_state_passes_through_and_disabled_fake_cannot_send_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "input.json"
+            state.write_text(json.dumps({"fakeHarness": False}))
+            self.assertEqual(hv.fake_chat_state([{"shot": "one"}], root, str(state)), str(state))
+            steps = [{"chat": {"prompt": "hello"}}]
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "claude")
+            state.write_text(json.dumps({"fakeHarness": True}))
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "fake")
+            self.assertEqual(steps[0]["chat"]["harness"], "fake")
+
+    def test_unprepared_or_mismatched_chat_cannot_reach_the_runner(self):
+        from types import SimpleNamespace
+        for notes in ({}, {"fake_harness": {"id": "other"}}, {"fake_harness": "failed"}):
+            with self.subTest(notes=notes), self.assertRaisesRegex(hv.LookError, "fakeHarness"):
+                hv.run_kit_steps(None, [{"chat": {"harness": "codex", "prompt": "hello"}}],
+                                 123, "socket", Path("copy.app"), Path("out"),
+                                 prepared=SimpleNamespace(notes=notes))
+
+    def test_look_cannot_enable_the_fake_agents_http_integration_mode(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root)
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"),
+                                  _load=lambda *a: SimpleNamespace(normalize=lambda value: value))
+            upstream = {"FAKE_UPSTREAM_URL": "https://unused.invalid"}
+            for inherited in (True, False):
+                profile = {"id": "demo", "env": {} if inherited else upstream}
+                with unittest.mock.patch.dict(os.environ, upstream if inherited else {}, clear=True), \
+                        self.assertRaisesRegex(hv.LookError, "FAKE_UPSTREAM_URL"):
+                    hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake=profile)
+
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "steps.json"
             state.write_text(json.dumps({"fakeHarness": True, "steps": [{"shot": "chat"}]}))
             with self.assertRaisesRegex(hv.Usage, "fakeHarness.*kit"):
                 hv.load_steps(str(state), None)
+
+
+    def test_a_look_flows_fake_harness_reaches_the_kit_without_a_steps_file(self):
+        # cmux#74932: a flow-picked look has no --state, so a flow's fakeHarness must come from the flow.
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
+                                   env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
+            asked = []
+            fake = SimpleNamespace(normalize=lambda value: asked.append(value) or (dict(value) if value else None),
+                                   AGENT_PATH="tests/fake_agent.py", SIBLINGS=())
+            prepared = SimpleNamespace(notes={"fake_harness": {"id": "claude"}}, finish=unittest.mock.Mock())
+            def prepare(env, bundle, capture, **kw):
+                config = capture / "settings.json"
+                config.write_text("{}")
+                env["CMUX_NEXT_CONFIG_FILE"] = str(config)
+                return prepared
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"), _load=lambda *a: fake,
+                                  prepare_home=prepare, acpmux_home=lambda env, app: (env["HOME"] + "/.acpmux", False),
+                                  acpmux_socket=lambda env, app: env["ACPMUX_HOME"] + "/socket")
+            with unittest.mock.patch.object(hv, "git", return_value="agent at head"):
+                hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake={"id": "claude"})
+            self.assertEqual(asked, [{"id": "claude"}])
+            self.assertEqual(json.loads((root / "capture/kit/fake_harness.json").read_text()), {"id": "claude"})
 
 
     def test_preparation_keeps_profiles_and_trust_inside_the_copy(self):
@@ -3989,11 +4245,140 @@ class GithubRefsSeedTest(unittest.TestCase):
             self.assertFalse((tree / "webviews/src/githubRefs.wasm.ts").exists())
 
     def test_the_look_tree_carries_the_crate(self):
-        # Every path under /* is kept unless a later pattern drops it: nothing may drop the crate (cmux#79868 keeps
-        # all of cmux-tui/crates/; test_web_sparse_cargo_paths.py checks every cargo path).
-        self.assertIn("/*", hv.WEB_SPARSE)
-        dropping = [p for p in hv.WEB_SPARSE if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
+        # WEB_SPARSE is an explicit allowlist: cmux-github-refs, Cargo.toml, and rust-toolchain.toml must stay in.
+        self.assertIn("/cmux-tui/crates/cmux-github-refs/", hv.WEB_SPARSE)
+        self.assertIn("/cmux-tui/Cargo.toml", hv.WEB_SPARSE)
+        self.assertIn("/cmux-tui/rust-toolchain.toml", hv.WEB_SPARSE)
+        crate_idx = hv.WEB_SPARSE.index("/cmux-tui/crates/cmux-github-refs/")
+        dropping = [p for p in hv.WEB_SPARSE[crate_idx + 1:]
+                    if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
         self.assertEqual(dropping, [])
+
+
+class SlimWebSparseTest(unittest.TestCase):
+    """WEB_SPARSE checks out only what webviews' dev server, generators, and bundle inputs read, skipping heavy
+    non-web trees (Packages Swift sources, cmux-tui workspace crates, tests/, docs/, webviews/test/, etc.)."""
+
+    @staticmethod
+    def _matches(path: str, patterns: list[str]) -> bool:
+        def compile_glob(glob: str) -> str:
+            i, n, out = 0, len(glob), []
+            while i < n:
+                if glob[i:i + 3] == "**/":
+                    out.append("(?:.*/)?")
+                    i += 3
+                elif glob[i:i + 2] == "**":
+                    out.append(".*")
+                    i += 2
+                elif glob[i] == "*":
+                    out.append("[^/]*")
+                    i += 1
+                elif glob[i] == "?":
+                    out.append("[^/]")
+                    i += 1
+                else:
+                    out.append(re.escape(glob[i]))
+                    i += 1
+            return "".join(out)
+
+        keep = False
+        for raw in patterns:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            negate = line.startswith("!")
+            body = line[1:] if negate else line
+            if body == "/*":
+                keep = not negate
+                continue
+            dir_only = body.endswith("/")
+            anchored = "/" in body.rstrip("/")
+            base = compile_glob(body.lstrip("/").rstrip("/"))
+            suffix = "/.*$" if dir_only else r"(?:/.*)?$"
+            rx = re.compile(("^" if anchored else "^(?:.*/)?") + base + suffix)
+            if rx.match(path):
+                keep = not negate
+        return keep
+
+    def test_web_sparse_keeps_dev_server_reads_and_gen_strings_catalogs(self):
+        repo = HERE.parents[2]
+        for read in hv.DEV_SERVER_READS:
+            probe = f"{read}/probe.txt"
+            self.assertTrue(self._matches(probe, hv.WEB_SPARSE), f"WEB_SPARSE excludes DEV_SERVER_READS {read}")
+        gs = (repo / "webviews/scripts/pages/gen-strings.mjs").read_text()
+        cats = re.findall(r'file:\s*["\'`]([^"\'`]+\.xcstrings(?:\.d)?)["\'`]', gs)
+        self.assertGreater(len(cats), 10)
+        for cat in cats:
+            rel = cat.replace("${sources}", "Packages/macOS/CmuxNext/Sources")
+            probe = f"{rel}/key.json" if rel.endswith(".xcstrings.d") else rel
+            self.assertTrue(self._matches(probe, hv.WEB_SPARSE), f"WEB_SPARSE excludes gen-strings catalog {rel}")
+
+    def test_web_sparse_excludes_heavy_non_web_trees(self):
+        excluded = (
+            "Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift",
+            "cmux-tui/crates/cmux-daemon/src/main.rs",
+            "cmux-next-ios/App.swift",
+            "web/app/page.tsx",
+            "webviews/test/foo.test.ts",
+            "webviews/bench/diff.bench.ts",
+            "webviews/shots/a.png",
+            "webviews/src/foo.test.tsx",
+            "webviews/src/bar.spec.ts",
+            "scripts/ci/check.py",
+            "tests/test_something.py",
+            "docs/readme.md",
+            "backend/main.go",
+        )
+        for path in excluded:
+            self.assertFalse(self._matches(path, hv.WEB_SPARSE), f"WEB_SPARSE unexpectedly includes {path}")
+
+    def test_web_sparse_includes_webviews_and_bundle_inputs(self):
+        included = (
+            ".node-version",
+            "webviews/package.json",
+            "webviews/src/App.tsx",
+            "webviews/dev-server/plugins.ts",
+            "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/k.json",
+            "schemas/settings/settings-schema.json",
+            "config/vite-plus/check.ts",
+            "clients/ts/cloud/src/generated.ts",
+            "Resources/markdown-viewer/marked.min.js",
+            "Resources/cmux-themes/dark",
+            "Resources/ghostty/themes/Dracula",
+            "Resources/theme-files/default.json",
+            "examples/looks/calm/cmux-setup.json",
+            "release-notes/next/highlights/tip.md",
+            "first-party-apps/widget-calendar/preview/scenes.json",
+            "design/icons/neko-candidates/lucide/cat.svg",
+            "cmux-tui/Cargo.toml",
+            "cmux-tui/rust-toolchain.toml",
+            "cmux-tui/crates/cmux-github-refs/src/lib.rs",
+            "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+            "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/cancelled.json",
+            "web/data/model-catalog/snapshot.json",
+            "web/services/upstreamError.ts",
+        )
+        for path in included:
+            self.assertTrue(self._matches(path, hv.WEB_SPARSE), f"WEB_SPARSE unexpectedly excludes {path}")
+
+    def test_web_sparse_extra_preserves_webviews_exclusions_and_keeps_globs(self):
+        extra = hv.web_sparse_extra([
+            "webviews",
+            ":(glob)release-notes/next/highlights/*.md",
+            ":(glob)extra-dir/*.json",
+            "other/imported.ts",
+            "web/services/upstreamError.ts",
+        ])
+        self.assertNotIn("/webviews", extra)
+        self.assertIn("/extra-dir/*.json", extra)
+        self.assertIn("/other/imported.ts", extra)
+        self.assertNotIn("/web/services/upstreamError.ts", extra)
+        combined = [*hv.WEB_SPARSE, *extra]
+        self.assertFalse(self._matches("webviews/test/foo.test.ts", combined))
+        self.assertTrue(self._matches("extra-dir/a.json", combined))
+        self.assertTrue(self._matches("other/imported.ts", combined))
 
 
 
@@ -4076,6 +4461,307 @@ class WarmCaptureFastPathsTest(unittest.TestCase):
             self.assertEqual((out / "after/dark.png").read_bytes(), b"dark-pixels")
             # No direct shoot calls to out/after/{light,dark}.png; only repaint.path was captured.
             self.assertTrue(all(p.endswith("repaint.png") for p in shoot_calls), shoot_calls)
+
+
+
+class HotVerifySpeedOptimizationsTest(unittest.TestCase):
+    HEAD = "a" * 40
+    KEY_PR = "1" * 64
+    KEY_HEAD = "2" * 64
+    KEY_REF = "3" * 64
+
+    def test_published_web_key_uses_head_and_ref_pointers_before_worktree(self):
+        # Without --pr (e.g., sha: source), head/<sha>.json and ref/<sha>/latest.json resolve without hot().web_key.
+        planned = {"head": self.HEAD}
+        with unittest.mock.patch.object(
+            hv, "fetch_json",
+            side_effect=lambda url: {"head": self.HEAD, "key": self.KEY_HEAD} if url.endswith(f"/head/{self.HEAD}.json") else None,
+        ), unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not build worktree")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_HEAD)
+
+        with unittest.mock.patch.object(
+            hv, "fetch_json",
+            side_effect=lambda url: {"head": self.HEAD, "key": self.KEY_REF} if url.endswith(f"/ref/{self.HEAD}/latest.json") else None,
+        ), unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not build worktree")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_REF)
+
+    def test_published_web_key_pointer_priority_and_validation(self):
+        planned = {"head": self.HEAD, "pr": 86737}
+
+        def all_pointers(url):
+            if url.endswith("/pr/86737/latest.json"):
+                return {"head": self.HEAD, "key": self.KEY_PR}
+            if url.endswith(f"/head/{self.HEAD}.json"):
+                return {"head": self.HEAD, "key": self.KEY_HEAD}
+            if url.endswith(f"/ref/{self.HEAD}/latest.json"):
+                return {"head": self.HEAD, "key": self.KEY_REF}
+            return None
+
+        with unittest.mock.patch.object(hv, "fetch_json", side_effect=all_pointers),                 unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not hash")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_PR)
+
+        # Mismatched head on PR pointer falls through to matching head/<sha>.json.
+        def stale_pr(url):
+            if url.endswith("/pr/86737/latest.json"):
+                return {"head": "b" * 40, "key": self.KEY_PR}
+            if url.endswith(f"/head/{self.HEAD}.json"):
+                return {"head": self.HEAD, "key": self.KEY_HEAD}
+            return None
+
+        with unittest.mock.patch.object(hv, "fetch_json", side_effect=stale_pr),                 unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not hash")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_HEAD)
+
+    def test_look_web_prefetch_consumes_bundles_and_falls_back_on_miss(self):
+        planned = {"head": self.HEAD, "pr": 86737, "layers": ["web"]}
+        side = unittest.mock.Mock(env=lambda: {})
+        fetches = []
+
+        def fake_fetch(key):
+            fetches.append(key)
+            return Path("/cached/bundles")
+
+        def fake_run(argv, **_kw):
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with unittest.mock.patch.object(
+            hv, "fetch_json",
+            side_effect=lambda url: {"head": self.HEAD, "key": self.KEY_PR} if url.endswith("/pr/86737/latest.json") else None,
+        ), unittest.mock.patch.object(hv, "fetch_bundles", side_effect=fake_fetch):
+            prefetch = hv.LookWebPrefetch(planned)
+            self.assertIsNotNone(prefetch.take(self.HEAD))
+            self.assertEqual(fetches, [self.KEY_PR])
+            with unittest.mock.patch.object(hv, "published_web_key", side_effect=AssertionError("re-queried pointer")),                     unittest.mock.patch.object(hv, "fetch_bundles", side_effect=AssertionError("re-fetched bundles")),                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/scratch"), prefetch=prefetch)
+        self.assertEqual(done["how"], "published bundles")
+        self.assertEqual(done["key"], self.KEY_PR)
+        self.assertIn("waited", done["steps_ms"])
+
+        # Miss during prefetch falls back cleanly to published_web_key + fetch_bundles inside apply_web.
+        with unittest.mock.patch.object(hv, "fetch_json", return_value=None):
+            missed = hv.LookWebPrefetch(planned)
+            self.assertIsNotNone(missed.take(self.HEAD))
+            self.assertIsNone(missed.key)
+        with unittest.mock.patch.object(hv, "published_web_key", return_value=self.KEY_HEAD) as pub,                 unittest.mock.patch.object(hv, "fetch_bundles", return_value=Path("/b2")) as fb,                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+            done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/scratch"), prefetch=missed)
+        pub.assert_called_once()
+        fb.assert_called_once_with(self.KEY_HEAD)
+        self.assertEqual(done["key"], self.KEY_HEAD)
+
+    def test_make_flow_gif_passes_max_bytes_and_advances_on_early_abort(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            mp4 = Path(tmp) / "clip.mp4"
+            gif = Path(tmp) / "clip.gif"
+            mp4.write_bytes(b"mp4")
+
+            def fake_run(argv, **_kw):
+                calls.append(argv)
+                if len(calls) == 1:
+                    # First step aborts early with exit code 2 once streaming bytes cross GIF_MAX_BYTES.
+                    return subprocess.CompletedProcess(
+                        argv, 2, "", "make-gif: over-limit bytes=9000100 limit=9000000 at=400/3000\n"
+                    )
+                gif.write_bytes(b"GIF89a-small")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with unittest.mock.patch.object(hv.shutil, "which", return_value=None),                     unittest.mock.patch.object(hv, "swift_tool", return_value=Path("/tmp/make-gif")) as compile_tool,                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                why = hv.make_flow_gif(mp4, gif)
+            self.assertIsNone(why)
+            self.assertTrue(gif.is_file())
+            compile_tool.assert_called_once()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][-1], str(hv.look_flow.GIF_MAX_BYTES))
+            self.assertEqual(calls[1][-1], str(hv.look_flow.GIF_MAX_BYTES))
+
+    def test_flow_pass_defers_and_finish_flow_gifs_collects_concurrently_in_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, scratch = Path(tmp, "out"), Path(tmp, "scratch")
+            out.mkdir()
+            pending = []
+            info = {"errors": [], "gif": False}
+
+            class FakeVideo:
+                running = False
+
+                def __init__(self, folder, kit, stage, sock=None):
+                    self.folder, self.stage, self.facts = folder, stage, {"window": True}
+
+                def start(self, pid):
+                    return 1
+
+                def stop(self):
+                    mp4 = self.folder / f"{self.stage}.mp4"
+                    mp4.write_bytes(b"mp4")
+                    return mp4
+
+            kit = unittest.mock.Mock()
+            ctx = {"out": out, "kit": kit, "pid": 1, "sock": "s", "app": Path("/app"), "env": {}, "prepared": None,
+                   "scratch": scratch, "no_video": False, "pending_gifs": pending}
+            with unittest.mock.patch.object(hv, "run_kit_steps", return_value=[{"ok": True}]),                     unittest.mock.patch.object(hv, "Video", FakeVideo),                     unittest.mock.patch.object(hv, "make_flow_gif", side_effect=AssertionError("ran synchronously")):
+                hv.flow_pass("before", {}, [{"name": "s"}], info, ctx)
+                hv.flow_pass("after", {}, [{"name": "s"}], info, ctx)
+            self.assertEqual([stage for stage, _, _ in pending], ["before", "after"])
+
+            def fake_gif(mp4, dest):
+                if dest.name == "before.gif":
+                    return "over limit"
+                dest.write_bytes(b"GIF89a")
+                return None
+
+            with hv.concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [(stage, pool.submit(fake_gif, mp4, dest)) for stage, mp4, dest in pending]
+                hv.finish_flow_gifs(futures, info)
+            self.assertTrue(info["gif"])
+            self.assertEqual(info["errors"], ["flow before gif: over limit"])
+
+    def test_swift_tool_concurrent_cold_compile_runs_once_without_race(self):
+        compiles = []
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            src = Path(tmp) / "make-gif.swift"
+            src.write_text("print(1)\n")
+
+            def fake_run(argv, **_kw):
+                out = Path(argv[argv.index("-o") + 1])
+                compiles.append(out.name)
+                hv.time.sleep(0.05)
+                out.write_bytes(b"binary")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with unittest.mock.patch.object(hv, "cache_dir", return_value=cache),                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                with hv.concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = pool.submit(hv.swift_tool, src)
+                    f2 = pool.submit(hv.swift_tool, src)
+                    b1, b2 = f1.result(), f2.result()
+            self.assertEqual(b1, b2)
+            self.assertTrue(b1.is_file())
+            self.assertEqual(len(compiles), 1)
+            self.assertEqual(list(cache.iterdir()), [b1])
+
+
+class BuildProofRecordTests(unittest.TestCase):
+    @staticmethod
+    def _png(rgb: tuple[int, int, int]) -> bytes:
+        import struct
+        import zlib
+        w, h = 4, 4
+        raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw))
+                + chunk(b"IEND", b""))
+
+    def _verdict_module(self):
+        ci_dir = str(Path(__file__).resolve().parents[3] / "scripts" / "ci")
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+        import ui_proof_verdict
+        return ui_proof_verdict
+
+    def test_build_proof_record_collects_flow_after_shots_diffed_against_before(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for side, light_rgb, dark_rgb in (("before", (240, 240, 240), (20, 20, 20)),
+                                              ("after", (200, 210, 220), (60, 70, 80))):
+                (out / side).mkdir()
+                (out / side / "light.png").write_bytes(self._png(light_rgb))
+                (out / side / "dark.png").write_bytes(self._png(dark_rgb))
+            flow = out / "flow"
+            flow.mkdir()
+            for stem, after_rgb in (
+                ("transcript-before-reply", (10, 20, 30)),
+                ("transcript-streaming", (100, 110, 120)),
+                ("transcript-streaming-later", (150, 160, 170)),
+                ("transcript-reply-done", (200, 210, 220)),
+            ):
+                (flow / f"before-{stem}.png").write_bytes(self._png((10, 20, 30)))
+                (flow / f"after-{stem}.png").write_bytes(self._png(after_rgb))
+            (out / "video.mp4").write_bytes(b"mp4")
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"], "base": "b" * 40}, "app": {"commit": "c" * 40},
+                "steps": [], "errors": [], "phases": {"total": 25.0}}))
+
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertEqual(rec["visual"], {"screens": 6, "baselined": 6, "changed": 5, "video": True, "diffed": True})
+            names = [c["name"] for c in rec["captures"]]
+            self.assertEqual(names, [
+                "after/dark.png", "after/light.png",
+                "flow/after-transcript-before-reply.png",
+                "flow/after-transcript-reply-done.png",
+                "flow/after-transcript-streaming-later.png",
+                "flow/after-transcript-streaming.png",
+            ])
+            by_name = {c["name"]: c for c in rec["captures"]}
+            self.assertEqual(by_name["flow/after-transcript-before-reply.png"]["verdict"], "same")
+            self.assertEqual(by_name["flow/after-transcript-streaming.png"]["verdict"], "changed")
+            state, desc = u.verdict("web", "Visible-UI: complete", {"web-flows": rec}, ["webviews/src/NewCard.tsx"], 7)
+            self.assertEqual(state, "success", desc)
+
+            # Zero double-counting when ui_proof_verdict.build_record already includes flow/after-*.png.
+            with unittest.mock.patch.object(u, "build_record", return_value=rec):
+                rec_again = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(len(rec_again["captures"]), 6)
+            self.assertEqual(rec_again["visual"]["screens"], 6)
+
+            # A flow/after shot without a flow/before pair is recorded as "new".
+            (flow / "after-extra.png").write_bytes(self._png((1, 2, 3)))
+            rec_new = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec_new["visual"]["screens"], 7)
+            self.assertEqual({c["name"]: c["verdict"] for c in rec_new["captures"]}["flow/after-extra.png"], "new")
+
+    def test_build_proof_record_classifies_startup_control_socket_timeouts_as_infra(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        for why in (
+            "LookError: settings.set appearance.theme: timed out (after 1 tries, 30.0 s)",
+            "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s); app launch: running True\nno output",
+            "before (NIGHTLY's copy, not the change): LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s)",
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running True\nno output from the copy",
+        ):
+            with self.subTest(why=why):
+                self.assertTrue(hv.is_control_socket_timeout_infra(u, why))
+        for why in (
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+            "LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s); app launch: running False",
+            'flow: flow share step 1 (open): {"error": "settings.set appearance.theme: timed out"}',
+            "step theme: text 'settings.set appearance.theme: timed out' not found",
+        ):
+            with self.subTest(why=why):
+                self.assertFalse(hv.is_control_socket_timeout_infra(u, why))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s)",
+                    "flow: flow transcript-streaming: its steps never ran on the copy with the change in",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "error")
+            self.assertEqual(rec["runs"][0]["reason"], "infra: control socket timeout")
+            self.assertEqual(u.verdict("web", "", {"web-flows": rec}, [], 7)[0], "pending")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "fail")
 
 
 if __name__ == "__main__":

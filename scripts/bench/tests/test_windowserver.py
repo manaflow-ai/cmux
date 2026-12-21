@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import multiprocessing
 import os
 import plistlib
 import subprocess
@@ -35,7 +36,93 @@ def context() -> Context:
                    timestamp="2026-11-20T00:00:00Z", args={})
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class WindowServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is WindowServerTest:
+            _ensure_fork_pool()
+
     def scenario_fixture(self, scenario):
         if scenario in ("idle", "spinner"):
             phases = [("static", "shown")] if scenario == "idle" else [
@@ -47,9 +134,11 @@ class WindowServerTest(unittest.TestCase):
                                 for mode in ("none", "frosted", "glass", "glassClear")],
                  "many-panes": [("terminal", "idle", "stress")]}[scenario]
         return {"runs": [{"surface": surface, "phase": phase, "session": session, "keys": 40, "measured": 40,
-                          "complete": True, "clear": {"verified": True}, "streams": [1] if phase == "load" else [],
+                          "complete": True, "clear": {"verified": True}, "streams": [1, 2] if phase == "load" else [],
+                          "pane": "fg", "stream_successes": {"bg1": 1, "bg2": 2} if phase == "load" else {},
                           "cpu_pct": {"window_server": 1.0}} for surface, phase, session in cells]}
 
+    @_fork_case("WindowServerTest")
     def test_requires_complete_scenario_matrix(self):
         for scenario in _harness.SCENARIOS:
             report = self.scenario_fixture(scenario)
@@ -67,6 +156,7 @@ class WindowServerTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "coverage"):
                 _harness.validate_report(scenario, duplicate, 40)
 
+    @_fork_case("WindowServerTest")
     def test_report_locates_each_blur_launch_csv(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -84,6 +174,7 @@ class WindowServerTest(unittest.TestCase):
             self.assertEqual([row.get("probe_csv") for row in rows],
                              ["runs/round-1/glass-blur/" + csv for csv in paths])
 
+    @_fork_case("WindowServerTest")
     def test_rejects_invalid_rows_and_child_failures(self):
         for field in ("launch_failures", "surface_failures", "failures", "error", "skipped"):
             report = self.scenario_fixture("glass-blur")
@@ -102,6 +193,16 @@ class WindowServerTest(unittest.TestCase):
         self.assertEqual(_harness.validate_report("typing", report, 40)[1]["frame_timing"],
                          report["runs"][1]["frame_timing"])
 
+    @_fork_case("WindowServerTest")
+    def test_typing_needs_two_distinct_successful_background_streams(self):
+        for proof in ({}, {"bg1": 2}, {"fg": 1, "bg1": 1}, {"bg1": 1, "bg2": 0},
+                      {"bg1": 1, "bg2": True}, {"": 1, "bg1": 1}):
+            report = self.scenario_fixture("typing")
+            report["runs"][1]["stream_successes"] = proof
+            with self.subTest(proof=proof), self.assertRaisesRegex(RuntimeError, "stream"):
+                _harness.validate_report("typing", report, 40)
+
+    @_fork_case("WindowServerTest")
     def test_zero_exit_partial_child_is_rejected_in_production(self):
         for scenario in ("glass-blur", "typing", "spinner"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
@@ -124,6 +225,7 @@ class WindowServerTest(unittest.TestCase):
         exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), namespace)
         return namespace
 
+    @_fork_case("WindowServerTest")
     def test_browser_log_uses_app_home_when_shell_home_is_redirected(self):
         # Evaluate only the log path. Running the whole script would launch a tagged app.
         path = BENCH_DIR.parent / "cmux-next/browser-idle-cost-live.py"
@@ -136,6 +238,7 @@ class WindowServerTest(unittest.TestCase):
             exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(path), "exec"), namespace)
         self.assertEqual(namespace["CEF_LOG"], "/account/Library/Application Support/app.dev.bench/Chromium/cef.log")
 
+    @_fork_case("WindowServerTest")
     def test_retained_workspace_cycle_and_invalid_evidence(self) -> None:
         focused = ["source"]
         invalid = [None]
@@ -217,6 +320,7 @@ class WindowServerTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     namespace["cycle_evidence"]("source", "source", "other", "front", True, "loading")
 
+    @_fork_case("WindowServerTest")
     def test_scenario_commands_and_material_readback(self) -> None:
         spinner, _ = _harness.scenario_command("spinner", "test.app", Path("out"), 20, 5, 40)
         self.assertIn("--workspace-cycle", spinner)
@@ -245,6 +349,7 @@ class WindowServerTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             namespace["backdrop_evidence"]()
 
+    @_fork_case("WindowServerTest")
     def test_app_provenance_hashes_actual_binary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp) / "app"
@@ -259,6 +364,7 @@ class WindowServerTest(unittest.TestCase):
             self.assertEqual(before["harness_sha256"], after["harness_sha256"])
             self.assertEqual(after["declared_app_source_sha"], "b" * 40)
 
+    @_fork_case("WindowServerTest")
     def test_wrapper_prepares_ghostty_only_when_building(self) -> None:
         wrapper = BENCH_DIR.parent / "measure/windowserver-cost.sh"
         with tempfile.TemporaryDirectory() as tmp:
@@ -342,6 +448,7 @@ printf "{}" > "$FAKE_ROOT/output/report.json"
             self.assertEqual(tag_of(args[args.index("--app") + 1]), "windowserver887")
             self.assertEqual(args[args.index("--vdisplay") + 1], "0")
 
+    @_fork_case("WindowServerTest")
     def test_pair_wrapper_validates_arms_and_preserves_receipts(self) -> None:
         wrapper = BENCH_DIR.parent / "measure/windowserver-cost-pair.sh"
         with tempfile.TemporaryDirectory() as tmp:
@@ -398,9 +505,11 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                     scenario_cmd, _ = _harness.scenario_command("typing", report["app"], output, 20, 5, 40)
                     self.assertEqual(tag_of(scenario_cmd[scenario_cmd.index("--app") + 1]), f"ws887{arm}")
 
+    @_fork_case("WindowServerTest")
     def test_registered(self) -> None:
         self.assertIs(load_all()["windowserver"], BENCH)
 
+    @_fork_case("WindowServerTest")
     def test_fleet_display_for_stress_and_explicit_overrides(self) -> None:
         for args, rate in (({}, "120"), ({"vdisplay": "0"}, "0"),
                            ({"scenarios": "idle"}, "0"), ({"scenarios": "idle", "vdisplay": "60"}, "60")):
@@ -411,6 +520,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                 self.assertIn(f"--vdisplay={rate}", step.call_args.kwargs["args"])
                 self.assertEqual(step.call_args.kwargs["step_class"], "exclusive")
 
+    @_fork_case("WindowServerTest")
     def test_extract_gpu_is_aggregate_only(self) -> None:
         report = {"phases": [{"phase": "static", "window_server_cpu_percent": 1.0,
                               "classes": {"app": {"cpu_percent": 2.0}, "gpu": {"cpu_percent": 3.0}}}]}
@@ -419,6 +529,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
         self.assertEqual([row["phase"] for row in rows], ["static"])
         self.assertEqual(rows[0]["gpu"]["device_utilization_percent"], 4.0)
 
+    @_fork_case("WindowServerTest")
     def test_typing_report_cpu_keys_and_gpu(self) -> None:
         for key in ("cpu_pct", "cpu_percent"):
             with self.subTest(key=key):
@@ -430,6 +541,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                 self.assertEqual(row["app_cpu_percent"], 2.0)
                 self.assertEqual(row["gpu"], gpu)
 
+    @_fork_case("WindowServerTest")
     def test_spinner_labels_only_loading_as_background(self) -> None:
         report = {"phases": [{"phase": phase} for phase in ("static", "loading")]}
         idle = _harness.extract_runs("idle", report)
@@ -439,6 +551,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
         self.assertEqual([(r["surface"], r["visibility"]) for r in spinner],
                          [("browser-tabs", "shown"), ("tab-strip", "background-loading-tab")])
 
+    @_fork_case("WindowServerTest")
     def test_gpu_stats_accept_numeric_plist_values(self) -> None:
         payload = plist_bytes = b'''<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array><dict><key>PerformanceStatistics</key><dict><key>Device Utilization %</key><real>12.5</real><key>Renderer Utilization %</key><integer>9</integer><key>In use system memory</key><integer>1048576</integer></dict></dict></array></plist>'''
         import subprocess
@@ -447,6 +560,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
         summary = _harness.summarize_gpu([_harness.read_gpu_stats(proc)])
         self.assertEqual(summary["in_use_system_memory_mb"], 1.0)
 
+    @_fork_case("WindowServerTest")
     def test_ingest_shapes_scenarios_and_gpu(self) -> None:
         report = {"schema": "cmux-windowserver/v1", "host": "bench-mac", "runs": [
             {"scenario": "spinner", "phase": "loading", "round": 1, "window_server_cpu_percent": 4.25,
@@ -465,6 +579,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
         self.assertEqual(rows[("gpu_device_utilization", "spinner")]["value"], 8.5)
         self.assertTrue(any("GPU counters unavailable" in note for note in ctx.notes))
 
+    @_fork_case("WindowServerTest")
     def test_agentpane_production_path_samples_gpu_and_cleans_up(self) -> None:
         # Execute the production function without the script's CLI/app startup.
         path = BENCH_DIR.parent / "cmux-next" / "typing-frame-bench.py"
@@ -505,6 +620,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                     opts=SimpleNamespace(launch="open", chat_agent="mock", prefill=0, sample=False,
                                          samples=1, interval=0.01, json=None),
                     foreground_activation=lambda: {}, rpc=rpc, wait=lambda fn, *a, **k: fn(),
+                    focus_agent_composer=lambda pane: ({}, {"app_active": True}),
                     draw_on_input_frames=lambda: None, launch_switch_once=lambda: (True, None),
                     cpu_seconds=cpu_seconds, time=Mock(monotonic=Mock(side_effect=range(100)),
                                                        time=Mock(return_value=1.0)),
@@ -527,6 +643,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                 self.assertFalse(samplers[0].is_alive())
                 self.assertTrue(samplers[0].stop_event.is_set())
 
+    @_fork_case("WindowServerTest")
     def test_sampler_finish_waits_for_inflight_read_and_discards_it(self) -> None:
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()
 
@@ -553,6 +670,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
         self.assertFalse(sampler.is_alive())
         self.assertEqual(sampler.samples, [])
 
+    @_fork_case("WindowServerTest")
     def test_virtual_display_is_shared_and_required_through_the_last_scenario(self) -> None:
         for problem in (None, "startup", "early exit", "probe", "probe io"):
             with self.subTest(problem=problem), tempfile.TemporaryDirectory() as tmp:
@@ -597,6 +715,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                 else:
                     self.assertEqual(report["failures"][0]["scenario"], "display")
 
+    @_fork_case("WindowServerTest")
     def test_missing_display_source_keeps_failed_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
@@ -621,6 +740,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
             self.assertIn("vdisplay.m", report["provenance"]["harness_provenance_error"])
             self.assertIn("windowserver-bench.py", report["provenance"]["harness_sha256"])
 
+    @_fork_case("WindowServerTest")
     def test_partial_failure_transports_report_but_fails_ingestion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report_path = Path(tmp) / "report.json"
@@ -640,12 +760,16 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                 BENCH.ingest(ctx, report_path)
             self.assertTrue(ctx.rows, "partial measurements should survive ingestion failure")
 
+    @_fork_case("WindowServerTest")
     def test_bad_schema_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
             path.write_text("{}", encoding="utf-8")
             with self.assertRaises(BenchError):
                 BENCH.ingest(context(), path)
+
+
+_FORK_CLASSES.update({"WindowServerTest": WindowServerTest})
 
 
 if __name__ == "__main__":
