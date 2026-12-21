@@ -357,8 +357,8 @@ final class AgentPaneMetalSide {
             step("reset \(items.count)")
             for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
             if place != nil { restorePlace() } else if !cover.isHidden { decide(at: nil, how: "end") }
-        case .ops(let ops):
-            for op in ops {
+        case .ops(let ops, let kept):
+            view.keepingItem(kept) { for op in ops {
                 switch op {
                 case .append(let item): view.append([item])
                 case .appendText(let bytes): view.appendText(bytes)
@@ -366,7 +366,7 @@ final class AgentPaneMetalSide {
                 case .image(let id, let data): setImage(data, id)
                 case .rebuild: break
                 }
-            }
+            } }
             if place != nil { restorePlace() }
         }
     }

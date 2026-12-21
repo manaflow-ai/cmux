@@ -10,7 +10,8 @@ import Foundation
 /// items from every record held, in seq order.
 actor AgentPaneMetalFeed {
     enum Change: Sendable {
-        case ops([AgentPaneMetalRecords.Op])
+        /// `kept`: the item whose disclosure the reader pressed, whose row stays where it is on screen.
+        case ops([AgentPaneMetalRecords.Op], kept: String? = nil)
         case reset([TranscriptItem], images: [(String, String)])
     }
 
@@ -66,7 +67,9 @@ actor AgentPaneMetalFeed {
 
     private func flip(_ id: String) {
         let ops = model.toggle(id)
-        if !ops.isEmpty { apply(.ops(ops), newest) }
+        // A flag's id names its item after the colon (`wrap:<id>`, `file:<id>`).
+        let kept = model.items.contains { $0.id == id } ? id : id.split(separator: ":", maxSplits: 1).last.map(String.init)
+        if !ops.isEmpty { apply(.ops(ops, kept: kept), newest) }
     }
 
     private func process(_ frames: [String], session: String?, harness: String?) {

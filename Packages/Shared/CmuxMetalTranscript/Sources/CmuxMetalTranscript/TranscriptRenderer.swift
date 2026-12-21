@@ -119,6 +119,7 @@ final class TranscriptRenderer {
     @discardableResult
     func draw(layer: CAMetalLayer, viewport: TranscriptViewport, overlay: Overlay, active: Bool) -> Bool {
         let started = CACurrentMediaTime()
+        viewport.scale = Double(layer.contentsScale)
         let (visible, syncLayouts) = viewport.frame()
         let layoutDone = CACurrentMediaTime()
         let scale = Float(layer.contentsScale)
@@ -259,14 +260,16 @@ final class TranscriptRenderer {
                         uv: .zero, color: color(fill), radius: control.radius * scale, corners: 15, kind: 2))
                 }
             }
+            let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             for icon in block.block.icons {
                 if !icon.isDrawn(item: Int(document.blocks[block.index].item), hovered: overlay.hoveredItem) { continue }
+                let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
                 instances.append(QuadInstance(
                     origin: SIMD2((Float(icon.rect.minX) * scale).rounded(), ((top + Float(icon.rect.minY)) * scale).rounded()),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                    color: color(icon.color), radius: 0, corners: 0, kind: 4))
+                    color: color(ink), radius: 0, corners: 0, kind: 4))
             }
             if let frame = block.block.imageFrame {
                 let id = document.items[Int(document.blocks[block.index].item)].id
@@ -311,7 +314,12 @@ final class TranscriptRenderer {
         let steps = Float(GlyphAtlas.subpixelSteps)
         for block in visible {
             let top = Float(block.y) + shift
+            let item = Int(document.blocks[block.index].item)
+            let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             for glyph in block.block.glyphs {
+                if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
+                let ink = hovered == nil ? nil
+                    : block.block.hoverInk(at: CGPoint(x: CGFloat(glyph.x) + 1, y: CGFloat(glyph.y) - 4), hovered: hovered)
                 let penX = glyph.x * scale
                 let whole = penX.rounded(.down)
                 let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
@@ -321,7 +329,7 @@ final class TranscriptRenderer {
                     origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                    color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(glyph.color)],
+                    color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(ink ?? glyph.color)],
                     radius: 0, corners: 0, kind: entry.color ? 1 : 0))
             }
         }

@@ -24,6 +24,8 @@ public final class MetalTranscriptNSView: NSView {
     /// The control a press began on: it fires only if the release is on it too, as a web button does.
     var pressedControl: TranscriptControlRef?
     var pointerTracking: NSTrackingArea?
+    /// Where the pointer last was over the view (nil once it left): hover is read again there after an edit.
+    var pointer: CGPoint?
     private var accessibilityCache: [NSAccessibilityElement] = []
 
     public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
@@ -153,7 +155,29 @@ public final class MetalTranscriptNSView: NSView {
     public func setItems(_ items: [TranscriptItem]) { surface.setItems(items); setNeedsRedraw() }
     public func append(_ items: [TranscriptItem]) { surface.append(items); setNeedsRedraw() }
     public func appendText(_ text: [UInt8]) { surface.appendText(text); setNeedsRedraw() }
-    public func replaceItem(at index: Int, with item: TranscriptItem) { surface.replaceItem(at: index, with: item); setNeedsRedraw() }
+    public func replaceItem(at index: Int, with item: TranscriptItem) {
+        surface.replaceItem(at: index, with: item)
+        rehover()
+    }
+
+    /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row where it is on screen
+    /// (``TranscriptViewport/keeping(itemID:_:)``).
+    public func keepingItem(_ id: String?, _ edit: () -> Void) {
+        surface.viewport.keeping(itemID: id, edit)
+        rehover()
+    }
+
+    /// An edit dropped the hovered control (its block indices moved) and may have moved the rows; the pointer is
+    /// still on one, which keeps its hover look (a Details line it just opened stays lit, as the page's `:hover`).
+    private func rehover() {
+        if let pointer, pressedControl == nil {
+            // The row under it is on screen, so laid out for the next frame anyway (at or below the anchor: no jump).
+            if let hit = surface.viewport.hit(pointer) { _ = surface.document.laidBlock(hit.index) }
+            surface.hoveredControl = surface.viewport.control(at: pointer)
+            surface.hoveredItem = surface.viewport.item(at: pointer)
+        }
+        setNeedsRedraw()
+    }
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
 
     // Input (pointer, selection, menus, Look Up, Services): MetalTranscriptView+macOSInput.swift.

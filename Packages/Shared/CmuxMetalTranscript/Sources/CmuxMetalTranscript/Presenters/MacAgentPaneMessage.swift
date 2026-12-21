@@ -80,8 +80,9 @@ extension MacAgentPanePresenter {
         let chevron = PlacedIcon(rect: CGRect(x: left + text.maxLineWidth + 3, y: rowTop + 11, width: 10, height: 10),
                                  name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
                                  color: MacColor.muted.index)
+        // Pointed at, the word and its chevron take the text's ink (`.cv-received__more:hover`; verify 558bb23 7c).
         let control = PlacedControl(rect: CGRect(x: left - 2, y: rowTop + 6, width: text.maxLineWidth + 18, height: 20),
-                                    action: "toggle", label: "Details", radius: 4)
+                                    action: "toggle", label: "Details", radius: 4, hoverInk: MacColor.text.index)
         // Open, the prompt's card starts 12 under the line's middle (its 20 px row, then 2: `.cv-received__details`).
         return LaidBlock(height: rowTop + (open ? 28 : 32), glyphs: text.glyphs, rects: [], icons: [chevron], lines: [],
                          text: "", links: [], linkRanges: [], imageFrame: nil, controls: [control])
@@ -108,7 +109,9 @@ extension MacAgentPanePresenter {
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left + 12, top: first ? 8 : 0,
                                            width: col.right - left - 24, lineHeight: .fixed(18), wrap: true)
         let bottom = (text.bottom + (last ? 8 : 0)).rounded(.up)
-        let slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
+        var slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
+        // `.cv-tool-output`'s ring is the card line (the ink at 10% over the card), as a Shell card's: 61 on dark.
+        slice[0].color = MacColor.shellLine.index
         return finish(text, height: bottom + (last ? 7 : 0), rects: slice)
     }
 }

@@ -20,9 +20,9 @@ nonisolated enum AgentPaneMetalReceived {
         var notice = false
     }
 
-    /// The rows for `msg`, or nil for anything else (a person's prompt). An inbox notice naming no thread is
-    /// bookkeeping: no row.
-    static func rows(_ msg: [String: Any], id: String) -> Rows? {
+    /// The rows for `msg` (its record's time `at`, ms), or nil for anything else (a person's prompt). An inbox notice
+    /// naming no thread is bookkeeping: no row.
+    static func rows(_ msg: [String: Any], id: String, at: Double? = nil) -> Rows? {
         let provenance = (msg["_meta"] as? [String: Any])?["provenance"] as? [String: Any]
         let text = msg["text"] as? String ?? ""
         if provenance?["kind"] as? String == "inbox_notice" {
@@ -36,14 +36,16 @@ nonisolated enum AgentPaneMetalReceived {
         // The tone is the sender chat's (`acp:<session>`), else its name's (IncomingMessageCard.tsx `agentTone`).
         let toneKey = from.hasPrefix("acp:") && from.count > 4 ? String(from.dropFirst(4)) : (given.isEmpty ? from : given)
         var rows = Rows()
-        message(given.isEmpty ? from : given, body: body, raw: text, tone: tone(toneKey), id: id, into: &rows)
+        message(given.isEmpty ? from : given, body: body, raw: text, tone: tone(toneKey), id: id, at: at, into: &rows)
         return rows
     }
 
     /// One message: its line, its words (shown once the line opens) and its Details when the prompt as the agent got
-    /// it is more than the words (IncomingMessageCard.tsx `raw`).
-    static func message(_ name: String, body: String, raw: String, tone: Int, id: String, into rows: inout Rows) {
-        let fields = ["received", clean(name), clean(preview(body)), "\(tone)"]
+    /// it is more than the words (IncomingMessageCard.tsx `raw`). With `at`, the line shows the message's age while
+    /// pointed at (ReceivedActions' MessageTime, `row.at`).
+    static func message(_ name: String, body: String, raw: String, tone: Int, id: String, at: Double? = nil,
+                        into rows: inout Rows) {
+        let fields = ["received", clean(name), clean(preview(body)), "\(tone)"] + (at.map { ["\(Int($0))"] } ?? [])
         rows.items.append(TranscriptItem(id: id, role: .assistant, kind: .tool,
                                          title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field),
                                          text: []))
