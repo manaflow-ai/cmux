@@ -17,7 +17,7 @@ struct LiveBuildAppPane: View {
         VStack(spacing: 8) {
             if let tab = model.shownTab {
                 HStack(spacing: 8) {
-                    LiveBuildAppPicker(choices: model.tabs.map(LiveBuildAppPicker.Choice.init), shown: tab.id, model: model)
+                    LiveBuildAppPicker(choices: model.tabs.map { LiveBuildAppPicker.Choice($0) }, shown: tab.id, model: model)
                         .equatable()
                     Spacer(minLength: 0)
                     if tab.kind == .browser { LiveBuildReloadButton(model: model, tab: tab) }
@@ -86,9 +86,9 @@ private struct LiveBuildAppPicker: View, Equatable {
         var title: String
         var symbol: String
 
-        init(_ tab: WorkspaceTab) {
+        @MainActor init(_ tab: WorkspaceTab) {
             id = tab.id
-            title = tab.url.map(WorkspaceTabsSource.addressLabel) ?? tab.title
+            title = tab.url.map { WorkspaceTabsSource.addressLabel($0) } ?? tab.title
             symbol = tab.kind == .simulator ? "iphone" : "globe"
         }
     }
