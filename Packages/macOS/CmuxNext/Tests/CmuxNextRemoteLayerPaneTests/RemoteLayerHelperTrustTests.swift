@@ -49,6 +49,26 @@ struct RemoteLayerHelperTrustTests {
         #expect(throws: refusal) { try other.admit(.success(code), once: code.signer, sources: .developerID) }
     }
 
+    /// The bundled sample, pinned to the app's team (#87227), is own code under `any` and still refused under Developer
+    /// ID when its signature is not a Developer ID one: the pin only exempts it from the person's list, never from the
+    /// source policy, on a start, an attach and a check alike.
+    @Test func thePinnedSampleIsStillSubjectToTheSourcePolicy() async throws {
+        var code = try RemoteLayerCode.file(Self.path).get()
+        code.signer.identifier = RemoteLayerOwnCode.sampleIdentifier
+        code.signer.teamID = "7WLXT3NR37"
+        var app = code.signer
+        app.identifier = "com.cmuxterm.app"
+        #expect(RemoteLayerOwnCode.sampleSigner(code.signer, app: app))
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals,
+                                                 ownCode: RemoteLayerOwnCode(helpers: [code.signer]))
+        let refusal = RemoteLayerHelperLauncher.Failure.notAllowedSource(code.signer.path)
+        for launched in [true, false] {
+            #expect(throws: refusal) { try launcher.admit(.success(code), launched: launched, sources: .developerID) }
+        }
+        #expect(await approvals.all().isEmpty)
+    }
+
     private final class NoActions: ControlActionExecutor {
         func performAction(_ request: ControlActionRequest) -> ControlActionOutcome { .ran }
     }
