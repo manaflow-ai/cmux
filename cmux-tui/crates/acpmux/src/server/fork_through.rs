@@ -111,6 +111,8 @@ pub(super) fn asks_retarget(params: &Value) -> bool {
 pub(super) fn retarget_for(
     params: &Value,
     origin: Origin,
+    remote: bool,
+    is_person: bool,
 ) -> Result<Option<crate::hub::Retarget>, RpcError> {
     let out = retarget(params)?;
     if out.as_ref().is_some_and(|r| r.route.is_some()) && origin.web_class() {
@@ -118,7 +120,7 @@ pub(super) fn retarget_for(
             "routes are changed only from the local app or the unix socket, never from a remote WebSocket connection or a peer",
         ));
     }
-    Ok(out)
+    Ok(out.map(|r| crate::hub::Retarget { remote, person: is_person && !origin.web_class(), ..r }))
 }
 
 pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, RpcError> {
