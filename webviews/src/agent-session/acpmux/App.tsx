@@ -7801,6 +7801,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       canResume: Boolean(
         state.canSend &&
         current &&
+        current.summary?.status !== "closed" &&
         !current.isWorking &&
         !current.queue.some((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner) &&
         goal?.status !== "active" &&
@@ -7814,6 +7815,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     drawnSessionId: shownSessionId,
     canResume: Boolean(
       restartChat &&
+      snapshot.summary?.status !== "closed" &&
       !snapshot.isWorking &&
       !queueRunsNext &&
       snapshot.summary?.goal?.status !== "active" &&

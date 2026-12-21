@@ -14060,8 +14060,10 @@ export class AcpmuxDirectClient {
               ? translate("prompt.notSentAgain")
               : heldSendNotice(error, sendAttachments)
             : undefined;
-        if (line) this.sendFailureNotices.add(this.notice(line));
-        else this.emit();
+        if (line) {
+          this.sendFailureNotices.add(this.notice(line));
+          if (error && typeof error === "object") Object.assign(error, { sendNoticed: true });
+        } else this.emit();
         throw error;
       }
       const refusedAtTurn = queued && !String(code ?? "").startsWith("native.");
