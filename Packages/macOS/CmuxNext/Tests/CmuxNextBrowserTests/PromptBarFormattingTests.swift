@@ -1,0 +1,79 @@
+import AppKit
+@testable import CmuxNextBrowser
+import Testing
+
+@MainActor @Suite(.serialized) struct PromptBarFormattingTests {
+    @Test func displayOriginStripsHttpSchemeAndDefaultPortsOnly() {
+        #expect(PromptBarView.displayOrigin("https://github.com") == "github.com")
+        #expect(PromptBarView.displayOrigin("https://accounts.google.com:443") == "accounts.google.com")
+        #expect(PromptBarView.displayOrigin("http://example.com:80") == "example.com")
+        #expect(PromptBarView.displayOrigin("http://localhost:3000") == "localhost:3000")
+        #expect(PromptBarView.displayOrigin("https://localhost:8443") == "localhost:8443")
+        #expect(PromptBarView.displayOrigin("meet.example.com") == "meet.example.com")
+        #expect(PromptBarView.displayOrigin("file:///tmp/index.html") == "file:///tmp/index.html")
+        #expect(PromptBarView.displayOrigin("") == "")
+    }
+
+    @Test func externalAppPromptFormatsOriginEmphasizesNamesAndTrailingAlignsButtons() {
+        let bar = PromptBarView(frame: NSRect(x: 0, y: 0, width: 420, height: 120))
+        bar.show(BrowserPrompt(kind: .openExternalApp(app: "Visual Studio Code", scheme: "vscode"),
+                               origin: "https://github.com") { _ in })
+        bar.layoutSubtreeIfNeeded()
+
+        #expect(bar.messageLabel.stringValue == "github.com wants to open “Visual Studio Code”.")
+        #expect(bar.detailLabel.isHidden)
+        #expect(!bar.alwaysCheck.isHidden)
+
+        let text = bar.messageLabel.attributedStringValue
+        let originRange = (text.string as NSString).range(of: "github.com")
+        let appRange = (text.string as NSString).range(of: "Visual Studio Code")
+        let verbRange = (text.string as NSString).range(of: "wants to open")
+        #expect((text.attribute(.font, at: originRange.location, effectiveRange: nil) as? NSFont) == BrowserMetrics.emphasizedFont)
+        #expect((text.attribute(.font, at: appRange.location, effectiveRange: nil) as? NSFont) == BrowserMetrics.emphasizedFont)
+        #expect((text.attribute(.font, at: verbRange.location, effectiveRange: nil) as? NSFont) == BrowserMetrics.bodyFont)
+
+        // Buttons sit flush at the trailing edge of their row.
+        if let row = bar.buttons.superview {
+            #expect(abs(bar.buttons.frame.maxX - row.bounds.maxX) <= 1.0)
+        }
+    }
+
+    @Test func externalAppPromptWithoutOriginHidesCheckboxAndEmphasizesApp() {
+        let bar = PromptBarView(frame: NSRect(x: 0, y: 0, width: 420, height: 120))
+        bar.show(BrowserPrompt(kind: .openExternalApp(app: "cmux", scheme: "cmux"), origin: "") { _ in })
+
+        #expect(bar.messageLabel.stringValue == "This page wants to open “cmux”.")
+        #expect(bar.alwaysCheck.isHidden)
+        let text = bar.messageLabel.attributedStringValue
+        let appRange = (text.string as NSString).range(of: "cmux")
+        #expect((text.attribute(.font, at: appRange.location, effectiveRange: nil) as? NSFont) == BrowserMetrics.emphasizedFont)
+    }
+
+    @Test func savePasswordPromptSplitsHeadlineAndUsernameDetail() {
+        let bar = PromptBarView(frame: NSRect(x: 0, y: 0, width: 420, height: 120))
+        bar.show(BrowserPrompt(kind: .savePassword(username: "alice@example.com", update: false),
+                               origin: "https://example.com") { _ in })
+
+        #expect(bar.messageLabel.stringValue == "Save password for example.com?")
+        #expect(!bar.detailLabel.isHidden)
+        #expect(bar.detailLabel.stringValue == "alice@example.com")
+        let headlineFont = bar.messageLabel.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        let detailFont = bar.detailLabel.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        #expect(headlineFont == BrowserMetrics.emphasizedFont)
+        #expect(detailFont == BrowserMetrics.bodyFont)
+    }
+
+    @Test func helperStepsStillOffSplitsHeadlineFromStepsWhileNeededStaysUnified() {
+        let bar = PromptBarView(frame: NSRect(x: 0, y: 0, width: 420, height: 160))
+        bar.show(BrowserPrompt(kind: .helperCaptureOff(helper: "cmux NIGHTLY Helper", stage: .needed),
+                               origin: "https://meet.example.com") { _ in })
+        #expect(bar.detailLabel.isHidden)
+        #expect(bar.messageLabel.stringValue.contains("1. In System Settings"))
+
+        bar.show(BrowserPrompt(kind: .helperCaptureOff(helper: "cmux NIGHTLY Helper", stage: .stillOff),
+                               origin: "https://meet.example.com") { _ in })
+        #expect(bar.messageLabel.stringValue == "cmux NIGHTLY Helper still can’t record the screen.")
+        #expect(!bar.detailLabel.isHidden)
+        #expect(bar.detailLabel.stringValue.contains("1. In System Settings"))
+    }
+}

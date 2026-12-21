@@ -7,16 +7,18 @@ import CmuxNextDesign
 /// (Open, with "Always allow" for the site).
 final class PromptBarView: NSView {
     private(set) var prompt: BrowserPrompt?
-    private let messageLabel = ChromeLabel(wrappingLabelWithString: "")
+    let messageLabel = ChromeLabel(wrappingLabelWithString: "")
+    let detailLabel = ChromeLabel(wrappingLabelWithString: "")
     private let inputField = ChromeTextField()
     /// HTTP authentication fields.
     let userField = ChromeTextField()
     let passwordField = ChromeSecureTextField()
     /// "Always allow" of a link to another app.
-    private let alwaysCheck = ThemedCheckbox(checkboxWithTitle: "", target: nil, action: nil)
+    let alwaysCheck = ThemedCheckbox(checkboxWithTitle: "", target: nil, action: nil)
     /// A page's screen share: the Screen Sharing helper's displays and windows.
     private let picker = ScreenSharePickerView()
-    private let buttons = NSStackView()
+    private let buttonRow = NSView()
+    let buttons = NSStackView()
     private let stack = NSStackView()
     private let density = DensityBinding()
     /// The bar's material: glass, or opaque under Reduce Transparency.
@@ -27,6 +29,8 @@ final class PromptBarView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         messageLabel.maximumNumberOfLines = 6
+        detailLabel.maximumNumberOfLines = 6
+        detailLabel.isHidden = true
 
         for field in [inputField, userField, passwordField] as [NSTextField] {
             field.wantsLayer = true
@@ -36,18 +40,28 @@ final class PromptBarView: NSView {
         passwordField.setPlaceholder(Strings.authPassword)
         applyColors()
 
+        buttonRow.translatesAutoresizingMaskIntoConstraints = false
+        buttons.translatesAutoresizingMaskIntoConstraints = false
         buttons.setHuggingPriority(.required, for: .horizontal)
+        buttonRow.addSubview(buttons)
+        NSLayoutConstraint.activate([
+            buttons.trailingAnchor.constraint(equalTo: buttonRow.trailingAnchor),
+            buttons.leadingAnchor.constraint(greaterThanOrEqualTo: buttonRow.leadingAnchor),
+            buttons.topAnchor.constraint(equalTo: buttonRow.topAnchor),
+            buttons.bottomAnchor.constraint(equalTo: buttonRow.bottomAnchor),
+        ])
 
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(messageLabel)
+        stack.addArrangedSubview(detailLabel)
         stack.addArrangedSubview(inputField)
         stack.addArrangedSubview(userField)
         stack.addArrangedSubview(passwordField)
         stack.addArrangedSubview(alwaysCheck)
         stack.addArrangedSubview(picker)
-        stack.addArrangedSubview(buttons)
+        stack.addArrangedSubview(buttonRow)
         picker.onChoose = { [weak self] in self?.submit() }
 
         let content = OverlayBackingView()
@@ -72,6 +86,7 @@ final class PromptBarView: NSView {
             density.bind(widthAnchor.constraint(greaterThanOrEqualToConstant: 0).prioritized(.init(450))) { BrowserMetrics.promptMinWidth },
         ])
         density.bind(picker.widthAnchor.constraint(equalTo: stack.widthAnchor)) { -BrowserMetrics.overlayPadding * 2 }.isActive = true
+        density.bind(buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor)) { -BrowserMetrics.overlayPadding * 2 }.isActive = true
         for field in [inputField, userField, passwordField] as [NSTextField] {
             NSLayoutConstraint.activate([
                 density.bind(field.widthAnchor.constraint(equalTo: stack.widthAnchor)) { -BrowserMetrics.overlayPadding * 2 },
@@ -82,15 +97,22 @@ final class PromptBarView: NSView {
             guard let self else { return }
             let padding = BrowserMetrics.overlayPadding
             messageLabel.font = BrowserMetrics.bodyFont
+            detailLabel.font = BrowserMetrics.bodyFont
             alwaysCheck.font = BrowserMetrics.bodyFont
-            messageLabel.preferredMaxLayoutWidth = BrowserMetrics.promptMaxWidth - padding * 2
+            let maxTextWidth = BrowserMetrics.promptMaxWidth - padding * 2
+            messageLabel.preferredMaxLayoutWidth = maxTextWidth
+            detailLabel.preferredMaxLayoutWidth = maxTextWidth
             for field in [inputField, userField, passwordField] as [NSTextField] {
                 field.layer?.cornerRadius = Metrics.buttonCornerRadius
             }
-            buttons.spacing = BrowserMetrics.itemSpacing
-            stack.spacing = padding
+            buttons.spacing = Metrics.space2
+            stack.spacing = Metrics.space3
             stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
             glass.cornerRadius = BrowserMetrics.promptCornerRadius
+            if let prompt {
+                renderCopy(for: prompt)
+                updateCopySpacing()
+            }
         }
         density.start()
     }
@@ -106,6 +128,7 @@ final class PromptBarView: NSView {
         let width = min(BrowserMetrics.promptMaxWidth, room) - BrowserMetrics.overlayPadding * 2
         if width > 0, abs(messageLabel.preferredMaxLayoutWidth - width) > 0.5 {
             messageLabel.preferredMaxLayoutWidth = width
+            detailLabel.preferredMaxLayoutWidth = width
             needsLayout = true
         }
     }
@@ -121,6 +144,7 @@ final class PromptBarView: NSView {
                 field.layer?.backgroundColor = Palette.chromeBackground.cgColor
             }
             messageLabel.textColor = Palette.textPrimary
+            detailLabel.textColor = Palette.textSecondary
             glass?.applyTheme()
         }
     }
@@ -132,26 +156,17 @@ final class PromptBarView: NSView {
         guard prompt !== self.prompt else { return }
         self.prompt = prompt
         buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        detailLabel.isHidden = true
         inputField.isHidden = true
         userField.isHidden = true
         passwordField.isHidden = true
         alwaysCheck.isHidden = true
         picker.isHidden = true
 
+        renderCopy(for: prompt)
+
         switch prompt.kind {
         case .permission(let kind):
-            messageLabel.stringValue = switch kind {
-            case .camera: Strings.permissionCamera(prompt.origin)
-            case .microphone: Strings.permissionMicrophone(prompt.origin)
-            case .cameraAndMicrophone: Strings.permissionCameraAndMicrophone(prompt.origin)
-            case .automaticDownloads: Strings.permissionAutomaticDownloads(prompt.origin)
-            case .screenShare: Strings.permissionScreenShare(prompt.origin)
-            case .clipboard: Strings.permissionClipboard(prompt.origin)
-            case .location: Strings.permissionLocation(prompt.origin)
-            case .notifications: Strings.permissionNotifications(prompt.origin)
-            case .localNetwork: Strings.permissionLocalNetwork(prompt.origin)
-            case .loopbackNetwork: Strings.permissionLoopbackNetwork(prompt.origin)
-            }
             if kind == .screenShare {
                 addButton(Strings.screenShareDontAllow, prominent: false, response: .deny)
                 addButton(Strings.screenShareAllow, prominent: true, response: .allowOnce)
@@ -165,82 +180,186 @@ final class PromptBarView: NSView {
                 addButton(PageInfoStrings.promptAllowThisTime, prominent: false, response: .allowOnce)
                 addButton(PageInfoStrings.promptAllowWhileVisiting, prominent: true, response: .allow)
             }
-        case .alert(let message):
-            messageLabel.stringValue = "\(Strings.dialogFrom(prompt.origin))\n\(message)"
+        case .alert:
             addButton(Strings.ok, prominent: true, response: .accept)
-        case .confirm(let message):
-            messageLabel.stringValue = "\(Strings.dialogFrom(prompt.origin))\n\(message)"
+        case .confirm:
             addButton(Strings.cancel, prominent: false, response: .cancel)
             addButton(Strings.ok, prominent: true, response: .accept)
         case .beforeUnload(let isReload):
-            messageLabel.stringValue = "\(isReload ? Strings.beforeUnloadReloadTitle : Strings.beforeUnloadLeaveTitle)\n\(Strings.beforeUnloadMessage)"
             addButton(Strings.cancel, prominent: false, response: .cancel)
             addButton(isReload ? Strings.beforeUnloadReload : Strings.beforeUnloadLeave, prominent: true, response: .accept)
-        case .textInput(let message, let defaultText):
-            messageLabel.stringValue = "\(Strings.dialogFrom(prompt.origin))\n\(message)"
+        case .textInput(_, let defaultText):
             inputField.stringValue = defaultText ?? ""
             inputField.isHidden = false
             addButton(Strings.cancel, prominent: false, response: .cancel)
             addButton(Strings.ok, prominent: true, response: nil)
-        case .credentials(let host, let realm):
-            messageLabel.stringValue = realm.map { Strings.authPromptRealm(host: host, realm: $0) } ?? Strings.authPrompt(host: host)
+        case .credentials:
             userField.stringValue = ""
             passwordField.stringValue = ""
             userField.isHidden = false
             passwordField.isHidden = false
             addButton(Strings.cancel, prominent: false, response: .cancel)
             addButton(Strings.authSignIn, prominent: true, response: nil)
-        case .openExternalApp(let app, _):
-            messageLabel.stringValue = Strings.externalAppPrompt(origin: prompt.origin, app: app)
+        case .openExternalApp:
             alwaysCheck.title = Strings.externalAppAlwaysAllow
             alwaysCheck.state = .off
             // A page with no origin offers no "Always allow" (BrowserExternalApps).
             alwaysCheck.isHidden = prompt.origin.isEmpty
             addButton(Strings.cancel, prominent: false, response: .cancel)
             addButton(Strings.externalAppOpen, prominent: true, response: nil)
-        case .noAppForScheme(let scheme):
-            messageLabel.stringValue = Strings.externalAppNone(origin: prompt.origin, scheme: scheme)
+        case .noAppForScheme:
             addButton(Strings.ok, prominent: true, response: .accept)
-        case .screenShareSources(let helper, let sources, let justGranted):
-            let question = Strings.screenSharePick(prompt.origin)
-            messageLabel.stringValue = justGranted ? "\(Strings.screenShareHelperReady(helper))\n\(question)" : question
+        case .screenShareSources(_, let sources, _):
             picker.show(sources)
             picker.isHidden = false
             addButton(Strings.screenShareDontAllow, prominent: false, response: .deny)
             addButton(Strings.screenShareShare, prominent: true, response: nil)
-        case .helperCaptureOff(let helper, let stage):
-            showHelperNotice(helper: helper, stage: stage, origin: prompt.origin)
-        case .helperLocationOff(let helper, let reason):
-            messageLabel.stringValue = Strings.helperLocationOff(helper: helper, reason: reason, origin: prompt.origin)
+        case .helperCaptureOff(_, let stage):
+            addHelperNoticeButtons(stage: stage)
+        case .helperLocationOff(_, let reason):
             if reason == .notRunning {
                 addButton(Strings.ok, prominent: true, response: .accept)
             } else {
                 addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
                 addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
             }
-        case .systemCaptureOff(let capture):
-            messageLabel.stringValue = Strings.systemCaptureOff(capture, origin: prompt.origin)
+        case .systemCaptureOff:
             addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
             addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
-        case .savePassword(let username, let update):
-            let question = update ? Strings.passwordUpdatePrompt(prompt.origin) : Strings.passwordSavePrompt(prompt.origin)
-            messageLabel.stringValue = username.isEmpty ? question : "\(question)\n\(username)"
+        case .savePassword(_, let update):
             // An update is for a saved sign-in: Chromium's update bubble has no Never either.
             if !update { addButton(Strings.passwordNever, prominent: false, response: .deny) }
             addButton(Strings.passwordNotNow, prominent: false, response: .cancel)
             addButton(update ? Strings.passwordUpdate : Strings.passwordSave, prominent: true, response: .accept)
         case .verificationOffer(let offer):
             // The code shows here, in chrome the page cannot read; Fill Code types it, never submits.
-            messageLabel.stringValue = offer.code.map { Strings.verificationCodeOffer(site: offer.senderSite, code: $0) }
-                ?? Strings.verificationLinkOffer(site: offer.senderSite)
             addButton(Strings.verificationNotNow, prominent: false, response: .cancel)
             if offer.link != nil { addButton(Strings.verificationOpenLink, prominent: offer.code == nil, response: .allowOnce) }
             if offer.code != nil { addButton(Strings.verificationFillCode, prominent: true, response: .accept) }
         }
+        updateCopySpacing()
         if !inputField.isHidden {
             FocusRoute(.system, "a page's prompt").moveKeyboard(in: window, to: inputField)
         } else if !userField.isHidden {
             FocusRoute(.system, "a page's sign-in prompt").moveKeyboard(in: window, to: userField)
+        }
+    }
+
+    private func renderCopy(for prompt: BrowserPrompt) {
+        let site = PromptBarView.displayOrigin(prompt.origin)
+        switch prompt.kind {
+        case .permission(let kind):
+            let text = switch kind {
+            case .camera: Strings.permissionCamera(site)
+            case .microphone: Strings.permissionMicrophone(site)
+            case .cameraAndMicrophone: Strings.permissionCameraAndMicrophone(site)
+            case .automaticDownloads: Strings.permissionAutomaticDownloads(site)
+            case .screenShare: Strings.permissionScreenShare(site)
+            case .clipboard: Strings.permissionClipboard(site)
+            case .location: Strings.permissionLocation(site)
+            case .notifications: Strings.permissionNotifications(site)
+            case .localNetwork: Strings.permissionLocalNetwork(site)
+            case .loopbackNetwork: Strings.permissionLoopbackNetwork(site)
+            }
+            setMessage(text, emphasized: [site])
+        case .alert(let message), .confirm(let message), .textInput(let message, _):
+            setHeadline(Strings.dialogFrom(site), detail: message.isEmpty ? nil : message)
+        case .beforeUnload(let isReload):
+            setHeadline(isReload ? Strings.beforeUnloadReloadTitle : Strings.beforeUnloadLeaveTitle, detail: Strings.beforeUnloadMessage)
+        case .credentials(let host, let realm):
+            let text = realm.map { Strings.authPromptRealm(host: host, realm: $0) } ?? Strings.authPrompt(host: host)
+            setMessage(text, emphasized: [host, realm ?? ""])
+        case .openExternalApp(let app, _):
+            setMessage(Strings.externalAppPrompt(origin: site, app: app), emphasized: [site, app])
+        case .noAppForScheme(let scheme):
+            setMessage(Strings.externalAppNone(origin: site, scheme: scheme), emphasized: [site, "\(scheme):"])
+        case .screenShareSources(let helper, _, let justGranted):
+            let question = Strings.screenSharePick(site)
+            if justGranted {
+                setHeadline(Strings.screenShareHelperReady(helper), detail: question, detailEmphasized: [site])
+            } else {
+                setMessage(question, emphasized: [site])
+            }
+        case .helperCaptureOff(let helper, let stage):
+            renderHelperNoticeCopy(helper: helper, stage: stage, site: site)
+        case .helperLocationOff(let helper, let reason):
+            setMessage(Strings.helperLocationOff(helper: helper, reason: reason, origin: site), emphasized: [site, helper])
+        case .systemCaptureOff(let capture):
+            setMessage(Strings.systemCaptureOff(capture, origin: site), emphasized: [site])
+        case .savePassword(let username, let update):
+            let question = update ? Strings.passwordUpdatePrompt(site) : Strings.passwordSavePrompt(site)
+            if username.isEmpty {
+                setMessage(question, emphasized: [site])
+            } else {
+                setHeadline(question, detail: username)
+            }
+        case .verificationOffer(let offer):
+            let sender = PromptBarView.displayOrigin(offer.senderSite)
+            let text = offer.code.map { Strings.verificationCodeOffer(site: sender, code: $0) }
+                ?? Strings.verificationLinkOffer(site: sender)
+            setMessage(text, emphasized: [sender, offer.code ?? ""])
+        }
+    }
+
+    private func renderHelperNoticeCopy(helper: String, stage: BrowserHelperGrantStage, site: String) {
+        switch stage {
+        case .ask:
+            setMessage(Strings.helperCaptureAsk(helper: helper, origin: site), emphasized: [site, helper])
+        case .needed:
+            setMessage(Strings.helperCaptureSteps(helper: helper), emphasized: [helper], paragraphSpacing: Metrics.space1)
+        case .stillOff:
+            let parts = PromptBarView.splitHeadlineAndDetail(Strings.helperCaptureStepsStillOff(helper: helper))
+            setHeadline(parts.headline, detail: parts.detail, detailEmphasized: [helper], detailParagraphSpacing: Metrics.space1)
+        case .notRunning:
+            setMessage(Strings.helperCaptureNotRunning(helper: helper, origin: site), emphasized: [site, helper])
+        }
+    }
+
+    private func setMessage(_ text: String, emphasized terms: [String] = [], paragraphSpacing: CGFloat = 0) {
+        messageLabel.attributedStringValue = PromptBarView.attributed(
+            text,
+            emphasized: terms,
+            baseFont: BrowserMetrics.bodyFont,
+            emphasizedFont: BrowserMetrics.emphasizedFont,
+            paragraphSpacing: paragraphSpacing
+        )
+        detailLabel.stringValue = ""
+        detailLabel.isHidden = true
+    }
+
+    private func setHeadline(
+        _ headline: String,
+        detail: String?,
+        detailEmphasized: [String] = [],
+        detailParagraphSpacing: CGFloat = 0
+    ) {
+        messageLabel.attributedStringValue = PromptBarView.attributed(
+            headline,
+            baseFont: BrowserMetrics.emphasizedFont,
+            emphasizedFont: BrowserMetrics.emphasizedFont
+        )
+        if let detail, !detail.isEmpty {
+            detailLabel.attributedStringValue = PromptBarView.attributed(
+                detail,
+                emphasized: detailEmphasized,
+                baseFont: BrowserMetrics.bodyFont,
+                emphasizedFont: BrowserMetrics.emphasizedFont,
+                paragraphSpacing: detailParagraphSpacing
+            )
+            detailLabel.isHidden = false
+        } else {
+            detailLabel.stringValue = ""
+            detailLabel.isHidden = true
+        }
+    }
+
+    private func updateCopySpacing() {
+        if !detailLabel.isHidden {
+            stack.setCustomSpacing(Metrics.space1, after: messageLabel)
+        } else if !alwaysCheck.isHidden {
+            stack.setCustomSpacing(Metrics.space2, after: messageLabel)
+        } else {
+            stack.setCustomSpacing(NSStackView.useDefaultSpacing, after: messageLabel)
         }
     }
 
@@ -263,22 +382,16 @@ final class PromptBarView: NSView {
         }
     }
 
-    /// The Screen Sharing helper's grant notice: first the person's OK before macOS asks (Continue), then the steps
-    /// to turn the helper on.
-    private func showHelperNotice(helper: String, stage: BrowserHelperGrantStage, origin: String) {
+    /// The Screen Sharing helper's grant notice buttons: Continue before macOS asks, then Open System Settings.
+    private func addHelperNoticeButtons(stage: BrowserHelperGrantStage) {
         switch stage {
         case .ask:
-            messageLabel.stringValue = Strings.helperCaptureAsk(helper: helper, origin: origin)
             addButton(Strings.screenShareDontAllow, prominent: false, response: .cancel)
             addButton(Strings.helperCaptureContinue, prominent: true, response: .accept)
         case .needed, .stillOff:
-            messageLabel.stringValue = stage == .needed
-                ? Strings.helperCaptureSteps(helper: helper)
-                : Strings.helperCaptureStepsStillOff(helper: helper)
             addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
             addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
         case .notRunning:
-            messageLabel.stringValue = Strings.helperCaptureNotRunning(helper: helper, origin: origin)
             addButton(Strings.ok, prominent: true, response: .accept)
         }
     }
@@ -291,6 +404,66 @@ final class PromptBarView: NSView {
 
     @objc private func respond(_ sender: PromptResponseButton) {
         if let response = sender.response { prompt?.respond(response) } else { submit() }
+    }
+
+    // MARK: - Formatting
+
+    /// Formats a prompt's origin for display: drops `http://`/`https://` and default ports
+    /// (`:80`, `:443`), keeps non-default ports and non-HTTP schemes, and preserves empty origins.
+    static func displayOrigin(_ origin: String) -> String {
+        guard !origin.isEmpty,
+              let url = URL(string: origin),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host(percentEncoded: false), !host.isEmpty else {
+            return origin
+        }
+        let port = url.port.map { port in
+            ((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) ? "" : ":\(port)"
+        } ?? ""
+        return host + port
+    }
+
+    /// Splits a leading headline line from a multi-line body when both parts are non-empty.
+    static func splitHeadlineAndDetail(_ text: String) -> (headline: String, detail: String?) {
+        guard let newline = text.firstIndex(of: "\n") else { return (text, nil) }
+        let headline = String(text[..<newline]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = String(text[text.index(after: newline)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !headline.isEmpty, !detail.isEmpty else { return (text, nil) }
+        return (headline, detail)
+    }
+
+    /// Builds an attributed prompt message with comfortable line spacing and `emphasizedFont`
+    /// applied to each non-empty term (site origin, target app, scheme, code, or helper name).
+    static func attributed(
+        _ text: String,
+        emphasized terms: [String] = [],
+        baseFont: NSFont,
+        emphasizedFont: NSFont,
+        lineSpacing: CGFloat = 3,
+        paragraphSpacing: CGFloat = 0
+    ) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        if paragraphSpacing > 0 { paragraph.paragraphSpacing = paragraphSpacing }
+        let result = NSMutableAttributedString(
+            string: text,
+            attributes: [.font: baseFont, .paragraphStyle: paragraph]
+        )
+        let source = text as NSString
+        var searchStart = 0
+        for term in terms where !term.isEmpty {
+            let remaining = NSRange(location: searchStart, length: source.length - searchStart)
+            var found = remaining.length > 0 ? source.range(of: term, range: remaining) : NSRange(location: NSNotFound, length: 0)
+            if found.location == NSNotFound, searchStart > 0 {
+                found = source.range(of: term)
+            }
+            if found.location != NSNotFound {
+                result.addAttribute(.font, value: emphasizedFont, range: found)
+                searchStart = NSMaxRange(found)
+            }
+        }
+        return result
     }
 }
 
