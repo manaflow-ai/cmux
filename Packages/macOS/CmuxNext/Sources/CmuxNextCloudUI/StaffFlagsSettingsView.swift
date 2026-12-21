@@ -1,55 +1,60 @@
-import AppKit
-import SwiftUI
-
-/// SwiftUI Staff Flags section shown ONLY when `/v1/me/flags` returns `staff_eligible == true`.
-public struct StaffFlagsSettingsView: View {
-    public init(service: StaffFlagsService) { self.service = service }
-    @Bindable var service: StaffFlagsService
-    private enum Choice: Hashable { case `default`, value(StaffFlagValue) }
-    public var body: some View {
-        if service.isVisible {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Text("Staff Flags").font(.headline)
-                    if service.overrideCount > 0 { Text("\(service.overrideCount) overridden").font(.caption2.weight(.medium)).padding(.horizontal, 7).padding(.vertical, 2).background(Color.accentColor.opacity(0.16), in: Capsule()).foregroundStyle(Color.accentColor).accessibilityIdentifier("cmux.staffFlags.overrideCount") }
-                    Spacer(minLength: 0)
-                    Button("Refresh") { Task { await service.refresh() } }.disabled(service.isLoading || service.isSaving)
-                    Button("Reset all to defaults") { Task { await service.resetAll() } }.disabled(service.overrideCount == 0 || service.isSaving).accessibilityIdentifier("cmux.staffFlags.resetAll")
-                }
-                if let err = service.errorMessage { Text(err).font(.caption).foregroundStyle(.red).accessibilityIdentifier("cmux.staffFlags.error") }
-                VStack(alignment: .leading, spacing: 10) { ForEach(service.definitions) { def in row(for: def); if def.id != service.definitions.last?.id { Divider() } } }
-            }.padding(16).accessibilityIdentifier("cmux.staffFlags.section")
-        }
+public import AppKit
+/// Native AppKit Staff Flags section shown ONLY when `/v1/me/flags` returns `staff_eligible == true`.
+@MainActor public final class StaffFlagsSettingsView: NSView {
+    private let service: StaffFlagsService, stack = NSStackView()
+    private var rowMap: [ObjectIdentifier: (key: String, choices: [StaffFlagValue?])] = [:]
+    public init(service: StaffFlagsService) {
+        self.service = service; super.init(frame: .zero)
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10; stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: topAnchor), stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor), stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor)])
+        setAccessibilityIdentifier("cmux.staffFlags.section"); service.onChange = { [weak self] in self?.reload() }; reload()
     }
-    @ViewBuilder private func row(for def: StaffFlagsSnapshot.Definition) -> some View {
-        let src = service.source(for: def.key) ?? "default", killed = service.isKillSwitched(def.key), tint: Color = src == "personal_override" ? .accentColor : (killed ? .orange : .secondary)
-        let opts: [StaffFlagValue] = def.type == .boolean ? [.bool(true), .bool(false)] : (def.allowedValues ?? []).map(StaffFlagValue.string)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(def.key).font(.system(.body, design: .monospaced).weight(.medium))
-                Text(service.effectiveValue(for: def.key)?.displayText ?? "-").font(.caption.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2).background(Color.secondary.opacity(0.14), in: Capsule())
-                Text(src).font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2).background(tint.opacity(0.16), in: Capsule()).foregroundStyle(tint)
-                Spacer(minLength: 0)
-                Picker(def.key, selection: binding(for: def.key)) { Text("Default").tag(Choice.default); ForEach(opts, id: \.self) { Text($0.displayText).tag(Choice.value($0)) } }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 220).disabled(killed || def.staffOverridable == false || service.isSaving)
-            }
-            if let d = def.description, !d.isEmpty { Text(d).font(.caption).foregroundStyle(.secondary) }
-            if killed { Text("Operator kill-switch active — overrides are disabled").font(.caption2).foregroundStyle(.orange) }
-        }
+    @available(*, unavailable) public required init?(coder: NSCoder) { fatalError("unsupported") }
+    public func reload() {
+        stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }; rowMap.removeAll()
+        isHidden = !service.isVisible; guard service.isVisible else { return }
+        let header = NSStackView(); header.spacing = 8; header.alignment = .centerY
+        let title = NSTextField(labelWithString: "Staff Flags"); title.font = .boldSystemFont(ofSize: 13); header.addArrangedSubview(title)
+        if service.overrideCount > 0 { header.addArrangedSubview(pill("\(service.overrideCount) overridden", color: .controlAccentColor, id: "cmux.staffFlags.overrideCount")) }
+        let sp = NSView(); sp.setContentHuggingPriority(.defaultLow, for: .horizontal); header.addArrangedSubview(sp)
+        let ref = NSButton(title: "Refresh", target: self, action: #selector(didRefresh)); ref.isEnabled = !(service.isLoading || service.isSaving); header.addArrangedSubview(ref)
+        let rst = NSButton(title: "Reset all to defaults", target: self, action: #selector(didReset)); rst.isEnabled = service.overrideCount > 0 && !service.isSaving; rst.setAccessibilityIdentifier("cmux.staffFlags.resetAll"); header.addArrangedSubview(rst)
+        stack.addArrangedSubview(header); header.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        if let err = service.errorMessage { let l = NSTextField(wrappingLabelWithString: err); l.font = .systemFont(ofSize: 11); l.textColor = .systemRed; l.setAccessibilityIdentifier("cmux.staffFlags.error"); stack.addArrangedSubview(l) }
+        for def in service.definitions { stack.addArrangedSubview(makeRow(for: def)) }
     }
-    private func binding(for key: String) -> Binding<Choice> {
-        Binding(get: { service.personalOverride(for: key).map(Choice.value) ?? .default }, set: { next in let v: StaffFlagValue? = switch next { case .default: nil; case let .value(x): x }; if v != service.personalOverride(for: key) { Task { await service.setOverride(key: key, value: v) } } })
+    private func makeRow(for def: StaffFlagsSnapshot.Definition) -> NSView {
+        let src = service.source(for: def.key) ?? "default", killed = service.isKillSwitched(def.key), tint: NSColor = src == "personal_override" ? .controlAccentColor : (killed ? .systemOrange : .secondaryLabelColor)
+        let opts: [StaffFlagValue] = def.type == .boolean ? [.bool(true), .bool(false)] : (def.allowedValues ?? []).map(StaffFlagValue.string), choices: [StaffFlagValue?] = [nil] + opts.map(Optional.some)
+        let top = NSStackView(); top.spacing = 8; top.alignment = .centerY
+        let keyLbl = NSTextField(labelWithString: def.key); keyLbl.font = .monospacedSystemFont(ofSize: 12, weight: .medium); top.addArrangedSubview(keyLbl)
+        top.addArrangedSubview(pill(service.effectiveValue(for: def.key)?.displayText ?? "-", color: .secondaryLabelColor)); top.addArrangedSubview(pill(src, color: tint))
+        let sp = NSView(); sp.setContentHuggingPriority(.defaultLow, for: .horizontal); top.addArrangedSubview(sp)
+        let seg = NSSegmentedControl(labels: ["Default"] + opts.map(\.displayText), trackingMode: .selectOne, target: self, action: #selector(didPick(_:)))
+        seg.selectedSegment = choices.firstIndex(where: { $0 == service.personalOverride(for: def.key) }) ?? 0
+        seg.isEnabled = !(killed || def.staffOverridable == false || service.isSaving); rowMap[ObjectIdentifier(seg)] = (def.key, choices); top.addArrangedSubview(seg)
+        let box = NSStackView(views: [top]); box.orientation = .vertical; box.alignment = .leading; box.spacing = 4; top.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
+        if let d = def.description, !d.isEmpty { let dl = NSTextField(wrappingLabelWithString: d); dl.font = .systemFont(ofSize: 11); dl.textColor = .secondaryLabelColor; box.addArrangedSubview(dl) }
+        if killed { let kl = NSTextField(labelWithString: "Operator kill-switch active — overrides are disabled"); kl.font = .systemFont(ofSize: 11); kl.textColor = .systemOrange; box.addArrangedSubview(kl) }
+        return box
+    }
+    private func pill(_ text: String, color: NSColor, id: String? = nil) -> NSTextField {
+        let l = NSTextField(labelWithString: " \(text) "); l.font = .systemFont(ofSize: 10, weight: .medium); l.textColor = color; l.wantsLayer = true; l.layer?.backgroundColor = color.withAlphaComponent(0.14).cgColor; l.layer?.cornerRadius = 5; if let id { l.setAccessibilityIdentifier(id) }; return l
+    }
+    @objc private func didRefresh() { Task { await service.refresh() } }; @objc private func didReset() { Task { await service.resetAll() } }
+    @objc private func didPick(_ sender: NSSegmentedControl) {
+        guard let e = rowMap[ObjectIdentifier(sender)], sender.selectedSegment >= 0, sender.selectedSegment < e.choices.count else { return }
+        let next = e.choices[sender.selectedSegment]; if next != service.personalOverride(for: e.key) { Task { await service.setOverride(key: e.key, value: next) } }
     }
 }
-
-/// Hosts `StaffFlagsSettingsView` in a Settings utility window when verified staff opens Feature Flags.
+/// Hosts `StaffFlagsSettingsView` in a native AppKit utility window when verified staff opens Feature Flags.
 @MainActor public final class StaffFlagsWindowPresenter {
-    public init() {}
     private var window: NSWindow?
-    public func present(service: StaffFlagsService) {
+    public init() {}; public func present(service: StaffFlagsService) {
         guard service.isVisible else { return }
-        if window == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false); w.title = "Staff Flags"; w.isReleasedWhenClosed = false; w.contentView = NSHostingView(rootView: ScrollView { StaffFlagsSettingsView(service: service) }); w.center(); window = w }
+        if window == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false); w.title = "Staff Flags"; w.isReleasedWhenClosed = false; let s = NSScrollView(); s.hasVerticalScroller = true; s.documentView = StaffFlagsSettingsView(service: service); w.contentView = s; w.center(); window = w }
         window?.makeKeyAndOrderFront(nil)
     }
-    public func refreshAndPresent(service: StaffFlagsService) { Task { @MainActor in await service.refresh(); if service.isVisible { present(service: service) } } }
-    public func close() { window?.close() }
+    public func refreshAndPresent(service: StaffFlagsService) { Task { @MainActor in await service.refresh(); if service.isVisible { present(service: service) } } }; public func close() { window?.close() }
 }

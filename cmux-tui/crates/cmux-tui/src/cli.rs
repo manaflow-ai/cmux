@@ -33,8 +33,6 @@ mod agents_doctor;
 #[cfg(unix)]
 mod api_tokens;
 #[cfg(unix)]
-mod staff_flags;
-#[cfg(unix)]
 mod app;
 pub(crate) mod app_action_help;
 #[cfg(unix)]
@@ -70,16 +68,6 @@ mod breakglass;
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
-mod cloud_host_call;
-#[cfg(unix)]
-mod device_login;
-mod engine_verbs;
-#[cfg(unix)]
-mod fs_stranded;
-#[cfg(unix)]
-mod share_requests;
-#[cfg(unix)]
-pub(crate) mod ssh_native;
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
@@ -112,6 +100,7 @@ mod cloud_environment;
 #[cfg(unix)]
 mod cloud_hands;
 mod cloud_help;
+mod cloud_host_call;
 #[cfg(unix)]
 mod cloud_install_post;
 #[cfg(unix)]
@@ -156,9 +145,14 @@ mod codex_app_server;
 mod command;
 mod completion;
 #[cfg(unix)]
+mod device_login;
+mod engine_verbs;
+#[cfg(unix)]
 mod env_command;
 #[cfg(unix)]
 mod feedback;
+#[cfg(unix)]
+mod fs_stranded;
 mod intent;
 #[cfg(unix)]
 mod key_broker;
@@ -166,6 +160,12 @@ mod key_broker;
 mod mac_screen_view;
 #[cfg(unix)]
 mod notification_banners;
+#[cfg(unix)]
+mod share_requests;
+#[cfg(unix)]
+pub(crate) mod ssh_native;
+#[cfg(unix)]
+mod staff_flags;
 #[cfg(unix)]
 mod vault;
 #[cfg(unix)]
@@ -230,11 +230,11 @@ mod repo_mcp_lazy;
 #[cfg(unix)]
 mod repo_remote;
 #[cfg(unix)]
+mod repro;
+#[cfg(unix)]
 pub(crate) mod runnable_link;
 #[cfg(unix)]
 mod safe_mode;
-#[cfg(unix)]
-mod repro;
 #[cfg(unix)]
 mod sandbox_run;
 #[cfg(unix)]

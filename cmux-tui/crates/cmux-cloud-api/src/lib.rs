@@ -94,9 +94,6 @@ pub mod chief_machine;
 pub mod chief_resize;
 pub mod chief_turn;
 mod flags;
-pub mod me_flags;
-#[cfg(test)]
-mod me_flags_tests;
 mod fork_runs;
 mod http;
 mod machine;
@@ -104,6 +101,9 @@ pub mod machine_destroy;
 pub mod machine_fork;
 pub mod machine_io;
 pub mod machine_resume;
+pub mod me_flags;
+#[cfg(test)]
+mod me_flags_tests;
 mod network;
 mod owner;
 mod previews;
