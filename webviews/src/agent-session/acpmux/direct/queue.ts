@@ -1,3 +1,4 @@
+import { sameJsonValue } from "../../../ui/sameJsonValue";
 import type { SubagentRetryNotice } from "../subagents/retryState";
 import { queuedAuthor, type Participant } from "../multiplayer/participants";
 import type {
@@ -525,18 +526,18 @@ function sameQueuedEntry(a: QueuedPrompt, b: QueuedPrompt): boolean {
     a.next === b.next &&
     a.sending === b.sending &&
     a.heldByStop === b.heldByStop &&
-    JSON.stringify(a.images) === JSON.stringify(b.images) &&
-    JSON.stringify(a.message) === JSON.stringify(b.message) &&
-    JSON.stringify(a.inbox) === JSON.stringify(b.inbox) &&
-    JSON.stringify(a.author) === JSON.stringify(b.author) &&
-    JSON.stringify(a.inlineParts) === JSON.stringify(b.inlineParts) &&
-    JSON.stringify(a.retry) === JSON.stringify(b.retry) &&
     a.system === b.system &&
     a.awaitingOwner === b.awaitingOwner &&
     a.revision === b.revision &&
     a.updating === b.updating &&
     a.listedRevision === b.listedRevision &&
-    a.turnId === b.turnId
+    a.turnId === b.turnId &&
+    sameJsonValue(a.images, b.images) &&
+    sameJsonValue(a.message, b.message) &&
+    sameJsonValue(a.inbox, b.inbox) &&
+    sameJsonValue(a.author, b.author) &&
+    sameJsonValue(a.inlineParts, b.inlineParts) &&
+    sameJsonValue(a.retry, b.retry)
   );
 }
 
