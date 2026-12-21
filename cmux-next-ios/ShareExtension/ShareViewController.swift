@@ -1,5 +1,6 @@
 import CmuxMobileShare
 import CmuxMobileShareUI
+import Observation
 import SwiftUI
 import UIKit
 
@@ -29,6 +30,7 @@ final class ShareViewController: UIViewController {
         self.host = host
         self.model = model
         embed(ShareSheetView(model: model))
+        holdWhileDrafting(model)
         model.text = await ShareItemImport.text(from: providers)
         guard let space, model.availability == .ready else { return }
         let placeholders = ShareItemImport.placeholders(for: providers)
@@ -38,6 +40,18 @@ final class ShareViewController: UIViewController {
                 let item = await ShareItemImport.load(provider, as: placeholder, into: space.inbox, job: host.jobID)
                 model?.update(item)
             })
+        }
+    }
+
+    /// A swipe down does not throw away a typed message or a share being handed over: Cancel does.
+    private func holdWhileDrafting(_ model: ShareSheetModel) {
+        isModalInPresentation = withObservationTracking {
+            !model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.phase == .sending
+        } onChange: { [weak self, weak model] in
+            Task { @MainActor in
+                guard let self, let model else { return }
+                self.holdWhileDrafting(model)
+            }
         }
     }
 

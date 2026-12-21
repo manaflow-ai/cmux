@@ -163,7 +163,9 @@ struct ShareThumbnail: View {
     @ViewBuilder private var tile: some View {
         ZStack(alignment: .bottomLeading) {
             if let thumbnail = item.thumbnail {
-                Image(uiImage: thumbnail).resizable().scaledToFill()
+                // In an overlay, so a wide picture (a 16:9 video's frame) fills the square without widening
+                // the stack: the duration badge stays at the tile's corner instead of past its clip.
+                Color.clear.overlay { Image(uiImage: thumbnail).resizable().scaledToFill() }
             } else {
                 Color(.tertiarySystemFill)
                 if item.kind == .file {
