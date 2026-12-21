@@ -203,6 +203,7 @@ final class TabZoomDriver {
 
     private func startLink() {
         guard link == nil else { return }
+        TabsKitMotion.started(self) { [weak self] in self?.link != nil }
         let l = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.fire(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common)
@@ -211,6 +212,7 @@ final class TabZoomDriver {
     }
 
     private func stopLink() {
+        TabsKitMotion.stopped(self)
         link?.invalidate()
         link = nil
         lastTimestamp = nil

@@ -44,6 +44,8 @@ struct CmuxMobileApp: App {
         _resources = State(initialValue: resources)
         // Latency, launch and usage windows follow the app in front (docs/OBSERVABILITY.md).
         ConnectTimeline.followApplicationState()
+        // A Mac's live workspace updates wait out a tab zoom, so they never cost its frames.
+        ZoomPublicationHold.install()
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.
