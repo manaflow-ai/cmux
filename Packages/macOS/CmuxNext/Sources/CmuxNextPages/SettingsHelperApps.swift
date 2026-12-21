@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 public import CmuxNextSettings
 public import Foundation
 
