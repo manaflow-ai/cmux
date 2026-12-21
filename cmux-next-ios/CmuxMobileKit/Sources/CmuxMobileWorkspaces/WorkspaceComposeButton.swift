@@ -1048,7 +1048,10 @@ struct WorkspaceComposeHost: View {
             .opacity(composing ? 0 : 1)
             .scaleEffect(composing ? 0.6 : 1, anchor: .bottomTrailing)
             .allowsHitTesting(!composing)
-            .accessibilityHidden(composing)
+            // No accessibility modifier here: this host fills the list (the button's tap-outside
+            // catcher), and `.accessibilityHidden(composing)` on it, even false, made it answer every
+            // accessibility hit test over the list. VoiceOver could not touch the rows or Connect your
+            // Mac's steps under it, and their `isHittable` was false (ConnectMacStepsUITests).
             .animation(InlineTaskComposer.morph, value: composing)
         }
     }

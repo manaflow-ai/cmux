@@ -68,6 +68,31 @@ final class InlineTaskComposerUITests: XCTestCase {
         }
     }
 
+    /// The composer and the compose button sit over the whole list; neither takes the accessibility
+    /// hit test for the rows under them (VoiceOver touches a row, `isHittable`), at rest or after the
+    /// composer opened and closed. An accessibility modifier on the full-screen compose host took
+    /// every hit test over the list (ConnectMacStepsUITests, base red after #82027).
+    @MainActor
+    func testRowsUnderTheComposerStayReachableByAccessibility() {
+        let app = launch()
+        XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30), "the inline composer\n\(app.debugDescription)")
+        let row = app.buttons["workspace.row.ws-cmux"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "a workspace row\n\(app.debugDescription)")
+        settle()
+        XCTAssertTrue(row.isHittable, "the row under the composer's overlay answers accessibility\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["workspaces.new"].isHittable, "the compose button at rest")
+
+        tapCapsule(app)
+        let send = app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "the open composer's send\n\(app.debugDescription)")
+        settle()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(waitGone(send), "the composer closed")
+        settle()
+        XCTAssertTrue(row.isHittable, "the row answers accessibility again after the composer closed\n\(app.debugDescription)")
+        app.terminate()
+    }
+
     /// The Mac refuses the start: the draft comes back in the composer with the Mac's words.
     @MainActor
     func testARefusedStartKeepsTheDraftAndSaysWhy() {

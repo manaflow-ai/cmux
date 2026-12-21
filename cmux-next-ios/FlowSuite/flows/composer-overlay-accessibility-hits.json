@@ -1,0 +1,20 @@
+{
+  "id": "composer-overlay-accessibility-hits",
+  "title": "The Workspaces composer and compose button over the list leave its rows and Connect your Mac's steps reachable by accessibility (VoiceOver touch, isHittable)",
+  "source": [
+    "regression:82027"
+  ],
+  "kit": [],
+  "ui": [
+    "ConnectMacStepsUITests",
+    "InlineTaskComposerUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineTaskComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift",
+    "cmux-next-ios/UITests/ConnectMacStepsUITests.swift",
+    "cmux-next-ios/UITests/InlineTaskComposerUITests.swift"
+  ]
+}
