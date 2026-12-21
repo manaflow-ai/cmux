@@ -223,6 +223,16 @@ extension AppOnboardingServices {
         // The daemon backs up the classic files this run read before anything changes here.
         try await client.record(.begin(source: source, backups: reply.backups, cloudVMKeys: plan.cloudVMKeys, appVersion: appVersion))
 
+        // Closing a half-made workspace can clear the active window. Save its
+        // owner first so a retry does not split one Classic window in two.
+        let windows = services.windows
+        var resumeWindow: String?
+        if outcome.decision?.decision == "resume", plan.windows.count == 1 {
+            let owners = Set(plan.cleanup.compactMap { windows.registry.value.owner(of: $0) })
+            if owners.count == 1 { resumeWindow = owners.first }
+        }
+        let firstWindow = resumeWindow ?? firstWorkspace.flatMap { windows.registry.value.owner(of: $0) } ?? windows.active?.state.id
+
         // A cut-off run's half-made workspaces close before they are made again.
         let store = services.daemon.store
         if let connection = services.daemon.connection {
@@ -233,8 +243,6 @@ extension AppOnboardingServices {
         }
         let groups = await makeClassicGroups(plan.groups, client: client)
 
-        let windows = services.windows
-        let firstWindow = firstWorkspace.flatMap { windows.registry.value.owner(of: $0) } ?? windows.active?.state.id
         // Every SSH host starts connecting now, all together. A workspace whose
         // host is not up when its turn comes is made after the local ones, so a
         // host that is off (a laptop away from its network) holds back nothing.
