@@ -56,6 +56,11 @@ nonisolated struct SidebarMetalRow: Hashable, Sendable {
 }
 
 /// The part of one group's members' line (`SidebarGroupLine`) that crosses a row's slot.
+///
+/// Two slices are equal when the row draws the same of them: the line within `drawn` (the slot and `reach` above and
+/// below it, which holds a near end's cap, cut, corners, rim and the block's light fade), not where a far end is. A pin
+/// or an insert that lengthens a group's line by a row keeps every member's drawing: with the whole frame in the hash,
+/// each such change laid out every member on screen again (n5000 pin: 699 rows over 23 applies on cmux19).
 nonisolated struct SidebarMetalLineSlice: Hashable, Sendable {
     /// The whole line's frame relative to the row's top (it runs past the slot; the row clips it to its slot).
     var frame: CGRect
@@ -66,8 +71,12 @@ nonisolated struct SidebarMetalLineSlice: Hashable, Sendable {
     var isBlock: Bool
     /// A block's rail, drawn as its own line over the rows (`SidebarGroupLine.blockRailLine`).
     var isBlockRail = false
+    /// The part of `frame` that reaches the row's pixels: the line within its slot and `reach` above and below.
+    private(set) var drawn: CGRect
 
-    init(_ line: SidebarGroupLine, rowY: CGFloat, isBlockRail: Bool = false) {
+    /// `slot`: the row's slot height; `reach`: how far past the slot a line's end still shows in it
+    /// (`SidebarMetalSnapshot.lineReach`).
+    init(_ line: SidebarGroupLine, rowY: CGFloat, slot: CGFloat, reach: CGFloat, isBlockRail: Bool = false) {
         frame = line.frame.offsetBy(dx: 0, dy: -rowY)
         group = line.group
         color = line.color
@@ -75,10 +84,26 @@ nonisolated struct SidebarMetalLineSlice: Hashable, Sendable {
         level = line.level
         isBlock = line.isBlock
         self.isBlockRail = isBlockRail
+        drawn = frame.intersection(CGRect(x: frame.minX, y: -reach, width: frame.width, height: slot + 2 * reach))
     }
 
     var line: SidebarGroupLine {
         SidebarGroupLine(group: group, frame: CGRect(origin: .zero, size: frame.size), color: color, background: background,
                          level: level, isBlock: isBlock)
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.drawn == b.drawn && a.group == b.group && a.color == b.color && a.background == b.background && a.level == b.level
+            && a.isBlock == b.isBlock && a.isBlockRail == b.isBlockRail
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(drawn)
+        hasher.combine(group)
+        hasher.combine(color)
+        hasher.combine(background)
+        hasher.combine(level)
+        hasher.combine(isBlock)
+        hasher.combine(isBlockRail)
     }
 }

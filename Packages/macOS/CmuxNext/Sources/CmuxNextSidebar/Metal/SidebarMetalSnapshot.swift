@@ -15,11 +15,14 @@ enum SidebarMetalSnapshot {
         let rows = layout.rows
         let held = window.rows
         var slices = [[SidebarMetalLineSlice]](repeating: [], count: held.count)
+        let lineReach = Self.lineReach
         // The lines of the groups the held rows sit in: not every group's of the list.
         let reach = NSRect(x: 0, y: window.top, width: list.bounds.width, height: max(0, window.bottom - window.top))
         for line in list.groupLines(layout, around: reach) {
-            add(line, isBlockRail: false, rows: rows, layout: layout, held: held, into: &slices)
-            if let rail = line.blockRailLine { add(rail, isBlockRail: true, rows: rows, layout: layout, held: held, into: &slices) }
+            add(line, isBlockRail: false, rows: rows, layout: layout, held: held, lineReach: lineReach, into: &slices)
+            if let rail = line.blockRailLine {
+                add(rail, isBlockRail: true, rows: rows, layout: layout, held: held, lineReach: lineReach, into: &slices)
+            }
         }
         var items: [ListRow] = []
         items.reserveCapacity(held.count)
@@ -34,16 +37,21 @@ enum SidebarMetalSnapshot {
         return ListSnapshot(sections: [ListSection(id: "sidebar", rows: items)])
     }
 
+    /// How far past a row's slot a line's end still shows in it: a block's light fades over its first two rows and its
+    /// rim over one (`GroupLineView.updateShape`); caps, cuts and corners are shorter.
+    @MainActor static var lineReach: CGFloat { 3 * SidebarDensityTokens.rowHeight }
+
     /// `line` on every held row whose slot it crosses.
     private static func add(_ line: SidebarGroupLine, isBlockRail: Bool, rows: [SidebarRow], layout: SidebarLayout,
-                            held: Range<Int>, into slices: inout [[SidebarMetalLineSlice]]) {
+                            held: Range<Int>, lineReach: CGFloat, into slices: inout [[SidebarMetalLineSlice]]) {
         guard line.frame.height > 0, line.frame.width > 0 else { return }
         let crossed = layout.rowIndices(from: line.frame.minY, to: line.frame.maxY).clamped(to: held)
         for index in crossed {
             let top = rows[index].y
             let bottom = index + 1 < rows.count ? rows[index + 1].y : max(layout.totalHeight, top + rows[index].height)
             guard bottom > line.frame.minY, top < line.frame.maxY else { continue }
-            slices[index - held.lowerBound].append(SidebarMetalLineSlice(line, rowY: top, isBlockRail: isBlockRail))
+            slices[index - held.lowerBound].append(SidebarMetalLineSlice(line, rowY: top, slot: bottom - top, reach: lineReach,
+                                                                         isBlockRail: isBlockRail))
         }
     }
 }
