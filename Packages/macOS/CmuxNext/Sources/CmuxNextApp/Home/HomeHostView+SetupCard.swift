@@ -10,17 +10,17 @@ import CmuxNextHomeModel
 import CmuxNextOnboarding
 
 extension HomeHostView {
-    /// A Chief's Set Up cmux card (``SetupCardHost``) in the form ``FirstRunSetup/cardForm`` names (a first run's whole
-    /// card, or its Chief form while Chief's agent is missing or signed out), under the pinned section; none elsewhere.
+    /// A Chief's Set Up cmux card (``SetupCardHost``) in the form ``FirstRunSetup/cardForm(chiefHarness:cloud:)`` names (a first run's whole
+    /// card, or its Chief form while the Claude Code this Chief answers through is missing or signed out), under the pinned section; none elsewhere.
     func watchSetupCard() {
         setupCardWatch?.cancel()
         setupCardWatch = nil
         guard isChief else { return showSetupCard(nil) }
-        let onboarding = control.services.onboarding, setup = onboarding.setup, meetChief = onboarding.chief
+        let onboarding = control.services.onboarding, setup = onboarding.setup, meetChief = onboarding.chief, home = control.services.home, id = control.conversation
         setup.checkChiefAgent(source: onboarding.signInHarnesses)
-        // task-owner: lives as long as this view is a Chief's; event-driven (Observation of FirstRunSetup; Meet Chief holds it).
+        // task-owner: lives as long as this view is a Chief's; event-driven (Observation of FirstRunSetup, the rows and the Chiefs' engines; Meet Chief holds it). The Chief form only for a Chief on Claude Code (cmux#84215).
         setupCardWatch = Task { [weak self] in
-            for await form in ObservationStream({ meetChief.holdsWelcome ? nil : setup.cardForm }) {
+            for await form in ObservationStream({ meetChief.holdsWelcome ? nil : setup.cardForm(chiefHarness: home.homeStore.rows.first { $0.summary.id == id }?.summary.participants.first(where: \.isChief).flatMap { home.directory.chiefHarnesses[$0.id.rawValue] }, cloud: home.isCloudConversation(id)) }) {
                 guard !Task.isCancelled else { return }
                 self?.showSetupCard(form)
             }
