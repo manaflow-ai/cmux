@@ -15,14 +15,6 @@ hub-seal = ["dep:blake3", "dep:chacha20poly1305"]
 # getifaddrs for `medium::local_networks`; the rest of the crate stays pure.
 local-networks = ["dep:libc"]
 
-[[test]]
-name = "hub_scoreboard"
-required-features = ["hub-seal"]
-
-[[test]]
-name = "hub_vectors"
-required-features = ["hub-seal"]
-
 [dependencies]
 libc = { version = "0.2", optional = true }
 # The three-way hub's end-to-end seal (src/hub.rs); both already in the workspace graph.
@@ -43,10 +35,12 @@ path = "tests/it/main.rs"
 [[test]]
 name = "hub_scoreboard"
 path = "tests/hub_scoreboard.rs"
+required-features = ["hub-seal"]
 
 [[test]]
 name = "hub_vectors"
 path = "tests/hub_vectors.rs"
+required-features = ["hub-seal"]
 
 [[test]]
 name = "wire_lockstep"
