@@ -127,6 +127,7 @@ struct HomeStaysSelectedOnBackgroundListChangeTests {
             services.settings = settings
             await settings.reload()
 
+            let store = services.machines.local.store
             let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(
                 #"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1","capabilities":["profiles-v1","personal-mixed-order-v1"]}"#.utf8))
             store.noteHandshake(identity)
