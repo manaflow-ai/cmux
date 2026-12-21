@@ -226,7 +226,7 @@ func goldenMatchesThisOS() -> Bool {
             writePNG(metal, "\(name)-metal.png")
             writePNG(reference, "\(name)-reference.png")
             print("METALLIST-PIXELS \(name) mean=\(result.mean) max=\(result.max) over32=\(result.over32)")
-            if result.over32 >= 0.003 {
+            if result.over32 > 0 {
                 printDifferenceMap(name, pixels(metal), pixels(reference), width: metal.width, height: metal.height,
                                    scale: Int(scale))
                 let exact = referenceImage(presenter, scale: scale, smoothing: false, quantize: false)
