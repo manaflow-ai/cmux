@@ -118,6 +118,46 @@ fn endless_first_turn() -> Script {
     })
 }
 
+#[test]
+fn a_carry_without_the_first_turn_end_has_a_deadline_even_on_a_readable_link() {
+    let mut h = harness(endless_first_turn());
+    running(&mut h, "thanks");
+    let line = logged(&h, "user", "thanks")[0];
+    let sp = spawner(&h);
+    run(&mut h, move || sp.react(line, "like")).unwrap();
+    h.agents.inner.lock().unwrap().ignore_cancels = usize::MAX;
+    let (reply, result) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply });
+    result.try_recv().unwrap().unwrap();
+    h.agents.wait_cancels(1);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.session_status.insert("s1".into(), "running".into());
+        inner.answer = Some(serde_json::json!({
+            "stopReason":"cancelled",
+            "_meta":{"claude":{"carried":{"seq":7,"promptIds":["p2"]}}}
+        }));
+    }
+    h.agents.hold(false);
+    // No journal progress. An unrelated notification after the live
+    // receipt must not silently remove the last deadline on the turn.
+    h.agents.wait_cancels(2);
+    h.agents.push_events("s1", Vec::new());
+    let until = std::time::Instant::now() + WAIT + Duration::from_secs(4);
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        let input =
+            h.rx.recv_timeout(left)
+                .expect("still waiting for the carry");
+        if let Input::TurnEnded { outcome, .. } = &input {
+            assert!(outcome.kept.is_none(), "kept an unsettled continuation");
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+    }
+}
+
 /// Turn 0 sits in a long tool call (no result, no turn end yet).
 fn long_tool_script() -> Script {
     let rest = default_script();

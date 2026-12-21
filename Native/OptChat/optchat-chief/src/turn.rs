@@ -1508,6 +1508,10 @@ pub fn run_with_drafts(
         if let Some(by) = *carry_by {
             *carry_by = if interrupt.is_hard() {
                 Some(by.min(Instant::now() + LIVE_READ))
+            } else if fold.carry_before_end() {
+                // An empty page on a Running session is not a start.
+                // Only journal progress may disarm the receipt deadline.
+                Some(by)
             } else {
                 receipt::carry_deadline(agents, &session, fetched.is_ok(), by)
             };
@@ -1722,6 +1726,15 @@ pub fn run_with_drafts(
         .flatten()
         .min();
         let signal = match (queued, wake) {
+            // A busy notification queue must not starve the last
+            // read for a carry whose first turn_end never arrived.
+            _ if answered
+                && fold.carry_before_end()
+                && carry_by.is_some_and(|by| Instant::now() >= by) =>
+            {
+                timed_out = true;
+                TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
+            }
             (Some(next), _) => next,
             (None, None) => rx.recv().unwrap_or(TurnSignal::Lost),
             (None, Some(at)) => match rx.recv_timeout(at.saturating_duration_since(Instant::now()))
@@ -1844,7 +1857,11 @@ pub fn run_with_drafts(
                 // A carried Claude turn no longer has a prompt waiter.
                 // Bound recovery even if a tool or Stop disables idle.
                 if answered {
-                    carry_by = handoff_until;
+                    if fold.carry_before_end() {
+                        carry_by = carry_by.or(handoff_until);
+                    } else {
+                        carry_by = handoff_until;
+                    }
                 }
             }
             TurnSignal::Streamed => {}
@@ -1994,7 +2011,7 @@ pub fn run_with_drafts(
                         .map(|_| Instant::now());
                     // The handoff can precede the receipt. An idle session
                     // may have only a failed turn_result for its carry.
-                    if fetched.is_err() {
+                    if fetched.is_err() || fold.carry_before_end() {
                         carry_by = Some(receipt::deadline());
                     } else if handoff_until.is_some() {
                         carry_by =

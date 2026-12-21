@@ -1131,6 +1131,12 @@ impl TurnFold {
         self.expect_carry
     }
 
+    /// A live receipt announced a continuation before the journal
+    /// delivered the end that would normally arm the result timer.
+    pub(crate) fn carry_before_end(&self) -> bool {
+        self.expect_carry && self.ended.is_none()
+    }
+
     /// The announced successor belongs to a different prompt. Its
     /// completion cannot settle this one or reopen its journal.
     pub(crate) fn end_carry_wait(&mut self) {
