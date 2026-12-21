@@ -12,6 +12,7 @@ extension SettingsFeatureRows {
         .performance,
         .permissionsOnboarding,
         .sessionTimeline,
+        .widgets,
     ]
 }
 #endif

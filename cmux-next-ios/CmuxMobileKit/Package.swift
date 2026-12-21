@@ -33,6 +33,7 @@ let package = Package(
         .library(name: "CmuxMobileScreenSharing", targets: ["CmuxMobileScreenSharing"]),
         .library(name: "CmuxMobileResources", targets: ["CmuxMobileResources"]),
         .library(name: "CmuxMobileSentry", targets: ["CmuxMobileSentry"]),
+        .library(name: "CmuxMobileWidgets", targets: ["CmuxMobileWidgets"]),
     ],
     dependencies: [
         .package(path: "../../Packages/Shared/CmuxEgress"),
@@ -92,6 +93,10 @@ let package = Package(
         // snapshots: Foundation and UserNotifications only, so the notification
         // extensions link it without the app's modules (verify/rich-push.md).
         .target(name: "CmuxMobileNotifications"),
+        // Agent Widgets (verify/agent-widgets.md): the component library, the JavaScriptCore
+        // runtime agents' widget scripts run in, the shared store and the creation screen.
+        // System frameworks and the one spinner only, so the widget extension links it without the app's modules.
+        .target(name: "CmuxMobileWidgets", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner")], resources: [.process("Resources")]),
         // CMUXAuthCore: CMUXBuildSpace, the dev build's X-Cmux-Build-Space header.
         .target(name: "CmuxMobileModel", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress"), .product(name: "CMUXAuthCore", package: "CMUXAuthCore"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")], resources: [.process("Resources")]),
         .binaryTarget(name: "CmuxMobileLinkFFIFFI", path: "Frameworks/CmuxMobileLinkFFI.xcframework"),
@@ -158,7 +163,7 @@ let package = Package(
             ],
             resources: [.process("Resources")]
         ),
-        .target(name: "CmuxMobileSettings", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAuth", "CmuxMobileOnboarding", "CmuxMobileRealtime", "CmuxMobileScreenSharing", .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])), .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")], resources: [.process("Resources")]),
+        .target(name: "CmuxMobileSettings", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAuth", "CmuxMobileOnboarding", "CmuxMobileRealtime", "CmuxMobileScreenSharing", "CmuxMobileWidgets", .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])), .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")], resources: [.process("Resources")]),
         // Streamed browser tabs: a Mac browser page as H.264 video over the link's
         // `browser` service (VideoToolbox decode, rb input, rb.page chrome).
         .target(name: "CmuxMobileBrowserStream", dependencies: [.product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileTransport", "CmuxMobileRealtime"]),
@@ -288,6 +293,7 @@ let package = Package(
                 "CmuxMobileTerminal",
                 "CmuxMobileTransport",
                 "CmuxMobileVoice",
+                "CmuxMobileWidgets",
                 "CmuxMobileWorkspaces",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
                 .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
@@ -319,6 +325,7 @@ let package = Package(
             .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ]),
         .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
+        .testTarget(name: "CmuxMobileWidgetsTests", dependencies: ["CmuxMobileWidgets"]),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileVoiceTests", dependencies: [
             "CmuxMobileVoice", "CmuxMobileChief", "CmuxMobileModel",

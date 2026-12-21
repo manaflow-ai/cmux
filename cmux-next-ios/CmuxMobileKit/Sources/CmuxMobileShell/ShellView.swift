@@ -371,6 +371,8 @@ private struct LinkSettingsObserver: ViewModifier {
                 StreamedBrowserDirectory.shared.setAppActive(phase != .background)
                 // What the browser tabs keep between launches is in its file before the app can be suspended.
                 if phase == .background { NativeBrowserTabs.shared.saveSoon() }
+                // The Home Screen widgets read what the app last shared.
+                if phase != .inactive { AgentWidgetsBridge.shared.scenePhaseChanged(active: phase == .active) }
                 // Relative times stop ticking unseen, and read the time at once on return.
                 MinuteClock.shared.setActive(phase != .background)
                 // The notification preview shows these chats' last messages.
@@ -453,6 +455,8 @@ private struct LiveCallHost: ViewModifier {
                 AgentChatLauncher.shared.handler = { [shell] prompt in shell.startAgentChat(prompt: prompt) }
                 ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messageChief(about: subject) }
                 ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messageChief(text: text) }
+                // Agent Widgets: the widgets' data snapshot, and Chief to write them.
+                AgentWidgetsBridge.shared.install(shell: shell)
             }
             .onChange(of: voiceAccountID) { _, id in voice.install(accountID: id) }
             .onDisappear {
