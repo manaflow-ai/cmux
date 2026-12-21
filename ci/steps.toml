@@ -3413,10 +3413,14 @@ inputs = [
 ]
 run = '''
 cd webviews
-BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
 if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] && git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
-  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
+  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
 else
+  if python3 -I ../scripts/ci/fast_gate_webviews_checks.py --help 2>/dev/null | grep -q -- '--install-only'; then
+    python3 -I ../scripts/ci/fast_gate_webviews_checks.py --repo .. --install-only || exit 1
+  else
+    BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
+  fi
   bun run typecheck
 fi
 '''
