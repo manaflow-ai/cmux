@@ -181,6 +181,7 @@ final class ListRenderer {
     // MARK: Building quads
 
     func build(_ frame: ListFrame, scale: Float) {
+        atlas.beginFrame()
         let generation = atlas.generation
         buildOnce(frame, scale: scale)
         // The atlas filled mid-frame and started over: entries placed before that point are stale.
@@ -232,9 +233,14 @@ final class ListRenderer {
         var s: Float
         var scale: Float
         var opacity: Float
+        /// The row's x and the screen's scale in Double, for text pens (`penX`).
+        var originX: Double
+        var scaleX: Double
 
         init(row: ListVisibleRow, scale: Float) {
             origin = SIMD2(Float(row.origin.x), Float(row.origin.y))
+            originX = Double(row.origin.x)
+            scaleX = Double(scale)
             center = SIMD2(Float(row.display.key.width), Float(row.display.height)) * 0.5
             s = Float(row.scale)
             self.scale = scale
@@ -323,9 +329,21 @@ final class ListRenderer {
             let range = item.glyphRange.clamped(to: 0..<display.glyphs.count)
             for index in range {
                 let glyph = display.glyphs[index]
-                let pen = place.point(SIMD2(Float(item.frame.minX) + glyph.x + dx, Float(item.frame.minY) + glyph.y + dy))
-                let whole = pen.x.rounded(.down)
-                let subpixel = s == 1 ? min(ListGlyphAtlas.subpixelSteps - 1, Int(((pen.x - whole) * steps).rounded(.down))) : 0
+                let pen = place.point(SIMD2(Float(item.frame.minX + glyph.x) + dx, Float(item.frame.minY) + glyph.y + dy))
+                // The quarter pixel the pen falls in; the atlas draws each quarter as CoreGraphics' default text
+                // drawing draws any position inside it (ListGlyphAtlas.rasterize). Worked out in Double, in
+                // CoreGraphics' order (line origin plus glyph position, then the screen's scale), and on its grid of
+                // 1/64 pixel: a pen 1/1024 pixel short of a pixel is drawn from that pixel, not the one before
+                // (ListRenderTests.textLandsOnThePlatformsPixelsAtEveryOffset sweeps every 1/128 pixel).
+                var whole = pen.x
+                var subpixel = 0
+                if s == 1 {
+                    let exact = (Double(item.frame.minX) + glyph.x + place.originX + Double(dx)) * place.scaleX
+                    let x = (exact * Self.penGrid).rounded() / Self.penGrid
+                    let floorX = x.rounded(.down)
+                    whole = Float(floorX)
+                    subpixel = min(ListGlyphAtlas.subpixelSteps - 1, Int(((x - floorX) * Double(steps)).rounded(.down)))
+                }
                 guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel,
                                               lightInk: lightInk) else { continue }
                 let baseline = s == 1 ? pen.y.rounded() : pen.y
@@ -339,6 +357,9 @@ final class ListRenderer {
             }
         }
     }
+
+    /// Where CoreGraphics puts a glyph's pen before it picks the glyph's pixel: the nearest 1/64 pixel.
+    static let penGrid = 64.0
 
     @inline(__always)
     static func rgba(_ color: ListColor, opacity: Float) -> SIMD4<Float> {

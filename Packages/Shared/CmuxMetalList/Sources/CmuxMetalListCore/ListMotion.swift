@@ -198,8 +198,10 @@ public struct ListAnimatedValue: Sendable {
         case .none:
             set(target)
         case let .timing(duration, bezier):
+            // A frame due at the curve's end lands on it: start + duration - start is not
+            // always duration in floating point, and one frame more would only wake the loop.
             let progress = duration > 0 ? (now - start) / duration : 1
-            if progress >= 1 {
+            if progress >= 1 - 1e-9 {
                 set(target)
             } else {
                 value = from + (target - from) * bezier.value(at: progress)

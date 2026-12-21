@@ -43,8 +43,11 @@ final class ListGlyphAtlas {
 
     /// Rasterizes an SF Symbol as a mask (any opaque ink; only alpha is read) at a scale; the host sets it.
     var symbolSource: ((ListSymbol, CGFloat) -> CGImage?)?
-    /// Host images by key (`MetalListView.setImage(_:forKey:)`).
-    private(set) var hostImages: [String: CGImage] = [:]
+    /// Host images by key (`MetalListView.setImage(_:forKey:)`), least recently drawn evicted over the limits
+    /// (`ListSurface.imageCacheLimits`); an evicted one comes back from `imageProvider` when a row draws it again.
+    let hostImages = ListLRUCache<String, CGImage>(limits: .init(bytes: 64 << 20, count: 1_024))
+    /// Makes a host image the cache does not hold (never set, or evicted); nil: the image is not drawn.
+    var imageProvider: ((String) -> CGImage?)?
 
     static let subpixelSteps = 4
     static var sRGB: CGColorSpace { CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB() }
@@ -65,6 +68,7 @@ final class ListGlyphAtlas {
         #endif
         monoPacker = ListShelfPacker(size: size)
         colorPacker = ListShelfPacker(size: size)
+        hostImages.onEvict = { [weak self] key, _ in self?.images[key] = nil }
     }
 
     private static func texture(_ device: MTLDevice, _ format: MTLPixelFormat, _ size: Int) -> MTLTexture? {
@@ -126,14 +130,23 @@ final class ListGlyphAtlas {
     }
 
     func setImage(_ image: CGImage?, forKey key: String) {
-        hostImages[key] = image
+        if let image {
+            hostImages.insert(image, for: key, cost: image.bytesPerRow * image.height)
+        } else {
+            hostImages.removeValue(for: key)
+        }
         images[key] = nil
     }
 
+    /// A frame starts: images it draws are not evicted while it is built.
+    func beginFrame() { hostImages.beginPass() }
+
     /// A host image in the colour atlas (an avatar, a favicon); one larger than 256 pixels a side is scaled down.
     func image(_ key: String) -> Entry? {
-        if let entry = images[key] { return entry.width == 0 ? nil : entry }
-        guard let image = hostImages[key] else { return nil }
+        let held = hostImages.value(for: key)
+        if held != nil, let entry = images[key] { return entry.width == 0 ? nil : entry }
+        guard let image = held ?? imageProvider?(key) else { return nil }
+        if held == nil { hostImages.insert(image, for: key, cost: image.bytesPerRow * image.height) }
         let entry = upload(image, premultiply: true, maxSide: 256)
         images[key] = entry ?? .empty
         return entry
@@ -177,7 +190,10 @@ final class ListGlyphAtlas {
         guard !bounds.isEmpty else { return nil }
         rasterized += 1
         let isColor = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
-        let shift = CGFloat(subpixel) / CGFloat(Self.subpixelSteps)
+        // The middle of the quarter pixel, drawn with CoreGraphics' own subpixel quantization on (as AppKit and
+        // UIKit text draws): its bins start on quarter pixels, so every pen position in this quarter would get the
+        // glyph image this one does, and Metal text lands on the pixels the platform's text does.
+        let shift = (CGFloat(subpixel) + 0.5) / CGFloat(Self.subpixelSteps)
         let pad: CGFloat = 2
         let x0 = floor(bounds.minX * scale + shift) - pad
         let x1 = ceil(bounds.maxX * scale + shift) + pad
@@ -216,8 +232,8 @@ final class ListGlyphAtlas {
             context.setShouldSmoothFonts(smooths)
             context.setAllowsFontSubpixelPositioning(true)
             context.setShouldSubpixelPositionFonts(true)
-            context.setAllowsFontSubpixelQuantization(false)
-            context.setShouldSubpixelQuantizeFonts(false)
+            context.setAllowsFontSubpixelQuantization(true)
+            context.setShouldSubpixelQuantizeFonts(true)
             context.setAllowsAntialiasing(true)
             context.setShouldAntialias(true)
             // Smoothing thickens stems by how light the ink is against what is under it: dark ink is rasterized
