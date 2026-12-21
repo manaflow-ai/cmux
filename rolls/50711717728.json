@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50711717728",
+  "recorded_at": "2026-12-21T02:18:46Z",
+  "reason": "cmux-tui 17decf595a47 changes the image's cmux-tui (pinned 77efc5f7a88a)",
+  "dry_run": false,
+  "cmux_tui": "17decf595a47befcd03e047aee592d8eb3b28856",
+  "fixes": [
+    {
+      "sha": "9c769073a6bd8f1630472a9224a74790dc3d8edc",
+      "mergedAt": "2026-12-20T17:40:39-08:00",
+      "subject": "cmux next: imported classic agent sessions resume when the shell starts slowly (#87463)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T02:18:46Z",
+    "snapshot_id": "sh-35a590043cc84f39b2c2fe510aae0c0e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50711717728): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ddd2888397d34eb2c100e1bba5b05a55f0f99769",
+    "image": "cloud-native-auto-17decf59-50711717728-1",
+    "revision": "ci-50711717728-1",
+    "at": "2026-12-21T02:18:46Z"
+  },
+  "rolled_back": false
+}
