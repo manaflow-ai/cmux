@@ -178,3 +178,44 @@ test("step-boundary usage_update clears row.streaming so hasStreamingReply turns
     client.close();
   }
 });
+
+test("foldOlder ending on agent_message_chunk clears streaming on the older-page row", () => {
+  const { event, chunk } = makeEvents();
+  const olderPrompt = event("user_message", "mux", { text: "First turn", promptId: "p-1" });
+  const olderTurn = event("turn_started", "mux", { turnId: "t-1" });
+  // Older page ends mid-reply right before the newer page's usage_update/turn_end.
+  const olderChunk = chunk("Older page reply before split.", "t-1.b.1");
+  const heldUsage = event("usage_update", "in", {
+    method: "session/update",
+    params: {
+      update: {
+        sessionUpdate: "usage_update",
+        used: 9000,
+        size: 1000000,
+        _meta: { antigravity: { turnUsage: { inputTokens: 9000, outputTokens: 180 } } },
+      },
+    },
+  });
+
+  let rows: readonly AcpmuxRow[] = [];
+  const client = AcpmuxDirectClient.replay("agy-chat", [heldUsage], (snapshot) => {
+    rows = snapshot.rows;
+  });
+  try {
+    client.seekReplay(heldUsage.seq);
+    (client as unknown as { foldOlder: (older: EventRecord[]) => void }).foldOlder([
+      olderPrompt,
+      olderTurn,
+      olderChunk,
+    ]);
+    client.snapshot();
+
+    const assistantRows = rows.filter((row) => row.kind === "assistant");
+    expect(assistantRows).toHaveLength(1);
+    expect(assistantRows[0]!.text).toBe("Older page reply before split.");
+    expect(assistantRows[0]!.streaming).toBe(false);
+    expect(hasStreamingReply(rows)).toBe(false);
+  } finally {
+    client.close();
+  }
+});

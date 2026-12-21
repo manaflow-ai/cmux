@@ -15,21 +15,46 @@ const SECRET_NAME =
 
 /// Whether a query parameter named `name` holds a secret (`token`, `api_key`, `X-Amz-Signature`,
 /// `client_secret`, `code`).
+const USERINFO_PASS_RE = /^([a-z][\w+.-]*:\/\/[^/?#@\s:]*):[^/?#@\s]+@/i;
+const QUERY_PARAM_RE = /([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g;
+const IPV4_MAPPED_RE = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;
+const IPV6_ULA_RE = /^f[cd][0-9a-f]{2}:/;
+const IPV6_LINK_LOCAL_RE = /^fe[89ab][0-9a-f]:/;
+const PRIVATE_TLD_RE = /\.(?:localhost|local|internal|lan|home\.arpa)$/;
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+function isParamDelimiter(code: number): boolean {
+  // `_`, `.`, `-`, `[`, `]`
+  return code === 95 || code === 46 || code === 45 || code === 91 || code === 93;
+}
+
 export function isSecretParam(name: string): boolean {
   const decoded = safeDecode(name);
-  return SECRET_NAME.test(decoded) || decoded.split(/[_.\-[\]]+/).some((part) => SECRET_PART.test(part));
+  if (SECRET_NAME.test(decoded)) return true;
+  const len = decoded.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && isParamDelimiter(decoded.charCodeAt(i))) i += 1;
+    const start = i;
+    while (i < len && !isParamDelimiter(decoded.charCodeAt(i))) i += 1;
+    if (i > start && SECRET_PART.test(start === 0 && i === len ? decoded : decoded.slice(start, i))) return true;
+  }
+  return false;
 }
 
 /// `text` with the values of its secret-looking query and fragment parameters, and a password in
 /// its user info, shown as `•••`. Everything else stays as written (no normalizing), so the shown
 /// address still matches the reply.
 export function redactUrlText(text: string): string {
-  const masked = text.replace(/^([a-z][\w+.-]*:\/\/[^/?#@\s:]*):[^/?#@\s]+@/i, `$1:${REDACTED}@`);
-  const at = masked.search(/[?#]/);
+  const masked = text.includes("@") ? text.replace(USERINFO_PASS_RE, `$1:${REDACTED}@`) : text;
+  const q = masked.indexOf("?");
+  const h = masked.indexOf("#");
+  const at = q < 0 ? h : h < 0 ? q : Math.min(q, h);
   if (at < 0) return masked;
+  if (masked.indexOf("=", at + 1) < 0) return masked;
   const tail = masked
     .slice(at)
-    .replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (whole, lead: string, name: string, value: string) =>
+    .replace(QUERY_PARAM_RE, (whole, lead: string, name: string, value: string) =>
       value && isSecretParam(name) ? `${lead}${name}=${REDACTED}` : whole,
     );
   return masked.slice(0, at) + tail;
@@ -42,27 +67,32 @@ export function redactUrlText(text: string): string {
 export function isPrivateUrl(href: string): boolean {
   let host: string;
   try {
-    host = new URL(href).hostname.toLowerCase().replace(/\.$/, "");
+    host = new URL(href).hostname.toLowerCase();
   } catch {
     return false;
   }
-  if (host.startsWith("[") && host.endsWith("]")) {
+  if (host.charCodeAt(host.length - 1) === 46) host = host.slice(0, -1);
+  if (host.charCodeAt(0) === 91 && host.charCodeAt(host.length - 1) === 93) {
     const v6 = host.slice(1, -1);
     // An IPv4-mapped address (`[::ffff:127.0.0.1]`, which URL writes as `[::ffff:7f00:1]`).
-    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v6);
+    const mapped = IPV4_MAPPED_RE.exec(v6);
     if (mapped) {
-      const [hi, lo] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
+      const hi = parseInt(mapped[1]!, 16);
+      const lo = parseInt(mapped[2]!, 16);
       return isPrivateUrl(`http://${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}/`);
     }
-    return v6 === "::1" || v6 === "::" || /^f[cd][0-9a-f]{2}:/.test(v6) || /^fe[89ab][0-9a-f]:/.test(v6);
+    return v6 === "::1" || v6 === "::" || IPV6_ULA_RE.test(v6) || IPV6_LINK_LOCAL_RE.test(v6);
   }
   if (!host) return false;
   // A single-label name (`http://mymac/`) is on the local network; `.internal` is a private zone.
   if (host === "localhost" || !host.includes(".")) return true;
-  if (/\.(?:localhost|local|internal|lan|home\.arpa)$/.test(host)) return true;
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (PRIVATE_TLD_RE.test(host)) return true;
+  const c0 = host.charCodeAt(0);
+  if (c0 < 48 || c0 > 57) return false;
+  const v4 = IPV4_RE.exec(host);
   if (!v4) return false;
-  const [a, b] = [Number(v4[1]), Number(v4[2])];
+  const a = Number(v4[1]);
+  const b = Number(v4[2]);
   return (
     a === 127 ||
     a === 10 ||
@@ -75,6 +105,7 @@ export function isPrivateUrl(href: string): boolean {
 }
 
 function safeDecode(text: string): string {
+  if (!text.includes("%")) return text;
   try {
     return decodeURIComponent(text);
   } catch {

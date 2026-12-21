@@ -136,6 +136,35 @@ final class HomeProjection: @preconcurrency ChatIntents {
     private(set) var core: ProjectionCore
     var shown: [TranscriptItem] { core.shown }
     var shownSummary: ConversationSummary? { core.summary }
+    private var previousSubstitutions: (quotes: Bool, dashes: Bool)?
+
+    /// A direct link can open an editable field before even the
+    /// preferred Chief or inbox is known. Keep typed punctuation intact
+    /// until a snapshot identifies a non-Chief chat. Hosted inbox entries
+    /// can initially have only a local person and a generic agent.
+    private var literalCommands: Bool {
+        guard let summary = shownSummary else { return true }
+        if summary.kind(me: me) == .chief { return true }
+        return summary.declaredKind == .chief
+            && summary.participants.allSatisfy { $0.id == me || ($0.kind == .agent && !$0.isChief) }
+    }
+
+    /// Chief can run a command exactly as typed. Smart quotes and an em
+    /// dash change shell syntax before the draft even reaches Chief.
+    private func updateComposerPunctuation() {
+        guard let field = controller.demo?.compose.textView.view else { return }
+        if literalCommands {
+            guard previousSubstitutions == nil else { return }
+            previousSubstitutions = (field.isAutomaticQuoteSubstitutionEnabled, field.isAutomaticDashSubstitutionEnabled)
+            field.isAutomaticQuoteSubstitutionEnabled = false
+            field.isAutomaticDashSubstitutionEnabled = false
+        } else if let saved = previousSubstitutions {
+            field.isAutomaticQuoteSubstitutionEnabled = saved.quotes
+            field.isAutomaticDashSubstitutionEnabled = saved.dashes
+            previousSubstitutions = nil
+        }
+    }
+
     var aliases: [IdempotencyKey: ID] { core.aliases }
     private(set) var hasOlder = false
     /// The chat's first page has settled (the store read it, and one pass applied it after): until then
@@ -346,7 +375,10 @@ final class HomeProjection: @preconcurrency ChatIntents {
         if titleChanged { applyHeader() }
         refreshAttachments()
         passStep("attachments", &mark)
-        if summaryChanged { onSummaryChange(summary) }
+        if summaryChanged {
+            updateComposerPunctuation()
+            onSummaryChange(summary)
+        }
         passStep("summaryChange", &mark)
         onRowsChange()
         passStep("rowsChange", &mark)
@@ -359,6 +391,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         let (conv, w) = core.install(conversation, items: items, summary: summary)
         self.hasOlder = hasOlder
         let store = controller.install(conv, windowStart: w.start, total: w.total)
+        updateComposerPunctuation()
         store.linkPreviews = linkPreviews
         if let previews = linkPreviews?.previews {
             // A historical outgoing card on screen may receive a late answer from the guarded

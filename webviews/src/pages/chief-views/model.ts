@@ -13,12 +13,16 @@ export const READY_LABEL = "ready-to-land";
 
 const RANK: Record<AgentState, number> = { failed: 0, waiting: 1, idle: 2, working: 3 };
 
-/** The Lanes view's order: failed, waiting, idle (longest first), working (newest first). */
-export function agentOrder(a: ChiefAgent, b: ChiefAgent): number {
+function compareAgents(a: ChiefAgent, b: ChiefAgent, collator: Intl.Collator): number {
   if (RANK[a.state] !== RANK[b.state]) return RANK[a.state] - RANK[b.state];
   const since = (a.since ?? 0) - (b.since ?? 0);
   if (since !== 0) return a.state === "working" ? -since : since;
-  return a.title.localeCompare(b.title);
+  return collator.compare(a.title, b.title);
+}
+
+/** The Lanes view's order: failed, waiting, idle (longest first), working (newest first). */
+export function agentOrder(a: ChiefAgent, b: ChiefAgent): number {
+  return compareAgents(a, b, intl.Collator());
 }
 
 /** A short duration in the page's locale: "4 min", "3 hr", "2 days" (narrow units). */
@@ -61,35 +65,54 @@ export function nextDay(now: number): number {
 
 /** One level of equality: the same keys, each the same value, an array's items the same in order. */
 function sameFields(a: object, b: object): boolean {
+  if (a === b) return true;
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
-  const keys = Object.keys(left);
-  if (keys.length !== Object.keys(right).length) return false;
-  return keys.every((key) => {
+  let aCount = 0;
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue;
+    aCount += 1;
     const x = left[key];
     const y = right[key];
-    if (Object.is(x, y)) return true;
-    return (
-      Array.isArray(x) &&
-      Array.isArray(y) &&
-      x.length === y.length &&
-      x.every((item, index) => Object.is(item, y[index]))
-    );
-  });
+    if (Object.is(x, y)) continue;
+    if (Array.isArray(x) && Array.isArray(y) && x.length === y.length) {
+      let equal = true;
+      for (let i = 0; i < x.length; i += 1) {
+        if (!Object.is(x[i], y[i])) {
+          equal = false;
+          break;
+        }
+      }
+      if (equal) continue;
+    }
+    return false;
+  }
+  let bCount = 0;
+  for (const key in right) {
+    if (Object.hasOwn(right, key)) bCount += 1;
+  }
+  return aCount === bCount;
 }
 
 /** Props equal one level into object props: a card or event rebuilt from unchanged data (the same
  * agents, the same pull request) counts as unchanged. The `memo` test of the views' rows. */
 export function sameRowProps(a: object, b: object): boolean {
+  if (a === b) return true;
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
-  const keys = Object.keys(left);
-  if (keys.length !== Object.keys(right).length) return false;
-  return keys.every((key) => {
+  let aCount = 0;
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue;
+    aCount += 1;
     const x = left[key];
     const y = right[key];
-    return Object.is(x, y) || (isPlain(x) && isPlain(y) && sameFields(x, y));
-  });
+    if (!Object.is(x, y) && !(isPlain(x) && isPlain(y) && sameFields(x, y))) return false;
+  }
+  let bCount = 0;
+  for (const key in right) {
+    if (Object.hasOwn(right, key)) bCount += 1;
+  }
+  return aCount === bCount;
 }
 
 /** An object literal (a card, an event, an agent), not a Map, a Set or an array. */
@@ -99,11 +122,19 @@ const isPlain = (value: unknown): value is object =>
 /** The stream's new list with each unchanged agent kept as the previous object, so a change to one
  * agent draws its row alone (the app sends every agent on each change). */
 export function keptAgents(previous: readonly ChiefAgent[], next: readonly ChiefAgent[]): ChiefAgent[] {
-  const byKey = new Map(previous.map((agent) => [`${agent.kind}:${agent.id}`, agent]));
-  return next.map((agent) => {
+  if (previous.length === 0) return [...next];
+  const byKey = new Map<string, ChiefAgent>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const agent = previous[i]!;
+    byKey.set(`${agent.kind}:${agent.id}`, agent);
+  }
+  const out: ChiefAgent[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const agent = next[i]!;
     const old = byKey.get(`${agent.kind}:${agent.id}`);
-    return old && sameFields(old, agent) ? old : agent;
-  });
+    out.push(old && sameFields(old, agent) ? old : agent);
+  }
+  return out;
 }
 
 /** What identifies an item of a reply's list across reads: a pull request's number, a machine's host. */
@@ -118,22 +149,31 @@ const itemKey = (item: unknown) => {
  * changes one pull request then draws that card alone.
  */
 export function keptReply<T>(previous: T, next: T): T {
-  if (previous === next || JSON.stringify(previous) === JSON.stringify(next)) return previous;
+  if (previous === next || sameJsonValue(previous, next)) return previous;
   if (Array.isArray(previous) && Array.isArray(next)) {
-    const byKey = new Map(previous.map((item) => [itemKey(item), item]));
-    return next.map((item) => {
+    const byKey = new Map<unknown, unknown>();
+    for (let i = 0; i < previous.length; i += 1) {
+      const item = previous[i];
+      byKey.set(itemKey(item), item);
+    }
+    const out: unknown[] = [];
+    for (let i = 0; i < next.length; i += 1) {
+      const item = next[i];
       const key = itemKey(item);
-      return key === undefined || !byKey.has(key) ? item : keptReply(byKey.get(key), item);
-    }) as T;
+      out.push(key === undefined || !byKey.has(key) ? item : keptReply(byKey.get(key), item));
+    }
+    return out as T;
   }
   if (isPlain(previous) && isPlain(next)) {
     const old = previous as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.entries(next as Record<string, unknown>).map(([key, value]) => [
-        key,
-        key in old ? keptReply(old[key], value) : value,
-      ]),
-    ) as T;
+    const fresh = next as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key in fresh) {
+      if (!Object.hasOwn(fresh, key)) continue;
+      const value = fresh[key];
+      out[key] = key in old ? keptReply(old[key], value) : value;
+    }
+    return out as T;
   }
   return next;
 }
@@ -145,14 +185,16 @@ export const shownReply = <T>(load: { status: string; reply?: T }): T | undefine
 /** A person should look: it waits on them or failed. */
 export const needsYou = (agent: ChiefAgent) => agent.state === "waiting" || agent.state === "failed";
 
+const PR_NUMBER_RE = /(?:#|pull\/|\bpr[-_ ]?)(\d{3,7})\b/i;
+
 /** The pull request an agent works on: `#123`, `pull/123` or `pr-123` in its title, task or branch. */
 export function agentPR(agent: ChiefAgent, known?: ReadonlyMap<string, number>): number | undefined {
   if (agent.branch && known?.has(agent.branch)) return known.get(agent.branch);
-  for (const text of [agent.title, agent.task, agent.branch, agent.name]) {
-    if (!text) continue;
-    const match = /(?:#|pull\/|\bpr[-_ ]?)(\d{3,7})\b/i.exec(text);
-    if (match) return Number(match[1]);
-  }
+  let match: RegExpExecArray | null;
+  if (agent.title && (match = PR_NUMBER_RE.exec(agent.title))) return Number(match[1]);
+  if (agent.task && (match = PR_NUMBER_RE.exec(agent.task))) return Number(match[1]);
+  if (agent.branch && (match = PR_NUMBER_RE.exec(agent.branch))) return Number(match[1]);
+  if (agent.name && (match = PR_NUMBER_RE.exec(agent.name))) return Number(match[1]);
   return undefined;
 }
 
@@ -173,15 +215,16 @@ export function folderName(folder: string | null | undefined): string | undefine
 
 export type MachineGroup = { id: string; name?: string; agents: ChiefAgent[]; attention: number };
 
-const matches = (agent: ChiefAgent, needle: string) =>
-  [
-    agent.title,
-    agent.name,
-    agent.task ?? "",
-    agent.folder ?? "",
-    agent.machineName ?? agent.machine,
-    agent.error ?? "",
-  ].some((value) => value.toLocaleLowerCase().includes(needle));
+function matches(agent: ChiefAgent, needle: string): boolean {
+  return (
+    agent.title.toLocaleLowerCase().includes(needle) ||
+    agent.name.toLocaleLowerCase().includes(needle) ||
+    (agent.task ? agent.task.toLocaleLowerCase().includes(needle) : false) ||
+    (agent.folder ? agent.folder.toLocaleLowerCase().includes(needle) : false) ||
+    (agent.machineName ?? agent.machine).toLocaleLowerCase().includes(needle) ||
+    (agent.error ? agent.error.toLocaleLowerCase().includes(needle) : false)
+  );
+}
 
 /** Every agent by machine (this Mac first, then by name), each machine in the Lanes order. */
 export function byMachine(agents: readonly ChiefAgent[], filter = ""): MachineGroup[] {
@@ -199,11 +242,19 @@ export function byMachine(agents: readonly ChiefAgent[], filter = ""): MachineGr
     if (needsYou(agent)) group.attention += 1;
     groups.set(agent.machine, group);
   }
-  for (const group of groups.values()) group.agents.sort(agentOrder);
-  return [...groups.values()].sort((a, b) => {
-    if ((a.id === LOCAL_MACHINE) !== (b.id === LOCAL_MACHINE)) return a.id === LOCAL_MACHINE ? -1 : 1;
-    return (a.name ?? a.id).localeCompare(b.name ?? b.id);
-  });
+  const collator = intl.Collator();
+  const list: MachineGroup[] = [];
+  for (const group of groups.values()) {
+    if (group.agents.length > 1) group.agents.sort((a, b) => compareAgents(a, b, collator));
+    list.push(group);
+  }
+  if (list.length > 1) {
+    list.sort((a, b) => {
+      if ((a.id === LOCAL_MACHINE) !== (b.id === LOCAL_MACHINE)) return a.id === LOCAL_MACHINE ? -1 : 1;
+      return collator.compare(a.name ?? a.id, b.name ?? b.id);
+    });
+  }
+  return list;
 }
 
 export type StateCounts = Record<AgentState, number>;
@@ -214,8 +265,6 @@ export function stateCounts(agents: readonly ChiefAgent[]): StateCounts {
   return counts;
 }
 
-const sameDay = (iso: string | null | undefined, startOfDay: number) => !!iso && Date.parse(iso) >= startOfDay;
-
 /** A pull request card on the board or in Landing, with the agents that work on it. */
 export type PRCard = LandingPR & { owners: ChiefAgent[]; ci?: string };
 
@@ -223,10 +272,13 @@ export type PRCard = LandingPR & { owners: ChiefAgent[]; ci?: string };
 export function ownersByPR(agents: readonly ChiefAgent[], prs?: readonly FleetPR[]): Map<number, ChiefAgent[]> {
   const known = branchPRs(prs);
   const owners = new Map<number, ChiefAgent[]>();
-  for (const agent of agents) {
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
     const pr = agentPR(agent, known);
     if (pr === undefined) continue;
-    owners.set(pr, [...(owners.get(pr) ?? []), agent]);
+    const list = owners.get(pr);
+    if (list) list.push(agent);
+    else owners.set(pr, [agent]);
   }
   return owners;
 }
@@ -256,21 +308,41 @@ export function landingLanes(
   startOfDay: number,
 ): LandingLanes {
   const owners = ownersByPR(agents, fleetPRs);
-  const ci = new Map((fleetPRs ?? []).map((pr) => [pr.number, pr.status]));
+  const ci = new Map<number, string | null | undefined>();
+  if (fleetPRs) {
+    for (let i = 0; i < fleetPRs.length; i += 1) {
+      const pr = fleetPRs[i]!;
+      ci.set(pr.number, pr.status);
+    }
+  }
   const card = (pr: LandingPR): PRCard => ({
     ...pr,
     owners: owners.get(pr.number) ?? [],
-    ci: ci.get(pr.number),
+    ci: ci.get(pr.number) ?? undefined,
   });
   const lanes: LandingLanes = { open: [], ready: [], red: [], merged: [] };
-  for (const pr of landing?.open ?? []) {
-    const next = card(pr);
-    if (ciKind(next.ci) === "red") lanes.red.push(next);
-    else if (pr.labels.includes(READY_LABEL)) lanes.ready.push(next);
-    else lanes.open.push(next);
+  const openPRs = landing?.open;
+  if (openPRs) {
+    for (let i = 0; i < openPRs.length; i += 1) {
+      const pr = openPRs[i]!;
+      const next = card(pr);
+      if (ciKind(next.ci) === "red") lanes.red.push(next);
+      else if (pr.labels.includes(READY_LABEL)) lanes.ready.push(next);
+      else lanes.open.push(next);
+    }
   }
-  for (const pr of landing?.merged ?? []) if (sameDay(pr.mergedAt, startOfDay)) lanes.merged.push(card(pr));
-  lanes.merged.sort((a, b) => Date.parse(b.mergedAt ?? "") - Date.parse(a.mergedAt ?? ""));
+  const mergedPRs = landing?.merged;
+  if (mergedPRs && mergedPRs.length > 0) {
+    const mergedDated: { card: PRCard; at: number }[] = [];
+    for (let i = 0; i < mergedPRs.length; i += 1) {
+      const pr = mergedPRs[i]!;
+      if (!pr.mergedAt) continue;
+      const at = Date.parse(pr.mergedAt);
+      if (at >= startOfDay) mergedDated.push({ card: card(pr), at });
+    }
+    if (mergedDated.length > 1) mergedDated.sort((a, b) => b.at - a.at);
+    for (let i = 0; i < mergedDated.length; i += 1) lanes.merged.push(mergedDated[i]!.card);
+  }
   return lanes;
 }
 
@@ -283,10 +355,21 @@ export type BoardColumns = {
 
 /** The Agent board: agents that work and agents that need you, then the PRs ready to land and landed today. */
 export function boardColumns(agents: readonly ChiefAgent[], lanes: LandingLanes): BoardColumns {
-  const sorted = [...agents].sort(agentOrder);
+  const working: ChiefAgent[] = [];
+  const need: ChiefAgent[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (agent.state === "working") working.push(agent);
+    else if (needsYou(agent)) need.push(agent);
+  }
+  if (working.length > 1 || need.length > 1) {
+    const collator = intl.Collator();
+    if (working.length > 1) working.sort((a, b) => compareAgents(a, b, collator));
+    if (need.length > 1) need.sort((a, b) => compareAgents(a, b, collator));
+  }
   return {
-    working: sorted.filter((agent) => agent.state === "working"),
-    needsYou: sorted.filter(needsYou),
+    working,
+    needsYou: need,
     ready: lanes.ready,
     landed: lanes.merged,
   };
@@ -338,34 +421,64 @@ export function timeline(
       });
     }
   }
-  for (const pr of landing?.open ?? [])
-    if (sameDay(pr.createdAt, startOfDay))
-      events.push({
-        id: `opened:${pr.number}`,
-        at: Date.parse(pr.createdAt!),
-        kind: "opened",
-        title: pr.title,
-        pr,
-      });
-  for (const pr of landing?.merged ?? [])
-    if (sameDay(pr.mergedAt, startOfDay))
-      events.push({
-        id: `merged:${pr.number}`,
-        at: Date.parse(pr.mergedAt!),
-        kind: "merged",
-        title: pr.title,
-        pr,
-      });
-  return events.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+  const openPRs = landing?.open;
+  if (openPRs) {
+    for (let i = 0; i < openPRs.length; i += 1) {
+      const pr = openPRs[i]!;
+      if (!pr.createdAt) continue;
+      const at = Date.parse(pr.createdAt);
+      if (at >= startOfDay) {
+        events.push({
+          id: `opened:${pr.number}`,
+          at,
+          kind: "opened",
+          title: pr.title,
+          pr,
+        });
+      }
+    }
+  }
+  const mergedPRs = landing?.merged;
+  if (mergedPRs) {
+    for (let i = 0; i < mergedPRs.length; i += 1) {
+      const pr = mergedPRs[i]!;
+      if (!pr.mergedAt) continue;
+      const at = Date.parse(pr.mergedAt);
+      if (at >= startOfDay) {
+        events.push({
+          id: `merged:${pr.number}`,
+          at,
+          kind: "merged",
+          title: pr.title,
+          pr,
+        });
+      }
+    }
+  }
+  if (events.length > 1) {
+    const collator = intl.Collator();
+    events.sort((a, b) => b.at - a.at || collator.compare(a.id, b.id));
+  }
+  return events;
 }
 
 /** Agents on a fleet machine: the agent's machine name or id is the host or its first label. */
 export function agentsOnHost(agents: readonly ChiefAgent[], host: string): number {
-  const short = host.toLocaleLowerCase().split(".")[0];
-  return agents.filter((agent) => {
+  const lowerHost = host.toLocaleLowerCase();
+  const hostDot = lowerHost.indexOf(".");
+  const short = hostDot < 0 ? lowerHost : lowerHost.slice(0, hostDot);
+  let count = 0;
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
     const name = (agent.machineName ?? agent.machine).toLocaleLowerCase();
-    return name === short || name.split(".")[0] === short;
-  }).length;
+    if (name === short) {
+      count += 1;
+      continue;
+    }
+    const dot = name.indexOf(".");
+    if (dot >= 0 && name.slice(0, dot) === short) count += 1;
+  }
+  return count;
 }
 
 /** Load per core, 0 to 1 and over when oversubscribed; undefined without both numbers. */
@@ -391,4 +504,95 @@ export function fleetTotals(machines: readonly FleetMachine[]) {
 export function startOfDay(now: number): number {
   const day = new Date(now);
   return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+}
+
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  if (value === null) return null;
+  const t = typeof value;
+  if (t !== "object" && t !== "bigint") return value;
+  let current = value;
+  const toJSON = (current as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === "function") current = toJSON.call(current, key);
+  if (typeof current === "object" && current !== null) {
+    if (current instanceof Number) return Number(current);
+    if (current instanceof String) return String(current);
+    if (current instanceof Boolean) return current.valueOf();
+  }
+  return current;
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
+    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
+  }
+  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
+  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
+  if (aNullish || bNullish) return aNullish && bNullish;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  const aIsArr = Array.isArray(a);
+  if (aIsArr !== Array.isArray(b)) return false;
+  if (aIsArr) {
+    const arrA = a as readonly unknown[];
+    const arrB = b as readonly unknown[];
+    if (arrA.length !== arrB.length) return false;
+    for (let i = 0; i < arrA.length; i += 1) {
+      const rawA = arrA[i];
+      const rawB = arrB[i];
+      if (rawA === rawB && (rawA === null || (typeof rawA !== "object" && typeof rawA !== "bigint"))) continue;
+      if (!sameNormalizedJsonValue(normalizeJsonValue(rawA, String(i)), normalizeJsonValue(rawB, String(i)), true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const key in objA) {
+    if (!Object.hasOwn(objA, key)) continue;
+    const rawA = objA[key];
+    const tA = typeof rawA;
+    if (rawA === null || tA === "string" || tA === "number" || tA === "boolean") {
+      aCount += 1;
+      if (!Object.hasOwn(objB, key)) return false;
+      const rawB = objB[key];
+      if (rawA === rawB) continue;
+      const vb = normalizeJsonValue(rawB, key);
+      if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(rawA, vb, false)) return false;
+      continue;
+    }
+    const va = normalizeJsonValue(rawA, key);
+    if (isOmittedJsonProp(va)) continue;
+    aCount += 1;
+    if (!Object.hasOwn(objB, key)) return false;
+    const vb = normalizeJsonValue(objB[key], key);
+    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
+  }
+  let bCount = 0;
+  for (const key in objB) {
+    if (!Object.hasOwn(objB, key)) continue;
+    const rawB = objB[key];
+    const tB = typeof rawB;
+    if (rawB === null || tB === "string" || tB === "number" || tB === "boolean") {
+      bCount += 1;
+    } else {
+      const vb = normalizeJsonValue(rawB, key);
+      if (typeof vb === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+      if (!isOmittedJsonProp(vb)) bCount += 1;
+    }
+  }
+  return aCount === bCount;
+}
+
+function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

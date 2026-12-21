@@ -11,27 +11,60 @@ autotests = false
 [lints]
 workspace = true
 
+[features]
+# Default enables the full UDP relay PoP server, forwarder, handoff, STUN checker, and bench.
+# Callers that only need pure hop/1 wire classification and HMAC-SHA256 admission tickets
+# (`wire`, `ticket`) can opt out of `server` to avoid pulling `tokio`, `cmux-scope`,
+# `cmux-unix-socket`, `anyhow`, `serde_json`, and `getrandom`.
+default = ["server"]
+server = [
+    "dep:anyhow",
+    "dep:cmux-scope",
+    "dep:cmux-unix-socket",
+    "dep:getrandom",
+    "dep:serde_json",
+    "dep:tokio",
+]
+
 [[bin]]
 name = "cmux-hop-relay"
 path = "src/main.rs"
+required-features = ["server"]
 
 [[bin]]
 name = "hop-bench"
 path = "src/bin/hop-bench.rs"
+required-features = ["server"]
 
 [dependencies]
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 base64.workspace = true
-cmux-scope = { path = "../cmux-scope" }
+cmux-scope = { path = "../cmux-scope", optional = true }
 cmux-transport = { path = "../cmux-transport" }
-getrandom.workspace = true
+getrandom = { workspace = true, optional = true }
 hmac.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 sha2.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-cmux-unix-socket.workspace = true
+cmux-unix-socket = { workspace = true, optional = true }
+
+[[test]]
+name = "handoff"
+required-features = ["server"]
+
+[[test]]
+name = "loopback"
+required-features = ["server"]
+
+[[test]]
+name = "stun_answer"
+required-features = ["server"]
+
+[[test]]
+name = "stun_check"
+required-features = ["server"]
 
 [dev-dependencies]
 cmux-unix-socket = { workspace = true, features = ["test-support"] }

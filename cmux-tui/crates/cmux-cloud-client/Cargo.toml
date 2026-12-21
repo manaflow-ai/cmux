@@ -23,7 +23,8 @@ cmux-egress = { path = "../cmux-egress", default-features = false }
 url.workspace = true
 bytes = { workspace = true, optional = true }
 cmux-build-space = { workspace = true, optional = true }
-cmux-cloud-environment = { workspace = true, optional = true }
+# Only the deployment origin constants (`src/backend.rs`); no HTTP fetch needed here.
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false, optional = true }
 cmux-cloud-machine.workspace = true
 cmux-cloud-wire.workspace = true
 cmux-lifeline.workspace = true
