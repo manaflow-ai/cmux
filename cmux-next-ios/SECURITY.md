@@ -2178,7 +2178,7 @@ notification, 1 to 4 KiB of text; `machine_policy.rs`).
 ## Glanceable surfaces: Live Activity buttons (2026-12-20)
 
 The Lock Screen and Dynamic Island show one Live Activity per Mac with agents at work or an ask
-(Settings > Notifications > Live Activities, on by default). Its Allow, Deny and option buttons
+(Settings > Notifications > Live Activities, off until the person turns it on). Its Allow, Deny and option buttons
 are App Intents (`SurfaceIntents/SurfaceIntents.swift`) that run in the app's process
 (`AppSurfacePerformer`). No new link service, policy or credential: a button sends exactly what
 the same button on the ask's notification sends.

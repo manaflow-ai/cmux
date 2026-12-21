@@ -274,7 +274,7 @@ public final class SettingsStore {
     public private(set) var notifyMutedMacs: [String] { didSet { save(notifyMutedMacs, "notifyMutedMacs") } }
     /// Show previews: off, the lock screen shows only the kind and the Mac.
     public var notifyPreviews: Bool { didSet { save(notifyPreviews, "notifyPreviews") } }
-    /// Settings → Notifications → Live Activities (on by default): agents at work and their asks on the
+    /// Settings → Notifications → Live Activities (off until the person turns it on): agents at work and their asks on the
     /// Lock Screen and in the Dynamic Island, one activity per Mac (`MacActivityController`).
     public var liveActivities: Bool { didSet { save(liveActivities, "liveActivities") } }
     public var requireFaceID: Bool { didSet { save(requireFaceID, "requireFaceID") } }
@@ -336,7 +336,7 @@ public final class SettingsStore {
         defaults.set(level.rawValue, forKey: "cmuxMobile.settings.notifyLevel")
         notifyMutedMacs = defaults.stringArray(forKey: "cmuxMobile.settings.notifyMutedMacs") ?? []
         notifyPreviews = bool("notifyPreviews", true)
-        liveActivities = bool("liveActivities", true)
+        liveActivities = bool("liveActivities", false)
         requireFaceID = bool("requireFaceID", false)
         compactWorkspaceList = bool("compactWorkspaceList", false)
         horizontalTabs = defaults.object(forKey: "cmuxMobile.settings.horizontalTabs") == nil

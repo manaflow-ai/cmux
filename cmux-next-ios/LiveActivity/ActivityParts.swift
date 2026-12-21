@@ -3,34 +3,74 @@ import CmuxMobileSurfaces
 import SwiftUI
 import WidgetKit
 
-/// The agent's mark in a tinted circle, with the phase's symbol as a badge when it is not
-/// working: what leads the Lock Screen and the expanded island.
-struct ActivityMark: View {
+/// The agent's mark, bare: white while it works, the phase's color when it needs the person,
+/// finished or failed. No circle or badge; the status word beside it says the rest.
+struct AgentGlyph: View {
     let look: ActivityLook
-    var size: CGFloat = 38
-
-    @Environment(\.isLuminanceReduced) private var dimmed
+    var size: CGFloat = 15
 
     var body: some View {
-        ZStack {
-            Circle().fill(look.tint.opacity(dimmed ? 0.14 : 0.2))
-            look.agentImage
-                .font(.system(size: size * 0.45, weight: .semibold))
-                .foregroundStyle(look.tint)
+        look.agentImage
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(look.tint)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The quiet line that heads the card: the glyph, who and where, then the timer while working or
+/// the status word ("Needs you", "Done", "Failed") in the phase's color.
+struct IdentityRow: View {
+    let look: ActivityLook
+
+    var body: some View {
+        HStack(spacing: 6) {
+            AgentGlyph(look: look)
+            Text(look.identity)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.white.opacity(0.6))
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            StatusTrailing(look: look)
+                .font(.footnote.weight(.semibold))
         }
-        .frame(width: size, height: size)
-        .overlay(alignment: .bottomTrailing) {
-            if look.phase != .working {
-                Image(systemName: look.phaseSymbol)
-                    .font(.system(size: size * 0.36, weight: .bold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, look.tint)
-                    .background(Circle().fill(Color(uiColor: .systemBackground)).padding(1))
-                    .offset(x: size * 0.08, y: size * 0.08)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A timer while the turn runs, else the status word (with the done time once finished).
+struct StatusTrailing: View {
+    let look: ActivityLook
+
+    var body: some View {
+        if let start = look.startedAt {
+            ElapsedTime(start: start)
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: 64, alignment: .trailing)
+        } else if let word = look.statusWord {
+            HStack(spacing: 4) {
+                if look.phase == .needsYou {
+                    Circle().fill(look.tint).frame(width: 6, height: 6)
+                }
+                Text(word).foregroundStyle(look.tint)
+                if look.phase != .needsYou, let at = look.updatedAt {
+                    Text(at, style: .time).foregroundStyle(.white.opacity(0.4))
+                }
             }
+            .lineLimit(1)
         }
-        .accessibilityElement()
-        .accessibilityLabel(look.phase.activityLabel)
+    }
+}
+
+/// A thin white bar, the way the system draws a background task's progress.
+struct ThinProgress: View {
+    let value: Double
+
+    var body: some View {
+        ProgressView(value: min(max(value, 0), 1))
+            .progressViewStyle(.linear)
+            .tint(.white)
+            .background(Capsule().fill(.white.opacity(0.18)))
     }
 }
 
@@ -44,28 +84,11 @@ struct ElapsedTime: View {
     }
 }
 
-/// A count of agents on a small capsule ("3"), shown only past one.
-struct CountBadge: View {
-    let count: Int
-    let tint: Color
-
-    var body: some View {
-        Text(count, format: .number)
-            .font(.caption2.weight(.bold))
-            .monospacedDigit()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 5)
-            .frame(minWidth: 16, minHeight: 16)
-            .background(Capsule().fill(tint))
-    }
-}
-
 /// The buttons that answer an ask: Deny / Allow (and Always when the ask allows it and there
 /// is room) for a permission, up to three options for a question, else an Answer link that
 /// opens it in the app. A button runs its intent in the app's process (SurfaceIntents).
 struct AskButtons: View {
     let ask: ActivityAsk
-    let tint: Color
 
     var body: some View {
         switch ask.kind {
@@ -79,13 +102,13 @@ struct AskButtons: View {
         case .question:
             if ask.options.isEmpty {
                 Link(destination: SurfaceRoute.ask(eventID: ask.eventID).url) {
-                    AskButtonLabel(title: ActivityStrings.answer, symbol: "text.bubble.fill", prominent: true, tint: tint)
+                    AskButtonLabel(title: ActivityStrings.answer, symbol: "arrow.up.right", prominent: true)
                 }
             } else {
                 HStack(spacing: 8) {
                     ForEach(0..<min(ask.options.count, ActivityAsk.maxButtons), id: \.self) { index in // visible-only: at most 3 options (ActivityAsk.maxButtons)
                         Button(intent: AnswerAskIntent(eventID: ask.eventID, option: index)) {
-                            AskButtonLabel(title: ask.options[index], symbol: nil, prominent: false, tint: tint)
+                            AskButtonLabel(title: ask.options[index], symbol: nil, prominent: false)
                         }
                         .buttonStyle(ActivityButtonStyle())
                     }
@@ -96,21 +119,21 @@ struct AskButtons: View {
 
     private var deny: some View {
         Button(intent: DenyAskIntent(eventID: ask.eventID)) {
-            AskButtonLabel(title: ActivityStrings.deny, symbol: nil, prominent: false, tint: tint)
+            AskButtonLabel(title: ActivityStrings.deny, symbol: "xmark", prominent: false)
         }
         .buttonStyle(ActivityButtonStyle())
     }
 
     private var always: some View {
         Button(intent: AllowAskIntent(eventID: ask.eventID, always: true)) {
-            AskButtonLabel(title: ActivityStrings.always, symbol: nil, prominent: false, tint: tint)
+            AskButtonLabel(title: ActivityStrings.always, symbol: nil, prominent: false)
         }
         .buttonStyle(ActivityButtonStyle())
     }
 
     private var allow: some View {
         Button(intent: AllowAskIntent(eventID: ask.eventID, always: false)) {
-            AskButtonLabel(title: ActivityStrings.allow, symbol: nil, prominent: true, tint: tint)
+            AskButtonLabel(title: ActivityStrings.allow, symbol: "checkmark", prominent: true)
         }
         .buttonStyle(ActivityButtonStyle())
     }
@@ -124,25 +147,25 @@ struct ActivityButtonStyle: ButtonStyle {
     }
 }
 
-/// One answer's capsule: the main answer filled with the tint, the others quiet.
+/// One answer's capsule, monochrome like the system's own: the main answer white with black text,
+/// the others a quiet gray.
 struct AskButtonLabel: View {
     let title: String
     let symbol: String?
     let prominent: Bool
-    let tint: Color
 
     @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol) }
-            Text(title).lineLimit(1)
+        HStack(spacing: 5) {
+            if let symbol { Image(systemName: symbol).font(.footnote.weight(.bold)) }
+            Text(title).lineLimit(1).minimumScaleFactor(0.85)
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(HierarchicalShapeStyle.primary))
+        .foregroundStyle(prominent ? Color.black : Color.white)
         .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 34)
-        .background(Capsule().fill(prominent ? tint.opacity(dimmed ? 0.55 : 1) : Color.primary.opacity(dimmed ? 0.08 : 0.12)))
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .background(Capsule().fill(prominent ? Color.white.opacity(dimmed ? 0.7 : 1) : Color.white.opacity(dimmed ? 0.1 : 0.16)))
         .contentShape(Capsule())
     }
 }
@@ -152,7 +175,7 @@ struct StaleLine: View {
     var body: some View {
         Label(ActivityStrings.stale, systemImage: "clock.arrow.circlepath")
             .font(.caption2)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.white.opacity(0.4))
             .lineLimit(1)
     }
 }

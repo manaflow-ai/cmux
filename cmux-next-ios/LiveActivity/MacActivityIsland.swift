@@ -2,10 +2,10 @@ import CmuxMobileSurfaces
 import SwiftUI
 import WidgetKit
 
-/// The Dynamic Island: compact (the agent and its count, then a timer or the phase's mark),
-/// minimal (the phase's mark with a count badge), and expanded (the agent's mark, the headline
-/// over the Mac and workspace, a timer or the phase, then the detail and the same answers as the
-/// Lock Screen).
+/// The Dynamic Island, monochrome like the system's: compact (the agent's glyph and count, then a
+/// timer or the phase's mark), minimal (the glyph, or the phase's mark once it needs the person or
+/// ends), and expanded (the glyph and agent over the big line, then the same answers as the Lock
+/// Screen).
 enum MacActivityIsland {
     static func make(look: ActivityLook, isStale: Bool) -> DynamicIsland {
         DynamicIsland {
@@ -14,9 +14,6 @@ enum MacActivityIsland {
             }
             DynamicIslandExpandedRegion(.trailing) {
                 ExpandedTrailing(look: look)
-            }
-            DynamicIslandExpandedRegion(.center) {
-                ExpandedCenter(look: look)
             }
             DynamicIslandExpandedRegion(.bottom) {
                 ExpandedBottom(look: look, isStale: isStale)
@@ -33,90 +30,64 @@ enum MacActivityIsland {
     }
 }
 
-/// The agent's mark only: the leading region is too narrow for a name beside it (the name
-/// was cut to "Clau…"), so the name and the Mac sit under the headline in the center.
+/// The glyph and who, at the island's top left: "Claude", or "3 agents" (the Mac is in the
+/// bottom's quiet line only when there is room, so the name is never cut to "Clau…").
 private struct ExpandedLeading: View {
     let look: ActivityLook
 
     var body: some View {
-        ActivityMark(look: look, size: 34)
-            .frame(maxHeight: .infinity)
-            .padding(.leading, 4)
-            .accessibilityHidden(true)
-    }
-}
-
-/// The headline, then where it runs ("Studio · cmux"), as the Lock Screen shows them.
-private struct ExpandedCenter: View {
-    let look: ActivityLook
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(look.headline)
-                .font(.headline)
-                .lineLimit(1)
-            Text(look.subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            AgentGlyph(look: look, size: 16)
+            Text(look.count > 1 || look.state.agent == nil ? look.identity : (look.state.agent ?? ""))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .center)
+        .padding(.leading, 6)
         .accessibilityElement(children: .combine)
     }
 }
 
+/// The timer while working, else the status word, at the island's top right.
 private struct ExpandedTrailing: View {
     let look: ActivityLook
 
     var body: some View {
-        Group {
-            if let start = look.startedAt {
-                ElapsedTime(start: start)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(look.tint)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 64, alignment: .trailing)
-            } else if look.count > 1 {
-                CountBadge(count: look.count, tint: look.tint)
-            } else {
-                Image(systemName: look.phaseSymbol)
-                    .font(.title3)
-                    .foregroundStyle(look.tint)
-                    .accessibilityLabel(look.phase.activityLabel)
-            }
-        }
-        .frame(maxHeight: .infinity)
-        .padding(.trailing, 4)
+        StatusTrailing(look: look)
+            .font(.subheadline.weight(.semibold))
+            .frame(maxHeight: .infinity, alignment: .center)
+            .padding(.trailing, 6)
     }
 }
 
+/// The big line, then the answers or a thin progress bar, as the Lock Screen shows them.
 private struct ExpandedBottom: View {
     let look: ActivityLook
     let isStale: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let detail = look.detail {
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(look.ask == nil ? 2 : 1)
-                    .privacySensitive()
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            Text(look.primary)
+                .font(look.ask == nil ? .title3.weight(.semibold) : .headline)
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: false, vertical: true)
+                .privacySensitive(look.detail != nil)
             if let ask = look.ask {
-                AskButtons(ask: ask, tint: look.tint)
+                AskButtons(ask: ask)
             } else if let progress = look.progress {
-                ProgressView(value: progress)
-                    .progressViewStyle(.linear)
-                    .tint(look.tint)
+                ThinProgress(value: progress)
             }
             if isStale {
                 StaleLine()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4)
-        .padding(.top, 2)
+        .padding(.horizontal, 6)
+        .padding(.top, 4)
+        .environment(\.colorScheme, .dark)
     }
 }
 

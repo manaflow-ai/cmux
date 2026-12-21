@@ -38,6 +38,33 @@ struct ActivityLook {
         return detail
     }
 
+    /// Who and where, the quiet line above the content: "Claude · Studio", or "3 agents · Studio"
+    /// when the activity counts several.
+    var identity: String {
+        let who: String
+        if count > 1 {
+            who = phase == .needsYou
+                ? String(localized: "liveActivity.identity.waiting", defaultValue: "\(count) waiting")
+                : String(localized: "liveActivity.identity.agents", defaultValue: "\(count) agents")
+        } else {
+            who = state.agent ?? ""
+        }
+        return who.isEmpty ? attributes.macName : "\(who) · \(attributes.macName)"
+    }
+
+    /// The big line: what the agent is doing or asking, else the headline the state carries.
+    var primary: String { detail ?? headline }
+
+    /// The short word beside the identity when no timer runs: "Needs you", "Done", "Failed".
+    var statusWord: String? {
+        switch phase {
+        case .needsYou: String(localized: "liveActivity.status.needsYou", defaultValue: "Needs you")
+        case .done: String(localized: "liveActivity.status.done", defaultValue: "Done")
+        case .failed: String(localized: "liveActivity.status.failed", defaultValue: "Failed")
+        case .working, .idle: nil
+        }
+    }
+
     /// The agent's mark: its own symbol for Claude and Codex, cmux's buddy for any other.
     var agentImage: Image {
         let name = state.agent?.lowercased() ?? ""
@@ -77,10 +104,11 @@ struct ActivityLook {
 }
 
 extension SurfacePhase {
-    /// working blue, needs-you orange, done green, failed red.
+    /// Color only where it means something: needs-you orange, done green, failed red; working
+    /// stays white like the rest of the card.
     var activityTint: Color {
         switch self {
-        case .working: .blue
+        case .working: .white
         case .needsYou: .orange
         case .done: .green
         case .failed: .red
