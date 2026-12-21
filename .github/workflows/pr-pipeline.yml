@@ -463,13 +463,15 @@ jobs:
           else
             echo "::notice::No merge commit to diff: every web-browser step runs."
           fi
+      # Every event: steps below read scripts/ci on every event this job runs, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && env.PATHS_FILE != ''"
+        if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Lay ci-stable copied tests
-        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && env.PATHS_FILE != ''"
+        if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: tests

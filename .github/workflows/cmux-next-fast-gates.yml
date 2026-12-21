@@ -1075,8 +1075,9 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      # Every event: a step below reads scripts/ci on a pull request too, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1335,8 +1336,9 @@ jobs:
           SPARSE: *compile-route-sparse
         run: *pool-checkout
 
+      # Every event: a step below reads scripts/ci on a pull request too, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1576,8 +1578,9 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      # Every event: a step below reads scripts/ci on a pull request too, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -2223,8 +2226,9 @@ jobs:
           SPARSE: *cargo-locks-sparse
         run: *pool-checkout
 
+      # Every event: a step below reads scripts/ci on a pull request too, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -2347,8 +2351,9 @@ jobs:
           SPARSE: *compile-ts-sparse
         run: *pool-checkout
 
+      # Every event: a step below reads scripts/ci on a pull request too, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
         uses: ./.github/actions/ci-infra-lay
         with:

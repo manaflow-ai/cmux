@@ -40,6 +40,17 @@ LAY = "Lay ci-stable scripts/ci (RFD 0284)"
 # `$GITHUB_WORKSPACE/`; never a copy elsewhere such as `.build/node-pin/scripts/ci/`.
 SCRIPT_RE = re.compile(r"(?:(?<![^\s\"'=(])|(?<=\)/)|(?<=\}/)|(?<=WORKSPACE/))scripts/ci/([\w./-]+\.(?:sh|py|mjs|cjs|js))")
 EVENT_RE = re.compile(r"github\.event_name\s*[!=]=\s*'[a-z_]+'")
+# A trust gate, not an event gate: `(github.event_name != 'E' || <the actor or head is ours>)` holds on every event for
+# a same-repo head or a member, and only keeps a fork's pull request or an outsider's issue off the overlay's token.
+TRUST_RE = re.compile(
+    r"\(?\s*github\.event_name\s*!=\s*'[a-z_]+'(?:\s*&&\s*github\.event_name\s*!=\s*'[a-z_]+')*\s*\)?\s*\|\|\s*"
+    r"(?:github\.event\.pull_request\.head\.repo\.full_name\s*==\s*github\.repository"
+    r"|contains\(fromJSON\('[^']*'\),\s*github\.event\.[a-z_]+\.author_association\))")
+
+
+def event_terms(cond: str) -> list[str]:
+    """The `github.event_name` comparisons that gate a lay, past its trust gates."""
+    return EVENT_RE.findall(TRUST_RE.sub("true", cond))
 
 
 def lay_destination(step: dict) -> str | None:
@@ -74,10 +85,10 @@ def findings(name: str, text: str, exists) -> list[str]:
             if not missing or not lays:
                 continue
             gate = str(step.get("if", ""))
-            if any(not EVENT_RE.search(cond) or all(e in gate for e in EVENT_RE.findall(cond)) for cond in lays):
+            if any(not event_terms(cond) or all(e in gate for e in event_terms(cond)) for cond in lays):
                 continue
             out.append(f"{name}:{job_name} step {step.get('name')!r} runs scripts/ci/{missing[0]} (only in the "
-                       f"ci-stable overlay), but scripts/ci is laid only when {EVENT_RE.findall(lays[0])[0]}")
+                       f"ci-stable overlay), but scripts/ci is laid only when {event_terms(lays[0])[0]}")
     return out
 
 
@@ -108,6 +119,37 @@ class OverlayLaidOnEveryEvent(unittest.TestCase):
             with self.subTest(finding=finding):
                 self.fail(f"[deterministic guard] RFD 0284 overlay: {finding}; lay scripts/ci on every event the "
                           "step runs on")
+
+    def test_every_workflow_lays_ci_stable_on_every_event_a_reader_runs(self) -> None:
+        """A step reads ci-stable's scripts/ci on every event its job runs, even a script cmux's tree still has: the
+        tree's copy lags cmux-infra's. cmux-next-fast-gates.yml's compile-ts laid ci-stable only on a dispatch, so on
+        a pull request it ran feat-cmux-next's cmux_next_fast_gates.py, which lacked cmux-infra#7575's diagnostic
+        compare, and called the base's own TS2322 (newChatEntrance.test.tsx, after cmux#84324) "1 error line(s) the
+        base does not have" on cmux#81231 (run 49503642417, 2026-12-15). Every workflow file, not a list of names."""
+        bad = []
+        for p in sorted(WORKFLOWS.glob("*.y*ml")):
+            bad += [b.replace(" (only in the ci-stable overlay)", "")
+                    for b in findings(p.name, p.read_text(), lambda rel: False)]
+        self.assertEqual(bad, [], "[deterministic guard] RFD 0284 overlay: a step reads scripts/ci on an event its job "
+                         "does not lay ci-stable on, so it runs the tree's stale copy; lay scripts/ci on every event")
+
+    def test_a_trust_gate_is_not_an_event_gate(self) -> None:
+        wf = f"""on: pull_request_target
+jobs:
+  j:
+    steps:
+      - name: "{LAY}"
+        if: "${{{{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'issues' || contains(fromJSON('[\\"OWNER\\"]'), github.event.issue.author_association)) }}}}"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Read
+        run: python3 scripts/ci/x.py
+"""
+        self.assertEqual(findings("w.yml", wf, lambda rel: False), [])
+        gated = wf.replace("(github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && ",
+                           "github.event_name == 'push' && ")
+        self.assertEqual(len(findings("w.yml", gated, lambda rel: False)), 1)
 
     def test_the_guard_sees_a_pull_request_only_lay(self) -> None:
         wf = f"""on: push
