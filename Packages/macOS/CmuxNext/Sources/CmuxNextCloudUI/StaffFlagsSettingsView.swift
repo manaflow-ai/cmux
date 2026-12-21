@@ -58,5 +58,5 @@ public import AppKit
         window?.makeKeyAndOrderFront(nil)
     }
     public func refreshAndPresent(service: StaffFlagsService) { openTask?.cancel(); openTask = Task { @MainActor [weak self] in await service.refresh(); guard !Task.isCancelled, service.isVisible else { return }; self?.present(service: service) } }
-    public func windowWillClose(_ notification: Notification) { view?.cancelTasks() }; public func close() { openTask?.cancel(); openTask = nil; view?.cancelTasks(); window?.close() }
+    public func windowWillClose(_ notification: Notification) { openTask?.cancel(); openTask = nil; view?.cancelTasks() }; public func close() { openTask?.cancel(); openTask = nil; view?.cancelTasks(); window?.close() }
 }
