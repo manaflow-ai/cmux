@@ -37,10 +37,10 @@ def without_gate_env(env):
     and the gate fixtures it spawns then take that pass's branch: cmux#85529 (job 153349555317) recorded
     ['base', 'base'] for ['head', 'base', 'recheck']. The names are read from the gate, so a new one is dropped too."""
     gate = (Path(__file__).resolve().parents[1] / "scripts/ci/new_red_only.sh").read_text()
-    names = {"CI_STEP_DEADLINE", *re.findall(r"\b(?:CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
+    names = {"CI_STEP_DEADLINE", *re.findall(r"\b(?:CI_|CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
              *re.findall(r'\b([A-Z][A-Z0-9_]*)="\$', gate)}
     return {key: value for key, value in env.items()
-            if key not in names and not re.match(r"(?:CMUX_)?NEW_RED_ONLY_", key)}
+            if key not in names and not re.match(r"(?:CI_|CMUX_)?NEW_RED_ONLY_", key)}
 
 
 ENV = {**without_gate_env(os.environ), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
@@ -55,7 +55,8 @@ class GateEnvTest(unittest.TestCase):
     def test_every_variable_the_gate_passes_is_dropped(self):
         passed = {"CMUX_NEW_RED_ONLY_HEAD_OUT": "h", "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "r", "CMUX_GUARDS_HEAD_SHA": "s",
                   "CMUX_NEW_RED_ONLY_RESUME": "0", "NEW_RED_ONLY_RECHECK": "0", "NEW_RED_ONLY_MARGIN_S": "0",
-                  "NEW_RED_ONLY_EXIT_ONLY": "x", "NEW_RED_ONLY_BASE_TIER": "1", "CI_STEP_DEADLINE": "1"}
+                  "NEW_RED_ONLY_EXIT_ONLY": "x", "NEW_RED_ONLY_BASE_TIER": "1", "CI_STEP_DEADLINE": "1",
+                  "CI_NEW_RED_ONLY_EXCUSED_FILE": "/tmp/excused"}
         self.assertEqual(without_gate_env({**passed, "PATH": "/bin"}), {"PATH": "/bin"})
         self.assertFalse(set(passed) & set(ENV))
 
@@ -665,6 +666,63 @@ class BaseRerunBoundTest(unittest.TestCase):
         # 75 without the marker line is a red, not a skipped step.
         plain = ci_steps.run_step(ci_steps.Step(name="x", job="linux", run="exit 75", timeout=10), {**ENV})
         self.assertFalse(plain.ok)
+
+
+class ExcusedMarkerTest(unittest.TestCase):
+    def run_case(self, base_out, head_out, *, check_script=None):
+        d = Path(tempfile.mkdtemp(prefix="nro-excused."))
+        self.addCleanup(shutil.rmtree, d, True)
+        git(d, "init", "-q")
+        script = check_script or (
+            '#!/usr/bin/env bash\n'
+            'f="$(dirname "$0")/out"\n'
+            '[ -s "$f" ] || exit 0\n'
+            'cat "$f"\n'
+            'exit 1\n'
+        )
+        (d / "check.sh").write_text(script)
+        for text in (base_out, head_out):
+            (d / "out").write_text(text)
+            git(d, "add", "-A")
+            git(d, "commit", "-q", "--allow-empty", "-m", "c")
+        excused_file = d / "excused.txt"
+        p = subprocess.run(
+            ["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"],
+            cwd=d, capture_output=True, text=True,
+            env={**ENV, "CI_NEW_RED_ONLY_EXCUSED_FILE": str(excused_file)},
+            stdin=subprocess.DEVNULL,
+        )
+        return p.returncode, p.stdout + p.stderr, excused_file
+
+    def test_clean_head_pass_does_not_write_excused_file(self):
+        rc, out, excused = self.run_case("red: a: base-only\n", "")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(excused.exists(), "clean head pass must not touch CI_NEW_RED_ONLY_EXCUSED_FILE")
+
+    def test_base_excused_pass_writes_step_name_to_excused_file(self):
+        rc, out, excused = self.run_case("red: a: pre-existing\n", "red: a: pre-existing\n")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(excused.is_file(), out)
+        self.assertEqual(excused.read_text().splitlines(), ["chk"])
+
+    def test_new_red_failure_does_not_write_excused_file(self):
+        rc, out, excused = self.run_case("", "red: a: own-red\n")
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse(excused.exists(), "a failing step must not be marked excused")
+
+    def test_wrapped_command_does_not_inherit_excused_file(self):
+        check = (
+            '#!/usr/bin/env bash\n'
+            'if [ -n "${CI_NEW_RED_ONLY_EXCUSED_FILE:-}" ]; then\n'
+            '  echo "LEAKED=$CI_NEW_RED_ONLY_EXCUSED_FILE"\n'
+            '  exit 1\n'
+            'fi\n'
+            'exit 0\n'
+        )
+        rc, out, excused = self.run_case("", "", check_script=check)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("LEAKED=", out)
+        self.assertFalse(excused.exists())
 
 
 class OptOutsTest(unittest.TestCase):

@@ -176,7 +176,7 @@ if [[ "${CMUX_NEW_RED_ONLY_RESUME:-1}" != 0 && -n "$receipt_key" && -f "$checkpo
   rc=1
   echo "Resuming $name base comparison with the completed head results for ${head:0:12}."
 else
-  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT; "$@" ) 2>&1 | tee "$out"
+  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT CI_NEW_RED_ONLY_EXCUSED_FILE; "$@" ) 2>&1 | tee "$out"
   status=("${PIPESTATUS[@]}")
   rc=${status[0]}
   if [[ -n "$receipt_key" && "$rc" == 1 && "${status[1]}" == 0 ]] && complete_red_head; then
@@ -396,7 +396,7 @@ recheck_alone() {
   fi
   recheck_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck-out.XXXXXX")"
   echo "$name: $(wc -l < "$paths_file" | tr -d ' ') file(s) carry failures the base lacks; running them once more alone at the head"
-  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT; CMUX_NEW_RED_ONLY_RECHECK_PATHS="$paths_file" \
+  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT CI_NEW_RED_ONLY_EXCUSED_FILE; CMUX_NEW_RED_ONLY_RECHECK_PATHS="$paths_file" \
       ${rbound[@]+"${rbound[@]}"} "${cmd[@]}" ) 2>&1 | tee "$recheck_out" >&2
   rc2=${PIPESTATUS[0]}
   # Every file must have run (a header for it), and the recheck must have ended on its own.
@@ -422,7 +422,7 @@ if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   [[ -f "$here/timeout.sh" ]] && bound=(bash "$here/timeout.sh" --kill-after=5 "$left")
 fi
-( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
+( cd "$tree" && unset CI_NEW_RED_ONLY_EXCUSED_FILE && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
 base_rc=${PIPESTATUS[0]}
 if (( ${#bound[@]} )) && (( base_rc == 124 || base_rc == 137 )); then
   base_unknown "ran past the ${left} s the step had left"
@@ -456,6 +456,10 @@ elif (( base_rc != 0 )); then
   fi
 fi
 if (( base_rc != 0 )); then
+  # Record that this pass relied on HEAD^1 being red too, so ci_steps.py never stores it as a clean head-tree pass.
+  if [[ -n "${CI_NEW_RED_ONLY_EXCUSED_FILE:-}" ]]; then
+    printf '%s\n' "$name" >> "$CI_NEW_RED_ONLY_EXCUSED_FILE" 2>/dev/null || true
+  fi
   echo "::warning title=$name (red on the base too)::the base ${base:0:12} is red on this check already (exit $base_rc); its fix lands on feat-cmux-next, not in this pull request. No failure line of this output is new against the base output."
   exit 0
 fi

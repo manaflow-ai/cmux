@@ -733,6 +733,34 @@ def route(table: Table, paths: list[str] | None, label: str | None = None,
     return jobs
 
 
+# File path exported to each step: scripts/ci/new_red_only.sh writes a line here whenever it excuses a head failure
+# against HEAD^1. Empty/absent on a clean head pass, so ci_steps.py distinguishes clean head passes from base-excused
+# passes and never caches a base-excused pass under a tree key.
+EXCUSED_FILE_ENV = "CI_NEW_RED_ONLY_EXCUSED_FILE"
+# Substrings in a step's `run` indicating it reads a git diff, base revision, or changed-paths list directly even on
+# a clean head pass; excluded from automatic `@shadow-clean` tree-key measurement.
+_DIFF_READ_MARKERS = (
+    "HEAD^",
+    "HEAD~",
+    "CI_PATHS_FILE",
+    "--changed-range",
+    "python_tests_reading_changes.py",
+    "shell_guards_reading_changes.py",
+    "git diff",
+)
+
+
+def uses_new_red_only(step: Step) -> bool:
+    """Whether STEP wraps its command in scripts/ci/new_red_only.sh."""
+    return "new_red_only.sh" in step.run
+
+
+def _new_red_only_tree_candidate(step: Step) -> bool:
+    """A new_red_only.sh step whose run does not itself name a git diff or base revision: a clean head pass
+    (never excused by HEAD^1) depends only on the head tree and is measured under `@shadow-clean`."""
+    return uses_new_red_only(step) and not any(marker in step.run for marker in _DIFF_READ_MARKERS)
+
+
 @dataclass
 class Result:
     step: Step
@@ -741,6 +769,7 @@ class Result:
     output: str
     reused: str = ""  # the run whose pass this step reused; empty when it ran
     skipped: bool = False  # an alone step not started, or a remote one stopped: a blocking step had failed
+    excused: bool = False  # True when new_red_only.sh excused a head failure against HEAD^1
 
     @property
     def ok(self) -> bool:
@@ -1029,6 +1058,10 @@ def shadow_keys(step: Step, table: Table, files: list[tuple[str, str, str]], tre
     if not step.reads_diff:
         # The real key's document with no changed list: steps keyed on an unknown diff (None) already have none.
         out["nodiff"] = hash_doc({"shadow": "nodiff", "of": step_key(step, table, files, tree, None, real, blocks)})
+    elif step.key != "diff" and _new_red_only_tree_candidate(step):
+        # A new_red_only.sh step whose head passes cleanly (not excused by HEAD^1) is a function of the head tree
+        # alone; measure its diff-free hit rate and wrong_pass under `@shadow-clean` before promoting to reads_diff=false.
+        out["clean"] = hash_doc({"shadow": "clean", "of": step_key(step, table, files, tree, None, real, blocks)})
     if step.key == "diff" and paths is not None and base_states is not None:
         matches = input_matcher(step.inputs) if step.inputs else None
         head = {path: f"{mode} {oid}" for path, mode, oid in files}
@@ -1073,6 +1106,9 @@ class StepResults:
         self.stored = 0  # writes the store took
         # Shadow keys (the module's "Shadow keys"): looked up and stored beside the real key, never a skip.
         self.shadow = os.environ.get("CI_STEP_SHADOW", "").lower() not in ("off", "0", "false")
+        # Proven nodiff real-key promotion: steps with `reads_diff = false` key directly on the diff-free tree key
+        # (paths=None) so passes reuse across any change list on the same matched input tree. Off: CI_STEP_NODIFF_REUSE=off.
+        self.nodiff_reuse = os.environ.get("CI_STEP_NODIFF_REUSE", "1").lower() not in ("off", "0", "false")
         self._oidc_lock = threading.Lock()
         self._oidc_tokens: dict[str, tuple[str, float]] = {}
         self._state_lock = threading.Lock()
@@ -1278,7 +1314,8 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
     print(infra_failure.warning(step.name, "step", p, "it passed on the second try" if second.code == 0
                                 else f"it failed again (exit {second.code})"), flush=True)
     return Result(step, second.code, result.seconds + second.seconds,
-                  f"{result.output}\n[infra retry: {p.name}]\n{second.output}")
+                  f"{result.output}\n[infra retry: {p.name}]\n{second.output}",
+                  skipped=second.skipped, excused=second.excused)
 
 
 def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
@@ -1287,37 +1324,57 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
     The step sees CI_STEP_DEADLINE, the epoch second it is stopped at, so a step with a second phase (new_red_only.sh's
     base re-run) can fit it in the time left or say it has no verdict instead of being cut red."""
     start = time.monotonic()
-    env = dict(os.environ if env is None else env, CI_STEP_DEADLINE=str(int(time.time() + step.timeout)))
-    proc = subprocess.Popen(
-        ["bash", "-euo", "pipefail", "-c", step.run],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        env=env, start_new_session=True,
+    base_env = os.environ if env is None else env
+    temp_dir = base_env.get("RUNNER_TEMP") or None
+    if temp_dir and not os.path.isdir(temp_dir):
+        temp_dir = None
+    excused_fd, excused_path = tempfile.mkstemp(
+        prefix="ci-new-red-only-excused-",
+        dir=temp_dir,
     )
+    os.close(excused_fd)
+    env = dict(base_env, CI_STEP_DEADLINE=str(int(time.time() + step.timeout)), **{EXCUSED_FILE_ENV: excused_path})
+    excused = False
     try:
-        if stop is None:
-            out, _ = proc.communicate(timeout=step.timeout)
-        else:
-            deadline = start + step.timeout
-            while True:
-                if stop.is_set():
-                    raise subprocess.TimeoutExpired(step.run, step.timeout)
-                try:
-                    out, _ = proc.communicate(timeout=max(0.0, min(1.0, deadline - time.monotonic())))
-                    break
-                except subprocess.TimeoutExpired:
-                    if time.monotonic() >= deadline:
-                        raise
-        code: int | None = proc.returncode
-    except subprocess.TimeoutExpired:
-        # The step's own process group, which start_new_session made: its children go with it. A group that is
-        # gone (ESRCH), or on macOS one whose processes are all zombies (EPERM), has nothing left to stop.
+        proc = subprocess.Popen(
+            ["bash", "-euo", "pipefail", "-c", step.run],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env=env, start_new_session=True,
+        )
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+            if stop is None:
+                out, _ = proc.communicate(timeout=step.timeout)
+            else:
+                deadline = start + step.timeout
+                while True:
+                    if stop.is_set():
+                        raise subprocess.TimeoutExpired(step.run, step.timeout)
+                    try:
+                        out, _ = proc.communicate(timeout=max(0.0, min(1.0, deadline - time.monotonic())))
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= deadline:
+                            raise
+            code: int | None = proc.returncode
+        except subprocess.TimeoutExpired:
+            # The step's own process group, which start_new_session made: its children go with it. A group that is
+            # gone (ESRCH), or on macOS one whose processes are all zombies (EPERM), has nothing left to stop.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            out = drain(proc)
+            code = None
+        try:
+            excused = os.path.getsize(excused_path) > 0
+        except OSError:
+            excused = False
+    finally:
+        try:
+            os.unlink(excused_path)
+        except OSError:
             pass
-        out = drain(proc)
-        code = None
-    return Result(step, code, time.monotonic() - start, out or "")
+    return Result(step, code, time.monotonic() - start, out or "", excused=excused)
 
 
 def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
@@ -1468,7 +1525,8 @@ def parse_only(text: str | None) -> list[str]:
 
 def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None, store: StepResults,
                    env: dict[str, str], root: Path, files: list[tuple[str, str, str]], tree: str,
-                   blocks: Mapping[str, str], keys: Mapping[str, str], found: Mapping[str, dict | None]) -> dict:
+                   blocks: Mapping[str, str], keys: Mapping[str, str], found: Mapping[str, dict | None],
+                   *, skip_nodiff: bool = False) -> dict:
     """Each candidate's shadow keys and whether the store has a pass under each (the module's "Shadow keys"):
     {step: {"key": real key, "hit": bool, "shadow": {kind: key}, "would": {kind: bool}}}. Nothing is skipped."""
     base_states = None
@@ -1478,6 +1536,8 @@ def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None
     records = {}
     for s in candidates:
         kinds = shadow_keys(s, table, files, tree, paths, env, blocks, base_states)
+        if skip_nodiff:
+            kinds.pop("nodiff", None)
         if kinds:
             records[s.name] = {"key": keys[s.name], "hit": bool(found.get(s.name)), "shadow": kinds, "would": {}}
     asks = [(name, kind, key) for name, r in records.items() for kind, key in r["shadow"].items()]
@@ -1511,11 +1571,17 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
         rec = records.get(r.step.name)
         if rec is None or r.reused or r.skipped or r.code is None:
             continue
+        clean_pass = r.ok and not r.excused
         row = {"step": r.step.name, "full_key": rec["key"], "full_hit": rec["hit"], "actual": "pass" if r.ok else "fail",
                "seconds": round(r.seconds, 1)}
+        if r.excused:
+            row["excused"] = True
         for kind, key in rec["shadow"].items():
             would = rec["would"].get(kind, False)
-            wrong = would and not r.ok
+            # A tree-only pass (nodiff or clean) holds only on a clean head pass: a base-excused failure means head
+            # was red and a prior clean-head pass did not hold.
+            holds = clean_pass if kind in ("nodiff", "clean") else r.ok
+            wrong = would and not holds
             row[f"{kind}_key"] = key
             row[f"would_reuse_{kind}"] = would
             row[f"wrong_pass_{kind}"] = wrong
@@ -1523,8 +1589,8 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
             t["steps"] += 1
             t["would"] += would
             t["wrong_pass"] += wrong
-            t["seconds"] += r.seconds if would and r.ok and not rec["hit"] else 0.0
-            if r.ok:
+            t["seconds"] += r.seconds if would and holds and not rec["hit"] else 0.0
+            if clean_pass:
                 posts.append((key, f"{r.step.name}@shadow-{kind}", "pass", r.seconds, False))
             elif wrong:
                 posts.append((key, f"{r.step.name}@shadow-{kind}", "fail", r.seconds, True))
@@ -1561,8 +1627,9 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         and any(s.name.startswith("python-tests-reading-changes") for s in candidates)
         else []
     )
+    use_nodiff = bool(getattr(store, "nodiff_reuse", False))
     keys = {
-        s.name: step_key(s, table, files, tree, paths, env, blocks,
+        s.name: step_key(s, table, files, tree, None if (use_nodiff and not s.reads_diff) else paths, env, blocks,
                          covered=covered if s.name.startswith("python-tests-reading-changes") else None)
         for s in candidates
     }
@@ -1571,7 +1638,8 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
                                         candidates)))
     if shadow is not None and getattr(store, "shadow", False):
         try:
-            shadow.update(shadow_lookups(table, candidates, paths, store, env, root, files, tree, blocks, keys, found))
+            shadow.update(shadow_lookups(table, candidates, paths, store, env, root, files, tree, blocks, keys, found,
+                                         skip_nodiff=use_nodiff))
         except Exception as err:  # a shadow is a measurement: it never fails the job
             print(f"::warning title=Step results::shadow keys not computed: {err}", file=out)
     reused, audit = [], set()
@@ -1838,9 +1906,15 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             key = keys.get(r.step.name)
             if not key or r.reused or r.skipped or r.code is None:
                 continue
-            if r.ok or r.step.name in audit:
-                posts.append((key, r.step.name, "pass" if r.ok else "fail", r.seconds, r.step.name in audit))
-            if r.step.name in audit and not r.ok:
+            if r.ok and not r.excused:
+                posts.append((key, r.step.name, "pass", r.seconds, r.step.name in audit))
+            elif r.ok and r.excused:
+                if r.step.name in audit:
+                    posts.append((key, r.step.name, "fail", r.seconds, True))
+                    print(f"::warning title=Step results::step {r.step.name} was excused by the base during audit: "
+                          f"a stored clean pass of the same inputs did not hold (the key is evicted)", file=out)
+            elif r.step.name in audit:
+                posts.append((key, r.step.name, "fail", r.seconds, True))
                 print(f"::error title=Step results::step {r.step.name} failed its audit: a stored pass of the same "
                       f"inputs did not hold (the key is evicted)", file=out)
         _post_many(store, posts)
