@@ -85,7 +85,7 @@ time, rows laid out, synchronous layouts, background layouts, visited rows, quad
 ## Tests
 
 `swift test` runs nowhere locally (fleet only):
-`cmux-ci run --class light --script scripts/ci/package-test-lane.sh --ref SHA --arg=suite --arg=Packages/Shared/CmuxMetalList --arg=ListEngineTests,ListHeightIndexTests,ListMotionTests,ListDragTests,ListRenderTests,MacListViewTests,ListFixtureTests`.
+`cmux-ci run --class light --script scripts/ci/package-test-lane.sh --ref SHA --arg=suite --arg=Packages/Shared/CmuxMetalList --arg=ListEngineTests,ListHeightIndexTests,ListMotionTests,ListDragTests,ListRenderTests,MacListViewTests,ListFixtureTests,ListCacheTests`.
 
 - `ListEngineTests`: n50 and n5000 lay out and visit the same number of rows; the viewport is covered with no gaps
   or blank rows while scrolling; background layout lands ahead; one changed row lays out once; anchoring on
@@ -99,6 +99,8 @@ time, rows laid out, synchronous layouts, background layouts, visited rows, quad
   layout keys, the quad layout the shader reads, truncation, the bench record. The images go to
   `artifacts/metal-list/`; `Tests/CmuxMetalListTests/Golden/` holds goldens from the fleet, compared on the
   platform and OS release that made them (`golden.json`).
+- `ListCacheTests`: least recently used eviction under the byte and count caps, what a frame uses is kept, host
+  images stay under the surface's limits and come back from the provider.
 - `MacListViewTests`: VoiceOver rows, rotors, actions, rename overlay frame and hidden title, no focus taking.
 - `PhoneListViewTests` (iOS): the scroll view's content height, VoiceOver elements, rotors, actions, rename, no
   focus taking, symbol rasterization.
@@ -119,7 +121,10 @@ test fails it prints a per-point map of the differing pixels and the best-fit sh
 
 - One line per text run: rows that wrap lay out their lines themselves (sidebar rows do not wrap).
 - Images and symbols share one 2048 px colour atlas (images at most 256 px a side); when an atlas fills it starts
-  over and the frame is built again.
+  over and the frame is built again. The host images behind it are a least-recently-drawn cache under
+  `ListSurface.imageCacheLimits` (64 MB, 1,024 images by default); an evicted one comes back from
+  `ListSurface.imageProvider` when a row draws it. `ListLRUCache` is the same cache for a host's own per-row pictures.
+  The row display cache is bounded by `ListLayoutEngine.cacheLimit` (2,000 rows).
 - The Mac's smoothed text is matched by rasterizing in the ink's polarity; text over a translucent material
   (transparent clear colour) cannot be smoothed exactly as AppKit does over an opaque background.
 - Rows are laid out one at a time by the presenter; an expensive presenter is the host's cost (the background queue
