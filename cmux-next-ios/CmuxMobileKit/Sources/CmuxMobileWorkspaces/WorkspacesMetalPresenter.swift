@@ -125,11 +125,15 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         let spacing = CGFloat(content.spacingAbove)
         switch content.body {
         case let .row(row):
-            if type.isAccessibility { return spacing + 20 + lineHeight(type.body) * 2 + (row.showsLine ? 3 + lineHeight(type.subheadline) * 2 : 0) }
-            return spacing + Self.rowHeight(type, showsLine: row.showsLine)
-        case .title: return spacing + 14 + lineHeight(type.footnote) + 2
-        case .group: return spacing + 4 + 10 + lineHeight(type.footnote) + 4
-        case .folder: return spacing + 10 + 6 + lineHeight(type.footnote) + 2
+            let scale = context.scale
+            if type.isAccessibility {
+                return spacing + 20 + Self.textHeight(type.body, lines: 2, scale: scale)
+                    + (row.showsLine ? 3 + Self.textHeight(type.subheadline, lines: 2, scale: scale) : 0)
+            }
+            return spacing + Self.rowHeight(type, showsLine: row.showsLine, scale: scale)
+        case .title: return spacing + 14 + Self.textHeight(type.footnote, scale: context.scale) + 2
+        case .group: return spacing + 4 + 10 + Self.textHeight(type.footnote, scale: context.scale) + 4
+        case .folder: return spacing + 10 + 6 + Self.textHeight(type.footnote, scale: context.scale) + 2
         case let .hosted(height, estimate): return spacing + CGFloat(height ?? estimate)
         }
     }
@@ -147,7 +151,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             // `SectionTitle`: footnote semibold in label2 at the text column, cell margins 14 / 2.
             let line = builder.line(title, font: type.footnoteSemibold, maxWidth: max(0, context.width - 20 - type.gutter))
             builder.text(line, at: CGPoint(x: type.gutter, y: top + 14 + type.footnoteSemibold.ascender), color: palette.label2)
-            return top + 14 + lineHeight(type.footnote) + 2
+            return top + 14 + Self.textHeight(type.footnote, scale: context.scale) + 2
         case let .group(group):
             return top + layoutGroup(group, id: row.id, top: top, type: type, palette: palette, builder: &builder)
         case let .folder(name, count):
@@ -184,12 +188,17 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
 
     // MARK: Rows
 
-    private func lineHeight(_ font: UIFont) -> CGFloat { font.lineHeight }
+    /// A SwiftUI `Text`'s height: its lines' height rounded up to the screen's pixels, as SwiftUI sizes a text's frame
+    /// (17 pt body: 20.29 → 20.33 at 3x). Unrounded, every row came out a sixth of a point short of the UIKit list's.
+    static func textHeight(_ font: UIFont, lines: Int = 1, scale: CGFloat) -> CGFloat {
+        let pixels = max(scale, 1)
+        return ((font.lineHeight * CGFloat(max(1, lines)) * pixels) - 0.001).rounded(.up) / pixels
+    }
 
     /// A row's height at a non-accessibility size: the cell's 10 pt margins around the name line and line 2
     /// (3 pt apart), at least 40 pt with line 2 and 32 without (`WorkspaceRow`'s `minHeight` frame).
-    static func rowHeight(_ type: Typography, showsLine: Bool) -> CGFloat {
-        let content = type.body.lineHeight + (showsLine ? 3 + type.subheadline.lineHeight : 0)
+    static func rowHeight(_ type: Typography, showsLine: Bool, scale: CGFloat) -> CGFloat {
+        let content = textHeight(type.body, scale: scale) + (showsLine ? 3 + textHeight(type.subheadline, scale: scale) : 0)
         return 20 + max(content, showsLine ? 40 : 32)
     }
 
@@ -246,9 +255,11 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             nameLines = [builder.line(row.title, font: type.bodySemibold, color: titleColor, maxWidth: maxTitle)]
             if let attributed { statusLines = [ListTextLine.make(attributed, maxWidth: trailing - gutter, truncation: .tail, fonts: builder.fonts)] }
         }
+        let scale = context.scale
         let bodyLine = type.body.lineHeight
-        let nameHeight = bodyLine * CGFloat(max(1, nameLines.count)) + (timeBelow ? 3 + type.footnote.lineHeight : 0)
-        let statusHeight = statusLines.isEmpty ? 0 : 3 + type.subheadline.lineHeight * CGFloat(statusLines.count)
+        let nameHeight = Self.textHeight(type.body, lines: nameLines.count, scale: scale)
+            + (timeBelow ? 3 + Self.textHeight(type.footnote, scale: scale) : 0)
+        let statusHeight = statusLines.isEmpty ? 0 : 3 + Self.textHeight(type.subheadline, lines: statusLines.count, scale: scale)
         let contentHeight = nameHeight + statusHeight
         let inner = max(contentHeight, statusLines.isEmpty ? 32 : 40)
         let height = 20 + inner
@@ -310,7 +321,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         if let time {
             let timeColor = row.timeStrong ? palette.label : palette.label2
             if timeBelow {
-                let y = contentTop + bodyLine * CGFloat(nameLines.count) + 3 + type.footnoteDigits.ascender
+                let y = contentTop + Self.textHeight(type.body, lines: nameLines.count, scale: scale) + 3 + type.footnoteDigits.ascender
                 builder.text(time, at: CGPoint(x: gutter, y: y), color: timeColor, opacity: glyph, tag: "time")
             } else {
                 builder.text(time, at: CGPoint(x: trailing - time.width, y: baseline), color: timeColor, opacity: glyph, tag: "time")
@@ -353,17 +364,18 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     }
 
     /// Words wrapped into lines of the given widths (the last width repeats), the last line truncated; `fits`:
-    /// every word fit whole on a line and nothing was cut.
+    /// every word fits whole on a line (the first in the first width), as `ViewThatFits(in: .horizontal)` judges
+    /// `WholeWordsText`: its width is its widest word's, so a name cut after its last line still fits.
     private func wrap(_ string: String, font: UIFont, color: ListColor, widths: [CGFloat], maxLines: Int, fonts: ListFontRegistry)
         -> (lines: [ListTextLine], fits: Bool) {
         let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
         let attributed = NSAttributedString(string: string, attributes: [fontKey: font, ListTextLine.colorKey: ListColorBox(color)])
         let lines = wrapAttributed(attributed, widths: widths, maxLines: maxLines, fonts: fonts)
-        let fits = !lines.contains { $0.isTruncated } && lines.count <= maxLines
-            && WorkspaceRow.wrapWords(string).allSatisfy { word in
-                CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: word, attributes: [fontKey: font])), nil, nil, nil))
-                    <= (widths.last ?? 0)
-            }
+        let fits = WorkspaceRow.wrapWords(string).enumerated().allSatisfy { index, word in
+            let room = index == 0 ? (widths.first ?? 0) : (widths.last ?? 0)
+            return CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: word, attributes: [fontKey: font])), nil, nil, nil))
+                <= room
+        }
         return (lines, fits)
     }
 
@@ -396,7 +408,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
                              builder: inout ListDisplayBuilder) -> CGFloat {
         let context = builder.context
         let trailing = context.width - 20
-        let line = type.footnote.lineHeight
+        let line = Self.textHeight(type.footnote, scale: context.scale)
         let height = 4 + 10 + line + 4
         let alpha: CGFloat = group.isArchived ? CGFloat(WorkspaceRow.archivedOpacity) : 1
         // The button's press fill (`cmuxPressFill`: rounded 8 under the label with its padding).
@@ -429,7 +441,7 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     private func layoutFolder(name: String, count: Int, top: CGFloat, type: Typography, palette: Palette,
                               builder: inout ListDisplayBuilder) -> CGFloat {
         let trailing = builder.context.width - 20
-        let line = type.footnote.lineHeight
+        let line = Self.textHeight(type.footnote, scale: builder.context.scale)
         let rowTop = top + 10 + 6
         let center = rowTop + line / 2
         let folder = ListSymbol("folder", pointSize: type.footnote.pointSize)
