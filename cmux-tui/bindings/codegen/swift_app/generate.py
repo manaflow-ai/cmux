@@ -22,7 +22,9 @@ every .swift file under a target's folder, so a second copy there would fail wit
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import sys
 import tempfile
@@ -151,8 +153,86 @@ def flat(files: dict[str, str]) -> dict[str, str]:
     return named
 
 
-def run(*, mode: str, schema: Path, bindings: Path, repo_root: Path, out: Path | None = None) -> list[str]:
+def _stat_line(label: str, path: Path) -> str | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return f"{label}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}"
+
+
+def _input_fingerprint(schema: Path, bindings: Path) -> str | None:
+    here = Path(__file__).resolve().parent
+    codegen_dir = here.parent
+    tracked = [
+        ("schema", schema),
+        ("bindings", bindings),
+        ("code:ir.py", codegen_dir / "ir.py"),
+        ("code:validate.py", codegen_dir / "validate.py"),
+    ]
+    parent_init = codegen_dir / "__init__.py"
+    if parent_init.is_file():
+        tracked.append(("code:__init__.py", parent_init))
+    for py_file in sorted(here.glob("*.py")):
+        tracked.append((f"code:swift_app/{py_file.name}", py_file))
+    lines = ["v1"]
+    for label, path in tracked:
+        line = _stat_line(label, path)
+        if line is None:
+            return None
+        lines.append(line)
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def _output_fingerprint(out: Path) -> str | None:
+    if not out.is_dir():
+        return None
+    entries: list[str] = []
+    try:
+        with os.scandir(out) as it:
+            scanned = sorted(it, key=lambda e: e.name)
+            for entry in scanned:
+                st = entry.stat(follow_symlinks=True)
+                entries.append(f"out:{entry.name}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}")
+    except OSError:
+        return None
+    if not entries:
+        return None
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
+
+
+def _write_stamp_atomic(stamp: Path, value: str) -> None:
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=stamp.parent, prefix="." + stamp.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(value + "\n")
+        os.replace(tmp, stamp)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def run(*, mode: str, schema: Path, bindings: Path, repo_root: Path, out: Path | None = None,
+        stamp: Path | None = None) -> list[str]:
     """--out writes and returns []; --check returns the problems (empty when the families generate cleanly)."""
+    pre_input_digest: str | None = None
+    if mode == "out" and stamp is not None:
+        if out is None:
+            raise ValueError("--out needs a folder")
+        pre_input_digest = _input_fingerprint(schema, bindings)
+        if pre_input_digest is not None:
+            out_digest = _output_fingerprint(out)
+            if out_digest is not None:
+                combined = f"{pre_input_digest}:{out_digest}"
+                try:
+                    if stamp.read_text(encoding="utf-8").strip() == combined:
+                        return []
+                except OSError:
+                    pass
+        stamp.unlink(missing_ok=True)
+
     loaded = load_bindings(bindings)
     files = render(load_ir(schema), loaded)
     if mode == "out":
@@ -160,6 +240,11 @@ def run(*, mode: str, schema: Path, bindings: Path, repo_root: Path, out: Path |
             raise ValueError("--out needs a folder")
         check_out_folder(out, Path(repo_root), loaded)
         write(flat(files), out)
+        if stamp is not None:
+            in_digest = pre_input_digest if pre_input_digest is not None else _input_fingerprint(schema, bindings)
+            out_digest = _output_fingerprint(out)
+            if in_digest is not None and out_digest is not None:
+                _write_stamp_atomic(stamp, f"{in_digest}:{out_digest}")
         return []
     if mode != "check":
         raise ValueError(f"unknown mode {mode!r}")
@@ -182,11 +267,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA)
     parser.add_argument("--bindings", type=Path, default=DEFAULT_BINDINGS)
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--stamp", type=Path, default=None,
+                        help="optional warm-build stamp file outside --out to skip unchanged prebuild runs")
     arguments = parser.parse_args(argv)
     chosen = "check" if arguments.check else "out"
     try:
         problems = run(mode=chosen, schema=arguments.schema, bindings=arguments.bindings,
-                       repo_root=arguments.repo_root, out=arguments.out)
+                       repo_root=arguments.repo_root, out=arguments.out, stamp=arguments.stamp)
     except (BindingError, ValidationError, ValueError, OSError) as error:
         print(f"Swift app codegen failed: {error}", file=sys.stderr)
         return 1

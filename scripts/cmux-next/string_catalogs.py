@@ -39,6 +39,7 @@ sees first):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -140,7 +141,95 @@ def directories(root: Path) -> list[Path]:
     return sorted(found)
 
 
-def build_target(target: Path, out: Path) -> list[Path]:
+def _target_input_fingerprint(target: Path) -> tuple[str, list[str]] | None:
+    lines = ["v1"]
+    try:
+        st = os.stat(__file__)
+        lines.append(f"script|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}")
+    except OSError:
+        return None
+    expected_tables: list[str] = []
+    seen_tables: set[str] = set()
+    for directory in sorted(p for p in target.rglob(f"*{SUFFIX}") if p.is_dir()):
+        table_name = table_of(directory).name
+        if table_name in seen_tables:
+            raise ValueError(f"{directory}: two directories make {table_name}")
+        seen_tables.add(table_name)
+        expected_tables.append(table_name)
+        rel_dir = directory.relative_to(target).as_posix()
+        lines.append(f"dir:{rel_dir}")
+        try:
+            with os.scandir(directory) as it:
+                for entry in sorted(it, key=lambda e: e.name):
+                    if not entry.name.endswith(ENTRY):
+                        continue
+                    if not entry.is_file(follow_symlinks=True):
+                        continue
+                    est = entry.stat(follow_symlinks=True)
+                    lines.append(f"entry:{rel_dir}/{entry.name}|{est.st_ino}|{est.st_size}|{est.st_mtime_ns}|{est.st_ctime_ns}")
+        except OSError:
+            return None
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(), expected_tables
+
+
+def _target_output_fingerprint(out: Path, expected_tables: list[str]) -> str | None:
+    if not expected_tables:
+        if not out.exists():
+            return "empty"
+        if not out.is_dir():
+            return None
+        try:
+            if any(p.name.endswith(ENTRY) for p in out.iterdir()):
+                return None
+        except OSError:
+            return None
+        return "empty"
+    if not out.is_dir():
+        return None
+    entries: list[str] = []
+    found_tables: list[str] = []
+    try:
+        with os.scandir(out) as it:
+            for entry in sorted(it, key=lambda e: e.name):
+                st = entry.stat(follow_symlinks=True)
+                entries.append(f"out:{entry.name}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}")
+                if entry.name.endswith(ENTRY):
+                    found_tables.append(entry.name)
+    except OSError:
+        return None
+    if sorted(found_tables) != sorted(expected_tables):
+        return None
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
+
+
+def _write_stamp_atomic(stamp: Path, value: str) -> None:
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=stamp.parent, prefix="." + stamp.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(value + "\n")
+        os.replace(tmp, stamp)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def build_target(target: Path, out: Path, stamp: Path | None = None) -> list[Path]:
+    pre: tuple[str, list[str]] | None = None
+    if stamp is not None:
+        pre = _target_input_fingerprint(target)
+        if pre is not None:
+            in_digest, expected_tables = pre
+            out_digest = _target_output_fingerprint(out, expected_tables)
+            if out_digest is not None:
+                combined = f"{in_digest}:{out_digest}"
+                try:
+                    if stamp.read_text(encoding="utf-8").strip() == combined:
+                        return [out / name for name in expected_tables]
+                except OSError:
+                    pass
+        stamp.unlink(missing_ok=True)
     made = []
     for directory in sorted(p for p in target.rglob(f"*{SUFFIX}") if p.is_dir()):
         table = out / table_of(directory).name
@@ -151,6 +240,13 @@ def build_target(target: Path, out: Path) -> list[Path]:
     for stale in out.glob(f"*{ENTRY}") if out.is_dir() else []:
         if stale not in made:
             stale.unlink()
+    if stamp is not None:
+        fp = pre if pre is not None else _target_input_fingerprint(target)
+        if fp is not None:
+            in_digest, expected_tables = fp
+            out_digest = _target_output_fingerprint(out, expected_tables)
+            if out_digest is not None:
+                _write_stamp_atomic(stamp, f"{in_digest}:{out_digest}")
     return made
 
 
@@ -256,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
     bt = sub.add_parser("build-target")
     bt.add_argument("target", type=Path)
     bt.add_argument("out", type=Path)
+    bt.add_argument("--stamp", type=Path, default=None,
+                    help="optional warm-build stamp file outside OUT to skip unchanged prebuild runs")
     c = sub.add_parser("cat")
     c.add_argument("dir", type=Path)
     s = sub.add_parser("split")
@@ -278,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "build":
             print(f"{args.out}: {'written' if build(args.dir, args.out) else 'unchanged'}")
         elif args.cmd == "build-target":
-            made = build_target(args.target, args.out)
+            made = build_target(args.target, args.out, stamp=args.stamp)
             print(f"{len(made)} string table(s) in {args.out}")
         elif args.cmd == "cat":
             sys.stdout.write(dumps(load(args.dir)))

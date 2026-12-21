@@ -136,7 +136,7 @@ class PickPython(unittest.TestCase):
         # plugin failure (bb23166636a: a codegen error read as "needs Python 3.10+").
         arguments = re.search(r"arguments: \[(.*?)\]", PLUGIN.read_text(), re.S)
         self.assertIsNotNone(arguments, f"no prebuild `arguments: [...]` in {PLUGIN}")
-        self.assertEqual(re.findall(r"(\w+)\.path\(", arguments.group(1)), ["pick", "script", "out"])
+        self.assertEqual(re.findall(r"(\w+)\.path\(", arguments.group(1)), ["pick", "script", "out", "stamp"])
 
     def test_no_python_fails_naming_the_fix(self):
         self.plant("/usr/local/bin/python3", "brew-3.9", supported=False)
