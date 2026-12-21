@@ -120,6 +120,17 @@ extension AppOnboardingServices {
         let firstContact = mode == .automatic && probe.ledger == "none"
         var outcome = ClassicMigrationOutcome(decision: probe.decision)
         if let error = probe.error { throw ClassicMigrationFailure.daemon(error) }
+        // A v2 patch can find an old Classic save even if no import ledger
+        // was ever written. Only resume unfinished work on that path. The
+        // manual import command stays available and owns its own consent.
+        if mode == .automatic, services.environment.resumeClassicImportOnly, probe.decision?.decision != "resume" {
+            if probe.decision?.skips != true { outcome.decision = .init(decision: "skip", reason: "in_use_before") }
+            return outcome
+        }
+        if probe.decision?.reason == "ledger_not_usable" {
+            // An unreadable or newer ledger is not a completed restore.
+            throw ClassicMigrationFailure.daemon("ledger_not_usable")
+        }
         if firstContact, firstWorkspace == nil, !probe.available {
             // Beside an existing NEXT workspace tree with nothing of classic's to bring, record only the save's identity.
             // A save that is there is asked about like on an empty tree (cmux-window-rules `classic_probe`): a baseline
@@ -170,14 +181,14 @@ extension AppOnboardingServices {
         }
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
-            observed: settingsError == nil ? probe.observed : nil, progress: progress)
+            settingsImported: settingsError == nil, observed: probe.observed, progress: progress)
         if let settingsError { throw settingsError }
         return restored
     }
 
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
                                           mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
-                                          observed: String?, progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
+                                          settingsImported: Bool, observed: String?, progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
         var outcome = ClassicMigrationOutcome(decision: reply.decision)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
@@ -187,6 +198,7 @@ extension AppOnboardingServices {
             return outcome
         }
         guard let plan = reply.plan, let source = reply.source else {
+            guard settingsImported else { return outcome }
             if reply.settingsOnly {
                 try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed)
                 outcome.summary.settingsOnly = true
@@ -203,6 +215,7 @@ extension AppOnboardingServices {
         outcome.summary.leftCloudVMs = !plan.cloudVMKeys.isEmpty
         outcome.summary.alreadyHere = plan.alreadyMigrated
         guard !plan.isEmpty else {
+            guard settingsImported else { return outcome }
             try await client.record(.finish(source: source, cloudVMKeys: plan.cloudVMKeys, appVersion: appVersion), observed: observed)
             return outcome
         }
@@ -266,7 +279,9 @@ extension AppOnboardingServices {
         let lastError = run.lastError, reveal = run.reveal, openedInFirstWindow = run.openedInFirstWindow
         // Leave a wholly or partially failed import in progress so the next launch/retry resumes only what failed.
         if outcome.opened.isEmpty, let lastError { throw lastError }
-        if outcome.failures.isEmpty { try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed) }
+        // A finished ledger with a source is final even without a file stamp.
+        // Keep the workspace IDs in progress so a settings retry reuses them.
+        if settingsImported, outcome.failures.isEmpty { try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed) }
         // Set within the run, so whoever awaits the run reads it.
         if mode == .automatic, !outcome.opened.isEmpty { owner.classicImportNotice = ClassicImportStrings.notice(outcome.summary) }
 
