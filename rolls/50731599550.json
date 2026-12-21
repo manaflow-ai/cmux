@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50731599550",
+  "recorded_at": "2026-12-21T05:07:17Z",
+  "reason": "cmux-tui 479f207c8d9b changes the image's cmux-tui (pinned b768eb4a51c2)",
+  "dry_run": false,
+  "cmux_tui": "479f207c8d9b5b5dfd61b75cbb4e0bb848cd4b0e",
+  "fixes": [
+    {
+      "sha": "479f207c8d9b5b5dfd61b75cbb4e0bb848cd4b0e",
+      "mergedAt": "2026-12-21T04:43:07Z",
+      "subject": "perf(rust): consolidate 153 app-ffi integration test binaries into 19 (5.6x faster clippy, 2.5x faster test build) (#87255)"
+    },
+    {
+      "sha": "04831613faa55f8fb1495653670f0236b31e3984",
+      "mergedAt": "2026-12-20T20:42:35-08:00",
+      "subject": "build(rust): trim default features and layer cmux-chat-index (wave 36) (#87430)"
+    },
+    {
+      "sha": "e33d5b42dea38d09f14fd333ad8d38287b81d0b5",
+      "mergedAt": "2026-12-20T20:41:13-08:00",
+      "subject": "fix(acpmux): remove flat max_lanes admission cap and measure CPU room from cpu_busy_pct (#87487)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T05:07:17Z",
+    "snapshot_id": "sh-0774f1ba331b4376bf85d86939d86d33",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50731599550): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "836f67ac5398ed0eb7265bce413bdbfb1d3d6333",
+    "image": "cloud-native-auto-479f207c-50731599550-1",
+    "revision": "ci-50731599550-1",
+    "at": "2026-12-21T05:07:17Z"
+  },
+  "rolled_back": false
+}
