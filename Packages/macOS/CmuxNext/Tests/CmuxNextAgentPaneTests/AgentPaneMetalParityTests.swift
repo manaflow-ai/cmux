@@ -37,7 +37,8 @@ struct AgentPaneMetalParityTests {
     /// Undo reads at the card's regular weight (`font: inherit`), as its title; the file glyph is 24 px.
     @Test func undoIsRegularAndTheEditIconIs24() throws {
         let records = AgentPaneMetalEditCardTests.editedTurn()
-        let head = try #require(Self.laid([try #require(records.items.first { $0.id == "edit-cedit-1" })]).first)
+        let card = try #require(records.items.first { $0.id == "edit-cedit-1" })
+        let head = try #require(Self.laid([card]).first)
         let undo = try #require(head.controls.first { $0.action == "undo" })
         let label = head.glyphs.filter { undo.rect.contains(CGPoint(x: CGFloat($0.x) + 1, y: CGFloat($0.y) - 4)) }
         let title = try #require(head.glyphs.first)
@@ -122,7 +123,8 @@ struct AgentPaneMetalParityTests {
         ]
         var records = AgentPaneMetalRecords(opened: ["crun-1"])
         _ = records.take(["seq": 3, "dir": "agent", "kind": "session_update", "msg": ["params": ["update": update]]])
-        let head = try #require(Self.laid([try #require(records.items.first { $0.id == "crun-1" })]).first)
+        let shell = try #require(records.items.first { $0.id == "crun-1" })
+        let head = try #require(Self.laid([shell]).first)
         let constant = try #require(Self.laid([TranscriptItem(id: "a1", role: .assistant, kind: .text,
                                                               string: "```rust\ntrue\n```\n")])
             .first { $0.text.contains("true") }?.glyphs.first).color

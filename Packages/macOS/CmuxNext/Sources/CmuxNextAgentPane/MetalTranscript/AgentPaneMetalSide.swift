@@ -278,12 +278,13 @@ final class AgentPaneMetalSide {
     /// The first frame at the reader's kept place, ms after the window showed.
     private(set) var firstAtPlace: Int?
 
-    /// Times the half showing nothing while a reader could see it (``AgentPaneMetalBlankClock``): covered, or a frame
-    /// that drew no row, on screen in a visible window, once its page drew.
+    /// Times the half showing nothing a reader sees (``AgentPaneMetalBlankClock``): covered, or no row drawn, on screen,
+    /// once the React half shows the chat (its page drew, or a relaunch's picture of it stands in).
     private func noteBlank() {
         let drew = view.surface.lastVisible.contains { !$0.block.glyphs.isEmpty || !$0.block.rects.isEmpty }
         let seen = view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor
-            && view.bounds.width >= AgentPaneMetalResize.minimum && pane?.model.hasPainted == true
+            && view.bounds.width >= AgentPaneMetalResize.minimum
+            && (pane?.model.hasPainted == true || pane?.ground.standsOverPicture == true)
         blank.note(blank: !cover.isHidden || !drew, seen: seen, why: {
             if !self.cover.isHidden { return "covered: " + self.steps.joined(separator: ", ") }
             let size = self.view.bounds.size, viewport = self.view.surface.viewport
