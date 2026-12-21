@@ -257,7 +257,10 @@ import GhosttyNextKit
         if link.kind == .commit, hint != nil { return nil }
         // A path or a hash is a link when it names a file or a commit, as the click's own
         // resolver says. Not known yet: no link now; the answer sends the pointer again.
-        guard link.kind == .web || view?.bridge.takeUnretainedValue().linkFilter.isLink(link.text) != false else { return nil }
+        // With no check (a host without a delegate) nothing says it does: no link.
+        if link.kind != .web {
+            guard let filter = view?.bridge.takeUnretainedValue().linkFilter, filter.hasCheck, filter.isLink(link.text) else { return nil }
+        }
         return link
     }
 

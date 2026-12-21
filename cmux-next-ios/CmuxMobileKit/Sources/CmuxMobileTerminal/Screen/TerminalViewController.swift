@@ -4723,7 +4723,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return shellTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
     }
 
-
     /// The link of any kind (a page, a file) that covers `cell` on the shell's rows: the cell's
     /// row and the rows a program may have broken the link across.
     private func shellTextLink(at cell: TerminalCellPoint) -> TerminalLink? {

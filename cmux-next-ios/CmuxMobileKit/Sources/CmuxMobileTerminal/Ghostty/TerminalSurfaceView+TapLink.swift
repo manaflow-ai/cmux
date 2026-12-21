@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension TerminalSurfaceView {
@@ -9,3 +10,4 @@ extension TerminalSurfaceView {
         hyperlinks(at: [cell]).lazy.compactMap(TerminalSelectionLink.hyperlinkURL).first
     }
 }
+#endif

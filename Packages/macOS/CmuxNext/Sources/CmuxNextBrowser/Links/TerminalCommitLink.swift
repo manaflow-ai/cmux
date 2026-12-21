@@ -84,16 +84,17 @@ public nonisolated struct TerminalCommitLink: Sendable {
                 var isDirectory: ObjCBool = false
                 if fileManager.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) {
                     if isDirectory.boolValue {
-                        git = dotGit
+                        git = URL(fileURLWithPath: dotGit.path, isDirectory: true)
                     } else {
                         guard let text = try? String(contentsOf: dotGit, encoding: .utf8),
                               let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix("gitdir:") else { return nil }
                         let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
-                        git = URL(fileURLWithPath: target, relativeTo: folder).standardizedFileURL
+                        git = URL(fileURLWithPath: target, isDirectory: true, relativeTo: folder).standardizedFileURL
                     }
                     common = git
                     if let shared = try? String(contentsOf: git.appendingPathComponent("commondir"), encoding: .utf8) {
-                        common = URL(fileURLWithPath: shared.trimmingCharacters(in: .whitespacesAndNewlines), relativeTo: git).standardizedFileURL
+                        common = URL(fileURLWithPath: shared.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true,
+                                     relativeTo: git).standardizedFileURL
                     }
                     return
                 }
@@ -126,10 +127,10 @@ public nonisolated struct TerminalCommitLink: Sendable {
         /// The one full object name starting with `prefix`, from the loose objects and the pack
         /// indexes (and their alternates); nil for none or more than one.
         func object(_ prefix: String, fileManager: FileManager) -> String? {
-            var stores = [common.appendingPathComponent("objects")]
+            var stores = [common.appendingPathComponent("objects", isDirectory: true)]
             if let alternates = try? String(contentsOf: stores[0].appendingPathComponent("info/alternates"), encoding: .utf8) {
                 stores += alternates.split(whereSeparator: \.isNewline).prefix(8).map {
-                    URL(fileURLWithPath: String($0), relativeTo: stores[0]).standardizedFileURL
+                    URL(fileURLWithPath: String($0), isDirectory: true, relativeTo: stores[0]).standardizedFileURL
                 }
             }
             var found = Set<String>()

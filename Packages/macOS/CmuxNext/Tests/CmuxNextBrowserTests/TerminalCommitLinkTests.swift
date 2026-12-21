@@ -20,7 +20,16 @@ import Testing
             if let remote { try Self.git(["remote", "add", "origin", remote], in: root) }
             try Self.git(["add", "-A"], in: root)
             try Self.git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one"], in: root)
-            head = try Self.git(["rev-parse", "HEAD"], in: root)
+            var head = try Self.git(["rev-parse", "HEAD"], in: root)
+            // A hash whose 7-character prefix is all digits reads as a number, not a hash: reword
+            // until it has a letter (the dates are fixed, so this is the same every run).
+            var round = 0
+            while !TerminalCommitLink.isHash(String(head.prefix(7))) {
+                round += 1
+                try Self.git(["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--amend", "-qm", "one \(round)"], in: root)
+                head = try Self.git(["rev-parse", "HEAD"], in: root)
+            }
+            self.head = head
         }
 
         @discardableResult
@@ -28,7 +37,8 @@ import Testing
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
             process.arguments = ["-C", folder.path] + arguments
-            process.environment = ["PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "HOME": folder.path]
+            process.environment = ["PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "HOME": folder.path,
+                                   "GIT_AUTHOR_DATE": "2026-12-21T12:00:00Z", "GIT_COMMITTER_DATE": "2026-12-21T12:00:00Z"]
             let out = Pipe()
             process.standardOutput = out
             process.standardError = FileHandle.nullDevice
