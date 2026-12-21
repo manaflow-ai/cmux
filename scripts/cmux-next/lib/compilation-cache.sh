@@ -91,11 +91,38 @@ cmux_next_cas_fresh_tree() {
   return "$left"
 }
 
-# The xcodebuild settings that turn the cache on.
+# The xcodebuild settings that turn the cache on, unified with
+# scripts/ci/fleet-compilation-cache.sh (prefix mapping, diagnostic remarks,
+# and Xcode 27.2 batch-mode crash guard).
+# Usage: cmux_next_cas_settings [derived-data] [repo-root]
 cmux_next_cas_settings() {
-  local limit
-  limit="$(cmux_next_cas_limit_bytes "${1:-}")"
-  printf '%s\n' COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_LIMIT_SIZE=$limit"
+  local dd="${1:-}" repo="${2:-}" limit
+  limit="$(cmux_next_cas_limit_bytes "$dd")"
+  printf '%s\n' \
+    COMPILATION_CACHE_ENABLE_CACHING=YES \
+    "COMPILATION_CACHE_LIMIT_SIZE=$limit" \
+    SWIFT_ENABLE_PREFIX_MAPPING=YES \
+    CLANG_ENABLE_PREFIX_MAPPING=YES \
+    SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+    CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+    COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES \
+    'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))' \
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES
+  local maps=() p
+  if [[ -n "$repo" ]]; then
+    p="${repo%/}"
+    case "$p" in *[[:space:]]*) ;; /?*) maps+=("$p=/^repo") ;; esac
+  fi
+  if [[ -n "$dd" ]]; then
+    p="${dd%/}"
+    case "$p" in *[[:space:]]*) ;; /?*) maps+=("$p=/^dd") ;; esac
+  fi
+  if (( ${#maps[@]} > 0 )); then
+    printf '%s\n' \
+      "SWIFT_OTHER_PREFIX_MAPPINGS=${maps[*]}" \
+      "CLANG_OTHER_PREFIX_MAPPINGS=${maps[*]}"
+  fi
 }
 
 # Whether a failed build's log shows the cache itself failing (not the code).
