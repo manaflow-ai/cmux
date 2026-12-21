@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check Find against a real Chromium tab in an isolated, running tagged DEBUG app.
 
-    python3 scripts/cmux-next/browser-find-live.py --tag TAG
+    python3 scripts/cmux-next/browser-find-live.py --tag TAG [--app PATH]
 
 Uses only the app's debug socket. Opens a loopback page and checks the actual
 match positions, independent of the counter in the find bar.
@@ -9,11 +9,13 @@ match positions, independent of the counter in the find bar.
 
 import argparse
 from http.server import BaseHTTPRequestHandler
+import os
 import re
 from socketserver import TCPServer
 import threading
 
 from bench_debug_rpc import debug_rpc
+import build_names
 from state_wait import wait_until
 
 
@@ -33,9 +35,22 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
 
-def check(tag, url):
+def control_socket(tag, app):
+    """The tagged app's control socket as its own identity names it (build_names): the app at
+    `app` when given, else the reload build of `tag`; its state folder first, then its link."""
+    home = os.path.expanduser("~")
+    if app:
+        name = build_names.of_app(app, home)["socket"]
+    else:
+        bundle_id = build_names.DEV_PREFIX + "." + re.sub(r"[^a-z0-9]+", ".", tag.lower()).strip(".")  # reload.sh's id
+        name = build_names.names(bundle_id, tag, home)["socket"]
+    paths = build_names.socket_paths(name, home)
+    return next((path for path in paths if os.path.exists(path)), paths[-1])
+
+
+def check(socket_path, url):
     def call(method, **params):
-        result = debug_rpc(f"/tmp/cmux-debug-{tag}.sock", method, params, timeout=20)
+        result = debug_rpc(socket_path, method, params, timeout=20)
         if "error" in result:
             raise RuntimeError(result["error"])
         return result
@@ -94,12 +109,13 @@ def check(tag, url):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--app", help="the tagged app bundle (default: the reload build of --tag)")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.tag):
         parser.error("provide an isolated dev build tag")
     with TCPServer(("127.0.0.1", 0), Fixture) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            check(args.tag, f"http://127.0.0.1:{server.server_address[1]}/")
+            check(control_socket(args.tag, args.app), f"http://127.0.0.1:{server.server_address[1]}/")
         finally:
             server.shutdown()
