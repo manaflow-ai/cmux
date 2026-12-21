@@ -655,5 +655,31 @@ class FleetCacheTests(unittest.TestCase):
             self.assertIn(expected, script)
 
 
+    def test_cas_other_prefix_mappings_gated_on_xcode_27(self):
+        """Xcode 26.6 breaks appintentsmetadataprocessor on *_OTHER_PREFIX_MAPPINGS;
+        lib/compilation-cache.sh must omit them on Xcode 26.6 and emit them on Xcode 27+."""
+        lib = ROOT / "scripts/cmux-next/lib/compilation-cache.sh"
+        def run_for_xcode(ver: str) -> str:
+            app = self.root / f"Xcode_{ver}.app" / "Contents"
+            dev = app / "Developer"
+            dev.mkdir(parents=True, exist_ok=True)
+            (app / "version.plist").write_text(
+                f"<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>{ver}</string>\n</dict>\n</plist>\n"
+            )
+            return subprocess.check_output(
+                ["bash", "-euo", "pipefail", "-c",
+                 f'source "{lib}"; cmux_next_cas_settings /tmp/dd /tmp/repo'],
+                env={"PATH": "/usr/bin:/bin", "DEVELOPER_DIR": str(dev)},
+                text=True,
+            )
+        out26 = run_for_xcode("26.6")
+        self.assertNotIn("SWIFT_OTHER_PREFIX_MAPPINGS=", out26)
+        self.assertNotIn("CLANG_OTHER_PREFIX_MAPPINGS=", out26)
+        self.assertIn("SWIFT_ENABLE_PREFIX_MAPPING=YES", out26)
+        out27 = run_for_xcode("27.2")
+        self.assertIn("SWIFT_OTHER_PREFIX_MAPPINGS=/tmp/repo=/^repo /tmp/dd=/^dd", out27)
+        self.assertIn("CLANG_OTHER_PREFIX_MAPPINGS=/tmp/repo=/^repo /tmp/dd=/^dd", out27)
+
+
 if __name__ == "__main__":
     unittest.main()
