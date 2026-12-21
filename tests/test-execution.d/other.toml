@@ -1388,11 +1388,6 @@ path = "tests/test_reuse_release_product.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_reveal_winsize.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_reveal_winsize.py"
-
-[[test]]
 path = "tests/test_review_fabric.py"
 lane = "linux-guard"
 

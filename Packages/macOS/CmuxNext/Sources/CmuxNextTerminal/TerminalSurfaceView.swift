@@ -536,7 +536,7 @@ public final class TerminalSurfaceView: NSView {
             return true
         }
         gridGoes(report)
-        sendGrid(report, force: forceReport, live: coalescedLive, justShown: justShown, revealed: revealEarlyGrid, replacingAhead: replacingAhead)
+        gridReports.send(report, force: forceReport, live: coalescedLive, justShown: justShown, revealed: revealEarlyGrid, replacingAhead: replacingAhead)
         return true
     }
 

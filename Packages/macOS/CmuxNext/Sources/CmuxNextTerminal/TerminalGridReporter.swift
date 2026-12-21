@@ -11,7 +11,7 @@ import GhosttyNextKit
 /// frame waits for no redraw: it shows with its bounds as soon as Ghostty drew it (``TerminalFramePresenter``).
 @MainActor
 final class TerminalGridReporter {
-    private weak var view: TerminalSurfaceView?
+    private(set) weak var view: TerminalSurfaceView?
     /// Its window ends at the next refresh of the view's window (T-KEYS B3: that window's presenter ticks it; RESIZE P0 6:
     /// not at 25 ms); its timer stays the backstop.
     private(set) lazy var coalescer = TerminalGridReportCoalescer(clock: clock, ticks: { [weak self] in
