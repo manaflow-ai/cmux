@@ -1640,7 +1640,7 @@ jobs:
             cmux-next-ios/rust -> target/cmux-mobile-host-app
           shared-key: nightly-next-rust-helpers-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'Native/OptChat/optchat-chief/Cargo.lock', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           cache-all-crates: true
-          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/') }}
       - &x18
         name: Fetch the resolved cmux-tui tree companions
         if: &fetch-tree-companions (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
@@ -5612,7 +5612,10 @@ jobs:
           filter: blob:none
           ref: ${{ github.sha }}
           path: .publish-tooling
-          sparse-checkout: scripts
+          sparse-checkout: |
+            /scripts/
+            /.xcode-version
+          sparse-checkout-cone-mode: false
       - *wait-through-github-api-rate-l-2
       - name: Select Xcode
         run: ./.publish-tooling/scripts/select-ci-xcode.sh
@@ -7595,7 +7598,9 @@ jobs:
           path: .nightly-next-deltas
           filter: blob:none
           sparse-checkout: |
-            scripts
+            /scripts/
+            /.xcode-version
+          sparse-checkout-cone-mode: false
       - &nd-tooling
         name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
