@@ -879,18 +879,15 @@ final class TabZoomStressUITests: XCTestCase {
         if !sent { print("TABZOOM_BENCH_NOTE the pinch was not sent") }
     }
 
-    /// A left fling on a card (swipe to close).
+    /// A left fling on a card (swipe to close): XCTest's own press-and-drag, 260 pt at 1,600 pt/s.
+    /// The synthesized path this replaced (its last move and its lift at one time) closed no card
+    /// in any repetition ("no log row", 2026-12-21).
     @MainActor
     private func swipeLeft(_ point: CGPoint) {
-        guard let kit = AzizFlings.Kit(), let record = kit.record(), let path = kit.path(at: point, offset: AzizFlings.lead) else { return }
-        let steps = 12
-        for step in 1...steps {
-            let f = CGFloat(step) / CGFloat(steps)
-            kit.move(path, to: CGPoint(x: point.x - 240 * f, y: point.y), at: AzizFlings.lead + 0.12 * Double(f))
-        }
-        kit.lift(path, at: AzizFlings.lead + 0.12)
-        kit.add(path, to: record)
-        _ = kit.synthesize(record)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: point.x, dy: point.y))
+        let end = origin.withOffset(CGVector(dx: point.x - 260, dy: point.y))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(1600), thenHoldForDuration: 0)
     }
 
     /// Flings the grid up (deeper) `flings` times and lets it rest.
