@@ -182,6 +182,7 @@ if [ "$sync_in_place" = true ]; then
   if [ "${CMUX_CI_CANONICAL_VERIFY_CONTENT:-}" = 1 ]; then sync_args+=(--verify-content); fi
   if [ "${CMUX_CI_CANONICAL_KEEP_IDENTICAL_TIMES:-}" = 1 ]; then sync_args+=(--keep-identical-times); fi
   for name in ${CMUX_CI_CANONICAL_KEEP:-}; do sync_args+=(--keep "$name"); done
+  for rel in ${CMUX_CI_CANONICAL_EXCLUDE:-}; do sync_args+=(--exclude "$rel"); done
   if [ "$move_packages" = true ]; then sync_args+=(--keep .ci-source-packages); fi
   if python3 "$here/sync_tree.py" "$workspace" "$src" ${sync_args[@]+"${sync_args[@]}"}; then
     synced=true

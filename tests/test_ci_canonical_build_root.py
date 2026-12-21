@@ -438,6 +438,56 @@ class CanonicalRootMaterializationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "src" / "sub" / "keep.txt").read_text(), "KEEP")
 
+    def test_excluded_nested_trees_are_skipped_and_pruned_from_destination(self):
+        # Background builds write into cmux-tui/target while sync_tree runs; excluding it avoids walking tens of
+        # thousands of transient .rcgu.o files and removes any stale copy left by an earlier whole-tree fallback.
+        target = self.workspace / "cmux-tui" / "target" / "client-app" / "release" / "deps"
+        target.mkdir(parents=True)
+        (target / "cmux.rcgu.o").write_text("transient")
+        (self.workspace / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n")
+        nm = self.workspace / "webviews" / "node_modules" / "pkg"
+        nm.mkdir(parents=True)
+        (nm / "index.js").write_text("module.exports = 1\n")
+        (self.workspace / "webviews" / "package.json").write_text("{}\n")
+        stale = self.root / "src" / "cmux-tui" / "target" / "stale.o"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("stale")
+        env = {
+            "CMUX_CI_CANONICAL_SYNC": "1",
+            "CMUX_CI_CANONICAL_EXCLUDE": "cmux-tui/target webviews/node_modules",
+        }
+        result = self.run_script(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sync_tree:", result.stderr)
+        self.assertNotIn("in-place sync failed", result.stderr)
+        src = self.root / "src"
+        self.assertEqual((src / "cmux-tui" / "Cargo.toml").read_text(), "[workspace]\n")
+        self.assertEqual((src / "webviews" / "package.json").read_text(), "{}\n")
+        self.assertFalse((src / "cmux-tui" / "target").exists())
+        self.assertFalse((src / "webviews" / "node_modules").exists())
+
+    def test_sync_tree_skips_source_file_that_vanishes_mid_walk(self):
+        # A concurrent background process removing an ephemeral file in SOURCE must not abort sync_tree.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_tree_mod", ROOT / "scripts/ci/sync_tree.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        vanishing = self.workspace / "sub" / "ephemeral.o"
+        vanishing.write_text("temp")
+        real_copy = mod.copy_file
+        def copy_and_vanish(src_path, dst_path, entry_stat, counts, now=False):
+            if src_path.endswith("ephemeral.o"):
+                os.unlink(src_path)
+            return real_copy(src_path, dst_path, entry_stat, counts, now=now)
+        mod.copy_file = copy_and_vanish
+        try:
+            counts = mod.sync_tree(self.workspace, self.root / "src", identical_times=True)
+        finally:
+            mod.copy_file = real_copy
+        self.assertEqual(counts.vanished, 1)
+        self.assertEqual((self.root / "src" / "sub" / "keep.txt").read_text(), "keep")
+        self.assertFalse((self.root / "src" / "sub" / "ephemeral.o").exists())
+
     def test_it_refuses_inputs_that_would_produce_a_wrong_build(self):
         cases = {
             "root inside the workspace": {"root": self.workspace / "inner"},

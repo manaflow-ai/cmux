@@ -699,6 +699,25 @@ class HostBuildRoot(unittest.TestCase):
         self.assertGreaterEqual(edited.stat().st_mtime_ns, before - 2_000_000_000)
         self.assertIn('kept=yes', out)
 
+    def test_the_host_root_excludes_background_rust_target_and_node_modules(self):
+        self.build('1')
+        unchanged = self.host / 'src/Package.resolved'
+        os.utime(unchanged, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        inode = unchanged.stat().st_ino
+        rcgu = self.slots['2'] / 'cmux-tui/target/client-app/release/deps/cmux.rcgu.o'
+        rcgu.parent.mkdir(parents=True, exist_ok=True)
+        rcgu.write_text('obj')
+        nm = self.slots['2'] / 'webviews/node_modules/pkg/index.js'
+        nm.parent.mkdir(parents=True, exist_ok=True)
+        nm.write_text('js')
+        out = self.build('2')
+        self.assertNotIn('in-place sync failed', out)
+        self.assertIn('identical kept with their times', out)
+        self.assertEqual(unchanged.stat().st_mtime_ns, 1_600_000_000_000_000_000)
+        self.assertEqual(unchanged.stat().st_ino, inode)
+        self.assertFalse((self.host / 'src/cmux-tui/target').exists())
+        self.assertFalse((self.host / 'src/webviews/node_modules').exists())
+
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
         self.commit({'cmux.xcodeproj/project.pbxproj': '// targets\n'})

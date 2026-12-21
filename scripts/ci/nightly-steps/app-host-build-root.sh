@@ -88,7 +88,12 @@ nightly_host_root_take() {
   # swift-driver's explicit-module planning found each dependency module older than its inputs ("will be re-built",
   # 3,012 remarks in job 153873915068) and planned again: SwiftDriver tasks summed 1,170-1,346 s on an incremental
   # build against 404 s on a full one. A file whose bytes match keeps its time; a changed one gets the current time.
+  # Exclude background build output trees (cmux-tui/target is actively written by the parallel cmux-tui-client
+  # cargo build, and webviews/node_modules is unused after web bundles are installed into Resources). Walking
+  # cmux-tui/target cost 72.5 s and crashed sync_tree on a disappearing .rcgu.o file (nightly run 50228347142),
+  # falling back to a 107 s whole-tree copy that wiped out --keep-identical-times across all 158 Swift modules.
   if env -u GITHUB_ENV CMUX_CI_CANONICAL_ROOT="$root" CMUX_CI_CANONICAL_KEEP=".spm-cache build-universal" \
+    CMUX_CI_CANONICAL_EXCLUDE="cmux-tui/target webviews/node_modules" \
     CMUX_CI_CANONICAL_SYNC=1 CMUX_CI_CANONICAL_KEEP_IDENTICAL_TIMES=1 \
     scripts/ci/canonical-build-root.sh "$workspace" >&2 \
     && [[ "$(git -C "$root/src" rev-parse HEAD 2>/dev/null)" == "$head" ]] \
