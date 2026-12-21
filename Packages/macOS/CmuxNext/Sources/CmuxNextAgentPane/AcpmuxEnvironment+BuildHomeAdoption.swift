@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 import os
@@ -40,7 +41,9 @@ nonisolated enum BuildHomeAdoption {
     // task-owner: the process; one adoption per launch, every caller awaits this one run
     static let run: Task<Void, Never> = Task.detached(priority: .userInitiated) {
         let environment = ProcessInfo.processInfo.environment
-        guard applies(bundleID: Bundle.main.bundleIdentifier, environment: environment) else { return }
+        let userHome = FileManager.default.homeDirectoryForCurrentUser
+        guard applies(bundleID: Bundle.main.bundleIdentifier, environment: environment)
+            || sharesAppSession(bundleID: Bundle.main.bundleIdentifier, userHome: userHome) else { return }
         guard let cli = Bundle.main.resourceURL?.appendingPathComponent("bin/cmux"),
               FileManager.default.isExecutableFile(atPath: cli.path) else {
             logger.error("adoption skipped: no bundled cmux CLI")
@@ -48,7 +51,7 @@ nonisolated enum BuildHomeAdoption {
         }
         var variables = environment
         // The CLI resolves both homes from HOME, as the app does from its home folder.
-        variables["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
+        variables["HOME"] = userHome.path
         await adopt(cli: cli, environment: variables)
     }
 
@@ -63,6 +66,24 @@ nonisolated enum BuildHomeAdoption {
         }
         #endif
         return bundleID == nextBundleID
+    }
+
+    static let releaseBundleID = "com.cmuxterm.app"
+
+    /// Whether this build's app daemon runs the shared `cmux-app` session (release always; an untagged NIGHTLY, RC or
+    /// staging build once it adopted it, `LegacyChannelSession`'s marker): the CLI then copies the chats that
+    /// session's restored tabs name from the other builds' acpmux homes into this build's (cmux-tui
+    /// `build_adopt/shared_session.rs`). Before it did, an update to 2.0.0 restored chat tabs bound to sessions the
+    /// release home never held, and each showed nothing.
+    static func sharesAppSession(bundleID: String?, userHome: URL) -> Bool {
+        guard let bundleID else { return false }
+        if bundleID == releaseBundleID { return true }
+        guard let channel = ["nightly", "rc", "staging"].first(where: { bundleID == "com.cmuxterm.app.\($0)" }) else { return false }
+        let support = userHome.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return ["cmux-next", "cmux"].contains { folder in
+            FileManager.checked.fileExists(atPath: support
+                .appendingPathComponent("\(folder)/tags/\(channel)/legacy-session-adopted").path)
+        }
     }
 
     /// Runs `cli __adopt-build-homes` and logs each line it prints.

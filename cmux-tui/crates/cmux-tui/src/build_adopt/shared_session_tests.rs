@@ -1,0 +1,41 @@
+use super::*;
+
+#[test]
+fn chat_sessions_take_this_macs_tabs_only() {
+    let snapshot = serde_json::json!({"tree": {"workspaces": [{"screens": [{"panes": [{"tabs": [
+        {"kind": "conversation", "conversation": {"agent_session":
+            {"host": "install:mac", "session": "s-local", "harness": "claude"}}},
+        {"kind": "conversation", "agent_session": {"session": "s-no-host"}},
+        {"kind": "conversation", "agent_session": {"host": "chief:home", "session": "s-chief"}},
+        {"kind": "conversation", "agent_session": {"host": "huge-blue", "session": "s-peer"}},
+        {"kind": "conversation", "agent_session": {"host": "install:mac", "session": null}},
+        {"kind": "conversation", "agent_session": {"host": "install:mac", "session": "../escape"}},
+        {"kind": "conversation", "agent_session": {"host": "install:mac", "session": ".hidden"}},
+        {"kind": "conversation", "agent_session": {"host": "install:mac", "session": "s-local"}},
+    ]}]}]}]}});
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    assert_eq!(chat_sessions(&bytes), vec!["s-local".to_owned(), "s-no-host".to_owned()]);
+    assert!(chat_sessions(b"not json").is_empty());
+}
+
+#[test]
+fn release_and_adopted_channels_share_the_session() {
+    let home = std::env::temp_dir()
+        .join(format!("cmux-shared-session-unit-{}", super::super::random_hex(6)));
+    let release = BuildIdentity::new(Some("com.cmuxterm.app"), None);
+    let rc = BuildIdentity::new(Some("com.cmuxterm.app.rc"), None);
+    let dev = BuildIdentity::new(Some("com.cmuxterm.app.debug.my-tag"), None);
+    assert!(applies(&release, &home));
+    assert!(!applies(&rc, &home), "an RC that never adopted the old session runs its own");
+    assert!(!applies(&dev, &home));
+    let marker = rc.legacy_session_marker(&home).unwrap();
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "").unwrap();
+    assert!(applies(&rc, &home));
+    let own = release.acpmux_home(&home);
+    let sources = source_homes(&home, &own);
+    assert!(sources.contains(&home.join(".acpmux")));
+    assert!(sources.contains(&home.join(".acpmux/builds/com.cmuxterm.app.rc")));
+    assert!(!sources.contains(&own));
+    let _ = std::fs::remove_dir_all(&home);
+}

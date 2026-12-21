@@ -216,7 +216,11 @@ fn is_real_dir(path: &Path) -> bool {
 /// Stops the daemon of `home` if one runs (through its own socket, agents
 /// kept) and holds its daemon lock. Without `exe` (the CLI) a running
 /// daemon defers the adoption.
-fn quiesce(home: &Path, exe: Option<&Path>, steps: &mut Steps) -> Result<Vec<File>, String> {
+pub(super) fn quiesce(
+    home: &Path,
+    exe: Option<&Path>,
+    steps: &mut Steps,
+) -> Result<Vec<File>, String> {
     let daemon_lock = home.join("daemon.lock");
     if super::held(&daemon_lock) {
         let Some(exe) = exe else {
