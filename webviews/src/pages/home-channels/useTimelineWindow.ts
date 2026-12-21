@@ -9,15 +9,7 @@
 // the row at the top of the viewport keeps its place when rows above it change height or older
 // messages are prepended. A `focus` row (a message a link opened) is scrolled to the middle once,
 // after layout, and the reader stops following the bottom.
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 const NEAR_BOTTOM_PX = 48;
 const OVERSCAN_PX = 800;

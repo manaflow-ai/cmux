@@ -124,7 +124,7 @@ import { useListLayoutWatch } from "./useListLayoutWatch";
 import { useListOpenHold } from "./useListOpenHold";
 import { useListFind, useListReveal } from "./useListReveal";
 import { useCopyDock, useTrayToggle } from "./useListStack";
-import { useClearTop, useListBox, useListDock, useRetryTarget, useQueued } from "./useListView";
+import { useClearTop, useListBox, useListDock, useQueued, useRetryTarget } from "./useListView";
 import { TAIL_ROOM_QUIET_MS } from "./listTailRoom";
 import { playRoomGiven } from "./useListTailRoom";
 import {
