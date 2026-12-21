@@ -41,19 +41,31 @@ public nonisolated struct TerminalCommitLink: Sendable {
     }
 
     /// The web page of a remote URL as `git` stores it: `git@github.com:o/r.git`,
-    /// `ssh://git@github.com/o/r`, `https://user:token@github.com/o/r.git`. Nil for a local
-    /// path or a remote with no owner and name.
+    /// `ssh://git@github.com/o/r`, `https://user:token@github.com/o/r.git`. An `http(s)` remote
+    /// keeps its scheme and port (`https://git.example.com:8443/o/r`); an SSH or Git remote's port
+    /// is its transport's, so its page is plain `https`. Nil for a local path or a remote with no
+    /// owner and name.
     public static func webBase(remote: String) -> URL? {
         var text = remote.trimmingCharacters(in: .whitespaces)
         var host: String, path: String
-        if let scheme = text.range(of: "://") {
-            guard ["https", "http", "ssh", "git", "git+ssh", "ssh+git"].contains(text[..<scheme.lowerBound].lowercased()) else { return nil }
-            text = String(text[scheme.upperBound...])
+        var scheme = "https", port = ""
+        if let separator = text.range(of: "://") {
+            let given = text[..<separator.lowerBound].lowercased()
+            guard ["https", "http", "ssh", "git", "git+ssh", "ssh+git"].contains(given) else { return nil }
+            text = String(text[separator.upperBound...])
             guard let slash = text.firstIndex(of: "/") else { return nil }
             host = String(text[..<slash])
             path = String(text[text.index(after: slash)...])
             if let at = host.lastIndex(of: "@") { host = String(host[host.index(after: at)...]) }
-            if let colon = host.lastIndex(of: ":") { host = String(host[..<colon]) }
+            if let colon = host.lastIndex(of: ":") {
+                let number = host[host.index(after: colon)...]
+                if given == "https" || given == "http" {
+                    guard !number.isEmpty, number.count <= 5, number.allSatisfy(\.isASCII), number.allSatisfy(\.isNumber) else { return nil }
+                    port = ":" + number
+                }
+                host = String(host[..<colon])
+            }
+            if given == "http" { scheme = "http" }
         } else if let colon = text.firstIndex(of: ":"), !text[..<colon].contains("/") {
             // scp form: [user@]host:owner/repo
             host = String(text[..<colon])
@@ -67,7 +79,7 @@ public nonisolated struct TerminalCommitLink: Sendable {
         let parts = path.split(separator: "/")
         guard !host.isEmpty, host.contains("."), parts.count >= 2,
               (host + path).allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._~/".contains($0)) }) else { return nil }
-        return URL(string: "https://\(host.lowercased())/\(parts.joined(separator: "/"))")
+        return URL(string: "\(scheme)://\(host.lowercased())\(port)/\(parts.joined(separator: "/"))")
     }
 
     /// A repository's git folders: `git` (this worktree's) and `common` (objects, config).
@@ -117,11 +129,27 @@ public nonisolated struct TerminalCommitLink: Sendable {
                         ? String(line.dropFirst("[remote \"".count).dropLast(2)) : nil
                 } else if let section, let equals = line.firstIndex(of: "="),
                           line[..<equals].trimmingCharacters(in: .whitespaces).lowercased() == "url" {
-                    remotes.append((section, line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)))
+                    remotes.append((section, Self.configValue(line[line.index(after: equals)...])))
                 }
             }
             let ordered = remotes.filter { $0.name == "origin" } + remotes.filter { $0.name != "origin" }
             return ordered.lazy.compactMap { TerminalCommitLink.webBase(remote: $0.url) }.first
+        }
+
+        /// A `git config` value as `git` reads it: double quotes removed (with `\"` and `\\`
+        /// inside them), and a `#` or `;` outside quotes starting a comment.
+        static func configValue(_ raw: Substring) -> String {
+            var value = "", quoted = false, escaped = false
+            for character in raw.trimmingCharacters(in: .whitespaces) {
+                if escaped { value.append(character); escaped = false; continue }
+                switch character {
+                case "\\": escaped = true
+                case "\"": quoted.toggle()
+                case "#" where !quoted, ";" where !quoted: return value.trimmingCharacters(in: .whitespaces)
+                default: value.append(character)
+                }
+            }
+            return value.trimmingCharacters(in: .whitespaces)
         }
 
         /// The one full object name starting with `prefix`, from the loose objects and the pack
@@ -162,6 +190,14 @@ public nonisolated struct TerminalCommitLink: Sendable {
             self.data = data
             count = Int(Self.uint32(data, at: 8 + 255 * 4))
             guard data.count >= 8 + 1024 + count * 20 else { return nil }
+            // Every bucket's end within the names, never before the last one's: a damaged index
+            // would otherwise send the search past the end of the file.
+            var previous = 0
+            for bucket in 0..<256 {
+                let end = Int(Self.uint32(data, at: 8 + bucket * 4))
+                guard end >= previous, end <= count else { return nil }
+                previous = end
+            }
         }
 
         /// Up to `limit` names that start with the hex `prefix`.
@@ -196,9 +232,17 @@ public nonisolated struct TerminalCommitLink: Sendable {
             return 0
         }
 
+        private static let hexDigits = Array("0123456789abcdef".utf8)
+
         private func name(_ index: Int) -> String {
             let base = data.startIndex + 8 + 1024 + index * 20
-            return data[base..<base + 20].map { String(format: "%02x", $0) }.joined()
+            return String(unsafeUninitializedCapacity: 40) { buffer in
+                for (offset, byte) in data[base..<base + 20].enumerated() {
+                    buffer[offset * 2] = Self.hexDigits[Int(byte >> 4)]
+                    buffer[offset * 2 + 1] = Self.hexDigits[Int(byte & 0x0F)]
+                }
+                return 40
+            }
         }
 
         private static func uint32(_ data: Data, at offset: Int) -> UInt32 {

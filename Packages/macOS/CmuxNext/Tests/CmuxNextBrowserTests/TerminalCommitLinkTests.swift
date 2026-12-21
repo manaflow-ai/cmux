@@ -105,6 +105,10 @@ import Testing
             ("https://github.com/o/r", "https://github.com/o/r"),
             ("https://x-access-token:secret@github.com/o/r.git/", "https://github.com/o/r"),
             ("ssh://git@bitbucket.org:22/o/r.git", "https://bitbucket.org/o/r"),
+            // A web remote keeps its scheme and port; an SSH port is the transport's.
+            ("https://git.example.com:8443/team/repo.git", "https://git.example.com:8443/team/repo"),
+            ("http://git.lan:3000/team/repo", "http://git.lan:3000/team/repo"),
+            ("https://git.example.com:/team/repo", nil),
             ("/Users/me/repos/r.git", nil),
             ("file:///Users/me/r.git", nil),
             ("github.com:r", nil),
@@ -113,5 +117,42 @@ import Testing
             #expect(TerminalCommitLink.webBase(remote: remote)?.absoluteString == base, "\(remote)")
         }
         #expect(TerminalCommitLink.commitPath(host: "bitbucket.org") == "/commits/")
+    }
+
+    /// `git` reads a quoted value and drops a comment after it: so does the link.
+    @Test func aQuotedRemoteWithACommentStillLinks() throws {
+        let repo = try Repo(remote: nil)
+        defer { repo.remove() }
+        let config = repo.root.appendingPathComponent(".git/config")
+        let text = try String(contentsOf: config, encoding: .utf8)
+            + "[remote \"origin\"]\n\turl = \"https://github.com/o/r#1.git\" # the fork\n"
+        try text.write(to: config, atomically: true, encoding: .utf8)
+        #expect(try Repo.git(["config", "remote.origin.url"], in: repo.root) == "https://github.com/o/r#1.git")
+        let url = TerminalCommitLink().url(for: String(repo.head.prefix(7)), cwd: repo.root.path)
+        // `#` is no repository name character: the quoted value is read whole, then refused.
+        #expect(url == nil)
+        let plain = try String(contentsOf: config, encoding: .utf8)
+            .replacingOccurrences(of: "\"https://github.com/o/r#1.git\" # the fork", with: "\"https://github.com/o/r.git\" ; the fork")
+        try plain.write(to: config, atomically: true, encoding: .utf8)
+        #expect(TerminalCommitLink().url(for: String(repo.head.prefix(7)), cwd: repo.root.path)?.absoluteString
+            == "https://github.com/o/r/commit/\(repo.head)")
+    }
+
+    /// A damaged pack index (a bucket ending past the index's last name) is skipped, never read
+    /// past its end: the loose commit still links.
+    @Test func aDamagedPackIndexIsSkipped() throws {
+        let repo = try Repo()
+        defer { repo.remove() }
+        var index = Data([0xFF, 0x74, 0x4F, 0x63, 0, 0, 0, 2])
+        let first = Int(UInt8(repo.head.prefix(2), radix: 16) ?? 0)
+        for bucket in 0..<256 {
+            let end: UInt32 = bucket >= first && bucket < 255 ? 2 : 0
+            index.append(contentsOf: [UInt8(end >> 24), UInt8(end >> 16 & 0xFF), UInt8(end >> 8 & 0xFF), UInt8(end & 0xFF)])
+        }
+        let pack = repo.root.appendingPathComponent(".git/objects/pack")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        try index.write(to: pack.appendingPathComponent("pack-damaged.idx"))
+        #expect(TerminalCommitLink().url(for: String(repo.head.prefix(7)), cwd: repo.root.path)?.absoluteString
+            == "https://github.com/manaflow-ai/cmux/commit/\(repo.head)")
     }
 }

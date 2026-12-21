@@ -253,6 +253,20 @@ import enum CmuxNextBrowser.TerminalLinkTarget
         }
     }
 
+    /// A hash that ends in the last column above a row of prose (the program's own wrap): the
+    /// join of the two rows is no link, and the hash on its own row still is one.
+    @Test func aHashAtTheRightEdgeAboveProseOpens() async throws {
+        let h = try Harness(isLink: { text, _ in text == "6b3e2bb" })
+        defer { h.close() }
+        let start = h.columns - 7
+        try await h.output("\u{1b}[1;\(start + 1)H6b3e2bb\u{1b}[2;1Hthen more prose\r\n", showing: "prose")
+        try await h.hover(start + 3, 0)
+        try await h.wait { h.session.linkPointerStateForTesting.wrapped != nil }
+        #expect(h.session.linkPointerStateForTesting.wrapped == "6b3e2bb")
+        h.session.clickLinkForTesting(column: start + 3, row: 0)
+        #expect(h.opens.texts == ["6b3e2bb"])
+    }
+
     /// An OSC 8 link whose label is a hash (Claude Code may link a hash to its commit page):
     /// the click opens the program's link, not the hash.
     @Test func aHashLabellingAnOSC8LinkOpensThatLink() async throws {

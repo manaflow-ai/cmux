@@ -4690,7 +4690,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if verdict == .ignore { return }
             // A link opens unless the app asked for the mouse: then the tap is its click.
             if !surface.capturesMouse, let url = tuiLink(at: tap.location(in: tuiHost)) {
-                model.openLink(url)
+                // The selection's Open Link path, so a tap and the menu open a link one way.
+                tuiSelection.openLink?(url, .tap)
                 return
             }
             if verdict == .click { surface.click(at: tap.location(in: surface)) }
@@ -4704,7 +4705,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if !tapStoppedScroll, selection.selection == nil, tuiSelection.selection == nil, !model.isTUI,
            let url = shellLink(at: tap.location(in: scrollView)) {
             model.session.noteInteraction()
-            model.openLink(url)
+            // The selection's Open Link path, so a tap and the menu open a link one way.
+            selection.openLink?(url, .tap)
             return
         }
         terminalTapped()

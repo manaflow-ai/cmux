@@ -91,7 +91,9 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
         } else if let path = path(in: joined, covering: hitOffset) {
             (kind, url) = (.path, path)
         } else {
-            return nil
+            // A hash that ends at the right edge above a row of prose joins it, and the join is
+            // no link: the hash on its own row still is one.
+            return commit(grid[index], hit: hit, row: row)
         }
 
         var segments: [Segment] = []
