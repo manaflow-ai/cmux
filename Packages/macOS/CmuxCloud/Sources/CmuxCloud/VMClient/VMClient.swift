@@ -5,38 +5,6 @@ import CMUXMobileCore
 import CmuxSurfaceCatalogModel
 import Foundation
 
-extension URLError.Code {
-    /// Whether URLSession failed before receiving a usable Cloud response.
-    /// Keep client-configuration errors (for example `badURL`) visible as
-    /// service errors; only connection, DNS, and TLS failures are folded into
-    /// the actionable backend-unreachable message below.
-    nonisolated var isCloudBackendTransportFailure: Bool {
-        switch self {
-        case .cannotConnectToHost,
-             .cannotFindHost,
-             .timedOut,
-             .networkConnectionLost,
-             .notConnectedToInternet,
-             .dnsLookupFailed,
-             .secureConnectionFailed,
-             .serverCertificateHasBadDate,
-             .serverCertificateHasUnknownRoot,
-             .serverCertificateNotYetValid,
-             .serverCertificateUntrusted,
-             .clientCertificateRejected,
-             .clientCertificateRequired,
-             .appTransportSecurityRequiresSecureConnection,
-             .internationalRoamingOff,
-             .callIsActive,
-             .dataNotAllowed:
-            return true
-        default:
-            return false
-        }
-    }
-}
-
-
 public func formattedCloudVMHTTPError(status: Int, body: String) -> String {
     let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let data = trimmedBody.data(using: .utf8),
@@ -1191,11 +1159,13 @@ public actor VMClient {
     private let telemetry: VMClientTelemetry
     public nonisolated let operations: CloudOperationRecorder?
     public nonisolated let resourceStats: VMResourceStatsStore
+    public nonisolated let cloudBackendDiagnostics: CloudBackendDiagnosticState
     let machineCache: CloudMachineCache
     private let readRequests: CloudReadRequestCoordinator
     private let isCloudEnabled: @Sendable () -> Bool
     private let isCloudAvailable: @Sendable () -> Bool
     private let isDisabledByManagedPolicy: (@Sendable () -> Bool)?
+    let cloudBackendOverrideProvider: @Sendable () -> CloudBackendSelection?
 
     public init(
         session: URLSession = .shared,
@@ -1209,7 +1179,9 @@ public actor VMClient {
         readRequests: CloudReadRequestCoordinator = CloudReadRequestCoordinator(),
         isCloudEnabled: @escaping @Sendable () -> Bool = { true },
         isCloudAvailable: @escaping @Sendable () -> Bool = { true },
-        requestBudget: CloudRequestBudget = .live
+        requestBudget: CloudRequestBudget = .live,
+        cloudBackendDiagnostics: CloudBackendDiagnosticState = CloudBackendDiagnosticState(),
+        cloudBackendOverrideProvider: @escaping @Sendable () -> CloudBackendSelection? = { AuthEnvironment.cloudBackendOverride }
     ) {
         self.requestBudget = requestBudget
         self.session = session
@@ -1223,6 +1195,8 @@ public actor VMClient {
         self.isCloudEnabled = isCloudEnabled
         self.isCloudAvailable = isCloudAvailable
         self.isDisabledByManagedPolicy = isDisabledByManagedPolicy
+        self.cloudBackendDiagnostics = cloudBackendDiagnostics
+        self.cloudBackendOverrideProvider = cloudBackendOverrideProvider
     }
 
     public func list() async throws -> [VMSummary] {
@@ -2868,6 +2842,8 @@ public actor VMClient {
         for (key, value) in extraHeaders {
             req.setValue(value, forHTTPHeaderField: key)
         }
+        let requestedCloudBackend = resolvedRequestCloudBackend()
+        Self.applyCloudBackendHeader(to: &req, selection: requestedCloudBackend)
         // HTTP 429 from the VM API is an upstream auth throttle rejected before any work
         // happened (rate_limited in services/vms/authErrors.ts), so every verb is safe to
         // retry. Waiting out Retry-After here turns a transient throttle into a short pause
@@ -2934,6 +2910,7 @@ public actor VMClient {
             guard let http = response as? HTTPURLResponse else {
                 throw VMClientError.malformedResponse("non-HTTP response")
             }
+            recordCloudBackendDiagnostics(from: http, requestedBackend: requestedCloudBackend, path: path)
             if http.statusCode == 429, let read = CloudReadRequestCoordinator.current, let owner = read.owner {
                 let seconds = Self.retryDelaySeconds(statusCode: 429, retryAfterHeader: http.value(forHTTPHeaderField: "Retry-After")) ?? 60
                 let canRetry = await owner.noteRetryAfter(read.key, seconds: seconds,

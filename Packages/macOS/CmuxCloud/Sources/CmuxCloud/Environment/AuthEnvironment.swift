@@ -3,7 +3,7 @@ import Foundation
 
 /// lint:allow namespace-type: moved unchanged from the app target, where it was an internal static namespace; reshaping it is a separate change from this package move.
 public enum AuthEnvironment: Sendable {
-    private static var isDebugBuild: Bool {
+    static var isDebugBuild: Bool {
         #if DEBUG
         return true
         #else
@@ -23,6 +23,7 @@ public enum AuthEnvironment: Sendable {
     private static let debugRuntimeOverrideKeys: [String] = [
         "CMUX_API_BASE_URL",
         "CMUX_VM_API_BASE_URL",
+        "CMUX_CLOUD_BACKEND",
         "CMUX_WWW_ORIGIN",
         "CMUX_AUTH_WWW_ORIGIN",
         "CMUX_BILLING_WWW_ORIGIN",
@@ -47,7 +48,7 @@ public enum AuthEnvironment: Sendable {
     /// The one runtime configuration surface for a Debug app. A file override
     /// is explicit operator state and therefore takes precedence over the
     /// parent process environment; Release never reads it.
-    private static var runtimeEnvironment: [String: String] {
+    static var runtimeEnvironment: [String: String] {
         #if DEBUG
         return mergedRuntimeEnvironment(
             environment: ProcessInfo.processInfo.environment,
@@ -907,11 +908,7 @@ public enum AuthEnvironment: Sendable {
     }
 
     private static func resolvedURL(environmentKey: String, fallback: String) -> URL {
-        resolvedURL(
-            environmentKey: environmentKey,
-            fallback: fallback,
-            environment: runtimeEnvironment
-        )
+        resolvedURL(environmentKey: environmentKey, fallback: fallback, environment: runtimeEnvironment)
     }
 
     private static func resolvedURL(
