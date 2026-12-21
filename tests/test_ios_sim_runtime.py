@@ -315,7 +315,11 @@ class IOSSimRuntimeTest(unittest.TestCase):
     def test_review_devices_run_the_native_app_and_extensions(self):
         project = (ROOT / "cmux-next-ios/project.yml").read_text()
         families = re.findall(r'^        TARGETED_DEVICE_FAMILY: "([^"]+)"', project, re.MULTILINE)
-        self.assertEqual(families, ["1,2"] * 4)
+        # Every target that runs on a review device (the app, each extension, the UI tests) declares iPhone and
+        # iPad, so a new extension counts itself in rather than editing a number here.
+        targets = re.findall(r"^    type: (?:application|app-extension|bundle\.ui-testing)$", project, re.MULTILINE)
+        self.assertGreaterEqual(len(targets), 4)
+        self.assertEqual(families, ["1,2"] * len(targets))
         self.assertIn("UISupportedInterfaceOrientations~ipad:", project)
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         commands = "\n".join(line for line in workflow.splitlines() if not line.lstrip().startswith("#"))

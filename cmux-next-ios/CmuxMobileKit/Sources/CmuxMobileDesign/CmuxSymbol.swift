@@ -1,4 +1,6 @@
-#if os(iOS)
+// The names are portable (macOS and Linux builds of the kit use them); the images need UIKit, so the imports
+// sit under the same condition as the code that uses them.
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
 #endif
