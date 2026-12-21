@@ -32,7 +32,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Badge: %@"
+            "value" : "Kennzeichen: %@"
           }
         },
         "es" : {
