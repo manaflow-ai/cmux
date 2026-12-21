@@ -11,10 +11,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "Resources/bin/cmux-tmux-agent.py"
+OWNER = "a" * 32
+REPLACEMENT_OWNER = "b" * 32
 
 
 def codex_override_paths(argv):
@@ -88,7 +91,7 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
         path.write_text(source)
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def _run(self, *args, owner="owner", extra_env=None, executable=None):
+    def _run(self, *args, owner=OWNER, extra_env=None, executable=None):
         env = os.environ.copy()
         env.update(
             PATH=str(self.bin) + os.pathsep + os.defpath,
@@ -142,11 +145,11 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
             "pane": "%7",
             "socket": str(self.root / "server"),
             "tmux": str(self.bin / "tmux"),
-            "owner": "owner",
+            "owner": OWNER,
         }
         encoded = base64.b64encode(json.dumps(context).encode()).decode()
         env = os.environ.copy()
-        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER="owner", TMUX_OWNER_FILE=str(self.root / "owner"))
+        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER=OWNER, TMUX_OWNER_FILE=str(self.root / "owner"))
         result = subprocess.run(
             [sys.executable, str(HELPER), "--hook", encoded, "working"],
             env=env,
@@ -166,11 +169,11 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
             "pane": "%7",
             "socket": str(self.root / "server"),
             "tmux": str(self.bin / "tmux"),
-            "owner": "old",
+            "owner": OWNER,
         }
         encoded = base64.b64encode(json.dumps(context).encode()).decode()
         env = os.environ.copy()
-        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER="new", TMUX_OWNER_FILE=str(self.root / "owner"))
+        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER=REPLACEMENT_OWNER, TMUX_OWNER_FILE=str(self.root / "owner"))
         result = subprocess.run(
             [sys.executable, str(HELPER), "--hook", encoded, "idle"],
             env=env,
@@ -179,6 +182,55 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
         )
         self.assertEqual(result.returncode, 0)
         self.assertFalse(any("set-option" in call for call in self._tmux_calls()))
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is required for the isolated ownership race test")
+    def test_hook_cannot_overwrite_a_replacement_at_the_owner_check(self):
+        namespace = {"__name__": "cmux_tmux_agent_test"}
+        exec(compile(HELPER.read_text(), str(HELPER), "exec"), namespace)
+        executable = shutil.which("tmux")
+        check_output = subprocess.check_output
+        # Keep the Unix socket path below the platform length limit, even in a deep checkout.
+        with tempfile.TemporaryDirectory(prefix="cmux-agent-", dir="/tmp") as directory:
+            socket = str(Path(directory) / "s")
+            env = {"HOME": directory, "PATH": os.defpath, "TERM": "xterm"}
+
+            def tmux(*args):
+                return check_output([executable, "-S", socket, "-f", "/dev/null", *args],
+                                    env=env, text=True, timeout=5).rstrip("\n")
+
+            active_pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "/bin/sleep", "30")
+            try:
+                pane = tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", active_pane, "/bin/sleep", "30")
+                context = dict(agent="pi", pane=pane, socket=socket, tmux=executable, owner=OWNER)
+                owner_option = ("-p", "-t", pane, "@cmux_agent_owner")
+                status_option = ("-p", "-t", pane, "@cmux_agent")
+                tmux("set-option", *owner_option, OWNER)
+                namespace["report"](context, "working")
+                self.assertEqual(tmux("show-options", "-v", *status_option), '{"agent":"pi","state":"working"}')
+
+                replaced = False
+
+                def replace_then_finish(command, **kwargs):
+                    # If the owner read is a standalone command, let it complete
+                    # before replacing the owner, but before its caller can write.
+                    nonlocal replaced
+                    if replaced:
+                        return check_output(command, env=env, **kwargs)
+                    replaced = True
+                    result = None
+                    if command[3] == "show-options":
+                        result = check_output(command, env=env, **kwargs)
+                    tmux("set-option", *owner_option, REPLACEMENT_OWNER)
+                    tmux("set-option", *status_option, '{"agent":"codex","state":"working"}')
+                    return result if result is not None else check_output(command, env=env, **kwargs)
+
+                with mock.patch.object(subprocess, "check_output", side_effect=replace_then_finish):
+                    namespace["report"](context, "clear")
+                self.assertEqual(tmux("show-options", "-v", *status_option), '{"agent":"codex","state":"working"}')
+                namespace["report"](dict(context, agent="codex", owner=REPLACEMENT_OWNER), "clear")
+                self.assertEqual(tmux("show-options", "-v", *status_option), "")
+            finally:
+                tmux("kill-server")
 
     def test_install_uses_the_existing_tmux_server(self):
         payload = base64.b64encode(HELPER.read_bytes()).decode()
@@ -275,6 +327,33 @@ if sys.argv[1:2] == ['-e'] and 'PI_TEST_DRIVER' in os.environ:
                 self.assertEqual(json.loads(self.provider_log.read_text()), list(args))
                 self.assertEqual(self._tmux_calls(), [])
 
+    def test_nested_pi_leaves_parent_claim_intact_but_can_claim_another_pane(self):
+        shim = self._installed_pi()
+        source = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+if 'NESTED_PANE' in os.environ:
+    os.environ['TMUX_PANE'] = os.environ.pop('NESTED_PANE')
+    sys.exit(subprocess.call([os.environ['PI_TEST_SHIM'], 'child']))
+with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
+"""
+        for parent, pane in [("pi", "%7"), ("claude", "%7"), ("codex", "%7"), ("pi", "%8")]:
+            with self.subTest(parent=parent, pane=pane):
+                for name in {parent, "pi"}:
+                    self._write_executable(self.bin / name, source)
+                self.tmux_log.write_text("")
+                result = self._run(str(shim.parent.parent / "agent.py"), "--launch", parent,
+                                   executable=sys.executable, extra_env={"PI_TEST_SHIM": str(shim), "NESTED_PANE": pane})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                argv = json.loads(self.provider_log.read_text())
+                claims = [call[-3] for call in self._tmux_calls() if "set-option" in call and "@cmux_agent_owner" in call]
+                if pane == "%7":
+                    self.assertEqual(argv, ["child"])
+                    self.assertEqual(claims, ["%7"])
+                    self.assertEqual(len(self._pane_status_values()), 1)
+                else:
+                    self.assertEqual(argv[0], "-e")
+                    self.assertEqual(claims, ["%7", "%8"])
+
     @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the generated Pi extension")
     def test_pi_lifecycle_publishes_only_owned_status_without_event_data(self):
         shim = self._installed_pi()
@@ -286,19 +365,42 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const source = readFileSync(process.argv[1], 'utf8');
 const { default: extension } = await import('data:text/javascript,' + encodeURIComponent(source));
 const handlers = new Map();
+let idleGate;
 extension({
     on: (event, handler) => handlers.set(event, handler),
-    exec: async (command, args) => execFileSync(command, args, { stdio: 'ignore' }),
+    exec: async (command, args) => {
+        if (idleGate && args.at(-1) === 'idle') await idleGate;
+        execFileSync(command, args, { stdio: 'ignore' });
+    },
 });
 const payload = { prompt: 'private prompt', messages: ['private transcript'] };
-const emit = (event, idle = false) => handlers.get(event)?.(payload, { isIdle: () => idle });
+let idle = false;
+const emit = (event) => handlers.get(event)?.(payload, { isIdle: () => idle });
+const tick = () => new Promise(resolve => setImmediate(resolve));
 await emit('session_start');
 await emit('agent_start');
-await emit('agent_end'); // Pi may retry or continue; wait for agent_settled.
+await emit('agent_end');
+await tick(); // Still busy: no idle report before agent_settled.
 await emit('agent_settled');
 await emit('agent_start');
-await emit('agent_end', true); // Older Pi versions only fire agent_end.
-await emit('session_shutdown');
+await emit('agent_end');
+idle = true; // Older Pi becomes idle only after agent_end returns.
+await tick();
+await emit('agent_start');
+idle = false;
+await emit('agent_end');
+idle = true;
+await emit('agent_start'); // Cancel the prior run's pending idle check.
+await tick();
+let releaseIdle;
+idleGate = new Promise(resolve => { releaseIdle = resolve; });
+idle = false;
+await emit('agent_end');
+idle = true;
+await tick(); // Let the fallback start but block its write until shutdown begins.
+const shutdown = emit('session_shutdown');
+releaseIdle();
+await shutdown;
 writeFileSync(process.env.TMUX_OWNER_FILE, 'replacement');
 await handlers.get('agent_start')();
 await handlers.get('session_shutdown')();
@@ -307,7 +409,7 @@ await handlers.get('session_shutdown')();
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self._tmux_calls()
         working, idle = ('{"agent":"pi","state":"working"}', '{"agent":"pi","state":"idle"}')
-        self.assertEqual(self._pane_status_values(), ["", idle, working, idle, working, idle, ""])
+        self.assertEqual(self._pane_status_values(), ["", idle, working, idle, working, idle, working, working, idle, ""])
         self.assertTrue(all(call[:2] == ["-S", str(self.root / "server")] for call in calls))
         serialized_calls = json.dumps(calls)
         self.assertNotIn("private prompt", serialized_calls)

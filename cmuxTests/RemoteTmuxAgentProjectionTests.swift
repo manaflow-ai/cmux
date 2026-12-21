@@ -1,3 +1,4 @@
+import AppKit
 import CmuxRemoteSession
 import Foundation
 import Testing
@@ -54,6 +55,50 @@ import Testing
             #expect(workspace.statusEntries[key] == nil)
             #expect(!workspace.agentLifecycleStatesByPanelId.values.contains { $0[key] != nil })
         }
+    }
+
+    @Test(.exclusiveAppContext) func piBadgeDoesNotGiveItsSurfaceMessagePriority() throws {
+        _ = NSApplication.shared
+        let app = AppDelegate()
+        AppDelegate.shared = app
+        let manager = TabManager(autoWelcomeIfNeeded: false, createInitialWorkspace: false)
+        let workspace = manager.addWorkspace(select: false, autoWelcomeIfNeeded: false)
+        let (windowID, window) = RemoteTmuxRoutingFixture.registerWindowedContext(appDelegate: app, manager: manager)
+        defer {
+            window.close()
+            manager.window = nil
+            workspace.teardownAllPanels()
+            app.unregisterMainWindowContextForTesting(windowId: windowID)
+        }
+        workspace.isRemoteTmuxMirror = true
+        let piPanelID = try #require(workspace.focusedPanelId)
+        let recipientID = try #require(workspace.createReplacementTerminalPanel()?.id)
+        workspace.focusPanel(piPanelID)
+        try #require(workspace.focusedPanelId == piPanelID)
+
+        let status = try #require(RemoteTmuxAgentStatus.parse(#"{"agent":"pi","state":"working"}"#))
+        let projector = RemoteTmuxAgentStatusProjector()
+        projector.reconcile(statuses: [7: status], panelByPane: [7: piPanelID], workspace: workspace)
+        #expect(workspace.agentLifecycleStatesByPanelId[piPanelID]?[status.sidebarStatus.statusKey] == .running)
+
+        let controller = TerminalController.shared
+        let workspaceTarget = workspace.id.uuidString
+        #expect(controller.agentMessageResolveRecipient(workspaceTarget)?.surfaceId == piPanelID)
+        workspace.setAgentLifecycle(key: "codex", panelId: recipientID, lifecycle: .running)
+        let preferred = controller.agentMessageResolveRecipient(workspaceTarget)
+        #expect(preferred?.surfaceId == recipientID)
+        #expect(preferred?.hasAgent == true)
+        let explicit = controller.agentMessageResolveRecipient(piPanelID.uuidString)
+        #expect(explicit?.surfaceId == piPanelID)
+        #expect(explicit?.hasAgent == false)
+        let scoped = controller.agentMessageResolveRecipient(workspaceTarget, allowedSurfaceIDs: [piPanelID])
+        #expect(scoped?.surfaceId == piPanelID)
+        #expect(scoped?.hasAgent == false)
+        #expect(controller.agentMessageResolveRecipient(piPanelID.uuidString, allowedSurfaceIDs: [recipientID]) == nil)
+
+        workspace.setAgentLifecycle(key: "claude_code", panelId: piPanelID, lifecycle: .running)
+        #expect(controller.agentMessageResolveRecipient(workspaceTarget)?.surfaceId == piPanelID)
+        #expect(controller.agentMessageResolveRecipient(workspaceTarget)?.hasAgent == true)
     }
 
     @Test func workspaceStatusUsesMostUrgentPaneAcrossPanels() throws {
