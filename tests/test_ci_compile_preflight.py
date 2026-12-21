@@ -661,9 +661,12 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertEqual(lookup["with"]["key"], "cmux-next-web-bundles-v1-${{ steps.live-web-key.outputs.key }}")
         # The GitHub cache's version hashes the path string: lookups and the save must share it.
         self.assertEqual(lookup["with"]["path"], consumer_lookup["with"]["path"])
-        saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
-        self.assertEqual(len(saves), 1, "one per-ref save, as before (tests/ci_per_ref_cache_saves_baseline.txt)")
-        save = saves[0]
+        all_saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
+        bundle_saves = [s for s in all_saves if not str((s.get("with") or {}).get("path", "")).startswith(".same-tree/")]
+        receipt_saves = [s for s in all_saves if str((s.get("with") or {}).get("path", "")).startswith(".same-tree/")]
+        self.assertEqual(len(bundle_saves), 1, "one per-ref bundle save, as before (tests/ci_per_ref_cache_saves_baseline.txt)")
+        self.assertLessEqual(len(receipt_saves), 1, "at most one tiny .same-tree receipt save for PR deduplication")
+        save = bundle_saves[0]
         self.assertEqual(save["with"]["path"], consumer_lookup["with"]["path"])
         self.assertEqual(save["with"]["key"], "cmux-next-web-bundles-v1-${{ steps.live-web.outputs.build == 'true' "
                          "&& steps.live-web.outputs.key || steps.web-bundle-key.outputs.key }}")
