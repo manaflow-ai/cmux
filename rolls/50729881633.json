@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50729881633",
+  "recorded_at": "2026-12-21T04:53:27Z",
+  "reason": "cmux-tui b768eb4a51c2 changes the image's cmux-tui (pinned 0b3093b55a98)",
+  "dry_run": false,
+  "cmux_tui": "b768eb4a51c2104cccedaa8232f4b58b8edaad09",
+  "fixes": [
+    {
+      "sha": "b768eb4a51c2104cccedaa8232f4b58b8edaad09",
+      "mergedAt": "2026-12-21T04:21:48Z",
+      "subject": "build(rust): layer cmux-transport hub-seal, lean cmux-braid-path/cmux-rd-link, trim regex-automata & dev tokio/tungstenite (wave 35) (#87417)"
+    },
+    {
+      "sha": "6f9a7a5da8f5b178759a4fde89845065d96d1cdd",
+      "mergedAt": "2026-12-20T20:18:46-08:00",
+      "subject": "perf(tests): speed up 9 repo-owned CI and harness test suites (Wave 45) (#87429)"
+    },
+    {
+      "sha": "4a40195e6ba50f52f4723f84017100924834cc1e",
+      "mergedAt": "2026-12-20T20:10:59-08:00",
+      "subject": "Let Chief yield an adopted text turn without cancelling active tools (#87048)"
+    },
+    {
+      "sha": "e3e82634495de8bbb8c9019c8c6e1293e61b4681",
+      "mergedAt": "2026-12-20T20:00:09-08:00",
+      "subject": "refactor(acpmux,cmux-tui,webviews): remove remaining prompt steers, internal skills, and dynamic terminal SessionStart IDs (#87223)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T04:53:27Z",
+    "snapshot_id": "sh-6f6e4fe4022845c893d9adca060e3ac0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50729881633): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4da4df66dd16e8de00ae44807e2932cf5d689915",
+    "image": "cloud-native-auto-b768eb4a-50729881633-1",
+    "revision": "ci-50729881633-1",
+    "at": "2026-12-21T04:53:27Z"
+  },
+  "rolled_back": false
+}
