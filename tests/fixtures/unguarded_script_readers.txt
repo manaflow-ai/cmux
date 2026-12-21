@@ -126,7 +126,6 @@ tests/test_ci_tip_compile_watch.py
 tests/test_ci_tooling_steps.py
 tests/test_ci_tooling_tests_batch.py
 tests/test_ci_tui_lib_changed_tests.py
-tests/test_ci_ui_proof_verdict.py
 tests/test_ci_unix_only_on_windows.py
 tests/test_ci_vacuous_tests.py
 tests/test_ci_venv_real_python.py

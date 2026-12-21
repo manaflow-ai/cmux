@@ -35,10 +35,12 @@ The state, for a head:
            upload alone on its line (how GitHub embeds a video) (BODY_VIDEO)
   pending  visual, and no passing record of an accepted suite at this head whose screens were diffed against
            NIGHTLY's (`visual.diffed`). A new push needs a new look
-  pending  the head adds new visible UI (a new view or component file) and the body does not say
-           `Visible-UI: complete`, or the record has fewer than 3 captures (3 gallery variants). Until then it
-           stays on its branch: `cmux app try N` puts it in NIGHTLY, `cmux customize use pr:N` loads its web half,
-           scripts/cmux-next/try-pr.sh N runs it beside
+  pending  the head adds new visible UI (a new view or component file, excluding a component or Swift view
+           moved out of a file the PR changes) and the passing diffed record has fewer than 3 captures (3 gallery
+           variants) without `Visible-UI: none (WHY)`. A passing diffed look with 3+ captures and a video proves
+           completeness automatically (`Visible-UI: complete` remains accepted for backwards compatibility). Until
+           then it stays on its branch: `cmux app try N` puts it in NIGHTLY, `cmux customize use pr:N` loads its
+           web half, scripts/cmux-next/try-pr.sh N runs it beside
   failure  the record at this head failed
   failure  the look could not run (`UI look could not run: REASON`): the fleet cancelled it (no Mac took it within
            the controller's 3 h queue bound), lost its out.tar, its worker planned a build, or no look result came
@@ -227,7 +229,7 @@ STALE_HOURS = 6
 # "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
 # have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
 # that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
-RULES_AT = "2026-12-14T23:30:00Z"  # a visual change needs a video (NO_VIDEO)
+RULES_AT = "2026-12-21T06:00:00Z"  # moved Swift views & auto Visible-UI: complete with 3+ captures + video
 REJUDGE_MAX = 25
 
 
@@ -731,10 +733,34 @@ def moved_component(text: str, before: str) -> bool:
         re.search(rf"(?:function\*?|class|const|let)\s+{re.escape(n)}(?![\w$])", before) for n in names)
 
 
+# A top-level Swift view declaration (class/struct/extension conforming to View/NSView/...) and a matching
+# class/struct definition in the base text of the PR's changed Swift files.
+_SWIFT_MODS = r"(?:@\w+(?:\([^)]*\))?[ \t]+|(?:open|public|package|internal|fileprivate|private|final|nonisolated)[ \t]+)*"
+SWIFT_VIEW_DECL = re.compile(
+    r"^" + _SWIFT_MODS + r"(?:class|struct|extension)[ \t]+([A-Za-z_]\w*)"
+    r"(?:[ \t]*<[^>{}]*>)?"
+    r"[ \t]*:(?:(?!\bwhere\b)[^{])*?\b(?:View|NSView|NSViewController|NSWindowController|NSPanel)\b",
+    re.M,
+)
+
+
+def moved_swift_view(text: str, before: str) -> bool:
+    """Whether every top-level Swift view declaration in TEXT (a new .swift) was already defined as a class or
+    struct in BEFORE, the base text of the files the PR changes: an existing view extracted into its own file, not
+    new UI. cmux#87480 (2026-12-21) extracted `SidebarNowPlayingScrubber` out of `SidebarNowPlayingCardView.swift`,
+    and the gate waited on the author for new UI."""
+    names = set(SWIFT_VIEW_DECL.findall(text or ""))
+    return bool(names and before) and all(
+        re.search(rf"^[ \t]*{_SWIFT_MODS}(?:class|struct)[ \t]+{re.escape(n)}\b", before, re.M)
+        for n in names
+    )
+
+
 def new_ui(added: list[str], read=None, before: str = "") -> list[str]:
     """The ADDED paths that are new visible UI: a new component or stylesheet under webviews/src, or a new Swift file
-    under a visual root that declares a view (READ(path) gives its text; unread Swift counts). A .tsx whose exports
-    BEFORE (the base text of the PR's changed source files) already defined is a move, not new UI; unread counts."""
+    under a visual root that declares a view (READ(path) gives its text; unread Swift counts). A .tsx whose exports or
+    a .swift whose top-level view declarations BEFORE (the base text of the PR's changed source files) already
+    defined is a move, not new UI; unread counts."""
     out = []
     for path in added:
         if kind(path) == "" or not path.endswith(NEW_UI_EXT):
@@ -753,6 +779,8 @@ def new_ui(added: list[str], read=None, before: str = "") -> list[str]:
                 except OSError:
                     text = None
             if text is not None and not SWIFT_VIEW.search(text):
+                continue
+            if text is not None and before and moved_swift_view(text, before):
                 continue
         out.append(path)
     return out
@@ -840,9 +868,9 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         return "pending", f"Visual change, {what}: {LOOK_CMD.format(pr=pr)}; {preview}"[:140]
     best = max(diffed, key=lambda r: len(r.get("captures") or []))
     if added_ui and not DECLARED_NOT_NEW.search(body or ""):
-        if not DECLARED_COMPLETE.search(body or ""):
-            return "pending", (f"New visible UI ({len(added_ui)} files) ships whole or stays on its branch; "
-                               f"say Visible-UI: complete. {preview}")[:140]
+        # A passing diffed look with MIN_GALLERY+ captures and a video proves completeness automatically: no manual
+        # `Visible-UI: complete` line is required (DECLARED_COMPLETE stays recognized for backwards compatibility,
+        # and `Visible-UI: none (WHY)` remains the escape hatch when an added file is not new visible UI).
         if len(best.get("captures") or []) < MIN_GALLERY:
             return "pending", f"New visible UI needs {MIN_GALLERY}+ gallery captures at this head; {preview}"[:140]
     if not video:
@@ -1320,11 +1348,20 @@ def added_files() -> list[str]:
 
 
 def base_source(added: list[str]) -> str:
-    """The first parent's text of each web source file the merge commit changes or deletes (not ADDED), joined; the
-    place a component a PR moves into its own file came from. "" when unread."""
+    """The first parent's text of each web or Swift source file the merge commit changes or deletes (not ADDED),
+    joined; the place a component or Swift view a PR moves into its own file came from. "" when unread."""
+    added_set = set(added)
+    need_web = any(p.endswith(".tsx") and kind(p) == "web" for p in added)
+    need_swift = any(p.endswith(".swift") and kind(p) == "app" for p in added)
+    if not (need_web or need_swift):
+        return ""
     texts = []
     for path in changed_files() or []:
-        if path in added or not path.startswith("webviews/") or not path.endswith(TS_SOURCE_EXT):
+        if path in added_set:
+            continue
+        is_web = need_web and path.startswith("webviews/") and path.endswith(TS_SOURCE_EXT)
+        is_swift = need_swift and path.endswith(".swift") and kind(path) == "app"
+        if not (is_web or is_swift):
             continue
         try:
             texts.append(run_bounded(["git", "show", f"HEAD^1:{path}"], check=True, capture_output=True, text=True,
