@@ -19,7 +19,7 @@ public import CoreGraphics
 /// A browser that closes or a quit that begins before the answer ends the wait with `closed`; the late answer is
 /// dropped, and an answer for a page that closed meanwhile is never returned.
 enum CEFThumbnail {
-    nonisolated static var params: [String: Any] { ["format": "jpeg", "quality": 70, "optimizeForSpeed": true] }
+    nonisolated static var params: [String: Any] { ["format": "jpeg", "quality": 90, "optimizeForSpeed": true] }
     /// `snapshot()`: full-fidelity PNG.
     nonisolated static var png: [String: Any] { ["format": "png"] }
 

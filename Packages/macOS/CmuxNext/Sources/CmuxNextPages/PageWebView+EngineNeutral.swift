@@ -173,7 +173,7 @@ extension PageWebView {
             guard let webView = webViewIfLoaded else { return nil }
             let configuration = WKSnapshotConfiguration()
             configuration.afterScreenUpdates = false
-            configuration.snapshotWidth = NSNumber(value: Double(min(size.width, maxPixelWidth)))
+            configuration.snapshotWidth = NSNumber(value: Double(max(1, min(size.width, (max(maxPixelWidth, 1) / max(webView.window?.backingScaleFactor ?? 2, 1)).rounded(.up)))))
             return (try? await webView.takeSnapshot(configuration: configuration))?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         tracePicture("ask", "png")

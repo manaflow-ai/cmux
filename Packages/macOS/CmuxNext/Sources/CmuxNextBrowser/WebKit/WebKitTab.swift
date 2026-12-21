@@ -226,11 +226,10 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
         guard !isClosed else { throw BrowserTabError.closed }
         guard !webView.cmuxIsSuspended else { throw BrowserTabError.frozen }
         let image = try await webView.takeSnapshot(configuration: nil)
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            throw BrowserTabError.snapshotUnavailable
-        }
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { throw BrowserTabError.snapshotUnavailable }
         return cgImage
     }
+    public func thumbnail() async throws -> CGImage { try await WebKitThumbnail.capture(self) }
 
     public func evaluate(_ script: String, world: BrowserScriptWorld, gesture: BrowserScriptGesture) async throws -> BrowserJSValue {
         guard !isClosed else { throw BrowserTabError.closed }

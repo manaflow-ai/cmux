@@ -8,6 +8,9 @@ struct TabThumbnailCache {
     let maxCount: Int
     let maxBytes: Int
     private var entries: [TabID: CGImage] = [:]
+    /// The pixel size last requested for each cached tab: if a card widens or moves to a higher-DPI screen,
+    /// `needsUpgrade(for:targetPixelSize:)` triggers a crisp Retina refresh while keeping the current picture shown.
+    private var requestedSizes: [TabID: CGSize] = [:]
     /// Least recently used first.
     private var order: [TabID] = []
     private(set) var bytes = 0
@@ -26,9 +29,17 @@ struct TabThumbnailCache {
         return image
     }
 
-    mutating func insert(_ image: CGImage, for tab: TabID) {
+    /// True when `tab` has no cached thumbnail or its cached thumbnail was requested for a smaller pixel target.
+    func needsUpgrade(for tab: TabID, targetPixelSize: CGSize) -> Bool {
+        guard entries[tab] != nil else { return true }
+        guard let requested = requestedSizes[tab] else { return false }
+        return targetPixelSize.width > requested.width + 0.5 || targetPixelSize.height > requested.height + 0.5
+    }
+
+    mutating func insert(_ image: CGImage, for tab: TabID, requestedSize: CGSize? = nil) {
         remove(tab)
         entries[tab] = image
+        if let requestedSize { requestedSizes[tab] = requestedSize }
         order.append(tab)
         bytes += Self.size(of: image)
         while let oldest = order.first, entries.count > maxCount || (bytes > maxBytes && entries.count > 1) {
@@ -38,6 +49,7 @@ struct TabThumbnailCache {
 
     mutating func remove(_ tab: TabID) {
         guard let image = entries.removeValue(forKey: tab) else { return }
+        requestedSizes.removeValue(forKey: tab)
         bytes -= Self.size(of: image)
         order.removeAll { $0 == tab }
     }
@@ -49,6 +61,7 @@ struct TabThumbnailCache {
 
     mutating func removeAll() {
         entries.removeAll()
+        requestedSizes.removeAll()
         order.removeAll()
         bytes = 0
     }

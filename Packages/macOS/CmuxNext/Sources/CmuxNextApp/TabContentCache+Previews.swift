@@ -14,8 +14,10 @@ extension TabContentCache {
     /// nil: the card shows its placeholder. `captureIfMissing` (a tab drag) also asks for a hidden page that has none.
     func previewImage(for key: String, maxPixelSize: CGSize, captureIfMissing: Bool = false, prompts: Bool = false) async -> CGImage? {
         if let entry = terminals[key] {
-            guard prompts || entry.session.showsOutput || entry.session.showsHeldFrame else { return nil } // a new shell's prompt: nothing to picture, but in a workspace card's tile (#56159)
-            if let image = await entry.session.shownFrameInBackground(maxPixelSize: max(maxPixelSize.width, maxPixelSize.height)) { previews.insert(image, for: key); return image }
+            guard prompts || entry.session.showsOutput || entry.session.showsHeldFrame else { return nil }
+            let owner = ObjectIdentifier(entry.session), gen = entry.session.frameChanges.generation
+            if let cached = previews.stampedImage(for: key, owner: owner, generation: gen, covering: maxPixelSize) { return cached }
+            if let image = await TerminalSnapshotRenderer.shownFrame(of: entry.session, targetPixelSize: maxPixelSize) { previews.insert(image, for: key, owner: owner, generation: gen, requestedSize: maxPixelSize); return image }
         } else if let image = await lastFrames.preview(key)?.snapshot(maxPixelSize: max(maxPixelSize.width, maxPixelSize.height)) ?? lastFrames.picture(key) {
             return image // an evicted (hibernated) terminal: its last frame, pictured on demand, else the picture taken at its eviction
         }
@@ -23,13 +25,13 @@ extension TabContentCache {
         if let entry = browsers[key], !pagePictureIsCurrent(entry, key: key),  // one capture at a time
            (shownPages.contains(key) && (entry.tab.state.phase == .finished || held == nil)) || (captureIfMissing && held == nil),
            let image = await capturePage(entry, key: key, accepts: { [weak self] in self?.browsers[key] === entry }) {
-            return await PreviewImageCache.fit(image, maxPixelSize)
+            return await PreviewImageCache.coverFit(image, maxPixelSize)
         }
         // Leave, hibernation and disk pictures decode from their JPEG when drawn: the card gets a bitmap made off the main thread.
         var kept = held ?? previews.image(for: key) ?? hibernation?.snapshots.image(for: key)
         if kept == nil { kept = await pageFrames?.lastPicture(key) }; if kept == nil { kept = await cardPictures?.lastPicture(key) } // a terminal's or chat's from before the relaunch (#56159)
         guard let image = kept else { return nil }
-        return await PreviewImageCache.decoded(image, maxPixelSize)
+        return await PreviewImageCache.decodedCover(image, maxPixelSize)
     }
 
     /// R131: the hover card thumbnail of a page that left the screen. The
@@ -85,10 +87,8 @@ extension TabContentCache {
         // no hidden page); decoded 640 px pictures in the 16 MB budget kept only about 14 pages' (fleet e2fb152d, 05f0ba3c).
         pageThumbnails.insertCompressingLater(fitted, for: key)  // nobody who waits for this picture waits for its encode
         pageThumbnailVersions[key] = blank ? nil : version; pageThumbnailURLs[key] = blank ? nil : capture.url
-        if !blank {
-            keepFrameOnDisk(image, for: key) // also the picture the next launch shows first
-        }
-        return image
+        if !blank { keepFrameOnDisk(image, for: key) }
+        return fitted
     }
 
     /// The window holding `presenters` stopped being key (another window or
