@@ -41,6 +41,7 @@ identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
 xcrun_bin="${CMUX_XCRUN:-/usr/bin/xcrun}"
 codesign_bin="${CMUX_CODESIGN:-/usr/bin/codesign}"
+strip_rpaths_tool="${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/strip-toolchain-rpaths.sh}"
 
 input_key="$(
   {
@@ -78,6 +79,13 @@ built="$scratch/$arch-apple-macosx/$swift_config/cmux-remote-layer-sample"
 rm -rf "$dest"
 mkdir -p "$dest"
 cp "$built" "$dest/cmux-remote-layer-sample"
+# SwiftPM release/debug builds can record the build host MetalToolchain / Xcode toolchain LC_RPATH
+# (e.g. .../MetalToolchain/mounts/<UUID>/Metal.xctoolchain/usr/lib/swift-6.2/macosx), which fails
+# scripts/verify-bundle-load-commands.sh during Nightly/RC/Release signed-app verification.
+if [[ -x "$strip_rpaths_tool" && ( -n "${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-}" || "$(uname -s)" == Darwin ) ]]; then
+  "$strip_rpaths_tool" "$dest/cmux-remote-layer-sample" ||
+    skip "could not strip toolchain rpaths from the sample helper"
+fi
 "$codesign_bin" --force --sign "$identity" --identifier cmux-remote-layer-sample --timestamp=none "$dest/cmux-remote-layer-sample" ||
   skip "could not sign the sample helper"
 mkdir -p "$(dirname "$stamp")"
