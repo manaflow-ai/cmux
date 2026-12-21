@@ -294,7 +294,7 @@ struct WorkspacesScreen: View {
     private func workspace(_ ws: Workspace, splitDetail: WorkspaceSplitDetail?) -> some View {
         WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                         openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing,
-                        splitDetail: splitDetail)
+                        splitDetail: splitDetail, liveBuildVoice: .voiceMode)
     }
 
     private static var initialColumns: NavigationSplitViewVisibility {

@@ -107,11 +107,12 @@ public struct WorkspaceScreen: View {
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 creator: WorkspaceCreator? = nil, startsInGrid: Bool = false,
                 openWorkspace: (@MainActor (Workspace) -> Void)? = nil, screenSharing: ScreenSharingService? = nil,
-                splitDetail: WorkspaceSplitDetail? = nil) {
+                splitDetail: WorkspaceSplitDetail? = nil, liveBuildVoice: LiveBuildVoice? = nil) {
         makeSource = {
             let source = WorkspaceTabsSource(store: store, workspaceID: workspaceID, terminal: terminal, creator: creator)
             source.offersScreenSharing = screenSharing != nil
             source.screenSharing = screenSharing
+            source.liveBuildVoice = liveBuildVoice
             return source
         }
         _showsGrid = State(initialValue: startsInGrid)
@@ -217,6 +218,8 @@ public struct WorkspaceScreen: View {
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
+            // Live Build: voice beside the app the agent builds.
+            .modifier(LiveBuildCover(source: source))
             // The command palette's overlay styles and their ways in (Command Palette Style).
             .modifier(PaletteStyleHost(source: source))
             .onAppear {

@@ -139,6 +139,8 @@ struct CmuxMobileApp: App {
                 BrowserOpenDefaultLiveDemoRoot()
             } else if BrowserSignInDemoRoot.isRequested {
                 BrowserSignInDemoRoot()
+            } else if LiveBuildDemoRoot.isRequested {
+                LiveBuildDemoRoot()
             } else if PermissionsOnboardingDemoRoot.isRequested {
                 PermissionsOnboardingDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {

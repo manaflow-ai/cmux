@@ -1,6 +1,146 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "liveBuild.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Live Build"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Live-Build"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Build en direct"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "بناء مباشر"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Compilación en vivo"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "即時建構"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "实时构建"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "라이브 빌드"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "ライブビルド"}}
+      }
+    },
+    "liveBuild.side.talk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Talk"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Sprechen"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Parler"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "تحدث"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Hablar"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "說話"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "说话"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "말하기"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "話す"}}
+      }
+    },
+    "liveBuild.side.app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "App"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "App"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "App"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "التطبيق"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "App"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "App"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "App"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "앱"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "アプリ"}}
+      }
+    },
+    "liveBuild.close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Close Live Build"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Live-Build schließen"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Fermer Build en direct"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "إغلاق البناء المباشر"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Cerrar Compilación en vivo"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "關閉即時建構"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "关闭实时构建"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "라이브 빌드 닫기"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "ライブビルドを閉じる"}}
+      }
+    },
+    "liveBuild.reload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reload App"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "App neu laden"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Recharger l’app"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "إعادة تحميل التطبيق"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Recargar la app"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "重新載入 App"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "重新加载 App"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "앱 다시 로드"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "アプリを再読み込み"}}
+      }
+    },
+    "liveBuild.working": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Working…"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Arbeitet …"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "En cours…"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "جارٍ العمل…"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Trabajando…"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "處理中…"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "处理中…"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "작업 중…"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "作業中…"}}
+      }
+    },
+    "liveBuild.empty.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your app shows here"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Deine App erscheint hier"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Votre app s’affiche ici"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "يظهر تطبيقك هنا"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Tu app se muestra aquí"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "你的 App 會顯示在這裡"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "你的 App 会显示在这里"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "앱이 여기에 표시됩니다"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "アプリはここに表示されます"}}
+      }
+    },
+    "liveBuild.empty.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ask the agent to start it and open it, or enter its address."}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Bitte den Agenten, sie zu starten und zu öffnen, oder gib ihre Adresse ein."}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Demandez à l’agent de la lancer et de l’ouvrir, ou saisissez son adresse."}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "اطلب من الوكيل تشغيله وفتحه، أو أدخل عنوانه."}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Pide al agente que la inicie y la abra, o introduce su dirección."}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "請代理程式啟動並開啟它，或輸入其位址。"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "让智能体启动并打开它，或输入其地址。"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "에이전트에게 앱을 시작하고 열도록 요청하거나 주소를 입력하세요."}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "エージェントに起動して開くよう頼むか、アドレスを入力してください。"}}
+      }
+    },
+    "liveBuild.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Open"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Öffnen"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Ouvrir"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "فتح"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Abrir"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "打開"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "打开"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "열기"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "開く"}}
+      }
+    },
+    "liveBuild.offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ is offline"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "%@ ist offline"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "%@ est hors ligne"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "%@ غير متصل"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "%@ está sin conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "%@ 已離線"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "%@ 已离线"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "%@ 오프라인"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "%@はオフラインです"}}
+      }
+    },
     "mobile.workspaces.done": {
       "comment": "Workspace status for a completed task.",
       "extractionState": "manual",

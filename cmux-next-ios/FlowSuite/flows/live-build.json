@@ -1,0 +1,20 @@
+{
+  "id": "live-build",
+  "title": "Live Build: voice beside the app the agent builds. Spoken prompts change the page in place through the localhost forwarder, the tab the agent opens shows by itself, a permission is answered beside the voice, and each state (nothing running, loading, server down, Mac offline, voice failed, no key) says what to do",
+  "source": [
+    "feature:live-build"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/LiveBuildPreviewTests"
+  ],
+  "ui": [
+    "LiveBuildUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/LiveBuild/**",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AgentVoicePane.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/AgentVoiceMode.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/LiveBuildDemoRoot.swift",
+    "cmux-next-ios/UITests/LiveBuildUITests.swift"
+  ]
+}
