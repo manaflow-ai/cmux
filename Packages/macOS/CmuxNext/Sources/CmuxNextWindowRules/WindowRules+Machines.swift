@@ -1,6 +1,5 @@
 import Foundation
 
-
 /// A machine name over several kinds of machine (an SSH machine and a paired server can be one computer, one name).
 extension WindowRules {
     /// The ids `target` means, one per kind at most, in `kinds` order: each kind's machine by id, else by one unique name
