@@ -60,7 +60,7 @@ import Testing
       {"id":"weekly","usedPercent":41,"windowMins":10080,"resetsAt":1790500000}],"plan":"pro"}}
     """.utf8)
 
-    private func make(missing: Bool = false, usageGate: UsageGate? = nil, refresh: Bool = true) async -> (harnesses: SettingsHarnesses, terminal: Terminal,
+    private func make(missing: Bool = false, usageGate: UsageGate? = nil, refresh: Bool = true, reply: Data = accountsReply) async -> (harnesses: SettingsHarnesses, terminal: Terminal,
                                                        calls: OSAllocatedUnfairLock<[Call]>) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-accounts-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
@@ -81,7 +81,7 @@ import Testing
                 calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
                 if missing { throw AcpmuxRPCError(code: -32601, message: "method not found") }
                 switch method {
-                case .accounts: return Self.accountsReply
+                case .accounts: return reply
                 case .accountUsage:
                     await usageGate?.pass()
                     return Self.usageReply
