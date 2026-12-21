@@ -6,8 +6,8 @@
 # runtime to refuse it, works. Every signer of the helper passes the file: sign-cmux-bundle.sh step 2, the
 # team-signed helper job (cmux-tui-team-signed.yml) and the release signer (test_release_signer_sign_app.py).
 #
-# Runs anywhere: codesign and the signing keychain are faked. The run stops at the real codesign's
-# --verify of the fake bundle (or its absence on Linux); only the signing calls before it are read.
+# Runs anywhere: codesign, the signing keychain and the server helper's stamp (PlistBuddy) are faked. The run
+# stops at the real codesign's --verify of the fake bundle (or its absence on Linux); only the signing calls before it are read.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,7 +27,7 @@ cat > "$TOOLS/codesign" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CODESIGN_LOG"
 EOF
-cat > "$TOOLS/keychain" <<'EOF'
+cat > "$TOOLS/ok" <<'EOF'
 #!/usr/bin/env bash
 exit 0
 EOF
@@ -50,7 +50,8 @@ printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict/></plist>' > "$TMP_DIR/helper.entitlements"
 
 CODESIGN_LOG="$TMP_DIR/codesign.log" CMUX_CODESIGN_TOOL="$TOOLS/codesign" \
-  CMUX_SIGNING_KEYCHAIN_TOOL="$TOOLS/keychain" CMUX_HELPER_ENTITLEMENTS="$TMP_DIR/helper.entitlements" \
+  CMUX_SIGNING_KEYCHAIN_TOOL="$TOOLS/ok" CMUX_BUNDLE_SERVER_HELPER_TOOL="$TOOLS/ok" \
+  CMUX_HELPER_ENTITLEMENTS="$TMP_DIR/helper.entitlements" \
   CMUX_TIMESTAMP=none CMUX_CODESIGN_TIMESTAMP_URL=none CMUX_CODESIGN_JOBS=1 \
   "$ROOT/scripts/sign-cmux-bundle.sh" "$APP" "$ROOT/cmux.nightly.entitlements" "Developer ID Application: Test" \
   >"$TMP_DIR/out" 2>"$TMP_DIR/err" || true
