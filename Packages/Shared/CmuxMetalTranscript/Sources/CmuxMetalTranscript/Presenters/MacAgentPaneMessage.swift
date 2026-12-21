@@ -20,7 +20,8 @@ extension MacAgentPanePresenter {
         let top = cardTop + (first ? pad : 0)
         let laid = block.kind == .codeLine ? codeLine(block, item: item, top: top, col: inner, context: context)
             : markdown(block, item: item, top: top, col: inner, context: context)
-        let bottom = laid.height + (last ? pad : 0)
+        // Whole pixels, so the card's slices meet on a pixel edge (no seam) and its ring lands crisp.
+        let bottom = (laid.height + (last ? pad : 0)).rounded(.up)
         let corners: UInt8 = (first ? 3 : 0) | (last ? 12 : 0)
         let outer = CGRect(x: left, y: cardTop, width: col.right - left, height: bottom - cardTop)
         let inset = CGRect(x: outer.minX + 1, y: outer.minY + (first ? 1 : 0), width: outer.width - 2,
@@ -45,20 +46,22 @@ extension MacAgentPanePresenter {
     func receivedGroup(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let count = fields.count > 1 ? fields[1] : ""
         let tone = fields.count > 2 ? Int(fields[2]) ?? 0 : 0
+        // Open, its words, mark and chevron stay lit (MessageGroupHead.css `[aria-expanded="true"]`).
+        let open = MacAgentPaneMarks.isOpen(item)
         var builder = DisplayBuilder()
-        builder.append(count, font: row, color: MacColor.activity.index)
+        builder.append(count, font: row, color: open ? MacColor.text.index : MacColor.activity.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 24, top: top + 6,
                                            width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
-        let mid = top + 16, open = MacAgentPaneMarks.isOpen(item)
+        let mid = top + 16
         let glyph: CGFloat = 14 * 24 / 19
         let mark = tone < 0
             ? PlacedIcon(rect: CGRect(x: col.left, y: top + 8, width: 16, height: 16), name: MacAgentPaneMarks.icon("tool.group"),
-                         color: MacColor.activity.index)
+                         color: open ? MacColor.text.index : MacColor.activity.index)
             : PlacedIcon(rect: CGRect(x: col.left + 8 - glyph / 2, y: mid - glyph / 2, width: glyph, height: glyph),
                          name: MacAgentPaneMarks.icon("task.ai"), color: MacColor.tone0.index + UInt8(min(4, tone)))
         let chevron = PlacedIcon(rect: CGRect(x: col.left + 24 + text.maxLineWidth + 6, y: top + 11, width: 10, height: 10),
                                  name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                                 color: MacColor.muted.index)
+                                 color: open ? MacColor.text.index : MacColor.muted.index)
         let control = PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: text.maxLineWidth + 48, height: 28),
                                     action: "toggle", label: count, radius: 6, hover: MacColor.controlHover.index,
                                     pressed: MacColor.controlPressed.index)

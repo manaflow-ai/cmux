@@ -70,7 +70,9 @@ extension MacAgentPanePresenter {
     /// Fields: `error`, the sentence, the actions (`id=label=primary`, tab-separated), the raw error (Details).
     private func errorCard(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column,
                            context: BlockLayoutContext) -> LaidBlock {
-        let cardTop = top + 19, lead = col.left + 12, textLeft = col.left + 36
+        // 5 more under a row of its turn's work than under its fold (`row`: React 41 under a message line's middle, 26
+        // under a message card; verify ea00197c agentmsg-open).
+        let cardTop = top + 19 + (fields.count > 4 && fields[4] == "row" ? 5 : 0), lead = col.left + 12, textLeft = col.left + 36
         var glyphs: [PlacedGlyph] = [], rects: [PlacedRect] = [], icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         func line(_ string: String, font: CTFont, color: MacColor, left: CGFloat, top: CGFloat, width: CGFloat,
                   height: CGFloat, wrap: Bool = false) -> TextLayout {

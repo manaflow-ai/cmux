@@ -44,7 +44,7 @@ struct AgentPaneMetalReceivedTests {
         let records = Self.receivedTurn("## Planning the layout\n- thought text r1")
         #expect(!records.items.contains { $0.role == .user })
         let fold = try #require(records.items.first)
-        #expect(MacAgentPaneMarks.isOpenTitle(fold.title) && fold.title.hasPrefix("Worked for 0s"))
+        #expect(MacAgentPaneMarks.isOpenTitle(fold.title) && fold.title.hasPrefix(MacAgentPaneMarks.unprompted + "Worked for 0s"))
         let line = try #require(records.items.dropFirst().first)
         #expect(AgentPaneMetalReceived.isReceived(line))
         // Its words wait under it, a stub until the line opens.

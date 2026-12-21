@@ -497,7 +497,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var builder = DisplayBuilder()
         builder.append(MacAgentPaneMarks.title(item), font: body, color: MacColor.muted.index)
         // 4 more than the 32 under a prompt: the React row's own top padding (measured: 36 from the bubble).
+        // A turn another agent's message started has no bubble: its fold keeps a turn's room under the footer above
+        // (React 57 from the footer's buttons to the fold's line, against 28; verify ea00197c agentmsg-4).
         let top = top + (context.previous?.role == .user ? 4 : 0)
+            + (MacAgentPaneMarks.isUnprompted(item) && context.previous != nil ? 29 : 0)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top,
                                            width: col.proseWidth, lineHeight: prose, wrap: false)
         // The fold opens when it hides work (`foldEmpty` draws no chevron and no button: TurnRows.tsx WorkedFor).
@@ -512,9 +515,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top, width: text.maxLineWidth + 15, height: 22.75),
                              action: "toggle", label: MacAgentPaneMarks.title(item), radius: 4)]
             : []
-        // A failed turn's fold has no rule under it: its error card follows (measured off the pane); nor has a closed
-        // fold of a turn with no reply (`data-alone`: the rule shows once it opens).
-        let ruled = !MacAgentPaneMarks.title(item).hasPrefix("Failed after ") && (open || !MacAgentPaneMarks.isAlone(item))
+        // A failed turn's fold has no rule under it while its error card follows it (measured off the pane), only
+        // opened over its work; nor has a closed fold of a turn with no reply (`data-alone`: the rule shows once it opens).
+        let failed = MacAgentPaneMarks.title(item).hasPrefix("Failed after ")
+        let ruled = failed ? folds && open : open || !MacAgentPaneMarks.isAlone(item)
         let rules = !ruled ? [] : [
             PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 28.5, width: col.right - col.proseLeft, height: 1),
                        color: MacColor.rule.index),

@@ -28,6 +28,9 @@ public enum MacAgentPaneMarks {
     public static var date: String { "\u{1B}" }
     /// A text item that is an opened message's words (another agent's), drawn in its card.
     public static var message: String { "\u{19}" }
+    /// A fold whose title starts with `unprompted` opens a turn another agent's message started: no bubble over it,
+    /// so it keeps a turn's room under the turn before.
+    public static var unprompted: String { "\u{18}" }
 
     /// The pack icons the presenter draws.
     public static var packIcons: [String] {
@@ -56,9 +59,11 @@ public enum MacAgentPaneMarks {
     /// The title as drawn: without the marks.
     static func title(_ item: TranscriptItem) -> String { title(item.title) }
     static func title(_ title: String) -> String {
-        let plain = title.hasSuffix(open) ? String(title.dropLast()) : title
+        var plain = title.hasSuffix(open) ? String(title.dropLast()) : title
+        if plain.hasPrefix(unprompted) { plain.removeFirst() }
         return plain.hasSuffix(field) ? String(plain.dropLast()) : plain
     }
+    static func isUnprompted(_ item: TranscriptItem) -> Bool { item.title.hasPrefix(unprompted) }
     /// A fold row of a turn with no reply (TurnRows.tsx `data-alone`).
     static func isAlone(_ item: TranscriptItem) -> Bool { plainTitle(item.title).hasSuffix(field) }
 

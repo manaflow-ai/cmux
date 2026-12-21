@@ -105,7 +105,7 @@ struct AgentPaneMetalAgentTurnsTests {
         var records = Self.turns([Self.inbox(["## Planning the layout\n- the shelf packer", "Which step failed first?"])])
         #expect(!records.items.contains { $0.role == .user })
         let fold = try #require(records.items.first)
-        #expect(MacAgentPaneMarks.isOpenTitle(fold.title) && fold.title.hasPrefix("Failed after 0s"))
+        #expect(MacAgentPaneMarks.isOpenTitle(fold.title) && fold.title.hasPrefix(MacAgentPaneMarks.unprompted + "Failed after 0s"))
         let group = try #require(records.items.dropFirst().first)
         #expect(group.id == "u1" && AgentPaneMetalReceived.isReceived(group))
         #expect(try #require(AgentPaneMetalReceivedTests.laid(group)).text == "Received 2 messages")
@@ -131,6 +131,39 @@ struct AgentPaneMetalAgentTurnsTests {
         let msg: [String: Any] = ["text": "[inbox] New messages", "_meta": ["provenance": ["kind": "inbox_notice"]]]
         let records = Self.turns([msg])
         #expect(!records.items.contains { $0.role == .user || AgentPaneMetalReceived.isReceived($0) })
+    }
+
+    /// A turn a message started has no bubble: its fold keeps a turn's room under the turn before (React 57 from the
+    /// footer's buttons to the fold's line, against Metal's 28), and its rule shows while it is open over its work. Its
+    /// error card sits 5 lower under a row of its work than under its fold, as what shows over it changes.
+    @Test func aMessageTurnKeepsATurnsRoom() throws {
+        var records = Self.turns([["text": "Hello"], Self.inbox(["## Planning the layout\n- the shelf packer"])])
+        let person = try #require(records.items.firstIndex { $0.id == "fold-3" })
+        let message = try #require(records.items.firstIndex { $0.id == "fold-6" })
+        #expect(!records.items[person].title.hasPrefix(MacAgentPaneMarks.unprompted))
+        #expect(records.items[message].title.hasPrefix(MacAgentPaneMarks.unprompted))
+        func laid(_ items: [TranscriptItem], _ index: Int) throws -> LaidBlock {
+            let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
+            document.setItems(items)
+            return document.laidBlock(try #require(document.blocks.firstIndex { Int($0.item) == index })).block
+        }
+        var bare = records.items
+        bare[message].title.removeFirst()
+        #expect(try laid(records.items, message).height - laid(bare, message).height == 29)
+        #expect(try !laid(records.items, message).rects.isEmpty)
+        func room(_ seq: Int) -> String? {
+            records.items.first { $0.id == "failure-\(seq)" }.map { MacAgentPaneMarks.plainTitle($0.title)
+                .split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false).dropFirst(4).first
+                .map(String.init) ?? "" }
+        }
+        #expect(room(3) == "" && room(6) == "row")
+        let ops = records.toggle("fold-6")
+        #expect(room(6) == "")
+        #expect(ops.contains { if case let .replace(_, item) = $0 { item.id == "failure-6" } else { false } })
+        #expect(try laid(records.items, message).rects.isEmpty)
+        _ = records.toggle("fold-6")
+        _ = records.toggle("u4")
+        #expect(room(6) == "row")
     }
 
     // MARK: The opened message (agentmsg-open)

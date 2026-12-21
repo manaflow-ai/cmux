@@ -64,6 +64,11 @@ nonisolated extension AgentPaneMetalRecords {
             ops.append(.replace(index, item))
         }
         ops += refresh(under: id, from: index)
+        // The turn's error card sits under whatever now shows over it.
+        if let card = items[index...].firstIndex(where: { $0.id.hasPrefix("failure-") || $0.id.hasPrefix("fold-") && $0.id != id }),
+           items[card].id.hasPrefix("failure-"), placeCard(at: card) {
+            ops.append(.replace(card, items[card]))
+        }
         // A reply-less turn's footer sits under its fold closed, under its rows open.
         if let fold = folds[id] {
             let footer = fold.row + 1 + fold.work.count, field = MacAgentPaneMarks.field
@@ -74,6 +79,32 @@ nonisolated extension AgentPaneMetalRecords {
             }
         }
         return ops
+    }
+
+    /// A failed turn's error card (`failure-<seq>`) sits 5 lower under a row of its work (a message's line or card)
+    /// than under its fold row: its fifth field says `row` (``MacAgentPaneCards``). Whether its title changed.
+    @discardableResult
+    mutating func placeCard(at index: Int) -> Bool {
+        guard items.indices.contains(index), items[index].id.hasPrefix("failure-"),
+              items[index].title != MacAgentPaneMarks.hidden else { return false }
+        let above = items[..<index].last { $0.title != MacAgentPaneMarks.hidden }
+        let field = MacAgentPaneMarks.field, title = items[index].title
+        var fields = MacAgentPaneMarks.plainTitle(title).split(separator: Character(field), omittingEmptySubsequences: false)
+            .map(String.init)
+        while fields.count < 5 { fields.append("") }
+        fields[4] = above.map { !$0.id.hasPrefix("fold-") } == true ? "row" : ""
+        let placed = fields.joined(separator: field) + (MacAgentPaneMarks.isOpenTitle(title) ? MacAgentPaneMarks.open : "")
+        guard placed != title else { return false }
+        items[index].title = placed
+        return true
+    }
+
+    /// `ops` (a failed turn's cards drawn again as an older turn's) with each card placed under what shows over it.
+    mutating func placeCards(after ops: [Op]) -> [Op] {
+        ops.map { op in
+            guard case let .replace(index, item) = op, item.id.hasPrefix("failure-"), placeCard(at: index) else { return op }
+            return .replace(index, items[index])
+        }
     }
 
     /// The rows under `id` (found from its index on) drawn as they now show.

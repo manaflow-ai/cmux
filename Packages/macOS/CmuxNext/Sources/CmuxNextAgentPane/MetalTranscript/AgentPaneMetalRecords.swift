@@ -97,7 +97,7 @@ nonisolated struct AgentPaneMetalRecords {
             var ops: [Op] = endFooter().map { [$0] } ?? []
             let delivered = AgentPaneMetalReceived.rows(msg, id: "u\(seq)")
             opener = delivered.map { $0.notice ? .notice : .message } ?? .person
-            ops += AgentPaneMetalFailure.demote(&liveFailures, opener: opener, in: &items)
+            ops += placeCards(after: AgentPaneMetalFailure.demote(&liveFailures, opener: opener, in: &items))
             let date = AgentPaneMetalDates.line(promptAt: record["at"] as? Double, first: !prompted, fromStart: fromStart,
                                                 previousAnswerAt: answerAt).map { at in
                 let words = dayWords ?? AgentPaneMetalDates.dayWords()
@@ -187,9 +187,11 @@ nonisolated struct AgentPaneMetalRecords {
             let ops: [Op] = (endFooter().map { [$0] } ?? []) + [add(room)]
             return ops
         }
-        // A turn with no reply: its closed fold draws no rule (``MacAgentPaneMarks``).
+        // A turn with no reply: its closed fold draws no rule; one another agent's message started keeps a turn's
+        // room over it (``MacAgentPaneMarks``).
         var row = TranscriptItem(id: rowID, role: .assistant, kind: .tool,
-                                 title: "\(verb) \(label)" + (reply == nil ? MacAgentPaneMarks.field : ""),
+                                 title: (opener == .person ? "" : MacAgentPaneMarks.unprompted)
+                                     + "\(verb) \(label)" + (reply == nil ? MacAgentPaneMarks.field : ""),
                                  status: hides ? .completed : .none, text: [])
         // A turn that only took another agent's message (and replied) keeps its fold open (turns.ts `promptOnly`).
         let promptOnly = work.first.map(AgentPaneMetalReceived.isReceived) == true
@@ -249,6 +251,7 @@ nonisolated struct AgentPaneMetalRecords {
                                                     didWork: didWork)
             failed.quiet = reply == nil && !hides && !folded.contains { $0.kind == .diff && $0.status == .completed }
             items += AgentPaneMetalFailure.items(failed).map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
+            placeCard(at: items.count - 2)
             liveFailures.append(failed)
         }
         // The chat's last footer carries the room the pane keeps under its last turn (its bottom inset).
