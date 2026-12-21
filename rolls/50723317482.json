@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50723317482",
+  "recorded_at": "2026-12-21T03:53:30Z",
+  "reason": "cmux-tui 6e6a84edf59f changes the image's cmux-tui (pinned 0863e93fa22a)",
+  "dry_run": false,
+  "cmux_tui": "6e6a84edf59f06157b20b6dfcc6eea15a87b4549",
+  "fixes": [
+    {
+      "sha": "6e6a84edf59f06157b20b6dfcc6eea15a87b4549",
+      "mergedAt": "2026-12-20T19:28:37-08:00",
+      "subject": "fix(acpmux,webviews): fork active chats across isolated account homes when switching accounts (#86544)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-21T03:53:30Z",
+    "snapshot_id": "sh-e75f247501304e569c608054e4e9e0bd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50723317482): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0b3093b55a980ae14fb7f5773cff99b48445c0ca",
+    "image": "cloud-native-auto-6e6a84ed-50723317482-1",
+    "revision": "ci-50723317482-1",
+    "at": "2026-12-21T03:53:30Z"
+  },
+  "rolled_back": false
+}
