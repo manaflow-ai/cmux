@@ -2,8 +2,8 @@ import AppKit
 import CmuxRemoteLayerKit
 
 /// The sample's notification and badge row (PROTOCOL.md, "Notifications and badges"): Notify posts a notification
-/// through cmux, Badge +1 counts up the badge on this helper's tab and its Settings row, Clear Badge takes it off.
-/// Neither needs access to cmux: both go on the pane's own connection.
+/// through cmux on this pane's tab, Badge +1 counts up the badge on this pane's tab and its Settings row, Clear Badge takes it off.
+/// Neither needs access to cmux: both go on the pane's own surface (`surface.message` under protocol 2).
 @MainActor
 final class SampleAttentionRow: NSView {
     var log: ((String) -> Void)?
@@ -11,7 +11,7 @@ final class SampleAttentionRow: NSView {
     private let notifyButton = NSButton(title: "Notify", target: nil, action: nil)
     private let badgeButton = NSButton(title: "Badge +1", target: nil, action: nil)
     private let clearButton = NSButton(title: "Clear Badge", target: nil, action: nil)
-    private var helper: RemoteLayerHelper?
+    private weak var helper: RemoteLayerSurface?
     private var notes = 0
 
     override init(frame: NSRect) {
@@ -41,8 +41,8 @@ final class SampleAttentionRow: NSView {
         status.frame = NSRect(x: 0, y: (bounds.height - 18) / 2, width: max(bounds.width - buttonWidth * 3 - 24, 0), height: 18)
     }
 
-    /// Uses `helper`'s notifications and badge.
-    func follow(_ helper: RemoteLayerHelper) {
+    /// Uses `surface`'s notifications and badge: this pane's own.
+    func follow(_ helper: RemoteLayerSurface) {
         self.helper = helper
         show()
     }

@@ -47,6 +47,7 @@ nonisolated extension RemoteLayerHelperLaunching {
 public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching {
     public enum Failure: Error, Equatable, CustomStringConvertible {
         case notExecutable(String)
+        case backgroundDisabled
         case socket(Int32)
         case spawn(Int32)
         case connect(String, Int32)
@@ -67,6 +68,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
 
         public var description: String {
             switch self {
+            case .backgroundDisabled: "the helper is no longer approved to open at launch"
             case .notExecutable(let path): "\(path) is not an executable"
             case .socket(let error): "could not make a socket (\(String(cString: strerror(error))))"
             case .spawn(let error): "could not start the helper (\(String(cString: strerror(error))))"
@@ -92,6 +94,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     /// cmux's own code (this app, a DEV build's sample), by its signature: part of cmux, not added.
     let ownCode: RemoteLayerOwnCode
     let sourcePolicy: RemoteLayerHelperSourcePolicy
+    /// Automatic starts must still match this approval before the process can run.
+    var backgroundID: String?
     /// A headless diagnostic follows the same admission path, with no socket or daemon grants.
     var diagnosing = false
 
@@ -183,6 +187,9 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         // What the file may use of cmux decides its variables; the process that runs is asked again below.
         let sources = await sourcePolicy.current()
         let expected = standing(try admit(file: path, once: once, sources: sources), launched: true)
+        if let backgroundID, expected.id != backgroundID || expected.openAtLaunch != true {
+            throw Failure.backgroundDisabled
+        }
         let facts = await handOver(expected)
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
@@ -212,6 +219,11 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             }
             // SECURITY: the socket, then the daemon, hold this pid to the level of the code the kernel runs in it, before it runs.
             let allowed = standing(RemoteLayerCode.process(pid), launched: true)
+            if let backgroundID, allowed.id != backgroundID || allowed.openAtLaunch != true || preview != nil {
+                Darwin.kill(pid, SIGKILL)
+                watchExit(of: pid) { _ in }
+                throw Failure.backgroundDisabled
+            }
             running.set(allowed.helper, for: pid)
             if allowed.helper != expected.helper, let id = expected.id {
                 // The process is not what its file said: the level the daemon was told for the file is taken back.

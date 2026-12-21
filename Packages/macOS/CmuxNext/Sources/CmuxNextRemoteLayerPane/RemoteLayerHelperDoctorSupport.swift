@@ -76,6 +76,8 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
         let waiters = Mutex<[AsyncStream<Void>.Continuation]>([])
         let close = Mutex<RemoteLayerChannel.CloseReason?>(nil)
         let anything = Mutex(false)
+        /// The surface the doctor opened on a version 2 helper; its replies arrive in `surface.message` envelopes.
+        let surface = Mutex<RemoteLayerSurfaceID?>(nil)
 
         func wakeWaiters() {
             for waiter in waiters.withLock({ list in defer { list = [] }; return list }) { waiter.finish() }
@@ -92,8 +94,13 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
         let seen = Seen()
         self.seen = seen
         channel = RemoteLayerChannel(fd: handle.fd, queue: DispatchQueue(label: "cmux.remote-layer.doctor"),
-                                     onMessage: { message in
+                                     onMessage: { received in
             seen.anything.withLock { $0 = true }
+            var message = received
+            if case .surface(let id, let inner) = received {
+                guard seen.surface.withLock({ $0 }) == id else { return }
+                message = inner
+            }
             switch message {
             case .ready, .context, .ack, .picture, .resized, .fenceReleased:
                 if case .dropped = inbox.yield(Reply(message: message)) { inbox.finish() }
@@ -187,8 +194,15 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
             return .failure(await unanswered(afterReady: false, grace: grace))
         }
         guard case .ready(let ready) = first else { return .failure(.contextBeforeReady) }
-        guard ready.version == remoteLayerProtocolVersion else { return .failure(.version(ready.version)) }
+        guard ready.version == 1 || ready.version == remoteLayerProtocolVersion else { return .failure(.version(ready.version)) }
         guard ready.pid == pid else { return .failure(.pid(ready.pid)) }
+        // A version 2 helper draws only for a surface cmux opens, and sends that surface's context.
+        if ready.version >= 2 {
+            seen.surface.withLock { $0 = Self.surfaceID }
+            let open = RemoteLayerMessage.SurfaceOpen(id: Self.surfaceID, geometry: hello.geometry, appearance: hello.appearance,
+                                                      focus: .init(focused: hello.focused))
+            guard channel.send(.surfaceOpen(open)) else { return .failure(await unanswered(afterReady: true, grace: grace)) }
+        }
         guard let second = await receive(since: 0, until: deadline, matching: handshakeMessage) else {
             return .failure(await unanswered(afterReady: true, grace: grace))
         }
@@ -197,10 +211,19 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
         return .success(ready)
     }
 
+    /// The id of the one surface the doctor opens on a version 2 helper.
+    static let surfaceID: RemoteLayerSurfaceID = "doctor"
+
+    /// Sends a pane-scoped message: inside the surface's envelope once a version 2 helper has a surface.
+    private func sendToSurface(_ message: RemoteLayerMessage) -> Bool {
+        guard let id = seen.surface.withLock({ $0 }) else { return channel.send(message) }
+        return channel.send(.surface(id: id, message: message))
+    }
+
     func ping(_ seq: UInt64, after state: RemoteLayerMessage? = nil, nanos: UInt64) async -> Bool {
-        if let state, !channel.send(state) { return false }
+        if let state, !sendToSurface(state) { return false }
         let start = DispatchTime.now().uptimeNanoseconds
-        guard channel.send(.ping(.init(seq: seq))) else { return false }
+        guard sendToSurface(.ping(.init(seq: seq))) else { return false }
         return await receive(since: start, until: start + nanos) {
             if case .ack(let ack) = $0 { return ack.seq == seq }
             return false
@@ -209,13 +232,13 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
 
     func draw(width: Double, height: Double, id: UInt64, nanos: UInt64) async -> Bool {
         let start = DispatchTime.now().uptimeNanoseconds
-        guard channel.send(.geometry(.init(width: width, height: height, screenX: 0, screenY: 0, scale: 1))) else { return false }
+        guard sendToSurface(.geometry(.init(width: width, height: height, screenX: 0, screenY: 0, scale: 1))) else { return false }
         let resized = await receive(since: start, until: start + nanos) {
             guard case .resized(let size) = $0 else { return false }
             return size.width == width && size.height == height && size.fence == nil
         }
         let requested = DispatchTime.now().uptimeNanoseconds
-        guard resized != nil, channel.send(.snapshot(.init(id: id))) else { return false }
+        guard resized != nil, sendToSurface(.snapshot(.init(id: id))) else { return false }
         let reply = await receive(since: requested, until: requested + nanos) {
             if case .picture(let image) = $0 { return image.id == id }
             return false
@@ -243,7 +266,7 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
         let start = DispatchTime.now().uptimeNanoseconds
         let deadline = start + nanos
         guard outbox.send(port, number: number, deadline: deadline),
-              channel.send(.geometry(.init(width: width, height: height, screenX: 0, screenY: 0, scale: 1, fence: number))) else {
+              sendToSurface(.geometry(.init(width: width, height: height, screenX: 0, screenY: 0, scale: 1, fence: number))) else {
             return false
         }
         return await receive(since: start, until: deadline) {

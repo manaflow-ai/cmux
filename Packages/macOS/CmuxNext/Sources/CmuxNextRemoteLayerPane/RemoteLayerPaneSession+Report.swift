@@ -57,6 +57,10 @@ extension RemoteLayerPaneSession {
     /// ``refreshAccess()``, done when it returns. `request`, `answer`: the helper's `accessRequest` this answers
     /// (`granted`, `declined`, `timed_out` or `refused`); the helper is then told even when nothing changed.
     func readAccess(answering request: Int? = nil, _ answer: String? = nil) async {
+        if let runtime {
+            await runtime.refreshAccess(answering: request, answer)
+            return
+        }
         let pid = pid
         if pid > 0 {
             let (standing, facts) = await launcher.standing(of: pid)

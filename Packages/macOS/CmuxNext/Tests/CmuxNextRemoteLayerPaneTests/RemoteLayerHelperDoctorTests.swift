@@ -21,6 +21,8 @@ struct RemoteLayerHelperDoctorTests {
         let killed = Mutex(false)
         let secondSample = Mutex(false)
         let size = Mutex((width: 0, height: 0))
+        /// The surface cmux opened, for the "surfaces" stand-in (a version 2 helper, as the SDK is).
+        let surface = Mutex<RemoteLayerSurfaceID?>(nil)
 
         init(_ fault: String) { self.fault = fault }
 
@@ -37,10 +39,23 @@ struct RemoteLayerHelperDoctorTests {
             exit.withLock { $0 = ended }
         }
 
+        /// What the helper sends about its pane: inside the surface's envelope once cmux opened one.
+        private func reply(_ peer: RemoteLayerChannel, _ message: RemoteLayerMessage) {
+            if let id = surface.withLock({ $0 }) { peer.send(.surface(id: id, message: message)) } else { peer.send(message) }
+        }
+
         func answer(_ message: RemoteLayerMessage) {
+            if case .surface(let id, let inner) = message {
+                guard surface.withLock({ $0 }) == id else { return }
+                answer(inner)
+                return
+            }
             received.withLock { $0.append(message) }
             guard let peer = channel.withLock({ $0 }) else { return }
             switch message {
+            case .surfaceOpen(let open) where fault == "surfaces":
+                surface.withLock { $0 = open.id }
+                reply(peer, .context(.init(id: 42)))
             case .hello:
                 if fault == "silent" { return }
                 if fault == "launchCrash" || fault == "killed" {
@@ -51,13 +66,14 @@ struct RemoteLayerHelperDoctorTests {
                 if fault == "closed" { peer.close(); return }
                 if fault == "chatter" { peer.send(.ack(.init(seq: 7))); return }
                 if fault == "order" { peer.send(.context(.init(id: 9))) }
-                peer.send(.ready(.init(version: fault == "version" ? 999 : remoteLayerProtocolVersion,
+                // A version 1 helper, unless it is the "surfaces" one: version 2 draws only for an opened surface.
+                peer.send(.ready(.init(version: fault == "version" ? 999 : fault == "surfaces" ? remoteLayerProtocolVersion : 1,
                                        pid: fault == "pid" ? 0 : getpid(), name: "Stand-in",
                                        fenceInbox: fault == "noInbox" ? nil : inbox?.name)))
-                if fault != "missing" { peer.send(.context(.init(id: fault == "zero" ? 0 : 42))) }
+                if fault != "missing", fault != "surfaces" { peer.send(.context(.init(id: fault == "zero" ? 0 : 42))) }
             case .ping(let ping):
                 if (fault == "focus" && ping.seq == 2) || (fault == "activation" && ping.seq == 5) { return }
-                peer.send(.ack(.init(seq: fault == "ping" && ping.seq == 1 ? 99 : ping.seq)))
+                reply(peer, .ack(.init(seq: fault == "ping" && ping.seq == 1 ? 99 : ping.seq)))
                 if fault == "early", ping.seq == 5 { exit.withLock { $0 }?(.exited(0)) }
             case .geometry(let geometry):
                 size.withLock { $0 = (Int(geometry.width), Int(geometry.height)) }
@@ -67,16 +83,16 @@ struct RemoteLayerHelperDoctorTests {
                     guard taken.first?.number == number else { return }
                     if fault == "timeout" { return }
                     if number == 2 {
-                        peer.send(.fenceReleased(.init(fence: fault == "fence" ? 99 : number)))
+                        reply(peer, .fenceReleased(.init(fence: fault == "fence" ? 99 : number)))
                         return
                     }
                 }
                 let width = fault == "resize" && geometry.width == 640 ? 641 : geometry.width
-                peer.send(.resized(.init(width: width, height: geometry.height, fence: geometry.fence)))
+                reply(peer, .resized(.init(width: width, height: geometry.height, fence: geometry.fence)))
             case .snapshot(let request):
                 let current = size.withLock { $0 }
                 let png = fault == "png" ? "broken" : Self.png(fault == "size" ? 1 : current.width, current.height)
-                peer.send(.picture(.init(id: fault == "id" ? 0 : request.id, png: png, scale: 1)))
+                reply(peer, .picture(.init(id: fault == "id" ? 0 : request.id, png: png, scale: 1)))
             case .quit:
                 if fault != "ignore" { exit.withLock { $0 }?(.exited(fault == "crash" ? 1 : 0)) }
             default: break
@@ -145,6 +161,18 @@ struct RemoteLayerHelperDoctorTests {
         #expect(messages.filter { $0.type == "focus" || $0.type == "activation" } ==
                 [.focus(.init(focused: false)), .focus(.init(focused: true)), .activation(.init(active: false)), .activation(.init(active: true))])
         #expect(!helper.killed.withLock { $0 })
+    }
+
+    /// The SDK speaks version 2: it sends a surface's context only after cmux opens the surface, and its replies arrive in
+    /// that surface's envelope. The doctor must open one and read inside it, or every SDK helper fails the handshake.
+    @Test func aVersionTwoHelperPassesInsideItsSurface() async throws {
+        let helper = Helper("surfaces")
+        let report = await doctor(helper, panes: RemoteLayerPanes()).run(RemoteLayerHelperApprovalTests.signed)
+        #expect(report.checks.filter { $0.name != "added" && $0.name != "seal" }.allSatisfy(\.passed), "\(report.checks)")
+        let messages = helper.received.withLock { $0 }
+        #expect(messages.map(\.type).prefix(2) == ["hello", "surface.open"])
+        #expect(messages.contains { $0.type == "ping" } && messages.contains { $0.type == "snapshot" })
+        #expect(helper.surface.withLock { $0 } == RemoteLayerDoctorProbe.surfaceID)
     }
 
     @Test(arguments: ["silent", "missing", "order", "pid", "version", "zero"])
