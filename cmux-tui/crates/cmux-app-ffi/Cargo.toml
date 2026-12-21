@@ -2,6 +2,7 @@
 name = "cmux-app-ffi"
 version = "0.1.0"
 edition = "2024"
+autotests = false
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
 publish = false
@@ -178,3 +179,7 @@ opt-level = 3
 
 [profile.release.build-override]
 strip = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
