@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextControl
 @testable import CmuxNextRemoteLayerPane
 import CmuxNextSettings
@@ -31,10 +32,10 @@ struct RemoteLayerOpenableTests {
         return app
     }
 
-    private static func router(_ panes: RemoteLayerPanes, app: URL, opens: Opens) -> ControlRouter {
+    private static func router(_ panes: RemoteLayerPanes, app: URL, opens: Opens, folder: URL? = nil) -> ControlRouter {
         let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
                                    executor: NoActions(), configuration: .init(requestDeadline: .seconds(30)))
-        router.register(RemoteLayerControlMethods.make(panes, appBundle: app, caller: { _ in nil }, open: { _, source in
+        router.register(RemoteLayerControlMethods.make(panes, appBundle: app, helpersFolder: folder, caller: { _ in nil }, open: { _, source in
             opens.sources.append(source)
             return ["tab": "t"]
         }))
@@ -125,5 +126,99 @@ struct RemoteLayerOpenableTests {
         renamed.identifier = "com.example.other"
         #expect(!RemoteLayerOwnCode.sampleSigner(renamed, app: app))
         #expect(!RemoteLayerOwnCode.sampleSigner(sample, app: nil))
+    }
+
+    /// A helpers folder holding `Clock` (a signed executable), `Notes.app` (a bundle around one), `Kit/` (a folder
+    /// holding one), and what is not a helper: a hidden file, a plain text file, an empty folder.
+    static func helpersFolder() throws -> URL {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: "helpers-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let macOS = folder.appending(path: "Notes.app/Contents/MacOS")
+        try files.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try files.copyItem(atPath: signed, toPath: folder.appending(path: "Clock").path)
+        try files.copyItem(atPath: signed, toPath: macOS.appending(path: "Notes").path)
+        let plist: [String: Any] = ["CFBundleExecutable": "Notes", "CFBundleIdentifier": "dev.example.notes", "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: folder.appending(path: "Notes.app/Contents/Info.plist"))
+        try files.createDirectory(at: folder.appending(path: "Kit"), withIntermediateDirectories: true)
+        try files.copyItem(atPath: signed, toPath: folder.appending(path: "Kit/kit-helper").path)
+        try files.createDirectory(at: folder.appending(path: "Empty"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appending(path: "README.txt"))
+        try files.copyItem(atPath: signed, toPath: folder.appending(path: ".hidden").path)
+        return folder
+    }
+
+    @Test func theHelpersFolderListsEachHelperInItAfterTheAddedOnes() async throws {
+        let folder = try Self.helpersFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = await RemoteLayerPanes.openable(RemoteLayerHelperApprovals(storage: .memory()), appBundle: try Self.appBundle(sample: false),
+                                                   helpersFolder: folder)
+        #expect(rows.map { $0["id"] as? String } == ["folder:Clock", "folder:Kit", "folder:Notes.app"])
+        #expect(rows.map { $0["name"] as? String } == ["Clock", "Kit", "Notes"])
+        #expect(rows[2]["path"] as? String == folder.appending(path: "Notes.app/Contents/MacOS/Notes").path)
+        #expect(rows.allSatisfy { $0["inFolder"] as? Bool == true && $0["bundled"] as? Bool == false })
+        // No folder yet: nothing listed, and listing makes none.
+        let missing = folder.appending(path: "none")
+        #expect(RemoteLayerPanes.inFolder(missing).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    /// Being in the folder grants nothing: opening one by name asks on the card as its path would, and a decline
+    /// opens nothing.
+    @Test func aFolderHelperOpensOnlyAfterThePersonAddsItOnTheCard() async throws {
+        let folder = try Self.helpersFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (answer, opened) in [(RemoteLayerApprovalAnswer.declined, false), (.added, true)] {
+            let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+            let card = RemoteLayerControlMethodsTests.Card(panes, answer: answer)
+            let opens = Opens()
+            let router = Self.router(panes, app: try Self.appBundle(sample: false), opens: opens, folder: folder)
+            let result = await router.handle(ControlRequest(id: "1", method: "remoteLayer.open", params: ["helper": "Notes"]))
+            #expect(card.shown.count == 1)
+            if opened {
+                guard case .success = result else { Issue.record("an added folder helper did not open"); return }
+                #expect(opens.sources == [.launch(path: folder.appending(path: "Notes.app/Contents/MacOS/Notes").path, arguments: [])])
+            } else {
+                guard case .failure = result else { Issue.record("a declined folder helper opened"); return }
+                #expect(opens.sources.isEmpty)
+            }
+        }
+    }
+
+    /// Once added, a folder helper is listed once, as the added helper.
+    @Test func anAddedFolderHelperIsListedOnce() async throws {
+        let folder = try Self.helpersFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        _ = try await approvals.add(RemoteLayerCode.file(folder.appending(path: "Clock").path).get().signer, name: "Clock")
+        let rows = await RemoteLayerPanes.openable(approvals, appBundle: try Self.appBundle(sample: false), helpersFolder: folder)
+        #expect(rows.filter { $0["name"] as? String == "Clock" }.count == 1)
+        #expect(rows.first?["inFolder"] == nil)
+    }
+
+    /// `remoteLayer.helpers.folder` makes the folder when missing, empty, and answers its path.
+    @Test func theFolderMethodMakesTheFolderEmpty() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "helpers-\(UUID().uuidString)/helpers", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let router = Self.router(RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory())),
+                                 app: try Self.appBundle(sample: false), opens: Opens(), folder: folder)
+        guard case .success(let reply) = await router.handle(ControlRequest(id: "1", method: "remoteLayer.helpers.folder")) else {
+            Issue.record("folder refused")
+            return
+        }
+        #expect(reply["path"] == .string(folder.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    /// NIGHTLY's folder is `cmux-next/helpers`; a tagged build's is under its own `builds/<key>`.
+    @Test func theFolderIsThisBuildsOwn() {
+        let support = URL(filePath: "/Users/x/Library/Application Support", directoryHint: .isDirectory)
+        let nightly = BuildIdentity(bundleID: "com.cmuxterm.app.nightly", bundledTag: nil)
+        #expect(RemoteLayerPanes.helpersFolder(build: nightly, applicationSupport: support).path
+            == "/Users/x/Library/Application Support/cmux-next/helpers")
+        let tagged = BuildIdentity(bundleID: "com.cmuxterm.app.debug.helper-discover", bundledTag: nil)
+        #expect(RemoteLayerPanes.helpersFolder(build: tagged, applicationSupport: support).path.hasPrefix(
+            "/Users/x/Library/Application Support/cmux-next/builds/"))
+        #expect(RemoteLayerPanes.helpersFolder(build: tagged, applicationSupport: support).lastPathComponent == "helpers")
     }
 }

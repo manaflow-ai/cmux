@@ -188,6 +188,7 @@ enum ControlHelperPolicy {
         "remoteLayer.helpers.access": .control,
         "remoteLayer.helpers.add": .control,
         "remoteLayer.helpers.check": .see,
+        "remoteLayer.helpers.folder": .control,
         "remoteLayer.helpers.list": .see,
         "remoteLayer.helpers.openable": .see,
         "remoteLayer.helpers.reload": .control,
