@@ -15289,13 +15289,22 @@ export class AcpmuxDirectClient {
     const rows = await this.harnessHealthRows(options);
     return rows.find((row) => (row as { id?: unknown } | null)?.id === id);
   }
+  private inFlightHarnessHealth?: Promise<unknown[]>;
   /// All health rows (last check unless `refresh`); picker shows signed-out (cx-ae9eb).
   async harnessHealthRows(options: { refresh?: boolean; rescan?: boolean } = {}): Promise<unknown[]> {
-    const reply = await this.request("_acpmux/harness/health", {
+    const coalesce = !options.refresh && !options.rescan;
+    if (coalesce && this.inFlightHarnessHealth) return this.inFlightHarnessHealth;
+    const read = this.request("_acpmux/harness/health", {
       ...(options.refresh ? { refresh: true } : {}),
       ...(options.rescan ? { rescan: true } : {}),
-    });
-    return Array.isArray(reply?.harnesses) ? reply.harnesses : [];
+    }).then((reply) => (Array.isArray(reply?.harnesses) ? reply.harnesses : []));
+    if (!coalesce) return read;
+    this.inFlightHarnessHealth = read;
+    try {
+      return await read;
+    } finally {
+      if (this.inFlightHarnessHealth === read) this.inFlightHarnessHealth = undefined;
+    }
   }
   /// `_acpmux/forum/rules` (hq#2570).
   async forumRules(): Promise<unknown> {

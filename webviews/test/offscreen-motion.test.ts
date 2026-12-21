@@ -603,3 +603,65 @@ test("historical rows matching no finite stylesheet animation skip getAnimations
     sheet.close();
   }
 });
+
+test("large stylesheets defer CSSOM animation scan past initial load, then cache per sheet for flings", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const doc = sheet.window.document;
+  const bigStyle = doc.createElement("style");
+  const rules: string[] = [];
+  for (let i = 0; i < 240; i += 1) rules.push(`.bench-rule-${i} { color: red; }`);
+  rules.push(`.acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }`);
+  bigStyle.textContent = rules.join("\n");
+  doc.head.append(bigStyle);
+
+  let docReads = 0;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  try {
+    // First load: >200 uncached rules defers the CSSOM scan past first paint, falling back
+    // conservatively to one document.getAnimations() pass on the initial load frame.
+    const row1 = sheet.add(sheet.scroller, "acpmux-row", { top: -600, height: 60 });
+    sheet.add(row1, "acpmux-row__line", { top: -600, height: 20 });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+
+    // Wait for the post-paint deferred CSSOM scan (rAF + setTimeout(0)) to populate the cache.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    // Subsequent historical row mounts now hit the cached selector with zero getAnimations calls.
+    for (let i = 0; i < 10; i += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -2000 + i * 60, height: 60 });
+      sheet.add(row, "acpmux-row__line", { top: -2000 + i * 60, height: 20 });
+    }
+    await sheet.flush();
+    expect(docReads).toBe(1);
+
+    // Appending a small dynamic <style> reuses the cached big sheet and still skips plain rows.
+    const dynStyle = doc.createElement("style");
+    dynStyle.textContent = ".dynamic-plain { opacity: 1; }";
+    doc.head.append(dynStyle);
+    const row2 = sheet.add(sheet.scroller, "acpmux-row", { top: -900, height: 60 });
+    sheet.add(row2, "acpmux-row__line", { top: -900, height: 20 });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+
+    // Real finite animations on newly mounted rows still finish offscreen.
+    const entering = sheet.add(sheet.scroller, "acpmux-row acpmux-row--enter", { top: -700, height: 60 });
+    const anim = sheet.fade();
+    active.push({ animation: anim, target: entering });
+    await sheet.flush();
+    expect(docReads).toBe(2);
+    expect(anim.finished).toBe(1);
+  } finally {
+    stop();
+    sheet.close();
+  }
+});
