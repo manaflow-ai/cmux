@@ -496,6 +496,7 @@ class CmuxRoutes(unittest.TestCase):
         p = next(f for f in files if f.startswith("webviews/test/") and ctf.kind_of(f) == "js")
         self.assertIn(p, self.route(p)["routed"])
 
+    @_fork_case("CmuxRoutes")
     def test_a_remote_daemon_go_test_is_routed_to_the_pr_pipeline(self):
         with unittest.mock.patch.object(sys, "path", [str(HERE), *sys.path]):
             import ci_steps

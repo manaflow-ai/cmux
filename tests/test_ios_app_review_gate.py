@@ -1887,6 +1887,7 @@ class GateWorkflowTests(unittest.TestCase):
         self.assertIn("-skipPackageUpdates", build)
         self.assertNotIn("xcodegen generate", build)
 
+    @_fork_case("GateWorkflowTests")
     def test_notes_and_verify_evidence_alone_never_start_the_kit_tests(self) -> None:
         # cmux#43251 changed only cmux-next-ios/SECURITY.md and verify/parity-mac.md under the
         # app and still ran CmuxMobileKit's tests, then went red on kit tests it never touched.
