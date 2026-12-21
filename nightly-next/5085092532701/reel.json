@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "build": "5085092532701",
+  "notes": "notes/5085092532701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87609,
+      "title": "RemoteLayerHelperStartTests: report skipped without a display instead of passing",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87646,
+      "title": "fix(acpmux): bind AF_VSOCK before readiness and reclaim stalled clients",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87646/hv-0629e63fb893-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
