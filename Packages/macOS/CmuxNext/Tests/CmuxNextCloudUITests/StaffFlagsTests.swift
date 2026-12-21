@@ -5,7 +5,7 @@ import Testing
 @Suite @MainActor struct StaffFlagsTests {
     private let baseURL = URL(string: "https://api.cmux.com")!
 
-    private func response(_ status: Int, _ json: String) -> (Data, HTTPURLResponse) {
+    nonisolated private func response(_ status: Int, _ json: String) -> (Data, HTTPURLResponse) {
         let http = HTTPURLResponse(url: baseURL.appending(path: "v1/me/flags"), statusCode: status, httpVersion: nil, headerFields: nil)!
         return (Data(json.utf8), http)
     }
