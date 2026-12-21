@@ -287,8 +287,10 @@ impl Hub {
         let parent_print = views::parent_print_of(&meta);
         // A fork not started at a restart starts as the first daemon would.
         let (fork_from, rehydrate, rehydrate_note) = fork_start::restored(&meta);
+        let id_shared = SharedSessionId::from(meta.id.as_str());
         let session = Arc::new(Session {
             id: meta.id.clone(),
+            id_shared,
             seq: AtomicU64::new(meta.last_seq),
             book_hint: Arc::new(AtomicU64::new(meta.last_seq)),
             found_at_start: meta.last_seq,
@@ -402,6 +404,7 @@ impl Hub {
             closing: AtomicBool::new(false),
             stops: AtomicU64::new(0),
             cancels: AtomicU64::new(0),
+            cancel_scopes: Default::default(),
             claim_runs: StdMutex::new(Default::default()),
             prefetch: StdMutex::new(None),
             start_retry_wake: Notify::new(),
@@ -419,6 +422,7 @@ impl Hub {
             cancel_delivered: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
             stop_cause: StdMutex::new(None),
+            last_text_yield: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),
             taps: AtomicU64::new(0),
@@ -456,7 +460,9 @@ impl Hub {
             alive_logged_at: 0.into(),
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
+            restoring_tools: StdMutex::new(None),
             unclosed_tools: StdMutex::new(Default::default()),
+            interrupt_after: StdMutex::new(None),
             loaded_replay: StdMutex::new(None),
             terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),

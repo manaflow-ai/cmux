@@ -237,24 +237,84 @@ class SwiftLinuxPackagesListedCacheTests(unittest.TestCase):
                 ("pull_request", "refs/pull/1/merge", True, False),
                 ("workflow_dispatch", "refs/heads/feat-cmux-next", True, False)]:
             for hit in ["true", "false", ""]:
-                # A run whose failures went to the Mac fallback (steps.handoff) passed only by handing them off;
-                # a run whose suites ran as fleet requests (steps.fleet-suites) built nothing here to save.
-                for handed in ["", "1"]:
-                    for fleet in ["", "success", "failure"]:
-                        with self.subTest(event=event, ref=ref, job_succeeded=succeeded, cache_hit=hit, handed=handed,
-                                          fleet=fleet):
-                            context = {"github.event_name": event, "github.ref": ref, "job_succeeded": succeeded,
-                                       "steps.build_cache.outputs.cache-hit": hit, "steps.handoff.outputs.handed": handed,
-                                       "steps.fleet-suites.outcome": fleet, "steps.key.outcome": "success"}
-                            self.assertIs(WithJobStatus(condition, context).evaluate(),
-                                          expected and hit != "true" and handed != "1" and fleet != "success")
+                # Clean passing packages save even when another package in the shard was handed off to the
+                # Mac fallback (steps.handoff.outputs.handed == '1'); Save .build gates on clean_cache.ready
+                # (at least one clean passing package after purging failed .build dirs) and skips fleet runs.
+                for clean_ready in ["", "1"]:
+                    for handed in ["", "1"]:
+                        for fleet in ["", "success", "failure"]:
+                            with self.subTest(event=event, ref=ref, job_succeeded=succeeded, cache_hit=hit,
+                                              clean_ready=clean_ready, handed=handed, fleet=fleet):
+                                context = {"github.event_name": event, "github.ref": ref, "job_succeeded": succeeded,
+                                           "steps.build_cache.outputs.cache-hit": hit,
+                                           "steps.clean_cache.outputs.ready": clean_ready,
+                                           "steps.handoff.outputs.handed": handed,
+                                           "steps.fleet-suites.outcome": fleet, "steps.key.outcome": "success"}
+                                self.assertIs(WithJobStatus(condition, context).evaluate(),
+                                              expected and hit != "true" and clean_ready == "1" and fleet != "success")
 
     def test_skipped_local_cache_cannot_save(self):
         condition = next(s["if"] for s in self.steps() if s.get("name") == "Save .build")
         context = {"github.event_name": "push", "github.ref": "refs/heads/feat-cmux-next",
-                   "steps.build_cache.outputs.cache-hit": "", "steps.handoff.outputs.handed": "",
+                   "steps.build_cache.outputs.cache-hit": "", "steps.clean_cache.outputs.ready": "",
                    "steps.fleet-suites.outcome": "skipped", "steps.key.outcome": "skipped"}
         self.assertIs(Expression(condition, context).evaluate(), False)
+
+    def test_clean_cache_prep_keeps_passing_builds_and_purges_failed_and_unverified_builds(self):
+        steps = self.steps()
+        prep = next(s for s in steps if s.get("id") == "clean_cache")
+        save = next(s for s in steps if s.get("name") == "Save .build")
+        self.assertLess(steps.index(prep), steps.index(save))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("Packages/Shared/HealthyA", "Packages/Shared/HealthyB",
+                        "Packages/Shared/FallbackPkg", "Packages/Shared/StalePkg"):
+                (root / rel / ".build").mkdir(parents=True)
+                (root / rel / ".build/marker").write_text(rel)
+            runner_temp = root / "tmp"
+            runner_temp.mkdir()
+            (runner_temp / "linux-passed.txt").write_text(
+                "Packages/Shared/HealthyA\nPackages/Shared/HealthyB\n"
+            )
+            (runner_temp / "linux-failed.tsv").write_text(
+                "suite\tPackages/Shared/FallbackPkg\tFallbackPkgTests\n"
+            )
+            gh_out = root / "gh_out"
+            gh_out.write_text("")
+            env = {**os.environ, "RUNNER_TEMP": str(runner_temp), "GITHUB_OUTPUT": str(gh_out)}
+            res = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", prep["run"]],
+                                 cwd=root, env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((root / "Packages/Shared/HealthyA/.build/marker").is_file())
+            self.assertTrue((root / "Packages/Shared/HealthyB/.build/marker").is_file())
+            self.assertFalse((root / "Packages/Shared/FallbackPkg/.build").exists())
+            self.assertFalse((root / "Packages/Shared/StalePkg/.build").exists())
+            out = dict(line.split("=", 1) for line in gh_out.read_text().splitlines() if "=" in line)
+            self.assertEqual(out.get("clean_count"), "2")
+            self.assertEqual(out.get("ready"), "1")
+
+            # When zero packages passed cleanly, all .build directories are removed and ready is unset.
+            (runner_temp / "linux-passed.txt").write_text("")
+            gh_out.write_text("")
+            res = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", prep["run"]],
+                                 cwd=root, env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse((root / "Packages/Shared/HealthyA/.build").exists())
+            self.assertFalse((root / "Packages/Shared/HealthyB/.build").exists())
+            out = dict(line.split("=", 1) for line in gh_out.read_text().splitlines() if "=" in line)
+            self.assertEqual(out.get("clean_count"), "0")
+            self.assertNotIn("ready", out)
+
+    def test_listed_shards_have_distinct_cache_keys_and_artifacts(self):
+        job = load_yaml(self.LISTED)["jobs"][JOB]
+        matrix = job["strategy"]["matrix"]["include"]
+        listed = [row for row in matrix if row.get("group") == "listed"]
+        self.assertEqual([(r.get("shard"), r.get("shard_total")) for r in listed], [(1, 3), (2, 3), (3, 3)])
+        restore = next(s for s in self.steps() if s.get("id") == "build_cache")
+        upload = next(s for s in self.steps() if s.get("name") == "Upload the handed failures")
+        self.assertIn("matrix.shard", restore["with"]["key"])
+        self.assertIn("env.GROUP_ID", upload["with"]["name"])
+        self.assertIn("matrix.shard", job["env"]["GROUP_ID"])
 
     def test_our_listed_suites_are_one_linux_then_mac_fleet_request_each(self):
         steps = self.steps()
@@ -291,6 +351,8 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
             root = Path(tmp)
             for package in packages:
                 (root / package / "Tests").mkdir(parents=True)
+                (root / package / ".build").mkdir(parents=True)
+                (root / package / ".build/artifact").write_text(package)
             tools = root / "bin"
             tools.mkdir()
             swift = tools / "swift"
@@ -313,7 +375,10 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
             result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
                                     cwd=root, env=env, text=True, capture_output=True, timeout=10)
             handed = (root / "linux-failed.tsv").read_text() if (root / "linux-failed.tsv").exists() else ""
+            passed = (root / "linux-passed.txt").read_text().splitlines() if (root / "linux-passed.txt").exists() else []
             self.handed = handed
+            self.passed = passed
+            self.builds_kept = [p for p in packages if (root / p / ".build").exists()]
             return result, [json.loads(line) for line in calls.read_text().splitlines()], summary.read_text()
 
     def test_sdk_matrix_runs_only_the_credential_free_fixture_suites(self):
@@ -343,6 +408,8 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("::error title=Packages/Slow::tests failed or timed out", result.stdout)
         self.assertEqual(self.handed, "whole\tPackages/Slow\tFresh\n")
+        self.assertEqual(self.passed, ["Packages/Healthy"])
+        self.assertEqual(self.builds_kept, ["Packages/Healthy"])
 
     def test_the_mac_fallback_reruns_only_what_linux_handed_and_logs_it(self):
         jobs = load_yaml(WORKFLOW)["jobs"]

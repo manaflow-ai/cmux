@@ -1,3 +1,4 @@
+import CmuxNextBridge
 @testable import CmuxNextApp
 @testable import CmuxNextCompat
 @testable import CmuxNextDaemon
@@ -109,7 +110,7 @@ struct WorkspaceFactReadersCountTests {
     func aCommandThatStartsAdjustsKeepAwakeByItsWorkspaceOnly(workspaces: Int) async throws {
         let store = try Self.store(workspaces: workspaces)
         let totals = KeepAwakeWorkTotals()
-        let feed = KeepAwakeService.work(of: store, commands: { true }, totals: totals)
+        let feed = KeepAwakeService.work(of: store, commands: { true }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) }, totals: totals)
         let work = ObservationWork()
         ObservationWork.$current.withValue(work) { feed.start() }
         defer { feed.stop() }

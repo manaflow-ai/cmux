@@ -28,8 +28,24 @@
 // started evaluates its target. Source maps (for frame-sites) are composed through the second pass.
 import { build } from "esbuild";
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+const IO_CONCURRENCY = 64;
+
+async function mapBounded(items, limit, fn) {
+  let next = 0;
+  const width = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: width }, async () => {
+      while (next < items.length) {
+        const idx = next;
+        next += 1;
+        await fn(items[idx], idx);
+      }
+    }),
+  );
+}
 
 const REGISTRY = "__paneChunks";
 /** localStorage key: "1" makes pane.js load the classic copies of its lazy chunks (chunks/c/). */
@@ -64,7 +80,7 @@ function classicLazyBanner(deps) {
   ].join("");
 }
 
-/** Rewrites every external `import()` in TEXT with WRAP(spec); returns the text and how many it rewrote. */
+/** Replaces every relative `import("./x.js")` with `wrap(JSON.stringify("./x.js"))`. */
 function rewriteDynamicImports(text, wrap) {
   let count = 0;
   const out = text.replace(DYNAMIC_IMPORT, (_, q, spec) => {
@@ -148,16 +164,19 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
     console.warn("classic pane: lazy chunks not written as classic scripts (a cycle or a chunk outside chunks/)");
 
   // A script's own map is linked for esbuild to compose through: the first pass writes the maps without a comment.
+  // Use `access()` instead of reading the entire `.map` file just to test existence.
   const withMap = (file) => ({
     name: `link-map-${path.basename(file)}`,
     setup(b) {
       b.onLoad({ filter: /\.js$/, namespace: "file" }, async (args) => {
         const contents = await readFile(args.path, "utf8");
         const map = `${args.path}.map`;
-        const hasMap = await readFile(map, "utf8").then(
-          () => true,
-          () => false,
-        );
+        const hasMap = maps
+          ? await access(map).then(
+              () => true,
+              () => false,
+            )
+          : false;
         return {
           contents: hasMap ? `${contents}\n//# sourceMappingURL=${path.basename(map)}\n` : contents,
           loader: "js",
@@ -204,23 +223,36 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
     },
   });
 
-  // A lazy chunk's classic copy: the chunk itself from its file; a static or another lazy chunk from the registry;
-  // its import() of lazy code external (rewritten after the build).
+  // Batched classic copies for all lazy chunks in one esbuild call: each entry wrapper imports its
+  // own chunk from disk (`namespace: "file"`), while every chunk-to-chunk import resolves to a
+  // registry shim (`namespace: "pane-shim"`) and every dynamic import stays external (rewritten below).
   const exportsOf = (key) => staticKeys.get(key) ?? outputOf.get(key)?.exports ?? [];
-  const classicLazyChunk = ({ self }) => ({
-    name: "pane-classic-lazy",
+  const classicLazyBatch = () => ({
+    name: "pane-classic-lazy-batch",
     setup(b) {
+      b.onResolve({ filter: /^pane-classic-entry:/ }, (args) => ({
+        path: args.path.slice("pane-classic-entry:".length),
+        namespace: "pane-classic-entry",
+      }));
+      b.onLoad({ filter: /.*/, namespace: "pane-classic-entry" }, (args) => ({
+        contents: `import * as m from "./${args.path}";\nglobalThis.${REGISTRY}[${JSON.stringify(args.path)}] = m;`,
+        resolveDir: outdir,
+        loader: "js",
+      }));
       b.onResolve({ filter: /^\.\.?\// }, (args) => {
         const key = path.relative(outdir, path.resolve(args.resolveDir, args.path)).split(path.sep).join("/");
+        if (args.namespace === "pane-classic-entry") {
+          return { path: path.resolve(outdir, key), namespace: "file" };
+        }
         if (args.kind === "dynamic-import") {
           if (staticKeys.has(key))
             throw new Error(`classic pane: ${args.importer} imports the static chunk ${key} with import()`);
           // Relative to the ES chunk's folder, as the loader resolves it (__paneLoadRel).
-          const from = path.posix.dirname(self);
+          const importerKey = path.relative(outdir, args.importer).split(path.sep).join("/");
+          const from = path.posix.dirname(importerKey);
           const spec = path.posix.relative(from, key);
           return { path: spec.startsWith(".") ? spec : `./${spec}`, external: true };
         }
-        if (key === self) return { path: path.resolve(outdir, key), namespace: "file" };
         if (staticKeys.has(key) || lazySet.has(key)) return { path: key, namespace: "pane-shim" };
         if (key === entryKey) throw new Error(`classic pane: ${args.importer} imports the entry ${key}`);
         throw new Error(`classic pane: ${args.importer} imports ${key}, no chunk of this build`);
@@ -232,15 +264,14 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
     },
   });
 
-  const tmp = path.join(outdir, ".classic");
-  await rm(tmp, { recursive: true, force: true });
+  // Written into a temp subfolder and moved into place once every pass succeeds, so a pass never reads
+  // another pass's output.
+  const tmp = path.join(outdir, ".classic-tmp");
+  await mkdir(tmp, { recursive: true });
   const common = {
     bundle: true,
     platform: "browser",
     target: "es2022",
-    logLevel: "warning",
-    // Full minify: the merged scope renames what the first pass had shortened (whitespace alone grew the pane
-    // by 1.35 MB). Export names survive: the registry keys and the lazy chunks' exports are strings to esbuild.
     minify: true,
     sourcemap: maps ? "external" : false,
     legalComments: "none",
@@ -257,20 +288,21 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
     ...registry.map((key, at) => `import * as c${at} from "./${key}";`),
     `globalThis.${REGISTRY} = {${registry.map((key, at) => `${JSON.stringify(key)}: c${at}`).join(",")}};`,
   ].join("\n");
-  await build({
-    ...common,
-    stdin: { contents: stdin, resolveDir: outdir, sourcefile: "classic-entry.js" },
-    format: "iife",
-    // `import.meta` does not exist in a classic script (esbuild would make it `{}`, and `new URL("./x.png", undefined)`
-    // throws at load): read as the script's own URL, which is what pane.js's module URL was.
-    banner: { js: paneBanner },
-    define: { "import.meta.url": "__paneScriptUrl" },
-    outfile: path.join(tmp, "pane.js"),
-    plugins: [withMap(entryKey), resolveChunks({ shim: false })],
-  });
 
-  // pane.js's import() of a lazy chunk goes through __paneImport: the flag picks the ES module or its classic copy.
-  {
+  // All three passes read only the immutable first-pass ES chunks in `outdir` and write to disjoint
+  // outputs, so run them concurrently.
+  const panePass = (async () => {
+    await build({
+      ...common,
+      stdin: { contents: stdin, resolveDir: outdir, sourcefile: "classic-entry.js" },
+      format: "iife",
+      // `import.meta` does not exist in a classic script (esbuild would make it `{}`, and `new URL("./x.png", undefined)`
+      // throws at load): read as the script's own URL, which is what pane.js's module URL was.
+      banner: { js: paneBanner },
+      define: { "import.meta.url": "__paneScriptUrl" },
+      outfile: path.join(tmp, "pane.js"),
+      plugins: [withMap(entryKey), resolveChunks({ shim: false })],
+    });
     const file = path.join(tmp, "pane.js");
     const before = await readFile(file, "utf8");
     // `import(` becomes `__pImp(`, the same length: pane.js's source map (frame-sites) still lines up.
@@ -278,78 +310,119 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
       throw new Error("classic pane: pane.js already names __pImp");
     const text = before.replace(DYNAMIC_IMPORT, (call) => `__pImp${call.slice("import".length)}`);
     await writeFile(file, text);
-  }
+    return text;
+  })();
 
-  // Each lazy chunk again as a classic script, read from the first pass's ES chunks (still in outdir).
-  if (classicLazy) {
-    await Promise.all(
-      lazy.map(async (key) => {
-        const file = path.join(tmp, classicLazyPath(key));
-        await build({
+  const classicLazyPass = classicLazy
+    ? (async () => {
+        const entryPoints = Object.fromEntries(
+          lazy.map((key) => [key.slice("chunks/".length, -".js".length), `pane-classic-entry:${key}`]),
+        );
+        const classicOutdir = path.join(tmp, "chunks/c");
+        const result = await build({
           ...common,
           sourcemap: false,
-          stdin: {
-            contents: `import * as m from "./${key}";\nglobalThis.${REGISTRY}[${JSON.stringify(key)}] = m;`,
-            resolveDir: outdir,
-            sourcefile: `classic-${path.posix.basename(key)}`,
-          },
+          write: false,
+          entryPoints,
           format: "iife",
-          outfile: file,
-          plugins: [classicLazyChunk({ self: key })],
+          outdir: classicOutdir,
+          plugins: [classicLazyBatch()],
         });
-        // Its own import() of lazy code: the classic copy too (the flag was on, or this copy would not run).
-        const { text } = rewriteDynamicImports(
-          await readFile(file, "utf8"),
-          (spec) => `__paneLoadRel(${spec},${JSON.stringify(key)})`,
-        );
-        await writeFile(file, text);
-      }),
-    );
-  }
+        const outputsByCopy = new Map();
+        for (const outputFile of result.outputFiles) {
+          const copy = path.relative(tmp, outputFile.path).split(path.sep).join("/");
+          const key = `chunks/${copy.slice("chunks/c/".length)}`;
+          const { text } = rewriteDynamicImports(
+            outputFile.text,
+            (spec) => `__paneLoadRel(${spec},${JSON.stringify(key)})`,
+          );
+          outputsByCopy.set(copy, text);
+        }
+        return outputsByCopy;
+      })()
+    : Promise.resolve(new Map());
 
-  // Each lazy chunk, with its imports of a static chunk read from the registry.
-  if (lazy.length) {
-    await build({
-      ...common,
-      entryPoints: lazy.map((key) => path.resolve(outdir, key)),
-      format: "esm",
-      outdir: path.join(tmp, "chunks"),
-      outbase: path.join(outdir, "chunks"),
-      plugins: [withMap("lazy"), resolveChunks({ shim: true })],
-    });
-  }
+  const lazyEsmPass = lazy.length
+    ? build({
+        ...common,
+        entryPoints: lazy.map((key) => path.resolve(outdir, key)),
+        format: "esm",
+        outdir: path.join(tmp, "chunks"),
+        outbase: path.join(outdir, "chunks"),
+        plugins: [withMap("lazy"), resolveChunks({ shim: true })],
+      })
+    : Promise.resolve();
 
   const written = [entryKey, ...lazy];
-  for (const key of written) {
-    const from = path.join(tmp, key === entryKey ? "pane.js" : key);
-    await rename(from, path.join(outdir, key));
-    if (maps) await rename(`${from}.map`, path.join(outdir, `${key}.map`)).catch(() => {});
-  }
   const classicCopies = classicLazy ? lazy.map(classicLazyPath) : [];
-  for (const copy of classicCopies) {
-    await mkdir(path.dirname(path.join(outdir, copy)), { recursive: true });
-    await rename(path.join(tmp, copy), path.join(outdir, copy));
-  }
-  for (const key of staticKeys.keys()) {
-    await rm(path.join(outdir, key), { force: true });
-    await rm(path.join(outdir, `${key}.map`), { force: true });
-  }
-  await rm(tmp, { recursive: true, force: true });
+  let paneText;
+  let classicTextByCopy;
+  try {
+    [paneText, classicTextByCopy] = await Promise.all([panePass, classicLazyPass, lazyEsmPass]);
 
-  // Nothing may still import a deleted chunk (the registry names them by key, with no `./`).
-  for (const key of [...written, ...classicCopies]) {
-    const text = await readFile(path.join(outdir, key), "utf8");
-    for (const gone of staticKeys.keys()) {
-      if (text.includes(`./${gone}`) || text.includes(`./${path.posix.basename(gone)}`))
-        throw new Error(`classic pane: ${key} still names the static chunk ${gone}`);
+    // Create any target directories for classic copies once, then move/write outputs with bounded concurrency.
+    const copyDirs = new Set(classicCopies.map((copy) => path.dirname(path.join(outdir, copy))));
+    await mapBounded([...copyDirs], IO_CONCURRENCY, (dir) => mkdir(dir, { recursive: true }));
+
+    await mapBounded(written, IO_CONCURRENCY, async (key) => {
+      const from = path.join(tmp, key === entryKey ? "pane.js" : key);
+      await rename(from, path.join(outdir, key));
+      if (maps) await rename(`${from}.map`, path.join(outdir, `${key}.map`)).catch(() => {});
+    });
+    await mapBounded(classicCopies, IO_CONCURRENCY, async (copy) => {
+      const text = classicTextByCopy.get(copy);
+      if (text === undefined) throw new Error(`classic pane: missing classic output for ${copy}`);
+      await writeFile(path.join(outdir, copy), text);
+    });
+    await mapBounded([...staticKeys.keys()], IO_CONCURRENCY, async (key) => {
+      await rm(path.join(outdir, key), { force: true });
+      await rm(path.join(outdir, `${key}.map`), { force: true });
+    });
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+
+  // Validate invariants: nothing may still import a deleted static chunk, and no classic copy may
+  // retain a relative import() of a chunk. Index needles by the char right after `./` and scan via
+  // `indexOf("./")` so validation is O(text.length) instead of O(staticKeys.size * text.length).
+  const needlesByChar = new Map();
+  for (const gone of staticKeys.keys()) {
+    for (const needle of [`./${gone}`, `./${path.posix.basename(gone)}`]) {
+      const code = needle.charCodeAt(2);
+      let bucket = needlesByChar.get(code);
+      if (!bucket) {
+        bucket = [];
+        needlesByChar.set(code, bucket);
+      }
+      bucket.push([gone, needle]);
     }
   }
-  // A classic copy runs as a classic script: an import() left in it would load the ES module beside it (two
-  // instances of that code), and so would a static import that escaped the registry.
+  const assertNoGone = (key, text) => {
+    if (needlesByChar.size === 0) return;
+    let at = text.indexOf("./");
+    while (at !== -1) {
+      const bucket = needlesByChar.get(text.charCodeAt(at + 2));
+      if (bucket) {
+        for (const [gone, needle] of bucket) {
+          if (text.startsWith(needle, at)) {
+            throw new Error(`classic pane: ${key} still names the static chunk ${gone}`);
+          }
+        }
+      }
+      at = text.indexOf("./", at + 2);
+    }
+  };
+  assertNoGone(entryKey, paneText);
   for (const copy of classicCopies) {
-    const text = await readFile(path.join(outdir, copy), "utf8");
+    const text = classicTextByCopy.get(copy);
+    assertNoGone(copy, text);
     if (DYNAMIC_IMPORT.test(text)) throw new Error(`classic pane: ${copy} still has an import() of a chunk`);
     DYNAMIC_IMPORT.lastIndex = 0;
   }
+  await mapBounded(lazy, IO_CONCURRENCY, async (key) => {
+    const text = await readFile(path.join(outdir, key), "utf8");
+    assertNoGone(key, text);
+  });
+
   return [...written, ...classicCopies];
 }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Provider {
     #[serde(rename = "baseURL")]
@@ -30,7 +30,7 @@ impl Provider {
         direct: bool,
     ) -> Result<Option<PathBuf>, super::ModelError> {
         match harness {
-            "pi" => return pi::admitted(port, work, direct),
+            "pi" => return pi::admitted(port, &work.join("shared"), direct),
             "opencode" => {}
             _ => return Ok(None),
         }
@@ -62,13 +62,26 @@ impl Provider {
     pub(super) fn load(
         owner: &super::AcpmuxCompactor,
         model: &str,
+        purpose: super::Purpose,
     ) -> Result<Option<Self>, super::ModelError> {
-        if owner.model().as_deref() != Some(model) {
+        // The review has its own live selection guard. A summary
+        // fallback cannot override the independently selected model.
+        if matches!(purpose, super::Purpose::Summary) && owner.model().as_deref() != Some(model) {
             return Ok(None);
         }
         let harness = &owner.spec.harness;
         let direct = model.strip_prefix("direct:");
-        let dir = Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?;
+        // Only a summary runs in work/shared. The review follows the
+        // active turn's Pi profile even when summaries use another one.
+        let dir = match purpose {
+            super::Purpose::Summary => {
+                Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?
+            }
+            super::Purpose::PiReview if harness == "pi" => {
+                pi::admitted(&*owner.port, &owner.spec.turn_session, direct.is_some())?
+            }
+            super::Purpose::PiReview => return Ok(None),
+        };
         Ok(dir.and_then(|dir| Self::from_profile(harness, &dir, direct.unwrap_or(model))))
     }
 
@@ -310,6 +323,20 @@ mod tests {
     use serde_json::json;
 
     const MODEL: &str = "morph-ultra/morph-dsv41flash";
+
+    #[test]
+    fn review_account_includes_endpoint_key_and_routing_headers() {
+        let account = |url: &str, key: &str, team: &str| Provider {
+            base: url.into(),
+            key: key.into(),
+            headers: BTreeMap::from([("x-team".into(), team.into())]),
+        };
+        let first = account("one", "a", "blue");
+        assert!(first == account("one", "a", "blue"));
+        assert!(first != account("two", "a", "blue"));
+        assert!(first != account("one", "b", "blue"));
+        assert!(first != account("one", "a", "green"));
+    }
 
     fn config() -> Value {
         json!({"provider": {"morph-ultra": {

@@ -225,11 +225,14 @@ extension CloudDaemon {
     public static func workerMachines(baseURL: URL, accessToken: @escaping @Sendable () async throws -> String,
                                       teamID: @escaping TeamID, appVersion: String = "cmux-next", machineIO: CloudMachineIO? = nil,
                                       installToken: (@Sendable () async throws -> String)? = nil,
-                                      buildSpace: CMUXBuildSpaceState = .nightly) -> CloudDaemon {
+                                      buildSpace: CMUXBuildSpaceState = .nightly,
+                                      cloudBackend: CloudBackendSelection? = nil,
+                                      cloudBackendDiagnostics: CloudBackendDiagnosticState = CloudBackendDiagnosticState()) -> CloudDaemon {
         var daemon = CloudDaemon(baseURL: baseURL, tokens: { (try await accessToken(), "") }, teamID: teamID, appVersion: appVersion,
-                                 sendsStackSession: false, buildSpace: buildSpace)
+                                 sendsStackSession: false, buildSpace: buildSpace, cloudBackend: cloudBackend)
         daemon.machineIO = machineIO
         daemon.installToken = installToken
+        daemon.cloudBackendDiagnostics = cloudBackendDiagnostics
         return daemon
     }
 

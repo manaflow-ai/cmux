@@ -728,6 +728,34 @@
         "ko": {"stringUnit": {"state": "translated", "value": "열린 탭을 포함해 모든 브라우저 탭에 적용됩니다. \"Open on %@\" 또는 \"Mirror from Mac\"으로 옮긴 탭은 그대로 유지됩니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "開いているタブを含め、すべてのブラウザタブに適用されます。「Open on %@」または「Mirror from Mac」で移したタブはそのままです。"}}
       }
+    },
+    "mobile.settings.appIcon.header": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "App Icon"}},
+        "de": {"stringUnit": {"state": "translated", "value": "App-Symbol"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Icône de l’app"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أيقونة التطبيق"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Icono de la app"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "App 圖像"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "App 图标"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "앱 아이콘"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Appアイコン"}}
+      }
+    },
+    "mobile.settings.appIcon.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Automatic follows your Home Screen: light, dark, tinted or clear. The others keep their look; a tinted or clear Home Screen still restyles every icon."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Automatisch folgt deinem Home-Bildschirm: hell, dunkel, getönt oder klar. Die anderen behalten ihr Aussehen; ein getönter oder klarer Home-Bildschirm gestaltet trotzdem jedes Symbol um."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Automatique suit votre écran d’accueil : clair, sombre, teinté ou transparent. Les autres gardent leur apparence ; un écran d’accueil teinté ou transparent modifie quand même chaque icône."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "«تلقائي» يتبع شاشتك الرئيسية: فاتحة أو داكنة أو ملوّنة أو شفافة. تحتفظ الأيقونات الأخرى بمظهرها، لكن الشاشة الرئيسية الملوّنة أو الشفافة تعيد تنسيق كل أيقونة."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Automático sigue tu pantalla de inicio: clara, oscura, tintada o transparente. Los demás mantienen su aspecto; una pantalla de inicio tintada o transparente cambia igualmente el estilo de todos los iconos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "「自動」會跟隨主畫面：淺色、深色、著色或透明。其他圖像保持原樣；著色或透明的主畫面仍會改變每個圖像的樣式。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "“自动”跟随主屏幕：浅色、深色、着色或透明。其他图标保持原样；着色或透明的主屏幕仍会改变每个图标的样式。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "자동은 홈 화면을 따릅니다: 라이트, 다크, 색조 또는 투명. 나머지는 모양을 유지하지만, 색조 또는 투명 홈 화면에서는 모든 아이콘의 스타일이 바뀝니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "「自動」はホーム画面に合わせます：ライト、ダーク、色合い、クリア。ほかのアイコンは見た目を保ちますが、色合いまたはクリアのホーム画面ではすべてのアイコンのスタイルが変わります。"}}
+      }
     }
   },
   "version": "1.0"
