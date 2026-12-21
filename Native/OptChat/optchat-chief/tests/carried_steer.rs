@@ -159,16 +159,18 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
 }
 
 fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
-    carry_with_receipt(restart_first, None)
+    carry_with_receipt(restart_first, None, false)
 }
 
 fn carry_with_receipt(
     restart_first: bool,
     duplicate: Option<&'static str>,
+    hold_first: bool,
 ) -> (Harness, Vec<serde_json::Value>) {
     use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
-    let cfg = settings(dir.path());
+    let mut cfg = settings(dir.path());
+    cfg.keep_turn_session = hold_first;
     let owner = Arc::new(Mutex::new(Owner {
         summary: Some(summary()),
         ..Owner::default()
@@ -232,6 +234,10 @@ fn carry_with_receipt(
         h.agents.inner.lock().unwrap().answer = Some(json!({
             "stopReason":reason,"_meta":{"acpmux":{"duplicate":true,"status":status}}
         }));
+    }
+    if hold_first {
+        h.agents.inner.lock().unwrap().ignore_cancels = 1;
+        return (h, later);
     }
     h.agents.hold(false);
     while rx.try_recv().is_err() {
@@ -327,19 +333,24 @@ fn missing_carry(restart_first: bool, stop: bool) {
 
 #[test]
 fn a_tool_stop_of_a_live_carry_is_not_a_duplicate_cancel_of_the_first_prompt() {
-    finish_carry("completed");
+    finish_carry("completed", false);
 }
 
 #[test]
 fn a_tool_stop_of_a_live_carry_after_send_now_keeps_its_own_receipt() {
-    finish_carry("cancelled");
+    finish_carry("cancelled", false);
 }
 
-fn finish_carry(first: &'static str) {
+#[test]
+fn a_tool_stop_cannot_confirm_a_live_carry_from_a_cancelled_predecessor() {
+    finish_carry("cancelled", true);
+}
+
+fn finish_carry(first: &'static str, unreadable: bool) {
     use optchat_chief::brain::Input;
     use std::sync::mpsc;
 
-    let (mut h, _) = carry_with_receipt(false, Some(first));
+    let (mut h, _) = carry_with_receipt(false, Some(first), unreadable);
     let id = h.log().iter().position(|(kind, _)| kind == "user").unwrap() as u64;
     let (reply, result) = mpsc::channel();
     h.brain.step(Input::React {
@@ -353,6 +364,22 @@ fn finish_carry(first: &'static str) {
     let outcome = result.try_recv().unwrap().unwrap();
     assert!(outcome.starts_with("outcome: done"), "{outcome}");
     h.agents.wait_cancels(1);
+    if unreadable {
+        h.agents.inner.lock().unwrap().events_error = Some("journal unavailable".into());
+        h.agents.hold(false);
+        loop {
+            let input = h.rx.recv_timeout(WAIT).unwrap();
+            if let Input::TurnEnded { outcome, .. } = &input {
+                assert!(outcome.kept.is_none(), "reused an unconfirmed carry");
+                h.brain.step(input);
+                break;
+            }
+            h.brain.step(input);
+        }
+        let owner = h.owner.lock().unwrap();
+        assert_ne!(owner.runs.last().unwrap()["status"], "done");
+        return;
+    }
     h.agents.push_events("s1", vec![
         json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"t2","stopReason":"cancelled"}}),
         json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"t2","promptId":"optchat-steer:x:1","status":"cancelled","stopReason":"cancelled"}}),

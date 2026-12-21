@@ -1227,7 +1227,17 @@ pub fn run_with_drafts(
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
-                let error = receipt::error(answer, fetched);
+                // A receipt for the previous prompt cannot settle a
+                // known continuation. Check before finish synthesizes
+                // an end from the stale stop reason on a failed read.
+                let unfinished_carry = fetched.is_err()
+                    && (fold.expects_carry() || fold.carries() > 0)
+                    && !fold.settled(true);
+                let error = if unfinished_carry {
+                    Some(crate::acpmux::UNCONFIRMED.to_owned())
+                } else {
+                    receipt::error(answer, fetched)
+                };
                 unconfirmed = error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
                 answer_failed |= unconfirmed;
                 let seq = fold.seq();
