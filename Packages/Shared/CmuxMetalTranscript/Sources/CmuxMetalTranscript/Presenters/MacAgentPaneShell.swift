@@ -27,7 +27,7 @@ extension MacAgentPanePresenter {
             line.append(word, font: code, color: (role.map(MacAgentPanePalette.syntax) ?? .text).index)
         }
         let commandLine = TextLayoutEngine.layout(line, fonts: context.fonts, left: left, top: cardTop + 39, width: width,
-                                                  lineHeight: .fixed(18), wrap: true)
+                                                  lineHeight: .fixed(18), wrap: true, hanging: Self.hanging(code))
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         // Copy takes the output (`CopyButton text={raw.text}`), drawn only when there is some.
         if hasOutput {
@@ -109,8 +109,17 @@ extension MacAgentPanePresenter {
                 PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : 11, corners: corners)]
     }
 
+    /// A wrapped command or output line's hang (`.cv-line`: `padding-inline-start: 2ch; text-indent: -2ch`): two of
+    /// the mono font's `0` advances.
+    static func hanging(_ font: CTFont) -> CGFloat {
+        var character: UniChar = 0x30, glyph: CGGlyph = 0
+        guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) else { return 0 }
+        return 2 * CGFloat(CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1))
+    }
+
     /// The command's words by role, as ShellCommand colours them: each command's program (first word, and the first
-    /// after `|`, `&&`, `||` or `;`) a function, a flag a keyword, a quoted word a string, the rest plain.
+    /// after `|`, `&&`, `||` or `;`) a function, a flag an attribute (shellHighlight.ts: ANSI slot 3, the constants'
+    /// yellow), an operator a keyword, a quoted word a string, the rest plain.
     static func shellWords(_ command: String) -> [(String, MacAgentPaneSyntax.Role?)] {
         var out: [(String, MacAgentPaneSyntax.Role?)] = []
         var program = true
@@ -143,7 +152,7 @@ extension MacAgentPanePresenter {
                 out.append((word, .function))
                 program = false
             } else {
-                out.append((word, word.hasPrefix("-") ? .keyword : nil))
+                out.append((word, word.hasPrefix("-") ? .constant : nil))
             }
             index = end
         }
