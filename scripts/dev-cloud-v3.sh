@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Launch a tagged Debug cmux macOS app pointed at a Cloud v3 local dev bridge
-# (or cohort-routed Cloud VM API) side-by-side with stable cmux, without
-# mutating ~/.cmux-dev.env or affecting Release users.
+# Launch a tagged Debug cmux macOS app with VMClient pointed at a Cloud v3
+# local dev bridge (or cohort-routed Cloud VM API) side-by-side with stable cmux,
+# without mutating ~/.cmux-dev.env, redirecting non-VM Cloud clients, or
+# affecting Release users.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 CMUX_TAG="${CMUX_TAG:-cloudv3}"
-CMUX_VM_API_BASE_URL="${CMUX_VM_API_BASE_URL:-http://127.0.0.1:7338}"
+CMUX_CLOUD_VM_BRIDGE_BASE_URL="${CMUX_CLOUD_VM_BRIDGE_BASE_URL:-${CMUX_VM_API_BASE_URL:-http://127.0.0.1:7338}}"
 CMUX_CLOUD_BACKEND="${CMUX_CLOUD_BACKEND:-v3}"
 APP_PATH="${CMUX_CLOUD_V3_APP_PATH:-}"
 BUILD_FIRST=0
@@ -20,23 +21,25 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/dev-cloud-v3.sh [options]
 
-Launch a tagged Debug cmux macOS app configured for Cloud v3 development
-side-by-side with stable cmux, without modifying ~/.cmux-dev.env.
+Launch a tagged Debug cmux macOS app configured for Cloud v3 VM development
+side-by-side with stable cmux, without modifying ~/.cmux-dev.env or redirecting
+non-VM Cloud clients (Teams, AI accounts, Coderouter, Remotes).
 
 Defaults:
   CMUX_TAG=cloudv3
-  CMUX_VM_API_BASE_URL=http://127.0.0.1:7338
+  CMUX_CLOUD_VM_BRIDGE_BASE_URL=http://127.0.0.1:7338
   CMUX_CLOUD_BACKEND=v3
 
 Options:
   --tag <name>              Tagged Debug app slug (default: cloudv3)
-  --vm-api-base-url <url>   Cloud VM API / local bridge URL (default: http://127.0.0.1:7338)
+  --bridge-url <url>        VMClient-only bridge / cohort router URL (default: http://127.0.0.1:7338)
+  --vm-api-base-url <url>   Alias for --bridge-url
   --backend <v3|v1>         Debug X-Cmux-Cloud-Backend header value (default: v3)
   --app <path>              Path to an existing tagged Debug .app bundle
   --build                   Build and publish the tagged Debug app via scripts/reload.sh first
-  --write-tag-profile       Upsert CMUX_VM_API_BASE_URL and CMUX_CLOUD_BACKEND in
-                            ~/.config/cmux/dev-profiles/<tag>.env (preserving all other keys
-                            and never touching ~/.cmux-dev.env)
+  --write-tag-profile       Upsert CMUX_CLOUD_VM_BRIDGE_BASE_URL and CMUX_CLOUD_BACKEND in
+                            ~/.config/cmux/dev-profiles/<tag>.env after verifying the target bundle
+                            (preserving all other keys and never touching ~/.cmux-dev.env)
   --dry-run                 Print the resolved settings and launch command without executing
   -h, --help                Show this help
 
@@ -48,7 +51,7 @@ Examples:
   ./scripts/dev-cloud-v3.sh --build
 
   # Launch an already-built tagged Debug app against a custom cohort router URL:
-  CMUX_VM_API_BASE_URL=http://127.0.0.1:7338 ./scripts/dev-cloud-v3.sh --app "/path/to/cmux DEV cloudv3.app"
+  CMUX_CLOUD_VM_BRIDGE_BASE_URL=http://127.0.0.1:7338 ./scripts/dev-cloud-v3.sh --app "/path/to/cmux DEV cloudv3.app"
 
   # Temporarily test classic v1 through the same cohort router (updating the tag profile if present):
   ./scripts/dev-cloud-v3.sh --backend v1 --write-tag-profile --app "/path/to/cmux DEV cloudv3.app"
@@ -62,9 +65,9 @@ while [[ $# -gt 0 ]]; do
       [[ -n "$CMUX_TAG" ]] || { echo "error: --tag requires a value" >&2; exit 1; }
       shift 2
       ;;
-    --vm-api-base-url)
-      CMUX_VM_API_BASE_URL="${2:-}"
-      [[ -n "$CMUX_VM_API_BASE_URL" ]] || { echo "error: --vm-api-base-url requires a value" >&2; exit 1; }
+    --bridge-url|--vm-api-base-url)
+      CMUX_CLOUD_VM_BRIDGE_BASE_URL="${2:-}"
+      [[ -n "$CMUX_CLOUD_VM_BRIDGE_BASE_URL" ]] || { echo "error: $1 requires a value" >&2; exit 1; }
       shift 2
       ;;
     --backend)
@@ -101,6 +104,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$BUILD_FIRST" -eq 1 && -n "$APP_PATH" ]]; then
+  echo "error: --build and --app cannot be used together (either build the tagged app or launch an existing bundle)." >&2
+  exit 1
+fi
+
 if [[ ! "$CMUX_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "error: invalid CMUX_TAG '$CMUX_TAG' (allowed: letters, digits, ., _, -)" >&2
   exit 1
@@ -115,8 +123,8 @@ case "$CMUX_CLOUD_BACKEND" in
     ;;
 esac
 
-if [[ ! "$CMUX_VM_API_BASE_URL" =~ ^https?://[^[:space:]]+$ ]]; then
-  echo "error: CMUX_VM_API_BASE_URL must be an http:// or https:// URL (got '$CMUX_VM_API_BASE_URL')" >&2
+if [[ ! "$CMUX_CLOUD_VM_BRIDGE_BASE_URL" =~ ^https?://[^[:space:]]+$ ]]; then
+  echo "error: CMUX_CLOUD_VM_BRIDGE_BASE_URL must be an http:// or https:// URL (got '$CMUX_CLOUD_VM_BRIDGE_BASE_URL')" >&2
   exit 1
 fi
 
@@ -139,6 +147,7 @@ read_env_file_value() {
   awk -v key="$target_key" '
     {
       line = $0
+      sub(/\r$/, "", line)
       sub(/^[[:space:]]+/, "", line)
       if (line == "" || substr(line, 1, 1) == "#") next
       eq = index(line, "=")
@@ -149,8 +158,9 @@ read_env_file_value() {
       v = substr(line, eq + 1)
       sub(/^[[:space:]]+/, "", v)
       sub(/[[:space:]]+$/, "", v)
-      if ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") ||
-          (substr(v, 1, 1) == "\x27" && substr(v, length(v), 1) == "\x27")) {
+      if (length(v) >= 2 &&
+          ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") ||
+           (substr(v, 1, 1) == "\x27" && substr(v, length(v), 1) == "\x27"))) {
         v = substr(v, 2, length(v) - 2)
       }
       if (v != "") {
@@ -172,21 +182,25 @@ upsert_tag_profile() {
   mkdir -p "$(dirname "$file_path")"
   tmp_file="$(mktemp "${file_path}.tmp.XXXXXX")"
   if [[ -f "$file_path" ]]; then
-    awk '
+    if ! awk '
       {
         line = $0
+        sub(/\r$/, "", line)
         sub(/^[[:space:]]+/, "", line)
-        if (line ~ /^CMUX_VM_API_BASE_URL[[:space:]]*=/ || line ~ /^CMUX_CLOUD_BACKEND[[:space:]]*=/) next
+        if (line ~ /^CMUX_CLOUD_VM_BRIDGE_BASE_URL[[:space:]]*=/ || line ~ /^CMUX_CLOUD_BACKEND[[:space:]]*=/) next
         print $0
       }
-    ' "$file_path" >"$tmp_file"
+    ' "$file_path" >"$tmp_file"; then
+      rm -f "$tmp_file"
+      return 1
+    fi
   else
     cat >"$tmp_file" <<EOF
 # Managed by scripts/dev-cloud-v3.sh for tagged Debug app '${TAG_SLUG}'.
-# Scoped exclusively to CMUX_TAG=${TAG_SLUG}; ~/.cmux-dev.env is untouched.
+# Scoped exclusively to CMUX_TAG=${TAG_SLUG} and VMClient; ~/.cmux-dev.env is untouched.
 EOF
   fi
-  printf 'CMUX_VM_API_BASE_URL=%s\n' "$url_val" >>"$tmp_file"
+  printf 'CMUX_CLOUD_VM_BRIDGE_BASE_URL=%s\n' "$url_val" >>"$tmp_file"
   printf 'CMUX_CLOUD_BACKEND=%s\n' "$backend_val" >>"$tmp_file"
   mv "$tmp_file" "$file_path"
 }
@@ -210,16 +224,37 @@ find_tagged_debug_app() {
   return 1
 }
 
-verify_is_not_release_bundle() {
+verify_is_debug_bundle() {
   local bundle_path="$1"
   local plist="$bundle_path/Contents/Info.plist"
   if [[ -f "$plist" ]] && command -v /usr/libexec/PlistBuddy >/dev/null 2>&1; then
     local bundle_id
     bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)"
-    if [[ "$bundle_id" == "com.cmuxterm.app" ]]; then
-      echo "error: refusing to launch stable Release bundle ($bundle_path, bundle id: $bundle_id)." >&2
-      echo "       Use a tagged Debug build (./scripts/dev-cloud-v3.sh --build) so stable cmux stays untouched." >&2
-      exit 1
+    case "$bundle_id" in
+      com.cmuxterm.app|com.cmuxterm.app.nightly|com.cmuxterm.app.rc)
+        echo "error: refusing to launch non-Debug channel bundle ($bundle_path, bundle id: $bundle_id)." >&2
+        echo "       Use a tagged Debug build (./scripts/dev-cloud-v3.sh --build) so shipping cmux stays untouched." >&2
+        exit 1
+        ;;
+    esac
+  fi
+}
+
+verify_bundle_tag_matches() {
+  local bundle_path="$1"
+  local expected_slug="$2"
+  local plist="$bundle_path/Contents/Info.plist"
+  if [[ -f "$plist" ]] && command -v /usr/libexec/PlistBuddy >/dev/null 2>&1; then
+    local baked_tag baked_slug
+    baked_tag="$(/usr/libexec/PlistBuddy -c 'Print :LSEnvironment:CMUX_TAG' "$plist" 2>/dev/null || true)"
+    baked_tag="$(printf '%s' "$baked_tag" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    if [[ -n "$baked_tag" ]]; then
+      baked_slug="$(sanitize_tag_slug "$baked_tag")"
+      if [[ "$baked_slug" != "$expected_slug" ]]; then
+        echo "error: bundle '$bundle_path' is baked for CMUX_TAG='$baked_tag' (slug '$baked_slug'), which does not match --tag '$expected_slug'." >&2
+        echo "       Pass --tag '$baked_slug' or select the matching tagged Debug app bundle." >&2
+        exit 1
+      fi
     fi
   fi
 }
@@ -228,9 +263,9 @@ check_profile_conflicts() {
   local tag_profile="$1"
   local global_env="$2"
   local key requested actual source_file
-  for key in CMUX_VM_API_BASE_URL CMUX_CLOUD_BACKEND; do
-    if [[ "$key" == "CMUX_VM_API_BASE_URL" ]]; then
-      requested="$CMUX_VM_API_BASE_URL"
+  for key in CMUX_CLOUD_VM_BRIDGE_BASE_URL CMUX_CLOUD_BACKEND; do
+    if [[ "$key" == "CMUX_CLOUD_VM_BRIDGE_BASE_URL" ]]; then
+      requested="$CMUX_CLOUD_VM_BRIDGE_BASE_URL"
     else
       requested="$CMUX_CLOUD_BACKEND"
     fi
@@ -273,10 +308,11 @@ check_production_auth_url_compatibility() {
   fi
   auth_env="$(printf '%s' "$auth_env" | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
   if [[ "$auth_env" == "production" ]]; then
-    local normalized_url="${CMUX_VM_API_BASE_URL%/}"
+    local normalized_url
+    normalized_url="$(printf '%s' "${CMUX_CLOUD_VM_BRIDGE_BASE_URL%/}" | tr '[:upper:]' '[:lower:]')"
     if [[ "$normalized_url" != "https://cmux.com" ]]; then
-      echo "error: CMUX_AUTH_ENVIRONMENT=production pins AuthEnvironment.vmAPIBaseURL to https://cmux.com and ignores '$CMUX_VM_API_BASE_URL'." >&2
-      echo "       Use development auth for a local Cloud v3 bridge, or pass --vm-api-base-url https://cmux.com for production auth." >&2
+      echo "error: CMUX_AUTH_ENVIRONMENT=production pins AuthEnvironment.cloudVMClientBaseURL to https://cmux.com and ignores '$CMUX_CLOUD_VM_BRIDGE_BASE_URL'." >&2
+      echo "       Use development auth for a local Cloud v3 bridge, or pass --bridge-url https://cmux.com for production auth." >&2
       exit 1
     fi
   fi
@@ -286,16 +322,9 @@ GLOBAL_DEV_ENV="${HOME}/.cmux-dev.env"
 TAG_PROFILE_DIR="${HOME}/.config/cmux/dev-profiles"
 TAG_PROFILE_FILE="${TAG_PROFILE_DIR}/${TAG_SLUG}.env"
 
+# Pre-build fast checks before running reload.sh or mutating tag profiles.
 check_production_auth_url_compatibility "$TAG_PROFILE_FILE" "$GLOBAL_DEV_ENV"
-
-if [[ "$WRITE_TAG_PROFILE" -eq 1 ]]; then
-  if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[dry-run] upsert tag profile: $TAG_PROFILE_FILE (preserving unrelated entries; $GLOBAL_DEV_ENV untouched)"
-  else
-    upsert_tag_profile "$TAG_PROFILE_FILE" "$CMUX_VM_API_BASE_URL" "$CMUX_CLOUD_BACKEND"
-    echo "Updated tag-scoped dev profile: $TAG_PROFILE_FILE (other entries preserved)"
-  fi
-else
+if [[ "$WRITE_TAG_PROFILE" -eq 0 ]]; then
   check_profile_conflicts "$TAG_PROFILE_FILE" "$GLOBAL_DEV_ENV"
 fi
 
@@ -321,18 +350,29 @@ if [[ -z "$APP_PATH" ]]; then
   fi
 fi
 
+# Verify one target bundle identity & auth compatibility before persisting tag profile or launching.
 if [[ "$DRY_RUN" -eq 0 ]]; then
   if [[ ! -d "$APP_PATH" ]]; then
     echo "error: app bundle not found: $APP_PATH" >&2
     exit 1
   fi
-  verify_is_not_release_bundle "$APP_PATH"
+  verify_is_debug_bundle "$APP_PATH"
+  verify_bundle_tag_matches "$APP_PATH" "$TAG_SLUG"
   check_production_auth_url_compatibility "$TAG_PROFILE_FILE" "$GLOBAL_DEV_ENV" "$APP_PATH"
+fi
+
+if [[ "$WRITE_TAG_PROFILE" -eq 1 ]]; then
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[dry-run] upsert tag profile: $TAG_PROFILE_FILE (preserving unrelated entries; $GLOBAL_DEV_ENV untouched)"
+  else
+    upsert_tag_profile "$TAG_PROFILE_FILE" "$CMUX_CLOUD_VM_BRIDGE_BASE_URL" "$CMUX_CLOUD_BACKEND"
+    echo "Updated tag-scoped dev profile: $TAG_PROFILE_FILE (other entries preserved)"
+  fi
 fi
 
 echo "Cloud v3 Debug launcher configuration:"
 echo "  CMUX_TAG=${TAG_SLUG}"
-echo "  CMUX_VM_API_BASE_URL=${CMUX_VM_API_BASE_URL}"
+echo "  CMUX_CLOUD_VM_BRIDGE_BASE_URL=${CMUX_CLOUD_VM_BRIDGE_BASE_URL} (VMClient only; non-VM clients keep default backend)"
 echo "  CMUX_CLOUD_BACKEND=${CMUX_CLOUD_BACKEND}"
 echo "  APP_PATH=${APP_PATH}"
 echo "  ~/.cmux-dev.env: untouched"
@@ -341,7 +381,7 @@ LAUNCH_CMD=(
   /usr/bin/open
   -n
   --env "CMUX_TAG=${TAG_SLUG}"
-  --env "CMUX_VM_API_BASE_URL=${CMUX_VM_API_BASE_URL}"
+  --env "CMUX_CLOUD_VM_BRIDGE_BASE_URL=${CMUX_CLOUD_VM_BRIDGE_BASE_URL}"
   --env "CMUX_CLOUD_BACKEND=${CMUX_CLOUD_BACKEND}"
   "$APP_PATH"
 )

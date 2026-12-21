@@ -60,20 +60,58 @@ struct CloudBackendSelectionTests {
         ) == nil)
     }
 
-    @Test("CMUX_CLOUD_BACKEND is allowlisted in Debug mergedRuntimeEnvironment without importing unknown keys")
+    @Test("CMUX_CLOUD_BACKEND and CMUX_CLOUD_VM_BRIDGE_BASE_URL are allowlisted in Debug mergedRuntimeEnvironment")
     func debugRuntimeOverrideAllowlistsCloudBackend() {
         let merged = AuthEnvironment.mergedRuntimeEnvironment(
             environment: [
                 "CMUX_CLOUD_BACKEND": "v1",
+                "CMUX_CLOUD_VM_BRIDGE_BASE_URL": "http://127.0.0.1:7337",
                 "UNSAFE_KEY": "from-env",
             ],
             fileOverrides: [
                 "CMUX_CLOUD_BACKEND": " v3 ",
+                "CMUX_CLOUD_VM_BRIDGE_BASE_URL": " http://127.0.0.1:7338 ",
                 "UNSAFE_KEY": "from-file",
             ]
         )
         #expect(merged["CMUX_CLOUD_BACKEND"] == "v3")
+        #expect(merged["CMUX_CLOUD_VM_BRIDGE_BASE_URL"] == "http://127.0.0.1:7338")
         #expect(merged["UNSAFE_KEY"] == "from-env")
+    }
+
+    @Test("CMUX_CLOUD_VM_BRIDGE_BASE_URL routes VMClient only in Debug development auth and pins production/Release to cmux.com")
+    func cloudVMClientBaseURLScopesToDebugDevOnly() {
+        let fallback = URL(string: "http://localhost:3777")!
+        let prod = URL(string: "https://cmux.com")!
+
+        #expect(AuthEnvironment.resolvedCloudVMClientBaseURL(
+            environment: ["CMUX_CLOUD_VM_BRIDGE_BASE_URL": "http://127.0.0.1:7338"],
+            isDebugBuild: false,
+            fallback: fallback
+        ) == prod)
+        #expect(AuthEnvironment.resolvedCloudVMClientBaseURL(
+            environment: [
+                "CMUX_AUTH_ENVIRONMENT": "production",
+                "CMUX_CLOUD_VM_BRIDGE_BASE_URL": "http://127.0.0.1:7338",
+            ],
+            isDebugBuild: true,
+            fallback: fallback
+        ) == prod)
+        #expect(AuthEnvironment.resolvedCloudVMClientBaseURL(
+            environment: ["CMUX_CLOUD_VM_BRIDGE_BASE_URL": "http://127.0.0.1:7338"],
+            isDebugBuild: true,
+            fallback: fallback
+        ) == URL(string: "http://localhost:7338")!)
+        #expect(AuthEnvironment.resolvedCloudVMClientBaseURL(
+            environment: ["CMUX_CLOUD_VM_BRIDGE_BASE_URL": "ftp://127.0.0.1:7338"],
+            isDebugBuild: true,
+            fallback: fallback
+        ) == fallback)
+        #expect(AuthEnvironment.resolvedCloudVMClientBaseURL(
+            environment: [:],
+            isDebugBuild: true,
+            fallback: fallback
+        ) == fallback)
     }
 
     // MARK: - Request header guard
@@ -207,18 +245,22 @@ struct CloudBackendSelectionTests {
         defer { session.invalidateAndCancel() }
 
         let selectionBox = OSAllocatedUnfairLock<CloudBackendSelection?>(initialState: .v3)
+        let bridgeURL = URL(string: "http://localhost:7338")!
         let diagnostics = CloudBackendDiagnosticState()
+        let readRequests = CloudReadRequestCoordinator()
         let client = VMClient(
             session: session,
             auth: auth,
             resourceStats: VMResourceStatsStore(),
             checkpointRenames: CloudRenameCoordinator(),
+            readRequests: readRequests,
             isCloudEnabled: { true },
             cloudBackendDiagnostics: diagnostics,
-            cloudBackendOverrideProvider: { selectionBox.withLock { $0 } }
+            cloudBackendOverrideProvider: { selectionBox.withLock { $0 } },
+            vmAPIBaseURLProvider: { bridgeURL }
         )
 
-        // 1. Debug override = .v3 -> sends X-Cmux-Cloud-Backend: v3 and records v3 response headers.
+        // 1. Debug override = .v3 -> routes to bridgeURL, sends X-Cmux-Cloud-Backend: v3, and records response headers.
         CloudBackendStubURLProtocol.configure(
             statusCode: 200,
             headers: [
@@ -231,6 +273,7 @@ struct CloudBackendSelectionTests {
         _ = try await client.request("GET", path: "/api/vm/vm-42")
         let firstRequest = try #require(CloudBackendStubURLProtocol.lastRequest())
         let firstSnapshot = await client.cloudBackendDiagnostics.latest
+        #expect(firstRequest.url?.absoluteString == "http://localhost:7338/api/vm/vm-42")
         #if DEBUG
         #expect(firstRequest.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v3")
         #expect(firstSnapshot?.requestedBackend == .v3)
@@ -289,6 +332,40 @@ struct CloudBackendSelectionTests {
         #expect(thirdSnapshot?.requestedBackend == nil)
         #expect(thirdSnapshot?.resolvedBackend == .v1)
         #expect(thirdSnapshot?.cohortReason == "default_v1")
+
+        // 4. Shared-read coordinator isolates 429 cooldowns across backend switches.
+        selectionBox.withLock { $0 = .v3 }
+        CloudBackendStubURLProtocol.configure(
+            statusCode: 429,
+            headers: ["Content-Type": "application/json", "Retry-After": "120"],
+            body: #"{"error":"rate_limited"}"#
+        )
+        let (_, v3RateLimited) = try await client.request("GET", path: "/api/vm")
+        #expect(v3RateLimited.statusCode == 429)
+
+        selectionBox.withLock { $0 = .v1 }
+        CloudBackendStubURLProtocol.configure(
+            statusCode: 200,
+            headers: [
+                "Content-Type": "application/json",
+                "X-Cmux-Resolved-Cloud-Backend": "v1",
+            ],
+            body: #"{"vms":[]}"#
+        )
+        let (_, v1AfterV3Cooldown) = try await client.request("GET", path: "/api/vm")
+        #if DEBUG
+        #expect(v1AfterV3Cooldown.statusCode == 200)
+        #expect(CloudBackendStubURLProtocol.lastRequest()?.value(forHTTPHeaderField: CloudBackendSelection.requestHeader) == "v1")
+        selectionBox.withLock { $0 = .v3 }
+        let (_, v3StillRateLimited) = try await client.request("GET", path: "/api/vm")
+        #expect(v3StillRateLimited.statusCode == 429)
+        #else
+        #expect(v1AfterV3Cooldown.statusCode == 429)
+        #endif
+
+        // Default unoverridden route keeps readCoordinatorKey == nil for standard coordinator keys.
+        let defaultRoute = VMRequestRoute(baseURL: AuthEnvironment.vmAPIBaseURL, backendSelection: nil, hasCustomEndpointOverride: false)
+        #expect(defaultRoute.readCoordinatorKey == nil)
     }
 }
 

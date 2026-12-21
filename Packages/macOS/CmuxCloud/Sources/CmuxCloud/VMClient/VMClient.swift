@@ -1166,6 +1166,7 @@ public actor VMClient {
     private let isCloudAvailable: @Sendable () -> Bool
     private let isDisabledByManagedPolicy: (@Sendable () -> Bool)?
     let cloudBackendOverrideProvider: @Sendable () -> CloudBackendSelection?
+    let vmAPIBaseURLProvider: @Sendable () -> URL
 
     public init(
         session: URLSession = .shared,
@@ -1181,7 +1182,8 @@ public actor VMClient {
         isCloudAvailable: @escaping @Sendable () -> Bool = { true },
         requestBudget: CloudRequestBudget = .live,
         cloudBackendDiagnostics: CloudBackendDiagnosticState = CloudBackendDiagnosticState(),
-        cloudBackendOverrideProvider: @escaping @Sendable () -> CloudBackendSelection? = { AuthEnvironment.cloudBackendOverride }
+        cloudBackendOverrideProvider: @escaping @Sendable () -> CloudBackendSelection? = { AuthEnvironment.cloudBackendOverride },
+        vmAPIBaseURLProvider: @escaping @Sendable () -> URL = { AuthEnvironment.cloudVMClientBaseURL }
     ) {
         self.requestBudget = requestBudget
         self.session = session
@@ -1197,6 +1199,7 @@ public actor VMClient {
         self.isDisabledByManagedPolicy = isDisabledByManagedPolicy
         self.cloudBackendDiagnostics = cloudBackendDiagnostics
         self.cloudBackendOverrideProvider = cloudBackendOverrideProvider
+        self.vmAPIBaseURLProvider = vmAPIBaseURLProvider
     }
 
     public func list() async throws -> [VMSummary] {
@@ -2457,11 +2460,12 @@ public actor VMClient {
         accessToken: String?,
         refreshToken: String?
     ) async {
+        let route = resolvedRequestRoute()
         guard let accessToken = accessToken?.trimmingCharacters(in: .whitespacesAndNewlines),
               !accessToken.isEmpty,
               let refreshToken = refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
               !refreshToken.isEmpty,
-              var url = URLComponents(url: AuthEnvironment.vmAPIBaseURL, resolvingAgainstBaseURL: false) else {
+              var url = URLComponents(url: route.baseURL, resolvingAgainstBaseURL: false) else {
             return
         }
         url.path = (url.path.hasSuffix("/") ? String(url.path.dropLast()) : url.path) + "/api/vm/leases/revoke"
@@ -2472,6 +2476,7 @@ public actor VMClient {
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue(refreshToken, forHTTPHeaderField: "X-Stack-Refresh-Token")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
+        Self.applyCloudBackendHeader(to: &request, selection: route.backendSelection)
         request.httpBody = Data("{}".utf8)
         do {
             _ = try await session.data(for: request)
@@ -2488,11 +2493,12 @@ public actor VMClient {
         accessToken: String?,
         refreshToken: String?
     ) async {
+        let route = resolvedRequestRoute()
         guard let accessToken = accessToken?.trimmingCharacters(in: .whitespacesAndNewlines),
               !accessToken.isEmpty,
               let refreshToken = refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
               !refreshToken.isEmpty,
-              var url = URLComponents(url: AuthEnvironment.vmAPIBaseURL, resolvingAgainstBaseURL: false) else {
+              var url = URLComponents(url: route.baseURL, resolvingAgainstBaseURL: false) else {
             return
         }
         url.path = (url.path.hasSuffix("/") ? String(url.path.dropLast()) : url.path) + "/api/vm/tunnel"
@@ -2504,6 +2510,7 @@ public actor VMClient {
             request.timeoutInterval = 8
             request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
             request.setValue(refreshToken, forHTTPHeaderField: "X-Stack-Refresh-Token")
+            Self.applyCloudBackendHeader(to: &request, selection: route.backendSelection)
             do {
                 _ = try await session.data(for: request)
             } catch {
@@ -2602,8 +2609,9 @@ public actor VMClient {
             let explicitTeamID = teamBinding.explicitTeamID
             let selectedTeamID = explicitTeamID == nil ? await self.auth.resolvedTeamID : nil
             let teamID = explicitTeamID ?? selectedTeamID
+            let route = self.resolvedRequestRoute()
             let key = CloudReadRequestCoordinator.Key(path: path, accountID: identity.accountID,
-                generation: identity.generation, teamID: teamID)
+                generation: identity.generation, teamID: teamID, backendRoute: route.readCoordinatorKey)
             let transportBudgetSeconds = self.readRequests.transportBudgetSeconds
             let value = try await self.readRequests.read(key, deadline: deadline) {
                 // The shared transport answers every waiter, so it states the
@@ -2617,7 +2625,8 @@ public actor VMClient {
                         timeoutSeconds: timeoutSeconds,
                         allowWhenCloudDisabled: allowWhenCloudDisabled,
                         expectedTeamScope: expectedTeamScope,
-                        teamBinding: teamBinding
+                        teamBinding: teamBinding,
+                        pinnedRoute: route
                     )
                     return CloudReadRequestCoordinator.Response(data: data, http: http)
                 }
@@ -2666,7 +2675,8 @@ public actor VMClient {
         allowedUnderManagedPolicy: Bool = false,
         allowWhenCloudDisabled: Bool = false,
         expectedTeamScope: AuthenticatedTeamScope? = nil,
-        teamBinding: VMRequestTeamBinding = .selected
+        teamBinding: VMRequestTeamBinding = .selected,
+        pinnedRoute: VMRequestRoute? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         try checkCloudAccess(
             allowedUnderManagedPolicy: allowedUnderManagedPolicy,
@@ -2712,6 +2722,7 @@ public actor VMClient {
                 allowWhenCloudDisabled: allowWhenCloudDisabled,
                 expectedTeamScope: expectedTeamScope,
                 teamBinding: teamBinding,
+                pinnedRoute: pinnedRoute,
                 onRetry: { retryCount += 1 }
             )
             record(.response(
@@ -2788,6 +2799,7 @@ public actor VMClient {
         allowWhenCloudDisabled: Bool,
         expectedTeamScope: AuthenticatedTeamScope?,
         teamBinding: VMRequestTeamBinding,
+        pinnedRoute: VMRequestRoute?,
         onRetry: () -> Void
     ) async throws -> (Data, HTTPURLResponse) {
         // Bind every control-plane request to the currently published auth
@@ -2818,7 +2830,8 @@ public actor VMClient {
             throw VMClientError.notSignedIn
         }
         let teamID = requestedTeamID
-        guard var url = URLComponents(url: AuthEnvironment.vmAPIBaseURL, resolvingAgainstBaseURL: false) else {
+        let route = pinnedRoute ?? resolvedRequestRoute()
+        guard var url = URLComponents(url: route.baseURL, resolvingAgainstBaseURL: false) else {
             throw VMClientError.malformedResponse("bad vmAPIBaseURL")
         }
         url.path = (url.path.hasSuffix("/") ? String(url.path.dropLast()) : url.path) + path
@@ -2844,7 +2857,7 @@ public actor VMClient {
         }
         let sentCloudBackend = Self.applyCloudBackendHeader(
             to: &req,
-            selection: resolvedRequestCloudBackend()
+            selection: route.backendSelection
         )
         // HTTP 429 from the VM API is an upstream auth throttle rejected before any work
         // happened (rate_limited in services/vms/authErrors.ts), so every verb is safe to
@@ -2886,7 +2899,7 @@ public actor VMClient {
             let progressTask: Task<Void, Never>?
             if let requestSpan, method != "GET" {
                 let progressRequest = req
-                progressTask = Task { await self.pollOperationProgress(context: requestSpan, request: progressRequest) }
+                progressTask = Task { await self.pollOperationProgress(context: requestSpan, request: progressRequest, baseURL: route.baseURL) }
             } else { progressTask = nil }
             defer { progressTask?.cancel() }
             do {
@@ -2898,7 +2911,7 @@ public actor VMClient {
                 // Surface unreachable-backend errors as a human-readable message with recovery steps
                 // instead of the verbose NSURLErrorDomain payload.
                 if error.code.isCloudBackendTransportFailure {
-                    let base = "\(AuthEnvironment.vmAPIBaseURL.scheme ?? "http")://\(AuthEnvironment.vmAPIBaseURL.host ?? "?"):\(AuthEnvironment.vmAPIBaseURL.port ?? -1)"
+                    let base = "\(route.baseURL.scheme ?? "http")://\(route.baseURL.host ?? "?"):\(route.baseURL.port ?? -1)"
                     throw VMClientError.backendUnreachable(url: base, detail: error.localizedDescription)
                 }
                 throw error
@@ -2969,9 +2982,14 @@ public actor VMClient {
                 }
             }
             if method != "GET", (200...299).contains(http.statusCode) {
+                let sentRouteKey = VMRequestRoute(
+                    baseURL: route.baseURL, backendSelection: sentCloudBackend,
+                    hasCustomEndpointOverride: route.hasCustomEndpointOverride
+                ).readCoordinatorKey
                 await readRequests.invalidate(CloudReadMutation(method: method, scope: .init(
                     path: path, accountID: sessionIdentity?.accountID,
-                    generation: sessionIdentity?.generation, teamID: requestedTeamID
+                    generation: sessionIdentity?.generation, teamID: requestedTeamID,
+                    backendRoute: sentRouteKey
                 ), responseData: data))
             }
             return (data, http)
@@ -2985,10 +3003,10 @@ public actor VMClient {
         return seconds < remaining ? seconds : nil
     }
 
-    private func pollOperationProgress(context: CloudOperationContext, request: URLRequest) async {
+    private func pollOperationProgress(context: CloudOperationContext, request: URLRequest, baseURL: URL) async {
         struct ProgressResponse: Decodable { let steps: [CloudRemoteOperationStep] }
         var progress = request
-        progress.url = AuthEnvironment.vmAPIBaseURL.appendingPathComponent("api/observability/cloud/operations/\(context.operationID.uuidString.lowercased())")
+        progress.url = baseURL.appendingPathComponent("api/observability/cloud/operations/\(context.operationID.uuidString.lowercased())")
         progress.httpMethod = "GET"
         progress.httpBody = nil
         progress.timeoutInterval = 5

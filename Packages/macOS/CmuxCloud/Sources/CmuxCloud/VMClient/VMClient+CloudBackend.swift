@@ -87,6 +87,27 @@ public actor CloudBackendDiagnosticState {
     }
 }
 
+/// Bound endpoint and Debug backend selection for a single `VMClient` request,
+/// so shared reads, transport attempts, and mutation invalidations agree on one route.
+struct VMRequestRoute: Sendable, Equatable {
+    let baseURL: URL
+    let backendSelection: CloudBackendSelection?
+    let hasCustomEndpointOverride: Bool
+
+    /// Key component distinguishing Debug backend/bridge overrides in
+    /// `CloudReadRequestCoordinator` while keeping default (unoverridden) reads `nil`.
+    var readCoordinatorKey: String? {
+        #if DEBUG
+        guard backendSelection != nil || hasCustomEndpointOverride else {
+            return nil
+        }
+        return "\(baseURL.absoluteString)|\(backendSelection?.rawValue ?? "default")"
+        #else
+        return nil
+        #endif
+    }
+}
+
 extension VMClient {
     /// Attaches `X-Cmux-Cloud-Backend` to an outbound request only in Debug
     /// builds when an explicit selection is active and no explicit per-request
@@ -116,6 +137,24 @@ extension VMClient {
         return cloudBackendOverrideProvider()
         #else
         return nil
+        #endif
+    }
+
+    nonisolated func resolvedRequestRoute() -> VMRequestRoute {
+        let baseURL = vmAPIBaseURLProvider()
+        #if DEBUG
+        let selection = cloudBackendOverrideProvider()
+        return VMRequestRoute(
+            baseURL: baseURL,
+            backendSelection: selection,
+            hasCustomEndpointOverride: baseURL != AuthEnvironment.vmAPIBaseURL
+        )
+        #else
+        return VMRequestRoute(
+            baseURL: baseURL,
+            backendSelection: nil,
+            hasCustomEndpointOverride: false
+        )
         #endif
     }
 

@@ -23,6 +23,7 @@ public enum AuthEnvironment: Sendable {
     private static let debugRuntimeOverrideKeys: [String] = [
         "CMUX_API_BASE_URL",
         "CMUX_VM_API_BASE_URL",
+        "CMUX_CLOUD_VM_BRIDGE_BASE_URL",
         "CMUX_CLOUD_BACKEND",
         "CMUX_WWW_ORIGIN",
         "CMUX_AUTH_WWW_ORIGIN",
@@ -934,7 +935,7 @@ public enum AuthEnvironment: Sendable {
         return URL(string: raw)
     }
 
-    private static func canonicalizedLoopbackURL(_ url: URL) -> URL {
+    static func canonicalizedLoopbackURL(_ url: URL) -> URL {
         guard let host = url.host?.lowercased() else {
             return url
         }

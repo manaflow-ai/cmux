@@ -192,9 +192,23 @@ public actor CloudReadRequestCoordinator {
     /// and team scope. Its readers share a trailing pass in the original budget.
     public func invalidate(_ mutation: CloudReadMutation) {
         for path in mutation.affectedPaths {
-            let key = Key(path: path, accountID: mutation.scope.accountID,
-                          generation: mutation.scope.generation, teamID: mutation.scope.teamID)
-            entries[key]?.invalidated = true
+            let scopedKey = Key(
+                path: path,
+                accountID: mutation.scope.accountID,
+                generation: mutation.scope.generation,
+                teamID: mutation.scope.teamID,
+                backendRoute: mutation.scope.backendRoute
+            )
+            entries[scopedKey]?.invalidated = true
+            if mutation.scope.backendRoute != nil, path == "/api/coderouter/vm-usage/team" {
+                let unscopedUsageKey = Key(
+                    path: path,
+                    accountID: mutation.scope.accountID,
+                    generation: mutation.scope.generation,
+                    teamID: mutation.scope.teamID
+                )
+                entries[unscopedUsageKey]?.invalidated = true
+            }
         }
     }
 
