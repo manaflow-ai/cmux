@@ -82,12 +82,9 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")
-        let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
-                                          overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
-                                          logsRuns: ControlService.isDebugBuild)
-        actionBudget = budget
+        let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))), overBudget: watchdog.overBudget, sampling: recordsTaskBudgets, logsRuns: ControlService.isDebugBuild); actionBudget = budget
         services.restartControlListener = { [weak service] in try service?.restartListener() }
         registerSyncBarrier(service.router, daemon: services.daemon)
         service.router.register(HistoryControl.methods(services: services))
@@ -98,16 +95,13 @@ final class AppControl {
         service.router.register(ServerReachControl.methods(services: services))
         service.router.register(KeybindingControl.methods(services: services))
         // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
-        service.router.register(VideoControl().methods() + FeedbackControl().methods())
+        let feedback = FeedbackControl()
+        service.router.register(VideoControl().methods() + [.mainActor(FeedbackControl.methodName) { call in let email = call.params["email"]?.stringValue ?? "", body = call.params["body"]?.stringValue ?? "", paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? [], meta = feedback.metadata(); return .followUp { do { return try await feedback.submit(email: email, body: body, imagePaths: paths, metadata: meta) } catch let err as FeedbackControlError { throw ControlError(code: err.code, message: err.message, data: err.data) } } }.withDeadline(.fixed(FeedbackControl.deadline))])
         let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
-        service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) {
-            let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-            return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
-                .map { ($0.socketPath, $0.home.path) }
-        }])
+        service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) { AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true), environment: ProcessInfo.processInfo.environment).map { ($0.socketPath, $0.home.path) } }])
         service.router.register(SettingsControl.methods(services: services))
         service.router.register(services.cmuxRemoteActions.controlMethods())
-        service.router.register(TerminalLinkOpenControl.methods(services: services))
+        service.router.register(TerminalLinkOpenControl.methods(services: services, router: service.router))
         // `chat.composer.get`: what the composer of the chat that last took files from another app holds.
         service.router.register(services.externalOpen.chatAttach.controlMethods { [weak services] in services?.windows.active?.focusedPane?.shownChat })
         // `chat.capture.toChat`: Capture Screenshot to Chat's path through the system's pick; a region is refused as person-only.
@@ -156,8 +150,8 @@ final class AppControl {
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
-        // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
-        service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
+        // A browser tab's and its popups' pending prompts (BrowserPromptsControl) and `window.record` (WindowRecordControl) in Release too.
+        service.router.register(BrowserPromptsControl.methods(services) + [WindowRecordControl { [weak services] in services?.windows.controllers.compactMap(\.window) ?? [] }.method()]); DebugTimings.markLaunch("control.release_methods")
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
@@ -194,7 +188,7 @@ final class AppControl {
             // `cmux app call debug.focus_log '{"limit": 50}'` (plans/cmux-next/focus-loss-AUDIT.md).
             .mainActor("debug.focus_log") { [weak services] call in
                 let entries = services?.focusLog.recent(limit: call.params["limit"]?.intValue ?? FocusLog.recentLimit) ?? []
-                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(["changes": entries]))) ?? .null) // main-actor-ok: at most FocusLog.recentLimit (200) entries, a debug call only.
+                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(["changes": entries]))) ?? .null)
             },
             // Launch, palette-open and terminal-creation spans (bench-stalls.py).
             .mainActor("debug.timings") { call in .value(DebugTimings.handle(call.params)) },

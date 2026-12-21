@@ -368,6 +368,7 @@ public final class MacHomeFeed {
     /// rows show instead); conversations opened on the last link close (their
     /// channels were on it).
     public func connect(link: any MacLink, macID: String?) async {
+        let sameMac = macID != nil && macID == self.macID
         if macID != self.macID {
             macChiefID = nil
             lastSeq = [:]
@@ -375,8 +376,9 @@ public final class MacHomeFeed {
             showKeptRows()
         }
         self.link = link
-        // Conversations opened on the last link were on its channels.
-        closeSessions()
+        // Conversations opened on the last link were on its channels. The same Mac's stay, to go
+        // live again in place when their screens ask (``session(for:)``).
+        closeSessions(keepingForRelink: sameMac)
         opening = true
         await open(link)
         opening = false
@@ -392,8 +394,8 @@ public final class MacHomeFeed {
         await old?.close()
         var opened: DaemonClient?
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-            let client = DaemonClient(channel: channel)
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            let client = ChiefDaemonBackend.client(on: channel)
             opened = client
             guard mine == generation else {
                 await client.close()
@@ -435,25 +437,37 @@ public final class MacHomeFeed {
         if let session = sessions[route.conversationID] { return session }
         guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.")) }
         let mine = generation
-        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-        let client = DaemonClient(channel: channel)
+        // Still this link (and Mac) after each wait: a new link meanwhile keeps the open sessions to
+        // go live on its own channels (``closeSessions(keepingForRelink:)``), never on this dying one.
+        func current() -> Bool { mine == generation && (self.link as AnyObject?) === (link as AnyObject) }
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+        let client = ChiefDaemonBackend.client(on: channel)
         do {
-            // The channel's scope comes from the owner's list; the conversation's agent from its summary.
-            let list = try await Self.call(client, "conversation-list", [:])
-            guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
-            if let session = sessions[route.conversationID] {
-                await client.close()
-                return session
+            guard current() else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
+            // The row names the conversation's agent, so opening it asks the owner for nothing but the
+            // conversation (``ChiefDaemonBackend`` reads the list itself for a Mac that still wants it
+            // first). Only a row without one reads the owner's whole list for its summary.
+            var agent = route.chief
+            if agent == nil {
+                let list = try await Self.call(client, "conversation-list", [:])
+                guard current() else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
+                if let session = sessions[route.conversationID] {
+                    await client.close()
+                    return session
+                }
+                let summary = (list["conversations"] as? [[String: Any]] ?? []).first { $0["id"] as? String == route.conversationID }
+                agent = (summary?["participants"] as? [[String: Any]] ?? [])
+                    .first { $0["kind"] as? String == "agent" }?["id"] as? String
             }
-            let summary = (list["conversations"] as? [[String: Any]] ?? []).first { $0["id"] as? String == route.conversationID }
-            let agent = route.chief ?? (summary?["participants"] as? [[String: Any]] ?? [])
-                .first { $0["kind"] as? String == "agent" }?["id"] as? String
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
             // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
             let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            // Its photo and file bytes go over a channel of their own, as the Mac Chief's do.
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
-                                             movies: .over(files))
+                                             movies: .over(files),
+                                             keptScope: ChiefAttachmentBytes.scope(accountID: accountID(), macID: macID),
+                                             bytesChannel: ChiefDaemonBackend.bytesChannel(on: link), shown: .on(link))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.
@@ -512,11 +526,19 @@ public final class MacHomeFeed {
     /// a conversation's screen asks for its session again.
     public private(set) var sessionEpoch = 0
 
-    private func closeSessions() {
-        // Kept sessions were for the last link's Mac (they never had a channel).
-        keptSessions = [:]
+    /// `keepingForRelink`: a new link to the same Mac (back after the app was away). Each open
+    /// conversation's session is kept, so the screen showing it asks again (``sessionEpoch``) and
+    /// gets the same session, whose store goes live on the new channel in place
+    /// (``ChiefSession/use(_:identity:)``): the screen keeps its place and its keyboard. Before,
+    /// a new session rebuilt the screen at the bottom with the keyboard down (Aziz, 2026-12-18).
+    private func closeSessions(keepingForRelink: Bool = false) {
+        // Kept sessions of another Mac go (the last link's Mac's never had a channel).
+        if !keepingForRelink { keptSessions = [:] }
         guard !sessions.isEmpty else { return }
-        for session in sessions.values { session.backend.close() }
+        for (conversationID, session) in sessions {
+            session.backend.close()
+            if keepingForRelink { keptSessions[conversationID] = session }
+        }
         sessions = [:]
         sessionEpoch += 1
     }

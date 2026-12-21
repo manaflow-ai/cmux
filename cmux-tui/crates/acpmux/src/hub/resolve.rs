@@ -9,6 +9,28 @@ use crate::config::check_preset_args;
 use crate::config::folder_profiles;
 
 impl Hub {
+    /// A daemon may start before its owning app begins accepting
+    /// auth.status. A restored chat can wake without a catalog query.
+    pub(super) async fn waking_profile(
+        &self,
+        meta: &SessionMeta,
+    ) -> Result<(HarnessProfile, crate::config::SessionDefaults), RpcError> {
+        self.refresh_waking_model(meta).await;
+        let cfg = self.config.read().await;
+        let profile = session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            .map_err(RpcError::invalid_params)?;
+        Ok((profile, cfg.defaults_for(&meta.harness)))
+    }
+
+    pub(super) async fn refresh_waking_model(&self, meta: &SessionMeta) {
+        #[cfg(unix)]
+        if meta.harness == crate::config::CMUX_MODELS_PROFILE {
+            self.retry_chief_model().await;
+        }
+        #[cfg(not(unix))]
+        let _ = meta;
+    }
+
     /// What a new session for `harness`/`preset` resolves to: the profile,
     /// its defaults chain with the preset on top, the head and preset name.
     pub(super) fn resolve_new(
@@ -22,7 +44,7 @@ impl Hub {
     ) -> Result<Resolved, RpcError> {
         let preset_cfg = match preset {
             Some(n) => Some(cfg.presets.get(n).cloned().ok_or_else(|| {
-                RpcError::invalid_params(format!(
+                bad_request(format!(
                     "unknown preset {n:?}; presets: {}",
                     if cfg.presets.is_empty() {
                         "none".to_owned()
@@ -65,7 +87,7 @@ impl Hub {
                     {
                         text.push_str(&format!(". Also, {note}"));
                     }
-                    RpcError::invalid_params(text)
+                    bad_request(text)
                 })?;
                 if let Some(reason) = cfg.unavailable.get(&resolved) {
                     return Err(RpcError::invalid_params(format!(
@@ -79,12 +101,12 @@ impl Hub {
         };
         if let Some(p) = &preset_cfg {
             if remote && p.shapes_command() {
-                return Err(RpcError::invalid_params(format!(
+                return Err(bad_request(format!(
                     "preset {:?} carries harness args or a system prompt, which a remote-origin session never starts with (remote chains build their settings from scratch)",
                     preset.as_deref().unwrap_or_default()
                 )));
             }
-            check_preset_args(profile.kind, &p.args).map_err(RpcError::invalid_params)?;
+            check_preset_args(profile.kind, &p.args).map_err(bad_request)?;
             d.overlay(&crate::config::SessionDefaults {
                 model: p.model.clone(),
                 effort: p.effort.clone(),
@@ -313,6 +335,14 @@ pub(super) fn session_profile_checked(
         })?;
     }
     Ok(profile)
+}
+
+/// A refusal of what the request asked for (a harness or preset no one by that name, a preset a
+/// start cannot use): the caller's mistake on any host, so placement keeps the host
+/// (`placement::reach::refused_start`).
+fn bad_request(message: impl Into<String>) -> RpcError {
+    RpcError::invalid_params(message.into())
+        .with_data(json!({"reason": crate::placement::reach::BAD_REQUEST}))
 }
 
 /// A folder profile refusal as session/new answers it: invalid params with

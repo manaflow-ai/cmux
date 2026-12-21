@@ -94,8 +94,11 @@ struct GroupHeaderNewWorkspaceTests {
         let window = try #require(services.windows.active?.state.id)
         let sidebar = try #require(services.windows.controller(for: window)?.sidebar.model)
 
-        // A group of the launch workspace, as Group Workspace makes it.
-        _ = services.registry.perform("newWorkspaceGroup", invocation: ActionInvocation(arguments: ["name": .string("plus-group")]))
+        // A group of the launch workspace, as Group Workspace on its row makes it (a person's no-target New
+        // Workspace Group makes an empty group: NewWorkspaceGroupEmptyTests).
+        let launch = try #require(AppActionContext(services: services).scope().workspace?.id, "no shown workspace")
+        _ = services.registry.perform("newWorkspaceGroup", invocation: ActionInvocation(
+            target: ActionTargetRef(kind: .workspace, id: launch), arguments: ["name": .string("plus-group")]))
         await Self.wait(within: .seconds(30)) {
             personal.groups.first { $0.name == "plus-group" }.map { Self.headerID(of: $0.id, in: sidebar) != nil } ?? false
         }

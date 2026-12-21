@@ -383,8 +383,8 @@ fn agent_start_context_read_is_one_connection() {
         "with a free daemon the start text must name each place: {text}"
     );
     assert!(
-        text.contains(NO_OTHER_AGENT),
-        "the daemon answered the list of the agents, and no other agent runs: {text}"
+        text.contains("agent list") && !text.contains(NO_OTHER_AGENT),
+        "start text must point to on-demand `agent list` rather than dumping inline peer status: {text}"
     );
     assert_eq!(came, 1, "one context read must be one connection to the daemon");
 }
@@ -430,8 +430,8 @@ fn agent_start_context_refused_list_is_not_known_and_never_no_other_agent() {
          agent runs: {text}"
     );
     assert!(
-        text.contains("not known"),
-        "the text must say that the other agents are not known: {text}"
+        text.contains("pane unknown") && text.contains("agent list"),
+        "the text must mark unread place ids unknown and keep on-demand peer listing: {text}"
     );
     drop(held);
 }

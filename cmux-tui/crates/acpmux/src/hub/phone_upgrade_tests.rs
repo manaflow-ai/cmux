@@ -234,8 +234,8 @@ async fn a_log_written_before_the_update_restores_as_the_daemon_before_read_it()
     assert_eq!(restored(&web), [none], "the Web turn's continuation names no machine");
     hub.resume_restored(&all);
     let unread = json!({"error": {"message": crate::claude_stdio::STEER_NO_TURN}});
-    hub.steer_answered_unread(&queue, Some("steer"), &unread);
-    hub.steer_answered_unread(&queue, Some("copied"), &unread);
+    hub.steer_answered_unread(&queue, Some("steer"), &unread, false);
+    hub.steer_answered_unread(&queue, Some("copied"), &unread, false);
 
     // The person's Retry of the cut turn.
     let by = crate::hub::auto_resume::retry_turn::RetryBy {

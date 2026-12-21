@@ -198,12 +198,10 @@ fn argv_is_quoted_for_one_shell_line() {
     assert_eq!(shell_quoted(&[]), None);
 }
 
-/// A terminal rebuilt from a host replay knows it sits at a prompt only from
-/// the host's shell state (the replay has no marks), so what the person typed
-/// after it has no input marks: a resume run with Return first erases the line
-/// (^U), so it never runs joined to their text; a real mark ends that.
+/// Replays carry the prompt phase but lose input marks. A line editor can
+/// have a draft on both sides of its cursor even when input looks absent.
 #[test]
-fn a_resume_on_a_restored_prompt_erases_the_line_first() {
+fn prefill_leaves_restored_prompts_alone_until_a_live_mark() {
     let prefill = Prefill {
         kind: Prefilled::Harness,
         text: "claude --resume a".into(),
@@ -211,19 +209,36 @@ fn a_resume_on_a_restored_prompt_erases_the_line_first() {
         note: None,
     };
     let mut source = screen(PROMPT);
-    let mut rebuilt = ghostty_vt::Terminal::new(60, 5, 1_000, Default::default()).unwrap();
-    rebuilt.vt_write(&source.vt_replay().unwrap().into_self_contained_bytes());
+    let mut rebuilt = screen(&source.vt_replay().unwrap().into_self_contained_bytes());
     rebuilt.restore_prompt_phase(true);
-    rebuilt.vt_write(b"rm -rf build");
-    assert_eq!(
-        prefill.input(&mut rebuilt, true).as_deref(),
-        Some("\u{15}claude --resume a\r"),
-        "the person's unmarked text is erased, never run before the resume"
-    );
-    let last = Prefill { run: false, ..prefill.clone() };
-    assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("claude --resume a"));
+    assert!(rebuilt.prompt_is_marked());
+    assert_eq!(prefill.input(&mut rebuilt, true), None);
+    rebuilt.vt_write(b"draft\x1b[2D");
+    assert_eq!(rebuilt.latest_input_text(0), None);
+    assert_eq!(prefill.input(&mut rebuilt, true), None);
+    assert_eq!(skipped(&mut rebuilt, true), "no_marked_prompt");
+    let last = last_command_prefill("cargo test").unwrap();
+    assert_eq!(last.input(&mut rebuilt, true), None);
+
     rebuilt.vt_write(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
     assert_eq!(prefill.input(&mut rebuilt, true).as_deref(), Some("claude --resume a\r"));
+    assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("cargo test"));
+    rebuilt.vt_write(b"new draft");
+    assert_eq!(prefill.input(&mut rebuilt, true), None);
+}
+
+#[test]
+fn prefill_preserves_a_draft_carried_across_a_resize() {
+    let mut source = screen(PROMPT);
+    source.vt_write(b"draft\x1b[2D");
+    let mut rebuilt = screen(&source.vt_replay().unwrap().into_self_contained_bytes());
+    rebuilt.carry_prompt_phase_from(&source);
+    assert!(rebuilt.prompt_is_marked());
+    assert!(rebuilt.prompt_phase_is_restored());
+    let resume =
+        Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false, note: None };
+    assert_eq!(resume.input(&mut rebuilt, true), None);
+    assert_eq!(Prefill { run: true, ..resume }.input(&mut rebuilt, true), None);
 }
 
 /// agy resumes as `agy --conversation <id>` with its flags; a conversation
@@ -288,7 +303,7 @@ fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
 }
 
 #[test]
-fn classic_resume_uses_the_saved_account_and_waits_for_return_when_ended_or_disabled() {
+fn classic_resume_runs_imported_sessions_when_global_resume_is_enabled() {
     let mut agent = cmux_classic_import::model::Agent {
         harness: "codex".into(),
         session_id: "abc-123".into(),
@@ -303,8 +318,12 @@ fn classic_resume_uses_the_saved_account_and_waits_for_return_when_ended_or_disa
     assert_eq!(running.input(&mut screen(b"question"), true), None);
     assert!(!classic_prefill(&agent, false).unwrap().run);
     agent.auto_resume = false;
-    let ended = classic_prefill(&agent, true).unwrap();
-    assert_eq!(ended.input(&mut screen(PROMPT), true).as_deref(), Some(text));
+    let imported = classic_prefill(&agent, true).unwrap();
+    assert_eq!(
+        imported.input(&mut screen(PROMPT), true).as_deref(),
+        Some(format!("{text}\r")).as_deref()
+    );
+    assert_eq!(classic_prefill(&agent, false).unwrap().input(&mut screen(PROMPT), true), None);
     agent.session_id = "bad\ncommand".into();
     assert!(classic_prefill(&agent, true).is_none());
     agent.session_id = "--last".into();
@@ -324,7 +343,10 @@ fn classic_agy_uses_its_conversation_without_an_account_override() {
     let running = classic_prefill(&agent, true).unwrap();
     assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
     agent.auto_resume = false;
-    assert_eq!(classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true), Some(text));
+    assert_eq!(
+        classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true),
+        Some(format!("{text}\r"))
+    );
     agent.account_directory = Some("/ignored".into());
     assert!(classic_prefill(&agent, true).is_none());
 }
@@ -365,8 +387,8 @@ fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
         assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
         assert!(!classic_prefill(&agent, false).unwrap().run);
         agent.auto_resume = false;
-        let ended = classic_prefill(&agent, true).unwrap();
-        assert_eq!(ended.input(&mut screen(PROMPT), true), Some(text));
+        let imported = classic_prefill(&agent, true).unwrap();
+        assert_eq!(imported.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
         agent.auto_resume = true;
         for invalid in ["--last", "..", "a;b", "a\nb", "/tmp/session", "$(id)"] {
             agent.session_id = invalid.into();
@@ -379,4 +401,66 @@ fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
             }
         }
     }
+}
+
+/// The classic import case end to end, with a real zsh and cmux's shell
+/// integration: the shell prints a line, its startup files then run silently
+/// for 2 s, then it draws its prompt. The resume is typed on that prompt and
+/// runs.
+#[cfg(unix)]
+#[test]
+fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| Path::new(p).is_file())
+    else {
+        return;
+    };
+    let home = std::env::temp_dir().join(format!(
+        "cmux-tui-slow-zsh-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".zshenv"), "setopt NO_GLOBAL_RCS\n").unwrap();
+    std::fs::write(home.join(".zshrc"), "print 'Last login: test'\nsleep 2\nPS1='prompt> '\n")
+        .unwrap();
+    let launch = crate::shell_integration::integrate_default_shell(
+        vec![zsh.to_string()],
+        vec![
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+            ("ZDOTDIR".into(), home.to_string_lossy().into_owned()),
+            ("HISTFILE".into(), home.join("history").to_string_lossy().into_owned()),
+        ],
+    );
+    let mux = Mux::new_for_test("prefill-slow-zsh", SurfaceOptions::default());
+    let surface = Surface::spawn(
+        1,
+        SurfaceOptions {
+            command: Some(launch.command),
+            extra_env: launch.env,
+            cols: 80,
+            rows: 20,
+            ..SurfaceOptions::default()
+        },
+        Arc::downgrade(&mux),
+    )
+    .unwrap();
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "echo resumed-$((40+2))".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let text = loop {
+        let text = surface.try_with_terminal(|term| term.viewport_text()).unwrap().unwrap();
+        if text.contains("resumed-42") || Instant::now() >= deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(typed, Ok(()), "{text:?}");
+    assert!(text.contains("resumed-42"), "the resume did not run: {text:?}");
 }

@@ -47,6 +47,7 @@ import functools
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import tempfile
 import textwrap
@@ -348,9 +349,12 @@ _ACTION_PATH_REF = re.compile(
 _LOCAL_USES = re.compile(r"""uses:\s*["']?\./(\.github/actions/[A-Za-z0-9_.-]+)""")
 
 
-def action_files(action_dir: str, root: Path, seen: set[str] | None = None) -> set[str]:
+def action_files(action_dir: str, root: Path, seen: set[str] | None = None, nested: bool = True) -> set[str]:
     """Repo files under .github/actions/ a local action needs: its action.yml, every sibling file
-    it names by $GITHUB_ACTION_PATH/.., and the same for each local action it uses, transitively."""
+    it names by $GITHUB_ACTION_PATH/.., and the same for each local action it uses, transitively.
+
+    nested=False leaves out the local actions it uses: those resolve from the workspace root, not from
+    the folder this action was checked out into."""
     seen = set() if seen is None else seen
     if action_dir in seen:
         return set()
@@ -367,7 +371,7 @@ def action_files(action_dir: str, root: Path, seen: set[str] | None = None) -> s
         rel = _norm(posixpath.join(action_dir, ref))
         if rel and rel.startswith(ACTIONS_DIR + "/") and (root / rel).is_file():
             out.add(rel)
-    for used in _LOCAL_USES.findall(text):
+    for used in _LOCAL_USES.findall(text) if nested else ():
         out |= action_files(used.rstrip("/"), root, seen)
     return out
 
@@ -391,15 +395,22 @@ def find_action_misses(root: Path) -> list[str]:
         doc = _load_workflow(path)
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         for job_id, job in (jobs or {}).items():
-            entries, wanted = None, {}
+            # One sparse list per checkout folder, "" for the workspace root. A checkout into its own `path:` has
+            # its local actions under that folder (`uses: ./lay/.github/actions/...`, cmux#81578), and their
+            # siblings must be in that checkout's list just as the root's must be in the root's.
+            state: dict[str, tuple] = {}
             for step in (job or {}).get("steps") or []:
                 if not isinstance(step, dict):
                     continue
                 uses = str(step.get("uses") or "")
                 if uses.startswith("actions/checkout@"):
                     options = step.get("with") or {}
-                    if str(options.get("path") or ".").strip().strip("/") not in ("", ".", "${{ github.workspace }}"):
-                        continue  # another folder: local actions still resolve from the workspace root
+                    folder = str(options.get("path") or ".").strip().strip("/")
+                    folder = "" if folder in (".", "${{ github.workspace }}") else folder
+                    repo = str(options.get("repository") or "").strip()
+                    if folder and repo not in ("", "${{ github.repository }}"):
+                        continue  # another repository's tree in its own folder: not this tree's actions
+                    entries, wanted = state.get(folder, (None, {}))
                     cone = options.get("sparse-checkout-cone-mode")
                     raw = options.get("sparse-checkout")
                     non_cone = cone is False or str(cone).strip().lower() == "false"
@@ -411,14 +422,17 @@ def find_action_misses(root: Path) -> list[str]:
                     if new_entries is None and entries is not None and step.get("if"):
                         continue
                     flush(entries, wanted)
-                    entries, wanted = new_entries, {}
+                    state[folder] = (new_entries, {})
                     continue
-                if entries is None or not uses.startswith("./" + ACTIONS_DIR + "/"):
-                    continue
-                action = _norm(uses[2:].rstrip("/"))
-                if action:
-                    wanted.setdefault(uses, set()).update(action_files(action, root))
-            flush(entries, wanted)
+                for folder, (entries, wanted) in state.items():
+                    head = "./" + (folder + "/" if folder else "")
+                    if entries is None or not uses.startswith(head + ACTIONS_DIR + "/"):
+                        continue
+                    action = _norm(uses[len(head):].rstrip("/"))
+                    if action:
+                        wanted.setdefault(uses, set()).update(action_files(action, root, nested=not folder))
+            for entries, wanted in state.values():
+                flush(entries, wanted)
     return sorted(set(misses))
 
 
@@ -638,7 +652,8 @@ class SparseCheckoutActionTests(unittest.TestCase):
         misses = find_action_misses(ROOT)
         self.assertEqual(misses, [], "\n" + "\n".join(misses))
 
-    def _misses(self, sparse: str) -> list[str]:
+    def _misses(self, sparse: str, folder: str = "", repository: str = "") -> list[str]:
+        prefix = folder + "/" if folder else ""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = {
@@ -654,8 +669,10 @@ class SparseCheckoutActionTests(unittest.TestCase):
                 ".github/workflows/w.yml": (
                     "on: push\njobs:\n  cas:\n    runs-on: ubuntu-latest\n    steps:\n"
                     "      - uses: actions/checkout@v4\n        with:\n"
-                    f"          sparse-checkout: {sparse}\n          sparse-checkout-cone-mode: false\n"
-                    "      - uses: ./.github/actions/setup\n"
+                    + (f"          path: {folder}\n" if folder else "")
+                    + (f"          repository: {repository}\n" if repository else "")
+                    + f"          sparse-checkout: {sparse}\n          sparse-checkout-cone-mode: false\n"
+                    + f"      - uses: ./{prefix}.github/actions/setup\n"
                 ),
             }
             for rel, body in files.items():
@@ -671,6 +688,20 @@ class SparseCheckoutActionTests(unittest.TestCase):
                 "w.yml cas: ./.github/actions/setup needs .github/actions/inner/action.yml, not in its sparse checkout",
             ],
         )
+
+    def test_a_checkout_in_its_own_folder_is_checked_against_its_own_list(self) -> None:
+        """cmux#81578 moved four jobs' sparse checkouts under `path:` (lay, fleet) and they run their local actions
+        as ./lay/.github/actions/...: those were skipped, so a sibling missing from the list went unseen. A nested
+        `uses: ./.github/actions/inner` resolves from the workspace root, not the folder, so it is not this list's."""
+        self.assertEqual(
+            self._misses("|\n            /.github/actions/setup/\n            /cmux-tui/", folder="lay"),
+            ["w.yml cas: ./lay/.github/actions/setup needs .github/actions/home/home.sh, not in its sparse checkout"],
+        )
+        self.assertEqual(
+            self._misses("|\n            /.github/actions/setup/\n            /.github/actions/home/", folder="lay"), []
+        )
+        # Another repository checked out into a folder is that repository's tree, not this one's.
+        self.assertEqual(self._misses("|\n            /cmux-tui/", folder="other", repository="o/r"), [])
 
     def test_listing_the_siblings_passes(self) -> None:
         self.assertEqual(
@@ -972,6 +1003,326 @@ class SparseCheckoutReadTests(unittest.TestCase):
         }
         self.assertEqual(self._misses(files), [])
         self.assertEqual(len(self._misses(files, tests_only=False)), 1)
+
+
+COPY_CMDS = {"cp", "install"}
+
+
+def _logical_lines(text: str) -> list[str]:
+    """Shell lines with backslash continuations joined and comments dropped."""
+    out, buf = [], ""
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith("\\"):
+            buf += line[:-1] + " "
+            continue
+        buf += line
+        if not buf.lstrip().startswith("#"):
+            out.append(buf)
+        buf = ""
+    if buf:
+        out.append(buf)
+    return out
+
+
+def copy_out_commands(text: str) -> list[tuple[list[str], str]]:
+    """(scripts/**.py sources, destination directory) of each `cp`/`install` that copies a script out of
+    the tree: a fixture tree (a destination under scripts/) keeps the repo layout and is not counted."""
+    out = []
+    for line in _logical_lines(text):
+        for command in re.split(r"&&|\|\||;|\|", line):
+            try:
+                words = shlex.split(command, comments=True)
+            except ValueError:
+                continue
+            if not words or posixpath.basename(words[0]) not in COPY_CMDS:
+                continue
+            args, skip = [], False
+            for word in words[1:]:
+                if skip:
+                    skip = False
+                    continue
+                if word in {"-m", "--mode", "-t", "-o", "-g"}:
+                    skip = True
+                    continue
+                if word.startswith("-") or word.startswith("2>") or word.startswith(">"):
+                    continue
+                args.append(word)
+            if len(args) < 2:
+                continue
+            *sources, dest = args
+            scripts = []
+            for source in sources:
+                rel = re.sub(r"^(\$\{?[A-Za-z_]+\}?/|(\.\./)+|\./)", "", source)
+                if rel.startswith(SCRIPTS_DIR + "/") and rel.endswith(".py"):
+                    scripts.append(rel)
+            if not scripts or "scripts/" in dest:
+                continue
+            if dest.endswith("/") or not dest.endswith(".py"):
+                directory = dest.rstrip("/") if (dest.endswith("/") or len(sources) > 1 or "." not in posixpath.basename(dest)) else posixpath.dirname(dest)
+            else:
+                directory = posixpath.dirname(dest)
+            out.append((scripts, directory.strip('"')))
+    return out
+
+
+def copy_out_groups(root: Path):
+    """(where, destination directory, the scripts copied there) per workflow step and per shell script."""
+    groups: dict[tuple[str, str], set[str]] = {}
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        doc = _load_workflow(path)
+        jobs = doc.get("jobs") if isinstance(doc, dict) else None
+        for job_id, job in (jobs or {}).items():
+            for index, step in enumerate((job or {}).get("steps") or []):
+                if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                    continue
+                where = f"{path.name} {job_id} {step.get('name') or f'step {index}'}"
+                for scripts, directory in copy_out_commands(step["run"]):
+                    groups.setdefault((where, directory), set()).update(scripts)
+    for path in sorted((root / SCRIPTS_DIR).rglob("*.sh")):
+        rel = path.relative_to(root).as_posix()
+        if "/tests/" in rel:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for scripts, directory in copy_out_commands(text):
+            groups.setdefault((rel, directory), set()).update(scripts)
+    return groups
+
+
+class _DropFunctionBodies(ast.NodeTransformer):
+    def _drop(self, node):
+        node.body = [ast.Pass()]
+        return node
+
+    visit_FunctionDef = visit_AsyncFunctionDef = _drop
+
+
+def load_closure(script: str, root: Path) -> dict[str, str]:
+    """The scripts/ci modules `script` imports while it loads (module level, transitively) -> the importer.
+
+    A copied script must load: a module-level import of a sibling left behind is a ModuleNotFoundError on
+    every run. An import inside a function is the author's choice to need it on one path only
+    (validate_test_execution_registry.py's pr_test_lanes: "the pre-commit hook copy never loads it")."""
+    found: dict[str, str] = {}
+    todo, seen = [script], {script}
+    while todo:
+        current = todo.pop()
+        try:
+            tree = _DropFunctionBodies().visit(ast.parse((root / current).read_text(encoding="utf-8")))
+            names = imported_names(ast.unparse(tree))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+        for level, name in sorted(names):
+            for dep in resolve(name, current, root, level):
+                if dep not in seen:
+                    seen.add(dep)
+                    found[dep] = current
+                    todo.append(dep)
+    return found
+
+
+def find_copy_misses(root: Path) -> list[str]:
+    """One line per script copied out of the tree without a scripts/ci module it imports beside it.
+
+    A copied script runs from its new folder, so `import x` finds only what was copied with it: the
+    ci-infra overlay's compile_preflight.py imports ci_process_tree, and ci-web.yml copied it alone to
+    $RUNNER_TEMP for the base replay, which then died with ModuleNotFoundError (#81543, 2026-12-12)."""
+    misses = []
+    for (where, directory), scripts in sorted(copy_out_groups(root).items()):
+        names = {posixpath.basename(s) for s in scripts}
+        for script in sorted(scripts):
+            if not (root / script).is_file():
+                continue
+            for dep, importer in sorted(load_closure(script, root).items()):
+                if posixpath.basename(dep) not in names:
+                    misses.append(f"{where}: copies {script} to {directory} without {dep} ({importer} imports it)")
+    return misses
+
+
+class CopiedScriptImportTests(unittest.TestCase):
+    def test_scripts_copied_out_of_the_tree_carry_their_imports(self) -> None:
+        misses = find_copy_misses(ROOT)
+        self.assertEqual(misses, [], "\n" + "\n".join(misses))
+
+    def test_fixture_reports_the_copied_script_without_its_sibling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/tool.py").write_text(
+                "from helper import run\n\ndef later():\n    import lazy\n", encoding="utf-8")
+            (root / "scripts/ci/lazy.py").write_text("", encoding="utf-8")
+            (root / "scripts/ci/helper.py").write_text("def run():\n    pass\n", encoding="utf-8")
+            (root / ".github/workflows").mkdir(parents=True)
+            step = 'cp scripts/ci/tool.py "$RUNNER_TEMP/"\n'
+            (root / ".github/workflows/w.yml").write_text(
+                yaml.safe_dump({"jobs": {"j": {"steps": [{"name": "s", "run": step}]}}}), encoding="utf-8")
+            _load_workflow.cache_clear()
+            misses = find_copy_misses(root)
+            self.assertEqual(len(misses), 1, misses)
+            self.assertIn("without scripts/ci/helper.py", misses[0])
+            (root / ".github/workflows/w.yml").write_text(yaml.safe_dump({"jobs": {"j": {"steps": [
+                {"name": "s", "run": 'cp scripts/ci/tool.py scripts/ci/helper.py "$RUNNER_TEMP/"\n'}]}}}),
+                encoding="utf-8")
+            _load_workflow.cache_clear()
+            self.assertEqual(find_copy_misses(root), [])
+            _load_workflow.cache_clear()
+
+    def test_install_lines_to_one_folder_count_together(self) -> None:
+        text = ('install -m 0644 scripts/ci/a.py "$DIR/a.py"\n'
+                'install -m 0644 scripts/ci/b.py "$DIR/b.py"\n'
+                'cp ../scripts/ci/c.py scripts/ci/d.py \\\n  "$out/"\n'
+                'cp "$ROOT/scripts/ci/e.py" "$src/scripts/ci/"\n')
+        self.assertEqual(copy_out_commands(text), [
+            (["scripts/ci/a.py"], "$DIR"), (["scripts/ci/b.py"], "$DIR"),
+            (["scripts/ci/c.py", "scripts/ci/d.py"], "$out")])
+
+
+class FastGatesAndGuardsSparseCheckouts(unittest.TestCase):
+    """Targeted allow-list sparse checkouts in cmux-next-fast-gates.yml and cmux-next-guards.yml
+    keep actions/checkout and Pool mirror SPARSE aligned and retain required external inputs."""
+
+    def test_fast_gates_allow_list_jobs_match_pool_mirror_sparse(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-gates.yml").read_text(encoding="utf-8")) or {}
+        required = {
+            "settings-schema": (
+                "/.gitmodules",
+                "/.gitignore",
+                "/.github/actions/",
+                "/.cargo/",
+                "/scripts/ci/",
+                "/cmux-tui/",
+                "/schemas/",
+                "/Resources/sidebar-looks/",
+                "/Resources/theme-files/",
+                "/Resources/cmux-themes/",
+                "/Resources/ghostty/themes/",
+                "/docs/mdm/",
+                "/plans/cmux-next/spec-proposals/visuals/design-tokens.json",
+                "/examples/**/themes/*.json",
+                "/webviews/src/agent-session/shared/styles.css",
+                "/webviews/src/agent-session/acpmux/conversation/conversation.css",
+                "/webviews/src/pages/shared/desktop.css",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift",
+                "/workers/cmux-vm/cli/",
+                "/first-party-apps/cloud/server/",
+                "/scripts/cmux-next/cmux-config-schema-tests.sh",
+                "/scripts/cmux-next/cargo-locks.py",
+            ),
+            "cargo-locks": (
+                "/.gitmodules",
+                "/.gitignore",
+                "/.github/actions/",
+                "/.cargo/",
+                "/scripts/ci/",
+                "/scripts/cmux-next/cargo-locks.py",
+                "/cmux-tui/",
+                "/cmux-next-ios/rust/",
+                "/Native/",
+                "/workers/cmux-vm/cli/",
+            ),
+            "compile-ts": (
+                "/.github/actions/ci-infra-lay/",
+                "/scripts/",
+                "/webviews/",
+                "/schemas/",
+                "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
+                "/Packages/Shared/",
+                "/release-notes/",
+                "/web/bun.lock",
+                "/web/data/",
+                "/web/services/",
+                "/examples/",
+                "/first-party-apps/",
+                "/backend/",
+                "/workers/cmux-vm/",
+                "/agent-chat/",
+                "/cmux-next-ios/backend/",
+                "/cmux-next-ios/contract/telemetry/",
+                "/cmux-tui/spec/page-router.json",
+                "/cmux-tui/crates/acpmux-book/src/translate/fixtures/",
+                "/cmux-tui/crates/acpmux/src/agent_text_cases.json",
+                "/cmux-tui/crates/acpmux/src/tool_mention_cases.json",
+                "/cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
+                "/cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json",
+                "/cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json",
+            ),
+        }
+        for job_id, must_include in required.items():
+            with self.subTest(job=job_id):
+                steps = doc["jobs"][job_id]["steps"]
+                checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+                opts = checkout.get("with") or {}
+                self.assertEqual(opts.get("filter"), "blob:none")
+                self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
+                entries = sparse_entries(opts.get("sparse-checkout"))
+                is_root_files_allow_list = len(entries) >= 2 and entries[0] == "/*" and entries[1] == "!/*/"
+                self.assertTrue(
+                    entries and (entries[0] != "/*" or is_root_files_allow_list),
+                    f"{job_id} should use an allow-list sparse checkout",
+                )
+                for pattern in must_include:
+                    self.assertIn(pattern, entries)
+                pool = next(s for s in steps if str(s.get("name", "")).startswith("Pool mirror:"))
+                pool_entries = sparse_entries((pool.get("env") or {}).get("SPARSE"))
+                self.assertEqual(pool_entries, entries, f"{job_id}: Pool mirror SPARSE must match actions/checkout")
+
+    def test_guards_allow_list_jobs_keep_sparse_blob_none_checkouts(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8")) or {}
+        required = {
+            "rust-notices-tree": (
+                "/.gitmodules",
+                "/.gitignore",
+                "/.github/actions/",
+                "/.cargo/",
+                "/THIRD_PARTY_LICENSES.md",
+                "/scripts/ci/",
+                "/cmux-tui/",
+                "/first-party-apps/cloud/server/",
+                "/workers/cmux-vm/cli/",
+                "/Native/DiffSidecar/",
+                "/Native/OptChat/",
+                "/cmux-next-ios/rust/",
+                "/Resources/ghostty/themes/",
+                "/scripts/cmux-next/generate-third-party-notices.sh",
+                "/scripts/cmux-next/notices/",
+                "/scripts/cmux-next/lib/",
+            ),
+            "spec-checks": (
+                "/.gitmodules",
+                "/.github/actions/",
+                "/.github/workflows/cmux-next-guards.yml",
+                "/scripts/ci/",
+                "/tests/test_ci_spec_checks.py",
+                "/tests/git_fixture_env.py",
+                "/tests/fleet_test_host.py",
+                "/cmux-tui/spec/",
+                "/cmux-tui/bindings/",
+                "/cmux-tui/crates/cmux-tailnet/go-version",
+                "/Packages/macOS/CmuxNext/**/*.swift",
+                "/plans/cmux-next/daemon-capabilities.json",
+                "/scripts/cmux-next/check-daemon-capabilities-fresh.py",
+                "/scripts/cmux-next/check-app-capability-references.py",
+                "/scripts/cmux-next/gen-daemon-capabilities.py",
+            ),
+        }
+        for job_id, must_include in required.items():
+            with self.subTest(job=job_id):
+                checkout = next(
+                    s for s in doc["jobs"][job_id]["steps"]
+                    if str(s.get("uses", "")).startswith("actions/checkout@")
+                )
+                opts = checkout.get("with") or {}
+                self.assertEqual(opts.get("filter"), "blob:none")
+                self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
+                entries = sparse_entries(opts.get("sparse-checkout"))
+                self.assertTrue(entries and entries[0] != "/*", f"{job_id} should use an allow-list sparse checkout")
+                for pattern in must_include:
+                    self.assertIn(pattern, entries)
 
 
 if __name__ == "__main__":

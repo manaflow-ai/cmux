@@ -14,6 +14,8 @@ Manual lane: python3 tests/test_nightly_next_variant_from_r2.py.
 """
 from __future__ import annotations
 
+import copy
+import functools
 import hashlib
 import os
 from pathlib import Path
@@ -26,12 +28,24 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nightly_workflow_text  # noqa: E402
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly-steps/variant-from-r2.sh"
 
 
+@functools.lru_cache(maxsize=1)
+def _cached_jobs() -> dict:
+    return _safe_load_yaml(nightly_workflow_text.nightly_text())["jobs"]
+
+
 def jobs() -> dict:
-    return yaml.safe_load(nightly_workflow_text.nightly_text())["jobs"]
+    return copy.deepcopy(_cached_jobs())
 
 
 def step(job: dict, name: str) -> dict:
@@ -59,14 +73,14 @@ def test_linux_job_rebuilds_the_variant_from_r2() -> None:
     assert names == ["cmux-nightly-feed-files-arm64", "cmux-nightly-tested-arm64", "cmux-nightly-variant-arm64", "cmux-nightly-variant-arm64"]  # first try, retry
     upload = job["steps"][-1]["with"]
     assert upload["compression-level"] == 0 and upload["if-no-files-found"] == "error"
-    raw = yaml.safe_load(nightly_workflow_text.NIGHTLY_YML.read_text(encoding="utf-8"))["jobs"]
+    raw = _safe_load_yaml(nightly_workflow_text.NIGHTLY_YML.read_text(encoding="utf-8"))["jobs"]
     assert step(raw["nightly-next-variant-from-r2"], "Rebuild the variant artifact from R2")["run"] == (
         "bash scripts/ci/nightly-steps/variant-from-r2.sh"
     )
     if "nightly-next-variant-from-r2" in j["published-build"]["needs"]:
-        assert "nightly-next-variant-from-r2" in j["nightly-next-deltas"]["needs"]
+        assert "nightly-next-variant-from-r2" in j["nightly-next-deltas-prebuild"]["needs"]
         return
-    for reader in ("nightly-next-deltas", "nightly-next-pkg", "dispatch-published-in"):
+    for reader in ("nightly-next-deltas-prebuild", "nightly-next-pkg", "dispatch-published-in"):
         assert "nightly-next-variant-from-r2" in j[reader]["needs"], reader
 
 

@@ -42,6 +42,7 @@
 #                                               phase did not run (writes no stamp)
 set -euo pipefail
 
+script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 repo_root="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 EXECUTABLE=cmux-screen-sharing
 SUFFIX=" Helper"
@@ -76,18 +77,43 @@ COMPUTER_USE_ICON="${CMUX_NEXT_COMPUTER_USE_ICON-$repo_root/Packages/macOS/CmuxN
 # each name (the build's ASSETCATALOG_COMPILER_APPICON_NAME first: in the Xcode phase the processed Info.plist may
 # not be written yet), then the app's CFBundleIconFile, names Resources/<name>.icns; the first that is there is
 # copied. Prints $HELPER_ICON when it copied one, nothing when there is none (the helper keeps the generic icon).
-copy_icon() {
-  local app="$1" helper="$2" name src=""
-  shift 2
-  rm -f "$helper/Contents/Resources/$HELPER_ICON.icns"
-  if [[ -n "$COMPUTER_USE_ICON" && -f "$COMPUTER_USE_ICON" ]]; then src="$COMPUTER_USE_ICON"; fi
-  for name in "$@" "$(plist_get "$app/Contents/Info.plist" CFBundleIconFile)"; do
-    [[ -z "$src" ]] || break
+sha256_stdin() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    sha256sum | awk '{print $1}'
+  fi
+}
+
+sha256_file() {
+  if [[ -f "$1" ]]; then
+    sha256_stdin < "$1"
+  else
+    printf 'missing\n'
+  fi
+}
+
+resolve_icon_src() {
+  local app="$1" name
+  shift
+  if [[ -n "$COMPUTER_USE_ICON" && -f "$COMPUTER_USE_ICON" ]]; then
+    printf '%s\n' "$COMPUTER_USE_ICON"
+    return 0
+  fi
+  for name in ${@+"$@"} "$(plist_get "$app/Contents/Info.plist" CFBundleIconFile)"; do
     name="${name%.icns}"
     [[ -n "$name" && "$name" != */* && -f "$app/Contents/Resources/$name.icns" ]] || continue
-    src="$app/Contents/Resources/$name.icns"
-    break
+    printf '%s\n' "$app/Contents/Resources/$name.icns"
+    return 0
   done
+  return 0
+}
+
+copy_icon() {
+  local app="$1" helper="$2" src=""
+  shift 2
+  rm -f "$helper/Contents/Resources/$HELPER_ICON.icns"
+  src="$(resolve_icon_src "$app" ${@+"$@"})"
   if [[ -z "$src" ]]; then
     echo "warning: Screen Sharing helper: $app has no icon .icns in Contents/Resources; the helper shows the generic app icon" >&2
     return 0
@@ -95,6 +121,51 @@ copy_icon() {
   mkdir -p "$helper/Contents/Resources"
   cp "$src" "$helper/Contents/Resources/$HELPER_ICON.icns"
   echo "$HELPER_ICON"
+}
+
+screen_helper_input_key() {
+  local icon_src="$1" ent_sha="none" icon_sha="none"
+  if [[ -n "$icon_src" ]]; then
+    icon_sha="$(sha256_file "$icon_src")"
+  fi
+  if [[ "$identity" != "-" ]]; then
+    ent_sha="$(sha256_file "$repo_root/scripts/cmux-next/screen-sharing-helper.entitlements")"
+  fi
+  {
+    printf 'v=1\n'
+    printf 'dest=%s\n' "$dest"
+    printf 'script=%s\n' "$(sha256_file "$script_path")"
+    printf 'codesign_retry=%s\n' "$(sha256_file "$repo_root/scripts/codesign-retry.sh")"
+    printf 'src=%s\n' "$(sha256_file "$src")"
+    printf 'helper_id=%s\n' "$helper_id"
+    printf 'bundle_name=%s\n' "$name$SUFFIX"
+    printf 'version=%s\n' "$version"
+    printf 'minimum=%s\n' "$minimum"
+    printf 'icon_src=%s\n' "$icon_src"
+    printf 'icon_sha=%s\n' "$icon_sha"
+    printf 'usage_catalog=%s\n' "$(sha256_file "$USAGE_CATALOG")"
+    printf 'identity=%s\n' "$identity"
+    printf 'timestamp=%s\n' "${CMUX_TIMESTAMP:-}"
+    printf 'entitlements=%s\n' "$ent_sha"
+    printf 'codesign_tool=%s\n' "${CMUX_CODESIGN_TOOL:-}"
+  } | sha256_stdin
+}
+
+screen_helper_output_sig() {
+  local bundle="$1"
+  {
+    printf 'bin=%s\n' "$(sha256_file "$bundle/Contents/MacOS/$EXECUTABLE")"
+    printf 'plist=%s\n' "$(sha256_file "$bundle/Contents/Info.plist")"
+    printf 'pkginfo=%s\n' "$(sha256_file "$bundle/Contents/PkgInfo")"
+    printf 'icon=%s\n' "$(sha256_file "$bundle/Contents/Resources/$HELPER_ICON.icns")"
+    printf 'sig=%s\n' "$(sha256_file "$bundle/Contents/_CodeSignature/CodeResources")"
+    if [[ -d "$bundle/Contents/Resources" ]]; then
+      printf 'lproj:\n'
+      (cd "$bundle/Contents/Resources" && find . -maxdepth 2 -name InfoPlist.strings -print0 | LC_ALL=C sort -z | tr '\0' '\n')
+    else
+      printf 'lproj=absent\n'
+    fi
+  } | sha256_stdin
 }
 
 # The helper's usage strings (plans/cmux-next/browser-permissions-shared-helper.md §7.2): the helper, not cmux, runs
@@ -242,6 +313,10 @@ else
   [[ "$app" == *.app ]] || { echo "error: cannot find the app bundle from UNLOCALIZED_RESOURCES_FOLDER_PATH=$resources" >&2; exit 1; }
   stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-screen-sharing-helper.stamp"
 fi
+key_file=""
+if [[ -n "$stamp" ]]; then
+  key_file="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-screen-sharing-helper.input-key"
+fi
 on_exit() {
   status=$?
   if (( status == 0 )); then
@@ -259,6 +334,7 @@ src="${CMUX_NEXT_SCREEN_HELPER_BIN:-}"
 if [[ "${CONFIGURATION:-Debug}" == Release* && -z "$src" && "${CMUX_NEXT_REQUIRE_SCREEN_HELPER:-}" != 1 ]]; then
   echo "Screen Sharing helper: not bundled in this ${CONFIGURATION} build (CMUX_NEXT_SCREEN_HELPER_BIN is unset)"
   remove_other_helpers "$app"
+  [[ -z "$key_file" ]] || rm -f "$key_file"
   exit 0
 fi
 if [[ -z "$src" ]]; then
@@ -266,6 +342,7 @@ if [[ -z "$src" ]]; then
 fi
 if [[ -z "$src" || ! -f "$src" ]]; then
   remove_other_helpers "$app"
+  [[ -z "$key_file" ]] || rm -f "$key_file"
   if [[ "${CMUX_NEXT_REQUIRE_SCREEN_HELPER:-}" == 1 ]]; then
     echo "error: no Screen Sharing helper binary for this build; run scripts/cmux-next/build-screen-sharing-helper.sh on CI or the fleet" >&2
     exit 1
@@ -302,6 +379,24 @@ minimum="${MACOSX_DEPLOYMENT_TARGET:-$(plist_get "$info" LSMinimumSystemVersion)
 check_identity "$id" "$name"
 dest="$app/Contents/Library/$name$SUFFIX.app"
 remove_other_helpers "$app" "$dest"
+helper_id="$(helper_id_for "$id")"
+identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+[[ -n "$identity" ]] || identity="-"
+
+input_key=""
+if [[ -n "$key_file" ]]; then
+  resolved_icon="$(resolve_icon_src "$app" "${ASSETCATALOG_COMPILER_APPICON_NAME:-}")"
+  input_key="$(screen_helper_input_key "$resolved_icon")"
+  if [[ -f "$key_file" && -x "$dest/Contents/MacOS/$EXECUTABLE" && -f "$dest/Contents/Info.plist" && -f "$dest/Contents/PkgInfo" ]]; then
+    cached_pair="$(cat "$key_file" 2>/dev/null || true)"
+    if [[ "$cached_pair" == "$input_key $(screen_helper_output_sig "$dest")" ]]; then
+      echo "Screen Sharing helper $(basename "$dest") ($helper_id, signed by $identity): unchanged"
+      exit 0
+    fi
+  fi
+  rm -f "$key_file"
+fi
+
 mkdir -p "$app/Contents/Library"
 tmp="$(mktemp -d "$app/Contents/Library/.screen-sharing.XXXXXX")"
 trap 'status=$?; rm -rf "$tmp"; (exit "$status"); on_exit' EXIT
@@ -309,14 +404,11 @@ staged="$tmp/$name$SUFFIX.app"
 mkdir -p "$staged/Contents/MacOS"
 cp "$src" "$staged/Contents/MacOS/$EXECUTABLE"
 chmod 755 "$staged/Contents/MacOS/$EXECUTABLE"
-helper_id="$(helper_id_for "$id")"
 icon="$(copy_icon "$app" "$staged" "${ASSETCATALOG_COMPILER_APPICON_NAME:-}")"
 write_plist "$staged/Contents/Info.plist" "$helper_id" "$name$SUFFIX" "$version" "$minimum" "$icon"
 write_usage_strings "$staged"
 printf 'APPL????' > "$staged/Contents/PkgInfo"
 
-identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
-[[ -n "$identity" ]] || identity="-"
 flags=(--force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
   # The hardened runtime, with the resource access pages' location needs (an ad hoc signature has no runtime to refuse it).
@@ -326,4 +418,10 @@ fi
 "$repo_root/scripts/codesign-retry.sh" "${flags[@]}" "$staged"
 rm -rf "$dest"
 mv "$staged" "$dest"
+if [[ -n "$key_file" ]]; then
+  mkdir -p "$(dirname "$key_file")"
+  tmp_key="$(mktemp "$(dirname "$key_file")/.bundle-screen-sharing-helper.key.XXXXXX")"
+  printf '%s %s\n' "$input_key" "$(screen_helper_output_sig "$dest")" > "$tmp_key"
+  mv -f "$tmp_key" "$key_file"
+fi
 echo "bundled the Screen Sharing helper $(basename "$dest") ($helper_id, signed by $identity) from $src"

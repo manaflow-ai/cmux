@@ -55,10 +55,11 @@ impl HubCarrier {
         // none was ever taken (a daemon that just started reopens its kept circuits at once, and
         // one opened the platform's way stayed there: `Nearest::for_dial`); an answer with none
         // placed leaves the order as it was.
-        let order = placed::dial_order(
+        // A relay held down after it took no socket goes last (`hub_carrier_relay_hold.rs`).
+        let (order, demoted) = self.relay_hold.order(placed::dial_order(
             self.nearest.for_dial(&answer.placed).await,
             self.homes.order(daemon, rehome::candidates(&answer)),
-        );
+        ));
         let mut last = String::from("the hub named no relay");
         let mut found = None;
         let mut first: Option<(String, String)> = None;
@@ -70,6 +71,12 @@ impl HubCarrier {
             match self.circuit_on(daemon, &relay, &answer, early, bound, &mut stages).await {
                 Ok(circuit) => {
                     self.homes.carried(daemon, &relay);
+                    self.relay_hold.carried(&relay);
+                    // Past a held relay is a fallback too: the circuit is moved back once the
+                    // hold ends (`hub_carrier_kept_fallback.rs`).
+                    if demoted && !self.relay_hold.is_held(&relay) {
+                        stages.fell_back = true;
+                    }
                     // Which relay a circuit rides, when it is not the first in its order, and
                     // why the first did not carry: the path a slow circuit took, in the log.
                     if let Some((skipped, why)) = &first {
@@ -85,6 +92,9 @@ impl HubCarrier {
                     break;
                 }
                 Err(e) => {
+                    if relay_hold::is_no_socket(&e) {
+                        self.relay_hold.failed(&relay);
+                    }
                     if first.is_none() {
                         first = Some((relay.clone(), e.clone()));
                     }

@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentDisplayName } from "./agents";
 import { translate, type Translate } from "./i18n";
@@ -30,6 +31,30 @@ export type SessionAuth = {
   login?: { kind: "terminal" | "route"; command?: string; host?: string | null; routeId?: string | null };
 };
 export const UNKNOWN_AUTH: SessionAuth = { state: "unknown", source: "none", evidenceAt: null };
+
+export function sameSessionAuth(a: SessionAuth, b: SessionAuth): boolean {
+  if (a === b) return true;
+  const ea = typeof a.evidenceAt === "number" && Number.isFinite(a.evidenceAt) ? a.evidenceAt : null;
+  const eb = typeof b.evidenceAt === "number" && Number.isFinite(b.evidenceAt) ? b.evidenceAt : null;
+  if (
+    a.state !== b.state ||
+    a.source !== b.source ||
+    ea !== eb ||
+    a.detail !== b.detail ||
+    a.harness !== b.harness ||
+    a.host !== b.host ||
+    a.routeId !== b.routeId ||
+    a.fromSessionId !== b.fromSessionId ||
+    a.credential !== b.credential ||
+    a.provider !== b.provider
+  )
+    return false;
+  const la = a.login;
+  const lb = b.login;
+  if (la === lb) return true;
+  if (!la || !lb) return false;
+  return la.kind === lb.kind && la.command === lb.command && la.host === lb.host && la.routeId === lb.routeId;
+}
 const states = new Set<SessionAuthState>([
   "ready",
   "signedOut",
@@ -250,7 +275,7 @@ export async function sessionLogin(
   }
   const command = auth.login?.command;
   if (!command || !canSessionLogin(auth)) return authText(auth);
-  await open({ kind: "terminal", text: command, ...(cwd ? { cwd } : {}), run: true });
+  await open(loginTerminal(command, cwd));
 }
 
 /// What `/login` runs (Lawrence, via Leo: "in gui, having /resume would be nice, maybe /login as
@@ -405,7 +430,7 @@ export function useSessionAuth(
           }
           // The chat drawn from its last answer, and this one says the same: nothing changes on screen.
           setResult((previous) =>
-            previous?.selection !== selection && before && JSON.stringify(before) === JSON.stringify(auth)
+            previous?.selection !== selection && before && sameSessionAuth(before, auth)
               ? previous
               : { selection, auth },
           );

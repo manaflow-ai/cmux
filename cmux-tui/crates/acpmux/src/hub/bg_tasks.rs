@@ -312,7 +312,23 @@ impl Hub {
         let hub = self.clone();
         let pruned = dir.clone();
         drop(tokio::task::spawn_blocking(move || hub.bg_prune_ended(&pruned, unix_ms_now())));
-        Ok(bg_view(&dir, &record, LIST_TAIL))
+        let mut view = bg_view(&dir, &record, LIST_TAIL);
+        // The start answer reads the command as its start (`bg_exit_masking::check`), also when
+        // a quick one has ended by now: a view reads an ended task as its end (`check_end`,
+        // #77816), and that end stays quiet for an echo that carries `$?`.
+        if !record.result_line {
+            match crate::bg_exit_masking::check(&record.command) {
+                Some(why) => {
+                    view.set("exitWarning", json!(why));
+                }
+                None => {
+                    if let Some(fields) = view.as_object_mut() {
+                        fields.remove("exitWarning");
+                    }
+                }
+            }
+        }
+        Ok(view)
     }
 
     /// [`Self::bg_prune_ended`] over every chat's folder, once at the daemon's start: a chat that
@@ -739,7 +755,7 @@ impl Hub {
     /// Task `id`'s end reached the chat's own agent in an answer ([`Self::bg_output_as`]): its
     /// notice counts as sent (`bg_notify.rs` finds the mark and sends none), and one already
     /// queued behind the agent's turn, alone or to join a digest, is taken out.
-    fn bg_end_told(&self, session: &Arc<Session>, dir: &std::path::Path, id: &str) {
+    pub(super) fn bg_end_told(&self, session: &Arc<Session>, dir: &std::path::Path, id: &str) {
         let mark = bg_run::notified_path(dir, id);
         if !mark.exists()
             && let Err(e) = crate::home_fs::write(&mark, b"")
@@ -1034,68 +1050,9 @@ fn workflow_bg_output(dir: &std::path::Path, record: &Record) -> Result<Value, R
     Ok(view)
 }
 
-/// A task as the wire carries it: `state` is `running`, `exited`, `stopped`, `killed` (a signal
-/// nobody here sent) or `lost` (its runner died without a word), with its last `tail` bytes.
-pub(super) fn bg_view(dir: &std::path::Path, r: &Record, tail: u64) -> Value {
-    bg_view_at(dir, r, tail, None)
-}
-
-/// [`bg_view`], given the task's segment starts a listing of the folder found (`bg_folder.rs`),
-/// so the view lists the folder no more.
-pub(super) fn bg_view_at(
-    dir: &std::path::Path,
-    r: &Record,
-    tail: u64,
-    segments: Option<&[u64]>,
-) -> Value {
-    bg_view_with(dir, r, tail, segments, || bg_gone(dir, &r.id))
-}
-
-/// [`bg_view_at`], with `gone` saying whether the task's runner is surely gone.
-pub(super) fn bg_view_with(
-    dir: &std::path::Path,
-    r: &Record,
-    tail: u64,
-    segments: Option<&[u64]>,
-    gone: impl FnOnce() -> bool,
-) -> Value {
-    // An exit the runner wrote is final; without one, only a free lock says the runner is gone.
-    let running = r.ended_at.is_none() && !gone();
-    let state = match (running, r.ended_at, r.stopped, r.signal) {
-        (true, ..) => "running",
-        (_, None, ..) => "lost",
-        (_, _, true, _) => "stopped",
-        (_, _, _, Some(_)) => "killed",
-        _ => "exited",
-    };
-    let read = bg_run::read_output_at(dir, &r.id, None, tail, segments).unwrap_or_default();
-    let mut view = json!({
-        "id": r.id, "sessionId": r.session_id, "command": r.command, "cwd": r.cwd,
-        "description": r.description, "notify": r.notify, "resultLine": r.result_line,
-        "state": state, "pid": r.pid, "startedAt": r.started_at, "endedAt": r.ended_at,
-        "exitCode": r.exit_code, "signal": r.signal, "totalBytes": read.total,
-        "keptFromByte": read.kept_from, "tail": String::from_utf8_lossy(&read.data),
-        // Set when the spool failed (a full disk): output after it is gone, so it is incomplete.
-        "outputError": r.output_error,
-        // The Claude Code subagent that started it (`{id, type}`); null: the lead agent.
-        "startedBy": r.subagent,
-        // The harness tool call that started it (the Bash call acpmux's hook rewrote); null: none.
-        "toolCallId": r.tool_call_id,
-    });
-    if r.result_line {
-        let end = bg_run::read_output_at(dir, &r.id, None, LIST_TAIL, segments).unwrap_or_default();
-        let text = String::from_utf8_lossy(&end.data);
-        let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
-        view.set("lastLine", json!(last));
-    }
-    if let Some(why) = bg_run::exit_warning(&view) {
-        view.set("exitWarning", json!(why));
-    }
-    let (summary, status) = bg_run::outcome(&view);
-    view.set("summary", json!(summary));
-    view.set("status", json!(status));
-    view
-}
+#[path = "bg_view.rs"]
+mod view;
+pub(super) use view::{bg_view, bg_view_at, bg_view_with};
 
 /// Starts the runner in a session of its own and waits for its one-line answer: the task runs.
 async fn bg_spawn(

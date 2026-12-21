@@ -17,11 +17,14 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import functools
+import multiprocessing
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -63,7 +66,7 @@ class Store:
 
         self.server = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -83,6 +86,13 @@ class Rule(unittest.TestCase):
 
     def test_exactly_fifteen_percent_passes(self):
         self.assertEqual(bl.judge([1.15, 1.15, 1.15], 1.0), bl.PASSED)
+
+    def test_same_runner_rule_needs_every_repeat_over_the_noise_band(self):
+        self.assertTrue(bl.slower_than_base([1.5, 1.5, 1.5], [1.0, 1.0, 1.0]))
+        self.assertFalse(bl.slower_than_base([1.2, 1.2, 1.2], [1.0, 1.0, 1.0]))  # under the 1.25x floor
+        self.assertFalse(bl.slower_than_base([1.5, 1.5, 1.5], [1.0, 1.6, 0.7]))  # a noisy base widens the band
+        self.assertFalse(bl.slower_than_base([0.2332, 0.2338, 0.2221], [0.2357, 0.2185, 0.238]))  # cmux#84455 A/B
+        self.assertFalse(bl.slower_than_base([9.0, 9.0], [1.0, 1.0, 1.0]))  # too few repeats
 
     def test_fewer_than_three_repeats_never_regresses(self):
         self.assertEqual(bl.judge([5.0, 5.0], 1.0), bl.NO_MEASURE)
@@ -122,6 +132,32 @@ class Fetch(unittest.TestCase):
         self.assertEqual(list(docs), ["Area 1"])
         self.assertEqual(missing, {"Nope": "no baseline recorded"})
 
+    def test_stale_baseline_is_no_baseline(self):
+        # cmux#83625 / cmux#79628: the pull request's class was last recorded 2026-11-29 (0.124 s) and kept gating
+        # 17 days later, after the recorder moved to another runner label.
+        path = self.root / bl.object_path("Area 1", MCLASS)
+        doc = json.loads(path.read_text())
+        doc["recorded_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - (bl.MAX_AGE_H + 1) * 3600))
+        path.write_text(json.dumps(doc))
+        docs, missing, _ = bl.fetch(["Area 1", "Area 2"], MCLASS, self.store.url)
+        self.assertEqual(list(docs), ["Area 2"])
+        self.assertIn("older than 72 h", missing["Area 1"])
+        doc.pop("recorded_at")
+        path.write_text(json.dumps(doc))
+        _, missing, _ = bl.fetch(["Area 1"], MCLASS, self.store.url)
+        self.assertIn("recorded_at", missing["Area 1"])
+
+    def test_nightly_records_on_the_pull_request_jobs_label(self):
+        # The Linux recorder measures on the exact runs-on the pull request bench job runs on, so each record fills
+        # the class a pull request reads; only the upload job holds the bucket key on an owned runner.
+        import re
+        wf = ROOT / ".github/workflows"
+        pr = re.search(r"^    runs-on: (.+)$", (wf / "bench-relevance-pr.yml").read_text(), re.M).group(1)
+        nightly = (wf / "bench-baselines-nightly.yml").read_text()
+        measure = nightly.split("\n  measure:\n", 1)[1].split("\n  record:\n", 1)[0]
+        self.assertEqual(re.search(r"^    runs-on: (.+)$", measure, re.M).group(1), pr)
+        self.assertNotIn("secrets.", measure)
+
     def test_unreachable_store_fails_open(self):
         docs, missing, took = bl.fetch(["Area 1"], MCLASS, "http://127.0.0.1:9", timeout=1.0)
         self.assertEqual(docs, {})
@@ -147,22 +183,136 @@ name = "Fake area"
 paths = ["fake/**"]
 benches = []
 tests = []
-run = ["python3 -I {bench} {state}"]
+run = ["sh {bench} {state}"]
 """
 
 # Prints the next value of $VALUES (comma-separated) on each call, by a counter file beside the state.
 BENCH = """
-import os, sys
-state = sys.argv[1]
-n = int(open(state).read()) if os.path.exists(state) else 0
-open(state, "w").write(str(n + 1))
-values = os.environ["VALUES"].split(",")
-print(f"bench_seconds={values[n % len(values)]}")
+state="$1"
+n=0
+[ -f "$state" ] && read -r n < "$state"
+printf "%s\n" "$((n + 1))" > "$state"
+IFS=,
+set -- $VALUES
+shift "$((n % $#))"
+printf "bench_seconds=%s\n" "$1"
 """
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_RESULTS = {}
+_FORK_CLASSES = {}
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(classes, max_workers: int = 8):
+    items = []
+    cls_map = {}
+    for cls in classes:
+        cls_map[cls.__name__] = cls
+        for name, val in sorted(cls.__dict__.items()):
+            if getattr(val, "_is_fork_case", False):
+                items.append((cls.__name__, name))
+    if not items:
+        return {}
+    prev_classes = dict(_FORK_CLASSES)
+    _FORK_CLASSES.update(cls_map)
+    try:
+        workers = min(_usable_cpus(), len(items), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    out = pool.map(_run_fork_case, items)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(out)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(item) for item in items)
+    finally:
+        _FORK_CLASSES.clear()
+        _FORK_CLASSES.update(prev_classes)
+
+
+def setUpModule():
+    _FORK_RESULTS.update(_run_cases_in_fork_pool([MacFleetLog, MacFleetDetached, BaseWorktreeTests], max_workers=8))
+
+
 class EndToEnd(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._git_tmp = tempfile.TemporaryDirectory(prefix="cmux-bench-e2e-repo-")
+        cls.addClassCleanup(cls._git_tmp.cleanup)
+        cls._git_repo = Path(cls._git_tmp.name)
+        (cls._git_repo / "fake").mkdir()
+        (cls._git_repo / "fake" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(["git", "config", "user.email", "t@t"], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(["git", "add", "."], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"],
+            cwd=cls._git_repo,
+            check=True,
+            timeout=60,
+        )
+        shutil.rmtree(cls._git_repo / ".git" / "hooks", ignore_errors=True)
+        _FORK_RESULTS.update(_run_cases_in_fork_pool([cls], max_workers=8))
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False):
+            if (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+                self.tmp = None
+                return
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         bench = self.dir / "bench.py"
@@ -171,15 +321,18 @@ class EndToEnd(unittest.TestCase):
         self.map = self.dir / "map.toml"
         self.map.write_text(MAP.format(bench=bench, state=self.state))
         self.store = self.dir / "store"
-        self.env = {**os.environ, "CMUX_BENCH_MACHINE_CLASS": MCLASS}
+        self.git_repo = self.dir / "repo"
+        shutil.copytree(self._git_repo, self.git_repo)
+        self.env = {**os.environ, "CMUX_BENCH_MACHINE_CLASS": MCLASS, "CMUX_BENCH_REPO_ROOT": str(self.git_repo)}
 
     def tearDown(self):
-        self.tmp.cleanup()
+        if self.tmp is not None:
+            self.tmp.cleanup()
 
     def cli(self, *args: str, values: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
         self.state.unlink(missing_ok=True)
         return subprocess.run([sys.executable, "-I", str(CLI), *args], input=stdin, text=True, capture_output=True,
-                              env={**self.env, "VALUES": values}, cwd=ROOT, timeout=60)
+                              env={**self.env, "VALUES": values}, cwd=self.git_repo, timeout=60)
 
     def record(self, values: str):
         res = self.cli("baselines", "record", "--out", str(self.store), "--map", str(self.map), values=values)
@@ -189,6 +342,7 @@ class EndToEnd(unittest.TestCase):
         return self.cli("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3",
                         "--baselines", str(self.store), values=values, stdin="fake/x.py\n")
 
+    @_fork_case
     def test_record_then_compare(self):
         self.record("1.0,0.9,1.1")  # median 1.0
         ok = self.check("1.10,1.05,1.12")
@@ -196,23 +350,54 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("within-baseline", ok.stdout)
         noise = self.check("1.5,1.4,1.10")  # one repeat inside 15%: noise, passes
         self.assertEqual(noise.returncode, 0, noise.stdout + noise.stderr)
+        # Over the nightly value with no base measured on this runner: a warning, not a red (the red needs the
+        # same-runner base: test_over_the_nightly_baseline_is_red_only_when_slower_than_base_on_this_runner).
         slow = self.check("1.3,1.25,1.2")
-        self.assertEqual(slow.returncode, 1, slow.stdout + slow.stderr)
-        self.assertIn("regressed", slow.stdout)
-        self.assertIn("by more than 15%", slow.stderr)
+        self.assertEqual(slow.returncode, 0, slow.stdout + slow.stderr)
+        self.assertIn("base-not-measured", slow.stdout)
+        self.assertIn("::warning title=Bench vs base::", slow.stderr)
 
+    @_fork_case
     def test_missing_baseline_warns_and_passes(self):
         res = self.check("9,9,9")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("no baseline recorded", res.stderr)
         self.assertIn("fail open", res.stderr)
 
+    @_fork_case
     def test_unreachable_store_warns_and_passes(self):
         res = self.cli("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3",
                        "--baselines", "http://127.0.0.1:9", values="9,9,9", stdin="fake/x.py\n")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("unreachable", res.stderr)
 
+    @_fork_case
+    def test_over_the_nightly_baseline_is_red_only_when_slower_than_base_on_this_runner(self):
+        """cmux#81588: a TOML-only change was red at 0.39-0.50 s against a 0.22 s nightly baseline while the base
+        measured 0.33-0.54 s on one fleet host. Over the nightly baseline, the bench runs at --base-ref on the same
+        runner: as slow as base is a notice and exits 0; more than 15% slower than base stays red."""
+        self.record("1.0,1.0,1.0")
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        # Head repeats come first, then the base's.
+        slow_runner = self.cli(*args, values="1.5,1.5,1.5,1.45,1.5,1.55", stdin="fake/x.py\n")
+        self.assertEqual(slow_runner.returncode, 0, slow_runner.stdout + slow_runner.stderr)
+        self.assertIn("over-nightly-base-too", slow_runner.stdout)
+        self.assertIn("this runner is slow, not the change", slow_runner.stderr)
+        slow_change = self.cli(*args, values="1.5,1.5,1.5,1.0,1.0,1.0", stdin="fake/x.py\n")
+        self.assertEqual(slow_change.returncode, 1, slow_change.stdout + slow_change.stderr)
+        self.assertIn("regressed", slow_change.stdout)
+        # Without --base-ref the base is not measured: the nightly value from another host warns, never a red.
+        bare = self.cli(*args[:-2], values="1.5,1.5,1.5", stdin="fake/x.py\n")
+        self.assertEqual(bare.returncode, 0, bare.stdout + bare.stderr)
+        self.assertIn("base-not-measured", bare.stdout)
+        self.assertIn("::warning title=Bench vs base::", bare.stderr)
+        # Inside the baseline, no base is checked out.
+        fast = self.cli(*args, values="1.0,1.0,1.0", stdin="fake/x.py\n")
+        self.assertEqual(fast.returncode, 0, fast.stdout + fast.stderr)
+        self.assertNotIn("compare with HEAD on this runner", fast.stderr)
+
+    @_fork_case
     def test_other_machine_class_compares_with_base_on_this_runner(self):
         """cmux#65157: a baseline from another CPU in the same pool is never the yardstick. A pull request on a
         machine class the nightly did not record finds no baseline, runs the bench at --base-ref on its own runner
@@ -238,6 +423,47 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(bare.returncode, 0, bare.stdout + bare.stderr)
         self.assertIn("no baseline recorded", bare.stderr)
 
+    @_fork_case
+    def test_report_prints_the_same_runner_base_beside_head_and_nightly(self):
+        """(a) The line names the head's repeats, the nightly value and the base measured on this runner, with the
+        limit above which it would be red."""
+        self.record("1.0,1.0,1.0")
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        res = self.cli(*args, values="1.5,1.5,1.5,1.45,1.5,1.55", stdin="fake/x.py\n")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("baseline 1.000 s", res.stdout)
+        self.assertIn("base 1.500 s on this runner (repeats 1.450, 1.500, 1.550; red above", res.stdout)
+        self.assertIn("repeats 1.500, 1.500, 1.500", res.stdout)
+
+    @_fork_case
+    def test_within_the_base_noise_band_is_not_red(self):
+        """(b) cmux#84455: the self-bench measured 0.166-0.177 s against a 0.124 s nightly value from another host;
+        a head inside its same-runner base's noise band (here 20% over a steady base, under the 1.25x floor)
+        passes with a notice."""
+        self.record("0.124,0.124,0.124")
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        res = self.cli(*args, values="0.169,0.177,0.166,0.142,0.140,0.145", stdin="fake/x.py\n")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("over-nightly-base-too", res.stdout)
+        beyond = self.cli(*args, values="0.200,0.210,0.205,0.142,0.140,0.145", stdin="fake/x.py\n")
+        self.assertEqual(beyond.returncode, 1, beyond.stdout + beyond.stderr)
+        self.assertIn("by more than its noise band", beyond.stderr)
+
+    @_fork_case
+    def test_base_commit_missing_warns_and_passes(self):
+        """(c) The base cannot be checked out on this runner (the commit is not in the checkout): over the nightly
+        value is a warning naming why, never a red."""
+        self.record("1.0,1.0,1.0")
+        res = self.cli("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                       str(self.store), "--base-ref", "0" * 40, values="2,2,2", stdin="fake/x.py\n")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("base-not-measured", res.stdout)
+        self.assertIn("could not be checked out on this runner", res.stderr)
+        self.assertIn("::warning title=Bench vs base::", res.stderr)
+
+    @_fork_case
     def test_unknown_base_ref_fails_open(self):
         res = self.cli("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
                        str(self.store), "--base-ref", "no-such-ref-xyz", values="9,9,9", stdin="fake/x.py\n")
@@ -275,6 +501,7 @@ class MacFleetLog(unittest.TestCase):
         f"SIDEBAR-CHIEF-LAG remap after n=1104 full_pass_ms={r} avatar_calls=1104"
         for t, s, r in ((3.0, 8.0, 40.0), (3.2, 8.4, 42.0), (2.9, 8.1, 39.0)))
 
+    @_fork_case
     def test_log_lines_become_the_sidebar_baselines(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "step.log"
@@ -292,6 +519,7 @@ class MacFleetLog(unittest.TestCase):
             self.assertEqual(ticks["value_s"], 0.003)
             self.assertEqual(len(benches), 3)
 
+    @_fork_case
     def test_a_log_with_no_bench_line_is_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "step.log"
@@ -351,6 +579,7 @@ class MacFleetDetached(unittest.TestCase):
         calls = (store / "calls").read_text() if (store / "calls").exists() else ""
         return got, out.read_text(), calls
 
+    @_fork_case
     def test_no_pending_step_submits_one_detached_and_keeps_its_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)
@@ -362,6 +591,7 @@ class MacFleetDetached(unittest.TestCase):
             self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "0123456789abcdef01234567")
             self.assertNotIn("log=", out)
 
+    @_fork_case
     def test_a_queued_step_keeps_its_place(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)
@@ -375,6 +605,7 @@ class MacFleetDetached(unittest.TestCase):
             self.assertIn("is queued", got.stdout)
             self.assertNotIn("log=", out)
 
+    @_fork_case
     def test_a_queued_step_with_no_deadline_is_resubmitted_with_one(self):
         # A step queued with no deadline sat behind every light job: a710b319 was still queued 16 h after its submit.
         with tempfile.TemporaryDirectory() as tmp:
@@ -389,6 +620,7 @@ class MacFleetDetached(unittest.TestCase):
             kept = json.loads((store / self.PENDING).read_text())
             self.assertEqual((kept["id"], kept["deadline"]), ("0123456789abcdef01234567", "90m"))
 
+    @_fork_case
     def test_an_ended_step_hands_its_log_and_sha_on_and_clears_the_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)
@@ -404,6 +636,7 @@ class MacFleetDetached(unittest.TestCase):
             self.assertIn("SIDEBAR-CHIEF-LAG", (store / "mac-bench.log").read_text())
             self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "")
 
+    @_fork_case
     def test_a_cancelled_step_is_submitted_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)
@@ -414,6 +647,168 @@ class MacFleetDetached(unittest.TestCase):
             self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
             self.assertIn("--detach", calls)
             self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "0123456789abcdef01234567")
+
+
+class BaseWorktreeTests(unittest.TestCase):
+    """cmux#79375: JS/TS benches run `cd webviews && bun ...` in a sparse HEAD^1 worktree that lacked node_modules."""
+
+    def _load_cli(self):
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+
+        loader = SourceFileLoader("cmux_bench_cli", str(CLI))
+        mod = module_from_spec(spec_from_loader("cmux_bench_cli", loader))
+        loader.exec_module(mod)
+        return mod
+
+    @_fork_case
+    def test_base_dirs_includes_cd_target_and_base_worktree_links_node_modules(self):
+        cli = self._load_cli()
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            (repo / "webviews" / "bench").mkdir(parents=True)
+            (repo / "scripts").mkdir()
+            (repo / "docs").mkdir()
+            (repo / "webviews" / "bench" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "scripts" / "s.txt").write_text("s\n", encoding="utf-8")
+            (repo / "docs" / "d.txt").write_text("d\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"], cwd=repo, check=True, timeout=60)
+            # Untracked node_modules in main checkout (not committed).
+            nm = repo / "webviews" / "node_modules" / "pkg"
+            nm.mkdir(parents=True)
+            sentinel = nm / "index.js"
+            sentinel.write_text("module.exports = 42;\n", encoding="utf-8")
+
+            plan = {"areas": [{"paths": ["Packages/Foo.swift"], "run": ["cd webviews && bun bench/a.ts"]}]}
+            with unittest.mock.patch.object(rel, "ROOT", repo):
+                dirs = cli._base_dirs(plan)
+                self.assertIn("webviews", dirs)
+                # The bench tooling reads ci/steps.toml: a base without ci/ measured a smaller map (cmux#84455).
+                self.assertIn("ci", dirs)
+                tmp, why = cli._base_worktree("HEAD", dirs)
+                self.assertIsNotNone(tmp, why)
+                try:
+                    linked = Path(tmp) / "webviews" / "node_modules"
+                    self.assertTrue(linked.is_symlink())
+                    self.assertEqual((linked / "pkg" / "index.js").read_text(encoding="utf-8"), "module.exports = 42;\n")
+                finally:
+                    subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True, timeout=60)
+                # Removing the sparse worktree must leave the main checkout's node_modules intact.
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "module.exports = 42;\n")
+
+    @_fork_case
+    def test_webviews_base_prepares_its_own_inputs_and_dependencies(self):
+        cli = self._load_cli()
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            tracked = {
+                "scripts/cmux-next/web-bundle-key.py": 'print("webviews\\n:(glob)schemas/**/*.json")\n',
+                "docs/d.txt": "docs\n",
+                "webviews/package.json": '{"name":"fixture","scripts":{"postinstall":"generate"}}\n',
+                "webviews/bun.lock": "base lock\n",
+                "schemas/design/scale.json": '{"version":"base"}\n',
+            }
+            for name, value in tracked.items():
+                file = repo / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(value, encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "base"], cwd=repo, check=True, timeout=60)
+            (repo / "webviews/bun.lock").write_text("head lock\n", encoding="utf-8")
+            (repo / "schemas/design/scale.json").write_text('{"version":"head"}\n', encoding="utf-8")
+            (repo / "scripts/cmux-next/web-bundle-key.py").write_text('print("webviews")\n', encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True, timeout=60)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-qm", "head"], cwd=repo, check=True, timeout=60)
+            head_modules = repo / "webviews/node_modules"
+            head_modules.mkdir()
+            (head_modules / "sentinel").write_text("head", encoding="utf-8")
+            real_run = subprocess.run
+            installs = []
+            fail_install = False
+
+            def run(args, *pos, **kwargs):
+                if args[:2] == ["bun", "install"]:
+                    cwd = Path(kwargs["cwd"])
+                    installs.append(cwd)
+                    self.assertEqual(args, ["bun", "install", "--frozen-lockfile"])
+                    self.assertEqual((cwd / "bun.lock").read_text(), "base lock\n")
+                    self.assertEqual((cwd.parent / "schemas/design/scale.json").read_text(), '{"version":"base"}\n')
+                    self.assertFalse((cwd / "node_modules").exists())
+                    if fail_install:
+                        return subprocess.CompletedProcess(args, 1, "", "fixture install failed\n")
+                    (cwd / "node_modules").mkdir()
+                    (cwd / "generated.json").write_text("base", encoding="utf-8")
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                return real_run(args, *pos, **kwargs)
+
+            with unittest.mock.patch.object(rel, "ROOT", repo), unittest.mock.patch.object(subprocess, "run", run):
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts", "webviews"])
+                self.assertIsNotNone(tmp, why)
+                try:
+                    base = Path(tmp)
+                    self.assertEqual(installs, [base / "webviews"])
+                    self.assertEqual((base / "webviews/generated.json").read_text(), "base")
+                    self.assertFalse((base / "webviews/node_modules").is_symlink())
+                finally:
+                    real_run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True, timeout=60)
+                fail_install = True
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts", "webviews"])
+                self.assertIsNone(tmp)
+                self.assertIn("fixture install failed", why)
+                self.assertEqual(len(installs), 2)
+                self.assertFalse(installs[-1].parent.exists())
+                # Non-webview benches do not pay for preparation.
+                tmp, why = cli._base_worktree("HEAD^1", ["docs", "scripts"])
+                self.assertIsNotNone(tmp, why)
+                try:
+                    self.assertEqual(len(installs), 2)
+                finally:
+                    real_run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True, timeout=60)
+            self.assertEqual((head_modules / "sentinel").read_text(), "head")
+
+    @_fork_case
+    def test_report_runs_surfaces_base_detail_when_base_run_failed(self):
+        import contextlib
+        import io
+
+        cli = self._load_cli()
+        out, err = io.StringIO(), io.StringIO()
+        results = [{
+            "cmd": "cd webviews && bun bench/x.ts",
+            "areas": ["New Tab (web)"],
+            "status": rel.REGRESSED,
+            "seconds": 47.0,
+            "budget_s": None,
+            "baseline_s": 39.9,
+            "baseline_area": "New Tab (web)",
+            "verdict": bl.REGRESSED,
+            "repeats_s": [50.0, 46.0, 47.0],
+            "detail": "",
+            "base_detail": "base run error missing module",
+        }]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli._report_runs(results, markdown=True, as_json=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("base run error missing module", out.getvalue())
+        self.assertIn("base run error missing module", err.getvalue())
+
+    @_fork_case
+    def test_error_tail_skips_bun_version_footer(self):
+        stderr = (
+            "error: Cannot find module '../reactCompiler.mjs' from '/tmp/bench/run.ts'\n"
+            "\n"
+            "Bun v1.4.4 (Linux x64)\n"
+        )
+        got = rel._error_tail(stderr)
+        self.assertIn("Cannot find module", got)
+        self.assertNotIn("Bun v1.4.4", got)
 
 
 if __name__ == "__main__":

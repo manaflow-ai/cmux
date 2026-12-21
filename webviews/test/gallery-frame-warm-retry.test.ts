@@ -7,9 +7,14 @@
 // the whole 100 s budget. A fresh page, once the optimizer settled, loaded in about 1 s. A failed
 // import with no optimizer reload (a missing module) must still fail at once.
 import { expect, test } from "bun:test";
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { ViteDevServer } from "vite";
+import { SHARED_CONTROL, viteStandIn } from "./support/sharedServers";
+import { claimPerfBudgetHits } from "./support/perfBudgetGate";
+import { createSharedViteControlPlugin } from "./support/sharedServers.vite";
 import {
   dynamicImportFailed,
+  mountFailure,
   NAVIGATION_ATTEMPT_MS,
   outdatedOptimizeDep,
   stalled,
@@ -167,6 +172,29 @@ test("Vite's Outdated Optimize Dep loads again, and fails at the deadline with i
   ).rejects.toThrow(/Outdated Optimize Dep.*at the 50 ms deadline/s);
 });
 
+// Chrome names only the root module of a failed dynamic import (here mountModel.tsx), not the nested
+// request that failed under it: base-check runs on 2026-12-13 failed every gallery stage that way
+// and the log never said which module or status. The failure names the requests that failed.
+test("a failed dynamic import names the requests that failed under it", () => {
+  const failed = [
+    "500 Internal Server Error http://127.0.0.1:35565/gallery/src/agent-session/acpmux/model.ts: Transform failed",
+    "net::ERR_EMPTY_RESPONSE http://127.0.0.1:35565/gallery/node_modules/.vite/deps/react.js",
+  ];
+  const named = mountFailure(STALE_IMPORT, failed);
+  expect(named).toContain(STALE_IMPORT);
+  expect(named).toContain("500 Internal Server Error http://127.0.0.1:35565/gallery/src/agent-session/acpmux/model.ts");
+  expect(named).toContain("net::ERR_EMPTY_RESPONSE");
+  // At most 8 named, the rest counted.
+  const many = Array.from({ length: 11 }, (_, i) => `404 Not Found http://127.0.0.1:1/m${i}.ts`);
+  const capped = mountFailure(STALE_IMPORT, many);
+  expect(capped).toContain("/m7.ts");
+  expect(capped).not.toContain("/m8.ts");
+  expect(capped).toContain("3 more");
+  // Nothing failed, or another mount error: the message as it was.
+  expect(mountFailure(STALE_IMPORT, [])).toBe(STALE_IMPORT);
+  expect(mountFailure("TypeError: x is undefined", failed)).toBe("TypeError: x is undefined");
+});
+
 test("the matchers name only the optimizer's own evidence and stuck gotos", () => {
   expect(outdatedOptimizeDep(OUTDATED)).toBe(true);
   expect(outdatedOptimizeDep(STALE_IMPORT)).toBe(false);
@@ -178,4 +206,163 @@ test("the matchers name only the optimizer's own evidence and stuck gotos", () =
   expect(
     stalled(Object.assign(new Error("waitForFunction: Timeout 30000ms exceeded."), { name: "TimeoutError" })),
   ).toBe(false);
+});
+
+test("warmGalleryFrame memoizes by canonical query key, validates reloadsBefore, and invalidates on full-reload", async () => {
+  let middleware: ((req: IncomingMessage, res: ServerResponse) => void) | undefined;
+  const hot = { send: (_payload: unknown) => {} };
+  const fakeVite = {
+    environments: { client: { hot, waitForRequestsIdle: async () => {}, depsOptimizer: undefined } },
+    middlewares: {
+      use: (route: string, fn: (req: IncomingMessage, res: ServerResponse) => void) => {
+        if (route === SHARED_CONTROL) middleware = fn;
+      },
+    },
+  } as unknown as ViteDevServer;
+  const plugin = createSharedViteControlPlugin();
+  (plugin.configureServer as (server: ViteDevServer) => void)(fakeVite);
+
+  const httpServer = createHttpServer((req, res) => {
+    if (req.url?.startsWith(SHARED_CONTROL)) {
+      req.url = req.url.slice(SHARED_CONTROL.length) || "/";
+      middleware!(req, res);
+      return;
+    }
+    res.end("");
+  });
+  await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+  const { port } = httpServer.address() as { port: number };
+  const control = `http://127.0.0.1:${port}${SHARED_CONTROL}`;
+  const standIn = viteStandIn(
+    { address: "127.0.0.1", family: "IPv4", port },
+    { configFile: "/w/vite.config.gallery-dev.ts" },
+  ) as unknown as ViteDevServer;
+
+  try {
+    // Missing or stale reloadsBefore must be rejected by POST /warm-gallery.
+    const post = async (body: Record<string, unknown>) =>
+      (await (
+        await fetch(`${control}/warm-gallery`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      ).json()) as { recorded: boolean; reloads: number };
+    expect(await post({ key: "/gallery/frame.html?entry=x", requests: 5 })).toEqual({ recorded: false, reloads: 0 });
+    expect(await post({ key: "/gallery/frame.html?entry=x", requests: 5, reloadsBefore: 3 })).toEqual({
+      recorded: false,
+      reloads: 0,
+    });
+
+    const { browser, pages } = fakeBrowser([{ ready: "1" }, { ready: "1" }]);
+    await warmGalleryFrame(standIn, "agent-pane.chat-width", {
+      browser,
+      params: { variant: "a", width: 680 },
+    });
+    expect(pages.length).toBe(1);
+
+    // Reversed param order resolves to the same canonical cache key and opens no new page.
+    await warmGalleryFrame(standIn, "agent-pane.chat-width", {
+      browser,
+      params: { width: 680, variant: "a" },
+    });
+    expect(pages.length).toBe(1);
+
+    // A full-reload invalidates the cached gallery entry, so the next file's warm-up opens a page again
+    // and then re-populates the cache for subsequent callers at the new reload generation.
+    hot.send({ type: "full-reload" });
+    const standInAfterReload = viteStandIn(
+      { address: "127.0.0.1", family: "IPv4", port },
+      { configFile: "/w/vite.config.gallery-dev.ts" },
+      1,
+    ) as unknown as ViteDevServer;
+    await warmGalleryFrame(standInAfterReload, "agent-pane.chat-width", {
+      browser,
+      params: { variant: "a", width: 680 },
+    });
+    expect(pages.length).toBe(2);
+    await warmGalleryFrame(standInAfterReload, "agent-pane.chat-width", {
+      browser,
+      params: { width: 680, variant: "a" },
+    });
+    expect(pages.length).toBe(2);
+  } finally {
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  }
+});
+
+test("warmGalleryFrame throws a deadline error naming timeoutMs without launching a browser when the warm-cache GET times out", async () => {
+  const pending: ServerResponse[] = [];
+  const httpServer = createHttpServer((req, res) => {
+    if (req.url?.startsWith(`${SHARED_CONTROL}/warm-gallery`)) {
+      pending.push(res);
+      return;
+    }
+    res.end("");
+  });
+  await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+  const { port } = httpServer.address() as { port: number };
+  const standIn = viteStandIn(
+    { address: "127.0.0.1", family: "IPv4", port },
+    { configFile: "/w/vite.config.gallery-dev.ts" },
+  ) as unknown as ViteDevServer;
+
+  try {
+    // No `browser` option: falling through past the deadline would attempt chromium.launch().
+    await expect(warmGalleryFrame(standIn, "agent-pane.chat-width", { timeoutMs: 40 })).rejects.toThrow(
+      "shared warm cache check exceeded the 40 ms deadline",
+    );
+  } finally {
+    for (const res of pending) res.destroy();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  }
+});
+
+test("warmGalleryFrame claims perf budget hits from warm-up pages before closing them", async () => {
+  let closed = false;
+  let flushedBeforeClose = false;
+  let capturedPage: unknown;
+  const hit = {
+    id: "warm-gallery-claim-test:0",
+    kind: "dom-breadth" as const,
+    site: "span.cv-shell__output",
+    message: "test warm-up hit",
+    url: "http://127.0.0.1:1/gallery/frame.html",
+  };
+  const browser = {
+    async newPage() {
+      const page = {
+        on() {},
+        async goto() {},
+        async waitForFunction() {},
+        async evaluate() {
+          return ["1", ""];
+        },
+        isClosed() {
+          return closed;
+        },
+        frames() {
+          return [
+            {
+              async evaluate() {
+                if (!closed) flushedBeforeClose = true;
+                return [hit];
+              },
+            },
+          ];
+        },
+        async close() {
+          closed = true;
+        },
+      };
+      capturedPage = page;
+      return page;
+    },
+  };
+
+  await warmGalleryFrame("http://127.0.0.1:1", "agent-pane.chat-width", { browser: browser as never });
+  expect(closed).toBe(true);
+  expect(flushedBeforeClose).toBe(true);
+  // The hit was already claimed by warmGalleryFrame, so claiming again yields nothing.
+  expect(await claimPerfBudgetHits(capturedPage as never)).toEqual([]);
 });

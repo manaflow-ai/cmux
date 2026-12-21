@@ -95,19 +95,20 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   page = await renderPage({ path: "/settings/general" });
   expect(page.container.querySelector('[data-row-key="updates.showFeatureTips"]')).not.toBeNull();
 
-  // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Transparency thumbnails, Open theme file button, and visual Background shelf + expandable library
+  // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Open theme file button, and visual Background shelf + expandable library
   page.unmount();
   page = await renderPage({ path: "/settings/appearance" });
   const textDensityGroup = page.container.querySelector('[data-group="appearance.text-density"]')!;
   expect(textDensityGroup.querySelector('[data-card="textSize"]')).not.toBeNull();
-  expect(textDensityGroup.querySelector(".crafted-step-rail")).not.toBeNull();
+  expect(textDensityGroup.querySelector(".ui-size-rail")).not.toBeNull();
   expect(textDensityGroup.querySelector(".crafted-seg")).not.toBeNull();
   expect(textDensityGroup.querySelector('[data-row-key="appearance.appFont"]')).not.toBeNull();
   expect(page.container.querySelector("[data-mode-select]")).not.toBeNull();
   expect(page.container.querySelector("[data-mode-select] .swatch-mini")).not.toBeNull();
   expect(page.container.querySelector("[data-accent-swatches]")).not.toBeNull();
   expect(page.container.querySelector('[data-accent-option="art"]')).toBeNull();
-  expect(page.container.querySelector("[data-transparency-picker]")).not.toBeNull();
+  // Appearance omits Liquid Glass from its layout.
+  expect(page.container.querySelector("[data-transparency-picker]")).toBeNull();
   expect(page.container.querySelector("[data-theme-file-open]")?.textContent).toBe("Open Ghostty config");
   const bgGroup = page.container.querySelector('[data-group="appearance.wallpaper"]')!;
   expect(bgGroup.querySelector('[data-card="backgroundShelf"]')).not.toBeNull();
@@ -130,33 +131,49 @@ test("the active pane highlight color shows directly on Tabs and Panes inside th
   expect(card?.querySelector('[data-row-key="focusRing.enabled"]')).not.toBeNull();
 });
 
-test("BackgroundShelf snaps opacity to 100% on None and restores last wallpaper opacity or 80% default", async () => {
-  window.localStorage.removeItem("cmux.settings.lastWallpaperOpacity");
-  page = await renderPage({
-    path: "/settings/appearance",
-    mock: { values: { "appearance.background": "none", "appearance.backgroundOpacity": 1 } },
+for (const scheme of ["light", "dark"] as const) {
+  test(`BackgroundShelf uses the ${scheme} default and restores chosen wallpaper opacity`, async () => {
+    const previousMatchMedia = window.matchMedia;
+    window.matchMedia = (query) =>
+      Object.assign(new window.EventTarget(), {
+        matches: query === `(prefers-color-scheme: ${scheme})`,
+        media: query,
+        onchange: null,
+        addListener() {},
+        removeListener() {},
+      });
+    window.localStorage.removeItem("cmux.settings.lastWallpaperOpacity");
+    try {
+      page = await renderPage({
+        path: "/settings/appearance",
+        mock: { values: { "appearance.background": "none" } },
+        setup: (provider) => provider.setHost({ ...provider.host, derived: { "appearance.backgroundOpacity": 1 } }),
+      });
+      const row = (key: string) => page!.store.getSnapshot().rows.get(key);
+      const tile = (label: string) =>
+        [...page!.container.querySelectorAll<HTMLButtonElement>(".bg-shelf-grid .bg-shelf-tile")].find(
+          (btn) => btn.querySelector(".bg-shelf-name")?.textContent?.trim() === label,
+        )!;
+
+      await click(tile("Desktop"));
+      expect(row("appearance.background")?.value).toBe("desktop");
+      // In light mode, an unset opacity lets the host draw the theme's tint.
+      expect(row("appearance.backgroundOpacity")?.stored).toBe(scheme === "light" ? null : 0.8);
+
+      await act(async () => {
+        await page!.store.set("appearance.backgroundOpacity", 0.65);
+      });
+      await settle();
+      await click(tile("None"));
+      expect(row("appearance.background")?.value).toBe("none");
+      expect(row("appearance.backgroundOpacity")?.value).toBe(1);
+
+      await click(tile("Desktop"));
+      expect(row("appearance.background")?.value).toBe("desktop");
+      expect(row("appearance.backgroundOpacity")?.value).toBe(0.65);
+    } finally {
+      window.localStorage.removeItem("cmux.settings.lastWallpaperOpacity");
+      window.matchMedia = previousMatchMedia;
+    }
   });
-  const tile = (label: string) =>
-    [...page!.container.querySelectorAll<HTMLButtonElement>(".bg-shelf-grid .bg-shelf-tile")].find(
-      (btn) => btn.querySelector(".bg-shelf-name")?.textContent?.trim() === label,
-    )!;
-
-  // From None at 100% with no prior wallpaper opacity, picking Desktop applies 80% default visibility.
-  await click(tile("Desktop"));
-  expect(page.store.getSnapshot().rows.get("appearance.background")?.value).toBe("desktop");
-  expect(page.store.getSnapshot().rows.get("appearance.backgroundOpacity")?.value).toBe(0.8);
-
-  // User adjusts opacity to 65% while on Desktop, then clicks None -> snaps to 100%.
-  await act(async () => {
-    await page!.store.set("appearance.backgroundOpacity", 0.65);
-  });
-  await settle();
-  await click(tile("None"));
-  expect(page.store.getSnapshot().rows.get("appearance.background")?.value).toBe("none");
-  expect(page.store.getSnapshot().rows.get("appearance.backgroundOpacity")?.value).toBe(1);
-
-  // Clicking Desktop again restores the remembered 65% opacity.
-  await click(tile("Desktop"));
-  expect(page.store.getSnapshot().rows.get("appearance.background")?.value).toBe("desktop");
-  expect(page.store.getSnapshot().rows.get("appearance.backgroundOpacity")?.value).toBe(0.65);
-});
+}

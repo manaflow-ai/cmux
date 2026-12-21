@@ -246,6 +246,7 @@ class WorkflowRoutingTests(unittest.TestCase):
         condition = re.sub(r"!(?!=)", " not ", condition)
         return eval(condition, {"__builtins__": {}}, {"always": lambda: True, "success": lambda: True,
                                                       "failure": lambda: False, "cancelled": lambda: False,
+                                                      "startsWith": lambda text, prefix: str(text).lower().startswith(str(prefix).lower()),
                                                       "true": True, "false": False})
 
     def enabled(self, step, resuming):
@@ -322,7 +323,9 @@ class WorkflowRoutingTests(unittest.TestCase):
                     item.write_text(contents)
             notices = root / "scripts/notices.json"
             notices.write_text("original source notices")
-            subprocess.run(["bash", "-c", step["run"]], cwd=root, check=True,
+            script = "scripts/ci/nightly-steps/sign-install-current-keychain-controls.sh"
+            self.assertEqual(step["run"].strip(), f"bash .nightly-signing-control/{script}")
+            subprocess.run(["bash", str(Path(__file__).resolve().parents[1] / script)], cwd=root, check=True,
                            env={**os.environ, "GITHUB_SHA": "control-commit", "GITHUB_STEP_SUMMARY": str(root / "summary")}, stdin=subprocess.DEVNULL)
             self.assertTrue(all((root / path).read_text() == "trusted" for path in controls))
             self.assertEqual(notices.read_text(), "original source notices")

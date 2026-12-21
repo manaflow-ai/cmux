@@ -34,7 +34,7 @@ fn without_a_subagent_workspace_done_work_opens_in_a_new_workspace() {
         "{block}"
     );
     assert!(
-        block.contains("cmux --json workspace create --name"),
+        block.contains(r#""${CMUX_BUNDLED_CLI_PATH:-cmux}" --json workspace create --name"#),
         "{block}"
     );
     assert!(
@@ -763,7 +763,7 @@ fn a_subagent_with_a_workspace_shows_its_work_there() {
         "{block}"
     );
     assert!(
-        block.contains("cmux pane list --workspace ws_0123abcd"),
+        block.contains(r#""${CMUX_BUNDLED_CLI_PATH:-cmux}" pane list --workspace ws_0123abcd"#),
         "{block}"
     );
     assert!(
@@ -772,4 +772,36 @@ fn a_subagent_with_a_workspace_shows_its_work_there() {
     );
     assert!(block.contains("link"), "the Chief links the tab: {block}");
     assert_eq!(show::block_in(REPORT, None), show::block(REPORT));
+}
+
+/// Dec 7-13 on Leo's Chief: 45 tool calls (5.0 min, 2.7 Mtok) closed and
+/// reopened tabs the `<show>` commands had opened in the right workspace. The
+/// Chief read the answer's 32-hex `workspace_id`, believed it had typed
+/// another id and reopened the tab 3-5 times. Each tab command now checks the
+/// workspace itself and answers in words, with the tab's link ready to paste,
+/// so nothing is compared or copied by hand.
+#[test]
+fn each_show_command_checks_its_workspace_and_prints_the_link() {
+    let block = show::block_in(REPORT, Some("ws_0123abcd")).expect("things to show");
+    for line in block
+        .lines()
+        .filter(|l| l.starts_with("- ") && l.contains("tab create"))
+    {
+        assert!(
+            line.contains(r#".value.workspace_id == "ws_0123abcd""#),
+            "the command compares the workspace: {line}"
+        );
+        assert!(
+            line.contains(r"(cmux://tab/\(.value.tab_id))"),
+            "the command prints the tab link: {line}"
+        );
+        assert!(
+            line.contains("right workspace"),
+            "the answer says so in words: {line}"
+        );
+    }
+    assert!(
+        block.contains("never close and reopen"),
+        "the block says a checked tab stays: {block}"
+    );
 }

@@ -83,7 +83,7 @@ class FakeAsc:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -173,7 +173,7 @@ class NotesTests(FakeAscCase):
         # Billing is off in v1 (BillingGate.billingEnabled = false, app_review_gate.py
         # iap.review-notes): the notes send the reviewer to no plan, purchase or restore.
         notes = self.rendered()
-        self.assertIn("this version sells nothing. The in-app purchases are removed from the app and from the submission", notes)
+        self.assertIn("There are no purchases or subscriptions.", notes)
         for phrase in ('"Plan"', '"Plans"', '"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox",
                        "cmux Go", "cmux Pro", "cmux Max", "In-app purchases"):
             with self.subTest(phrase=phrase):
@@ -412,17 +412,30 @@ class InternalNotesTests(FakeAscCase):
         self.assertIn("Launch cmux INTERNAL", notes)
         self.assertLessEqual(len(notes), pkg.NOTES_LIMIT)
 
-    def test_everything_else_matches_the_app_store_notes(self):
-        # Only the App Store record carries the account-deletion screen recording (an App Review
-        # attachment on cmux 1.0.0, 2026-12-05), so only its notes say one is attached.
-        def body(text: str) -> str:
-            text = pkg.TEMPLATE_COMMENT.sub("", text).replace("Launch cmux INTERNAL", "Launch cmux")
-            text = text.replace(" A screen recording of the whole flow is attached.", "")
-            # Only the App Store notes say which agent Chief runs (Aziz, 2026-12-05): INTERNAL, with its own
-            # lines, has no room for it under App Store Connect's 4,000 characters. Every other line is the same.
-            text = text.replace(" Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key.", "")
-            return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+\n?", "\n", text)
-        self.assertEqual(body(self.TEMPLATE), body(NotesTests.TEMPLATE))
+    def test_records_keep_the_same_sign_in_and_deletion_steps(self):
+        # The App Store build offers a diagnostics choice that INTERNAL does not.
+        # Compare the shared reviewer instructions after rendering both templates.
+        public = NotesTests().rendered()
+        internal = pkg.render_notes(self.TEMPLATE, self.DETAIL, LIVE_ENV).replace("Launch cmux INTERNAL", "Launch cmux")
+        for start in ("Sign in (", "Account deletion (", "Contact during review:"):
+            with self.subTest(section=start):
+                def section(notes):
+                    return notes[notes.index(start):].split("\n\n", 1)[0].strip()
+                self.assertEqual(section(public), section(internal))
+
+    # test-category: guard why=reviewers need the public sharing control and current demo path
+    def test_app_store_instructions_show_the_sharing_control_only_on_the_public_record(self):
+        public = NotesTests().rendered()
+        internal = pkg.render_notes(self.TEMPLATE, self.DETAIL, LIVE_ENV)
+        self.assertNotIn('"Share diagnostics"', internal)
+        self.assertIn('"Share diagnostics"', public)
+        self.assertIn("https://cmux.com/privacy-policy", public)
+        self.assertNotIn("What changed for submission", public)
+        self.assertNotIn("screen recording of the whole flow is attached", public)
+        for notes in (public, internal):
+            path = notes.split("Review path (no Mac needed):", 1)[1].split("\n\n", 1)[0]
+            for step in ('"Workspaces"', "git status", '"Tabs"', '"Chief"'):
+                self.assertIn(step, path)
 
     def test_every_quoted_label_is_a_string_the_app_shows(self):
         strings = listing_text.app_strings()
@@ -501,7 +514,7 @@ class FakeReviewServices:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()

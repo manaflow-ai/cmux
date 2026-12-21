@@ -19,7 +19,8 @@ import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
 import { MockCloudEnvironments } from "./mockCloudEnvironments";
-import { ACCOUNT_ACTIONS } from "../shared/signIn/accountSignIn";
+import { ACCOUNT_ACTIONS, parseAccountRow, type AccountRowWire } from "../shared/signIn/accountSignIn";
+import { dedupeGitHubConnections } from "./components/githubIdentities";
 import { MockAccountSignIn } from "../shared/signIn/mockSignIn";
 import { mockContextMenus, setMockMenuLayout } from "./mockMenus";
 import { recentAfterPick } from "./fontPickerModel";
@@ -111,6 +112,12 @@ import {
   type CloudEnvironmentCall,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
+  type HelperAppsRun,
+  type HelperAppsState,
+  type ClassicSwitch,
+  type GitHubConnectionState,
+  type GitHubIdentity,
+  type WebKitRuleSite,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -167,6 +174,10 @@ export type MockOptions = {
   previousBuild?: PreviousBuild | null;
   /** The host's refusal of that row's Go Back; default none (it runs). */
   previousBuildRefusal?: string;
+  /** Updates > App Update's Switch to cmux Classic (null: this app did not replace Classic); default none. */
+  classicSwitch?: ClassicSwitch | null;
+  /** The answer to that row's Switch: "cancelled" (the dialog's Cancel), a refusal's text, or default the quit. */
+  classicSwitchAnswer?: "cancelled" | string;
   /** Settings > Appearance > Looks (`cmux setup gallery`); default the catalog, nothing installed. */
   looks?: LooksGallery;
   /** The CLI refuses every Looks change with this message. */
@@ -298,6 +309,108 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
 };
 
+/**
+ * What the app does to the GitHub card's state (GitHubConnections+Identities.swift): the App's installations
+ * and gh's logins joined into one row per identity (github.com and the login, any case), gh's first. A state
+ * a test gave its own `identities` (or none of GitHub) is left as it is.
+ */
+export function withGitHubIdentities(state: AccountsState): AccountsState {
+  const github = state.github;
+  if (!github || github.identities) return state;
+  const order: string[] = [];
+  const rows = new Map<string, GitHubIdentity>();
+  const key = (login: string) => (login.trim() ? `github.com/${login.trim().toLowerCase()}` : null);
+  const cli = (state.signInAccounts ?? [])
+    .flatMap((raw) => parseAccountRow(raw) ?? [])
+    .filter((row) => row.family === "github");
+  for (const row of cli) {
+    const id = key(row.name);
+    if (!id) continue;
+    if (!rows.has(id)) {
+      order.push(id);
+      rows.set(id, { id, login: row.name, default: false, cli: null, app: null });
+    }
+    const entry = rows.get(id)!;
+    if (!entry.cli || (!entry.cli.signedIn && row.signedIn)) entry.cli = row;
+  }
+  // The host lists each installation once (GitHubConnections.visibleConnections); so does this mock.
+  for (const app of dedupeGitHubConnections(github.connections)) {
+    const id = key(app.account);
+    if (!id) continue;
+    if (!rows.has(id)) {
+      order.push(id);
+      rows.set(id, { id, login: app.account, default: false, cli: null, app: null });
+    }
+    const entry = rows.get(id)!;
+    if (!entry.app || (!entry.app.active && app.active)) entry.app = app;
+  }
+  const identities = order.map((id) => {
+    const entry = rows.get(id)!;
+    return { ...entry, default: Boolean(entry.cli?.default && entry.cli.signedIn) };
+  });
+  return { ...state, github: { ...github, identities } };
+}
+
+/** The GitHub card's states for the dev page (`?mock&github=NAME`) and the gallery. */
+export const mockGitHub = (() => {
+  const base: GitHubConnectionState = {
+    title: "GitHub",
+    detail: "Connected",
+    busy: false,
+    connect: "Connect GitHub",
+    disconnect: "Disconnect",
+    reconfigure: "Reconfigure",
+    confirm: "Disconnect GitHub? Agents will lose access through this connection.",
+    cancel: "Cancel",
+    refresh: "Refresh",
+    canConnect: true,
+    connections: [],
+    signIn: null,
+  };
+  const app = (id: string, account: string) => ({
+    id,
+    account,
+    status: "Connected",
+    permissions: [],
+    canDisconnect: true,
+    canReconfigure: true,
+    active: true,
+  });
+  const gh = (login: string, extra: Partial<AccountRowWire> = {}): AccountRowWire => ({
+    id: `github:${login}`,
+    family: "github",
+    name: login,
+    signedIn: true,
+    default: false,
+    builtin: false,
+    ...extra,
+  });
+  return {
+    /** The App installed for a login gh also has, a second gh login, and an org with the App only. */
+    merged: {
+      github: { ...base, connections: [app("conn-1", "OctoCat"), app("conn-2", "octo-org")] },
+      signInAccounts: [gh("octocat", { default: true }), gh("octo-work")],
+    },
+    cliOnly: {
+      github: { ...base, canConnect: true },
+      signInAccounts: [gh("octocat", { default: true }), gh("octo-work", { signedIn: false })],
+    },
+    appOnly: { github: { ...base, connections: [app("conn-1", "octocat")], canConnect: false }, signInAccounts: [] },
+    empty: { github: { ...base, detail: "Connect the cmux GitHub App." }, signInAccounts: [] },
+  } satisfies Record<string, Pick<AccountsState, "github" | "signInAccounts">>;
+})();
+
+/** Switch Account in progress as the app serves it: the signed-in account's identity, busy, the sign-in buttons. */
+export function mockCmuxSwitching(signedIn: AccountsCmux): AccountsCmux {
+  return {
+    ...mockCmuxAccount.signingIn,
+    name: signedIn.name,
+    detail: signedIn.detail,
+    avatar: signedIn.avatar,
+    initials: signedIn.initials,
+  };
+}
+
 /** Settings > Extensions: one app as `apps.settings.list` answers it, with the person's changes. */
 export type MockExtensionApp = {
   app: string;
@@ -422,6 +535,10 @@ export class MockSettingsProvider {
     this.tryOn = options.tryOn ?? null;
     this.previousBuild = options.previousBuild ?? null;
     this.previousBuildRefusal = options.previousBuildRefusal ?? null;
+    this.classicSwitch = options.classicSwitch ?? null;
+    this.classicSwitchAnswer = options.classicSwitchAnswer ?? null;
+    // The app reads these from the browser.siteEngines rules the router uses; the mock from the row's value or default.
+    this.host = { ...this.host, browser_webkit_sites: mockWebKitSites(this.values.get("browser.siteEngines")) };
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
     if (options.themeOverrides) this.host = { ...this.host, theme_overrides: options.themeOverrides };
     if (options.devicesJoin) this.host = { ...this.host, devices_join: options.devicesJoin };
@@ -498,6 +615,22 @@ export class MockSettingsProvider {
       "cmux.settings.mobile.allow_again": () => {
         const iphone = this.host.iphone;
         if (iphone) this.setHost({ ...this.host, iphone: { ...iphone, phase: "connecting" } });
+        return {};
+      },
+      "cmux.settings.phone_access.grant": (params) => {
+        const access = this.host.phone_access;
+        if (access)
+          this.setHost({
+            ...this.host,
+            phone_access: {
+              ...access,
+              rows: access.rows.map((r) =>
+                r.kind === params.kind
+                  ? { ...r, status: "granted", status_text: "Allowed", action: null, action_title: null }
+                  : r,
+              ),
+            },
+          });
         return {};
       },
       "cmux.settings.mobile.answer_pair": (params) => {
@@ -814,6 +947,12 @@ export class MockSettingsProvider {
         if (this.previousBuildRefusal) throw new ProtocolError("cmux.page.refused", this.previousBuildRefusal);
         return {};
       },
+      "cmux.settings.app_update.classic": () => this.classicSwitch,
+      "cmux.settings.app_update.switch_classic": () => {
+        if (this.classicSwitchAnswer === "cancelled") return { cancelled: true };
+        if (this.classicSwitchAnswer) throw new ProtocolError("cmux.page.refused", this.classicSwitchAnswer);
+        return {};
+      },
       "cmux.settings.web_updates.check": () => ({}),
       "cmux.settings.web_updates.rollback": () => ({}),
       "cmux.settings.language.relaunch": () => ({}),
@@ -905,6 +1044,8 @@ export class MockSettingsProvider {
       "cmux.settings.shares.list": () => this.shares,
       "cmux.settings.archived.list": () => this.archived,
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
+      "cmux.settings.helpers.list": () => this.helperApps,
+      "cmux.settings.helpers.run": (params) => this.runHelperApp(params as HelperAppsRun),
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
       "cmux.settings.account.delete": (params) => {
@@ -1432,6 +1573,8 @@ export class MockSettingsProvider {
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",
       "cmux.settings.archived.run",
+      "cmux.settings.helpers.list",
+      "cmux.settings.helpers.run",
       "cmux.settings.keys.list",
       "cmux.settings.keys.answer",
       "cmux.settings.keys.decline",
@@ -1486,6 +1629,8 @@ export class MockSettingsProvider {
       "cmux.settings.app_update.run",
       "cmux.settings.app_update.previous",
       "cmux.settings.app_update.rollback",
+      "cmux.settings.app_update.classic",
+      "cmux.settings.app_update.switch_classic",
       "cmux.settings.web_updates.check",
       "cmux.settings.web_updates.rollback",
       "cmux.settings.language.relaunch",
@@ -1732,6 +1877,23 @@ export class MockSettingsProvider {
     this.archivedRuns.push(run);
     if (run.action !== "open")
       this.archived = { ...this.archived, rows: rows.filter((row) => !(row.kind === run.kind && row.id === run.id)) };
+    return {};
+  }
+
+  /** Settings > Extensions > Helper Apps: the sample helper and one added helper. */
+  helperApps: HelperAppsState = mockHelperApps();
+  /** Every helper action the page ran, in order (tests). */
+  helperAppRuns: HelperAppsRun[] = [];
+
+  /** Open leaves the list as it is; Remove takes an added helper out of it. The sample is not removed. */
+  private runHelperApp(run: HelperAppsRun): { error?: string } {
+    const helpers = this.helperApps.helpers ?? [];
+    const helper = helpers.find((row) => row.id === run.id);
+    if (!helper || (run.action === "remove" && helper.bundled))
+      throw new ProtocolError(ProtocolErrorCode.invalidParams, "helpers.not_found");
+    this.helperAppRuns.push(run);
+    if (run.action === "remove")
+      this.helperApps = { ...this.helperApps, helpers: helpers.filter((row) => row.id !== run.id) };
     return {};
   }
 
@@ -2191,6 +2353,10 @@ export class MockSettingsProvider {
   previousBuild: PreviousBuild | null = null;
   /** Why the host refuses that row's Go Back; null: it runs. */
   previousBuildRefusal: string | null = null;
+  /** Updates > App Update's Switch to cmux Classic; null: this app did not replace Classic. */
+  classicSwitch: ClassicSwitch | null = null;
+  /** "cancelled", a refusal, or null: the switch runs (the app quits). */
+  classicSwitchAnswer: string | null = null;
 
   /** What `cmux setup gallery` lists (Settings > Appearance > Looks). */
   looks: LooksGallery = mockLooks();
@@ -2888,6 +3054,10 @@ export class MockSettingsProvider {
 
   /** The Accounts part with the Teams part while signed in, unless a test set `teamList` itself. */
   private accountsState(): AccountsState {
+    return withGitHubIdentities(this.accountsStateWithTeams());
+  }
+
+  private accountsStateWithTeams(): AccountsState {
     if (this.accounts.teamList !== undefined || !this.accounts.teams) return this.accounts;
     return { ...this.accounts, teamList: this.teams.state() };
   }
@@ -2942,10 +3112,17 @@ export class MockSettingsProvider {
       }
     } else if (run.action.startsWith("agentKey") && this.accounts.agentKeys) {
       this.accounts = { ...this.accounts, agentKeys: runMockAgentKeys(this.accounts.agentKeys, run) };
-    } else if (run.action === "cmux.signOut" || run.action === "cmux.cancelSignIn") {
+    } else if (run.action === "cmux.signOut") {
       this.accounts = { ...this.accounts, cmux: mockCmuxAccount.signedOut };
+    } else if (run.action === "cmux.cancelSignIn") {
+      // Cancel keeps the account as it was: still signed in after a cancelled Switch Account.
+      const switching = Boolean(this.accounts.cmux.name || this.accounts.cmux.detail);
+      this.accounts = { ...this.accounts, cmux: switching ? mockCmuxAccount.signedIn : mockCmuxAccount.signedOut };
     } else if (run.action === "cmux.signIn") {
       this.accounts = { ...this.accounts, cmux: mockCmuxAccount.signingIn };
+    } else if (run.action === "cmux.switchAccount") {
+      // As the app serves it: the old account stays signed in (name, email, picture) while the browser waits.
+      this.accounts = { ...this.accounts, cmux: mockCmuxSwitching(this.accounts.cmux) };
     }
     for (const ctx of this.accountsChanged) ctx.emit(this.accountsState());
     return error ? { error } : {};
@@ -3684,6 +3861,22 @@ export function mockShares(now: number): SharesState {
   };
 }
 
+/** The helpers the app lists to open: the sample first, then the added ones. */
+export function mockHelperApps(): HelperAppsState {
+  return {
+    available: true,
+    helpers: [
+      {
+        id: "cmux.sample",
+        name: "Sample Helper",
+        path: "/Applications/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample",
+        bundled: true,
+      },
+      { id: "7WLXT3NR37.dev.example.clock", name: "Clock", path: "/Applications/Clock.app", bundled: false },
+    ],
+  };
+}
+
 /** Archived rows as the app lists them, in sidebar order. */
 export function mockArchived(): ArchivedState {
   return {
@@ -3700,4 +3893,18 @@ export function mockArchived(): ArchivedState {
  * of the change it recorded, which `cmux.settings.restore` takes. Plain writes carry none. */
 function recorded(result: MutationResult): HistoryMutationResult {
   return { ...result, history_revision: result.revision };
+}
+
+/** The host's `browser_webkit_sites` for a browser.siteEngines value: its WebKit sites, the row's
+ * defaults (unset: all of them) labeled built-in, built-in first (BrowserSiteEngines.webKitSites). */
+export function mockWebKitSites(value: unknown): WebKitRuleSite[] {
+  const defaults = (rowsByKey.get("browser.siteEngines")?.default ?? {}) as Record<string, string>;
+  const rules = (value && typeof value === "object" && !Array.isArray(value) ? value : defaults) as Record<
+    string,
+    string
+  >;
+  return Object.keys(rules)
+    .filter((site) => rules[site] === "webkit")
+    .map((site) => ({ site, built_in: defaults[site] === "webkit" }))
+    .sort((a, b) => Number(b.built_in) - Number(a.built_in) || (a.site < b.site ? -1 : a.site > b.site ? 1 : 0));
 }

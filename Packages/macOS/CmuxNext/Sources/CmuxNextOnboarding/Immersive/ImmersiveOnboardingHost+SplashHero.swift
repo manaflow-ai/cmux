@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextBrowser
 import CmuxNextPages
 import Foundation
 
@@ -9,6 +10,8 @@ extension ImmersiveOnboardingHostImpl {
         let logPrep: (String) -> Void = { label in
             let ms = Int(round((CFAbsoluteTimeGetCurrent() - prepStart) * 1000))
             prepTrace.append("\(label)=\(ms)ms")
+        }
+        let flushPrepLog: () -> Void = {
             let line = prepTrace.joined(separator: " ") + "\n"
             Task {
                 await ImmersiveDemoContent.writeTempText(line, toPath: "/tmp/cmux-onboarding-prep.log")
@@ -99,6 +102,7 @@ extension ImmersiveOnboardingHostImpl {
                     guard !Task.isCancelled, !isClosingForExit else { return }
                     splashPreStaged = true
                     logPrep("cacheHit")
+                    flushPrepLog()
                     pendingWarmupWorkspaces = (
                         apiID: workspaceIDByName["checkout-api"],
                         docsID: workspaceIDByName["docs-site"]
@@ -131,25 +135,6 @@ extension ImmersiveOnboardingHostImpl {
         }
         ensureSidebarVisible()
         logPrep("wsCreated")
-
-        let apiStarted = startQuietOptimisticWorkspace(
-            name: "checkout-api",
-            storeKey: "checkout-api",
-            withAgentChat: true,
-            opensNewTabPage: false,
-            belowWorkspaceID: showcaseID
-        )
-        apiConfirmTask = apiStarted.confirmTask
-        let docsStarted = startQuietOptimisticWorkspace(
-            name: "docs-site",
-            storeKey: "docs-site",
-            withAgentChat: false,
-            opensNewTabPage: true,
-            belowWorkspaceID: apiStarted.id
-        )
-        docsConfirmTask = docsStarted.confirmTask
-        let apiID: String? = apiStarted.id
-        let docsID: String? = docsStarted.id
 
         Task { [weak self] in
             guard let self, !self.isClosingForExit, self.workspaceIDByName["webapp-bg"] == showcaseID else { return }
@@ -190,21 +175,16 @@ extension ImmersiveOnboardingHostImpl {
                 }
             }
 
-            let splashBrowserURL = ImmersiveDemoContent.splashWebappBrowserURL ?? ImmersiveDemoContent.computerUseSearchURL
+            let browserEnabled = adapter.settings?.snapshot.linkRouting.browserEnabled ?? true
             var createdBrowserSurface: String?
-            if let browserURL = splashBrowserURL {
-                adapter.openBrowserTab(
-                    inPaneID: chatPaneID,
-                    url: browserURL,
-                    splitRight: true,
-                    useWebKit: true
-                ) { surface in
-                    createdBrowserSurface = surface
+            if browserEnabled, let tabURL = SplashHomepage.tabURL {
+                adapter.openBrowserTab(inPaneID: chatPaneID, url: tabURL, splitRight: true, useWebKit: true) {
+                    createdBrowserSurface = $0
                 }
             }
 
             var rightPaneID: String?
-            for _ in 0..<50 {
+            for _ in 0..<50 where browserEnabled {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 if rightPaneID == nil {
                     rightPaneID = adapter.firstOtherPaneID(excluding: chatPaneID)
@@ -233,7 +213,8 @@ extension ImmersiveOnboardingHostImpl {
                     inWorkspace: showcaseID,
                     argv: ["/bin/sh", ImmersiveDemoContent.splashWebappTermScriptPath],
                     name: "~/webapp",
-                    targetPaneID: rightPaneID
+                    targetPaneID: rightPaneID,
+                    terminalShare: SplashHomepage.terminalShare
                 ) {
                     sentPtySurface = surface
                     spawnedDirectTermScript = true
@@ -259,23 +240,16 @@ extension ImmersiveOnboardingHostImpl {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 adapter.focusPane(chatPaneID, refreshAttention: false)
 
-                if let browserURL = splashBrowserURL {
-                    let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
-                        ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
-                    if let tabID {
-                        adapter.loadBrowserURL(browserURL, inTabID: tabID, onlyIfNil: true)
-                    }
-                }
                 logPrep("termSent")
             }
 
+            let homepageImage = browserEnabled ? await SplashHomepage.loadFallback() : nil
             await chatReplayTask.value
             guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
             var chatPainted = false
-            var termDone = false
-            var browserDone = false
+            var termDone = rightPaneID == nil
+            var browserDone = !browserEnabled
             var retriedPtySend = spawnedDirectTermScript
-            var retriedBrowserLoad = false
             for iter in 0..<80 {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 if !chatPainted {
@@ -306,14 +280,9 @@ extension ImmersiveOnboardingHostImpl {
                 if !browserDone {
                     let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
                         ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
-                    if let tabID, let loadState = adapter.browserLoadState(forTabID: tabID) {
-                        if loadState.hasEndedLoad && !loadState.isLoading {
-                            browserDone = true
-                            logPrep("browserDone")
-                        } else if !retriedBrowserLoad && iter == 16, let browserURL = splashBrowserURL {
-                            retriedBrowserLoad = true
-                            adapter.loadBrowserURL(browserURL, inTabID: tabID, onlyIfNil: false)
-                        }
+                    if let tabID, let tab = adapter.existingBrowserEntry(tabID)?.tab {
+                        browserDone = SplashHomepage.install(in: tab, image: homepageImage)
+                        if browserDone { logPrep("browserDone") }
                     }
                 }
                 if chatPainted && termDone && browserDone {
@@ -332,12 +301,20 @@ extension ImmersiveOnboardingHostImpl {
             guard !Task.isCancelled, !isClosingForExit else { return }
         }
 
+        // Stage sidebar sibling rows only after `webapp` finishes booting its chat, browser, and PTY panes.
+        let apiStarted = startQuietOptimisticWorkspace(name: "checkout-api", storeKey: "checkout-api", withAgentChat: true, opensNewTabPage: false, belowWorkspaceID: showcaseID)
+        apiConfirmTask = apiStarted.confirmTask
+        let docsStarted = startQuietOptimisticWorkspace(name: "docs-site", storeKey: "docs-site", withAgentChat: false, opensNewTabPage: true, belowWorkspaceID: apiStarted.id)
+        docsConfirmTask = docsStarted.confirmTask
+        applyTourSidebarFilter()
+
         splashSetSidebarVisible(true, animated: false)
         await OnboardingClock.pause(milliseconds: 20)
         guard !Task.isCancelled, !isClosingForExit else { return }
         splashPreStaged = true
         logPrep("allReady")
-        pendingWarmupWorkspaces = (apiID: apiID, docsID: docsID)
+        flushPrepLog()
+        pendingWarmupWorkspaces = (apiID: apiStarted.id, docsID: docsStarted.id)
     }
 
     public func startPostSplashBackgroundWarmup() {

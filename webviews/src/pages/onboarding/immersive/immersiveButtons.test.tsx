@@ -132,7 +132,7 @@ async function expectSends(
 }
 
 describe("immersive onboarding buttons keep their look and behavior", () => {
-  test("no button takes ui/Button's look", async () => {
+  test("immersive chrome retains its bare buttons", async () => {
     for (const state of [
       payload(),
       payload({ stageIndex: 3 }),
@@ -142,7 +142,9 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     ]) {
       const { root, done } = await mount(state);
       expect(root.querySelectorAll("button").length).toBeGreaterThan(0);
-      for (const el of root.querySelectorAll("button")) expectRawLook(el);
+      for (const el of root.querySelectorAll("button")) {
+        if (!el.closest(".imm-agents")) expectRawLook(el);
+      }
       await done();
     }
   });
@@ -160,7 +162,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect([...root.querySelectorAll("button")].some((el) => el.textContent?.trim() === "Dev")).toBe(false);
     await done();
 
-    // No Back button on Live Tour or Permissions (cannot go back into the interactive demo)
+    // Live Tour and Permissions (first post-tour stage) have no Back button. Import can go back to Permissions.
     const tour = await mount(payload({ surface: "tourTop", stageIndex: 1, beat: 2 }));
     expect(tour.root.querySelector(".imm-back-btn")).toBeNull();
     expect(tour.root.querySelector(".imm-dev-bar")).toBeNull();
@@ -168,6 +170,9 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     const perms = await mount(payload({ stageIndex: 3 }));
     expect(perms.root.querySelector(".imm-back-btn")).toBeNull();
     await perms.done();
+    const imp = await mount(payload({ stageIndex: 4 }));
+    expect(imp.root.querySelector(".imm-back-btn") !== null).toBe(true);
+    await imp.done();
   });
 
   test("step dots", async () => {
@@ -248,10 +253,8 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await beat4Ready.done();
   });
 
-  test("agents: Install, Sign In, Launch at Login and Next", async () => {
+  test("agents: Launch at Login and Next", async () => {
     const { root, sent, done } = await mount(payload());
-    await expectSends(sent, button(root, "imm-subtle-capsule", "Sign In"), "agentSignIn", { id: "claude" });
-    await expectSends(sent, button(root, "imm-subtle-capsule", "Install"), "agentInstall", { id: "codex" });
     const launch = root.querySelector<HTMLButtonElement>("button.imm-switch")!;
     expectRawLook(launch);
     expect(launch.getAttribute("role")).toBe("switch");
@@ -328,6 +331,18 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(bottom.tabIndex).toBe(-1);
     expect(bottom.getAttribute("aria-hidden")).toBe("true");
     await done();
+  });
+
+  test("the window controls minimize or skip the tour", async () => {
+    const { root, sent, done } = await mount(payload({ stageIndex: 0, stage: "splash" }));
+    try {
+      await expectSends(sent, root.querySelector<HTMLButtonElement>(".imm-theater-light-min")!, "minimizeTheater");
+      await expectSends(sent, root.querySelector<HTMLButtonElement>(".imm-theater-light-close")!, "finish", {
+        completed: false,
+      });
+    } finally {
+      await done();
+    }
   });
 
   test("splash: Get Started renders without any scrubber or Dev controls", async () => {

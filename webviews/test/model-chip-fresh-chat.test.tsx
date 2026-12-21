@@ -83,7 +83,7 @@ async function mountChat(harness: string, summary: Record<string, unknown> = {})
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { newTabStart, useNewTabChipModel } = await import("../src/agent-session/acpmux/newtab/chipDefaults");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((entry) => ({

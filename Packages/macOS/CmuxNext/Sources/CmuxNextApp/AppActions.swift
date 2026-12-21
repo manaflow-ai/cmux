@@ -84,7 +84,6 @@ enum AppActions {
         ScreenshotHandlers.bind(into: registry, context: context); laps.lap("ScreenshotHandlers.bind")
         DevToolsHandlers.bind(into: registry, context: context); laps.lap("DevToolsHandlers.bind")
         context.services.keyRouter.keyModes.bind(into: registry); laps.lap("context.services.keyRouter.keyModes.bind")
-        ChiefUsagePageTab.bind(into: registry, context: context); laps.lap("ChiefUsagePageTab.bind")
         ChiefViewsPageTab.bind(into: registry, context: context); laps.lap("ChiefViewsPageTab.bind")
         PhoneHandlers.bind(into: registry, context: context); laps.lap("PhoneHandlers.bind")
         BrowserHitHandlers.bind(into: registry, context: context); laps.lap("BrowserHitHandlers.bind")
@@ -210,8 +209,17 @@ enum AppActions {
         registry.bind("quitEndSessions") { services.quit.requestQuit(.explicit(.endKeepLayout)) }
         registry.bind("quitEndEverything") { services.quit.requestQuit(.explicit(.endEverything)) }
         // action-wait-allow: a window opens only once the daemon reports its first workspace (as New Window always did); the new space is created there first.
-        registry.bind("newWindow", invoke: { RoomHandlers.newWindow($0, AppActionContext(services: services)) })
-        registry.bind("newIncognitoWindow") { services.windows.newIncognitoWindow() }
+        registry.bind("newWindow", invoke: { invocation in
+            if ChromeBrowserPolicy.incognitoMode(services.settings?.managedPolicy ?? [:]) == .forced {
+                services.windows.newIncognitoWindow()
+            } else {
+                RoomHandlers.newWindow(invocation, AppActionContext(services: services))
+            }
+        })
+        registry.bind("newIncognitoWindow", unavailable: {
+            ChromeBrowserPolicy.incognitoMode(services.settings?.managedPolicy ?? [:]) == .disabled
+                ? "Incognito mode is disabled by your organization." : nil
+        }) { _ in services.windows.newIncognitoWindow() }
         registry.bind("closeWindow", isEnabled: { services.windows.active != nil }) {
             services.windows.active?.window?.closeWithoutButtonFlash()
         }

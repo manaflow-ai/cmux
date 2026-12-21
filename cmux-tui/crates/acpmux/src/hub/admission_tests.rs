@@ -501,29 +501,37 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
 /// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
 #[test]
 fn only_the_saturated_refusal_waits_for_a_slot() {
-    let over = OverCap { live: 32, max: 16, machine: "m".into(), ..Default::default() };
-    let held = saturated_refusal(&over, "saturated:cpu", None, false);
+    let held =
+        saturated_refusal(32, "a claude session costs 3.00 cores", "saturated:cpu", None, false);
     assert!(is_slot_refusal(&held));
     let note = slot_note(&held);
     assert_eq!(note["queued"], json!(true));
     assert_eq!(note["live"], json!(32));
-    assert_eq!(note["maxLanes"], json!(16));
+    assert_eq!(note["cost"], json!("a claude session costs 3.00 cores"));
     assert!(!is_slot_refusal(&RpcError::internal("x".to_string())));
 }
 
-/// The refusal names the host, its count, why it is saturated and where to start instead.
+/// The refusal names the host, why it is saturated, what the session costs against the room and
+/// where to start instead; no cap.
 #[test]
 fn the_saturated_refusal_names_the_next_step() {
-    let over = OverCap { live: 64, max: 4, machine: "m".into(), source: "/r.json".into() };
     for (peer, scaling, want) in [
         (Some("peer-3"), false, "acpmux new --machine peer-3"),
         (None, true, "a machine is being added"),
         (None, false, "no connected host has room"),
     ] {
-        let e = saturated_refusal(&over, "saturated: load1 148 >= 8", peer, scaling);
+        let e = saturated_refusal(
+            64,
+            "a claude session costs 3.00 cores",
+            "saturated:cpu",
+            peer,
+            scaling,
+        );
         let text = e.message.clone();
-        assert!(text.contains("64 live sessions, past its cap of 4"), "{text}");
-        assert!(text.contains("saturated: load1 148 >= 8"), "{text}");
+        assert!(text.contains("saturated:cpu"), "{text}");
+        assert!(text.contains("a claude session costs 3.00 cores"), "{text}");
+        assert!(text.contains("64 live sessions"), "{text}");
+        assert!(!text.contains("cap of"), "{text}");
         assert!(text.contains(want), "{text}");
         assert!(text.contains("--force-admit"), "{text}");
         let data = e.data.clone().unwrap();
@@ -554,4 +562,91 @@ fn an_idle_session_whose_lane_failed_holds_no_lane() {
         "lastTurn": {"endedAt": 8, "status": "failed"}});
     assert!(!lane_failed(&asking));
     assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&asking)));
+}
+
+/// Admission counts real load, not every resident harness (`residency::parked`): a chat done for
+/// hours, or waiting hours on a person's answer, takes no lane, as a hibernated one takes none; a
+/// chat used lately, one with a turn running, or one with something queued still does. Before,
+/// One Mac refused every new session with 41 counted against a cap of 16, most of them done
+/// for 7 to 20 hours and one waiting on a permission for 77 hours (2026-12-12).
+#[tokio::test]
+async fn a_chat_done_or_waiting_for_hours_does_not_count_toward_the_cap() {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let chat = || async {
+        let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+        hub.new_session(req).await.unwrap()
+    };
+    let (fresh, done, asking, asked_now) = (chat().await, chat().await, chat().await, chat().await);
+    let now = crate::store::now_ms();
+    let hours_ago = now - 3 * 3_600_000;
+    for (s, ended) in
+        [(&fresh, now), (&done, hours_ago), (&asking, hours_ago), (&asked_now, hours_ago)]
+    {
+        hub.set_status(s, NotWaiting::Ready);
+        s.edit_meta_for_test(|m| {
+            m.last_turn = Some(json!({"endedAt": ended, "status": "completed"}));
+        });
+    }
+    // Waiting on the person's answer: one for hours, one since now.
+    for (s, since) in [(&asking, hours_ago), (&asked_now, now)] {
+        s.meta.lock().unwrap().status = SessionStatus::Waiting;
+        s.input_since.store(since, Ordering::SeqCst);
+    }
+    let none = std::collections::HashSet::new();
+    assert_eq!(
+        hub.live_sessions(&[], &none).0,
+        2,
+        "the chat used now and the one asked now; never the one done for hours or waiting for hours"
+    );
+    hub.shutdown_all().await;
+}
+
+/// An agent host (max_lanes 12, max_cpu_fraction 0.5) ran 23 live lanes on 2026-12-16 with its swap
+/// nearly full: a start straight to the daemon met no cap. At or past the cap a create is held
+/// unless the host measures as not slowing down, as cmux-infra's `lane_admission.cap_lifted`.
+#[test]
+fn a_create_past_the_lane_cap_is_held_unless_the_host_is_not_slowing() {
+    let lanes = json!({"max_lanes": 12, "max_cpu_fraction": 0.5});
+    let health = |load: f64| json!({"pressure": {"load1": load, "cores": 15.0}});
+    // load 12 on 15 cores is 0.8 a core, over its 0.5: held.
+    let why = cap::held_why(Some(&lanes), &health(12.0), false, true);
+    assert!(why.as_deref().is_some_and(|w| w.contains("0.80 a core")), "{why:?}");
+    // quiet (load 3 on 15 cores), not saturated, room for one more: the cap lifts.
+    assert_eq!(cap::held_why(Some(&lanes), &health(3.0), false, true), None);
+    // saturated, or no room for one more, or load unread: held.
+    assert!(cap::held_why(Some(&lanes), &health(3.0), true, true).is_some());
+    assert!(cap::held_why(Some(&lanes), &health(3.0), false, false).is_some());
+    assert!(cap::held_why(Some(&lanes), &json!({}), false, true).is_some());
+    // no declared fraction: the slowing line is 2 a core.
+    assert_eq!(cap::held_why(None, &health(25.0), false, true), None);
+    assert!(cap::held_why(None, &health(30.0), false, true).is_some());
+}
+
+/// The cap's hold is on for every registry machine; its own `hold_saturated: false` or env `0`
+/// turns it off. Its refusal waits in the slot queue like the saturated hold's.
+#[test]
+fn the_lane_cap_hold_is_on_and_its_refusal_waits_for_a_slot() {
+    let none = |_: &str| None;
+    let env0 = |k: &str| (k == SATURATED_HOLD_ENV).then(|| "0".to_owned());
+    let reg = json!({"machines": {
+        "lane-host": {"lanes": {"max_lanes": 12}},
+        "quiet": {"lanes": {"max_lanes": 12, "hold_saturated": false}}
+    }});
+    assert!(cap::hold_on(Some(&reg), Some("lane-host"), none));
+    assert!(!cap::hold_on(Some(&reg), Some("quiet"), none));
+    assert!(!cap::hold_on(Some(&reg), Some("lane-host"), env0));
+    let held = cap::refusal(23, 12, "its load is 0.80 a core, at or over 0.5", None, false);
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert_eq!(note["maxLanes"], json!(12));
+    assert!(note["warning"].as_str().unwrap().contains("lane cap"), "{note}");
 }

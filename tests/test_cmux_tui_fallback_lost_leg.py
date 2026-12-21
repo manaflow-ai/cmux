@@ -9,8 +9,8 @@ no Linux build had failed.
 
 This runs the plan step itself with a fake `gh` (the GitHub API answers come from fixtures and the
 step's own --jq filters run through jq). A missing Linux target whose leg ended cancelled, or failed
-with no failed step (a lost runner), plans the fallback; one whose leg failed in a step, or that the
-jobs read cannot place, still refuses.
+with no failed step (a lost runner), or failed in a step while the warm compile check passed, plans the
+fallback; one whose leg failed in a step otherwise, or that the jobs read cannot place, still refuses.
 """
 
 from __future__ import annotations
@@ -26,6 +26,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
@@ -69,7 +76,7 @@ sys.exit(done.returncode)
 
 
 def plan_step() -> dict:
-    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    document = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
     steps = [s for s in document["jobs"]["darwin-fallback-plan"]["steps"] if s.get("id") == "plan"]
     assert len(steps) == 1, "darwin-fallback-plan has one step with id plan"
     return steps[0]
@@ -198,6 +205,25 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
         self.assertEqual(values.get("recovered"), "false")
         self.assertIn("the x86_64-unknown-linux-musl build failed too", out)
 
+    def test_a_failed_linux_leg_beside_a_green_compile_check_still_plans_the_fallback(self) -> None:
+        # COMPILE_GREEN_KEEPS_THE_FALLBACK, run 49127343945: the aarch64 musl leg lost its warm target to a
+        # host disk cleaner mid-build, the aarch64 macOS leg had handed off, and the plan refused both.
+        check = "warm compile check beside the build legs"
+        jobs = [
+            leg("x86_64-unknown-linux-musl", "success"),
+            leg("aarch64-unknown-linux-musl", "failure", "Build cmux-tui (Linux cross)"),
+            leg("aarch64-apple-darwin", "failure", "Checkout caller or requested ref", job_id=7),
+        ]
+        values, out, _ = self.run_plan(["x86_64-unknown-linux-musl"], jobs + [{"name": check, "conclusion": "success", "steps": []}])
+        self.assertEqual(values.get("target_set"), "macos-arm64", out)
+        self.assertIn("warm compile check passed", out)
+        self.assertNotIn("build failed too", out)
+        # A red, running or missing compile check refuses as before.
+        for conclusion in ("failure", None):
+            values, out, _ = self.run_plan(["x86_64-unknown-linux-musl"], jobs + [{"name": check, "conclusion": conclusion, "steps": []}])
+            self.assertEqual(values.get("target_set"), "", f"{conclusion}: {out}")
+            self.assertIn("the aarch64-unknown-linux-musl build failed too", out)
+
     def test_one_lost_leg_does_not_excuse_another_that_failed(self) -> None:
         values, out, _ = self.run_plan([], [
             leg("x86_64-unknown-linux-musl", "cancelled"),
@@ -321,7 +347,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
         self.assertEqual(values.get("builder"), "mac", out)
 
     def test_the_fallback_build_takes_the_plans_builder(self) -> None:
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         call = document["jobs"]["build-darwin-fallback"]["with"]
         self.assertEqual(call["darwin_builder"], "${{ needs.darwin-fallback-plan.outputs.builder }}")
         self.assertEqual(call["linux_runner"], "cmux-linux")
@@ -332,7 +358,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
     def test_the_plan_reads_this_attempts_jobs(self) -> None:
         step = plan_step()
         self.assertEqual(step["env"].get("RUN_ATTEMPT"), "${{ github.run_attempt }}")
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(document["jobs"]["darwin-fallback-plan"]["permissions"].get("actions"), "read")
 
     def test_rc_x86_64_only_plans_intel_fallback_without_linux_or_arm64_artifacts(self) -> None:

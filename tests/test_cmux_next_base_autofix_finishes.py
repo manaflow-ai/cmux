@@ -27,6 +27,12 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -37,7 +43,7 @@ import workflow_jobs  # noqa: E402
 from cmux_next_step_text import inline_steps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
+DOC = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
 PUSH_SCRIPT = ROOT / "scripts/cmux-next/base-autofix-push.sh"
 SETTINGS = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Settings.swift"
 EXPORT = "schemas/settings/settings-schema.json"
@@ -460,7 +466,17 @@ class BaseAutofixFinishes(unittest.TestCase):
         # window (one Linux read, cmux#49308), never the Mac exports.
         job = DOC["jobs"]["target-graph"]
         # The push preflight is one API read on a JIT Linux runner (2026-11-27), never the Mac job.
-        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"]))
+        # The Swift package dump (cmux#77922) is a Docker job on Linux that holds no secret, never the Mac job.
+        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"],
+                                                   ["window", "push-preflight", "package-dump"]))
+        if "package-dump" in (job.get("needs") or []):
+            dump = DOC["jobs"]["package-dump"]
+            self.assertEqual(dump.get("needs"), ["window"])
+            dump_cells = workflow_jobs.runs_on_cells(dump)
+            self.assertTrue(dump_cells)
+            for runner in dump_cells:
+                self.assertNotIn("macos", runner)
+                self.assertNotIn("mac-", runner)
         cells = workflow_jobs.runs_on_cells(job)
         self.assertIsNotNone(cells, "target-graph runs-on reads a matrix value nothing resolves")
         self.assertTrue(cells)
@@ -772,7 +788,7 @@ class ObjcProbeFlag(unittest.TestCase):
 
 def workflow_docs():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        yield path.name, yaml.safe_load(path.read_text())
+        yield path.name, _safe_load_yaml(path.read_text())
 
 
 def pushes_the_branch(step: dict) -> bool:
@@ -837,7 +853,7 @@ class BotPushesStartWorkflows(unittest.TestCase):
                 self.assertTrue(message.startswith(SELF_COMMIT_PREFIXES), message)
 
 
-DOC_NEXT = yaml.safe_load(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
+DOC_NEXT = _safe_load_yaml(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
 
 if __name__ == "__main__":
     unittest.main()

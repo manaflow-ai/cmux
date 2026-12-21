@@ -83,7 +83,6 @@
     "linux_owned_small": {
       "why": "Kept in the maintainers' notes.",
       "members": [
-        "glaeda-linux-arm64",
         "blacksmith-2vcpu-ubuntu-2404",
         "cmux-linux-2vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
@@ -383,7 +382,7 @@
     },
     "cmux-next.yml#cmux-scheme-compile": "apple-app-build",
     "cmux-next.yml#daemon-test": "apple-swift-tests",
-    "cmux-next.yml#dev-landing-compile": "apple-app-build",
+    "cmux-next-dev-landing.yml#dev-landing-compile": "apple-app-build",
     "cmux-next.yml#fast-tier": "apple-app-build",
     "cmux-next.yml#generated-files": "apple-app-build",
     "cmux-next.yml#release-compile": "apple-app-build",
@@ -409,6 +408,10 @@
     },
     "cmux-vnc.yml#swift-test": {
       "class": "apple-swift-tests",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "fleet-compile-check.yml#compile-check": {
+      "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "ios-app-store.yml#upload-and-validate": {
@@ -607,10 +610,6 @@
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "stable-next.yml#perf-budgets-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "stable-next.yml#sign": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
@@ -653,6 +652,9 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#build-live-code-variant": {
+      "class": "apple-app-build"
+    },
+    "nightly.yml#prepare-live-code-variant": {
       "class": "apple-app-build"
     },
     "nightly.yml#sign-live-code-variant": {
@@ -726,10 +728,15 @@
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
+    "nightly.yml#nightly-next-deltas-prebuild": "apple-app-build",
+    "nightly.yml#nightly-next-deltas-publish": "portable-checks",
     "nightly.yml#nightly-next-deltas": {
       "class": "apple-signing-release"
     },
     "nightly.yml#published-build": {
+      "class": "portable-checks"
+    },
+    "nightly.yml#nightly-shipping-summary": {
       "class": "portable-checks"
     },
     "pr-pipeline.yml#ios-macos": {
@@ -1028,15 +1035,6 @@
             0.82
           ]
         },
-        "pending": "Kept in the maintainers' notes."
-      },
-      "ci-web.yml#webviews-typecheck": {
-        "routes": [
-          16,
-          32
-        ],
-        "target": 4,
-        "measured": {},
         "pending": "Kept in the maintainers' notes."
       },
       "cmux-actions.yml#check": {

@@ -38,6 +38,26 @@ impl Hub {
         only: Option<&str>,
         from: Option<(u64, &QueueCarry)>,
     ) -> Option<QueueCarry> {
+        self.restore_queue_inner(session, only, from, true)
+    }
+
+    /// Pure read-only fold for turn-end restore-point advancement (`restore_point.rs`): computes
+    /// `QueueCarry` when the log past `from` ended quiet without mutating live session state.
+    pub(in crate::hub) fn fold_quiet_queue_carry(
+        &self,
+        session: &Arc<Session>,
+        from: Option<(u64, &QueueCarry)>,
+    ) -> Option<QueueCarry> {
+        self.restore_queue_inner(session, None, from, false)
+    }
+
+    fn restore_queue_inner(
+        &self,
+        session: &Arc<Session>,
+        only: Option<&str>,
+        from: Option<(u64, &QueueCarry)>,
+        commit: bool,
+    ) -> Option<QueueCarry> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
             // A closed chat restores no queue, so what its point carries is none: it waits for
             // nothing and holds nothing (the point is then saved at the first load, and the
@@ -272,7 +292,7 @@ impl Hub {
         } else {
             Vec::new()
         };
-        if only.is_none() {
+        if commit && only.is_none() {
             if scanned.is_ok() {
                 self.restore_git_branch(session, branch);
             }
@@ -288,9 +308,11 @@ impl Hub {
         if scanned.is_ok() && only.is_none() {
             let left = direct.finish();
             quiet &= left.is_empty();
-            for e in self.requeue_unstarted(session, left) {
-                order.prioritize_restart(e.msg.get("promptId").unwrap_or(&Value::Null));
-                waiting.push(e);
+            if commit {
+                for e in self.requeue_unstarted(session, left) {
+                    order.prioritize_restart(e.msg.get("promptId").unwrap_or(&Value::Null));
+                    waiting.push(e);
+                }
             }
         }
         // An inbox digest whose turn never started gives its messages back in its place.
@@ -298,7 +320,7 @@ impl Hub {
             unstarted.key(Some(&json!(id)), order).unwrap_or_else(|| order.key(Some(&json!(id))))
         });
         let mut waiting = waiting.into_records();
-        if scanned.is_err() || waiting.is_empty() {
+        if !commit || scanned.is_err() || waiting.is_empty() {
             return (quiet && waiting.is_empty()).then(|| QueueCarry {
                 git_branch: carry_branch,
                 held: held.into_iter().collect(),
@@ -387,7 +409,7 @@ impl Hub {
             // none, as before.
             let since = e.msg.get(EDITED_AT).and_then(Value::as_u64).unwrap_or(e.at);
             let device = self.restored_phone(&e.msg, control, since);
-            queue.push(QueuedPrompt {
+            let mut recovered = QueuedPrompt {
                 prompt_id: prompt_id.clone(),
                 turn_id,
                 client: field("client"),
@@ -427,7 +449,24 @@ impl Hub {
                 sent_now: false,
                 joined: Arc::new(StdMutex::new(None)),
                 requeued: e.msg.get("requeued") == Some(&Value::Bool(true)),
-            });
+            };
+            // A Stop can land after the journal scan and before a refused
+            // agent steer rejoins the live queue. Recheck under the queue
+            // lock shared with hold_agent_messages and persist the hold.
+            if only.is_some()
+                && !recovered.held
+                && recovered.goes_in_by_itself()
+                && session.stop_hold.load(Ordering::SeqCst) != 0
+            {
+                recovered.held = true;
+                self.append(
+                    session,
+                    "mux",
+                    "queue_paused",
+                    json!({"held":[prompt_id],"reason":"stop"}),
+                );
+            }
+            queue.push(recovered);
             restored_any = true;
             session.queued.fetch_add(1, Ordering::SeqCst);
             ledger.push_back((prompt_id, Arc::new(tokio::sync::watch::channel(None).0)));

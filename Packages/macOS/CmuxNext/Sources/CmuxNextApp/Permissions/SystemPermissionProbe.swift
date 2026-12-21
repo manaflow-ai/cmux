@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import CmuxNextAgentPermissions
 import CmuxNextCompat
 import CmuxNextOnboarding
@@ -8,8 +7,8 @@ import Foundation
 /// The App's TCC reads for agent permission requests. It never prompts:
 /// the helper's grants come from Computer Use Setup (`permissions_status`
 /// in the helper), Full Disk Access from opening the TCC database for
-/// reading, camera and microphone from `AVCaptureDevice`, automation from
-/// `AEDeterminePermissionToAutomateTarget` without asking.
+/// reading, the rest from ``SystemPermissionAccess/status(_:target:)``
+/// (`AVCaptureDevice`, automation without asking, TCC's Files & Folders preflight).
 ///
 /// Changes: the app becoming active (the person comes back from System
 /// Settings), macOS's Accessibility trust notification, and each change of
@@ -38,15 +37,8 @@ final class SystemPermissionProbe: PermissionProbe {
             // The helper's own Bluetooth grant, unknown until a helper that probes it answers.
             guard setup.phase == .ready, let granted = setup.permissions.bluetooth else { return .unknown }
             return granted ? .granted : .denied
-        case .fullDiskAccess:
-            return await SystemPermissionAccess().fullDiskAccess()
-        case .camera:
-            return SystemPermissionAccess().capture(AVCaptureDevice.authorizationStatus(for: .video))
-        case .microphone:
-            return SystemPermissionAccess().capture(AVCaptureDevice.authorizationStatus(for: .audio))
-        case .automation:
-            guard let target else { return .unknown }
-            return await SystemPermissionAccess().automation(of: target, ask: false)
+        case .fullDiskAccess, .camera, .microphone, .automation, .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
+            return await SystemPermissionAccess().status(kind, target: target)
         }
     }
 

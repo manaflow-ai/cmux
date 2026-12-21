@@ -11,11 +11,15 @@ fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 #[test]
-fn claude_gets_agents_md_when_the_folder_has_no_claude_md() {
+fn claude_skips_agents_md_natively_and_falls_back_to_other_files() {
+    // Claude Code reads AGENTS.md natively when no CLAUDE.md exists (claude-md-or-agents-md),
+    // so acpmux must not inject a duplicate copy.
     let dir = folder(&[("AGENTS.md", "codeword KESTREL"), (".codex/config.toml", "")]);
+    assert!(part("claude", dir.path()).is_none());
+    let dir = folder(&[("GEMINI.md", "codeword KESTREL")]);
     let got = part("claude", dir.path()).unwrap();
     assert_eq!(got.source, SOURCE);
-    assert_eq!(got.label, "Folder instructions (AGENTS.md)");
+    assert_eq!(got.label, "Folder instructions (GEMINI.md)");
     assert!(got.text.unwrap().contains("codeword KESTREL"));
 }
 
@@ -67,10 +71,10 @@ fn codex_and_gemini_get_another_harness_file() {
 
 #[test]
 fn agents_md_wins_over_the_others_and_an_empty_folder_gets_nothing() {
-    let dir = folder(&[("GEMINI.md", "g"), ("AGENTS.md", "a")]);
-    assert_eq!(part("claude", dir.path()).unwrap().label, "Folder instructions (AGENTS.md)");
+    let dir = folder(&[("CLAUDE.md", "c"), ("AGENTS.md", "a")]);
+    assert_eq!(part("gemini", dir.path()).unwrap().label, "Folder instructions (AGENTS.md)");
     assert!(part("claude", folder(&[]).path()).is_none());
-    assert!(part("claude", folder(&[("AGENTS.md", "  \n")]).path()).is_none());
+    assert!(part("claude", folder(&[("GEMINI.md", "  \n")]).path()).is_none());
 }
 
 #[cfg(unix)]
@@ -78,14 +82,14 @@ fn agents_md_wins_over_the_others_and_an_empty_folder_gets_nothing() {
 fn a_link_is_never_followed() {
     let outside = folder(&[("secret.md", "outside")]);
     let dir = folder(&[]);
-    std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.path().join("AGENTS.md"))
+    std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.path().join("GEMINI.md"))
         .unwrap();
     assert!(part("claude", dir.path()).is_none());
 }
 
 #[test]
-fn a_claude_sessions_first_turn_carries_the_folders_agents_md_once_captured() {
-    let dir = folder(&[("AGENTS.md", "codeword KESTREL")]);
+fn a_claude_sessions_first_turn_carries_the_folders_fallback_once_captured() {
+    let dir = folder(&[("GEMINI.md", "codeword KESTREL")]);
     let meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
         "schema": "acpmux.session.v1", "id": "s", "name": "s", "harness": "claude",
         "cwd": dir.path(), "status": "idle", "createdAt": 0, "updatedAt": 0,
@@ -94,7 +98,7 @@ fn a_claude_sessions_first_turn_carries_the_folders_agents_md_once_captured() {
     let parts =
         crate::context_inventory::snapshot_session(&meta, &crate::config::Config::default());
     // The file changing after the session began changes nothing it was given.
-    std::fs::write(dir.path().join("AGENTS.md"), "later").unwrap();
+    std::fs::write(dir.path().join("GEMINI.md"), "later").unwrap();
     let mut blocks = Vec::new();
     crate::context_inventory::append_snapshot(Some(&parts), &mut blocks);
     let text: Vec<&str> = blocks.iter().filter_map(|b| b["text"].as_str()).collect();
@@ -105,8 +109,8 @@ fn a_claude_sessions_first_turn_carries_the_folders_agents_md_once_captured() {
 
 #[test]
 fn a_native_fork_moved_elsewhere_says_the_old_folders_instructions_no_longer_apply() {
-    let from = folder(&[("AGENTS.md", "old words")]);
-    let to = folder(&[("AGENTS.md", "codeword OSPREY")]);
+    let from = folder(&[("GEMINI.md", "old words")]);
+    let to = folder(&[("GEMINI.md", "codeword OSPREY")]);
     let parts =
         moved(part("claude", from.path()).into_iter().collect(), "claude", to.path(), from.path());
     let text: Vec<&str> = parts.iter().filter_map(|p| p.text.as_deref()).collect();
@@ -134,21 +138,21 @@ fn a_linked_folder_on_the_way_is_never_followed() {
     assert!(part("claude", dir.path()).is_none());
     // A linked folder on the way to the harness's own file is not its own file either.
     let claude = folder(&[("CLAUDE.md", "c")]);
-    let dir = folder(&[("AGENTS.md", "a")]);
+    let dir = folder(&[("GEMINI.md", "g")]);
     std::os::unix::fs::symlink(claude.path(), dir.path().join(".claude")).unwrap();
-    assert_eq!(part("claude", dir.path()).unwrap().label, "Folder instructions (AGENTS.md)");
+    assert_eq!(part("claude", dir.path()).unwrap().label, "Folder instructions (GEMINI.md)");
 }
 
 #[test]
 fn an_empty_file_of_the_harnesses_own_still_counts_as_its_own() {
-    let dir = folder(&[("CLAUDE.md", ""), ("AGENTS.md", "a")]);
+    let dir = folder(&[("CLAUDE.md", ""), ("GEMINI.md", "g")]);
     assert!(part("claude", dir.path()).is_none());
 }
 
 #[test]
 fn a_huge_file_is_read_only_up_to_the_cap() {
     let dir = folder(&[]);
-    let file = std::fs::File::create(dir.path().join("AGENTS.md")).unwrap();
+    let file = std::fs::File::create(dir.path().join("GEMINI.md")).unwrap();
     file.set_len(1 << 30).unwrap();
     // A sparse 1 GiB file of zeros: read whole, the test would take a gigabyte.
     let got = part("claude", dir.path()).unwrap();
@@ -187,8 +191,40 @@ fn a_fork_into_another_folder_carries_that_folders_instructions() {
 #[test]
 fn a_long_file_is_cut_on_a_character_boundary() {
     let long = "é".repeat(MAX_BYTES);
-    let dir = folder(&[("AGENTS.md", &long)]);
+    let dir = folder(&[("GEMINI.md", &long)]);
     let text = part("claude", dir.path()).unwrap().text.unwrap();
-    assert!(text.contains("[cut: AGENTS.md is"));
+    assert!(text.contains("[cut: GEMINI.md is"));
     assert!(text.len() < long.len());
+}
+
+#[test]
+fn antigravity_skips_its_native_files_and_falls_back_to_claude_md() {
+    assert!(part("antigravity", folder(&[("GEMINI.md", "g")]).path()).is_none());
+    assert!(part("antigravity", folder(&[("AGENTS.md", "a")]).path()).is_none());
+    assert!(
+        part("antigravity", folder(&[("AGENTS.md", "a"), ("CLAUDE.md", "c")]).path()).is_none()
+    );
+    let got = part("antigravity", folder(&[("CLAUDE.md", "from claude")]).path());
+    assert_eq!(got.as_ref().map(|p| p.label.as_str()), Some("Folder instructions (CLAUDE.md)"));
+    assert!(
+        got.as_ref().and_then(|p| p.text.as_deref()).is_some_and(|t| t.contains("from claude"))
+    );
+    assert_eq!(learned_target("antigravity", folder(&[("AGENTS.md", "a")]).path()), "AGENTS.md");
+    assert_eq!(learned_target("antigravity", folder(&[("GEMINI.md", "g")]).path()), "GEMINI.md");
+    assert_eq!(learned_target("antigravity", folder(&[("CLAUDE.md", "c")]).path()), "CLAUDE.md");
+    assert_eq!(learned_target("antigravity", folder(&[]).path()), "GEMINI.md");
+}
+
+#[test]
+fn pi_uses_its_native_instructions_without_pasting_them_after_the_request() {
+    let chief = "one copy ".repeat(6000);
+    for name in ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.MD", "CLAUDE.MD"] {
+        let dir = folder(&[(name, &chief), ("GEMINI.md", "fallback")]);
+        assert!(part("pi", dir.path()).is_none(), "duplicated {name}");
+    }
+    let dir = folder(&[("GEMINI.md", "fallback")]);
+    assert!(part("pi", dir.path()).unwrap().text.unwrap().contains("fallback"));
+    let dir = folder(&[("AGENTS.md", "notes"), ("AGENTS.override.md", "private")]);
+    assert_eq!(learned_target("pi", dir.path()), "AGENTS.md");
+    assert_eq!(own_file("pi"), "AGENTS.md");
 }

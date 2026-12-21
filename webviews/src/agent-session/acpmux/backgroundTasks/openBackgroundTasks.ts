@@ -1,7 +1,7 @@
-// How a background command's row elsewhere (Session Info's Background tasks list) opens it rendered:
-// the chat's Background tasks panel (BackgroundTasksPanel.tsx), on that command's card, open, with
-// its command and its output, instead of a bare terminal tab (Leo, 2026-11-07: "only showing the
-// terminal thing, I don't think is very useful"). Open in terminal stays inside the card.
+// How a background command's row (the composer hat, Session Info, summary card, or transcript) opens
+// it rendered: the chat's Background tasks panel (BackgroundTasksPanel.tsx), directly in that
+// command's Background Task Output view (BackgroundTaskOutputView.tsx), instead of spawning bare
+// terminal tabs. Explicit "Open in terminal" stays inside the output view.
 //
 // The panel is usually another page: the chat's Background tasks tab on its right (backgroundPane.ts),
 // which the app only opens or focuses and tells nothing more. So the command to open travels as a
@@ -10,14 +10,25 @@
 // the `storage` event (a tab already open); the page that asked hears it at once (a panel kept in its
 // own column). A request is stamped with its time: one older than `FOCUS_FRESH_MS` when a panel
 // first draws is history (a panel opened later from the ⋯ menu), never acted on.
-import { createContext, useSyncExternalStore } from "react";
+import { createContext, useEffect, useSyncExternalStore } from "react";
 
-/// Opens the panel on the command its tool call `toolCallId` started. App.tsx provides it; unset (the
-/// gallery, Quick Chat), a row opens what it opened before.
-export const OpenBackgroundTasks = createContext<((toolCallId: string) => void) | undefined>(undefined);
+/// What identifies a background command to open in the Background Task Output view: a tool call id,
+/// or a structured target carrying toolCallId, processId, and/or task id so daemon-owned or
+/// transcript-less commands focus cleanly too.
+export type BackgroundTaskTarget = string | { toolCallId?: string; processId?: string; id?: string };
 
-/// A request to open the panel on one command: its chat, the call that started it, and when.
-export type BackgroundFocus = { sessionId: string; toolCallId: string; at: number };
+/// Opens the panel on the command identified by `target`. App.tsx provides it; unset (the gallery,
+/// Quick Chat), a row falls back to what it opened before.
+export const OpenBackgroundTasks = createContext<((target: BackgroundTaskTarget) => void) | undefined>(undefined);
+
+/// A request to open the panel on one command: its chat, its identifiers, and when.
+export type BackgroundFocus = {
+  sessionId: string;
+  toolCallId?: string;
+  processId?: string;
+  taskId?: string;
+  at: number;
+};
 
 /// How old a request may be when a panel first draws and still opens it: a just-opened tab loads
 /// within this.
@@ -26,13 +37,24 @@ export const FOCUS_FRESH_MS = 30_000;
 const KEY = "cmux.acpmux.backgroundFocus";
 const listeners = new Set<() => void>();
 
+const optionalString = (value: unknown) => (typeof value === "string" && value.length > 0 ? value : undefined);
+
 const parse = (raw: string | null | undefined): BackgroundFocus | undefined => {
   if (!raw) return undefined;
   try {
     const value = JSON.parse(raw) as Partial<BackgroundFocus>;
-    return typeof value.sessionId === "string" && typeof value.toolCallId === "string" && typeof value.at === "number"
-      ? { sessionId: value.sessionId, toolCallId: value.toolCallId, at: value.at }
-      : undefined;
+    if (typeof value.sessionId !== "string" || typeof value.at !== "number") return undefined;
+    const toolCallId = optionalString(value.toolCallId);
+    const processId = optionalString(value.processId);
+    const taskId = optionalString(value.taskId);
+    if (!toolCallId && !processId && !taskId) return undefined;
+    return {
+      sessionId: value.sessionId,
+      ...(toolCallId ? { toolCallId } : {}),
+      ...(processId ? { processId } : {}),
+      ...(taskId ? { taskId } : {}),
+      at: value.at,
+    };
   } catch {
     return undefined;
   }
@@ -52,38 +74,95 @@ const notify = () => {
   for (const listener of listeners) listener();
 };
 
-/// Asks the chat's panel, in this page or another, to open on `toolCallId`'s command.
-export function requestBackgroundFocus(sessionId: string, toolCallId: string, at = Date.now()) {
+/// Whether a background task matches a focus request (by tool call id, process id, or task id).
+export function matchesBackgroundFocus(
+  task: { id: string; toolCallId?: string; processId?: string },
+  focus: Pick<BackgroundFocus, "toolCallId" | "processId" | "taskId"> | undefined,
+): boolean {
+  if (!focus) return false;
+  if (focus.toolCallId && task.toolCallId === focus.toolCallId) return true;
+  if (focus.processId && (task.processId === focus.processId || task.id === focus.processId)) return true;
+  if (focus.taskId && (task.id === focus.taskId || task.processId === focus.taskId || task.toolCallId === focus.taskId))
+    return true;
+  return false;
+}
+
+/// Asks the chat's panel, in this page or another, to open on `target`'s command.
+export function requestBackgroundFocus(sessionId: string, target: BackgroundTaskTarget, at = Date.now()) {
+  const fields =
+    typeof target === "string"
+      ? { toolCallId: optionalString(target) }
+      : {
+          toolCallId: optionalString(target.toolCallId),
+          processId: optionalString(target.processId),
+          taskId: optionalString(target.id),
+        };
+  if (!fields.toolCallId && !fields.processId && !fields.taskId) return;
   // Two clicks in the same millisecond still read as two requests.
-  current = { sessionId, toolCallId, at: Math.max(at, (current?.at ?? 0) + 1) };
+  current = {
+    sessionId,
+    ...(fields.toolCallId ? { toolCallId: fields.toolCallId } : {}),
+    ...(fields.processId ? { processId: fields.processId } : {}),
+    ...(fields.taskId ? { taskId: fields.taskId } : {}),
+    at: Math.max(at, (current?.at ?? 0) + 1),
+  };
   try {
     globalThis.localStorage?.setItem(KEY, JSON.stringify(current));
   } catch {
-    // No storage: a panel in this page still hears it.
+    // Same-page listeners still hear it.
   }
   notify();
 }
 
-// Another page (Session Info in the chat's tab) asked: read it again. Heard only while a panel reads
-// requests (`subscribe`), so loading this module adds no listener.
-function onStorage(event: StorageEvent): void {
-  if (event.key !== KEY && event.key !== null) return;
-  current = stored();
-  notify();
+/// Pulls any newer focus request another page wrote to localStorage without dispatching a `storage`
+/// event (for example across separate WKWebViews or while a prewarmed spare was parked). Returns true
+/// when `current` advanced.
+function refreshFromStorage(): boolean {
+  const next = stored();
+  if (!next || (current && next.at <= current.at)) return false;
+  current = next;
+  return true;
 }
 
-/// The first reader adds the storage listener (and takes a request made while none was heard); the
-/// last one gone removes it.
+/// Re-reads the latest cross-page background command focus request and notifies mounted panels when
+/// another page wrote a newer request.
+export function syncBackgroundFocus(): BackgroundFocus | undefined {
+  if (refreshFromStorage()) notify();
+  return current;
+}
+
+const onStorage = (event: StorageEvent) => {
+  if (event.key !== KEY && event.key !== null) return;
+  const next = parse(event.newValue);
+  if (next && current && next.at <= current.at) return;
+  current = next;
+  notify();
+};
+
+const onWindowFocus = () => {
+  syncBackgroundFocus();
+};
+
+const onVisibilityChange = () => {
+  if (globalThis.document?.visibilityState === "visible") syncBackgroundFocus();
+};
+
 const subscribe = (listener: () => void) => {
-  if (listeners.size === 0 && typeof globalThis.addEventListener === "function") {
-    globalThis.addEventListener("storage", onStorage);
-    const asked = stored();
-    if (asked && asked.at > (current?.at ?? 0)) current = asked;
+  if (listeners.size === 0) {
+    globalThis.addEventListener?.("storage", onStorage);
+    globalThis.addEventListener?.("focus", onWindowFocus);
+    globalThis.document?.addEventListener?.("visibilitychange", onVisibilityChange);
   }
   listeners.add(listener);
+  // Sync with anything another tab wrote before this page subscribed.
+  refreshFromStorage();
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
+    if (listeners.size === 0) {
+      globalThis.removeEventListener?.("storage", onStorage);
+      globalThis.removeEventListener?.("focus", onWindowFocus);
+      globalThis.document?.removeEventListener?.("visibilitychange", onVisibilityChange);
+    }
   };
 };
 const snapshot = () => current;
@@ -91,6 +170,12 @@ const snapshot = () => current;
 /// The latest request for chat `sessionId`'s panel, if any. It changes only on a request, so the page
 /// draws again only then.
 export function useBackgroundFocus(sessionId: string | undefined): BackgroundFocus | undefined {
+  // Prewarmed spares subscribe while `sessionId` is undefined; re-check storage as soon as a panel
+  // binds to a session so a focus written before adoption takes effect on the first frame.
+  if (sessionId !== undefined) refreshFromStorage();
+  useEffect(() => {
+    if (sessionId !== undefined) syncBackgroundFocus();
+  }, [sessionId]);
   const focus = useSyncExternalStore(subscribe, snapshot, snapshot);
   return focus && focus.sessionId === sessionId ? focus : undefined;
 }

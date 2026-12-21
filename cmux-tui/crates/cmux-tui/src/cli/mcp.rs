@@ -1456,10 +1456,7 @@ impl<B: Backend> Server<B> {
             return Ok(self.call_slides(&arguments));
         }
         if name == render_tool::NAME {
-            return Ok(match render_tool::receipt(&arguments, &mut self.renders) {
-                Ok(receipt) => success(receipt, false),
-                Err(message) => tool_error(envelope(v2_tools::invalid(message), "not_run", None)),
-            });
+            return Ok(render_tool::handle(self, &arguments));
         }
         if let Some(tool) = settings_tools::find(name) {
             return Ok(tool.call(&self.backend, &arguments));
@@ -2047,11 +2044,7 @@ fn initialize(params: &Value, list_changed: bool, code_mode: bool) -> Value {
         "protocolVersion": acpmux::secret_mcp::protocol_version(params),
         "capabilities": {"tools": {"listChanged": list_changed}},
         "serverInfo": {"name": "cmux", "title": "cmux", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": format!(
-            "{} {}",
-            if code_mode { code_mode::INSTRUCTIONS } else { INSTRUCTIONS },
-            acpmux::agent_tools::ASKING_RULE,
-        ),
+        "instructions": if code_mode { code_mode::INSTRUCTIONS } else { INSTRUCTIONS },
     })
 }
 

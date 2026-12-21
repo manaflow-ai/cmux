@@ -11,6 +11,70 @@
 use super::*;
 
 impl Hub {
+    /// Checks cached harness auth on this destination during `_acpmux/transfer_preflight`.
+    /// Fails closed with `transfer.auth` when this machine is known to be signed out or expired
+    /// for the target harness — never copying OAuth tokens across machines. Unknown/unprobed
+    /// health stays non-blocking so offline or freshly-started daemons remain usable.
+    /// Enriches a `_acpmux/transfer_preflight` answer with destination auth verification
+    /// (failing closed on `SignedOut`/`Expired`, never copying OAuth tokens) and `envLacking`.
+    pub(in crate::hub) async fn preflight_check_env_and_auth(
+        &self,
+        manifest: &Value,
+        as_harness: Option<&str>,
+        answer: &mut Value,
+    ) -> Result<(), RpcError> {
+        if let Some(auth) = self.preflight_auth_check(manifest, as_harness)? {
+            answer.set("auth", json!(auth));
+        }
+        let lacking = self.env_lacking_here(manifest, as_harness).await;
+        if !lacking.is_empty() {
+            answer.set("envLacking", json!(lacking));
+        }
+        Ok(())
+    }
+
+    pub(in crate::hub) fn preflight_auth_check(
+        &self,
+        manifest: &Value,
+        as_harness: Option<&str>,
+    ) -> Result<Option<&'static str>, RpcError> {
+        use crate::harness_health::Auth;
+        let harness = as_harness
+            .or(manifest.pointer("/session/harness").and_then(Value::as_str))
+            .unwrap_or_default();
+        if harness.is_empty() {
+            return Ok(None);
+        }
+        let rows = self.health.rows();
+        let agent = crate::config::name_agent(harness);
+        let row = rows
+            .iter()
+            .find(|r| r.id == harness)
+            .or_else(|| rows.iter().find(|r| crate::config::name_agent(&r.id) == agent));
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        match row.auth {
+            Auth::SignedIn => Ok(Some("signedIn")),
+            Auth::SignedOut | Auth::Expired => {
+                let state = if row.auth == Auth::Expired { "expired" } else { "signed out" };
+                let hint = row
+                    .login
+                    .as_deref()
+                    .map(|cmd| format!("run `{cmd}` on that machine"))
+                    .unwrap_or_else(|| "sign in on that machine".to_owned());
+                Err(transfer_error(
+                    "auth",
+                    format!(
+                        "harness {:?} is {state} on this machine ({hint}; session move never copies OAuth tokens)",
+                        row.id
+                    ),
+                ))
+            }
+            Auth::Unknown => Ok(None),
+        }
+    }
+
     /// The names of `manifest.env` a start of the chat would lack here, under `as_harness` (the
     /// move's `--as`) or its own harness. Empty while off, with nothing asked, or for a harness
     /// this daemon cannot build a start for (the admission names that refusal).
@@ -55,7 +119,7 @@ impl Hub {
                 Err(_) => return Vec::new(),
             }
         };
-        let Ok(profile) = self.spawn_profile_for(&meta, &profile, &defaults.env).await else {
+        let Ok(profile) = self.read_profile_for(&meta, &profile, &defaults.env).await else {
             return Vec::new();
         };
         crate::session_manifest::env_lacking(&asked, &profile.env)

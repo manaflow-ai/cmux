@@ -29,6 +29,7 @@ Behaviour per prompt text:
   "work-gate: <p>" -> a plan step in progress and a running tool call, then as "gate:"
   "plan-json: <entries>" -> a plan update with the JSON list of entries, then "planned" and end_turn
   "wrap-up: <json>" -> a reply, then a completed mcp__acpmux__wrap_up call with <json> as its input
+  "env-sha256: NAME" -> "NAME=<sha256 of its value>", or "NAME=" when unset
   "steps"      -> a finished tool call every 150 ms until session/cancel (see FAKE_STEPS_IN)
   "work-for: S" -> a finished tool call each second for S seconds of wall clock, titled "tick N at
                  <unix ms>", then "worked S s" and end_turn; a session/cancel ends it cancelled
@@ -167,6 +168,7 @@ import hashlib
 import json
 import sys
 import os
+import json
 import threading
 import time
 
@@ -298,6 +300,29 @@ FAKE_USAGE_UPDATES = json.loads(os.environ["FAKE_USAGE_UPDATES"]) if os.environ.
 # `outputTokens`), so a client sees the running turn's tokens grow mid-turn, before its answer (the
 # live line's count, agentPane.display.liveLineTokens; hub_integration/turn_cost.rs).
 FAKE_CALL_USAGE = int(os.environ["FAKE_CALL_USAGE"]) if os.environ.get("FAKE_CALL_USAGE") else None
+# FAKE_STABLE_IDS=<seed>: a prompt's cmux message ids (msg_..., drawn at random by the daemon for each send) are
+# named by their order in the session, fixed for the seed, before anything reads or echoes the prompt. A look
+# (scripts/cmux-next/hot-verify.py fake_chat_state) runs its flow before and after the change in, and cmux#74932's
+# shots differed in the echoed ids alone (2026-12-14).
+STABLE_IDS = os.environ.get("FAKE_STABLE_IDS")
+stable_names: dict[str, dict[str, str]] = {}
+
+
+def stable_ids(sid, text):
+    """TEXT with each cmux message id renamed by its first appearance in session SID (FAKE_STABLE_IDS)."""
+    if not STABLE_IDS:
+        return text
+    import re
+
+    names = stable_names.setdefault(str(sid), {})
+
+    def rename(match):
+        found = match.group(0)
+        if found not in names:
+            names[found] = "msg_" + hashlib.sha256(f"{STABLE_IDS}:{len(names)}".encode()).hexdigest()[:32]
+        return names[found]
+
+    return re.sub(r"\bmsg_[0-9A-Za-z]{8,}\b", rename, text)
 
 
 def call_usage(sid, call):
@@ -445,7 +470,55 @@ def prompt_text(params):
     # Who wrote it (hub/prompt_attribution.rs): fixtures match the prompt, opt in to the marks.
     if os.environ.get("FAKE_ECHO_ATTRIBUTION") != "1":
         blocks = [unwrapped(b) for b in blocks if not is_attribution(b)]
-    return "".join(b.get("text", "") for b in blocks)
+    text = "".join(b.get("text", "") for b in blocks)
+    # A test of the delivery envelope itself must see it on the wire.
+    if os.environ.get("FAKE_ECHO_WRAPPERS") == "1":
+        return text
+    return unwrap_product_wrappers(text)
+
+
+def product_wrapper_markers():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_wrappers.json")
+    try:
+        with open(path) as f:
+            return tuple(json.load(f))
+    except (OSError, ValueError):
+        return ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
+                "[notice from ", "From another agent (")
+
+
+def unwrap_product_wrappers(text):
+    """Return fixture words after removing the product's delivery envelopes."""
+    markers = product_wrapper_markers()
+    starts = lambda marker: any(stripped.startswith(marker) for marker in markers if marker == marker)
+    for _ in range(8):
+        stripped = text.strip()
+        if starts("[cmux agent message"):
+            start = stripped.find("\n---\n")
+            end = stripped.find("\n--- end of message", start + 5)
+            if start >= 0 and end >= 0:
+                text = stripped[start + len("\n---\n"):end]
+                continue
+        if starts("<cross-session-message"):
+            start = stripped.find(">")
+            end = stripped.find("</cross-session-message>", start + 1)
+            if start >= 0 and end >= 0:
+                text = stripped[start + 1:end]
+                continue
+        if starts("From another agent ("):
+            text = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+            continue
+        if starts("[notice from ") or starts("[inbox]"):
+            text = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+            continue
+        if starts("[inbox digest]"):
+            lines = stripped.splitlines()
+            nested = next((i for i, line in enumerate(lines[1:], 1)
+                           if any(line.startswith(marker) for marker in markers)), None)
+            text = "\n".join(lines[nested:] if nested is not None else lines[1:])
+            continue
+        return text
+    return text
 
 
 def unwrapped(block):
@@ -545,6 +618,7 @@ def update(sid, upd):
 
 # FAKE_CODEX_STEER: the running turn's prompt ids per session.
 codex_turns = {}
+held_steering = {}
 
 
 def codex_prompt(rid, params):
@@ -559,6 +633,27 @@ def codex_prompt(rid, params):
             return
         codex_turns[sid] = [rid]
     update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "turn: " + text}})
+    if text in ("ordinary follow-up", "reject after stop"):
+        with lock:
+            codex_turns.pop(sid)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text == "external codex":
+        # An ordinary overlapping prompt cancels the original. Only the
+        # steering extension can add input without replacing the turn.
+        for _ in range(600):
+            with lock:
+                if rid not in codex_turns.get(sid, []):
+                    return
+                joined = len(codex_turns[sid]) > 1
+            if joined or sid in cancelled:
+                break
+            time.sleep(0.01)
+        with lock:
+            ids = codex_turns.pop(sid)
+        for request in ids:
+            send({"jsonrpc": "2.0", "id": request, "result": {"stopReason": "cancelled"}})
+        return
     # "codex-502-once: X" reports a terminal Codex stream failure with the HTTP
     # status nested in codexErrorInfo, then succeeds when acpmux resumes the turn.
     # The generic text is intentional: continuation must preserve the structured
@@ -857,7 +952,7 @@ def handle_prompt(rid, params):
     if os.environ.get("FAKE_RESET_CANCEL_ON_PROMPT") == "1":
         cancelled.discard(sid)
     blocks = params.get("prompt", [])
-    text = prompt_text(params)
+    text = stable_ids(sid, prompt_text(params))
     if os.environ.get("FAKE_REVIEW_CMUX") and text.startswith("Code review of "):
         answer_review_threads(text)
     if text.startswith("envs:"):
@@ -1857,6 +1952,15 @@ def handle_prompt(rid, params):
         os.replace(f"{out}.tmp", out)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "env-sha256: NAME" replies with the SHA-256 of that variable (empty when unset): a launch
+    # credential, whose value acpmux replaces with "[redacted]" in the agent's output.
+    if text.startswith("env-sha256:"):
+        name = text[len("env-sha256:"):].strip()
+        value = os.environ.get(name)
+        digest = hashlib.sha256(value.encode()).hexdigest() if value is not None else ""
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{name}={digest}"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "env: NAME" replies with that environment variable, for spawn-time checks.
     if text.startswith("env:"):
         name = text[4:].strip()
@@ -2346,6 +2450,14 @@ def handle_prompt(rid, params):
     # "work-for: S" is a task that takes S seconds of wall clock (RFD 0135's lid-close gate): one
     # finished tool call a second, each titled with the unix ms it ran at, so a reader can tell
     # whether the work went on through a window or stopped in it. A session/cancel ends it.
+    # An interactive render followed by work, for comparing the running and settled transcript.
+    if text.startswith("render-then-work:"):
+        page = """<title>Demo card</title><button onclick="this.textContent='Replayed'">Replay</button>"""
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "demo-render", "title": "mcp__cmux__render",
+                     "kind": "other", "status": "in_progress", "rawInput": {"html": page}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "demo-render", "status": "completed",
+                     "rawOutput": {"rendered": True}})
+        text = "work-for:" + text.split(":", 1)[1]
     if text.startswith("work-for:"):
         seconds = float(text.split(":", 1)[1].strip() or "0")
         deadline, n = time.monotonic() + seconds, 0
@@ -2870,6 +2982,20 @@ def main():
         if m == "session/new" and os.environ.get("FAKE_CWD_LOG"):
             with open(os.environ["FAKE_CWD_LOG"], "a") as log:
                 log.write(json.dumps({"process": os.getcwd(), "session": params.get("cwd")}) + "\n")
+        # FAKE_AWS_SDK_CHAIN=1: an agent with no provider picked that falls back to the AWS SDK's
+        # default chain at session/new (Hermes Agent's Bedrock detection): it runs the
+        # credential_process of the profile in AWS_CONFIG_FILE or ~/.aws/config, as botocore does.
+        if m == "session/new" and os.environ.get("FAKE_AWS_SDK_CHAIN") == "1":
+            import configparser, shlex, subprocess
+            path = os.environ.get("AWS_CONFIG_FILE") or os.path.expanduser("~/.aws/config")
+            parser = configparser.ConfigParser()
+            if os.path.isfile(path):
+                parser.read(path)
+            name = os.environ.get("AWS_PROFILE") or "default"
+            section = name if name == "default" else f"profile {name}"
+            helper = parser.get(section, "credential_process", fallback=None)
+            if helper:
+                subprocess.run(shlex.split(helper), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # FAKE_REQUIRE_KEY_AUTH=1: an agent that signs in with an API key (Antigravity's `agy acp`):
         # it lists "gemini-api-key" and starts, loads or resumes a session only after an
         # authenticate with it, and only when GEMINI_API_KEY is set.
@@ -2909,7 +3035,7 @@ def main():
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": 1,
                 "_meta": {"steering": {"supported": "1" in (os.environ.get("FAKE_CODEX_STEER"), os.environ.get("FAKE_CLAUDE_STEER"))}},
-                "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": "0"},
+                "agentInfo": {"name": os.environ.get("FAKE_AGENT_NAME", "fake"), "version": os.environ.get("FAKE_AGENT_VERSION", "0")},
                 "agentCapabilities": {"loadSession": os.environ.get("FAKE_NO_LOAD") != "1", "sessionCapabilities": {**({} if os.environ.get("FAKE_NO_FORK") == "1" else {"fork": {}}), **({"resume": {}} if os.environ.get("FAKE_SUPPORTS_RESUME") == "1" else {})},
                                       # FAKE_MCP_HTTP=1: it takes HTTP MCP servers, as Codex
                                       # (cmux-codex-acp) and Claude Code do.
@@ -3242,6 +3368,29 @@ def main():
                 import time as clock  # main() binds `time` locally
                 while not os.path.exists(hold):
                     clock.sleep(0.02)
+        elif m == "_session/steering" and os.environ.get("FAKE_CODEX_STEER") == "1":
+            meta = params.get("_meta", {})
+            if meta.get("steering") != {"idleBehavior": "promptRequired"} or not meta.get("promptId") or not meta.get("steer"):
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unsafe idle fallback"}})
+            else:
+                if prompt_text(params) == "reject after stop":
+                    held_steering[params["sessionId"]] = rid
+                    update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "waiting for stop"}})
+                    continue
+                if prompt_text(params) == "late injection":
+                    # OpenCode can go idle while preparing the steer and acknowledge
+                    # insertion into the idle session without resuming it.
+                    with lock:
+                        original = codex_turns.pop(params["sessionId"])[0]
+                    send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+                    send({"jsonrpc": "2.0", "id": rid, "result": {"outcome": "injected"}})
+                    continue
+                if prompt_text(params) == "ordinary follow-up":
+                    with lock:
+                        original = codex_turns.pop(params["sessionId"])[0]
+                    send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+                outcome = "injected" if prompt_text(params) == "adjust" else "promptRequired"
+                send({"jsonrpc": "2.0", "id": rid, "result": {"outcome": outcome}})
         elif m == "_session/goal":
             # codex-acp's goal control. FAKE_GOAL_LOG=<path>: append its params as one JSON line.
             # Unanswered, as codex-acp answers a `set` only once the goal's turns are over.
@@ -3250,6 +3399,9 @@ def main():
                 with open(path, "a") as f:
                     f.write(json.dumps(params) + "\n")
         elif m == "session/cancel":
+            held = held_steering.pop(params.get("sessionId"), None)
+            if held is not None:
+                send({"jsonrpc": "2.0", "id": held, "result": {"outcome": "promptRequired"}})
             cancelled.add(params.get("sessionId"))
         elif m == "_acpmux/steer_withdraw" and os.environ.get("FAKE_CLAUDE_STEER") == "1":
             # A steer still unread is dropped; one read already (or none) stays.

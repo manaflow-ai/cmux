@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CoreGraphics
 import Testing
 @testable import CmuxMobileOnboarding
 
@@ -83,6 +84,18 @@ import Testing
         }
     }
 
+    /// The progress bar counts every planned page; Create your team stands where the space
+    /// choice it was pushed from does.
+    @Test func theProgressBarCountsThePlannedPages() {
+        let plan = SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true)
+        #expect(SetupFlow.progress(of: .intro, in: plan).map { [$0.index, $0.count] } == [0, 4])
+        #expect(SetupFlow.progress(of: .team, in: plan).map { [$0.index, $0.count] } == [1, 4])
+        #expect(SetupFlow.progress(of: .createTeam, in: plan).map { [$0.index, $0.count] } == [1, 4])
+        #expect(SetupFlow.progress(of: .notifications, in: plan).map { [$0.index, $0.count] } == [3, 4])
+        // A page the plan dropped after the team list loaded counts nowhere.
+        #expect(SetupFlow.progress(of: .pairMac, in: [.intro, .team]) == nil)
+    }
+
     @Test func everyStepNameRoundTrips() {
         for step in SetupFlow.Step.allCases { #expect(SetupFlow.Step(rawValue: step.rawValue) == step) }
     }
@@ -161,7 +174,30 @@ import Testing
     /// One line shows under each screenshot; VoiceOver hears the page's name before it.
     @Test func voiceOverHearsThePageNameWithItsLine() {
         let terminal = IntroTourPage.all[0]
-        #expect(terminal.spoken == "Your terminals. Type, scroll back, stop a process.")
+        #expect(terminal.spoken == "Your terminals. Ghostty terminals on your phone, with smooth scrolling.")
+    }
+
+    /// The terminal and agent pages' lines (Aziz 2026-12-17).
+    @Test func terminalAndAgentPagesSayWhatTheyShow() {
+        #expect(String(localized: IntroTourPage.all[0].detail) == "Ghostty terminals on your phone, with smooth scrolling.")
+        #expect(String(localized: IntroTourPage.all[1].detail) == "Agent chats, diff views and session artifacts in one place.")
+    }
+
+    /// Every page has its own line (Aziz 2026-12-17).
+    @Test func chiefAndBrowserPagesSayWhatTheyShow() {
+        #expect(String(localized: IntroTourPage.all[2].detail) == "Orchestrate your cmux experience with Chief.")
+        #expect(String(localized: IntroTourPage.all[3].detail) == "Stream your browser sessions.")
+    }
+
+    /// A caption wraps balanced: 100 pt of text in an 80 pt column takes two rows, so it wraps at
+    /// 50 pt, two even rows, not 80 and 20. One row stays at its own width; a tiny column is kept.
+    @Test func balancedLinesWrapAtTheNarrowestWidthWithTheSameRows() {
+        let rows: (CGFloat) -> CGFloat = { width in (100 / width).rounded(.up) * 20 }
+        let two = BalancedLines.balancedWidth(full: 80, height: rows)
+        #expect(two >= 50 && two <= 51)
+        let one = BalancedLines.balancedWidth(full: 300, height: rows)
+        #expect(one >= 100 && one <= 101)
+        #expect(BalancedLines.balancedWidth(full: 1, height: rows) == 1)
     }
 }
 #endif

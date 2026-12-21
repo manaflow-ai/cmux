@@ -381,11 +381,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::RestartAgent { session, cwd } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let mut params = json!({"sessions": [id]});
-            if let Some(cwd) = cwd {
-                let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
-                crate::surge_triage::set_key(&mut params, "cwd", json!(cwd.to_string_lossy()));
-            }
+            let params = restart_params(&id, cwd)?;
             let v = client.request(method::MUX_SESSIONS_RESTART_HARNESS, params).await?;
             if json_out {
                 print_json(&v);
@@ -577,6 +573,29 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                             if roles.is_empty() { "-".into() } else { roles.join(", ") },
                             if succeeds.is_empty() { "-".into() } else { succeeds.join(", ") },
                         );
+                    }
+                    let text = |row: &Value, key: &str| -> String {
+                        row.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+                    };
+                    for row in v.get("mesh").and_then(Value::as_array).into_iter().flatten() {
+                        let roles: Vec<String> = row
+                            .get("roles")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .map(|r| text(r, "address"))
+                            .collect();
+                        println!(
+                            "{}/{}\troles: {}\tvia: hub",
+                            text(row, "host"),
+                            text(row, "name"),
+                            roles.join(", "),
+                        );
+                    }
+                    if let Some(why) = v.get("meshError").and_then(Value::as_str) {
+                        eprintln!("other machines' roles not known: the hub read failed: {why}");
+                    } else if v.get("meshRead") == Some(&Value::Bool(false)) {
+                        eprintln!("other machines' roles not known: no hub book read yet");
                     }
                 }
                 "claim" => println!(
@@ -799,7 +818,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
             let Some(place) = crate::chat_place::Place::parse(&on) else {
-                anyhow::bail!("--on takes local or cloud, not {on}");
+                anyhow::bail!("--on takes local, cloud or auto, not {on}");
             };
             // The move answers once the chat has landed, so `--wait` is what it always does.
             let v = crate::chat_place::move_now(&id, place).await;
@@ -1864,7 +1883,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     let peers = client.request("_acpmux/peers", json!({})).await?;
                     let list =
                         peers.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let (name, host, port) = crate::host_enroll::pick_target(&list, &target);
+                    // The port the stored peer names is not asked of the daemon: the daemon
+                    // step reports the one it listens on, and the peer step repoints a peer
+                    // still naming an old one.
+                    let (name, host, _) = crate::host_enroll::pick_target(&list, &target);
                     if !json_out
                         && let Some(note) = crate::host_enroll::hub_route_note(&list, &name)
                     {
@@ -1873,7 +1895,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     let plan = crate::host_enroll::Plan {
                         name,
                         host,
-                        port,
+                        port: None,
                         harnesses,
                         remote_binary,
                         reverse,
@@ -1989,4 +2011,49 @@ fn echo_line(v: &Value) -> String {
         f("openMs"),
         if paths.is_empty() { "no kept circuit".to_owned() } else { paths.join(", ") }
     )
+}
+
+/// The `restart_harness` request for chat `id`. A chat on another machine (`HOST/ID`) is named by
+/// `sessionId`, the key the daemon forwards by (`peer_forward::session_key`), so its owner restarts
+/// it and applies `--cwd` there; `sessions` rides along empty so an older owner restarts nothing.
+/// Its `--cwd` must be absolute: resolved against this shell it would name the wrong machine's folder.
+pub(crate) fn restart_params(id: &str, cwd: Option<std::path::PathBuf>) -> Result<Value> {
+    let remote = id.contains('/');
+    let mut params =
+        if remote { json!({"sessions": [], "sessionId": id}) } else { json!({"sessions": [id]}) };
+    if let Some(cwd) = cwd {
+        if remote && !cwd.is_absolute() {
+            let host = id.split('/').next().unwrap_or("its machine");
+            return Err(anyhow!("--cwd {} must be an absolute path on {host}", cwd.display()));
+        }
+        let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
+        crate::surge_triage::set_key(&mut params, "cwd", json!(cwd.to_string_lossy()));
+    }
+    Ok(params)
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod restart_params_tests {
+    use super::*;
+
+    #[test]
+    fn a_local_chat_is_named_in_sessions_with_its_cwd() {
+        let p = restart_params("abc", Some("/w/x".into())).unwrap();
+        assert_eq!(p, json!({"sessions": ["abc"], "cwd": "/w/x"}));
+    }
+
+    #[test]
+    fn a_remote_chat_is_routed_by_session_id_and_keeps_its_cwd() {
+        let p = restart_params("peer-a/abc", Some("/w/x".into())).unwrap();
+        assert_eq!(p["sessionId"], "peer-a/abc");
+        assert_eq!(p["cwd"], "/w/x");
+        assert_eq!(p["sessions"], json!([]));
+        assert_eq!(crate::server::session_key(&p).unwrap(), "peer-a/abc");
+    }
+
+    #[test]
+    fn a_relative_cwd_for_a_remote_chat_is_refused() {
+        assert!(restart_params("peer-a/abc", Some("rel/x".into())).is_err());
+        assert!(restart_params("peer-a/abc", None).is_ok());
+    }
 }

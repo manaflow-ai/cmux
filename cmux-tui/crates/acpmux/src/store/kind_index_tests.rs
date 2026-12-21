@@ -1391,10 +1391,9 @@ fn a_copy_carried_to_a_copied_segment_is_read_and_one_of_other_bytes_is_not() {
     let _ = std::fs::remove_dir_all(&to_root);
 }
 
-/// A chat written but never scanned (a new or seeded chat, one moved in) has a copy of every
-/// segment its appends filled, made at the rotation (`store/segment_writer.rs`), each saying all
-/// its lines read: its first strict scan, a first start's transfer authority, reads the copies
-/// and the open segment, not the history (a seeded 1 GB chat read 1.18 GB at its first start).
+/// A chat never scanned (new, seeded, moved in) has a copy of every segment its appends filled,
+/// made at rotation (`store/segment_writer.rs`) and saying all its lines read: its first strict
+/// scan reads the copies and the open segment, not the history (a 1 GB chat read 1.18 GB).
 #[test]
 fn a_chat_never_scanned_has_a_copy_of_every_filled_segment() {
     let root = root();
@@ -1407,10 +1406,8 @@ fn a_chat_never_scanned_has_a_copy_of_every_filled_segment() {
         if stamp.id.2 == 0 {
             return; // No birth time on this file system: no copies kept.
         }
-        let kind_index::Copied { len, parsed, .. } =
-            store.read_kind_index("c", *index, &stamp).expect("a copy");
-        assert_eq!(len, stamp.len, "segment {index}: the copy covers it whole");
-        assert!(parsed, "segment {index}: the copy says every line read");
+        let copy = store.read_kind_index("c", *index, &stamp).expect("a copy");
+        assert!(copy.len == stamp.len && copy.parsed, "segment {index}: a whole, parsed copy");
     }
     assert!(!root.join("c").join(DIR).join(format!("{:06}.ndjson", open.0)).exists());
     let kinds = ["queued", "turn_result"];

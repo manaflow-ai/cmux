@@ -225,108 +225,9 @@ impl std::fmt::Display for PunchMiss {
     }
 }
 
-/// Whether `ip` is in Tailscale's ranges (100.64/10, fd7a:115c:a1e0::/48): a tailnet address,
-/// offered first and opened toward first ([`local_candidates`], [`usable_toward`]).
-pub fn tailnet_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            o[0] == 100 && (o[1] & 0xc0) == 64
-        }
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
-        }
-    }
-}
-
-/// Whether `ip` is one a machine on another network might reach this one at outside the
-/// tailnet: a LAN IPv4 (a machine on the same LAN), a public IPv4 on the interface, or a global
-/// or unique-local IPv6. Never loopback, link-local, multicast or Tailscale's ranges (those are
-/// [`tailnet_ip`], offered on their own).
-pub fn candidate_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            let cgnat = o[0] == 100 && (o[1] & 0xc0) == 64;
-            !(v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || cgnat)
-        }
-        IpAddr::V6(v6) => {
-            if v6.to_ipv4_mapped().is_some() {
-                return false;
-            }
-            let s = v6.segments();
-            let tailscale = s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0;
-            let link_local = (s[0] & 0xffc0) == 0xfe80;
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || link_local
-                || tailscale)
-        }
-    }
-}
-
-/// The candidates of a machine listening on `port` with these interface addresses and its
-/// `mapped` public addresses (the router's mapping, then the port's STUN-read public address,
-/// [`reflexive`]): tailnet addresses first (the path is already open when both machines are on
-/// the tailnet, and they are never cut by the cap), then the mapped (reachable from anywhere),
-/// then IPv6 (no NAT between two IPv6 hosts), then LAN IPv4. Deduplicated, at most
-/// [`MAX_CANDIDATES`].
-pub fn local_candidates(
-    port: u16,
-    addresses: impl IntoIterator<Item = IpAddr>,
-    mapped: impl IntoIterator<Item = SocketAddr>,
-) -> Vec<SocketAddr> {
-    let mut tailnet = Vec::new();
-    let mut v6 = Vec::new();
-    let mut v4 = Vec::new();
-    for ip in addresses {
-        if tailnet_ip(ip) && !ip.is_unspecified() {
-            tailnet.push(SocketAddr::new(ip, port));
-            continue;
-        }
-        if !candidate_ip(ip) {
-            continue;
-        }
-        match ip {
-            IpAddr::V6(_) => v6.push(SocketAddr::new(ip, port)),
-            IpAddr::V4(_) => v4.push(SocketAddr::new(ip, port)),
-        }
-    }
-    let mut out = Vec::new();
-    for candidate in tailnet.into_iter().chain(mapped).chain(v6).chain(v4) {
-        if !out.contains(&candidate) && out.len() < MAX_CANDIDATES {
-            out.push(candidate);
-        }
-    }
-    out
-}
-
-/// Whether `name` is a bridge or virtual link a container or VM host keeps for its own guests
-/// (Docker's `docker0` and `br-*`, libvirt, LXD/LXC, podman, CNI, veth pairs). Its address is
-/// the same on every such host (Docker's 172.17.0.1), so no other machine reaches this one at
-/// it: offered, it sends the far side's punch into the far side's own bridge.
-pub fn host_bridge(name: &str) -> bool {
-    const PREFIXES: [&str; 11] = [
-        "docker", "br-", "veth", "virbr", "lxdbr", "lxcbr", "podman", "cni", "flannel", "cali",
-        "vnet",
-    ];
-    PREFIXES.iter().any(|p| name.starts_with(p))
-}
-
-/// Whether `ip` is one of this machine's own addresses, on any interface, up or down: a socket
-/// binds to it. A connect to it reaches this machine, never the far one, so a far side's
-/// candidate that is one (another host's `docker0` 172.17.0.1, a VM template's address) is a
-/// connection to this machine's own listener.
-pub fn own_address(ip: IpAddr) -> bool {
-    std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
-}
+#[path = "hub_carrier_punch_candidates.rs"]
+mod candidates;
+pub use candidates::{candidate_ip, host_bridge, local_candidates, own_address, tailnet_ip};
 
 /// The far side's candidates this side opens toward: no wildcard, loopback only from loopback
 /// (tests), none of this machine's own addresses, at most [`MAX_CANDIDATES`].
@@ -515,6 +416,22 @@ impl Punches {
             .insert((daemon.to_owned(), lane), now);
     }
 
+    /// The punched circuit to `daemon` on `lane` ended because the far machine closed it (its
+    /// acpmux restarted, as a self-update does). That says the path carried the close, not that
+    /// the punch failed to last, so the next punch for it is not churn: before, a far restart
+    /// within `PUNCH_STABLE` of a punch counted as a miss, the hold doubled toward
+    /// `PUNCH_HOLD_MAX`, and every call to that machine rode the relay meanwhile.
+    pub(crate) fn far_closed(&self, daemon: &str, lane: CircuitLane) {
+        let key = (daemon.to_owned(), lane);
+        if self.punched_at.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).is_some() {
+            tracing::info!(
+                "hub carrier punch: {daemon}'s punched {} circuit was closed by the far machine; \
+                 the next punch is not churn",
+                lane.name()
+            );
+        }
+    }
+
     /// A punch to `daemon` on `lane` is wanted at `now`: whether it may start. One asked for
     /// within `PUNCH_STABLE` of the last that connected is churn (that link did not last): a
     /// miss, and no punch. One after a link that lasted forgets the misses.
@@ -589,6 +506,10 @@ impl Punches {
     }
 }
 
+/// The one lane that punches to a machine; every lane's direct dial rides its punched circuit
+/// ([`HubCarrier::punch_path`]). The calls lane, so small calls go direct first.
+pub(crate) const PUNCHED_LANE: CircuitLane = CircuitLane::Cheap;
+
 impl HubCarrier {
     /// Listen for direct connections on `port` for punches: the port candidates name and both
     /// sides open from.
@@ -654,19 +575,40 @@ impl HubCarrier {
         self.direct.punch.has_pending(daemon, lane)
     }
 
-    /// The punch path's answer for a dial to `daemon` on `lane`, when it has one: its kept
-    /// direct circuit is live, or a punched connection waits. Else a punch starts beside this
-    /// dial (once at a time, not while the machine is held off) and the dial rides the relay.
-    pub(crate) fn punch_path(&self, daemon: &str, lane: CircuitLane) -> Option<Path> {
+    /// The punch path's answer for a dial to `daemon` on `lane`, when it has one: the lane whose
+    /// kept direct circuit is live or whose punched connection waits, which the dial rides. Else
+    /// a punch starts beside this dial (once at a time, not while the machine is held off) and
+    /// the dial rides the relay.
+    ///
+    /// Both machines open from their one listening port toward the other's, so a pair has one
+    /// punched connection: only [`PUNCHED_LANE`] punches, and a bulk dial rides that circuit as a
+    /// stream of its own. Before, each lane punched its own and the second could never connect:
+    /// where bulk punched first, every call rode the relay, about a second slower.
+    pub(crate) fn punch_path(
+        &self,
+        daemon: &str,
+        lane: CircuitLane,
+    ) -> Option<(Path, CircuitLane)> {
         let punch = &self.direct.punch;
         punch.listen_port()?;
-        if self.direct.kept.live_on(daemon, lane).is_some() || punch.has_pending(daemon, lane) {
-            return Some(Path::Punched);
+        let punched = |lane| {
+            self.direct.kept.live_on(daemon, lane).is_some() || punch.has_pending(daemon, lane)
+        };
+        // A lane's own punched circuit while it lasts (one a daemon from before kept).
+        if punched(lane) {
+            return Some((Path::Punched, lane));
+        }
+        let lane = PUNCHED_LANE;
+        if punched(lane) {
+            return Some((Path::Punched, lane));
         }
         if punch.held_off(daemon) {
             return None;
         }
         let carrier = punch.carrier.read().unwrap_or_else(|e| e.into_inner()).upgrade()?;
+        if self.direct.kept.take_far_closed(daemon, lane) {
+            punch.far_closed(daemon, lane);
+        }
         if !punch.claim(daemon, lane) {
             return None;
         }
@@ -689,6 +631,9 @@ impl HubCarrier {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert((daemon.clone(), lane), (tcp, address, Instant::now()));
+                    // Handshaken now, not at the next dial: the far side drops an unhandshaken
+                    // punched connection after `timings.handshake` (`HubCarrier::keep_punched`).
+                    carrier.keep_punched(&daemon, lane).await;
                 }
                 Err(miss) => {
                     tracing::info!("hub carrier punch: none ({miss}); the relay");
@@ -802,14 +747,23 @@ impl HubCarrier {
     }
 
     async fn serve_offer_now(self: Arc<Self>, io: tokio::io::DuplexStream) {
-        let Some(port) = self.direct.punch.listen_port() else { return };
-        // At the cap the offer goes unanswered: the dialer's punch fails and holds it off.
-        let Some(_slot) = self.direct.punch.answer_slot() else { return };
         let (read, mut write) = tokio::io::split(io);
+        // Every offer gets one line back: our candidates, or a refusal naming why. A stream
+        // closed with no line read on the dialer as "offer: EOF while parsing a value", which
+        // named nothing (2026-12-13: a capped answerer sent its dialers to the relay unexplained).
+        let Some(port) = self.direct.punch.listen_port() else {
+            return refuse(&mut write, "this machine has no punch port").await;
+        };
+        // At the cap the offer is refused: the dialer's punch fails and holds it off.
+        let Some(slot) = self.direct.punch.answer_slot() else {
+            let busy = format!("busy: {MAX_ANSWERS_AT_ONCE} offers are being answered");
+            return refuse(&mut write, &busy).await;
+        };
         let mut read = tokio::io::BufReader::new(read);
         let theirs = match tokio::time::timeout(OFFER_BOUND, read_offer(&mut read)).await {
             Ok(Ok(theirs)) => theirs,
-            _ => return,
+            Ok(Err(why)) => return refuse(&mut write, &format!("unreadable offer ({why})")).await,
+            Err(_) => return refuse(&mut write, &format!("no offer in {OFFER_BOUND:?}")).await,
         };
         // The dialer's nonce, echoed: both sides then open with the preamble.
         let claim = theirs.claim.filter(|&n| n != 0);
@@ -824,6 +778,11 @@ impl HubCarrier {
         let Some((tcp, from)) = open_toward(port, &toward, PUNCH_WINDOW, claim).await else {
             return;
         };
+        // The slot bounds offers being answered, not links carried: `accept` serves the kept
+        // circuit for as long as it lives, and a slot held that long left an answerer with
+        // `MAX_ANSWERS_AT_ONCE` live punched links closing every later offer unanswered (the
+        // dialer's "offer: EOF while parsing a value", then a relay hold of up to an hour).
+        drop(slot);
         tracing::info!("hub carrier punch: answered, {from} connected");
         let Some(incoming) = self.direct.incoming() else { return };
         let _ = tcp.set_nodelay(true);
@@ -840,9 +799,28 @@ impl HubCarrier {
 
 async fn exchange(stream: HubStream, ours: &Offer) -> Result<Offer, String> {
     let (read, mut write) = tokio::io::split(stream);
-    write_offer(&mut write, ours).await.map_err(|e| format!("offer: {e}"))?;
+    let wrote = write_offer(&mut write, ours).await;
+    // Read even when the write failed: an answerer that refused before reading closed its side,
+    // and its refusal is the reason worth reporting.
     let mut read = tokio::io::BufReader::new(read);
-    read_offer(&mut read).await
+    match (read_offer(&mut read).await, wrote) {
+        (Err(why), Err(e)) if !why.starts_with(REFUSED) => Err(format!("offer: {e}")),
+        (answer, _) => answer,
+    }
+}
+
+/// How [`read_offer`] names an answerer's refusal.
+const REFUSED: &str = "offer refused";
+
+/// An answerer's refusal: one JSON line naming why, never a closed stream. It has no
+/// `candidates`, so a dialer from before it reads a parse error and pauses (as it did on EOF).
+async fn refuse(write: &mut (impl tokio::io::AsyncWrite + Unpin), why: &str) {
+    tracing::debug!("hub carrier punch: refused an offer: {why}");
+    let mut line = serde_json::to_vec(&serde_json::json!({ "error": why })).unwrap_or_default();
+    line.push(b'\n');
+    let _ = write.write_all(&line).await;
+    let _ = write.flush().await;
+    let _ = write.shutdown().await;
 }
 
 async fn write_offer(
@@ -859,7 +837,15 @@ async fn read_offer(read: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Result
     let mut line = Vec::new();
     let mut limited = tokio::io::AsyncReadExt::take(read, MAX_OFFER_BYTES as u64);
     limited.read_until(b'\n', &mut line).await.map_err(|e| format!("offer: {e}"))?;
-    serde_json::from_slice(&line).map_err(|e| format!("offer: {e}"))
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return Err("offer: the machine closed the offer stream unanswered".into());
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&line).map_err(|e| format!("offer: {e}"))?;
+    if let Some(why) = value.get("error").and_then(serde_json::Value::as_str) {
+        return Err(format!("{REFUSED} by the machine: {why}"));
+    }
+    serde_json::from_value(value).map_err(|e| format!("offer: {e}"))
 }
 
 /// Open from local `port` toward each of `toward`, again every [`PUNCH_EVERY`] while one has

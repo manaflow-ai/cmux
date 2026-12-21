@@ -166,18 +166,39 @@ const viewCache = new WeakMap<Tool, ExecView>();
 const MAX_ANSWER_CHARS = 1_000_000;
 
 /// The call's script and answer. `args` is the call's arguments (mcpCalls.ts `mcpCall`).
+const DOCS_QUERY_RE = /cmux\.docs\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.){1,80})\1/g;
+const DOCS_CALL_RE = /\bcmux\.docs\s*\(/;
+const SCRIPT_CALLS_RE =
+  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bcmux\s*\.\s*call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|\bcmux\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bip\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
+
 export function execView(tool: Tool, args: unknown): ExecView {
   const cached = viewCache.get(tool);
   if (cached) return cached;
   const script = isRecord(args) && typeof args.script === "string" ? args.script : undefined;
   const source = script ?? "";
   const answer = !isRunningTool(tool) && tool.output ? readAnswer(tool.output) : undefined;
-  const docsQueries = [...source.matchAll(/cmux\.docs\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.){1,80})\1/g)].map((m) => m[2]!);
+  let docs = false;
+  let docsQuery: string | undefined;
+  if (source.includes("cmux.docs")) {
+    docs = DOCS_CALL_RE.test(source);
+    let only: string | undefined;
+    let multiple = false;
+    DOCS_QUERY_RE.lastIndex = 0;
+    for (let m = DOCS_QUERY_RE.exec(source); m !== null; m = DOCS_QUERY_RE.exec(source)) {
+      const q = m[2]!;
+      if (only === undefined) only = q;
+      else if (only !== q) {
+        multiple = true;
+        break;
+      }
+    }
+    if (only !== undefined && !multiple) docsQuery = only;
+  }
   const view: ExecView = {
     ...(script !== undefined && { script }),
     scriptCalls: scriptCalls(source),
-    docs: /\bcmux\.docs\s*\(/.test(source),
-    ...(new Set(docsQueries).size === 1 && { docsQuery: docsQueries[0] }),
+    docs,
+    ...(docsQuery !== undefined && { docsQuery }),
     ...(answer && { answer }),
   };
   const workspace = workspaceName(source, answer?.result);
@@ -195,11 +216,12 @@ const isRunningTool = (tool: Tool) => tool.status === "pending" || tool.status =
 /// call). Comments and string literals are skipped so documentation like `// cu.click()` is never
 /// treated as a call.
 export function scriptCalls(source: string): string[] {
+  if (!source.includes("cmux") && !source.includes("cu")) return [];
   const names: string[] = [];
   const seen = new Set<string>();
-  const pattern =
-    /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bcmux\s*\.\s*call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|\bcmux\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bip\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
-  for (const match of source.slice(0, 256 << 10).matchAll(pattern)) {
+  const slice = source.length > 256 << 10 ? source.slice(0, 256 << 10) : source;
+  SCRIPT_CALLS_RE.lastIndex = 0;
+  for (let match = SCRIPT_CALLS_RE.exec(slice); match !== null; match = SCRIPT_CALLS_RE.exec(slice)) {
     const name = match[4]
       ? `cu_${match[4]}`
       : match[5]
@@ -222,9 +244,10 @@ export function readAnswer(output: string): ExecView["answer"] {
   if (output.length > MAX_ANSWER_CHARS) return undefined;
   // Every JSON layer is checked before it is parsed (the response, then any text block in it):
   // one with an integer a double would round keeps the answer from drawing as a tree.
-  const layers = { exact: !losesNumbers(output) };
+  const layers = { exact: true };
   const found = findAnswer(parse(output), 0, layers);
   if (!found) return undefined;
+  if (layers.exact && losesNumbers(output)) layers.exact = false;
   const records = Array.isArray(found.call_log) ? found.call_log : [];
   const callLog: ExecCall[] = [];
   for (const record of records) {
@@ -279,6 +302,9 @@ function findAnswer(value: unknown, depth: number, layers: { exact: boolean }): 
 
 /// A selector the server resolves (`current`, `focused`) or a public id, never a name to show.
 const NOT_A_NAME = /^(?:current|focused|ws_[\w-]+|[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9A-HJKMNP-TV-Z]{26})$/i;
+const WORKSPACE_PROP_RE = /\bworkspace\s*:\s*(["'`])([^"'`\n\\]{1,80})\1/g;
+const WORKSPACE_LIST_RE = /\bworkspace_list\b/;
+const TITLE_EQ_RE = /\.(?:title|name)\s*===?\s*(["'`])([^"'`\n\\]{1,80})\1/g;
 
 /// The one workspace a script names: a `workspace: "Leads"` argument, the title it looks a
 /// workspace up by (`w.title === "Leads"`), or a workspace its result names. Nil when it names
@@ -290,9 +316,18 @@ function workspaceName(source: string, result: unknown): string | undefined {
     const name = value.trim();
     if (name && name.length <= 80 && !NOT_A_NAME.test(name) && !name.includes("${")) names.add(name);
   };
-  for (const match of source.matchAll(/\bworkspace\s*:\s*(["'`])([^"'`\n\\]{1,80})\1/g)) add(match[2]);
-  if (/\bworkspace_list\b/.test(source))
-    for (const match of source.matchAll(/\.(?:title|name)\s*===?\s*(["'`])([^"'`\n\\]{1,80})\1/g)) add(match[2]);
+  if (source.includes("workspace")) {
+    WORKSPACE_PROP_RE.lastIndex = 0;
+    for (let match = WORKSPACE_PROP_RE.exec(source); match !== null; match = WORKSPACE_PROP_RE.exec(source)) {
+      add(match[2]);
+    }
+    if (WORKSPACE_LIST_RE.test(source) && (source.includes(".title") || source.includes(".name"))) {
+      TITLE_EQ_RE.lastIndex = 0;
+      for (let match = TITLE_EQ_RE.exec(source); match !== null; match = TITLE_EQ_RE.exec(source)) {
+        add(match[2]);
+      }
+    }
+  }
   if (!names.size && isRecord(result)) {
     for (const key of ["workspace", "workspace_title", "workspaceTitle", "workspace_name", "workspaceName"]) {
       const value = result[key];
@@ -451,6 +486,27 @@ export function cmuxTitle(
 }
 
 function parse(text: string): unknown {
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    i += 1;
+  }
+  if (i >= len) return undefined;
+  const first = text.charCodeAt(i);
+  if (
+    first !== 123 &&
+    first !== 91 &&
+    first !== 34 &&
+    first !== 45 &&
+    (first < 48 || first > 57) &&
+    first !== 116 &&
+    first !== 102 &&
+    first !== 110
+  ) {
+    return undefined;
+  }
   try {
     return JSON.parse(text);
   } catch {

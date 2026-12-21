@@ -22,6 +22,8 @@ export const SETTING_ARMS: Readonly<Record<string, SettingArmEntry>> = {
   findGlass: { experiment: "find-glass", arm: "host" },
   composerHatGroups: { experiment: "subagent-tray-fold-head", arm: "crown" },
   forumCallCard: { experiment: "forum-call-card", arm: "card" },
+  jumpUp: { experiment: "jump-up", arm: "on" },
+  fileLanguageIcons: { experiment: "file-kind-icon", arm: "lang-brand" },
 };
 
 /**
@@ -54,12 +56,17 @@ let cached: { switches: ReturnType<typeof experimentSwitches>; arms: Readonly<Re
 
 /** Experiment id to arm, from the switches that are on now, and those on by default turned off. */
 export function settingArms(
-  on: (name: string) => boolean = experimentSwitchOn,
-  off: (name: string) => boolean = experimentSwitchOff,
+  on?: (name: string) => boolean,
+  off?: (name: string) => boolean,
 ): Readonly<Record<string, string>> {
-  if (on !== experimentSwitchOn || off !== experimentSwitchOff) return buildSettingArms(on, off);
+  if (on !== undefined || off !== undefined) {
+    const readOn = on ?? experimentSwitchOn;
+    const readOff = off ?? experimentSwitchOff;
+    if (readOn !== experimentSwitchOn || readOff !== experimentSwitchOff) return buildSettingArms(readOn, readOff);
+  }
   const switches = experimentSwitches();
-  if (cached?.switches !== switches) cached = { switches, arms: Object.freeze(buildSettingArms(on, off)) };
+  if (cached?.switches !== switches)
+    cached = { switches, arms: Object.freeze(buildSettingArms(experimentSwitchOn, experimentSwitchOff)) };
   return cached.arms;
 }
 

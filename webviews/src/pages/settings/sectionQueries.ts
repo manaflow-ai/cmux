@@ -27,6 +27,7 @@ import type {
   LookPreview,
   Checklist,
   ArchivedState,
+  HelperAppsState,
   BillingSummary,
 } from "./ops";
 import { asGallery, asPreview } from "./looksGallery";
@@ -34,6 +35,7 @@ import { checklistFacts } from "./customizeProgress";
 import { settingsKeys } from "./queries";
 import { loadCards } from "./components/cardModules";
 import type { SettingsStore } from "./store";
+import { releasedCardNow } from "./releaseCards";
 
 /** How long a section's host read counts as fresh: long enough that the read a hover started is
  * the one the click shows (no second read on mount), short enough that the next visit refreshes
@@ -96,6 +98,18 @@ export function sharesQuery(store: SettingsStore) {
   return queryOptions<SharesState | null>({
     queryKey: SHARES_KEY,
     queryFn: () => store.shares(),
+    staleTime: SECTION_READ_FRESH_MS,
+    structuralSharing: true,
+  });
+}
+
+export const HELPER_APPS_KEY = [...settingsKeys.all, "helperApps"] as const;
+
+/** Settings > Extensions > Helper Apps: the sample helper and the added ones (null: the host has none). */
+export function helperAppsQuery(store: SettingsStore) {
+  return queryOptions<HelperAppsState | null>({
+    queryKey: HELPER_APPS_KEY,
+    queryFn: () => store.helperApps(),
     staleTime: SECTION_READ_FRESH_MS,
     structuralSharing: true,
   });
@@ -333,7 +347,10 @@ export type SectionRead = {
 export function sectionReads(store: SettingsStore, section: string): SectionRead[] {
   const category = categoryById(section);
   const phase1 = PHASE1_CARDS[category.id];
-  const cards = new Set([...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)]);
+  // A card behind a closed release flag draws nothing, so its data is not read (releaseCards.ts).
+  const cards = new Set(
+    [...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)].filter(releasedCardNow),
+  );
   const actions = phase1 ? phase1.actions : category.actions;
   const reads: SectionRead[] = [];
   // The store's own keys (theme colors, accounts, harnesses) read through its query defaults and
@@ -372,6 +389,7 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
   }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });
+  if (cards.has("helperApps")) reads.push({ options: helperAppsQuery(store), revalidate: true });
   if (cards.has("archivedWorkspaces") || category.id === "general")
     reads.push({ options: archivedQuery(store), revalidate: true, paintWhileLoading: category.id === "general" });
   if (cards.has("customizeLibrary") || cards.has("customizeChecklist"))

@@ -341,7 +341,7 @@ Niche: Allow Site Request, Always Center Focused Column, Attempt Update, Base Ke
 | Panes | `column.widthOneThird` | Column Width: One Third |  | c. family member | folded into Column: Width… |
 | Panes | `column.widthTwoThirds` | Column Width: Two Thirds |  | c. family member | folded into Column: Width… |
 | Panes | `decreaseWorkspaceTerminalFontSize` | Decrease Workspace Font Size | ⌘- | c. niche | last in its section, −120 while typing |
-| Panes | `equalizeSplits` | Equalize Splits | ⌃⌘= | a. daily | first in its section, +120 while typing |
+| Panes | `equalizeSplits` | Equalize Splits | ⌃⇧⌘= | a. daily | first in its section, +120 while typing |
 | Panes | `file.open` | Open File… |  | a. daily | first in its section, +120 while typing |
 | Panes | `files.open` | Open Files |  | b. standard | its section, catalog order |
 | Panes | `focusDown` | Focus Pane Below | ⌥⌘ | b. standard | its section, catalog order |
@@ -1101,7 +1101,7 @@ Niche: Allow Site Request, Always Center Focused Column, Attempt Update, Base Ke
 | Settings and Help | `appearance.titlebar.minimal` | Use Minimal Titlebar |  | c. niche | last in its section, −120 while typing |
 | Settings and Help | `appearance.titlebar.standard` | Use Standard Titlebar |  | c. niche | last in its section, −120 while typing |
 | Settings and Help | `appearance.uiScale.decrease` | Decrease Interface Scale | ⌃⇧⌘- | b. standard | its section, catalog order |
-| Settings and Help | `appearance.uiScale.increase` | Increase Interface Scale | ⌃⇧⌘= | b. standard | its section, catalog order |
+| Settings and Help | `appearance.uiScale.increase` | Increase Interface Scale | ⌃⌥⌘= | b. standard | its section, catalog order |
 | Settings and Help | `appearance.uiScale.reset` | Reset Interface Scale | ⌃⇧⌘0 | b. standard | its section, catalog order |
 | Settings and Help | `browser.defaultEngine.chromium` | Use Chromium for New Browser Tabs |  | c. niche | last in its section, −120 while typing |
 | Settings and Help | `browser.defaultEngine.webkit` | Use WebKit for New Browser Tabs |  | c. niche | last in its section, −120 while typing |

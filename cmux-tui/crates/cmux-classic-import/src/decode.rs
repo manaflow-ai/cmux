@@ -492,24 +492,60 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
             && binding.get("checkpointId").and_then(Value::as_str) == Some(session)
             && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
     });
-    let auto_resume = matching
-        && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true))
-        && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
+    let local = !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
+    let auto_resume = local
+        && ((matching
+            && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true)))
+            || normally_ended_claude(value, binding, kind, session, terminal));
     let account_directory = value
         .get("launchCommand")
         .and_then(Value::as_object)
         .and_then(|launch| account_directory(launch, kind))
         .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
+    let recorded = text(value, &["workingDirectory", "working_directory"]);
+    let launched = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| text(launch, &["workingDirectory"]));
+    // Claude files a conversation under the folder it started in, and
+    // `claude --resume <id>` finds it only from there. Classic's binding pins
+    // that folder (`AgentResumeWorkingDirectory`); the agent's own folder
+    // follows Claude's later `cd`s. Other harnesses reopen where they worked.
+    let working_directory = if kind == "claude" {
+        binding.filter(|_| matching).and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
+    } else {
+        recorded.or(launched)
+    };
     Some(Agent {
         auto_resume,
         account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: text(value, &["workingDirectory", "working_directory"])
-            .or_else(|| text(value.get("launchCommand")?.as_object()?, &["workingDirectory"]))
-            .or(directory)
-            .map(str::to_string),
+        working_directory: working_directory.or(directory).map(str::to_string),
     })
+}
+
+/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude session that ended normally (no prompt turn left, or
+/// no marker and the process already stopped) resumes on its own when its local hook binding names the same
+/// session with automatic resume on. Classic restored these unasked, so an update must too.
+fn normally_ended_claude(
+    agent: &Map<String, Value>,
+    binding: Option<&Map<String, Value>>,
+    kind: &str,
+    session: &str,
+    terminal: &Map<String, Value>,
+) -> bool {
+    let Some(binding) = binding else { return false };
+    let turn = agent.get("hadActivePromptTurn").and_then(Value::as_bool);
+    let running = terminal.get("wasAgentRunning").and_then(Value::as_bool);
+    kind == "claude"
+        && (turn == Some(false) || (turn.is_none() && running == Some(false)))
+        && binding.get("source").and_then(Value::as_str) == Some("agent-hook")
+        && binding.get("kind").and_then(Value::as_str).map(str::trim) == Some("claude")
+        && binding.get("checkpointId").and_then(Value::as_str).map(str::trim)
+            == Some(session.trim())
+        && binding.get("autoResume").and_then(Value::as_bool) == Some(true)
+        && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
 }
 
 /// Classic can retain just the hook binding for a running session or after exit.
@@ -519,9 +555,10 @@ fn bound_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option
     if binding.get("source").and_then(Value::as_str) != Some("agent-hook") {
         return None;
     }
-    if binding.get("launchFlavor").is_some_and(|flavor| {
-        flavor.get("kind").and_then(Value::as_str) != Some("local")
-    }) {
+    if binding
+        .get("launchFlavor")
+        .is_some_and(|flavor| flavor.get("kind").and_then(Value::as_str) != Some("local"))
+    {
         return None;
     }
     let kind = terminal_harness(binding)?;

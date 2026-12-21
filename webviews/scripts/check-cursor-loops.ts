@@ -1,16 +1,17 @@
-// Every loop in the chat's client (direct.ts) and its row model says why it ends. Leo's NIGHTLY chat renderer sat at
-// 100% CPU and 14 GB, every page in it frozen and unclosable: the span loop in `shedOlderHeld` stepped its cut back to
-// `firstHeldFrom(events, from)`, which found the same cut again when no held record lay between, and spun. Leo,
-// 2026-11-16: "the dream is infinite chats of infinite length with flat or no growth in cpu/memory/even disk".
-// A `while`, `do ... while` or `for` with no condition (`for (;;)`), read from the TypeScript AST, fails unless its own line, or the comment lines just above it,
-// say `ends: <reason>`: the cursor that moves each pass and where it stops (a binary search halving its range, an
-// index falling to 0), the check that returns when a pass moved nothing, or the cap that ends it.
-// Tests (*.test.*) are left out: a test that spins times out, it never holds a person's page.
-// test/check-cursor-loops.test.ts runs it; `bun scripts/check-cursor-loops.ts` runs it alone.
-import { readFileSync, readdirSync } from "node:fs";
+// Every open-ended loop in the transcript row model and its live update path says why it ends.
+//
+// `direct.ts` shipped a `while (lo < hi)` whose fallback set `hi = lo` — a no-op when `mid === lo` —
+// and `compactHistoryWindow` shipped a cursor that jumped back to a skipped block when a turn kept
+// growing. Both spun Leo's renderer at 100% CPU until the pane was closed. A counted `for` loop
+// (`for (let i = 0; i < n; i++)`) carries its bound in its header; a `while`, `do ... while`, or
+// condition-less `for` does not, so it needs a `// ends: <reason>` line above it naming the cursor
+// that moves, the break, or the cap.
+//
+// `test/check-cursor-loops.test.ts` runs this; `bun scripts/check-cursor-loops.ts` runs it alone.
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { createLineIndex, forEachOxcChild, parseOxc, type Comment, type LineIndex, type OxcNode } from "./oxcAstWalk";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "../src");
 const ACPMUX = "agent-session/acpmux";
@@ -30,62 +31,52 @@ export type LoopFinding = { file: string; line: number; text: string };
 
 /// A loop the rule reads, from the parsed source: a `while`, a `do ... while` (once, at its `do`) and a `for` with no
 /// condition. A `while (` in a string, a template literal or a comment is no node, and a header split over lines is one.
-function isCursorLoop(node: ts.Node): boolean {
-  return ts.isWhileStatement(node) || ts.isDoStatement(node) || (ts.isForStatement(node) && !node.condition);
+function isCursorLoop(node: OxcNode): boolean {
+  return (
+    node.type === "WhileStatement" || node.type === "DoWhileStatement" || (node.type === "ForStatement" && !node.test)
+  );
 }
 
 type LineComment = { start: number; text: string };
 
-/// The `//` comments of a source by the 0-based line each starts on, read from the trivia around every token.
-function lineComments(source: ts.SourceFile): Map<number, LineComment[]> {
-  const text = source.text;
-  const seen = new Set<number>();
+/// The `//` comments of a source by the 0-based line each starts on.
+function lineComments(comments: Comment[], text: string, lineIndex: LineIndex): Map<number, LineComment[]> {
   const byLine = new Map<number, LineComment[]>();
-  const add = (ranges: ts.CommentRange[] | undefined) => {
-    for (const range of ranges ?? []) {
-      if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia || seen.has(range.pos)) continue;
-      seen.add(range.pos);
-      const line = source.getLineAndCharacterOfPosition(range.pos).line;
-      const list = byLine.get(line) ?? [];
-      list.push({ start: range.pos, text: text.slice(range.pos, range.end) });
-      byLine.set(line, list);
-    }
-  };
-  const visit = (node: ts.Node) => {
-    add(ts.getLeadingCommentRanges(text, node.getFullStart()));
-    add(ts.getTrailingCommentRanges(text, node.getEnd()));
-    // getChildren holds the tokens too, so a comment after a `{` or before the file's end is read.
-    for (const child of node.getChildren(source)) visit(child);
-  };
-  visit(source);
+  for (const comment of comments) {
+    if (comment.type !== "Line") continue;
+    const line = lineIndex.lineOf(comment.start);
+    const list = byLine.get(line) ?? [];
+    list.push({ start: comment.start, text: text.slice(comment.start, comment.end) });
+    byLine.set(line, list);
+  }
   return byLine;
 }
 
 /// The loops in one file's text that do not say why they end.
 export function findUnprovedLoops(file: string, text: string): LoopFinding[] {
-  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const parsed = parseOxc(file, text, file.endsWith(".tsx") ? "tsx" : "ts");
+  const lineIndex = createLineIndex(text);
   const lines = text.split("\n");
-  const comments = lineComments(source);
+  const comments = lineComments(parsed.comments, text, lineIndex);
   const marked = (line: number) => (comments.get(line) ?? []).some((comment) => MARKER.test(comment.text));
   /// A line that holds only a `//` comment: its first non-blank character starts one.
   const commentOnly = (line: number) => {
     const raw = lines[line]!;
-    const first = source.getPositionOfLineAndCharacter(line, 0) + raw.length - raw.trimStart().length;
+    const first = lineIndex.lineStart(line) + raw.length - raw.trimStart().length;
     return (comments.get(line) ?? []).some((comment) => comment.start === first);
   };
   const findings: LoopFinding[] = [];
-  const visit = (node: ts.Node) => {
+  const visit = (node: OxcNode) => {
     if (isCursorLoop(node)) {
-      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+      const line = lineIndex.lineOf(node.start);
       let proved = marked(line);
       // ends: `above` falls by one each pass, to 0 at most
       for (let above = line - 1; !proved && above >= 0 && commentOnly(above); above -= 1) proved = marked(above);
       if (!proved) findings.push({ file, line: line + 1, text: lines[line]!.trim() });
     }
-    ts.forEachChild(node, visit);
+    forEachOxcChild(node, visit);
   };
-  visit(source);
+  visit(parsed.program as unknown as OxcNode);
   return findings;
 }
 

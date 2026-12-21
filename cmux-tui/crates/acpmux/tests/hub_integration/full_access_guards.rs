@@ -90,20 +90,21 @@ async fn app_client(hub: &Arc<Hub>) -> TestClient {
 
 #[tokio::test]
 async fn opencode_composer_permission_modes_are_local_policy_switches() {
-    let calls = std::env::temp_dir().join(format!("acpmux-opencode-access-{}", uuid::Uuid::now_v7()));
+    let calls =
+        std::env::temp_dir().join(format!("acpmux-opencode-access-{}", uuid::Uuid::now_v7()));
     let (hub, mut owner) = super::setup_opencode(BTreeMap::from([(
         "FAKE_CALLS".to_owned(),
         calls.to_string_lossy().into_owned(),
     )]))
     .await;
-    let s = owner
-        .request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []}))
-        .await
-        .unwrap();
+    let s =
+        owner.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
     let id = s["sessionId"].as_str().unwrap().to_owned();
     let mut app = app_client(&hub).await;
 
-    for (mode, policy) in [("cmux-opencode-ask", "ask"), ("cmux-opencode-full-access", "approve-all")] {
+    for (mode, policy) in
+        [("cmux-opencode-ask", "ask"), ("cmux-opencode-full-access", "approve-all")]
+    {
         let r = app
             .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": mode}))
             .await
@@ -111,11 +112,14 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         assert_eq!(r["enforcement"]["policy"], policy, "{r}");
     }
     let forwarded = std::fs::read_to_string(&calls).unwrap_or_default();
-    assert!(!forwarded.lines().any(|line| {
-        serde_json::from_str::<Value>(line)
-            .ok()
-            .is_some_and(|call| call["method"] == method::SESSION_SET_MODE)
-    }), "synthetic OpenCode permission picks were forwarded: {forwarded}");
+    assert!(
+        !forwarded.lines().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .ok()
+                .is_some_and(|call| call["method"] == method::SESSION_SET_MODE)
+        }),
+        "synthetic OpenCode permission picks were forwarded: {forwarded}"
+    );
 
     // A plain local socket, and an unproved app pane, cannot impersonate the app's person gesture.
     let local = owner
@@ -133,7 +137,10 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
     ));
     let mut unproved = TestClient { tx: in_tx, rx: out_rx, next: 0 };
     unproved
-        .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientInfo": {"name": "unproved-app"}}))
+        .request(
+            method::INITIALIZE,
+            json!({"protocolVersion": 1, "clientInfo": {"name": "unproved-app"}}),
+        )
         .await
         .unwrap();
     let denied = unproved
@@ -151,17 +158,17 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         .await
         .unwrap();
     let denied = app
-        .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}))
+        .request(
+            method::SESSION_SET_MODE,
+            json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}),
+        )
         .await
         .unwrap_err();
     assert!(denied.contains("different permission policy"), "{denied}");
     assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "deny-all");
 
     // MDM's full-access bound also rejects the synthetic full-access choice.
-    owner
-        .request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"}))
-        .await
-        .unwrap();
+    owner.request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"})).await.unwrap();
     owner
         .request(
             "_acpmux/chat_settings",
@@ -171,7 +178,10 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         .await
         .unwrap();
     let denied = app
-        .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}))
+        .request(
+            method::SESSION_SET_MODE,
+            json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}),
+        )
         .await
         .unwrap_err();
     assert!(denied.contains("sessions.allowFullAccess"), "{denied}");
@@ -733,7 +743,7 @@ async fn a_harness_with_no_full_access_mode_starts_in_its_standin_and_approves()
 
 /// A narrower mode the person picks on that harness — including `auto` itself, which is now
 /// Antigravity's real Auto mode — still asks, and full access answers nothing once the chat
-/// leaves `full-access`. An echo of the backing mode (`auto`) while in `full-access` keeps
+/// leaves `full-access`. An echo of the backing mode (`accept-edits`) while in `full-access` keeps
 /// `full-access`.
 #[tokio::test]
 async fn a_narrower_mode_than_the_standin_still_asks() {
@@ -747,10 +757,10 @@ async fn a_narrower_mode_than_the_standin_still_asks() {
     let id = chat_in(&mut c, "full-access").await;
     let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: default", None)).await;
     asks_the_person(&mut c, &hub, &id, rid).await;
-    // The harness echoing its backing mode (`auto`) while in synthetic `full-access` keeps
+    // The harness echoing its backing mode (`accept-edits`) while in synthetic `full-access` keeps
     // `full-access` and still auto-approves.
     let id = chat_in(&mut c, "full-access").await;
-    c.request(method::SESSION_PROMPT, prompt(&id, "drift-ask: auto", None)).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "drift-ask: accept-edits", None)).await.unwrap();
     let info = c.request("_acpmux/info", json!({"sessionId": id})).await.unwrap();
     assert_eq!(info["modes"]["currentModeId"], "full-access", "{info}");
 }
@@ -808,12 +818,13 @@ async fn another_familys_auto_is_no_standin() {
     asks_the_person(&mut c, &hub, &id, rid).await;
 }
 
-/// Only `full-access` cmux set counts: the harness moving into `auto` on its own answers nothing.
+/// Only `full-access` cmux set counts: the harness moving into its backing mode (`accept-edits`)
+/// on its own answers nothing.
 #[tokio::test]
 async fn the_harness_moving_into_its_standin_on_its_own_still_asks() {
     let (hub, mut c) = agy_hub("fullAccess").await;
     let id = chat_in(&mut c, "default").await;
-    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: auto", None)).await;
+    let rid = c.send(method::SESSION_PROMPT, prompt(&id, "drift-ask: accept-edits", None)).await;
     asks_the_person(&mut c, &hub, &id, rid).await;
 }
 

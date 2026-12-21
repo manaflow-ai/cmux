@@ -13,8 +13,10 @@ dest="$dest_dir/acpmux"
 # Do not copy the separately cached acpmux component here: that replaces the
 # relocatable alias and violates the bundle contract.
 mkdir -p "$dest_dir"
-rm -rf "$dest"
-ln -s cmux "$dest"
+if [[ "$(readlink "$dest" 2>/dev/null || true)" != cmux ]]; then
+  rm -rf "$dest"
+  ln -s cmux "$dest"
+fi
 
 source_kind="$(awk -F= '$1 == "source" { print $2; exit }' "$dest_dir/cmux-tui.version" 2>/dev/null || true)"
 commit="$(awk -F= '$1 == "commit" { print $2; exit }' "$dest_dir/cmux-tui.version" 2>/dev/null || true)"
@@ -26,11 +28,14 @@ if [[ -n "$src" && -f "$src.ref" ]]; then
   source_kind="$(awk -F= '$1 == "source" { print $2; exit }' "$src.ref" 2>/dev/null || true)"
   [[ -n "$source_kind" ]] || source_kind="alias"
 fi
-cat > "$dest_dir/acpmux.version" <<EOF_VERSION
-commit=$commit
+version_file="$dest_dir/acpmux.version"
+version_text="commit=$commit
 source=$source_kind
-mode=alias-to-cmux
-EOF_VERSION
+mode=alias-to-cmux"
+if [[ ! -f "$version_file" || -L "$version_file" || "$(cat "$version_file" 2>/dev/null || true)" != "$version_text" ]]; then
+  rm -f "$version_file"
+  printf '%s\n' "$version_text" > "$version_file"
+fi
 echo "bundled acpmux as relative alias to bin/cmux (${commit:-unknown})"
 
 # The Cloud v2 bridge goes beside the daemon as bin/cmux-cloud-v2-bridge: the daemon offers

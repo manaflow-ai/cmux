@@ -8,7 +8,8 @@ import { useFindReveal } from "./chatFind";
 import { memo, type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
-import { COMPUTER_USE_TILE } from "../toolMentions";
+import { Icon } from "../icons/Icon";
+import { useToolMentionTile } from "../toolMentionTileStore";
 import { stripsEnvelopeImages, toolImages } from "../toolImages";
 import { ApprovedMark } from "./ApprovedMark";
 import { CodeBrackets, Phone, ToolGroup } from "./icons";
@@ -59,15 +60,10 @@ import { useRevealPins, useStepWindow, windowedSteps } from "./stepWindow";
 import { sameList } from "./toolGroupRowModel";
 
 function ComputerUseToolIcon() {
+  const tile = useToolMentionTile("computer-use");
+  if (!tile) return <Icon name="computeruse.observe" size={16} />;
   return (
-    <img
-      src={COMPUTER_USE_TILE}
-      width={16}
-      height={16}
-      alt=""
-      draggable={false}
-      style={{ borderRadius: 4, display: "block" }}
-    />
+    <img src={tile} width={16} height={16} alt="" draggable={false} style={{ borderRadius: 4, display: "block" }} />
   );
 }
 

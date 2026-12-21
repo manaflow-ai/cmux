@@ -2,6 +2,7 @@
 #if DEBUG
 import CmuxAgentQuestion
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 
 /// An offline `AgentSessionSource` that streams a realistic Claude Code style
@@ -12,6 +13,9 @@ import Foundation
 @MainActor
 public final class MockAgentSession: AgentSessionSource {
     public let summary: AgentSessionSummary
+    /// The demo Mac's `upload` service (`CMUX_MOBILE_DEMO_UPLOAD_BPS`, `CMUX_MOBILE_DEMO_ATTACH`):
+    /// the app's own upload over an in-process link at that rate (``ThrottledUploadLink``).
+    public var attachmentUploader: AttachmentUploads.Uploader? = DemoUploadPlan.uploaderFromEnvironment()
     let sleep: @Sendable (Duration) async throws -> Void
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
     private var running: Task<Void, Never>?
@@ -87,8 +91,9 @@ public final class MockAgentSession: AgentSessionSource {
 
     public func send(_ intent: AgentClientIntent) {
         switch intent {
-        case .prompt(let text, let attachments, let steer, _, _):
-            let promptID = UUID().uuidString
+        case .prompt(let text, let attachments, let steer, let promptID, _):
+            // The prompt keeps the id it was sent under, as a Mac's record of it does: the chat finds
+            // its sent message by it (`AgentChatSurface.sentPromptID`).
             if running != nil, !steer {
                 queued.append((promptID, text, attachments))
                 emit(.queued(text: text, promptId: promptID, position: queued.count))

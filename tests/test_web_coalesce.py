@@ -31,6 +31,13 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
@@ -590,8 +597,8 @@ class ReportTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.web = yaml.safe_load(WEB.read_text())
-        self.lint = yaml.safe_load(LINT.read_text())
+        self.web = _safe_load_yaml(WEB.read_text())
+        self.lint = _safe_load_yaml(LINT.read_text())
 
     def test_the_coalesce_job_waits_one_at_a_time_and_never_cancels_a_started_one(self):
         job = self.web["jobs"]["coalesce"]
@@ -693,8 +700,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("web-lint", self.lint["jobs"])
         self.assertEqual(self.lint["concurrency"]["group"], "cmux-next-web-lint-${{ github.sha }}")
         self.assertNotIn("web-lint", self.web["jobs"])
-        # #53869 (Leo, 11-24): push runs coalesce to one per 30-minute window, so web-lint needs `coalesce` only.
-        self.assertEqual(self.lint["jobs"]["web-lint"].get("needs"), "coalesce")
+        # #53869 (Leo, 11-24): push runs coalesce to one per 30-minute window, so web-lint waits on `coalesce` and on
+        # nothing else; its "Lay ci-stable scripts/ci" step lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284).
+        needs = self.lint["jobs"]["web-lint"].get("needs")
+        needs = [needs] if isinstance(needs, str) else needs
+        self.assertEqual(needs, ["coalesce"])
 
     def test_every_push_typechecks_the_whole_webviews_tree(self):
         # cmux#49052 (2026-11-22): a rename elsewhere broke webviews' types, and the range lint skips webviews on a
@@ -715,7 +725,7 @@ class WorkflowTests(unittest.TestCase):
     def test_an_unknown_covered_range_runs_every_web_subarea(self):
         import web_subareas  # noqa: PLC0415
         self.assertEqual(web_subareas.EVERY_SUBAREA, coalesce.EVERYTHING)
-        steps = yaml.safe_load(CI_WEB.read_text())["jobs"]["web-subarea-scope"]["steps"]
+        steps = _safe_load_yaml(CI_WEB.read_text())["jobs"]["web-subarea-scope"]["steps"]
         fetch = next(s for s in steps if s.get("name") == "Fetch the push base")
         self.assertIn(f"inputs.push_base != '{coalesce.EVERYTHING}'", fetch["if"])
         with tempfile.TemporaryDirectory() as tmp:
@@ -733,7 +743,7 @@ class WorkflowTests(unittest.TestCase):
     def test_the_pull_request_webview_verdict_is_untouched(self):
         # Condition 3: react-apps-base-check runs on pull requests only, from the head shards' own results (and the
         # early base replay of the same merge parent, a pull-request-only job too).
-        ci_web = yaml.safe_load(CI_WEB.read_text())
+        ci_web = _safe_load_yaml(CI_WEB.read_text())
         base = ci_web["jobs"]["react-apps-base-check"]
         # #61532: the replay reads the head and base bundles the per-PR bundle jobs built once.
         self.assertEqual(base["needs"], ["web-subarea-scope", "react-apps-check-shard",

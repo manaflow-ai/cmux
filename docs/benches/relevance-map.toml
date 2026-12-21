@@ -43,9 +43,10 @@ name = "IOS"
 class = "ios-only"
 why = '''
 Packages/Shared/CmuxMobileFFI is the iPhone app's pinned FFI package (ios/CmuxiOS/Package.swift is its only user; no Mac
-app target, Packages/macOS or project file names it), so its re-pin (mobile-ffi-pin.json, Package.swift) needs no Mac rebuild.
+app target, Packages/macOS or project file names it), so its re-pin (mobile-ffi-pin.json, Package.swift) needs no Mac rebuild. Packages/Shared/CMUXMobileCore
+is likewise iOS-only (no Mac app target, Packages/macOS/CmuxNext/Package.swift or project file names it).
 '''
-pattern = '^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFFI)/'
+pattern = '^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFFI|Packages/Shared/CMUXMobileCore)/'
 
 [[live_rule]]
 name = "NOAPP_PATH"
@@ -72,8 +73,9 @@ Test sources never ship: a Go `*_test.go` file only `go test` compiles, and cmux
 (test targets in the Xcode project, linked into no app target), so a landing that changes only them needs no new app.
 The root matrix.json is the iOS/network reliability case list (id, axis, suite, test, asserts, gate, status): the tests and CI read
 it; no Xcode phase, Package.swift resource, build script or include_str! does, so a change to it ships in no app.
+agent-chat/ is a standalone TypeScript workspace (excluded from Mac builds in scripts/ci/cmux_next_route.py) and .claude/ holds local agent settings; neither ships in the Mac app.
 '''
-pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch|cloud-ts)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/'
+pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|\.claude|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch|cloud-ts|agent-chat)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/'
 
 [[live_rule]]
 name = "WEB"
@@ -1060,6 +1062,10 @@ paths = [".github/gateway-e2e/**"]
 [[unit]]
 name = "github:mobile-worker-prod-deploy"
 paths = [".github/mobile-worker-prod-deploy/**"]
+
+[[unit]]
+name = "github:nightly-step-coverage.d"
+paths = [".github/nightly-step-coverage.d/**"]
 
 [[unit]]
 name = "github:rail-opus-gutter-gallery"
@@ -3238,6 +3244,10 @@ paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**"]
 tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileWorkspacesTests"]
 
 [[unit]]
+name = "swift:SQLite3Linux"
+paths = ["cmux-next-ios/CmuxMobileKit/Sources/SQLite3Linux/**"]
+
+[[unit]]
 name = "swift:CmuxMobileAgentChatTests"
 paths = ["cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/**"]
 tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileAgentChatTests"]
@@ -4646,6 +4656,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-stack-auth", "c
 dependents = ["acpmux", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
+name = "rust:cmux-startup-timings"
+paths = ["cmux-tui/crates/cmux-startup-timings/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-startup-timings", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-core"]
+dependents = ["cmux-tui-core"]
+
+[[unit]]
 name = "rust:cmux-supervise-core"
 paths = ["cmux-tui/crates/cmux-supervise-core/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-supervise-core", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-host -p cmux-tui-core"]
@@ -4937,8 +4953,20 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-voice"]
 [[unit]]
 name = "rust:cmux-wallpaper"
 paths = ["cmux-tui/crates/cmux-wallpaper/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-app-manifest", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
-dependents = ["acpmux", "cmux-app-ffi", "cmux-app-manifest"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest"]
+dependents = ["cmux-app-ffi", "cmux-app-manifest"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-manifest"
+paths = ["cmux-tui/crates/cmux-wallpaper-manifest/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-manifest", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest -p cmux-wallpaper"]
+dependents = ["cmux-app-manifest", "cmux-wallpaper"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-signature"
+paths = ["cmux-tui/crates/cmux-wallpaper-signature/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-signature", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-wallpaper"]
+dependents = ["acpmux", "cmux-wallpaper"]
 
 [[unit]]
 name = "rust:cmux-web-pieces"
@@ -5091,6 +5119,10 @@ paths = ["daemon/remote/**"]
 tests = ["cd daemon/remote && go test ./..."]
 
 [[unit]]
+name = "design:AppIcon-Mono.icon"
+paths = ["design/AppIcon-Mono.icon/**"]
+
+[[unit]]
 name = "design:agent-icons"
 paths = ["design/agent-icons/**"]
 
@@ -5177,6 +5209,10 @@ paths = ["docs/device-hub/**"]
 [[unit]]
 name = "docs:findings"
 paths = ["docs/findings/**"]
+
+[[unit]]
+name = "docs:handbook"
+paths = ["docs/handbook/**"]
 
 [[unit]]
 name = "docs:investigations"
@@ -5996,6 +6032,10 @@ paths = ["scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/**"]
 tests = ["swift test --package-path scripts/ci/pr-media-ocr-tests --filter PRMediaOCRTests"]
 
 [[unit]]
+name = "scripts:cmux-doctor"
+paths = ["scripts/cmux-doctor/**"]
+
+[[unit]]
 name = "scripts:cmux-next"
 paths = ["scripts/cmux-next/**"]
 
@@ -6008,6 +6048,11 @@ tests = ["npm test --prefix scripts/cmux-next/release"]
 name = "cargo:scripts/cmux-next/rust-change-class"
 paths = ["scripts/cmux-next/rust-change-class/**"]
 tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.toml"]
+
+[[unit]]
+name = "scripts:code-index"
+paths = ["scripts/code-index/**"]
+tests = ["python3 tests/test_code_index_module_maps.py", "python3 tests/test_code_index_swift_scip.py"]
 
 [[unit]]
 name = "scripts:dev"
@@ -6243,6 +6288,10 @@ paths = ["skills/cmux-localization/**"]
 [[unit]]
 name = "skills:cmux-markdown"
 paths = ["skills/cmux-markdown/**"]
+
+[[unit]]
+name = "skills:cmux-native-pane"
+paths = ["skills/cmux-native-pane/**"]
 
 [[unit]]
 name = "skills:cmux-next-feature"
@@ -6792,6 +6841,18 @@ name = "App:(top level)"
 paths = ["App/*"]
 
 [[unit]]
+name = "AppIcon-Debug.icon"
+paths = ["AppIcon-Debug.icon/**"]
+
+[[unit]]
+name = "AppIcon-Nightly.icon"
+paths = ["AppIcon-Nightly.icon/**"]
+
+[[unit]]
+name = "AppIcon-RC.icon"
+paths = ["AppIcon-RC.icon/**"]
+
+[[unit]]
 name = "AppIcon.icon:Assets"
 paths = ["AppIcon.icon/Assets/**"]
 
@@ -6992,6 +7053,10 @@ name = "cmux-next-ios:App"
 paths = ["cmux-next-ios/App/**"]
 
 [[unit]]
+name = "cmux-next-ios:AppIcons"
+paths = ["cmux-next-ios/AppIcons/**"]
+
+[[unit]]
 name = "cmux-next-ios:AppStoreReview"
 paths = ["cmux-next-ios/AppStoreReview/**"]
 
@@ -7006,6 +7071,10 @@ paths = ["cmux-next-ios/NotificationContent/**"]
 [[unit]]
 name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
+
+[[unit]]
+name = "cmux-next-ios:Symbols"
+paths = ["cmux-next-ios/Symbols/**"]
 
 [[unit]]
 name = "cmux-next-ios:UITests"

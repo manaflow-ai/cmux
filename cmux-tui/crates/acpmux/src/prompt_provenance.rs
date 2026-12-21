@@ -275,11 +275,8 @@ const LABEL_TAG: &str = "mux.label";
 /// manaflow-ai/cmux#27914).
 pub const FROM_CHIEF: &str = "fromChief";
 
-/// `provenance` with its sender's Chief, when the sender is a Chief's turn session of this daemon
-/// (`meta_of` reads one by its id): `fromChief` its participant id and `fromName` the Chief's own
-/// name. Both kinds a Chief's turn sends with: an `agent_message` (`agents_chat_send` through the
-/// cmux daemon's pump, `from` `acp:<id>`) and a `session_message` (`acpmux send` from inside the
-/// turn, `from` its id). Any other provenance is left as it is.
+/// Stamp a local Chief participant and its display label for agent and
+/// session deliveries. Bind the actual session name before applying a mutable label.
 pub fn stamp_chief(
     mut provenance: Value,
     meta_of: impl Fn(&str) -> Option<crate::store::SessionMeta>,
@@ -304,6 +301,9 @@ pub fn stamp_chief(
     let Some(chief) = live(CHIEF_PARTICIPANT_TAG).filter(|c| c.len() <= MAX_FIELD_BYTES) else {
         return provenance;
     };
+    if kind == Some("session_message") {
+        provenance.set("boundSessionName", json!(meta.name));
+    }
     provenance.set(FROM_CHIEF, json!(chief));
     if let Some(label) = live(LABEL_TAG).filter(|l| l.chars().count() <= MAX_NAME_CHARS) {
         provenance.set("fromName", json!(label));
@@ -1141,6 +1141,9 @@ pub fn stamp_declared(mut provenance: Value, label: Option<&str>) -> Value {
     provenance
 }
 
+#[path = "prompt_provenance_links.rs"]
+pub(crate) mod links;
+
 /// The additive sender projection carried by an inbox message.  `legacy_session` is the old
 /// `from`/`fromSession` value and is retained for historical records, but it never upgrades a
 /// record to authenticated.  Only `fromSessionId` (stamped by this daemon or an authenticated
@@ -1252,6 +1255,9 @@ pub fn sender_record_with_auth(
         "delegator": delegator,
         "verification": verification,
     });
+    if let Some(id) = stamped_session.as_deref() {
+        links::inbox(&mut record, id, provenance, meta);
+    }
     // The sending subagent ([`FROM_SUBAGENT`]) only where there is one: other records stay as
     // they were.
     if let Some(sub) = provenance.get(FROM_SUBAGENT).filter(|s| s.is_object()) {

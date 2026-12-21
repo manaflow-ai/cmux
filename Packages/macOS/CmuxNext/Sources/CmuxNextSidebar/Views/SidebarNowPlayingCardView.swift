@@ -10,7 +10,7 @@ import CmuxNextWakeups
 /// a divider Picture in Picture for a tab's video. Every control is the same
 /// light glyph with the sidebar's hover fill, on one center line with the level
 /// bars that sway at the end of the row while it plays (#52939). It sits
-/// on the sidebar cards' glass (``CardSurfaceView``), in the sidebar's theme.
+/// on the sidebar cards' themed glass (``CardSurfaceView``, taking the theme's glass tint).
 /// The bars and the scrubber move only when motion is allowed (`Motion`), as
 /// render-server animations, so a playing card costs the app no wakeups.
 /// Hovering it reveals an x at its top right (the sidebar's hover-reveal
@@ -141,10 +141,7 @@ final class SidebarNowPlayingCardView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverArea = area
+        keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .activeInActiveApp])
     }
 
     override func mouseEntered(with event: NSEvent) {

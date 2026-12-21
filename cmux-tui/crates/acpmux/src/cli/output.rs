@@ -118,20 +118,18 @@ where
     }
 }
 
+/// Dial the next daemon for a prompt whose daemon went away (`original`, a `daemon_closed` error
+/// naming the prompt id). A reconnect that fails, at the prompt's deadline too, answers with
+/// `original`: the prompt may have started, and its id is the only way the caller gets its
+/// outcome without running it twice (`send --prompt-id`). The reconnect stays retried until the
+/// deadline (`until_daemon_answers`), so a deadline is the usual way it fails.
 async fn reconnect_prompt(
     deadline: Option<tokio::time::Instant>,
     id: &str,
     original: anyhow::Error,
 ) -> Result<Arc<Client>> {
     before_deadline(deadline, id, reconnect_after_update()).await.map_err(|reconnect| {
-        if reconnect
-            .downcast_ref::<crate::errors::AppError>()
-            .is_some_and(|a| a.code == crate::errors::Code::Timeout)
-        {
-            reconnect
-        } else {
-            original.context(format!("reconnecting after daemon update: {reconnect}"))
-        }
+        original.context(format!("reconnecting after daemon update: {reconnect:#}"))
     })
 }
 
@@ -435,6 +433,28 @@ pub(crate) async fn queue_prompt(
     }
 }
 
+/// `params` presenting the host sender token of the daemon `client` reached when the prompt
+/// names its sender (`--from`, `ACPMUX_FROM`, a notice, `cmux agents chat new`'s caller) and its
+/// caller gave none (`sender_token::given`). Every named prompt through this client proves itself
+/// so, whichever daemon it reached: the CLI's own home's token would not match another daemon's
+/// (a Chief's shell reaching the app's). `client.rs` withholds it from a daemon that would keep it.
+pub(crate) fn with_daemon_sender_token(
+    client: &Client,
+    prompt: &PromptId,
+    mut params: Value,
+) -> Value {
+    let named = prompt.from_agent.is_some() || prompt.notice.is_some();
+    if !named || prompt.sender_token.is_some() {
+        return params;
+    }
+    if let (Some(token), Some(mux)) =
+        (client.sender_token(), params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut))
+    {
+        mux.insert(crate::sender_token::META_KEY.to_owned(), token.to_value());
+    }
+    params
+}
+
 async fn queue_prompt_once(
     client: Arc<Client>,
     id: &str,
@@ -447,6 +467,7 @@ async fn queue_prompt_once(
         client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
     let c = client.clone();
     let params = prompt.params(id, text, steer, provenance);
+    let params = with_daemon_sender_token(&client, prompt, params);
     let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
     loop {
         tokio::select! {
@@ -784,10 +805,17 @@ async fn run_prompt(
     )
     .await?;
     let c = client.clone();
-    let mut params = prompt.params(id, text, opts.steer, None);
+    let mut params =
+        with_daemon_sender_token(&client, prompt, prompt.params(id, text, opts.steer, None));
     // Inbox prompts wait for the notice's answer only for callers that read a reply.
     if let Some(mux) = params.pointer_mut("/_meta/acpmux") {
         mux.set(READS_REPLY_META, json!(true));
+        // A chat on a machine whose link is down waits for the link as long as this run waits
+        // for the reply, not the daemon's 8 s for a sender that keeps a refused prompt.
+        if let Some(deadline) = deadline {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            mux.set(crate::rpc::LINK_WAIT_MS_META, json!(left.as_millis() as u64));
+        }
     }
     let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
     let mut steered = crate::steer_reply::SteerReply::new(&prompt.id, opts.steer);
@@ -937,9 +965,9 @@ async fn stream_prompt_once(
                             progress.printed_assistant.clear();
                             progress.assistant_item = Some(item);
                         }
-                        if text.len() > progress.printed_assistant.len() {
-                            let _ = write!(out, "{}", &text[progress.printed_assistant.len()..]);
-                            let _ = out.flush();
+                        use crate::cli::utf8_slice::assistant_stream_delta as stream_delta;
+                        if let Some(d) = stream_delta(&progress.printed_assistant, text) {
+                            let _ = (write!(out, "{d}"), out.flush());
                             progress.printed_assistant = text.clone();
                         }
                     }

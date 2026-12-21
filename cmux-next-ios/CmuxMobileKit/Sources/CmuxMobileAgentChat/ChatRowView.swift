@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileArtifacts
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxSpinner
@@ -125,10 +126,10 @@ struct ChatRowView: View {
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
         case .incoming(let incoming, let attachments, let at):
-            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at)
+            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at, foldRowID: row.id)
         case .steer(let message):
             if let incoming = message.incoming {
-                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
+                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at, foldRowID: row.id)
             } else {
                 UserBubble(prompt: message.text, attachments: message.attachments, foldKey: PromptFold.key(rowID: row.id),
                            menu: UserBubbleMenu(text: message.text, at: message.at, context: context))
@@ -153,7 +154,7 @@ struct ChatRowView: View {
             }
         case .permission(let record, let offersChoices):
             let surface = context.surface
-            PermissionCard(record: record, agentName: store.summary.agentName,
+            PermissionCard(record: record, agentName: store.summary.agentName, macName: store.summary.macName,
                            showChoices: offersChoices ? { withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() } } : nil)
         case .question(let question):
             VStack(alignment: .leading, spacing: 10) {
@@ -343,18 +344,48 @@ struct PromptMenuButtons: View {
     let turn: AgentTurn
     let isLast: Bool
     let context: ChatRowContext
+    /// What the rows show, from the menu's snapshot (``reading()``, ``with(_:)``): the store's
+    /// turns, which Edit and Resend and Bookmark are worked out from, change with every token.
+    var facts = Facts()
+
+    struct Facts: Equatable {
+        /// An earlier prompt's Edit and Resend is offered (`ChatRowContext.canEditEarlier`).
+        var editsEarlier = false
+        var polish: ChatPolishMenuButtons.Facts?
+    }
 
     /// Another agent's message has none (its card is not the person's prompt).
     var hasRows: Bool { turn.incoming == nil }
 
+    private var polish: ChatPolishMenuButtons {
+        ChatPolishMenuButtons(store: context.store, turnID: turn.id, prompt: turn.prompt)
+    }
+
+    /// The facts as the store has them now (in a snapshot's reader).
+    func reading() -> Facts {
+        guard hasRows else { return Facts() }
+        return Facts(editsEarlier: !isLast && context.canEditEarlier(turnID: turn.id), polish: polish.reading())
+    }
+
+    func with(_ facts: Facts) -> Self {
+        var copy = self
+        copy.facts = facts
+        return copy
+    }
+
     var body: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("chat.prompt.menu")
+        #endif
         if hasRows {
+            let context = context
+            let turnID = turn.id
             if isLast {
-                Button("Edit and Resend", systemImage: "pencil") { context.editAndResend(turnID: turn.id) }
-            } else if context.canEditEarlier(turnID: turn.id) {
-                Button("Edit and Resend", systemImage: "pencil") { context.editEarlier(turnID: turn.id) }
+                Button("Edit and Resend", systemImage: "pencil") { context.editAndResend(turnID: turnID) }
+            } else if facts.editsEarlier {
+                Button("Edit and Resend", systemImage: "pencil") { context.editEarlier(turnID: turnID) }
             }
-            ChatPolishMenuButtons(store: context.store, turnID: turn.id, prompt: turn.prompt)
+            polish.with(facts.polish)
         }
     }
 }

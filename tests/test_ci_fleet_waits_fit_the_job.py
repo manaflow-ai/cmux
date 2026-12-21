@@ -18,11 +18,19 @@ Run: python3 tests/test_ci_fleet_waits_fit_the_job.py
 """
 from __future__ import annotations
 
+import functools
 import re
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -66,10 +74,11 @@ def violations(workflow: dict) -> list[str]:
     return bad
 
 
+@functools.lru_cache(maxsize=1)
 def scan() -> dict[str, list[str]]:
     found = {}
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        bad = violations(yaml.safe_load(wf.read_text()) or {})
+        bad = violations(_safe_load_yaml(wf.read_text()) or {})
         if bad:
             found[wf.name] = bad
     return found
@@ -98,7 +107,7 @@ class FleetWaitsFitTheJob(unittest.TestCase):
         self.assertEqual(len(violations(wf)), 1)
 
     def test_swift_listed_suites_budget_from_the_job_clock(self):
-        wf = yaml.safe_load((WORKFLOWS / "swift-linux-packages.yml").read_text())
+        wf = _safe_load_yaml((WORKFLOWS / "swift-linux-packages.yml").read_text())
         # The Mac fallback is "mac-fallback-fleet" once it runs on the gateway (cmux#78568); "mac-fallback" before.
         fallback = next(j for j in ("mac-fallback-fleet", "mac-fallback") if j in wf["jobs"])
         for job, step_id in (("swift-linux-packages", "fleet-suites"), (fallback, None)):
@@ -110,15 +119,20 @@ class FleetWaitsFitTheJob(unittest.TestCase):
             self.assertIn("JOB_STARTED_AT=$(date +%s)", steps[clock]["run"])
             # The wait is bounded, TERM first: GNU timeout on Linux, scripts/ci/timeout.sh where runs-on can be a Mac (#68328).
             self.assertRegex(steps[fleet]["run"], r"timeout -s TERM|scripts/ci/timeout\.sh --kill-after=", job)
+            # A base push asks the fleet's base-verdict class and a pull request keeps pr (cmux#82412, cmux#82517):
+            # at pr a base run's rows sat "still queued after 30 min" and ended exit 124 having run nothing.
+            # tests/test_swift_linux_packages.py runs both events through a stand-in client.
+            self.assertIn("priority=pr", steps[fleet]["run"], job)
+            self.assertIn("priority=base-verdict", steps[fleet]["run"], job)
+            self.assertIn('--priority "$class"', steps[fleet]["run"], job)
         fallback_run = next(s["run"] for s in wf["jobs"][fallback]["steps"] if CALL.search(s.get("run") or ""))
-        # Recovery rows must outrank ordinary agent work, with the row's budget as the controller deadline.
-        self.assertIn("--priority pr", fallback_run)
+        # The row's budget is the controller deadline, so a busy Mac queue cannot outlive the job.
         self.assertIn('--deadline "${budget}s"', fallback_run)
 
 
 class FfiSeedMacBuildsWarm(unittest.TestCase):
     def test_seed_mac_builds_in_a_warm_slot_with_room_for_one_cold_build(self):
-        mac = yaml.safe_load((WORKFLOWS / "ios-link-ffi-cache-seed.yml").read_text())["jobs"]["mac"]
+        mac = _safe_load_yaml((WORKFLOWS / "ios-link-ffi-cache-seed.yml").read_text())["jobs"]["mac"]
         self.assertGreaterEqual(mac["timeout-minutes"], 60)
         build = next(s for s in mac["steps"] if s.get("name") == "Build CmuxMobileLinkFFI.xcframework")
         self.assertIn("scripts/ci/ios_ffi_cache.py build", build["run"])

@@ -1228,8 +1228,8 @@ channel its own SCTP stream:
   (`WorkspaceListLane`): on the main stream each page waited behind what the
   chat, the browser and the terminals had queued, and over a relay the list
   never arrived (2026-12-09). The channel that subscribes stays on the main
-  stream, with `auth` ahead of it. Output, attach streams, `acpmux` and `file`
-  stay bulk.
+  stream, with `auth` ahead of it. Output and attach streams stay bulk;
+  `acpmux` and `file-preview` have lanes of their own (next section).
 - **Probe.** A side that asks whether the link is alive (the app's
   heartbeat, `Link::probe`) pings on the main stream. When that pong is
   500 ms late (a quarter of a shorter timeout) and the link has the lane, it
@@ -1237,6 +1237,102 @@ channel its own SCTP stream:
   answers the probe: a ping behind what the main stream's transport already
   took (an upload through a narrow relay) is not a dead link. No wire
   change: each side already answers a ping on the stream it arrived on.
+
+### Chat, body and list lanes (`chat`, `body`, `list`; added 2026-12-11, backward compatible)
+
+The input lane took keystrokes and the list out of the main stream. Everything
+of the chats stayed in it, in ONE `acpmux` channel: the open chat's words, every
+other chat's rows, and a prompt's image as one message (base64 in the JSON
+answer to `_acpmux/attachment`). acpmux answers a connection in order, so a word
+of the open chat waited behind whatever was written before it; a 5 MB image is
+about 6.7 MB ahead of every word. Files and videos (`file`, `file-preview`) were
+channels of their own, but on the main stream too. Two more lanes:
+
+- **Negotiation.** As the input lane: `lanes` in the phone's first signal and
+  the Mac's answer lists `chat` and `body` when that side supports them, and each
+  is used only when both list it. (`body`, not `media`: the media lane above is
+  browser video as RTP.)
+- **Their streams.** WireGuard: one more TCP stream each, to a port of its own,
+  `overlayIP:7430` (`chat`) and `overlayIP:7431` (`body`). The Mac lists a lane
+  back only once its port is bound, and tells the streams apart by port, so the
+  order they connect in does not matter (the input lane keeps its "second
+  connection to 7420" rule). Tailnet: one more connection each, whose hello
+  names the lane (`2` chat, `3` body, after `0` main and `1` input). WebRTC: not
+  carried; data channels of one peer connection share one SCTP association.
+  As for the input lane, a lane is used once the peer was heard on it, and a
+  lane that did not open in 10 s is not used.
+- **Opening on a lane.** An `open` payload may add `"lane":"chat"` or
+  `"lane":"body"`, and only on that lane's own stream. Without the stream (an
+  older peer, WebRTC, a lane that did not open) the opener sends the same
+  `open` on the main stream with no `lane`: an ordinary bulk channel, which
+  every Mac serves. The peer replies on the stream the `open` arrived on.
+- **The list's lane (`list`).** Negotiated the same way; WireGuard
+  `overlayIP:7432`, tailnet hello `4`. The Workspaces list's channel opens on
+  it with `"lane":"list"`. Without the stream the opener sends what it sent
+  before the lane: `"lane":"input"` on the input lane (or the main stream at
+  input priority), so a Mac or a phone from before `list` sees no change. With
+  it, a list load is never in front of a keystroke's echo in the input stream.
+- **Scheduling.** Inside each stream as before (control, then round robin
+  across its channels, 16 KiB a turn). Across streams, on WireGuard, the
+  tunnel's pacer (cmux-wg `pacing.rs`) orders the link's TCP connections:
+  1. A connection with a short queue (4 packets or fewer, under 12 KB in
+     flight) leaves first, whatever it carries: a keystroke, a word, an ACK.
+  2. Among connections with a backlog, each end ranks them (lower first):
+     input 25 (by the phone's port of that connection), `list` 40, what is on
+     screen 50 (`chat`; one class for whichever tab has focus: a terminal's
+     output, an agent chat or Chief, with no order among them), main 100,
+     `body` 200. The first three are strict: while one of them has a backlog
+     queued, a worse rank sends no new data. The `list` stream carries only a
+     full read of the Workspaces list (its pages); the list's deltas and the
+     chats off screen are on the main stream.
+     - Input is absolute. Keys are a few bytes, so they delay nothing.
+     - The guard: while `list` holds what is on screen, that still sends one
+       byte in five, so a long list on a bad link slows the open tab and never
+       stops it. Main and `body` get none of the guard.
+  3. The ranks after the strict ones share what those leave, by weight
+     600/rank: main 6, `body` 3, so two thirds and one third while both are
+     busy. A rank with nothing to send banks no credit: it joins at the
+     other's current share when it starts.
+  4. No rank is starved: a connection held by a strict rank still sends its
+     ACKs and resends at once, and one data packet each 250 ms (about
+     38 kbit/s), and its weighted share as soon as the strict backlog is gone.
+  5. Equal ranks: shortest queue first, each under its own delay window.
+  So the unit a higher class can wait behind is one packet across streams and
+  one 16 KiB frame inside a stream. The tailnet carrier has the streams but no
+  ranks (each is a TCP connection of the system's tunnel). `Link::lane_stats`
+  reports bytes in and out, queue depth, the oldest queued frame's age and the
+  time senders were held for room, per lane.
+- **Use.** The phone opens the chats as up to three `acpmux` channels behind
+  one handle (cmux-mobile-link `chat_split`, cmux-mobile-link-ffi
+  `open_acpmux_split`): the shared one on the main stream (the chat list, the
+  watch, every chat not on screen), one on the `chat` lane for the chats on
+  screen (their attach, records, prompts, permission answers), one on the
+  `body` lane for `_acpmux/attachment` answers. `file-preview` is opened on
+  the `body` lane. Each of the three is an ordinary `acpmux` channel to the
+  Mac, with the same exposure rules; a Mac before this serves them as three
+  channels on the main stream, where they still take turns frame by frame.
+- **Handover.** A chat moves between the shared connection and the one for
+  chats on screen by attaching again: `_acpmux/attach {sessionId, afterSeq}`
+  with the last `seq` the phone applied goes to the connection the chat is
+  moving to, and `_acpmux/detach {sessionId}` to the one it leaves. Both may
+  carry its records for a moment; each is in order and gapless from its own
+  start, the new one starts at or before the next record the phone needs,
+  and the phone applies a record only when its `seq` is above the last one
+  applied. So no record is lost, doubled or reordered whatever the two
+  connections' delays (`chat_split` tests: 2,000 random interleavings against
+  an oracle). A request goes to the connection its session is on when sent;
+  its answer comes back there. The requests the split adds (the other
+  connections' `initialize`, the detaches) have string ids `cmux-split-N`;
+  the phone's own are numbers.
+- **A body that goes on after a drop.** `file-preview` takes `offset` and
+  `modified` (numbers, or text as a phone's args are). Its header is now
+  `{"size", "offset", "modified"}`: `modified` is the file's modification
+  time in ms. A read that names the `modified` an earlier header gave, with an
+  `offset` inside the file, is answered from that offset (the header says so);
+  any other read from 0. A Mac before this sends `{"size"}` and the whole
+  file, which a phone reads as "from the start" (cmux-mobile-link `body`).
+  A prompt's image is one `_acpmux/attachment` answer and starts over after a
+  drop; it is content-addressed, so a finished one is never read twice.
 
 ### Media session (`webrtc-media`; added 2026-10-19, backward compatible)
 
@@ -1620,7 +1716,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   (2026-10-20; before, `replaced`). The phone opens an evicted tab again when
   it is shown (at its current address), and on a new link it opens only the
   tab on screen, never every tab it holds (transport-verify-20261019.md
-  defect 7). `url` must be an allowed address (below; otherwise the channel
+  defect 7). `"preview": true` (a phone only, `browser-preview-v1`, 2026-12-16) asks
+  for a preview host, the hidden page of one card picture, which never costs another
+  host: when the host limit is reached the open closes `no_room` instead of stopping a
+  host, a tab that needs room stops a preview host before any other (its channel closes
+  `evicted`), and hostd stops the host (its processes go and its work folder is removed)
+  when its channel closes, or 20 s after it opened (`preview_timeout`). A preview host
+  is never kept for the next capture: each starts its own, one at a time on the Mac: a
+  second preview host is refused `no_room`, and one starts only once every host the app
+  was asked to stop has exited (`browser_gone`; a host takes seconds to quit), waited
+  for up to 10 s, then `no_room`. Its video always rides the
+  channel, never the media lane, and a preview never takes over a tab's own host nor a
+  tab a preview's (`bad_request`). `url` must be an allowed address (below; otherwise the channel
   closes `bad_request`, or on a Mac before T45 also `forbidden` or
   `not_found`, with the sentence the phone shows as its reason), and a Mac
   with no browser host refuses with `unavailable`.
@@ -1730,6 +1837,17 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   it takes the lane back, starting at a keyframe (2026-10-20). An older hostd
   forwards it without moving the lane. A hostd without
   the lane, or an older one, ignores the field and streams on the channel.
+  **Card previews** (phone, 2026-12-15): a browser tab the phone has no picture of gets its
+  grid card's picture from one hidden page, only on a Mac that says `browser-preview-v1`
+  (a Mac that does not is never asked: its cards keep the pictures the phone already has).
+  The phone opens `browser {"tab": "cardpreview-<id>", "video": "channel", "preview": true}`
+  (a new name per capture; its video on the channel, so it never takes the media lane),
+  sends `rb.open` at the phone's page size with `max_fps` 10, `rb.visibility {visible: true}`
+  and `rb.navigate` to the tab's address, keeps one decoded frame once `rb.page` says the
+  load ended, and closes the channel. One capture at a time, closed at once when any page
+  opens (`BrowserCardQueue`). Each capture is one real load of the page from the Mac, also
+  when it is cancelled after `rb.navigate` went out. A close `no_room` or `evicted` ends the
+  phone's captures for that visit of the grid.
   `"video_tag": N` (u32, random per channel): hostd appends it to each of
   this tab's lane access units as an H.264 SEI NAL unit after the slices
   (user data unregistered, UUID `cmux-mobile-vid1` in ASCII (16 bytes), then N as 8
@@ -1940,7 +2058,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
 - `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
   Mac's cmux app can read, for a paired phone. Since T45 (2026-12-06) no
   per-phone grant gates it: the phone's first-use alert on each Mac only
-  informs the person, and `list` needs no `grant` first.
+  informs the person, and `list` needs no `grant` first. Since T99
+  (2026-12-15) a phone shows no alert by default: its Allow All Macs is on
+  until the person turns it off, and it sends `allowed_up_front`.
   `{"op", ...}`, one data frame, then `eof`:
   - `{"op":"status"}` → `{"v":1, "granted", "home", "full_disk"}`: whether this
     Mac recorded this phone's grant (since T45 it gates nothing), the Mac's
@@ -2062,6 +2182,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `api-describe-v1` | hostd `version` | (2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api). |
 | `browser-stream-v1` | hostd `version` | The host streams browser tabs (`browser`); listed only when the Mac has a browser host. |
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |
+| `browser-preview-v1` | hostd `version` | With `browser-stream-v1`: `browser {"preview": true}` is a preview host: refused `no_room` when every host is in use, another preview host runs or a stopped host has not exited yet; stopped first when a tab needs room, and stopped when its channel closes or after 20 s. The phone takes card pictures only from a Mac that says it. |
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
@@ -2614,7 +2735,7 @@ Mechanisms, phone first, then the Mac:
   and nothing covers it: none of its own sheets (Files and Links, the photo
   picker, the file importer, the camera), not its own chat face (Show Chat
   keeps the terminal built behind it), no sheet of its workspace that takes
-  the screen (Command Palette, New Agent Chat With…, Screen Sharing, Move Tab
+  the screen (Command Palette, Screen Sharing, Move Tab
   to Workspace…, Add Tab to Group…, the saved groups), and no system UI over
   the app while it stays in the foreground (the app switcher, Control Center,
   Notification Center, a system alert, Face ID: `willResignActive` until

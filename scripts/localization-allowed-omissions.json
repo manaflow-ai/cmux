@@ -8801,5 +8801,53 @@
         ]
       }
     }
+  },
+  "settingsPage.github.grant.cli": {
+    "class": "brand",
+    "source": "GitHub CLI"
+  },
+  "settingsPage.github.grant.app": {
+    "source": "GitHub App: %@",
+    "identityLocales": {
+      "de": {
+        "reason": "GitHub App is a product name and the colon-then-status shape reads natively; the status is translated separately.",
+        "values": [
+          "GitHub App: %@"
+        ]
+      },
+      "pl": {
+        "reason": "GitHub App is a product name and the colon-then-status shape reads natively; the status is translated separately.",
+        "values": [
+          "GitHub App: %@"
+        ]
+      }
+    }
+  },
+  "settings.choice.workStyleGUI": {
+    "class": "technical",
+    "source": "GUI",
+    "reason": "GUI (graphical user interface) is the standard technical abbreviation developers use in these languages."
+  },
+  "settings.choice.workStyleTerminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminals is the standard German plural of Terminal.",
+        "values": [
+          "Terminals"
+        ]
+      }
+    }
+  },
+  "settings.pageGroup.workflow": {
+    "source": "Workflow",
+    "identityLocales": {
+      "de": {
+        "reason": "Workflow is the standard German loanword for a way of working.",
+        "values": [
+          "Workflow"
+        ]
+      }
+    }
   }
 }

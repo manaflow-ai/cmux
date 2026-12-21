@@ -21,9 +21,16 @@
 
 mod block;
 mod chars;
+#[cfg(test)]
+mod differential_tests;
 pub mod encode;
 pub mod ffi;
 mod inline;
+mod inline_fast;
+/// The parser before #84256, kept as the differential oracle (tests and the fuzz crate).
+#[cfg(any(test, feature = "reference"))]
+#[doc(hidden)]
+pub mod reference;
 
 use std::collections::HashMap;
 
@@ -288,10 +295,9 @@ pub fn parse(text: &str, policy: &dyn LinkPolicy) -> Document {
 /// The top-level blocks of `text` from source line `from` on (a stream's re-parse of its last
 /// block): one pass with no reference definitions, line ranges counted from the text's start.
 pub fn parse_tail(text: &str, from: usize, policy: &dyn LinkPolicy) -> Vec<Block> {
-    let lines = block::split_lines(text);
-    let tail = lines.get(from.min(lines.len())..).unwrap_or_default();
+    let tail = block::split_lines(block::line_suffix(text, from));
     let mut refs = Refs::default();
-    let mut blocks = block::parse(tail, &mut refs, None, true, 0, policy);
+    let mut blocks = block::parse(&tail, &mut refs, None, true, 0, policy);
     for b in &mut blocks {
         b.lines = (b.lines.0.saturating_add(from), b.lines.1.saturating_add(from));
     }

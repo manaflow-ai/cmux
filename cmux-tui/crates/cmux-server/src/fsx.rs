@@ -2,7 +2,9 @@
 //! symlink swap behind every `current` flip, read-only package trees and
 //! their removal.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+#[cfg(feature = "full")]
+use std::fs::TryLockError;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,9 +16,11 @@ use crate::sys;
 
 /// An acquired exclusive lock. Explicitly unlock before closing: a concurrent
 /// fork can inherit the descriptor until exec, keeping a close-only lock alive.
+#[cfg(feature = "full")]
 #[derive(Debug)]
 pub(crate) struct FileLock(File);
 
+#[cfg(feature = "full")]
 impl FileLock {
     pub(crate) fn try_acquire(file: File) -> std::result::Result<Self, TryLockError> {
         file.try_lock()?;
@@ -24,6 +28,7 @@ impl FileLock {
     }
 }
 
+#[cfg(feature = "full")]
 impl Drop for FileLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
@@ -89,36 +94,48 @@ pub fn mode_of(meta: &fs::Metadata) -> u32 {
 /// `mode` (so a secret is never readable by others, not even briefly),
 /// fsync, rename over `path`, fsync of the directory.
 pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
-    let tmp = temp_sibling(path, "tmp");
-    let result = (|| -> io::Result<()> {
-        let mut file = open_new(&tmp, mode)?;
+    atomic_write_with_mtime(path, bytes, mode, None)
+}
+
+fn atomic_write_with_mtime(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    modified: Option<SystemTime>,
+) -> Result<()> {
+    atomic_replace(path, mode, |tmp| {
+        let mut file = open_new(tmp, mode)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        drop(file);
-        set_mode(&tmp, mode)?;
-        fs::rename(&tmp, path)?;
-        if let Some(dir) = path.parent() {
-            sys::fsync_dir(dir)?;
+        if let Some(modified) = modified {
+            file.set_modified(modified)?;
         }
         Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result.ctx(path.display())
+    })
 }
 
 /// Copies `source` to `path` like [`atomic_write`]: a new temporary file
 /// (`O_EXCL`, a random name, so a planted file or symlink there is never
 /// written through), created with `mode`, fsync, one rename over `path`.
 pub fn atomic_copy(source: &Path, path: &Path, mode: u32) -> Result<()> {
-    let tmp = temp_sibling(path, "tmp");
-    let result = (|| -> io::Result<()> {
+    atomic_replace(path, mode, |tmp| {
         let mut from = File::open(source)?;
-        let mut file = open_new(&tmp, mode)?;
+        let mut file = open_new(tmp, mode)?;
         io::copy(&mut from, &mut file)?;
         file.sync_all()?;
-        drop(file);
+        Ok(from)
+    })
+}
+
+fn atomic_replace<T>(
+    path: &Path,
+    mode: u32,
+    stage: impl FnOnce(&Path) -> io::Result<T>,
+) -> Result<()> {
+    let tmp = temp_sibling(path, "tmp");
+    let result = (|| -> io::Result<()> {
+        // For a copy, keep the source descriptor open until publication finishes.
+        let _source = stage(&tmp)?;
         set_mode(&tmp, mode)?;
         fs::rename(&tmp, path)?;
         if let Some(dir) = path.parent() {
@@ -198,26 +215,7 @@ fn write_fresh_if(
         return Ok(false);
     };
     let modified = old.and_then(|(_, modified)| modified);
-    let tmp = temp_sibling(path, "tmp");
-    let result = (|| -> io::Result<()> {
-        let mut file = open_new(&tmp, mode)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        if let Some(modified) = modified {
-            file.set_modified(modified)?;
-        }
-        drop(file);
-        set_mode(&tmp, mode)?;
-        fs::rename(&tmp, path)?;
-        if let Some(dir) = path.parent() {
-            sys::fsync_dir(dir)?;
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result.ctx(path.display())?;
+    atomic_write_with_mtime(path, &bytes, mode, modified)?;
     Ok(true)
 }
 
@@ -227,7 +225,7 @@ fn write_fresh_if(
 /// also when another process creates it first (decision SV-R4: the server
 /// never changes a directory it did not just create; the policy paths in
 /// `cmux_server_core::access` are checked, and refused when wider, by
-/// [`crate::access`]).
+/// `crate::access`).
 pub fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
     if fs::metadata(path).is_ok_and(|m| m.is_dir()) {
         return Ok(());

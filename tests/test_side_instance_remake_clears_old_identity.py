@@ -7,12 +7,18 @@ and build key, and remove deletes only the identity the marker names: the first 
 PlistBuddy, codesign, xattr and defaults are stand-ins, so this runs anywhere with bash and python3.
 """
 
+from __future__ import annotations
+
+import functools
+import multiprocessing
 import os
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 
@@ -54,8 +60,96 @@ BUDDY = textwrap.dedent('''\
 ''')
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class SideInstanceRemakeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is SideInstanceRemakeTests:
+            _run_cases_in_fork_pool(cls)
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = Path(tempfile.mkdtemp(prefix="side-instance-remake-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
@@ -79,7 +173,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
 
     def make(self, app: Path) -> dict:
         subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(app)], env=self.env, check=True,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, timeout=60)
         marker = self.tmp / "side/pr-1/.side-instance"
         return dict(line.split("=", 1) for line in marker.read_text().splitlines())
 
@@ -94,6 +188,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
             p.mkdir(parents=True, exist_ok=True)
         return paths
 
+    @_fork_case
     def test_remake_from_another_app_clears_the_replaced_identity(self):
         first = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
         old_state = self.state_of(first)
@@ -102,6 +197,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertEqual([p for p in old_state if p.exists()], [])
         self.assertIn(f"delete {first['bundle']}", (self.tmp / "defaults.log").read_text())
 
+    @_fork_case
     def test_remake_from_the_same_app_keeps_its_state(self):
         nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
         first = self.make(nightly)
@@ -109,6 +205,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertEqual(self.make(nightly), first)
         self.assertEqual([p for p in state if not p.exists()], [])
 
+    @_fork_case
     def test_remake_refuses_while_a_helper_of_the_copy_runs(self):
         first = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
         state = self.state_of(first)
@@ -117,12 +214,43 @@ class SideInstanceRemakeTests(unittest.TestCase):
         ps.write_text(f"#!/bin/sh\necho '  4242 {first['app']}/Contents/MacOS/cmux-daemon'\n")
         ps.chmod(0o755)
         result = subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(self.app("dev", "com.cmuxterm.app.debug.next", "next"))],
-                                env=self.env, capture_output=True, text=True)
+                                env=self.env, capture_output=True, text=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("stop pr-1 first", result.stderr)
         self.assertEqual([p for p in state if not p.exists()], [])
         self.assertIn(f"bundle={first['bundle']}", (self.tmp / "side/pr-1/.side-instance").read_text())
 
+    @_fork_case
+    def test_process_in_another_bundle_with_similar_path_does_not_prevent_remake(self):
+        nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
+        args = ["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly), "--keep-icon"]
+        subprocess.run(args, env=self.env, check=True, capture_output=True, text=True, timeout=60)
+        marker = self.tmp / "side/pr-1/.side-instance"
+        copy = dict(line.split("=", 1) for line in marker.read_text().splitlines())["app"]
+        # A foreign app's executable path contains the copy path as a suffix.
+        ps = self.tmp / "bin/ps"
+        ps.write_text(f"#!/bin/sh\necho '  4242 /other{copy}/Contents/MacOS/cmux'\n")
+        ps.chmod(0o755)
+        result = subprocess.run(args, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @_fork_case
+    def test_list_does_not_report_a_recorded_helper_as_the_app(self):
+        root = self.tmp / "side/pr-1"
+        root.mkdir(parents=True)
+        app = self.app("copy", "com.cmuxterm.app.nightly.side-pr-1", "cmux-next")
+        (root / ".side-instance").write_text(f"app={app}\n")
+        (root / "pid").write_text("4242\n")
+        ps = self.tmp / "bin/ps"
+        for executable, expected in [("cmux-daemon", "(stopped)"), ("cmux", "(running, pid 4242)")]:
+            with self.subTest(executable=executable):
+                ps.write_text(f"#!/bin/sh\necho '{app}/Contents/MacOS/{executable}'\n")
+                ps.chmod(0o755)
+                result = subprocess.run(["bash", str(SCRIPT), "list"], env=self.env, check=True,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertIn(expected, result.stdout)
+
+    @_fork_case
     def test_a_copy_shows_the_sim_icon_and_keep_icon_keeps_the_original(self):
         """Leo, 2026-11-22: "for our 'fake shell offline simulator of the app' type things, maybe we ought to give them
         different icons?" A copy's Dock icon was the NIGHTLY's (CFBundleIconName in Assets.car)."""
@@ -139,15 +267,16 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertEqual(icns.read_bytes()[:4], b"icns")
         self.assertEqual(icns.read_bytes(), (SCRIPT.parent / "side-icon/AppIcon-Side.icns").read_bytes())
         subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly), "--keep-icon"], env=self.env,
-                       check=True, capture_output=True, text=True)
+                       check=True, capture_output=True, text=True, timeout=60)
         plist = plistlib.load(open(app / "Contents/Info.plist", "rb"))
         self.assertEqual((plist["CFBundleIconName"], plist["CFBundleIconFile"]), ("AppIcon-Nightly", "AppIcon-Nightly"))
         self.assertFalse(icns.exists())
 
+    @_fork_case
     def test_live_code_points_the_copy_at_its_own_live_folder(self):
         nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
         subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly), "--live-code"], env=self.env,
-                       check=True, capture_output=True, text=True)
+                       check=True, capture_output=True, text=True, timeout=60)
         ident = dict(line.split("=", 1) for line in (self.tmp / "side/pr-1/.side-instance").read_text().splitlines())
         env = plistlib.load(open(Path(ident["app"]) / "Contents/Info.plist", "rb"))["LSEnvironment"]
         live = self.tmp / "side/pr-1/live-code"
@@ -156,13 +285,14 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertEqual(ident["live"], "1")
         self.assertNotIn("CMUX_LIVE_CODE_DIR", plistlib.load(open(Path(self.make(nightly)["app"]) / "Contents/Info.plist", "rb"))["LSEnvironment"])
 
+    @_fork_case
     def test_neutral_shell_gives_the_copys_terminals_a_prompt_with_no_host_name(self):
         """hot-verify.py's look copies showed `cmux@cmux23 ~ %` in every terminal, and the privacy check withheld the
         new-tab shot and the video for the worker's name (2026-11-16). --neutral-shell names a folder of neutral zsh
         files in CMUX_CAPTURE_SHELL_HOME, which the app hands its terminals' zsh as ZDOTDIR."""
         nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
         subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly), "--neutral-shell"], env=self.env,
-                       check=True, capture_output=True, text=True)
+                       check=True, capture_output=True, text=True, timeout=60)
         ident = dict(line.split("=", 1) for line in (self.tmp / "side/pr-1/.side-instance").read_text().splitlines())
         env = plistlib.load(open(Path(ident["app"]) / "Contents/Info.plist", "rb"))["LSEnvironment"]
         home = Path(env["CMUX_CAPTURE_SHELL_HOME"])
@@ -185,6 +315,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertNotIn("CMUX_CAPTURE_SHELL_HOME", plain)
         self.assertFalse(home.exists())
 
+    @_fork_case
     def test_bundle_env_overrides_the_source_launch_environment(self):
         nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
         source = plistlib.load(open(nightly / "Contents/Info.plist", "rb"))
@@ -192,19 +323,21 @@ class SideInstanceRemakeTests(unittest.TestCase):
         plistlib.dump(source, open(nightly / "Contents/Info.plist", "wb"))
         subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly),
                         "--bundle-env", "CLOUD_ENVIRONMENTS_ENABLED=true"],
-                       env=self.env, check=True, capture_output=True, text=True)
+                       env=self.env, check=True, capture_output=True, text=True, timeout=60)
         copy = Path(dict(line.split("=", 1) for line in (self.tmp / "side/pr-1/.side-instance").read_text().splitlines())["app"])
         env = plistlib.load(open(copy / "Contents/Info.plist", "rb"))["LSEnvironment"]
         self.assertEqual(env["CLOUD_ENVIRONMENTS_ENABLED"], "true")
 
+    @_fork_case
     def test_remove_clears_the_current_identity(self):
         ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
         state = self.state_of(ident)
-        subprocess.run(["bash", str(SCRIPT), "remove", "pr-1"], env=self.env, check=True, capture_output=True, text=True)
+        subprocess.run(["bash", str(SCRIPT), "remove", "pr-1"], env=self.env, check=True, capture_output=True, text=True, timeout=60)
         self.assertEqual([p for p in state if p.exists()], [])
         self.assertFalse((self.tmp / "side/pr-1").exists())
 
 
+    @_fork_case
     def test_a_folder_holding_only_a_looks_capture_home_is_remade(self):
         # a fleet Mac's hv-fleet held only capture/home (a look's, from before make's marker) and refused every look.
         stale = self.tmp / "side/pr-1/capture/home/.claude"
@@ -213,6 +346,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertTrue(Path(ident["app"]).is_dir())
         self.assertTrue(stale.is_dir(), "the capture home is kept")
 
+    @_fork_case
     def test_a_folder_that_is_not_a_side_instance_is_moved_aside_not_refused(self):
         foreign = self.tmp / "side/pr-1/notes.txt"
         foreign.parent.mkdir(parents=True)
@@ -222,6 +356,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
         aside = list((self.tmp / "side").glob("pr-1.stale-*"))
         self.assertEqual(len(aside), 1)
         self.assertEqual((aside[0] / "notes.txt").read_text(), "someone else's")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -98,6 +98,8 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // (`auto_resume/capacity_failover.rs`).
     "capacity_failover",
     "capacity_restored",
+    // A capacity cut retrying the same model (`hub/auto_resume.rs` CAPACITY_RETRY_RECORD).
+    "capacity_retry",
     "forked",
     "imported",
     "session_offer",
@@ -316,7 +318,11 @@ impl EventFilter {
         let Some(kinds) = &self.kinds else { return true };
         kinds.iter().any(|k| match k.as_str() {
             "all" => true,
-            "transcript" => is_transcript(rec),
+            "transcript" => {
+                is_transcript(rec)
+                    && !(self.subagent.is_none()
+                        && crate::subagents::antigravity::is_ignored_child_tool_record(rec))
+            }
             "mux" => rec.dir == "mux",
             "wire" => is_wire(rec),
             exact => rec.kind == exact,
@@ -863,7 +869,7 @@ impl Hub {
             }
             // Its bytes, once its superseded content is out: whether it goes out whole.
             let mut sized = None;
-            let moot = match superseded.as_mut() {
+            let verdict = match superseded.as_mut() {
                 Some(superseded)
                     if matches
                         || crate::store::starts_prompt(rec.dir.as_bytes(), rec.kind.as_bytes()) =>
@@ -874,11 +880,16 @@ impl Hub {
                         over.is_none_or(|max| bytes <= max)
                     })
                 }
-                _ => None,
+                _ => crate::store::SupersededVerdict::Keep,
             };
-            if !matches {
+            if !matches || verdict == crate::store::SupersededVerdict::DropCurrent {
                 return true;
             }
+            let moot = match verdict {
+                crate::store::SupersededVerdict::DropSlot(slot) => Some(slot),
+                crate::store::SupersededVerdict::Keep
+                | crate::store::SupersededVerdict::DropCurrent => None,
+            };
             let (mut rec, rec_bytes) = filter.shape(rec, sized, over);
             // A chunk of the stream the record after it goes on with joins it, within what the
             // page and one record may still hold (`chunk_join.rs`); it takes no slot of `limit`.
@@ -966,3 +977,7 @@ mod transcript_kind_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "paging_forward_skip_tests.rs"]
 mod forward_skip_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "paging_agy_bloat_tests.rs"]
+mod agy_bloat_tests;

@@ -128,14 +128,12 @@ function installOnboardingInteractionGuard() {
       html[data-onboarding-demo="true"]:not([data-onboarding-cu-typing="true"]) .acpmux-composer * {
         caret-color: transparent !important;
       }
-      @keyframes onbRowFadeUp {
+      @keyframes onbContentFadeIn {
         from {
           opacity: 0;
-          transform: translate3d(0, 14px, 0) scale(0.985);
         }
         to {
           opacity: 1;
-          transform: translate3d(0, 0, 0) scale(1);
         }
       }
       html[data-onboarding-demo="true"] .acpmux-newtab,
@@ -151,12 +149,20 @@ function installOnboardingInteractionGuard() {
         opacity: 0 !important;
         transform: translate3d(0, 8px, 0) scale(0.985) !important;
       }
+      /* Keep TanStack Virtual row articles untransformed and unscaled so composited live-line
+         translateY placement and getBoundingClientRect() height measurements stay exact. */
       html[data-onboarding-demo="true"] #acpmux-row-onb-web-user {
-        transition: opacity 440ms ${MOTION_SETTLE}, transform 480ms ${MOTION_SETTLE}; /* motion-allow: approved immersive onboarding choreography */
+        transition: opacity 380ms ${MOTION_SETTLE}; /* motion-allow: approved immersive onboarding choreography */
+      }
+      html[data-onboarding-demo="true"] #acpmux-row-onb-web-user .cv-user__bubble {
+        transition: transform 420ms ${MOTION_SETTLE}; /* motion-allow: approved immersive onboarding choreography */
       }
       html[data-onboarding-prestage="true"] #acpmux-row-onb-web-user {
         opacity: 0 !important;
-        transform: translate3d(0, 20px, 0) scale(0.975) !important;
+        transition: none !important;
+      }
+      html[data-onboarding-prestage="true"] #acpmux-row-onb-web-user .cv-user__bubble {
+        transform: translate3d(0, 12px, 0) !important;
         transition: none !important;
       }
       html[data-onboarding-prestage="true"] .acpmux-dock {
@@ -164,16 +170,8 @@ function installOnboardingInteractionGuard() {
         transform: translate3d(0, 10px, 0) !important;
         transition: none !important;
       }
-      html[data-onboarding-demo="true"] #acpmux-row-onb-web-act,
-      html[data-onboarding-demo="true"] #acpmux-row-thinking-live,
-      html[data-onboarding-demo="true"] .acpmux-thinking,
-      html[data-onboarding-demo="true"] .cv-worked,
-      html[data-onboarding-demo="true"] #acpmux-row-onb-web-summary,
-      html[data-onboarding-demo="true"] #acpmux-row-onb-cu-user,
-      html[data-onboarding-demo="true"] #acpmux-row-onb-cu-act,
-      html[data-onboarding-demo="true"] #acpmux-row-onb-cu-summary,
       html[data-onboarding-demo="true"] .acpmux-edited-section {
-        animation: onbRowFadeUp 400ms ${MOTION_SETTLE} both; /* motion-allow: approved immersive onboarding choreography */
+        animation: onbContentFadeIn 240ms ${MOTION_SETTLE} both; /* motion-allow: approved immersive onboarding choreography */
       }
     `;
     document.head.appendChild(style);
@@ -291,6 +289,7 @@ function toolActivity(spec: ToolSpec): AcpmuxActivity {
 export function startOnboardingReplay(
   replaceRows: (rows: AcpmuxRow[], fields?: SeedSnapshotFields) => void,
   scenario: OnboardingReplayScenario = "webapp",
+  placeTranscript?: (rowId: string | null) => boolean,
 ): { started: true; scenario: OnboardingReplayScenario } {
   installOnboardingInteractionGuard();
   const group = scenario === "api" ? "api" : "webapp";
@@ -313,23 +312,28 @@ export function startOnboardingReplay(
     timers.length = 0;
   });
 
+  const followBottom = () => {
+    if (cancelled) return;
+    if (placeTranscript?.(null)) return;
+    scrollToBottom();
+  };
+
   const schedule = (ms: number, fn: () => void) => {
     const id = setTimeout(() => {
       if (cancelled) return;
       fn();
-      requestAnimationFrame(scrollToBottom);
     }, ms);
     timers.push(id);
   };
 
   const at = Date.now();
   let version = 1;
-  const emit = (rows: AcpmuxRow[], isWorking: boolean, extra?: Pick<SeedSnapshotFields, "sinceKey" | "sinceLands">) => {
+  const nextVersion = () => {
     version += 1;
-    replaceRows(
-      rows.map((r) => ({ ...r, version })),
-      { isWorking, summary: {}, ...extra },
-    );
+    return version;
+  };
+  const emit = (rows: AcpmuxRow[], isWorking: boolean, extra?: Pick<SeedSnapshotFields, "sinceKey" | "sinceLands">) => {
+    replaceRows(rows, { isWorking, summary: {}, ...extra });
   };
 
   if (scenario === "api") {
@@ -618,7 +622,7 @@ export function startOnboardingReplay(
 
   const completedActivity: AcpmuxRow = {
     id: "onb-web-act",
-    version: 1,
+    version: 100,
     at: at + 280,
     kind: "activity",
     toolCount: 4,
@@ -667,14 +671,20 @@ export function startOnboardingReplay(
       } else if (bucket === 1) {
         emit([userRow], false);
       } else if (bucket === 2) {
-        emit([userRow, { id: "onb-web-act", version, at, kind: "activity", streaming: true, items: [thought1] }], true);
+        emit(
+          [
+            userRow,
+            { id: "onb-web-act", version: nextVersion(), at, kind: "activity", streaming: true, items: [thought1] },
+          ],
+          true,
+        );
       } else if (bucket === 3) {
         emit(
           [
             userRow,
             {
               id: "onb-web-act",
-              version,
+              version: nextVersion(),
               at,
               kind: "activity",
               toolCount: 1,
@@ -690,7 +700,7 @@ export function startOnboardingReplay(
             userRow,
             {
               id: "onb-web-act",
-              version,
+              version: nextVersion(),
               at,
               kind: "activity",
               toolCount: 2,
@@ -701,7 +711,7 @@ export function startOnboardingReplay(
           true,
         );
       }
-      requestAnimationFrame(scrollToBottom);
+      requestAnimationFrame(followBottom);
       return true;
     };
     if (win) {
@@ -718,7 +728,7 @@ export function startOnboardingReplay(
       document.documentElement.dataset.onboardingPrestage = "true";
     }
     emit([userRow], false);
-    requestAnimationFrame(scrollToBottom);
+    requestAnimationFrame(followBottom);
     return { started: true, scenario };
   }
 
@@ -727,7 +737,7 @@ export function startOnboardingReplay(
     completedActivity,
     {
       id: "onb-web-summary",
-      version,
+      version: 100,
       at: at - 2400,
       kind: "assistant",
       text: WEBAPP_SUMMARY,
@@ -736,7 +746,7 @@ export function startOnboardingReplay(
     },
     {
       id: "onb-web-end",
-      version,
+      version: 100,
       at: at - 1800,
       kind: "turnSummary",
       status: "completed",
@@ -758,14 +768,14 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 4800,
       kind: "user",
-      text: "Add dark mode tokens to the dashboard and run tests.",
+      text: "Add dark mode to the dashboard.",
     };
     const splashTurn1Reply: AcpmuxRow = {
       id: "onb-splash-reply-1",
       version: 1,
       at: at - 3600,
       kind: "assistant",
-      text: "Updated `theme.css` and `Header.tsx` — **18/18 tests** pass.",
+      text: "Updated `theme.css`. All 18 tests pass.",
       streaming: false,
       textComplete: true,
     };
@@ -774,28 +784,21 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 1200,
       kind: "user",
-      text: "@browser-use verify dark mode on localhost:5173",
+      text: "@browser-use Check the charts.",
     };
     const splashFollowUpReply: AcpmuxRow = {
       id: "onb-splash-cu-summary",
       version: 1,
       at: at - 500,
       kind: "assistant",
-      text: "Verified `localhost:5173` — KPI contrast (**16.4:1 AAA**) and the 24h traffic chart pass.",
+      text: "The chart labels are clear in both themes.",
       streaming: false,
       textComplete: true,
     };
-    const splashFollowUpEnd: AcpmuxRow = {
-      id: "onb-splash-cu-end",
-      version: 1,
-      at: at - 300,
-      kind: "turnSummary",
-      status: "completed",
-      durationMs: 5200,
-      toolCount: 1,
-    } as AcpmuxRow;
-    emit([splashTurn1User, splashTurn1Reply, splashFollowUpUser, splashFollowUpReply, splashFollowUpEnd], false);
+    emit([splashTurn1User, splashTurn1Reply, splashFollowUpUser, splashFollowUpReply], false);
     const scrollToTop = () => {
+      if (cancelled) return;
+      if (placeTranscript?.("onb-splash-user-1")) return;
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
       if (scroller) scroller.scrollTop = 0;
     };
@@ -841,7 +844,7 @@ export function startOnboardingReplay(
     "Verified dark mode on `localhost:5173` with Browser Use: switched Light to Dark, checked token contrast (**16.4:1 AAA**), confirmed interactive checks, and approved the build.";
   const cuDoneAct: AcpmuxRow = {
     id: "onb-cu-act",
-    version,
+    version: 200,
     at: at - 5500,
     kind: "activity",
     toolCount: 1,
@@ -854,7 +857,7 @@ export function startOnboardingReplay(
     cuDoneAct,
     {
       id: "onb-cu-summary",
-      version,
+      version: 200,
       at: at - 1200,
       kind: "assistant",
       text: cuReply,
@@ -863,7 +866,7 @@ export function startOnboardingReplay(
     },
     {
       id: "onb-cu-end",
-      version,
+      version: 200,
       at: at - 1160,
       kind: "turnSummary",
       status: "completed",
@@ -883,7 +886,7 @@ export function startOnboardingReplay(
     }
     emit(settledWebappTurn, false);
     requestAnimationFrame(() => {
-      scrollToBottom();
+      followBottom();
       const handle = getComposerFieldHandle();
       handle?.reset("");
       handle?.focus(); // focus-route: scripted onboarding composer handle routes focus into the replay field
@@ -922,7 +925,7 @@ export function startOnboardingReplay(
         if (cancelled) return false;
         clearComposerTypingState();
         emit([...settledWebappTurn, cuUserRow], false);
-        requestAnimationFrame(scrollToBottom);
+        requestAnimationFrame(followBottom);
         schedule(240, () => {
           emit(
             [
@@ -930,7 +933,7 @@ export function startOnboardingReplay(
               cuUserRow,
               {
                 id: "onb-cu-act",
-                version,
+                version: nextVersion(),
                 at: Date.now(),
                 kind: "activity",
                 toolCount: 1,
@@ -958,7 +961,7 @@ export function startOnboardingReplay(
       delete document.documentElement.dataset.onboardingPrestage;
     }
     emit(settledBrowserTurn, false);
-    requestAnimationFrame(scrollToBottom);
+    requestAnimationFrame(followBottom);
     return { started: true, scenario };
   }
 
@@ -1002,7 +1005,7 @@ export function startOnboardingReplay(
     }
     emit(settledBrowserTurn, false);
     requestAnimationFrame(() => {
-      scrollToBottom();
+      followBottom();
       const handle = getComposerFieldHandle();
       handle?.reset("");
       handle?.focus(); // focus-route: scripted onboarding composer handle routes focus into the replay field
@@ -1041,7 +1044,7 @@ export function startOnboardingReplay(
         if (cancelled) return false;
         clearComposerTypingState();
         emit([...settledBrowserTurn, calcUserRow], false);
-        requestAnimationFrame(scrollToBottom);
+        requestAnimationFrame(followBottom);
         schedule(220, () => {
           emit(
             [
@@ -1049,7 +1052,7 @@ export function startOnboardingReplay(
               calcUserRow,
               {
                 id: "onb-calc-act",
-                version,
+                version: nextVersion(),
                 at: Date.now(),
                 kind: "activity",
                 toolCount: 1,
@@ -1059,7 +1062,6 @@ export function startOnboardingReplay(
             ],
             true,
           );
-          requestAnimationFrame(scrollToBottom);
         });
         return true;
       };
@@ -1082,7 +1084,7 @@ export function startOnboardingReplay(
         calcUserRow,
         {
           id: "onb-calc-act",
-          version,
+          version: 300,
           at: at - 3800,
           kind: "activity",
           toolCount: 1,
@@ -1091,7 +1093,7 @@ export function startOnboardingReplay(
         },
         {
           id: "onb-calc-summary",
-          version,
+          version: 300,
           at,
           kind: "assistant",
           text: "Calculated `1,283 × 213` in Calculator with Computer Use: result is **273,279**.",
@@ -1100,7 +1102,7 @@ export function startOnboardingReplay(
         },
         {
           id: "onb-calc-end",
-          version,
+          version: 300,
           at: at + 40,
           kind: "turnSummary",
           status: "completed",
@@ -1110,7 +1112,7 @@ export function startOnboardingReplay(
       ],
       false,
     );
-    requestAnimationFrame(scrollToBottom);
+    requestAnimationFrame(followBottom);
     return { started: true, scenario };
   }
 
@@ -1122,17 +1124,25 @@ export function startOnboardingReplay(
     document.documentElement.dataset.onboardingPrestage = "true";
   }
   emit([userRow], false);
+  requestAnimationFrame(followBottom);
 
   schedule(40, () => {
     if (typeof document !== "undefined") {
       delete document.documentElement.dataset.onboardingLosingComposer;
       delete document.documentElement.dataset.onboardingPrestage;
     }
+    requestAnimationFrame(followBottom);
   });
 
   // 520ms: Live Thinking shimmer fades in cleanly after the user message bubble lands
   schedule(520, () =>
-    emit([userRow, { id: "onb-web-act", version, at, kind: "activity", streaming: true, items: [thought1] }], true),
+    emit(
+      [
+        userRow,
+        { id: "onb-web-act", version: nextVersion(), at, kind: "activity", streaming: true, items: [thought1] },
+      ],
+      true,
+    ),
   );
 
   // 1020ms: Thinking deepens + Read theme.css in progress
@@ -1142,7 +1152,7 @@ export function startOnboardingReplay(
         userRow,
         {
           id: "onb-web-act",
-          version,
+          version: nextVersion(),
           at,
           kind: "activity",
           toolCount: 1,
@@ -1161,7 +1171,7 @@ export function startOnboardingReplay(
         userRow,
         {
           id: "onb-web-act",
-          version,
+          version: nextVersion(),
           at,
           kind: "activity",
           toolCount: 2,
@@ -1180,7 +1190,7 @@ export function startOnboardingReplay(
         userRow,
         {
           id: "onb-web-act",
-          version,
+          version: nextVersion(),
           at,
           kind: "activity",
           toolCount: 3,
@@ -1199,7 +1209,7 @@ export function startOnboardingReplay(
         userRow,
         {
           id: "onb-web-act",
-          version,
+          version: nextVersion(),
           at,
           kind: "activity",
           toolCount: 4,
@@ -1221,12 +1231,13 @@ export function startOnboardingReplay(
     const endIdx = isLast ? WEBAPP_SUMMARY.length : Math.floor((WEBAPP_SUMMARY.length * step) / totalSteps);
     const slice = WEBAPP_SUMMARY.slice(0, endIdx);
     schedule(delay, () => {
+      const summaryVersion = nextVersion();
       const rows: AcpmuxRow[] = [
         userRow,
         completedActivity,
         {
           id: "onb-web-summary",
-          version,
+          version: summaryVersion,
           at: at + 3260,
           kind: "assistant",
           text: slice,
@@ -1237,7 +1248,7 @@ export function startOnboardingReplay(
       if (isLast) {
         rows.push({
           id: "onb-web-end",
-          version,
+          version: summaryVersion,
           at: at + delay,
           kind: "turnSummary",
           status: "completed",

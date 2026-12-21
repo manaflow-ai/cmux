@@ -8,6 +8,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
+import type { SettingsClient } from "./ops";
 import { preparedSearchOptions } from "./preparedSearch";
 import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
@@ -57,6 +58,8 @@ export async function renderPage(
     wrap?: (page: ReactNode) => ReactNode;
     /** The store's Models re-reads (default: the app's). */
     modelsRetry?: ModelsRetry;
+    /** Wraps the mock's page client (a test that holds or times the host's answers). */
+    client?: (client: SettingsClient) => SettingsClient;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
@@ -65,7 +68,8 @@ export async function renderPage(
   await loadCards(CARD_IDS);
   const mock = createMockClient(options.mock);
   options.setup?.(mock.provider);
-  const store = new SettingsStore(mock.client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
+  const client = options.client ? options.client(mock.client) : mock.client;
+  const store = new SettingsStore(client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
   const started = store.start();
   if (options.drawBeforeStart) void started.catch(() => undefined);
   else await act(async () => await started);
@@ -213,4 +217,25 @@ export async function run<T>(work: () => T | Promise<T>): Promise<T> {
   });
   await settle();
   return result as T;
+}
+
+/** The GitHub card's Add GitHub Account… menu, then its `way` (`cli`: GitHub CLI, `app`: the cmux GitHub App). */
+export async function addGitHubAccount(container: ParentNode, way: "cli" | "app"): Promise<void> {
+  const card = container.querySelector('[data-card="github-connection"]');
+  const button = card?.querySelector('[data-menu="github-add"]');
+  if (!button) throw new Error("the GitHub card has no Add GitHub Account… menu");
+  await click(button);
+  const item = document.querySelector(`[role="menuitem"][data-value="${way}"]`);
+  if (!item) throw new Error(`Add GitHub Account… has no ${way} item`);
+  await click(item);
+}
+
+/** A GitHub identity row's More menu, then its `action` item (signOut, remove, reconfigure, disconnect, installApp). */
+export async function githubRowAction(row: Element, action: string): Promise<void> {
+  const button = row.querySelector('[data-menu^="github-"]');
+  if (!button) throw new Error("the GitHub row has no More menu");
+  await click(button);
+  const item = document.querySelector(`[role="menuitem"][data-value="${action}"]`);
+  if (!item) throw new Error(`the GitHub row's menu has no ${action} item`);
+  await click(item);
 }

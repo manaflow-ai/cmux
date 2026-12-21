@@ -251,27 +251,59 @@ const UNVERIFIED_SENDER: &str = "unverified";
 /// peer that passed it on is named beside the sender, not in its place. None
 /// for the person's prompt (no `sender`).
 fn prompt_sender(params: &Value) -> Option<AgentSender> {
-    let sender = params.pointer("/_meta/acpmux/sender")?;
+    let Some(sender) = params.pointer("/_meta/acpmux/sender") else {
+        // A current clean person turn may quote an entire old
+        // envelope. A sender, when present, always takes precedence.
+        if params.pointer("/_meta/acpmux/personTurn") == Some(&Value::Bool(true))
+            && params.pointer("/_meta/acpmux/directChiefMessage") == Some(&Value::Bool(true))
+        {
+            return None;
+        }
+        // Older daemons omitted the sender on generated inbox notices.
+        // Keep direct user prompts compatible without promoting a
+        // delivery from the relay's inbox to the local owner.
+        if cmux_conversation::agent_sender::is_inbox_notice(&prompt_text(params.get("prompt"))) {
+            return AgentSender::new("acpmux", None, None);
+        }
+        return None;
+    };
     let field = |key: &str| sender.get(key).and_then(Value::as_str);
-    let Some(name) = field("name") else {
+    let Some(name) = field("name").or_else(|| field("relayName")) else {
         let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
         // The program acpmux saw send it (`sender_program.rs`) names it; it still routes as
         // an unverified sender's.
         // Still marked unverified: the program's file name is its own to choose.
-        let program = sender.pointer("/program/name").and_then(Value::as_str);
+        let program = sender
+            .pointer("/program/name")
+            .and_then(Value::as_str)
+            .or_else(|| field("displayName"));
         let shown = match program {
             Some(program) => format!("{program} ({})", messages().unverified_sender),
             None => messages().unverified_sender.to_owned(),
         };
         return Some(unverified.with_display(&shown, forwarder(sender)));
     };
+    // A label alone is not the authenticated session. Keep it on screen,
+    // but never route replies or delegated grants through an alias.
+    if relay_identity(params) != Some(name) {
+        let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
+        let shown = format!("{} ({})", name.trim(), messages().unverified_sender);
+        return Some(unverified.with_display(&shown, forwarder(sender)));
+    }
     // Another Chief's turn: shown as that Chief (`[from chief:codex-chief]`),
     // the way local Chiefs name each other.
     let name = match sender_chief(params) {
-        Some(_) => format!("chief:{}", handle(name)),
+        Some(_) => format!("chief:{}", handle(field("chiefLabel").unwrap_or(name))),
         None => name.to_owned(),
     };
-    let named = AgentSender::new(&name, field("class"), field("threadId"))?;
+    let named = AgentSender::new(&name, field("class"), field("threadId"))
+        .or_else(|| AgentSender::new(UNVERIFIED_SENDER, None, None))?;
+    // Normalizing or clipping a display name may turn it into the
+    // name of an unrelated trusted contact. Do not grant that identity.
+    if named.name != name {
+        let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
+        return Some(unverified.with_display(&name, forwarder(sender)));
+    }
     Some(match forwarder(sender) {
         Some(by) => {
             let shown = named.name.clone();
@@ -279,6 +311,20 @@ fn prompt_sender(params: &Value) -> Option<AgentSender> {
         }
         None => named,
     })
+}
+
+/// Verification of a connection does not prove a display label. A
+/// legacy daemon omitting this independently bound name can still
+/// deliver the report with ordinary restricted permissions.
+fn relay_identity(params: &Value) -> Option<&str> {
+    let sender = params.pointer("/_meta/acpmux/sender")?;
+    let name = sender.get("sessionName")?.as_str()?;
+    let session = sender.get("sessionId")?.as_str()?;
+    (sender.get("verified")?.as_bool()?
+        && !name.trim().is_empty()
+        && !session.trim().is_empty()
+        && sender.get("name").or_else(|| sender.get("relayName"))?.as_str()? == name)
+        .then_some(name)
 }
 
 /// Who passed a prompt on (`_meta.acpmux.sender.forwardedBy`), as label words.
@@ -334,6 +380,7 @@ const CHIEF_ENV: &str = "CMUX_CHIEF_PARTICIPANT";
 
 /// The Chief whose turn sent the prompt (acpmux `prompt_provenance::stamp_chief`).
 fn sender_chief(params: &Value) -> Option<String> {
+    relay_identity(params)?;
     let chief = params.pointer("/_meta/acpmux/sender/chief")?.as_str()?.trim();
     chief.starts_with("agent_").then(|| chief.to_owned())
 }
@@ -398,6 +445,9 @@ fn prompt_text(prompt: Option<&Value>) -> String {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter(|block| {
+            block.pointer("/_meta/acpmux/context").and_then(Value::as_bool) != Some(true)
+        })
         .filter_map(|block| match block.get("type").and_then(Value::as_str) {
             Some("text") => str_of(block, "text"),
             Some("resource") => block.get("resource").and_then(|r| str_of(r, "text")),

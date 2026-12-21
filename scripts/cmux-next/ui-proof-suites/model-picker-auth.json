@@ -1,0 +1,180 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "model-picker-auth",
+  "title": "Model Picker & Provider Auth Flows",
+  "why": "Verifies model/provider pickers, auth-health banners, signed-out recovery prompts, and account switching popovers.",
+  "backend": "dual",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/agent-session/acpmux/ComposerPickers*",
+      "webviews/src/agent-session/acpmux/Auth*",
+      "webviews/src/chief-web/MachineSignIn*",
+      "webviews/src/chief-web/machineLogin*",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPermissions/**",
+      "Packages/Shared/CmuxAuthRuntime/**"
+    ],
+    "symbols": [
+      "ComposerPickers",
+      "AuthHealth",
+      "MachineSignIn",
+      "ModelPicker",
+      "ProviderAuth",
+      "AccountSwitcher"
+    ],
+    "intent_keywords": [
+      "model picker",
+      "auth",
+      "sign-in",
+      "sign in",
+      "provider picker",
+      "account switcher",
+      "auth health"
+    ],
+    "routes": [
+      "agent-chat",
+      "accounts"
+    ]
+  },
+  "fixture": {
+    "id": "model-picker-mixed-auth",
+    "description": "Deterministic provider matrix with one connected provider, one expired token banner, and one signed-out provider.",
+    "seed": 12006,
+    "gallery_entry": "agent-session/acpmux/ComposerPickers",
+    "host_world": {
+      "workspaces": 1,
+      "sessions": 2,
+      "providers": [
+        {
+          "id": "primary",
+          "status": "signed_in",
+          "models": [
+            "opus",
+            "sonnet",
+            "flash"
+          ]
+        },
+        {
+          "id": "secondary",
+          "status": "expired",
+          "models": [
+            "codex"
+          ]
+        },
+        {
+          "id": "tertiary",
+          "status": "signed_out",
+          "models": []
+        }
+      ],
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "auth-health-expired",
+      "label": "Expired provider auth health banner",
+      "gallery": "agent-pane.auth-health/expired",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    },
+    {
+      "name": "composer-pickers-closed",
+      "label": "Composer pickers resting state",
+      "gallery": "agent-pane.composer-pickers/closed",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    },
+    {
+      "name": "model-picker-reasoning",
+      "label": "Model picker popover with reasoning effort column",
+      "gallery": "agent-pane.model-picker/reasoning-column",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "account-switcher-signed-out",
+      "label": "Signed-out account switcher recovery",
+      "gallery": "settings.account-switcher/signed-out",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open agent chat with mixed auth fixture",
+      "action": "ui.goto",
+      "args": {
+        "route": "agent-chat"
+      },
+      "wait_ms": 400
+    },
+    {
+      "name": "Capture auth health bar",
+      "shot": "auth-banner",
+      "keyframe": true
+    },
+    {
+      "name": "Open model picker popover",
+      "action": "composer.openModelPicker",
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture open model picker",
+      "shot": "model-picker-open",
+      "keyframe": true
+    },
+    {
+      "name": "Close model picker popover",
+      "action": "key.escape",
+      "wait_ms": 250
+    },
+    {
+      "name": "Capture closed state",
+      "shot": "model-picker-closed",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "zero_hit_test_occlusion",
+    "zero_clipped_text",
+    "wcag_contrast_pass"
+  ],
+  "cleanup": []
+}

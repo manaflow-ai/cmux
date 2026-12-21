@@ -166,6 +166,8 @@ fn disconnect_client_with_notice(
     #[cfg(unix)]
     mux.cloud_services().machine_state.stop(client);
     mux.forget_tab_creations(client);
+    // Its sidebar row names leave with it (mux/workspace_label.rs).
+    mux.release_workspace_labels(client);
     // Provider capabilities are valid only for the control connection that
     // published them. Release before announcing detachment so waiters can
     // never observe a stale target after the owning client is gone.

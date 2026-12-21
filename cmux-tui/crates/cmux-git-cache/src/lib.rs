@@ -40,22 +40,62 @@
 //! The same proxy caches GitHub release assets and source archives (`archive`): callers that
 //! read the base file it writes beside the include (`cmux_transport_rewrite`) try it first.
 
+#[cfg(feature = "server")]
 pub mod archive;
 pub mod auth;
 pub mod breaker;
+#[cfg(feature = "server")]
+mod busy_mac;
+#[cfg(feature = "server")]
 pub mod cli;
+pub mod cpu;
+#[cfg(feature = "server")]
 pub mod crates;
+#[cfg(feature = "server")]
 pub mod credential;
 pub mod gitconfig;
+#[cfg(feature = "server")]
 pub mod lazy;
+#[cfg(feature = "server")]
 mod low_priority;
+#[cfg(feature = "server")]
 pub mod mirror;
 pub mod pkt;
+#[cfg(feature = "server")]
 pub mod quiet;
+#[cfg(feature = "server")]
 pub mod room;
 pub mod route;
+#[cfg(feature = "server")]
 pub mod server;
+#[cfg(feature = "server")]
 pub mod share;
 pub mod switch;
 
+#[cfg(feature = "server")]
 pub use server::{Config, State, app, router};
+
+#[cfg(test)]
+mod feature_gate_tests {
+    use std::time::Duration;
+
+    #[test]
+    fn lean_git_cache_modules_work_without_server_feature() {
+        let parsed = crate::route::parse("/github.com/Manaflow-AI/cmux.git/info/refs").unwrap();
+        assert_eq!(parsed.key(), "manaflow-ai/cmux");
+
+        let pkt_line = crate::pkt::encode("command=fetch\n");
+        assert!(crate::pkt::parse(pkt_line.as_bytes()).is_some());
+
+        let include = crate::gitconfig::include_text(47_380, "!helper");
+        assert!(include.contains("127.0.0.1:47380"));
+
+        let breaker = crate::breaker::Breaker::new(Duration::from_secs(1));
+        assert!(breaker.allow());
+
+        let key = crate::auth::caller_key(Some(b"Basic dXNlcjpwYXNz"));
+        assert!(!key.is_empty());
+
+        assert_eq!(crate::switch::classify(None), crate::switch::Caller::Unasked);
+    }
+}

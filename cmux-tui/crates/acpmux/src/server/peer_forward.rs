@@ -206,6 +206,9 @@ const MOVED_FORWARDED: &[&str] = &[
     method::MUX_DRAFT_SET,
     method::MUX_COMPOSER_SET,
     method::MUX_COMPOSERS,
+    method::MUX_PERMISSION_GROUPS,
+    method::MUX_PERMISSION_GROUP_RESPOND,
+    method::MUX_PERMISSION_CHAT_REVOKE,
     method::MUX_PERMISSION_RESPOND,
     method::MUX_QUEUE_GET,
     method::MUX_QUEUE_REMOVE,
@@ -288,13 +291,12 @@ fn name_sender(hub: &Arc<Hub>, conn: &Arc<Conn>, p: &mut Value) {
         "host": crate::hub::host_label(),
     });
     // Its given name too, so the peer's chat names it as people do (`session_handle.rs`).
-    if let Some(given) = hub
-        .resolve(caller)
-        .ok()
-        .and_then(|s| s.read_meta(|m| m.handle.clone()))
-        .filter(|h| crate::session_handle::valid(h))
-    {
-        message_sender.set("displayName", json!(given));
+    let from = hub.resolve(caller).ok().map(|session| session.meta_shared());
+    if let Some(sender) = &from {
+        if let Some(given) = sender.handle.as_deref().filter(|h| crate::session_handle::valid(h)) {
+            message_sender.set("displayName", json!(given));
+        }
+        crate::prompt_provenance::links::attach(&mut message_sender, sender);
     }
     let mut meta = json!({"messageSender": message_sender});
     if p.pointer("/_meta/acpmux/fromAgent").is_none_or(Value::is_null) {
@@ -304,8 +306,8 @@ fn name_sender(hub: &Arc<Hub>, conn: &Arc<Conn>, p: &mut Value) {
     // this connection.  `fromAgent` remains caller-declared for display, but it
     // cannot alter the durable message sender.
     crate::hub::merge_mux_meta(p, meta);
-    if let Ok(from) = hub.resolve(caller) {
-        let sender = crate::prompt_provenance::BoundSender::of_session(&from.id, &from.meta());
+    if let Some(from) = from {
+        let sender = crate::prompt_provenance::BoundSender::of_session(&from.id, &from);
         crate::hub::merge_mux_meta(p, sender.mux_fields());
     }
 }
@@ -753,7 +755,7 @@ async fn forward_inner(
                     &[crate::hub::presence::PEER_FEATURE],
                 ));
             }
-            return Err(crate::author::approval_unsupported(&peer));
+            return Err(crate::author::approval_unsupported(&peer.name, peer.remote_build()));
         }
         // So do a message's attachments, under their caps (`attach.rs`).
         if m == method::SESSION_PROMPT
@@ -935,7 +937,7 @@ async fn forward_inner(
         if let Some(hops) = moved_hops {
             crate::hub::merge_mux_meta(&mut p, json!({crate::hub::MOVED_HOPS_FIELD: hops + 1}));
             // Its stream comes from the peer now, and returns here with the chat (`follow.rs`).
-            conn.follows.forwarded(&id);
+            conn.follows.forwarded(&id, row.get("lastSeq").and_then(Value::as_u64).unwrap_or(0));
         }
         let mut first_attach = false;
         if matches!(
@@ -1142,16 +1144,8 @@ async fn forward_inner(
             .flatten();
         let result = if shared_presence {
             conn.outgoing_presence.send(hub, conn, peer.clone(), m, p, on.unwrap_or(link)).await
-        } else if matches!(
-            m,
-            method::MUX_INFO
-                | method::MUX_EVENTS
-                | method::MUX_HISTORY
-                | method::MUX_LAST
-                | method::MUX_SESSION_SEARCH
-                | method::MUX_SESSION_RESOURCES
-        ) {
-            // History reads answer from the current snapshot, even during a running turn.
+        } else if peer_read_method(m) {
+            // Read-only requests answer from the current snapshot, even during a running turn.
             // A connected link can still have a stuck handler; do not inherit its ten-minute
             // generic deadline. The read waits while the link brings its reply in, not a
             // fixed time (`peer_read`). Dropping this future releases its pending reply entry.
@@ -1319,6 +1313,22 @@ async fn forward_inner(
         return Err(e);
     }
     Ok(None)
+}
+
+/// Read-only requests from a peer use the bounded read wait. A permission-group read is part of
+/// reopening a remote chat, so leaving it on the generic request deadline (ten minutes by default)
+/// leaves the panel on "Still trying to read this chat's permission requests" after a peer restart.
+fn peer_read_method(m: &str) -> bool {
+    matches!(
+        m,
+        method::MUX_INFO
+            | method::MUX_EVENTS
+            | method::MUX_HISTORY
+            | method::MUX_LAST
+            | method::MUX_SESSION_SEARCH
+            | method::MUX_SESSION_RESOURCES
+            | method::MUX_PERMISSION_GROUPS
+    )
 }
 
 fn hold_attach_peer_refusal(params: &Value) -> Option<RpcError> {

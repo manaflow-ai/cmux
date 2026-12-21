@@ -19,9 +19,11 @@ one line per finding.
 
 Usage: check-per-call-temp-files.py [ROOT ...]
 """
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 ALLOW = re.compile(r"//\s*temp-file-allow:\s*\S")
 COMMENT_ONLY = re.compile(r"^\s*(//|\*|/\*)")
@@ -39,24 +41,69 @@ def allowed(lines, index):
     return index > 0 and COMMENT_ONLY.match(lines[index - 1]) is not None and ALLOW.search(lines[index - 1]) is not None
 
 
-def check(roots):
+_SKIP_DIRS = frozenset((".build", ".git", "node_modules"))
+
+
+def _scan_temp_files_chunk(paths):
     findings = []
+    for path in paths:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        has_mk = b"stemp(" in raw or b"stemps(" in raw
+        has_fh = b"FileHandle(forWriting" in raw
+        if not has_mk and not has_fh:
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        active = [
+            entry for entry, ok in zip(PATTERNS, (has_mk, has_fh))
+            if ok and entry[1].search(text)
+        ]
+        if not active:
+            continue
+        lines = text.split("\n")
+        for index, line in enumerate(lines):
+            if COMMENT_ONLY.match(line) or allowed(lines, index):
+                continue
+            for reason, pattern in active:
+                if pattern.search(line):
+                    findings.append(f"{path}:{index + 1}: {reason}\n    {line.strip()}")
+    return findings
+
+
+def check(roots):
+    paths = []
     for root in roots:
-        for dirpath, _, files in os.walk(root):
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
             if os.sep + "Sources" + os.sep not in dirpath + os.sep:
                 continue
             for filename in sorted(files):
-                if not filename.endswith(".swift"):
-                    continue
-                path = os.path.join(dirpath, filename)
-                with open(path, encoding="utf-8") as handle:
-                    lines = handle.read().split("\n")
-                for index, line in enumerate(lines):
-                    if COMMENT_ONLY.match(line) or allowed(lines, index):
-                        continue
-                    for reason, pattern in PATTERNS:
-                        if pattern.search(line):
-                            findings.append(f"{path}:{index + 1}: {reason}\n    {line.strip()}")
+                if filename.endswith(".swift"):
+                    paths.append(os.path.join(dirpath, filename))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(paths) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_temp_files_chunk", None) is _scan_temp_files_chunk
+    ):
+        chunk_size = max(64, (len(paths) + workers * 4 - 1) // (workers * 4))
+        chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_scan_temp_files_chunk, chunks)
+                pool.close()
+                pool.join()
+        except (OSError, ValueError):
+            parts = [_scan_temp_files_chunk(paths)]
+    else:
+        parts = [_scan_temp_files_chunk(paths)]
+    findings = []
+    for part in parts:
+        findings.extend(part)
     return findings
 
 

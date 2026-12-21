@@ -91,12 +91,15 @@ fn wireguard_ssh_peer_resolves_missing_peer_token_before_connecting() {
     let script = format!(
         r#"#!/usr/bin/env python3
 import os, sys
+{master}
+stand_in_master(sys.argv[1:], lambda port: None)
 if "-W" in sys.argv:
     raise SystemExit("this test requires the WireGuard data path")
 home = {home}
 os.write(1, open(os.path.join(home, "config.json"), "rb").read() + b"\0" + open(os.path.join(home, "run", "peer.token"), "rb").read())
 "#,
-        home = serde_json::to_string(&remote.path().to_string_lossy()).unwrap()
+        home = serde_json::to_string(&remote.path().to_string_lossy()).unwrap(),
+        master = include_str!("../support/stand_in_master.py"),
     );
     let ssh = scripts.path().join("ssh");
     std::fs::write(&ssh, script).unwrap();
@@ -126,6 +129,8 @@ os.write(1, open(os.path.join(home, "config.json"), "rb").read() + b"\0" + open(
 /// The WireGuard path of an `ssh://` peer with no configured tokens waits on their read over
 /// ssh only on the first run: a restarted daemon dials it at once with the tokens it kept
 /// (`peer_kept_tokens.rs`), and the stand-in `ssh` sees no second read.
+/// Its master login (`peer_ssh_channel.rs`) is stood in for by `support/stand_in_master.py`, so
+/// only a token read counts.
 #[test]
 fn a_restarted_daemon_dials_wireguard_with_the_tokens_it_kept_and_reads_none() {
     let local = tempfile::tempdir().unwrap();
@@ -148,6 +153,8 @@ fn a_restarted_daemon_dials_wireguard_with_the_tokens_it_kept_and_reads_none() {
     let script = format!(
         r#"#!/usr/bin/env python3
 import os, sys
+{master}
+stand_in_master(sys.argv[1:], lambda port: None)
 if "-W" in sys.argv:
     raise SystemExit("this test requires the WireGuard data path")
 open({reads}, "a").write("read\n")
@@ -155,7 +162,8 @@ home = {home}
 os.write(1, open(os.path.join(home, "config.json"), "rb").read() + b"\0" + open(os.path.join(home, "run", "peer.token"), "rb").read())
 "#,
         reads = serde_json::to_string(&reads.to_string_lossy()).unwrap(),
-        home = serde_json::to_string(&remote.path().to_string_lossy()).unwrap()
+        home = serde_json::to_string(&remote.path().to_string_lossy()).unwrap(),
+        master = include_str!("../support/stand_in_master.py"),
     );
     let ssh = scripts.path().join("ssh");
     std::fs::write(&ssh, script).unwrap();

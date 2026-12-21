@@ -25,14 +25,29 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import copy
+import functools
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/pr-router.yml"
+
+
+@functools.lru_cache(maxsize=1)
+def _workflow_doc() -> dict:
+    return _safe_load_yaml(WORKFLOW.read_text())
+
 
 FAKE_GH = """#!/bin/sh
 echo "$GH_TOKEN $*" >> "$CALLS"
@@ -61,7 +76,7 @@ exit 0
 
 
 def route_steps() -> list[dict]:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"]["route"]["steps"]
+    return copy.deepcopy(_workflow_doc()["jobs"]["route"]["steps"])
 
 
 def step(name: str) -> dict:
@@ -193,13 +208,13 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertEqual(self.output, "")
 
     def test_the_route_job_exports_the_unposted_flag(self) -> None:
-        route = yaml.safe_load(WORKFLOW.read_text())["jobs"]["route"]
+        route = _workflow_doc()["jobs"]["route"]
         self.assertEqual(step("Post the land tier status").get("id"), "land-status-post")
         self.assertIn("steps.land-status-post.outputs.unposted", route["outputs"]["land_status_unposted"])
         self.assertIn("steps.route.outputs.land_status", route["outputs"]["land_status"])
 
     def test_an_unposted_status_gets_a_job_that_retries_and_goes_red(self) -> None:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
+        job = _workflow_doc()["jobs"]["land-tier-status"]
         self.assertEqual(job["needs"], ["route"])
         self.assertIn("needs.route.outputs.land_status_unposted == 'true'", job["if"])
         post = [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
@@ -272,8 +287,8 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertNotIn("rerun after", said)
 
     def job_post(self) -> dict:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
-        return [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
+        job = _workflow_doc()["jobs"]["land-tier-status"]
+        return copy.deepcopy([s for s in job["steps"] if s.get("name") == "Post the land tier status"][0])
 
     def test_a_rate_limit_past_the_bound_ends_the_job_green_with_a_warning(self) -> None:
         # the false red: job 141205394949 (2026-11-29 02:51Z), every token rate limited, red; a rerun passed
@@ -340,16 +355,23 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertIn("secrets.CI_POOL_TOKEN_1", env["POOL_TOKENS"])
         self.assertIn("secrets.CI_POOL_TOKEN_2", env["POOL_TOKENS"])
 
-    def test_the_token_is_minted_with_statuses_write_for_same_repo_heads_only(self) -> None:
-        mint = step("Mint the land tier status token")
+    def test_the_router_shares_one_status_token_for_same_repo_heads_only(self) -> None:
+        mints = [s for s in route_steps() if s.get("with", {}).get("permission-statuses") == "write"]
+        self.assertEqual(len(mints), 1)
+        mint, = mints
         self.assertTrue(str(mint["uses"]).startswith("actions/create-github-app-token@"))
-        self.assertEqual(mint["with"]["permission-statuses"], "write")
         self.assertTrue(mint.get("continue-on-error"))
         self.assertIn("head.repo.full_name == github.repository", mint["if"])
+        self.assertIn("vars.CMUX_BOT_APP_ID != ''", mint["if"])
+        self.assertIn("(steps.route.outputs.land_status != '' || steps.route.outputs.ios_status != '' || "
+                      "steps.route.outputs.ui_status != '')", mint["if"])
+        token = "${{ steps." + mint["id"] + ".outputs.token }}"
         names = [s.get("name") for s in route_steps()]
-        self.assertLess(names.index("Mint the land tier status token"), names.index("Post the land tier status"))
-        post = step("Post the land tier status")
-        self.assertIn("steps.land-status-token.outputs.token", post["env"]["APP_TOKEN"])
+        for name, env in (("Post the land tier status", "APP_TOKEN"),
+                          ("Post the iOS fast verdict status", "TOKENS"),
+                          ("Post the UI proof status", "TOKENS")):
+            self.assertLess(names.index(mint["name"]), names.index(name))
+            self.assertIn(token, step(name)["env"][env])
 
 
 class LintRefusedHeadPostsRed(unittest.TestCase):

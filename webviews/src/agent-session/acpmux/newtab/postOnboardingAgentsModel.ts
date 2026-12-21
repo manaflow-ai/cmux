@@ -109,6 +109,7 @@ export function selectPostOnboardingRows(
   rows: readonly HarnessRow[],
   checking = false,
   health?: Readonly<Record<string, HarnessHealth | undefined>>,
+  expanded = false,
 ): HarnessRow[] {
   const curated = dedupeAgentRows(rows.filter((row) => !HIDDEN_HARNESSES.has(row.harness.toLowerCase())));
   const hasAntigravity = curated.some((row) => canonicalAgentKey(row.harness) === "antigravity");
@@ -147,7 +148,9 @@ export function selectPostOnboardingRows(
   for (const row of primary) add(row);
   for (const row of withAntigravity) add(row);
 
-  return picked.slice(0, 4).sort((a, b) => {
+  const visible = picked.slice(0, 4);
+  if (expanded) visible.push(...picked.slice(4).filter((row) => row.install || row.login));
+  return visible.sort((a, b) => {
     const rankDiff = (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9);
     if (rankDiff !== 0) return rankDiff;
     return primaryRank(a.harness) - primaryRank(b.harness);

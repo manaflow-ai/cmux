@@ -31,6 +31,7 @@ export const DiffFile = glyph("diff.file");
 export const Undo = glyph("action.undo");
 export const Lock = glyph("security.lock");
 export const Plus = glyph("action.add");
+export const Minus = glyph("action.remove.line");
 export const Check = glyph("action.confirm");
 export const Speaker = glyph("media.audio");
 export const CodeBrackets = glyph("code");

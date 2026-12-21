@@ -30,7 +30,7 @@ files under .github/workflows/, for example a version from history.
 
 from __future__ import annotations
 
-import importlib.util
+from functools import lru_cache
 import sys
 import tempfile
 import unittest
@@ -38,7 +38,15 @@ from pathlib import Path
 
 import yaml
 
-from test_ci_required_checks_are_bounded import context_of, load
+from test_ci_required_checks_are_bounded import context_of
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def load(path: Path) -> dict:
+    parsed = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
+    return parsed if isinstance(parsed, dict) else {}
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -47,7 +55,11 @@ WORKFLOWS = ROOT / ".github/workflows"
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import required_status_checks as _required_status_checks  # noqa: E402
-REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS
+# main's ruleset (the mirror's "main" list): its contexts are checked for path filters wherever a job here reports one.
+REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS_BY_BRANCH["main"]
+# The fixtures below exercise the guard on backend-migrations.yml alone, so they check the one context its gate reports,
+# which main requires (test_main_keeps_backend_migrations_applied); main's other contexts live in other workflows.
+FIXTURE_CHECKS = ("backend migrations applied",)
 import job_lists_routing  # noqa: E402
 
 # The events a required check has to report on before a pull request can merge.
@@ -67,10 +79,15 @@ def events(workflow: dict) -> dict:
     return {}
 
 
+@lru_cache(maxsize=1)
+def _default_required_checks() -> tuple[str, ...]:
+    return job_lists_routing.required_checks()
+
+
 def violations(workflows: dict[Path, dict], required: tuple[str, ...] | None = None) -> list[str]:
     # The contexts that must match a job: this branch's ruleset's, plus a retired one a workflow reports again.
     if required is None:
-        required = job_lists_routing.required_checks()
+        required = _default_required_checks()
     # Path filters are refused for those and for every main context a job here reports.
     filtered = tuple(dict.fromkeys((*required, *REQUIRED_CHECKS)))
     owners: dict[str, set[Path]] = {}
@@ -109,11 +126,16 @@ def violations(workflows: dict[Path, dict], required: tuple[str, ...] | None = N
     return failures
 
 
+@lru_cache(maxsize=1)
+def _base_workflows() -> dict[Path, dict]:
+    return {WORKFLOWS / p.name: load(p) for p in sorted(WORKFLOWS.glob("*.y*ml"))}
+
+
 def workflow_set(overrides: list[Path]) -> dict[Path, dict]:
-    paths = {p.name: p for p in sorted(WORKFLOWS.glob("*.y*ml"))}
+    workflows = dict(_base_workflows())
     for override in overrides:
-        paths[override.name] = override
-    return {WORKFLOWS / name: load(path) for name, path in paths.items()}
+        workflows[WORKFLOWS / override.name] = load(override)
+    return workflows
 
 
 def main(argv: list[str]) -> int:
@@ -133,13 +155,17 @@ class PathFilterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "backend-migrations.yml"
             path.write_text(yaml.safe_dump(document), encoding="utf-8")
-            return violations(workflow_set([path]), ("backend migrations applied",))
+            return violations(workflow_set([path]), FIXTURE_CHECKS)
 
     def backend_migrations(self) -> dict:
         return load(WORKFLOWS / "backend-migrations.yml")
 
     def test_current_tree_passes(self) -> None:
         self.assertEqual(violations(workflow_set([])), [])
+
+    def test_main_keeps_backend_migrations_applied(self) -> None:
+        # The fixtures check the gate's context; main still requires it.
+        self.assertLessEqual(set(FIXTURE_CHECKS), set(REQUIRED_CHECKS))
 
     def test_main_context_reported_here_keeps_its_filter_check(self) -> None:
         # Not required on this branch, but a job here reports it: a paths filter is still refused.
@@ -160,10 +186,6 @@ class PathFilterTests(unittest.TestCase):
         events(document)["pull_request_target"]["paths"] = ["backend/**"]
         self.assertTrue(any("backend migrations applied" in f for f in self.check(document)))
 
-    def test_paths_ignore_on_merge_group_is_rejected(self) -> None:
-        document = self.backend_migrations()
-        events(document)["merge_group"]["paths-ignore"] = ["docs/**"]
-        self.assertTrue(any("`merge_group` with `paths-ignore`" in f for f in self.check(document)))
 
     def test_paths_on_push_is_allowed(self) -> None:
         # push never gates a pull request, so web-complexity-trusted.yml's

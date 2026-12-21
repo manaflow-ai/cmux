@@ -135,8 +135,16 @@ minimum="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 read -r -a archs < <(printf '%s\n' "${ARCHS:-arm64}")
 mkdir -p "$work"
 
+sha256_stdin() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    sha256sum | awk '{print $1}'
+  fi
+}
+
 # The executable: compiled again only when the source, archs, target or toolchain change.
-key="$( { echo "${archs[*]} $minimum"; xcrun --sdk macosx swiftc --version 2>&1; xcrun --sdk macosx --show-sdk-version; shasum -a 256 "$SOURCE" "$0"; } | shasum -a 256 | cut -d' ' -f1)"
+key="$( { echo "${archs[*]} $minimum"; xcrun --sdk macosx swiftc --version 2>&1; xcrun --sdk macosx --show-sdk-version; sha256_stdin < "$SOURCE"; sha256_stdin < "$0"; } | sha256_stdin )"
 binary="$work/$EXECUTABLE-$key"
 if [[ ! -f "$binary" ]]; then
   rm -f "$work/$EXECUTABLE"-*
@@ -159,21 +167,39 @@ mkdir -p "$app/Contents/PlugIns"
 # Staged outside the app: an interrupted build leaves nothing in PlugIns for release signing to trip on.
 tmp="$(mktemp -d "$work/stage.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+id="$(stamp_plist "$app" "$tmp/Info.plist")" || exit 1
+
+identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+[[ -n "$identity" ]] || identity="-"
+bundle_key="$(
+  printf 'v1\nbin=%s\nplist=%s\nentitlements=%s\nidentity=%s\ntimestamp=%s\napp=%s\n' \
+    "$key" "$(sha256_stdin < "$tmp/Info.plist")" "$(sha256_stdin < "$ENTITLEMENTS")" \
+    "$identity" "${CMUX_TIMESTAMP:-}" "$app" | sha256_stdin
+)"
+bundle_stamp="$work/bundle-appex.stamp"
+appex="$app/Contents/PlugIns/$APPEX"
+if [[ -x "$appex/Contents/MacOS/$EXECUTABLE" && -f "$appex/Contents/Info.plist" \
+      && -f "$bundle_stamp" && "$(cat "$bundle_stamp" 2>/dev/null || true)" == "$bundle_key" ]]; then
+  printf 'completed\n' > "$stamp"
+  echo "reused the Share extension $APPEX ($id, ${archs[*]}, signed by $identity)"
+  exit 0
+fi
+
+rm -f "$bundle_stamp"
 staged="$tmp/$APPEX"
 mkdir -p "$staged/Contents/MacOS"
 cp "$binary" "$staged/Contents/MacOS/$EXECUTABLE"
 chmod 755 "$staged/Contents/MacOS/$EXECUTABLE"
-id="$(stamp_plist "$app" "$staged/Contents/Info.plist")" || exit 1
+cp "$tmp/Info.plist" "$staged/Contents/Info.plist"
 
-identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
-[[ -n "$identity" ]] || identity="-"
 flags=(--force --sign "$identity" --entitlements "$ENTITLEMENTS")
 if [[ "$identity" != "-" ]]; then
   flags+=(--options runtime)
   if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then flags+=(--timestamp=none); else flags+=(--timestamp); fi
 fi
 "$repo_root/scripts/codesign-retry.sh" "${flags[@]}" "$staged"
-rm -rf "$app/Contents/PlugIns/$APPEX"
-mv "$staged" "$app/Contents/PlugIns/$APPEX"
+rm -rf "$appex"
+mv "$staged" "$appex"
+printf '%s\n' "$bundle_key" > "$bundle_stamp.tmp.$$" && mv -f "$bundle_stamp.tmp.$$" "$bundle_stamp"
 printf 'completed\n' > "$stamp"
 echo "bundled the Share extension $APPEX ($id, ${archs[*]}, signed by $identity)"

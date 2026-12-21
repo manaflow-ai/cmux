@@ -1,6 +1,5 @@
 //! The effects a publish has, one trait each, so the core runs against fakes in tests.
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,15 +7,7 @@ use serde_json::Value;
 
 use crate::infer::Inferred;
 
-/// Files: the version store and its logs (and, in the agent, the process table it reads).
-pub trait Fs {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>>;
-    fn read_link(&self, path: &Path) -> io::Result<PathBuf>;
-    /// The names in `dir` (not paths), in any order.
-    fn list(&self, dir: &Path) -> io::Result<Vec<String>>;
-    /// Replaces `path` whole (write to a sibling, then rename), creating its parents.
-    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
-}
+pub use crate::fs::Fs;
 
 /// The git operations a publish needs, on the repository at `repo`.
 pub trait Git {

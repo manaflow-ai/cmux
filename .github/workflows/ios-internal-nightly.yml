@@ -54,10 +54,17 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  # The plain cmux record's twin (com.cmux.app, the AppStore configuration, internal TestFlight testers only):
+  # every INTERNAL build, however it started (the trigger's plan, a person's or an agent's dispatch, iPhone
+  # YOLO), starts .github/workflows/ios-cmux-testflight.yml for the same sha and base. Never for App Review
+  # (`submittable`). INTERNAL's head rules on the twin's own runs (ios_internal_builder.py twin): a head it
+  # already built, is building or failed under 6 h ago is not started again. Never fails this run: the cmux lane
+  # never turns INTERNAL red. Repository variable IOS_CMUX_TESTFLIGHT=0 turns it off. Aziz, 2026-12-05: "make
+  # sure it has the latest one and that CI for it is set up just exactly like INTERNAL ios".
   cmux-testflight:
     name: Start the cmux (com.cmux.app) TestFlight build of this commit
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' && inputs.submittable != true && format('{0}', vars.IOS_CMUX_TESTFLIGHT) != '0'
@@ -74,6 +81,7 @@ jobs:
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -139,6 +147,9 @@ jobs:
         /Packages/
         /vendor/stack-auth-swift-sdk-prerelease/
         /AppIcon.icon/
+        /AppIcon-Nightly.icon/
+        /AppIcon-RC.icon/
+        /AppIcon-Debug.icon/
         /cmux-tui/
         /schemas/
         /backend/catalog/
@@ -585,6 +596,7 @@ jobs:
       # Measured: cmuxterm-hq docs/findings/2026-11-25-ios-cicd-equilibrium.md.
       - name: Checkout the builder branch (trusted signing script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -684,7 +696,7 @@ jobs:
           security create-keychain -p "$password" "$keychain"
           # Idle lock within the job timeout (75 min); signing ends long before it
           # (tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py).
-          security set-keychain-settings -lut 3600 "$keychain"
+          security set-keychain-settings -lut 2100 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$cert" -k "$keychain" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
           rm -f "$cert"

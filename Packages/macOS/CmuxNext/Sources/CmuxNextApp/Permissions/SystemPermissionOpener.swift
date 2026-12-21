@@ -1,20 +1,19 @@
 import AppKit
-import AVFoundation
 import CmuxNextAgentPermissions
 import CmuxNextCompat
 import CmuxNextSettings
 
 /// Takes the person to a grant after they pressed Continue on the card:
 /// the Computer Use window for the grants cmux Remote holds, the System
-/// Settings list for Full Disk Access, macOS's one prompt for camera,
-/// microphone and automation. Computer use kinds first turn Computer Use
-/// on when it is off, so cmux Remote, which needs the grant, runs.
+/// Settings list for Full Disk Access, macOS's one prompt for the rest
+/// (``SystemPermissionAccess/ask(_:target:openSettings:)``). Computer use kinds
+/// first turn Computer Use on when it is off, so cmux Remote, which needs the grant, runs.
 @MainActor
 final class SystemPermissionOpener: PermissionSettingsOpening {
     private let setup: ComputerUseSetup
     /// Opens (or brings forward) the Computer Use window.
     private let showComputerUse: @MainActor () -> Void
-    private let openURL: @MainActor (URL) -> Void
+    let openURL: @MainActor (URL) -> Void
     /// Asks the Computer Use helper for one of its grants by its wire name (cmux Remote's `request`).
     private let requestHelperGrant: @MainActor (String) -> Void
 
@@ -36,13 +35,9 @@ final class SystemPermissionOpener: PermissionSettingsOpening {
     func open(_ kind: PermissionKind, target: String?) {
         if kind.heldByComputerUseHelper, setup.phase == .off { setup.enable() }
         switch kind {
-        case .camera, .microphone:
-            // task-owner: one macOS prompt; the probe's next read sees the answer.
-            Task { _ = await requestCaptureAccess(kind == .camera ? .video : .audio) }
-        case .automation:
-            guard let target else { return }
-            // task-owner: one macOS prompt, off the main actor (the call blocks until the person answers).
-            Task { _ = await SystemPermissionAccess().automation(of: target, ask: true) }
+        case .camera, .microphone, .automation, .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
+            // task-owner: one macOS prompt (a refused folder: one System Settings open); the probe's next read sees the answer.
+            Task { await SystemPermissionAccess().ask(kind, target: target, openSettings: openURL) }
         // The window guides both of cmux Remote's grants in order, with the drag panel docked to System Settings.
         case .accessibility, .screenRecording, .computerUse:
             showComputerUse()

@@ -76,6 +76,8 @@ pub(crate) struct HarnessWatchState {
     /// The connection state the last `_acpmux/connections.changed` note sent
     /// (`Hub::send_connections_note`).
     last_connections: StdMutex<Option<Value>>,
+    /// The `newChatTrio` the last `_acpmux/harnesses` reply or trio note carried (`hub/new_chat_trio.rs`).
+    pub(super) last_trio: StdMutex<Option<Vec<String>>>,
 }
 
 impl Default for HarnessWatchState {
@@ -86,6 +88,7 @@ impl Default for HarnessWatchState {
             reloader: StdMutex::new(None),
             peer_states: std::sync::OnceLock::new(),
             last_connections: StdMutex::new(None),
+            last_trio: StdMutex::new(None),
         }
     }
 }
@@ -257,12 +260,13 @@ impl Hub {
     ) {
         let hub = self.clone();
         let session = session.clone();
-        let _ = self.scope.spawn_until_cancelled("account-auth-note", async move {
+        self.scope.spawn_until_cancelled("account-auth-note", async move {
             let harness = session.read_meta(|m| m.harness.clone());
             let Some(family) = hub.config.read().await.family(&harness) else { return };
             let builtin = match family.as_str() {
                 "codex" => crate::routes::CODEX_LOGIN_ROUTE_ID,
                 "claude" => crate::account_lifecycle::CLAUDE_LOGIN_ID,
+                "antigravity" => crate::account_lifecycle::ANTIGRAVITY_LOGIN_ID,
                 _ => return,
             };
             let route = match hub.session_auth(Some(&session), None, false).await {

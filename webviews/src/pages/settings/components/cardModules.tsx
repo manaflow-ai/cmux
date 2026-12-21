@@ -109,6 +109,10 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./SharedLinksCard").then(({ SharedLinksCard }) => (_focus, _workspace, reveal) => (
       <SharedLinksCard reveal={reveal} />
     )),
+  helperApps: () =>
+    import("./HelperAppsCard").then(({ HelperAppsCard }) => (_focus, _workspace, reveal) => (
+      <HelperAppsCard reveal={reveal} />
+    )),
   archivedWorkspaces: () =>
     import("./ArchivedWorkspacesCard").then(({ ArchivedWorkspacesCard }) => (_focus, _workspace, reveal) => (
       <ArchivedWorkspacesCard reveal={reveal} />

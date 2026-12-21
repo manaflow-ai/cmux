@@ -17,7 +17,7 @@ hotpatch = ["dep:subsecond"]
 # Compile the `identify` reply (cmux-tui's src/bin/cmux-tui/identify.rs) into this crate,
 # for processes whose entry point is not the cmux-tui binary, which installs it:
 # tests, the Windows cmux_tui.dll, the hot-patch binary (server/identify_reply.rs).
-bundled-identify = []
+bundled-identify = ["dep:cmux-device-kind"]
 
 [dependencies]
 cmux-transport-rewrite.workspace = true
@@ -38,6 +38,7 @@ cmux-agent-cli-render = { path = "../cmux-agent-cli-render" }
 ghostty-vt.workspace = true
 # Cmd-F over the whole retained history (server/cmd_terminal_find.rs).
 cmux-terminal-find.workspace = true
+cmux-startup-timings.workspace = true
 cmux-tui-cdp.workspace = true
 cmux-layout-reducer.workspace = true
 # The tab a pane selects after a close (close_focus::tab), the app's own rule.
@@ -48,7 +49,7 @@ cmux-bookmarks-ops = { workspace = true }
 cmux-unix-socket.workspace = true
 cmux-url-input.workspace = true
 cmux-pty.workspace = true
-cmux-terminal-host-protocol.workspace = true
+cmux-terminal-host-protocol = { workspace = true, features = ["snapshot"] }
 cmux-holder.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
@@ -56,7 +57,7 @@ cmux-scope.workspace = true
 cmux-supervise-core.workspace = true
 cmux-flow-trace.workspace = true
 cmux-interactivity.workspace = true
-cmux-remote-protocol.workspace = true
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
 cmux-conversation.workspace = true
 cmux-git.workspace = true
 cmux-tag-cache.workspace = true
@@ -87,7 +88,7 @@ cmux-api-compat.workspace = true
 cmux-terminal-iface.workspace = true
 cmux-terminal-sizing.workspace = true
 # This machine's device kind for `identify` (`machine_device`, `machine_symbol`).
-cmux-device-kind.workspace = true
+cmux-device-kind = { workspace = true, optional = true }
 serde.workspace = true
 subsecond = { workspace = true, optional = true }
 # float_roundtrip, unbounded_depth: the cached session snapshot keeps its public values as JSON text
@@ -178,6 +179,7 @@ futures-util.workspace = true
 tar.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
+cmux-fault.workspace = true
 # The SDK's raw client drives the cloud.* operations in server/cloud_api_tests.rs.
 cmux-sdk = { path = "../../bindings/rust", default-features = false }
 # An agent service in the test's process that serves the v2 list (acpmux's `test-support`

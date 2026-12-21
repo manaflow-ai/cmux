@@ -33,9 +33,9 @@ use super::super::{GlobalArgs, UsageError, wire};
 use cmux_json::JsonSet as _;
 
 mod route;
-pub(in crate::cli) use route::app_acpmux;
 use route::scoped_chat_on;
 pub(super) use route::{ChatRoute, ChatTarget};
+pub(in crate::cli) use route::{app_acpmux, required_app_acpmux, same_socket};
 
 /// Items one read returns by default and at most.
 pub(in crate::cli) const DEFAULT_READ_LIMIT: usize = 50;
@@ -443,6 +443,19 @@ fn own_sender_name() -> Option<String> {
     let own = own_chat()?;
     let (_, info) = acp::lookup(&own, None).ok()?;
     sender_name_of(&info)
+}
+
+/// Who a prompt this CLI sends straight to a chat (`chat new`'s first) names as its sender: the
+/// caller's own chat ([`own_sender_name`]: a Chief's turn by the Chief's name), else what an
+/// `acpmux send` from this shell would name (`ACPMUX_FROM`, a harness's shell: `acpmux::sender::
+/// of_this_process`). `None` from the person's own terminal, whose prompt stays theirs.
+///
+/// A chat this caller starts runs in the app's acpmux, which is not the caller's own when it runs
+/// in a Chief's turn: the caller token in its env proves nothing there (`acpmux::client`
+/// presents it only to the daemon that issued it), so an unnamed first prompt drew as
+/// "Unverified sender". Named, it presents that acpmux's host sender token and shows verified.
+pub(in crate::cli) fn caller_sender_name() -> Option<String> {
+    own_sender_name().or_else(acpmux::sender::of_this_process)
 }
 
 /// The longest sender name the daemon stores (cmux-tui-core `MAX_SENDER_NAME_CHARS`) and acpmux
@@ -1233,36 +1246,27 @@ pub(in crate::cli) mod acp {
         block_on(async { client(socket).await?.request("_acpmux/peers", json!({})).await })
     }
 
-    /// Queues `text` as a prompt of `session` and returns once acpmux accepted it (started, or
-    /// queued behind a running turn), as `acpmux send --no-wait` does. With no `provenance` it
-    /// is the chat's own prompt, as a person types it; with one, another agent's message
-    /// (`prompt_provenance.rs`). `id` is the prompt id: a resend with it runs once.
+    /// Queues `text` as a prompt of `session`, with the files at `paths` (`acpmux::attach::
+    /// blocks_for`, as `acpmux send --attach` adds them; the uploads' progress lines go to
+    /// stderr), and returns once acpmux accepted it (started, or queued behind a running turn),
+    /// as `acpmux send --no-wait` does. `id` is the prompt id: a resend with it runs once.
+    ///
+    /// `from` names its sender ([`super::caller_sender_name`]: the caller's own chat, a Chief's
+    /// turn, a harness's shell), and the prompt then presents the host sender token of the acpmux
+    /// it reached by itself (`acpmux::deliver::deliver_from`), so the chat shows its sender
+    /// verified. `None` (the person's own terminal) is the chat's own prompt, as a person types it.
     pub(in crate::cli) fn prompt(
         session: &str,
         text: &str,
         id: &str,
-        provenance: Option<&Value>,
-        socket: Option<&Path>,
-    ) -> Result<Value, String> {
-        block_on(async {
-            let client = client(socket).await?;
-            acpmux::deliver::deliver(client, session, text, id, false, provenance).await
-        })
-    }
-
-    /// [`prompt`] with the files at `paths` (`acpmux::attach::blocks_for`, as `acpmux send
-    /// --attach` adds them); the uploads' progress lines go to stderr.
-    pub(in crate::cli) fn prompt_attached(
-        session: &str,
-        text: &str,
-        id: &str,
+        from: Option<&str>,
         paths: &[std::path::PathBuf],
         socket: Option<&Path>,
     ) -> Result<Value, String> {
         block_on(async {
             let client = client(socket).await?;
             let say = |line: &str| eprintln!("{line}");
-            acpmux::deliver::deliver_attached(client, session, text, id, false, None, paths, &say)
+            acpmux::deliver::deliver_from(client, session, text, id, false, None, from, paths, &say)
                 .await
         })
     }

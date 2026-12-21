@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "transcript-duplicate-worked-row",
+  "incident": "https://github.com/manaflow-ai/cmux/issues/59809",
+  "invariant": "A late background subagent completion cannot create a second Worked for row with the same identity or place it over a streamed reply.",
+  "history": {
+    "culprit": "ec8a3289ec99019514910004a1f14317f5137727",
+    "bad": "83bea4f540cdcefc9118cc31d081275ad97961a8",
+    "good": "9e33e87bf3099a13e44a973584d811adb675a3b4",
+    "source_path": "webviews/src/agent-session/acpmux/conversation/turns.ts",
+    "bad_source_blob": "bd51a34098a33ea2a144182a9631aa53f522083a",
+    "good_source_blob": "1e7529ac2739dcf707a7f9021d36819f8413622d",
+    "reported_red_green": "https://github.com/manaflow-ai/cmux/pull/62969",
+    "detector_revision": "be0a1540be327707a30b04b62cd06683b3bd1d60",
+    "control_source_blob": "e37a836b8d965d9aafbd287c436892a8bb6fc304",
+    "control_detector_blob": "bba847425020922bc4d67232ac62fe09dd491cff"
+  },
+  "detector": {
+    "id": "transcript-duplicate-worked-row/v1",
+    "kind": "web",
+    "path": "webviews/test/agent-pane-worked-for-overlap.test.tsx",
+    "lane": "webviews-bun",
+    "cwd": "webviews",
+    "command": [
+      "bun",
+      "test",
+      "./test/agent-pane-worked-for-overlap.test.tsx"
+    ],
+    "recorded_blob": "c4fe23cfb0546132e3a29b857bbae3a2e3cea9b1",
+    "red_tests": [
+      "the turn view draws one Worked for per background turn, and a subagent's end after its footer in place",
+      "no Worked for row is drawn over a reply when a subagent ends after a background turn's footer"
+    ],
+    "minimum_tests": 2
+  },
+  "negative_control": {
+    "kind": "single_text_replacement",
+    "revision": "be0a1540be327707a30b04b62cd06683b3bd1d60",
+    "path": "webviews/src/agent-session/acpmux/conversation/turns.ts",
+    "from": "  if (!line && folded.has(background)) return endedTail(stretch);\n",
+    "to": "",
+    "execution": "unobserved_this_audit"
+  },
+  "trigger_paths": [
+    "webviews/src/agent-session/acpmux/conversation/turns.ts"
+  ],
+  "historical_ci": []
+}

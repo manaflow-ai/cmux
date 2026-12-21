@@ -7,8 +7,12 @@
 .github/actions/setup-cmux-tui-rust/**
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
+Resources/cmux-cli-path/bash/agent-shims.bash
+Resources/cmux-cli-path/fish/agent-shims.fish
 Resources/cmux-cli-path/fish/vendor_conf.d/cmux-cli-path.fish
 Resources/cmux-cli-path/zsh/.zshenv
+Resources/cmux-cli-path/zsh/agent-shims.zsh
+Resources/cmux-cli-path/zsh/omz-update.zsh
 Resources/sidebar-looks/claude.json
 Resources/sidebar-looks/codex.json
 Resources/sidebar-looks/rex.json
@@ -71,6 +75,8 @@ cmux-tui/crates/acpmux-hot/src/**
 cmux-tui/crates/acpmux-hot/wit/**
 cmux-tui/crates/acpmux-list-types/Cargo.toml
 cmux-tui/crates/acpmux-list-types/src/**
+cmux-tui/crates/acpmux-sandbox/Cargo.toml
+cmux-tui/crates/acpmux-sandbox/src/**
 cmux-tui/crates/acpmux-tui/Cargo.toml
 cmux-tui/crates/acpmux-tui/docs/**
 cmux-tui/crates/acpmux-tui/src/**
@@ -85,6 +91,7 @@ cmux-tui/crates/acpmux/catalog/**
 cmux-tui/crates/acpmux/data/**
 cmux-tui/crates/acpmux/docs/**
 cmux-tui/crates/acpmux/harnesses/**
+cmux-tui/crates/acpmux/layers.toml
 cmux-tui/crates/acpmux/rules/**
 cmux-tui/crates/acpmux/sandbox/**
 cmux-tui/crates/acpmux/schema/**
@@ -103,6 +110,7 @@ cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/database_url.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/generated_edit.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/no_correction.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/pnpm_correction.jsonl
+cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json
 cmux-tui/crates/acpmux/tests/support/held_turn.rs
 cmux-tui/crates/acpmux/web/**
 cmux-tui/crates/cmux-action-catalog/Cargo.toml
@@ -134,11 +142,6 @@ cmux-tui/crates/cmux-app-manifest/Cargo.toml
 cmux-tui/crates/cmux-app-manifest/src/**
 cmux-tui/crates/cmux-apps/Cargo.toml
 cmux-tui/crates/cmux-apps/src/**
-cmux-tui/crates/cmux-auto-session/Cargo.toml
-cmux-tui/crates/cmux-auto-session/fixtures/**
-cmux-tui/crates/cmux-auto-session/src/**
-cmux-tui/crates/cmux-autocloud/Cargo.toml
-cmux-tui/crates/cmux-autocloud/src/**
 cmux-tui/crates/cmux-automations/Cargo.toml
 cmux-tui/crates/cmux-automations/src/**
 cmux-tui/crates/cmux-bookmarks-core/Cargo.toml
@@ -201,8 +204,6 @@ cmux-tui/crates/cmux-cloud-handlers/Cargo.toml
 cmux-tui/crates/cmux-cloud-handlers/src/**
 cmux-tui/crates/cmux-cloud-machine/Cargo.toml
 cmux-tui/crates/cmux-cloud-machine/src/**
-cmux-tui/crates/cmux-cloud-phone-acp/Cargo.toml
-cmux-tui/crates/cmux-cloud-phone-acp/src/**
 cmux-tui/crates/cmux-cloud-start-core/Cargo.toml
 cmux-tui/crates/cmux-cloud-start-core/src/**
 cmux-tui/crates/cmux-cloud-wire/Cargo.toml
@@ -273,6 +274,7 @@ cmux-tui/crates/cmux-git-cache/Cargo.toml
 cmux-tui/crates/cmux-git-cache/bench/**
 cmux-tui/crates/cmux-git-cache/src/**
 cmux-tui/crates/cmux-git/Cargo.toml
+cmux-tui/crates/cmux-git/fuzz/**
 cmux-tui/crates/cmux-git/src/**
 cmux-tui/crates/cmux-history/Cargo.toml
 cmux-tui/crates/cmux-history/src/**
@@ -290,6 +292,8 @@ cmux-tui/crates/cmux-image-linear/Cargo.toml
 cmux-tui/crates/cmux-image-linear/src/**
 cmux-tui/crates/cmux-install-check/Cargo.toml
 cmux-tui/crates/cmux-install-check/src/**
+cmux-tui/crates/cmux-install-import/Cargo.toml
+cmux-tui/crates/cmux-install-import/src/**
 cmux-tui/crates/cmux-intent/Cargo.toml
 cmux-tui/crates/cmux-intent/intent_aliases.json
 cmux-tui/crates/cmux-intent/intent_vectors.json
@@ -369,6 +373,8 @@ cmux-tui/crates/cmux-rd-link/Cargo.toml
 cmux-tui/crates/cmux-rd-link/src/**
 cmux-tui/crates/cmux-rd-proto/Cargo.toml
 cmux-tui/crates/cmux-rd-proto/src/**
+cmux-tui/crates/cmux-redact/Cargo.toml
+cmux-tui/crates/cmux-redact/src/**
 cmux-tui/crates/cmux-relay-snapshot/Cargo.toml
 cmux-tui/crates/cmux-relay-snapshot/src/**
 cmux-tui/crates/cmux-relay/src/relay.rs
@@ -406,6 +412,8 @@ cmux-tui/crates/cmux-signed-envelope/tests/fixtures/production_ml_dsa_87_partner
 cmux-tui/crates/cmux-stack-auth/BrowserSignIn.md
 cmux-tui/crates/cmux-stack-auth/Cargo.toml
 cmux-tui/crates/cmux-stack-auth/src/**
+cmux-tui/crates/cmux-startup-timings/Cargo.toml
+cmux-tui/crates/cmux-startup-timings/src/**
 cmux-tui/crates/cmux-supervise-core/Cargo.toml
 cmux-tui/crates/cmux-supervise-core/src/**
 cmux-tui/crates/cmux-sync/Cargo.toml
@@ -505,6 +513,11 @@ cmux-tui/crates/cmux-vault-egress/Cargo.toml
 cmux-tui/crates/cmux-vault-egress/src/**
 cmux-tui/crates/cmux-vnc/Cargo.toml
 cmux-tui/crates/cmux-vnc/src/**
+cmux-tui/crates/cmux-wallpaper-manifest/Cargo.toml
+cmux-tui/crates/cmux-wallpaper-manifest/src/**
+cmux-tui/crates/cmux-wallpaper-signature/Cargo.toml
+cmux-tui/crates/cmux-wallpaper-signature/src/**
+cmux-tui/crates/cmux-wallpaper/<absolute path>
 cmux-tui/crates/cmux-wallpaper/Cargo.toml
 cmux-tui/crates/cmux-wallpaper/build.rs
 cmux-tui/crates/cmux-wallpaper/src/**
@@ -530,6 +543,7 @@ cmux-tui/rust-toolchain
 cmux-tui/rust-toolchain.toml
 cmux-tui/rustfmt.toml
 cmux-tui/spec/api-compat.json
+cmux-tui/spec/api-registry.json
 cmux-tui/spec/app-client-contract.json
 cmux-tui/spec/browser-host-operations.json
 cmux-tui/spec/full-access-modes.json
@@ -624,6 +638,7 @@ schemas/settings/retired-keys.json
 schemas/settings/settings-schema.json
 schemas/settings/source/agent-cache.json
 schemas/settings/source/agent-defaults.json
+schemas/settings/source/agent-pane-display.json
 schemas/settings/source/agent-retry.json
 schemas/settings/source/agent-settle.json
 schemas/settings/source/general.json
@@ -645,6 +660,7 @@ schemas/sidebar-row-rules/vectors.json
 schemas/terminal-sizing/fixtures.json
 schemas/theme/slots.json
 schemas/theme/theme-ink-vectors.json
+schemas/theme/theme-sides.json
 schemas/transcript-look/transcript-look.json
 schemas/type-scale/scene-type.json
 schemas/type-scale/type-scale.json
@@ -687,6 +703,7 @@ skills/cmux-extension-author/recipes/section.md
 skills/cmux-extension-author/recipes/session-info.md
 skills/cmux-extension-author/recipes/widget.md
 skills/cmux-live/SKILL.md
+skills/cmux-native-pane/SKILL.md
 skills/cmux-ui-preview/SKILL.md
 skills/cmux/SKILL.md
 web/public/tui/install-static.sh

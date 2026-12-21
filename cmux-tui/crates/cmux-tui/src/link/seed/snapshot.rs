@@ -196,10 +196,11 @@ fn excluded(store: &Path, previous: &str) -> Vec<String> {
         git::text(git::bare(store).args(["ls-tree", "-r", "-z", previous])).unwrap_or_default();
     for entry in links.split('\0') {
         let mut fields = entry.split([' ', '\t']);
-        if fields.next() == Some("160000") && fields.next() == Some("commit") {
-            if let Some(id) = fields.next().filter(|id| has_commit(store, id)) {
-                ids.push(id.to_string());
-            }
+        if fields.next() == Some("160000")
+            && fields.next() == Some("commit")
+            && let Some(id) = fields.next().filter(|id| has_commit(store, id))
+        {
+            ids.push(id.to_string());
         }
     }
     ids.iter().flat_map(|id| [format!("^{id}"), format!("^{id}^{{tree}}")]).collect()

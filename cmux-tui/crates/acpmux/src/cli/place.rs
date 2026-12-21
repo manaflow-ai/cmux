@@ -167,6 +167,29 @@ pub async fn resolve(
     Ok((v.get("local").and_then(Value::as_bool) != Some(true)).then(|| pick.to_owned()))
 }
 
+/// A command-line `new --machine HOST` (`Target::Host`) on a machine reserved for someone
+/// (`placement::reserved`: acpmux's reservations file, `placement/reservation_ledger.rs`)
+/// stops before anything starts there, naming the holder and the host the pick would use
+/// instead (`reserved_refusal`). `reserved_ok` (`--reserved-ok`): the holder said yes, so it
+/// starts. Before, a named host skipped every reservation (2026-12-13).
+pub async fn refuse_reserved(client: &Client, host: &str, reserved_ok: bool) -> Result<()> {
+    if reserved_ok || host.eq_ignore_ascii_case("local") {
+        return Ok(());
+    }
+    let registry = crate::placement::load_registry();
+    let Some(why) = crate::placement::reserved(registry.as_ref(), host) else {
+        return Ok(());
+    };
+    let next = client
+        .request("_acpmux/place", json!({"work": "agent", "skip": [host]}))
+        .await
+        .ok()
+        .and_then(|v| v.get("pick").and_then(Value::as_str).map(str::to_owned));
+    bail!("{}", reserved_refusal(host, &why, next.as_deref()))
+}
+
+pub use crate::placement::reservation_ledger::reserved_refusal;
+
 /// The most machines one automatic `new` starts on before it gives up: the pick, then the next
 /// candidates after a refusal by the pick's own remote chain (`try_next`).
 pub const PLACE_TRIES: usize = 3;

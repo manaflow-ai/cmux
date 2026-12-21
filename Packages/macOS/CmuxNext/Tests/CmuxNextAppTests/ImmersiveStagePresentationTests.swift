@@ -3,25 +3,27 @@ import AppKit
 import Foundation
 import Testing
 
-/// The Dock and menu bar during onboarding: auto-hidden while the stage is in front so AppKit keeps
-/// `NSWindow.performMiniaturize` and the yellow minimize traffic light enabled (`.hideDock` greys it out),
-/// while the person's own options come back at every hand-off, on finish and on skip, and are never saved as hidden.
+/// The Dock and menu bar during Theater Window onboarding: never hidden or auto-hidden while the
+/// stage is in front, while any legacy hidden options from an older build are stripped cleanly.
 struct ImmersiveStagePresentationTests {
     typealias Options = NSApplication.PresentationOptions
 
-    @Test func stageAutoHidesDockAndMenuBarWithoutDisablingMinimize() {
-        #expect(StagePresentation.stage == [.autoHideDock, .autoHideMenuBar])
-        #expect(!StagePresentation.stage.contains(.hideDock), ".hideDock disables the yellow minimize traffic light in AppKit")
-        let shown = StagePresentation.target(stageInFront: true, saved: [], current: [])
-        #expect(shown == StagePresentation.stage)
+    @Test func theaterWindowNeverHidesDockOrMenuBar() {
+        #expect(StagePresentation.stage.isEmpty)
+        #expect(!StagePresentation.stage.contains(.hideDock))
+        #expect(!StagePresentation.stage.contains(.autoHideDock))
+        #expect(!StagePresentation.stage.contains(.hideMenuBar))
+        #expect(!StagePresentation.stage.contains(.autoHideMenuBar))
+        let mine: Options = [.disableHideApplication]
+        #expect(StagePresentation.target(stageInFront: true, saved: mine, current: []) == mine)
+        #expect(StagePresentation.target(stageInFront: true, saved: [], current: []) == [])
     }
 
-    @Test func handoffFinishAndSkipGiveThePersonTheirOptionsBack() {
+    @Test func handoffFinishAndSkipStripLegacyHiddenOptionsAndRestoreSavedOptions() {
         let mine: Options = [.disableHideApplication]
-        // Hand-off (System Settings, a browser, a prompt), or the app is no longer in front.
-        #expect(StagePresentation.target(stageInFront: false, saved: mine, current: StagePresentation.stage) == mine)
-        // Finish and skip restore the saved options; with none saved, whatever onboarding set is stripped.
-        #expect(StagePresentation.target(stageInFront: false, saved: nil, current: StagePresentation.stage) == [])
+        let legacy: Options = [.autoHideDock, .autoHideMenuBar]
+        #expect(StagePresentation.target(stageInFront: false, saved: mine, current: legacy) == mine)
+        #expect(StagePresentation.target(stageInFront: false, saved: nil, current: legacy) == [])
         #expect(StagePresentation.target(stageInFront: false, saved: nil, current: [.hideDock, .hideMenuBar, .disableHideApplication]) == mine)
     }
 
@@ -30,6 +32,10 @@ struct ImmersiveStagePresentationTests {
         let current: Options = [.hideDock, .hideMenuBar, .autoHideDock, .autoHideMenuBar, .disableHideApplication]
         #expect(StagePresentation.personal(from: current) == [.disableHideApplication])
         #expect(StagePresentation.personal(from: StagePresentation.stage).isEmpty)
+        let fullScreenCurrent: Options = [.fullScreen, .autoHideDock, .autoHideMenuBar]
+        #expect(StagePresentation.personal(from: fullScreenCurrent).isEmpty)
+        #expect(StagePresentation.target(stageInFront: true, saved: [], current: fullScreenCurrent) == fullScreenCurrent)
+        #expect(StagePresentation.target(stageInFront: false, saved: [], current: fullScreenCurrent) == fullScreenCurrent)
     }
 
     /// Every place onboarding sets the Dock and menu bar goes through `StagePresentation`, so a new path can't

@@ -286,8 +286,8 @@ extension ConversationViewController {
               let index = rowIndex(ofMessage: messageID),
               case let .message(source) = rows[index] else { return [] }
         var views: [UIView] = []
-        if !source.showsSenderName, !copy.senderLabel.isHidden { views.append(copy.senderLabel) }
-        if !source.showsAvatar, !copy.avatar.isHidden { views.append(copy.avatar) }
+        if !source.showsSenderName, let name = copy.senderLabelIfLoaded, !name.isHidden { views.append(name) }
+        if !source.showsAvatar, let avatar = copy.avatarIfLoaded, !avatar.isHidden { views.append(avatar) }
         return views
     }
 
@@ -380,7 +380,8 @@ extension ConversationViewController {
             let cell = MessageCell(frame: CGRect(x: 0, y: y, width: width, height: cellLayout.height))
             cell.safeSides = transcriptSafeSides
             cell.configure(model: model, layout: cellLayout, text: layoutCache.attributedText(for: model))
-            cell.replyIndicator.isHidden = true
+            // A copy in the thread overlay has no reply swipe, so no arrow.
+            cell.replyIndicatorIfLoaded?.isHidden = true
             configureAccessibility(cell, model: model)
             overlay.content.addSubview(cell)
             cell.layoutIfNeeded()

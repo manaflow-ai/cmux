@@ -171,7 +171,9 @@ import UIKit
         let scroll = try #require(rig.scrollView)
         let pinnedInset = scroll.contentInset.bottom
 
+        // The owner goes in order with the output: behind the paint above while that waits for its frame.
         rig.session.emit(.hostGridOwner("Other iPhone"))
+        try await TerminalPredictionInputTests.waitUntil(5) { rig.visibleLabel("30×12 · set by Other iPhone") != nil }
         #expect(rig.visibleLabel("30×12 · set by Other iPhone") != nil, "the note did not follow the owner")
 
         let own = try #require(rig.session.sent, "the screen never sent its grid")

@@ -5,7 +5,13 @@
 // (`cmux.chief.backend.*`: acpmux's list, add, doctor). A bring-your-own key goes to the host in
 // the one add call and to the Keychain from there; the page keeps no copy.
 import { isDefaultChoice } from "../../agent-session/acpmux/defaultChoice";
-import { BUNDLED_MODEL_CATALOG, type EffortValue } from "../../agent-session/acpmux/modelCatalogData";
+import {
+  EFFORT_ORDER,
+  EMPTY_MODEL_CATALOG,
+  getBundledCatalogFallback,
+  type ModelCatalog,
+} from "../../agent-session/acpmux/modelCatalogData";
+import { lazyChunk } from "../../lazyChunk";
 import { isPickerHarness } from "../../agent-session/acpmux/routerKinds";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../agent-session/shared/harnessIcons";
 import type { PageClient } from "../shared/pageClient";
@@ -78,11 +84,13 @@ export function gestureFields(before: HomeChief | undefined, save: ChiefSave): R
   return fields;
 }
 
-/** The engine fields that differ from the Chief's (the editor sends only those). */
+/** Switching harnesses clears omitted options. Keep explicit selections even if both providers offer them. */
 export function engineChange(before: HomeChief | undefined, engine: HomeChiefEngine): Partial<HomeChiefEngine> {
   const change: Partial<HomeChiefEngine> = {};
-  for (const key of ["harness", "model", "effort"] as const)
-    if ((before?.engine?.[key] ?? "") !== engine[key]) change[key] = engine[key];
+  const switched = (before?.engine?.harness ?? "") !== engine.harness;
+  for (const key of ["harness", "model", "effort"] as const) {
+    if ((before?.engine?.[key] ?? "") !== engine[key] || (switched && engine[key])) change[key] = engine[key];
+  }
   return change;
 }
 
@@ -150,8 +158,6 @@ function actorId(actor: unknown): string {
 /** Internal / transport-variant harnesses that should never be offered as Chief backends. */
 const HIDDEN_CHIEF_BACKENDS = new Set(["chief", "cloud-v2", "cmux", "codex-acp", "codex-app-server", "opencode-v2"]);
 
-const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-
 function sortEfforts(efforts: readonly string[]): string[] {
   const seen = new Set<string>();
   const unique = efforts.filter((effort) => {
@@ -160,8 +166,8 @@ function sortEfforts(efforts: readonly string[]): string[] {
     return true;
   });
   return unique.sort((a, b) => {
-    const ai = EFFORT_ORDER.indexOf(a as EffortValue);
-    const bi = EFFORT_ORDER.indexOf(b as EffortValue);
+    const ai = (EFFORT_ORDER as readonly string[]).indexOf(a);
+    const bi = (EFFORT_ORDER as readonly string[]).indexOf(b);
     if (ai !== -1 && bi !== -1) return ai - bi;
     if (ai !== -1) return -1;
     if (bi !== -1) return 1;
@@ -169,15 +175,33 @@ function sortEfforts(efforts: readonly string[]): string[] {
   });
 }
 
-function catalogForHarness(id: string) {
+let bundledCatalogPromise: Promise<ModelCatalog> | undefined;
+
+const loadBundledCatalog = lazyChunk((): Promise<ModelCatalog> => {
+  const existing = getBundledCatalogFallback();
+  if (existing) return Promise.resolve(existing);
+  bundledCatalogPromise ??= import("../../agent-session/acpmux/bundledModelCatalog").then(
+    (module) => module.BUNDLED_MODEL_CATALOG,
+    (error: unknown) => {
+      bundledCatalogPromise = undefined;
+      throw error;
+    },
+  );
+  return bundledCatalogPromise;
+});
+
+function catalogForHarness(catalog: ModelCatalog, id: string) {
   const lower = id.toLowerCase();
-  return BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === lower || entry.families.includes(lower));
+  return catalog.harnesses.find((entry) => entry.id === lower || entry.families.includes(lower));
 }
 
 /** `cmux.chief.backend.list` (`{harnesses: _acpmux/harnesses, models: _acpmux/models}`) as the
  * picker's rows: real user-facing chat harnesses (its default first, then by name), enriched with
  * bundled catalog display names, models, and per-model effort levels. */
-export function parseBackends(answer: unknown): HomeChiefBackend[] {
+export function parseBackends(
+  answer: unknown,
+  bundledCatalog: ModelCatalog = getBundledCatalogFallback() ?? EMPTY_MODEL_CATALOG,
+): HomeChiefBackend[] {
   const { map, listed } = listedHarnesses(answer);
   const fields = (answer ?? {}) as { harnesses?: unknown; models?: unknown };
   const models = new Map<string, HomeChiefBackend["models"]>();
@@ -200,7 +224,7 @@ export function parseBackends(answer: unknown): HomeChiefBackend[] {
       // or transport-variant id, a Chief harness under another id (the brain's `harness_gate`
       // refuses it), and an unpickable profile. No Settings > Models filter: every harness the
       // person has shows, as in the model picker (#79893).
-      if (!isPickerHarness(entry)) return false;
+      if (!isPickerHarness(entry, id)) return false;
       if (HIDDEN_CHIEF_BACKENDS.has(id.toLowerCase())) return false;
       if (entry.family === "chief") return false;
       if (entry.pickable === false) return false;
@@ -208,7 +232,7 @@ export function parseBackends(answer: unknown): HomeChiefBackend[] {
     })
     .map((id) => {
       const entry = map[id] ?? {};
-      const catalog = catalogForHarness(id);
+      const catalog = catalogForHarness(bundledCatalog, id);
       const catalogModels = (catalog?.models ?? []).filter(
         (entryModel) => entryModel.status !== "deprecated" && entryModel.status !== "disabled",
       );
@@ -396,7 +420,11 @@ export class ChiefHost {
   }
 
   async backends(): Promise<HomeChiefBackend[]> {
-    return parseBackends(await this.host.call("cmux.chief.backend.list", {}));
+    const [answer, catalog] = await Promise.all([
+      this.host.call("cmux.chief.backend.list", {}),
+      loadBundledCatalog().catch(() => getBundledCatalogFallback() ?? EMPTY_MODEL_CATALOG),
+    ]);
+    return parseBackends(answer, catalog);
   }
 
   async harnessIds(): Promise<string[]> {

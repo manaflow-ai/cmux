@@ -44,6 +44,7 @@ mod agent_login;
 mod agent_messages;
 mod app_assets;
 mod app_reply;
+mod artifacts;
 #[cfg(test)]
 mod attach_latency_bench;
 pub(crate) mod bg_rearm;
@@ -116,9 +117,9 @@ mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
-mod github_write;
-mod github_write_leaks;
-mod github_write_pr_target;
+pub(crate) mod github_write;
+pub(crate) mod github_write_leaks;
+pub(crate) mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;
@@ -1160,11 +1161,9 @@ impl Conn {
                 if reply_to == Some(controls::METHOD) {
                     self.controls.reply(self, msg, line);
                 } else {
-                    self.out.lock().push_row(
-                        line,
-                        outbound::reply_lane(msg, reply_to, in_order),
-                        row,
-                    );
+                    let line = conn_capture::mark_status(&self.transport, reply_to, msg, line);
+                    let lane = outbound::reply_lane(msg, reply_to, in_order);
+                    self.out.lock().push_row(line, lane, row);
                 }
             }
             Err(bytes) => self.left_out_too_large(msg.method(), bytes),
@@ -1347,15 +1346,15 @@ pub async fn listen_unix(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub(crate) use unix_bind::bind_daemon_unix;
-#[cfg(unix)]
 pub use unix_bind::bind_unix;
 #[cfg(all(test, unix))]
 use unix_bind::tighten_socket_dir;
 #[cfg(unix)]
+pub(crate) use unix_bind::{bind_daemon_unix, replace_daemon_unix};
+#[cfg(unix)]
 pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
-#[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
+#[cfg(all(unix, feature = "tailnet"))] // its one user is the tailnet ingress
 pub(crate) use crate::accept_errors::accept_ends_listener;
 pub(crate) use crate::accept_errors::accept_retry_delay;
 

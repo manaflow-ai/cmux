@@ -2,18 +2,19 @@
 // Palette standalone "Import from browser" window (ImportStep).
 // All interactive handlers invoke callbacks synchronously inside DOM click / change events so
 // OnboardingPageProvider's strict per-click macOS user-gesture verification is preserved.
-import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { Tooltip } from "../../ui/Tooltip";
 import { Lock, Spinner } from "../../agent-session/acpmux/conversation/icons";
 import {
-  fanSlot,
+  browserHeaderIcons,
   useDarkTemplateIcons,
   type BrowserImportIcon,
   type BrowserImportRow,
   type BrowserImportState,
 } from "./browserImportModel";
+import { BrowserIconStack } from "./BrowserIconStack";
 import "./browserImport.css";
 
 /** The target menu's value for a row's own new matching profile. */
@@ -62,8 +63,12 @@ export interface BrowserImportLabels {
   ) => {
     text: string;
     tooltip: string | null;
+    /** false: the row finished with nothing to show (no success mark). */
+    ok?: boolean;
   };
   summaryLine: () => string;
+  /** The finished summary carries a warning (some profiles failed, or data was not read). */
+  summaryWarns?: () => boolean;
   targetLabel?: string;
   targetNew?: string;
   importFromBrowserAria: (browserName: string, profileName?: string | null) => string;
@@ -186,15 +191,7 @@ export function BrowserImportView({
   const isTemplateIcon = (icon?: BrowserImportIcon | null) =>
     Boolean(icon && (icon.template || darkTemplateSrcs.has(icon.src)));
 
-  const uniqueBrowserIcons: Array<{ name: string; src: string }> = [];
-  const seenBrowsers = new Set<string>();
-  for (const row of rows) {
-    if (row.icon?.src && !isTemplateIcon(row.icon) && !seenBrowsers.has(row.browserName)) {
-      seenBrowsers.add(row.browserName);
-      uniqueBrowserIcons.push({ name: row.browserName, src: row.icon.src });
-    }
-  }
-  const heroBrowserIcons = uniqueBrowserIcons.slice(0, 4);
+  const heroBrowserIcons = browserHeaderIcons(rows, darkTemplateSrcs);
 
   const renderBrowserIcon = (icon?: BrowserImportIcon | null) => {
     if (!icon?.src) {
@@ -223,54 +220,8 @@ export function BrowserImportView({
   return (
     <div className="bi-root" data-variant={variant} data-mode={mode} data-phase={phase}>
       <header className="bi-header">
-        {heroBrowserIcons.length > 0 ? (
-          <div className="bi-icon-stack" aria-hidden="true">
-            {heroBrowserIcons.map((browser, i) => {
-              const slot = fanSlot(i, heroBrowserIcons.length);
-              return (
-                <img
-                  key={browser.name}
-                  className="bi-stack-icon"
-                  src={browser.src}
-                  alt=""
-                  draggable={false}
-                  style={
-                    {
-                      "--fan-x": `${slot.x}px`,
-                      "--fan-y": `${slot.y}px`,
-                      "--fan-rot": `${slot.rot}deg`,
-                      "--fan-scale": slot.scale,
-                      "--fan-x-hover": `${(slot.x * 1.18).toFixed(1)}px`,
-                      "--fan-rot-hover": `${(slot.rot * 1.15).toFixed(1)}deg`,
-                      zIndex: slot.z,
-                    } as CSSProperties
-                  }
-                />
-              );
-            })}
-          </div>
-        ) : isDetecting && variant === "standalone" ? (
-          <div className="bi-icon-stack" aria-hidden="true">
-            {[0, 1, 2].map((i) => {
-              const slot = fanSlot(i, 3);
-              return (
-                <span
-                  key={i}
-                  className="bi-stack-icon bi-stack-placeholder"
-                  data-empty=""
-                  style={
-                    {
-                      "--fan-x": `${slot.x}px`,
-                      "--fan-y": `${slot.y}px`,
-                      "--fan-rot": `${slot.rot}deg`,
-                      "--fan-scale": slot.scale,
-                      zIndex: slot.z,
-                    } as CSSProperties
-                  }
-                />
-              );
-            })}
-          </div>
+        {heroBrowserIcons.length > 0 || (isDetecting && variant === "standalone") ? (
+          <BrowserIconStack icons={heroBrowserIcons} />
         ) : fallbackIcon ? (
           <img className="bi-fallback-icon" src={fallbackIcon} alt="cmux" draggable={false} />
         ) : (
@@ -414,12 +365,14 @@ export function BrowserImportView({
                           )}
                         </span>
                         <div className="bi-row-copy">
-                          <div className="bi-row-title">{row.browserName}</div>
+                          <div className="bi-row-title">
+                            {row.profileName ? `${row.browserName} · ${row.profileName}` : row.browserName}
+                          </div>
                           {detail.tooltip ? (
                             <Tooltip label={detail.tooltip}>
                               <div
                                 className="bi-row-detail"
-                                data-ok={rowState === "done" || undefined}
+                                data-ok={(rowState === "done" && detail.ok !== false) || undefined}
                                 data-access={needsFDA || undefined}
                                 data-error={rowState === "failed" || undefined}
                               >
@@ -429,7 +382,7 @@ export function BrowserImportView({
                           ) : (
                             <div
                               className="bi-row-detail"
-                              data-ok={rowState === "done" || undefined}
+                              data-ok={(rowState === "done" && detail.ok !== false) || undefined}
                               data-access={needsFDA || undefined}
                               data-error={rowState === "failed" || undefined}
                             >
@@ -472,7 +425,7 @@ export function BrowserImportView({
                           >
                             {labels.openSystemSettings}
                           </Button>
-                        ) : rowState === "done" ? (
+                        ) : rowState === "done" && detail.ok !== false ? (
                           <span className="bi-status-ok">✓ {labels.done}</span>
                         ) : rowState === "importing" || rowState === "waiting" ? (
                           <span className="bi-row-progress">
@@ -566,7 +519,7 @@ export function BrowserImportView({
           {isFinished && summaryText && (
             <output
               className="bi-summary"
-              data-warn={importer?.summary?.someFailed ? "true" : undefined}
+              data-warn={labels.summaryWarns?.() || importer?.summary?.someFailed ? "true" : undefined}
               aria-live="polite"
             >
               {summaryText}

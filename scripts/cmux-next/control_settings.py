@@ -33,12 +33,26 @@ def unavailable(error: Any) -> bool:
     return isinstance(error, dict) and error.get("code") == "unavailable"
 
 
+def timed_out(error: Any) -> bool:
+    """Whether a `settings.set` error is a control-socket or RPC timeout (transient on a freshly launched copy)."""
+    if isinstance(error, dict):
+        code = str(error.get("code") or "").lower()
+        message = str(error.get("message") or "").lower()
+        return code in ("timeout", "timed_out") or "timed out" in message
+    return isinstance(error, str) and "timed out" in error.lower()
+
+
+def retryable(error: Any) -> bool:
+    """Whether a `settings.set` error is transient while a freshly launched copy settles."""
+    return unavailable(error) or timed_out(error)
+
+
 def settings_set(call: Callable[[str, dict], dict], path: Any, value: Any, *, extra: dict | None = None,
                  seconds: float = READY_SECONDS, sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic) -> dict:
     """Send `settings.set` PATH = VALUE through CALL(method, params) -> reply (a dict with "error" when it fails),
-    again every RETRY_SECONDS while it answers "unavailable", for at most SECONDS. Returns the last reply, with
-    "attempts" and "waited_s" added, so a caller that fails on "error" names how long the writer stayed away."""
+    again every RETRY_SECONDS while it answers "unavailable" or times out, for at most SECONDS. Returns the last reply,
+    with "attempts" and "waited_s" added, so a caller that fails on "error" names how long the writer stayed away."""
     params = {"path": path, "value": value, **(extra or {})}
     start = clock()
     attempts = 0
@@ -47,7 +61,7 @@ def settings_set(call: Callable[[str, dict], dict], path: Any, value: Any, *, ex
         reply = call("settings.set", params)
         reply = reply if isinstance(reply, dict) else {"error": f"not a reply: {reply!r}"}
         waited = clock() - start
-        if not unavailable(reply.get("error")):
+        if not retryable(reply.get("error")):
             return {**reply, "attempts": attempts, "waited_s": round(waited, 1)}
         if waited >= seconds:
             return {**reply, "attempts": attempts, "waited_s": round(waited, 1), "daemon": daemon_report(call)}

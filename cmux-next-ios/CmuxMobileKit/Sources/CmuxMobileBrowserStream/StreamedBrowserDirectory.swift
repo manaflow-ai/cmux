@@ -37,11 +37,14 @@ public final class StreamedBrowserDirectory {
         return pieces.count == 2 ? (pieces[1], pieces[0]) : (key, nil)
     }
 
-    private var models: [String: StreamedBrowserModel] = [:]
+    var models: [String: StreamedBrowserModel] = [:]
     /// The last frame of each tab whose model went with its link (``reset()``):
     /// the tab's next model starts with it, so its card and the opening page
     /// show that frame, not a blank, until the stream draws again.
-    private var stills: [String: CGImageBox] = [:]
+    var stills: [String: CGImageBox] = [:]
+    /// Browser cards' pictures: kept on disk, and taken from the Mac for tabs never opened
+    /// (StreamedBrowserDirectory+Cards.swift).
+    public let cards = BrowserCardPictures()
     private var lastWarm: ContinuousClock.Instant?
     /// How long a tab may stay missing from the Macs' lists before its model closes.
     public var missingGrace: Duration = .seconds(10)
@@ -137,8 +140,8 @@ public final class StreamedBrowserDirectory {
     /// became real (``rename(tab:to:)``): pages opened on the iPhone follow them.
     public var tabsRetained: (@MainActor (Set<String>) -> Void)?
     public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
-    /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
-    /// the last list opens where Settings → Browser → Open New Pages says.
+    /// Hears one Mac's browser tabs each time it lists its workspaces: a tab not placed yet
+    /// opens where Settings → Browser → Open New Pages says.
     /// `resources`: each tab's `tab_` resource id (it outlives the Mac's restarts; tab ids don't).
     public var browserTabsListed: (@MainActor (_ macID: String, _ tabs: [(id: String, url: URL?)], _ resources: [String: String]) -> Void)?
 
@@ -172,7 +175,13 @@ public final class StreamedBrowserDirectory {
             guard let self else { return }
             for shown in models.values where shown.isShown { shown.reassertShown() }
         }
-        model.seed(snapshot: stills.removeValue(forKey: key))
+        seedFirstPicture(model, key: key)
+        // Its card's pictures are kept on disk, and a page that opens ends a card capture.
+        model.snapshotTaken = { [weak self, weak model] picture in
+            guard let self, let model, models[key] === model else { return }
+            cardTaken(picture, key: key, model: model)
+        }
+        model.willOpen = { [weak self] in self?.cancelCardCapture() }
         models[key] = model
         if !appActive { model.setAppActive(false) }
         warmMedia()
@@ -249,6 +258,7 @@ public final class StreamedBrowserDirectory {
             models.removeValue(forKey: key)?.close()
         }
         for key in stills.keys where Self.parts(key).tab == tab { stills.removeValue(forKey: key) }
+        cardsDropped(tab: tab, macID: macID)
     }
 
     /// The tabs the Macs list now (every workspace's, and this phone's
@@ -262,7 +272,8 @@ public final class StreamedBrowserDirectory {
         // alert. A tab goes only once it stays missing for ``missingGrace``.
         let now = ContinuousClock.now
         var held = false
-        for key in models.keys {
+        // A tab with only a card picture (never opened here) goes the same way: its picture too.
+        for key in Set(models.keys).union(cards.lasting.keys) {
             if tabs.contains(Self.parts(key).tab) {
                 missingSince[key] = nil
                 continue
@@ -270,14 +281,15 @@ public final class StreamedBrowserDirectory {
             let since = missingSince[key] ?? now
             missingSince[key] = since
             if now - since >= missingGrace {
-                log.notice("browser drop \(key, privacy: .public)")
+                if models[key] != nil { log.notice("browser drop \(key, privacy: .public)") }
                 missingSince[key] = nil
                 models.removeValue(forKey: key)?.close()
+                cardDropped(key)
             } else {
                 held = true
             }
         }
-        missingSince = missingSince.filter { models[$0.key] != nil }
+        missingSince = missingSince.filter { models[$0.key] != nil || cards.lasting[$0.key] != nil }
         recheck?.cancel()
         recheck = nil
         // Nothing else publishes when the tab really closed: look again when the grace ends.
@@ -298,7 +310,7 @@ public final class StreamedBrowserDirectory {
     public func linkChanged(macID: String? = nil) {
         for (key, model) in models where model.isShown {
             let owner = Self.parts(key).macID
-            if macID == nil || owner == nil || owner == macID { model.reconnect() }
+            if macID == nil || owner == nil || owner == macID { model.linkCameUp() }
         }
         lastWarm = nil
         if !models.isEmpty { warmMedia() }
@@ -312,10 +324,12 @@ public final class StreamedBrowserDirectory {
         appActive = active
         // iOS stops a background app's listeners; they come back with the app.
         if active, isLive { localhost.resume() } else if !active { localhost.suspend() }
+        if !active { cancelCardCapture() }
         for model in models.values { model.setAppActive(active) }
     }
 
     public func reset() {
+        cancelCardCapture()
         for (key, model) in models {
             if let still = model.snapshot { stills[key] = still }
             model.close()

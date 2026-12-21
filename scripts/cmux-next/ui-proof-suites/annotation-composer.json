@@ -1,0 +1,190 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "annotation-composer",
+  "title": "Annotation Overlay & Composer Growth",
+  "why": "Verifies annotation markers, viewer send dock, composer multiline growth, and attachment chip add/remove motion without layout jumps or clipped controls.",
+  "backend": "dual",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 12
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/annotations/**",
+      "webviews/src/comments/**",
+      "webviews/src/agent-session/acpmux/Composer*.tsx",
+      "webviews/src/agent-session/acpmux/composer/**",
+      "webviews/src/agent-session/acpmux/composerModel.ts",
+      "webviews/src/agent-session/acpmux/QueuedImages.tsx"
+    ],
+    "symbols": [
+      "AnnotationOverlay",
+      "ViewerSendDock",
+      "CommentComposer",
+      "ComposerBox",
+      "QueuedImages",
+      "composerModel",
+      "fieldGrowth"
+    ],
+    "intent_keywords": [
+      "annotation",
+      "annotation box",
+      "composer",
+      "attachment chip",
+      "comment composer",
+      "send dock",
+      "queued images"
+    ],
+    "routes": [
+      "agent-chat",
+      "diff"
+    ]
+  },
+  "fixture": {
+    "id": "annotation-and-composer",
+    "description": "Deterministic diff viewer with 3 pinned annotations plus an agent chat composer ready for multiline typing and PNG attachment.",
+    "seed": 12002,
+    "gallery_entry": "annotations/AnnotationOverlay",
+    "host_world": {
+      "workspaces": 2,
+      "sessions": 3,
+      "annotations": 3,
+      "attachment_png": "${host_world:fixture_png}",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "annotation-markers",
+      "label": "Annotation overlay markers",
+      "gallery": "annotations.overlay/markers",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "annotation-editor-new",
+      "label": "Annotation comment composer",
+      "gallery": "annotations.overlay/editor-new",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "viewer-send-dock",
+      "label": "Viewer send dock with queued annotation",
+      "gallery": "annotations.send-dock/single",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    },
+    {
+      "name": "composer-multiline-grow",
+      "label": "Multiline composer growth at transcript bottom",
+      "gallery": "agent-pane.transcript-composer-grow/bottom-five-lines",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open new agent chat composer",
+      "action": "palette.newAgentChat",
+      "wait_ms": 500
+    },
+    {
+      "name": "Capture empty composer",
+      "shot": "composer-empty",
+      "keyframe": true
+    },
+    {
+      "name": "Attach deterministic fixture PNG",
+      "action": "insertPhoto",
+      "args": {
+        "path": "${host_world:fixture_png}"
+      },
+      "wait_ms": 400
+    },
+    {
+      "name": "Capture composer with attachment chip",
+      "shot": "composer-attached",
+      "keyframe": true
+    },
+    {
+      "name": "Wait for attachment Remove button",
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Remove"
+        },
+        "timeout": 10
+      }
+    },
+    {
+      "name": "Remove attachment chip",
+      "click": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Remove"
+        },
+        "press": true
+      }
+    },
+    {
+      "name": "Verify attachment chip removed",
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Remove"
+        },
+        "absent": true,
+        "timeout": 5
+      }
+    },
+    {
+      "name": "Capture composer after removal",
+      "shot": "composer-removed",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "zero_element_overlap",
+    "zero_clipped_text",
+    "click_readback_verified"
+  ],
+  "cleanup": [
+    {
+      "name": "Close chat tab",
+      "action": "closeTab"
+    }
+  ]
+}

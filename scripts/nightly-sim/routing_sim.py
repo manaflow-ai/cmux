@@ -50,6 +50,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -75,6 +78,14 @@ FANOUT_REL = 0.05        # ... and by at least this fraction
 WAIT_P95_ABS_S = 120     # a label set's p95 wait grows by more than this ...
 WAIT_P95_FLOOR_S = 600   # ... and ends above this
 BACKLOG_ABS = 25         # or the backlog left at the end grows by at least this many jobs
+# SATURATED_BASE (2026-12-14): the replay prices every job of every workflow on every push (no `if:` or router skip;
+# 300 s for each job --durations does not name) at 40 pushes an hour, so on that day's census the base tree alone asked
+# cmux-linux for about 3.7x its 165 runners: feat-cmux-next replayed p95 31076 s with 23171 jobs left at the end while
+# the live queue held 1 job. On a queue the base replay itself cannot drain, any head that adds a minute of work reads
+# as a regression (cmux#78472: p95 30754 s -> 30777 s, backlog +125; cmux#78127: cmux-need-gate-control backlog
+# 117 -> 146). There the replayed wait says nothing about the head; the head fails only when the work it adds is a real
+# share of what that queue's runners serve between two pushes.
+LOAD_SHARE = 0.10        # on a queue the base cannot drain: the head adds at least this share of its runners' time
 ELASTIC_BOOT_S = 20.0    # a vendor runner's measured start (Blacksmith about 20 s, Namespace about 12 s)
 DEFAULT_PUSH_RATE = 40.0  # pull request pushes an hour when none is measured
 DEFAULT_HOURS = 4.0
@@ -82,6 +93,18 @@ DEFAULT_DURATION_S = 300.0
 PATHS_WEIGHT = 0.35      # a workflow with a `paths:` filter starts on this share of pushes (same for base and head)
 # Labels a listed runner never carries but a vendor or GitHub fleet serves on demand.
 ELASTIC = re.compile(r"^(ubuntu-|windows-|macos-|blacksmith-|nscloud-|namespace-|depot-|warp-|buildjet-)", re.I)
+# OWNED_JIT_ELASTIC (2026-12-13): owned_elastic_runners registers one JIT runner per queued job (HOST-el-<8 hex>) and
+# deletes it after, so the census holds only the few alive at that second. Replayed as fixed servers, a label only JIT
+# runners carry looked like one runner: cmux-need-secret-deploy read "1 online runner, p95 wait 25594 s" in NOW's
+# routing-drift while its real jobs (image roll 49066811921, 04:29Z) started within a minute. A label set whose every
+# listed carrier is a JIT runner scales on demand like a vendor pool, after the elastic tick and registration.
+# LHR_JIT_ELASTIC (2026-12-14): lane-host-runners does the same on lane hosts'
+# spare cores and RAM: one JIT runner per queued cmux-lane-host-linux job, named HOST-lhr-<8 hex>, started up to each
+# host's fit. Replayed as a fixed pool of the 5 to 7 alive at census time, cmux#78472's land-judge replay (00:12Z)
+# read cmux-lane-host-linux as "p95 wait 12449 s, oldest 13450 s, 222 jobs backlog" (base already 5265 s) while the
+# live queue (ci-queue-why, 00:15Z) held 1 job, oldest 0 min, p90 wait 2 s. Every per-job JIT name is in this pattern.
+OWNED_JIT = re.compile(r"-(?:el|lhr)-[0-9a-f]{8}$")
+OWNED_JIT_START_S = 60.0  # owned_elastic_runners' 10 s tick plus a JIT registration and listener start
 GENERIC = {"self-hosted", "linux", "x64", "arm64", "macos", "windows"}
 
 
@@ -99,6 +122,7 @@ class Job:
 class TreeResult:
     jobs: list[Job]
     replay: dict[str, Any] = field(default_factory=dict)
+    live: frozenset[str] = frozenset()  # the tree's .github/live-runner-labels.txt
 
     @property
     def per_push(self) -> float:
@@ -115,12 +139,14 @@ def _read_yaml(path: Path) -> Any:
 
 
 if yaml is not None:
-    class _Loader(yaml.SafeLoader):
+    _BASE_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+    class _Loader(_BASE_SAFE_LOADER):
         pass
     # `on`, `yes`, `no` stay strings, as GitHub reads them.
     _Loader.yaml_implicit_resolvers = {
         k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:bool"]
-        for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+        for k, v in _BASE_SAFE_LOADER.yaml_implicit_resolvers.items()
     }
 else:  # pragma: no cover
     _Loader = None
@@ -169,7 +195,7 @@ def _literals(runs_on: Any) -> tuple[str, ...]:
         if "${{" not in t:
             out.append(t.strip())
             continue
-        for expr_text in re.findall(r"\$\{\{(.*?)\}\}", t, re.S):
+        for expr_text in gh_expressions.EXPRESSION.findall(t):
             for alt in _split_or(expr_text):
                 if re.search(r"repository_owner\s*!=|head\.repo\.full_name\s*!=|head\.repo\.fork", alt):
                     continue
@@ -402,6 +428,7 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
                 busy0[r["labels"]] += 1
     sig_list = list(sigs)
     free = {s: sigs[s] for s in sig_list}
+    jit_only = {key for key in {j.labels for j in jobs} if _owned_jit(key, runners)}
     sets: dict[tuple, list[int]] = {}
     for j in jobs:
         if j.labels not in sets:
@@ -447,6 +474,11 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
                 # a vendor or hosted pool scales on demand: it starts after its boot delay, holds no listed runner
                 stats[j.labels]["jobs"] += 1
                 stats[j.labels]["waits"].append(ELASTIC_BOOT_S)
+                continue
+            if j.labels in jit_only:
+                # OWNED_JIT_ELASTIC: one JIT runner per queued job, so no listed runner bounds it
+                stats[j.labels]["jobs"] += 1
+                stats[j.labels]["waits"].append(OWNED_JIT_START_S)
                 continue
             if not sets.get(j.labels):
                 stats[j.labels]["jobs"] += 1
@@ -505,6 +537,13 @@ def _elastic(labels: tuple[str, ...]) -> bool:
     return any(ELASTIC.match(l) for l in labels)
 
 
+def _owned_jit(labels: tuple[str, ...], runners: list[dict]) -> bool:
+    """OWNED_JIT_ELASTIC: at least one listed runner carries LABELS, and every one that does is a per-job JIT runner."""
+    want = {l for l in labels if not l.startswith("group:")}
+    carriers = [r for r in runners if want <= r["labels"]]
+    return bool(carriers) and all(OWNED_JIT.search(str(r.get("name") or "")) for r in carriers)
+
+
 def _guess(j: Job) -> float:
     name = f"{j.workflow} {j.job}".lower()
     if "overlay" in name or "fetch" in name:
@@ -515,9 +554,26 @@ def _guess(j: Job) -> float:
 
 
 # ---- compare -------------------------------------------------------------------------------------------------------
+LIVE_LIST = Path(".github") / "live-runner-labels.txt"
+
+
+def live_labels(tree: Path) -> frozenset[str]:
+    """The labels TREE's .github/live-runner-labels.txt lists (lower case), each with a live runner behind it.
+
+    Leo, 2026-12-12 (paraphrased): stop making complexity; the label sprawl is one more failure point. A literal label
+    the base tree already lists as live is no new routing decision: moving a job onto it adds no label, so
+    new-literal-label leaves it to the capacity replay. Only the base's list counts, so a pull request cannot bless a
+    label by listing it in the same change (tests/test_ci_runs_on_live_set.py holds the list to live runners)."""
+    try:
+        text = (tree / LIVE_LIST).read_text(encoding="utf-8")
+    except OSError:
+        return frozenset()
+    return frozenset(line.strip().lower() for line in text.splitlines() if line.strip() and not line.startswith("#"))
+
+
 def analyse(tree: Path, args, variables, runners, durations, expr) -> TreeResult:
     jobs = expand(tree, args.repo, args.base_ref, variables, expr)
-    res = TreeResult(jobs)
+    res = TreeResult(jobs, live=live_labels(tree))
     if runners is not None:
         res.replay = replay(jobs, runners, durations, args.push_rate, args.hours)
     return res
@@ -527,6 +583,14 @@ def _by_labels(jobs: Iterable[Job]) -> dict[tuple, float]:
     out: dict[tuple, float] = defaultdict(float)
     for j in jobs:
         out[j.labels] += j.weight
+    return out
+
+
+def _load(jobs: Iterable[Job], durations: Mapping[str, float] | None) -> dict[str, float]:
+    """Runner-seconds a push asks of each label set (the replay's keys), with the replay's own durations."""
+    out: dict[str, float] = defaultdict(float)
+    for j in jobs:
+        out[" ".join(j.labels) or "<none>"] += j.weight * (durations or {}).get(f"{j.workflow}|{j.job}", _guess(j))
     return out
 
 
@@ -550,11 +614,12 @@ def broad_labels(variables: Mapping[str, str]) -> set[str]:
     return out
 
 
-def compare(base: TreeResult, head: TreeResult, runners, variables) -> list[str]:
+def compare(base: TreeResult, head: TreeResult, runners, variables, durations: Mapping[str, float] | None = None,
+            push_rate: float = DEFAULT_PUSH_RATE) -> list[str]:
     findings: list[str] = []
     # 1. new literal self-hosted labels in runs-on text
     base_lits = {l.lower() for j in base.jobs for l in j.literal}
-    known = broad_labels(variables) | GENERIC
+    known = broad_labels(variables) | GENERIC | base.live
     for j in head.jobs:
         for lit in j.literal:
             low = lit.lower()
@@ -581,8 +646,19 @@ def compare(base: TreeResult, head: TreeResult, runners, variables) -> list[str]
             findings.append(f"stranded: {w:.0f} jobs a push ask for [{', '.join(labels)}], which no listed runner "
                             "carries")
     # 4. queue regressions
+    load_base, load_head = _load(base.jobs, durations), _load(head.jobs, durations)
     for key, hs in head.replay.items():
         bs = base.replay.get(key, {"p95_wait_s": 0.0, "backlog_end": 0, "jobs": 0})
+        if bs["backlog_end"] >= BACKLOG_ABS:
+            # SATURATED_BASE: the base replay never drains this queue, so its wait and backlog cannot tell the head
+            added = load_head.get(key, 0.0) - load_base.get(key, 0.0)
+            capacity = hs["servers"] * 3600.0 / push_rate if push_rate > 0 else 0.0
+            if capacity and added > LOAD_SHARE * capacity:
+                findings.append(
+                    f"load: [{key}] ({hs['servers']} online runners, a queue the base replay already leaves "
+                    f"{bs['backlog_end']} jobs behind on) gets {added:.0f} more runner-seconds a push, "
+                    f"{added / capacity:.0%} of what those runners serve between two pushes")
+            continue
         worse_wait = hs["p95_wait_s"] - bs["p95_wait_s"] > WAIT_P95_ABS_S and hs["p95_wait_s"] > WAIT_P95_FLOOR_S
         worse_backlog = hs["backlog_end"] - bs["backlog_end"] >= BACKLOG_ABS
         if worse_wait or worse_backlog:
@@ -626,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("compare needs --base and --head")
     base = analyse(Path(args.base), args, variables, runners, durations, expr)
     head = analyse(Path(args.head), args, variables, runners, durations, expr)
-    findings = compare(base, head, runners, variables)
+    findings = compare(base, head, runners, variables, durations, args.push_rate)
     if args.json:
         print(json.dumps({"findings": findings, "jobs_per_push": [round(base.per_push, 1), round(head.per_push, 1)],
                           "head_replay": head.replay, "base_replay": base.replay}, indent=1))

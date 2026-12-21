@@ -7,7 +7,7 @@ import CmuxTheme
 import Testing
 
 /// Lawrence 2026-11-20 ("these colors look horrible by default", a sidebar row "workspace-1005" with a bright blue bar
-/// down its whole left edge): a picked workspace color drew, in the default `leftRail` style, as the vibrant swatch at
+/// down its whole left edge): a picked workspace color drew in the `leftRail` style as the vibrant swatch at
 /// full strength (blue #62A7FD on the dark sidebar, 7:1, as loud as the row's title) the whole height of the row.
 ///
 /// The contract, in every bundled theme, light and dark, for every color a person can pick:
@@ -25,14 +25,15 @@ import Testing
     /// Every bar still reads as a color mark.
     static let visibleMinimum = 1.25
 
-    /// One row, `color` picked (or none), laid out and drawn in theme `name` with default sidebar settings.
+    /// One row, `color` picked (or none), laid out and drawn in theme `name` with the leading rail style.
     static func row(_ name: String, color: GroupColor?, selected: Bool = false) throws -> (WorkspaceRowView, NSWindow, ThemeTokens) {
         _ = NSApplication.shared
         let input = try SidebarSelectionLookTests.input(name)
         let tokens = ThemeTokens.derive(from: input)
         let ws = SidebarWorkspace(id: WorkspaceID("ws-\(color?.rawValue ?? "plain")"), title: "workspace-1005",
                                   icon: color.map(WorkspaceIcon.swatch), color: color)
-        let options = SidebarLayoutOptions() // the default style, `leftRail`
+        var options = SidebarLayoutOptions()
+        options.colorIndicator = .leftRail
         let row = SidebarRow(key: .workspace(ws.id), y: 0, height: 28, section: .pinned, group: nil, siblingIndex: 0,
                              parentIndex: nil, isLastInGroup: false, isCollapsed: false, childCount: 0, groupColor: nil,
                              content: options.rowContent(ws, machine: nil))

@@ -1,4 +1,6 @@
 #if os(iOS)
+import CmuxAgentBrands
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -19,7 +21,11 @@ struct MacFolderPrompts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                Self.title(folders.asking?.macName ?? ""),
+                // Worded only while it is asked: this body runs each time the page's does, almost
+                // always with nothing to ask, and wording the title cost most of one such pass
+                // (116 of the 146 ms of stack samples of a late frame of a Chief conversation,
+                // 2026-12-12; the frame's main thread took 21.5 ms of processor time).
+                Self.title(asking: folders.asking),
                 // The buttons answer with the alert they belong to: SwiftUI may clear the binding first.
                 isPresented: Binding(get: { folders.asking != nil }, set: { if !$0 { folders.asking = nil } }),
                 presenting: folders.asking
@@ -36,6 +42,11 @@ struct MacFolderPrompts: ViewModifier {
                     open(path, session.macID, agent)
                 }
             }
+    }
+
+    /// The note's title while it is asked, nothing while it is not (no alert shows then).
+    static func title(asking: MacFolderBrowsing.Ask?) -> String {
+        asking.map { title($0.macName) } ?? ""
     }
 
     /// "“cmux” Can See Folders on “Studio”": a note, not a question.
@@ -171,7 +182,7 @@ struct MacFolderPage: View {
                     .accessibilityIdentifier("folders.more")
                 }
             }
-            .safeAreaBar(edge: .bottom) { openBar }
+            .cmuxMobileSafeAreaBar(edge: .bottom) { openBar }
             // Reads until it has an answer, again and again with backoff while the page is shown
             // (no Try Again: `MacFolderRetry`); leaving the page cancels it.
             .task(id: showsHidden) { await keepReading() }
@@ -240,7 +251,7 @@ struct MacFolderPage: View {
     @ViewBuilder private func footer(_ listing: MacFolderListing) -> some View {
         let lines = Self.footerLines(listing, macName: session.macName)
         if !lines.isEmpty {
-            // At most three lines, each its own sentence: one Text, not a list.
+            // A few lines, each its own sentence or settings path: one Text, not a list.
             Text(lines.joined(separator: "\n\n"))
             .accessibilityIdentifier("folders.footer")
         }
@@ -276,11 +287,18 @@ struct MacFolderPage: View {
         Button {
             if let listing { open(listing.path, true) }
         } label: {
-            Text(Self.newAgentChatTitle)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The person's most used agents' trio leads the title, as on every New Agent Chat button.
+            HStack(spacing: 8) {
+                let agents = NewChatTrios.shared.agents(mac: session.macID)
+                if !agents.isEmpty {
+                    AgentTrioMark(agents: agents, size: 15)
+                }
+                Text(Self.newAgentChatTitle)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.glass)
+        .cmuxMobileGlassButtonStyle()
         .disabled(listing == nil)
         .accessibilityIdentifier("folders.openAgent")
         .accessibilityHint(Text(Self.newAgentChatHint(session.macName)))
@@ -295,7 +313,7 @@ struct MacFolderPage: View {
                 .modifier(OnAccentInk())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.glassProminent)
+        .cmuxMobileGlassButtonStyle(prominent: true)
         // The accent fill and its ink, a pair: the default accent is white in dark mode, where the
         // style's own white title vanished on it.
         .tint(theme.colors.accent.color)
@@ -325,7 +343,19 @@ struct MacFolderPage: View {
     /// Why some items don't open, and what the Mac left out.
     static func footerLines(_ listing: MacFolderListing, macName: String) -> [String] {
         var lines: [String] = []
-        if listing.entries.contains(where: { $0.locked == .privacy }) {
+        let locked = listing.entries.compactMap { entry in entry.privacyAccess.map { (entry, $0) } }
+        // Folders their own Files & Folders switch opens (a Mac that names it): which ones, and where.
+        var named: [String] = []
+        for (entry, access) in locked {
+            guard case .filesAndFolders(let kind) = access else { continue }
+            let name = kind.flatMap(MacPrivacyAccess.folderName(kind:)) ?? entry.name
+            if !named.contains(name) { named.append(name) }
+        }
+        if !named.isEmpty {
+            lines.append(MacPrivacyAccess.allowTitle(folders: named, macName: macName))
+            lines.append(MacPrivacyAccess.filesAndFolders(kind: nil).settingsPath)
+        }
+        if locked.contains(where: { $0.1 == .fullDisk }) {
             lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
         }
         if listing.truncated {
@@ -338,6 +368,7 @@ struct MacFolderPage: View {
         switch error.code {
         case "off": String(localized: "Folder Browsing Is Off")
         case "unknown_service": String(localized: "Update cmux on Your Mac")
+        case "privacy" where error.access != .fullDisk && error.access != nil: MacPrivacyAccess.needsFilesAndFolders
         case "privacy": String(localized: "Needs Full Disk Access")
         case "not_found": String(localized: "Folder Not Found")
         case "offline", "timeout": String(localized: "Can't Reach Your Mac")
@@ -430,7 +461,9 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .privacy: return String(localized: "Needs Full Disk Access")
+        case .privacy:
+            if case .filesAndFolders = entry.privacyAccess { return MacPrivacyAccess.needsFilesAndFolders }
+            return String(localized: "Needs Full Disk Access")
         case nil: break
         }
         var parts: [String] = []

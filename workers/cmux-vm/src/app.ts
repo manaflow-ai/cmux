@@ -24,6 +24,7 @@ import type { Entitlements } from "./proofs/tenant-may-create.ts";
 import type { UpstreamClient } from "./upstream/client.ts";
 import { withUpstreamTiming } from "./upstream/timing.ts";
 import { snapshotsHandlers } from "./handlers/snapshots.ts";
+import { classicImportsHandlers } from "./handlers/classic-imports.ts";
 import { terminalsHandlers } from "./handlers/terminals.ts";
 import { apiKeysHandlers } from "./handlers/api-keys.ts";
 import { agentsHandlers } from "./handlers/agents.ts";
@@ -112,6 +113,7 @@ export const makeWebHandler = (services: Layer.Layer<Services>, options: WebHand
     Layer.provide(authenticated(execHandlers)),
     Layer.provide(authenticated(filesHandlers)),
     Layer.provide(authenticated(snapshotsHandlers)),
+    Layer.provide(authenticated(classicImportsHandlers)),
     Layer.provide(authenticated(terminalsHandlers)),
     Layer.provide(authenticated(apiKeysHandlers)),
     Layer.provide(authenticated(agentsHandlers)),
@@ -153,7 +155,13 @@ export const makeWebHandler = (services: Layer.Layer<Services>, options: WebHand
       const declared = request.headers.get("content-length");
       if (declared !== null && Number(declared) > MAX_JSON_BODY_BYTES) return Promise.resolve(tooLarge());
       const method = request.method;
-      return web.handler(new Request(request.url, { method, headers: request.headers, body: capped(request.body, MAX_JSON_BODY_BYTES) }), context);
+      const cappedInit: RequestInit & { readonly duplex: "half" } = {
+        method,
+        headers: request.headers,
+        body: capped(request.body, MAX_JSON_BODY_BYTES),
+        duplex: "half",
+      };
+      return web.handler(new Request(request.url, cappedInit), context);
     }, options.apiVersions ?? API_VERSIONS),
   };
 };

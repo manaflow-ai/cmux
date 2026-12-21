@@ -58,6 +58,14 @@ class DynamicResource : public CefResourceHandler {
     response_length = streaming_ ? stream_.length : static_cast<int64_t>(body_.size());
   }
   bool Read(void* data_out, int bytes_to_read, int& bytes_read, CefRefPtr<CefResourceReadCallback> callback) override;
+  // CEF skips a Range request's answer to its first byte before reading it (PlanPageSkip): a 206
+  // that starts at that byte is already there; any other answer fails the skip, as before.
+  bool Skip(int64_t bytes_to_skip, int64_t& bytes_skipped, CefRefPtr<CefResourceSkipCallback>) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const int64_t skipped = PlanPageSkip(status_, range_headers_, bytes_to_skip);
+    bytes_skipped = skipped > 0 ? skipped : -2;  // net::ERR_FAILED
+    return skipped > 0;
+  }
   void Cancel() override;
 
   // The page host's answer to `token` (main thread): the request's own, or the next chunk a
@@ -571,21 +579,24 @@ class PageFactory : public CefSchemeHandlerFactory {
     if ((path.empty() || path == "/") && !entry_.empty()) path = "/" + entry_;
     if (parsed && ResolvePagePath(root_, path, &file, &mime)) {
       if (CefRefPtr<CefStreamReader> stream = CefStreamReader::CreateForFile(file)) {
-        CefResponse::HeaderMap headers = Headers();
-        for (auto& [name, value] : own_renderer) headers.emplace(name, value);
-        // A file named by its content (pane.css?h=...): every page of the renderer shares its parse.
-        if (IsContentHashedQuery(CefString(&parts.query).ToString())) headers.emplace("Cache-Control", kImmutableCacheControl);
-        return new CefStreamResourceHandler(200, "OK", mime, headers, stream);
+        return new CefStreamResourceHandler(200, "OK", mime, FileHeaders(parts, own_renderer), stream);
       }
     }
     // Not in the folder: its packed copy beside it, when the app build stored it so.
     if (parsed && ResolvePackedPagePath(root_, path, &file, &mime)) {
-      CefResponse::HeaderMap headers = Headers();
-      if (IsContentHashedQuery(CefString(&parts.query).ToString())) headers.emplace("Cache-Control", kImmutableCacheControl);
-      return new PackedFileResource(file, mime, headers);
+      return new PackedFileResource(file, mime, FileHeaders(parts, own_renderer));
     }
     static char kBody[] = "Not Found";
     return Respond(404, "Not Found", "text/plain", Headers(), kBody, sizeof(kBody) - 1);
+  }
+
+  CefResponse::HeaderMap FileHeaders(
+      const CefURLParts& parts, const std::vector<std::pair<std::string, std::string>>& own_renderer) const {
+    CefResponse::HeaderMap headers = Headers();
+    for (const auto& [name, value] : own_renderer) headers.emplace(name, value);
+    // A file named by its content (pane.css?h=...): every page of the renderer shares its parse.
+    if (IsContentHashedQuery(CefString(&parts.query).ToString())) headers.emplace("Cache-Control", kImmutableCacheControl);
+    return headers;
   }
 
   CefResponse::HeaderMap Headers() const {

@@ -553,8 +553,7 @@ impl Hub {
         }
     }
 
-    /// The guard for one prompt into `session`: Ok to deliver it (its exchange counts once the
-    /// session accepts it), else the refusal of a held message (kept for the resume).
+    /// The guard for one prompt: count when accepted, else keep a held message for resume.
     pub(super) fn agent_pair_check(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -563,6 +562,7 @@ impl Hub {
         steer: bool,
         opts: &mut PromptOptions,
     ) -> Result<(), RpcError> {
+        super::inbox::bind_relay_thread(session, opts);
         let guard = self.agent_pair_guard();
         let Some(sender) = self.agent_message_sender(opts.provenance.as_ref()) else {
             return Ok(());

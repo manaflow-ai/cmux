@@ -82,6 +82,12 @@
       "title" : "Chat Code Font",
       "type" : "string"
     },
+    "agentPane.display.code.harmonizedColor" : {
+      "default" : false,
+      "description" : "Tint inline code and prose hierarchy from the active theme's accent and terminal palette.",
+      "title" : "Harmonized Code Color",
+      "type" : "boolean"
+    },
     "agentPane.display.code.scale" : {
       "description" : "Code as a share of the chat's text size. Empty uses the Markdown viewer's.",
       "maximum" : 1.25,
@@ -1147,19 +1153,19 @@
       "type" : "array"
     },
     "agents.guidance.claude" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Claude Code",
       "type" : "boolean"
     },
     "agents.guidance.codex" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Codex chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Codex",
       "type" : "boolean"
     },
     "agents.guidance.otherAgents" : {
-      "default" : true,
+      "default" : false,
       "description" : "Gemini, OpenCode and agents you added get the same guidance.",
       "title" : "cmux Guidance for Other Agents",
       "type" : "boolean"
@@ -3992,22 +3998,16 @@
     },
     "browser.toolbarButtons" : {
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "description" : "The rest are in the More menu.",
       "items" : {
         "enum" : [
           "media",
-          "zoom",
           "favorites",
           "downloads",
-          "designMode",
-          "profile",
-          "theme",
-          "devTools"
+          "devTools",
+          "profile"
         ],
         "type" : "string"
       },
@@ -5012,6 +5012,12 @@
       "title" : "Feed",
       "type" : "boolean"
     },
+    "experiments.fileLanguageIcons" : {
+      "default" : false,
+      "description" : "Show crisp brand-colored language icons on inline file links in chat.",
+      "title" : "File Language Icons",
+      "type" : "boolean"
+    },
     "experiments.findGlass" : {
       "default" : false,
       "description" : "The find bar in chats sits on the same glass as the app's own find bar.",
@@ -5052,6 +5058,12 @@
       "default" : false,
       "description" : "Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.",
       "title" : "Intro Walk",
+      "type" : "boolean"
+    },
+    "experiments.jumpUp" : {
+      "default" : false,
+      "description" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
+      "title" : "Jump Up Button",
       "type" : "boolean"
     },
     "experiments.lookDescriptions" : {
@@ -5413,6 +5425,14 @@
       ],
       "title" : "Floating Chief Style",
       "type" : "string"
+    },
+    "home.chiefZoom" : {
+      "default" : 1,
+      "description" : "The display size for the Chief chat. Cmd-0 resets it.",
+      "maximum" : 2,
+      "minimum" : 0.5,
+      "title" : "Chief Chat Zoom",
+      "type" : "number"
     },
     "home.clipboardHistory" : {
       "default" : true,
@@ -8174,13 +8194,12 @@
     },
     "tabs.newTabTemplate" : {
       "default" : "minimal",
-      "description" : "The layout of the New Tab page. Terminal opens a terminal instead.",
+      "description" : "Choose whether ⌘N opens a New Tab page with a composer or a terminal.",
       "enum" : [
         "minimal",
-        "classic",
         "terminal"
       ],
-      "title" : "New Tab Template",
+      "title" : "Work Style",
       "type" : "string"
     },
     "tabs.overflow" : {

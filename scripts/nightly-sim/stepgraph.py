@@ -120,7 +120,7 @@ class Window:
 def load_yaml(path: Path) -> dict:
     sys.path.insert(0, str(REPO / "scripts" / "ci" / "_vendor"))
     import yaml  # noqa: PLC0415
-    return yaml.safe_load(path.read_text())
+    return yaml.load(path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
 def code(text: str) -> str:
@@ -149,14 +149,17 @@ def bin_text(run: str, bin_dir: Path | None = None) -> str:
     return "\n".join(out)
 
 
-def script_text(root: Path, run: str) -> str:
+def script_text(root: Path, run: str, depth: int = 0) -> str:
     """The code of the one-purpose scripts RUN starts (scripts/ci/nightly-steps/*.sh wrappers, the one-job.sh
-    branches it names), one level deep: what the step does, not every command a shared dispatcher holds."""
+    branches it names), and the wrappers those start (a step body moved into a wrapper keeps its joins' restart
+    branches), up to three levels: what the step does, not every command a shared dispatcher holds."""
+    if depth >= 3:
+        return ""
     out = []
     # $PUBLISH_TOOLING and .publish-tooling/scripts are this tree's scripts/ (the publish tooling is checked out at
     # the workflow commit).
     run = re.sub(r"\"?\$\{?PUBLISH_TOOLING\}?/", "scripts/", run).replace(".publish-tooling/scripts/", "scripts/")
-    for rel, arg in dict.fromkeys(re.findall(r"(scripts/ci/nightly-steps/[\w.-]+\.sh)\"?(?:\s+\"?([\w-]+))?", run)):
+    for rel, _arg in dict.fromkeys(re.findall(r"((?:scripts/ci/nightly-steps/[\w.-]+\.sh|scripts/cmux-next/start-nightly-helpers\.sh))\"?(?:\s+\"?([\w-]+))?", run)):
         path = root / rel
         if not path.is_file():
             continue
@@ -168,12 +171,16 @@ def script_text(root: Path, run: str) -> str:
                      if any(re.search(rf"(?<![\w-]){re.escape(x)}(?![\w-])", run) for x in subs.split("|"))]
             if named:
                 prelude = text[:text.find(branches[0][0] + ")")] if path.name != "one-job.sh" else ""
-                out.append(code(prelude + "\n" + "\n".join(named)))
+                part = prelude + "\n" + "\n".join(named)
+                out.append(code(part))
+                if path.name != "one-job.sh":
+                    out.append(script_text(root, part, depth + 1))
                 continue
             if path.name == "one-job.sh":
                 continue
         out.append(code(text))
-    return "\n".join(out)
+        out.append(script_text(root, text, depth + 1))
+    return "\n".join(x for x in out if x)
 
 
 def overlay_for(overlay: dict, name: str) -> tuple[str | None, str, str, dict]:
