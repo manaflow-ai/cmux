@@ -6,8 +6,10 @@
 use crate::b64;
 pub use cmux_rd_proto::rd_doc::{
     HEADER, KEY_PREFIX, RdDocument, Turn, TurnTransport, fingerprint_message, fingerprint_of,
-    is_relayed, servers, udp_only,
+    is_relayed, udp_only,
 };
+#[cfg(feature = "full")]
+pub use cmux_rd_proto::rd_doc::servers;
 
 /// Whether `fp_sig` (base64 raw r||s) is `peer_key`'s signature of `role`'s fingerprint in `sdp`.
 #[cfg(feature = "full")]
