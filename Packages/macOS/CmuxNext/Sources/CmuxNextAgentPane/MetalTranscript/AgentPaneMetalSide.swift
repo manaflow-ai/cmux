@@ -193,7 +193,11 @@ final class AgentPaneMetalSide {
     private func seed(_ pane: AgentPaneView) {
         guard let session = pane.model.sessionId, seeded != session else { return }
         seeded = session
-        place = AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
+        // Where React's page opens: the last quit's (or a release's) wake state for the tab when it knows (its place,
+        // or nil at its latest message), else the chat's kept place. The page then writes the wake's place over the
+        // kept one, after this read: a tab left at its latest message with an older kept place opened Metal on that
+        // place while React opened at the end (verify cc23b5d: `seed worked-user-41`, React by the end).
+        place = pane.model.pendingWake?.place ?? AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
         placeHow = nil
         held = nil
         seedTime = Date()

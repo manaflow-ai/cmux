@@ -96,5 +96,46 @@ struct AgentPaneMetalLaunchTests {
         _ = AgentPaneMetalSide.split(pane, NSRect(x: 0, y: 0, width: 800, height: 320))
         #expect(abs(viewport.offset - read) < 0.5)
     }
+
+    /// A tab open at the last quit opens where its wake state left it, as React's page does (it takes the wake's place
+    /// over the chat's kept one, and writes it over the kept one after the half read it): left at its latest message,
+    /// Metal opens at the end even when an older kept place names a row (verify cc23b5d: `seed worked-user-41` on
+    /// Metal, React by the end). A wake that names a row opens on that row.
+    @Test(.timeLimit(.minutes(1)))
+    func aTabOpensWhereItsWakeStateLeftTheReaderOverAnOlderKeptPlace() async throws {
+        let state = FileManager.default.temporaryDirectory.appending(path: "metal-launch-wake-\(UUID().uuidString)")
+        let tails = state.appending(path: AgentPaneTailCache.directoryName)
+        try FileManager.default.createDirectory(at: tails, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: state) }
+        let previous = AgentPaneScrollAnchors.shared
+        defer { AgentPaneScrollAnchors.shared = previous }
+        let file = try #require(AgentPageTestRoot.page)
+        for (wake, how) in [(AgentPaneWakeState(atLatest: true), "end"),
+                            (AgentPaneWakeState(scrollAnchor: AgentPaneScrollAnchor(rowId: "user-16", offset: 0, seq: 16)), "row")] {
+            let session = "launch-wake-\(UUID().uuidString)"
+            var events = [1, 6, 11, 16, 21, 26].flatMap(AgentPaneMetalPlaceTests.turn)
+            events[0]["sessionId"] = session
+            let tail: [String: Any] = ["events": events, "summary": ["harness": "claude"]]
+            try JSONSerialization.data(withJSONObject: tail).write(to: tails.appending(path: "\(session).json"))
+            await AgentPaneTailCache.shared.metalLaunch.start(tails).value
+            // The kept place is an older one, on the second turn's fold.
+            let anchors = AgentPaneScrollAnchors(directory: state, files: AgentPaneStateFiles())
+            anchors.remember(AgentPaneScrollAnchor(rowId: "worked-user-6", offset: 0, seq: 6), for: session)
+            AgentPaneScrollAnchors.shared = anchors
+
+            let model = AgentPaneModel(host: NoHost(), sessionId: session)
+            model.pendingWake = wake
+            let pane = try #require(AgentPaneView(model: model, source: .bundled(file)))
+            pane.evaluateScript = { _ in }
+            let side = try #require(AgentPaneMetalSide.side(of: pane, create: true))
+            side.on = true
+            _ = AgentPaneMetalSide.split(pane, NSRect(x: 0, y: 0, width: 800, height: 300))
+            #expect(side.placeHow == how)
+            let viewport = side.view.surface.viewport, document = side.view.surface.document
+            let top = document.items[Int(document.blocks[viewport.anchorBlock].item)].id
+            #expect(how == "end" ? viewport.isAtBottom : top == "u16", "\(how): the half opened on \(top)")
+            try? FileManager.default.removeItem(at: tails.appending(path: "\(session).json"))
+        }
+    }
 }
 #endif
