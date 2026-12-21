@@ -23,6 +23,8 @@ actor AgentPaneMetalFeed {
         /// A seed's chat (``expect(_:)``), and its kept tail read off the main thread (``seed(_:session:harness:)``).
         case expect(String)
         case seed(String, session: String, harness: String?)
+        /// Resumed once every input before it was taken (``settled()``).
+        case settled(CheckedContinuation<Void, Never>)
     }
 
     /// The inputs in arrival order: one reader drains them, so batches never overtake each other.
@@ -56,6 +58,7 @@ actor AgentPaneMetalFeed {
                 case .toggle(let id): await self?.flip(id)
                 case .expect(let session): await self?.expecting(session)
                 case .seed(let frame, let session, let harness): await self?.seeded(frame, session: session, harness: harness)
+                case .settled(let done): done.resume()
                 }
             }
         }
@@ -80,6 +83,11 @@ actor AgentPaneMetalFeed {
     private func seeded(_ frame: String, session: String, harness: String?) {
         guard expected == session else { return }
         process([frame], session: session, harness: harness)
+    }
+
+    /// Returns once every input given before this call was taken and its change applied.
+    nonisolated func settled() async {
+        await withCheckedContinuation { batches.yield(.settled($0)) }
     }
 
     /// A fold, tool row or edit card `id` opens or closes, after every frame already taken.

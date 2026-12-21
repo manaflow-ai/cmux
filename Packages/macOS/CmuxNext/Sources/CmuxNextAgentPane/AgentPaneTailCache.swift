@@ -40,15 +40,21 @@ public final class AgentPaneTailCache {
         get {
             if let configuredDisk { return configuredDisk }
             guard let anchors = AgentPaneScrollAnchors.shared else { return nil }
-            let disk = anchors.file.map { anchors.files.tails(in: $0.deletingLastPathComponent().appending(path: "agent-chat-tails")) }
+            let disk = anchors.file.map { anchors.files.tails(in: $0.deletingLastPathComponent().appending(path: Self.directoryName)) }
             configuredDisk = .some(disk)
             return disk
         }
         set { configuredDisk = .some(newValue) }
     }
     private var configuredDisk: AgentPaneTailDisk??
+    /// The disk tier's folder, in the app's state folder (also read at launch by ``AgentPaneMetalLaunchTails``).
+    public nonisolated static let directoryName = "agent-chat-tails"
     /// The chats' drawn copies, kept beside their tails and cleared with them (``AgentPaneChatSnapshots``).
     public let snapshots = AgentPaneChatSnapshots()
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The Metal transcript prototype's launch read of these tails (``AgentPaneMetalLaunchTails``).
+    nonisolated let metalLaunch = AgentPaneMetalLaunchTails()
+    #endif
     /// Chats whose tail is kept in memory so sidebar clicks and tab switches hand tails over synchronously.
     public nonisolated static let chats = 48
     /// Most records one chat's tail may carry, as many as an attach page holds. A tail over this

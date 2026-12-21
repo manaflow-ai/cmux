@@ -9,7 +9,8 @@ import CmuxNextWakeups
 import ObjectiveC
 import os
 
-/// The debug switch beside the React pane (`CMUX_METAL_TRANSCRIPT=1`, or `debug.metal_transcript` `live`): an agent
+/// The debug switch beside the React pane (``AgentPaneMetalSwitch``: `CMUX_METAL_TRANSCRIPT=1`, the `metal-transcript`
+/// DEBUG build by default, or `debug.metal_transcript` `live`): an agent
 /// chat pane keeps the React page, composer included, on its left half and draws the same chat's records in a
 /// ``MetalTranscriptNSView`` on its right half, fed by the frames the page gets (``AgentPaneMetalFeed``).
 ///
@@ -22,10 +23,10 @@ final class AgentPaneMetalSide {
     let view: MetalTranscriptNSView
     private let presenter: MacAgentPanePresenter
     /// This pane's switch: its view shows and its feed reads frames while it is on.
-    private(set) var on = MetalTranscriptDebug.isEnabled
+    var on = AgentPaneMetalSwitch.atLaunch
     private(set) var feed: AgentPaneMetalFeed?
     /// The newest seq the view has drawn (an injected record goes after it).
-    private var newestSeq = 0
+    private(set) var newestSeq = 0
     /// The chat whose kept records seeded the view (``seed(_:)``).
     private var seeded: String?
     /// Images already decoded into the view: a rebuild hands every image again, and these are not decoded twice.
@@ -59,6 +60,9 @@ final class AgentPaneMetalSide {
     private(set) var steps: [String] = []
     /// How long making the view took (its shaders compile then), ms: the first seed's steps start with it.
     private var made: Int?
+    /// What a launch's prepared feed made of the chat before this side took it (``adopt(_:)``), until the half is
+    /// laid out at its size.
+    private var launchChanges: [AgentPaneMetalRelay.Change] = []
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
 
     private init?() {
@@ -69,9 +73,7 @@ final class AgentPaneMetalSide {
         self.view = view
         self.presenter = presenter
         cover = AgentPaneMetalCover { [presenter] dark in presenter.palette(dark: dark).background }
-        feed = AgentPaneMetalFeed { [weak self] change, newest in
-            MainDelivery().run { self?.apply(change, newest: newest) }
-        }
+        feed = AgentPaneMetalFeed(apply: Self.delivery(to: self))
         // Never white before the first frame: the layer clears to the presenter's page (dark in dark).
         view.layer?.backgroundColor = view.surface.palette.background.cgColor
         made = Int(Date().timeIntervalSince(began) * 1000)
@@ -79,6 +81,15 @@ final class AgentPaneMetalSide {
         view.surface.onFrame = { [weak self] in
             accessibility?()
             self?.frameDrawn()
+        }
+    }
+
+    /// Where the feed's changes go: the main actor, each with when the feed made it off the main thread (a reset's step
+    /// tells that from its wait for the main queue, `place_steps`).
+    private static func delivery(to side: AgentPaneMetalSide) -> @Sendable (AgentPaneMetalFeed.Change, Int) -> Void {
+        { [weak side] change, newest in
+            let made = Date()
+            MainDelivery().run { side?.apply(change, newest: newest, made: made) }
         }
     }
 
@@ -103,7 +114,7 @@ final class AgentPaneMetalSide {
     }
 
     /// `pane`'s side; made when `create` (on with the launch switch).
-    private static func side(of pane: AgentPaneView, create: Bool) -> AgentPaneMetalSide? {
+    static func side(of pane: AgentPaneView, create: Bool) -> AgentPaneMetalSide? {
         if let side = objc_getAssociatedObject(pane, &key) as? AgentPaneMetalSide { return side }
         guard create, let side = AgentPaneMetalSide() else { return nil }
         side.view.onOpenLink = { [weak pane] url in pane?.openURL(url, []) }
@@ -123,7 +134,7 @@ final class AgentPaneMetalSide {
     }
 
     /// The agent panes in the app's windows (`live`, `inject` and `select` reach these).
-    private static var panes: [AgentPaneView] {
+    static var panes: [AgentPaneView] {
         func panes(in view: NSView) -> [AgentPaneView] {
             (view as? AgentPaneView).map { [$0] } ?? view.subviews.flatMap { panes(in: $0) }
         }
@@ -132,7 +143,7 @@ final class AgentPaneMetalSide {
 
     /// The page's frame in `frame`: its left half while the pane's switch is on, the Metal transcript on the right.
     static func split(_ pane: AgentPaneView, _ frame: NSRect) -> NSRect {
-        guard let side = side(of: pane, create: MetalTranscriptDebug.isEnabled), side.on else {
+        guard let side = side(of: pane, create: AgentPaneMetalSwitch.atLaunch), side.on else {
             let off = side(of: pane, create: false)
             off?.view.removeFromSuperview()
             off?.cover.removeFromSuperview()
@@ -147,12 +158,16 @@ final class AgentPaneMetalSide {
         if let half = AgentPaneMetalResize.half(of: frame, current: side.view.frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half)
         }
+        // A launch's prepared rows, laid out at the half's size and drawn in this pass, the one the window shows.
+        if side.view.frame.width >= AgentPaneMetalResize.minimum, side.applyLaunchChanges(), let layer = side.view.layer as? CAMetalLayer, side.view.window?.isVisible == true {
+            side.view.surface.drawIfNeeded(layer: layer, showsIndicator: false)
+        }
         let half = (frame.width / 2).rounded(.down)
         return NSRect(x: frame.minX, y: frame.minY, width: half, height: frame.height)
     }
 
     static func feed(_ pane: AgentPaneView, _ frames: [String]) {
-        guard !frames.isEmpty, let side = side(of: pane, create: MetalTranscriptDebug.isEnabled), side.on else { return }
+        guard !frames.isEmpty, let side = side(of: pane, create: AgentPaneMetalSwitch.atLaunch), side.on else { return }
         side.seed(pane)
         let session = pane.model.sessionId
         side.feed?.take(frames, session: session, harness: session.flatMap { pane.model.transport.sessions.harness(of: $0) })
@@ -169,61 +184,6 @@ final class AgentPaneMetalSide {
         }
     }
 
-    /// `debug.metal_transcript` `inject`: `items` as the daemon's records into the chat of the pane showing
-    /// `session` (or the first pane with a Metal side), so the page and the Metal side draw the same records.
-    /// Returns the pane's session and how many frames went in.
-    static func inject(_ items: [TranscriptItem], session: String?) -> (session: String, frames: Int)? {
-        guard let pane = panes.first(where: {
-            side(of: $0, create: false)?.on == true && (session == nil || $0.model.sessionId == session)
-        }), let id = pane.model.sessionId, let socket = pane.model.transport.socket,
-            let side = side(of: pane, create: false) else { return nil }
-        var records = AgentPaneMetalInject(session: id, after: side.newestSeq)
-        records.add(items)
-        records.finishTurn()
-        for frame in records.frames { socket.receiveLocalReply(frame) }
-        return (id, records.frames.count)
-    }
-
-    /// `debug.metal_transcript` `press`: the control at `point` (from the top-left of `session`'s live side, else the
-    /// shown one's) runs as a click's would. Returns its action.
-    static func press(at point: CGPoint, session: String?) -> String? {
-        guard let view = shownPane(session).flatMap({ side(of: $0, create: false)?.view }),
-              let ref = view.surface.viewport.control(at: point),
-              let (item, control) = view.surface.document.control(ref) else { return nil }
-        view.onControl?(item, control.action)
-        return control.action
-    }
-
-    /// `debug.metal_transcript` `page_click`: a click on the `nth` (default the last) element matching `selector` in
-    /// `session`'s live side's React page, else the shown one's.
-    static func clickPage(_ selector: String, nth: Int?, session: String?) -> Bool {
-        guard let pane = shownPane(session),
-              let data = try? JSONSerialization.data(withJSONObject: [selector]) else { return false }
-        let json = String(decoding: data, as: UTF8.self).dropFirst().dropLast()
-        let index = nth.map(String.init) ?? "all.length - 1"
-        pane.evaluateScript("(() => { const all = document.querySelectorAll(\(json)); all[\(index)]?.click(); })();")
-        return true
-    }
-
-    /// Which side `press` reads for `session`, for its reply when nothing is there: the chat, its size, its scroll.
-    static func pressTarget(_ session: String?) -> String {
-        guard let pane = shownPane(session), let view = side(of: pane, create: false)?.view else { return "no live side" }
-        let size = view.bounds.size, offset = view.surface.viewport.offset
-        return "\(pane.model.sessionId ?? "-") \(Int(size.width))x\(Int(size.height)) at \(Int(offset))"
-    }
-
-    /// `session`'s live side, else the one on screen, else the first: other workspaces' sides stay live.
-    private static func shownPane(_ session: String?) -> AgentPaneView? {
-        let live = panes.compactMap { pane in side(of: pane, create: false).flatMap { $0.on ? (pane, $0.view) : nil } }
-        let named = session.flatMap { id in live.first { $0.0.model.sessionId == id } }
-        let shown = live.first { $0.1.window?.isVisible == true && !$0.1.isHiddenOrHasHiddenAncestor }
-        return (named ?? shown ?? live.first)?.0
-    }
-
-    /// Every live side's view (DEBUG automation: `debug.metal_transcript` `select`).
-    static var views: [MetalTranscriptNSView] { panes.compactMap { side(of: $0, create: false) }.filter(\.on).map(\.view) }
-    static var paneCount: Int { views.count }
-
     /// Draws the chat before its page boots: the records the app kept for it (``AgentPaneTailCache``, what the page's
     /// own cached snapshot is drawn from), in memory or read off the main thread from disk, go into the feed as a page
     /// of records would. The page's records then join them by seq (the same seqs are skipped), so nothing redraws.
@@ -234,6 +194,8 @@ final class AgentPaneMetalSide {
         placeHow = nil
         seedTime = Date()
         steps = (made.map { ["made in \($0)"] } ?? []) + [place == nil ? "seed" : "seed \(place?.rowId ?? "")"]
+        // A side's first seed takes its chat's rows the launch prepared (``AgentPaneMetalLaunchTails``), once.
+        let launch = made == nil ? nil : AgentPaneTailCache.shared.metalLaunch.take(session)
         made = nil
         hold(session)
         // The page drawing starts a cover's blank stretch (no frame of the covered half comes to note it).
@@ -244,9 +206,29 @@ final class AgentPaneMetalSide {
             if let batch = Self.batch(tail) { take(batch, session: session) }
             return
         }
+        if let launch { return adopt(launch) }
         Self.seedFromDisk(session, file: AgentPaneTailCache.shared.disk?.url(for: session), feed: feed, since: seedTime) {
             [weak self] how in if self?.seeded == session { self?.step(how) }
         }
+    }
+
+    /// Takes a launch's prepared feed for the seeded chat and what it made so far: its reset, applied in this turn
+    /// once the half has its size (``applyLaunchChanges()``), with no wait for the main queue the launch keeps busy.
+    private func adopt(_ launch: AgentPaneMetalLaunchTails.Prepared) {
+        feed = launch.feed
+        let taken = launch.relay.attach(.init(deliver: Self.delivery(to: self)))
+        let ready = taken.ready.map { "made \(Int($0.timeIntervalSince(seedTime) * 1000))" } ?? "pending"
+        step("tail launch (\(ready))")
+        launchChanges = taken.changes
+    }
+
+    /// Applies the changes a launch's prepared feed made before this side took it; true when there were any.
+    func applyLaunchChanges() -> Bool {
+        guard !launchChanges.isEmpty else { return false }
+        let changes = launchChanges
+        launchChanges = []
+        for (change, newest) in changes { apply(change, newest: newest, made: nil) }
+        return true
     }
 
     /// The verifier's launch marks: the first frame that drew any of the chat and the first at the reader's kept
@@ -341,14 +323,16 @@ final class AgentPaneMetalSide {
         }
     }
 
-    private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int) {
+    private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int, made: Date?) {
+        // A launch's changes go first, whatever size the half has: a later one edits their rows.
+        _ = applyLaunchChanges()
         newestSeq = newest
         switch change {
         case .reset(let items, let images):
             if items.isEmpty { imagesSet = [] }
             view.setItemsKeepingPlace(items)
             awaitingReset = false
-            step("reset \(items.count)")
+            step("reset \(items.count)" + (made.map { " (made \(Int($0.timeIntervalSince(seedTime) * 1000)))" } ?? ""))
             for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
             if place != nil { restorePlace() } else if !cover.isHidden { decide(at: nil, how: "end") }
         case .ops(let ops, let kept):
