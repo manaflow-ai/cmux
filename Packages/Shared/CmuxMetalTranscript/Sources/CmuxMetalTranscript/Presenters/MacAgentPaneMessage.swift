@@ -88,7 +88,7 @@ extension MacAgentPanePresenter {
     }
 
     /// One line of an opened message's Details: the prompt as the agent got it, in its own output card (`.cv-tool-output`:
-    /// 12/18 SF Mono muted, padded 8 and 12, the card's ring and radius) under the Details line, the card's edge. React
+    /// 12/18 Menlo muted, padded 8 and 12, the card's ring and radius) under the Details line, the card's edge. React
     /// stops the card at 240 and scrolls it; this draws every line. Under the card the error card keeps React's 26.
     func detailsLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
         // The item's first block is the Details line (its header): the card starts at the prompt's first line (the

@@ -24,7 +24,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     /// Every output line is a block; a closed row lays its lines out empty, so opening it is a replace of its item.
     public var toolFoldLines: Int { Int.max }
 
-    // Fonts (cc:55-86, desktop.css:835): the system UI font and ui-monospace (SF Mono).
+    // Fonts (cc:55-86, desktop.css:835): the system UI font, and code in Menlo (``mono(_:)``).
     let body = MacAgentPanePresenter.system(14, bold: false)
     let bodyBold = MacAgentPanePresenter.system(14, bold: true)
     let row = MacAgentPanePresenter.system(13, bold: false)
@@ -302,8 +302,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                                                           radius: 4, padX: 3, padY: 0.5),
                                               fonts: context.fonts)
                     .layout(bytes, range, left: col.proseLeft, width: col.proseWidth, top: top + 6.5)
-                return LaidBlock(height: table.bottom + 14 + gap, glyphs: table.glyphs, rects: table.rects, lines: [],
-                                 text: "", links: [], linkRanges: [], imageFrame: nil)
+                return LaidBlock(height: table.bottom + 14 + gap, glyphs: table.glyphs, rects: table.rects,
+                                 lines: table.lines, text: table.text, links: table.links, linkRanges: table.linkRanges,
+                                 imageFrame: nil)
             default:
                 InlineMarkdown.append(bytes, range, style: markdownStyle, color: MacColor.text.index, into: &builder)
             }
@@ -369,7 +370,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     /// A fenced code line (cc:2119-2340): one card per fence, radius 12, the card fill and a 1 px ring; a labelled
-    /// fence has a 45.5 px header (brackets icon, language, Wrap and Copy); 12/20 SF Mono, unwrapped, 21 px in.
+    /// fence has a 45.5 px header (brackets icon, language, Wrap and Copy); 12/20 Menlo, unwrapped, 21 px in.
     func codeLine(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let firstLine = block.flags.contains(.firstInGroup), lastLine = block.flags.contains(.lastInGroup)
         let language = CodeLanguage(rawValue: block.meta) ?? .plain
@@ -525,7 +526,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         return finish(text, height: top + 19 + (folds && open ? 17 : 0), rects: rules, icons: icons, controls: controls)
     }
 
-    /// An opened tool's output (cc:5136-5152): a card, 12/18 SF Mono in the muted color, 12 px in.
+    /// An opened tool's output (cc:5136-5152): a card, 12/18 Menlo in the muted color, 12 px in.
     private func outputLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var builder = DisplayBuilder()
         if block.kind == .toolMore {
@@ -550,7 +551,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         return finish(text, height: text.bottom + (last ? 16 : 0), rects: slice)
     }
 
-    /// An opened edit's line (EditDiff.tsx, diffTheme.ts): 12/18 SF Mono, a tinted row and a side bar for added and
+    /// An opened edit's line (EditDiff.tsx, diffTheme.ts): 12/18 Menlo, a tinted row and a side bar for added and
     /// removed lines (no +/- characters), a 24 px muted separator for a hunk; file headers are the card's header.
     private func diffLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
         item.text.withUnsafeBufferPointer { bytes in
@@ -668,7 +669,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         #endif
     }
 
+    /// The pane's code face (`--cv-mono`): the terminal's family the host sends, which is "Menlo" when it names none
+    /// (appearance.ts `codeFontFamily`); SF Mono is only a fallback there, so Menlo's advances set where lines wrap
+    /// (verifier on 558bb23: SF Mono drew 61 characters 450 px wide where React drew 439).
     static func mono(_ size: CGFloat) -> CTFont {
+        let menlo = CTFontCreateWithName("Menlo-Regular" as CFString, size, nil)
+        if (CTFontCopyPostScriptName(menlo) as String) == "Menlo-Regular" { return menlo }
         #if os(macOS)
         return NSFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont
         #else

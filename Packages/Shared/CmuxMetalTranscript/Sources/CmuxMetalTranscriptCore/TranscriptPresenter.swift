@@ -100,37 +100,47 @@ public enum TextLayoutEngine {
     public static func layout(_ builder: DisplayBuilder, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
                               inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0) -> TextLayout {
-        let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.padX ?? 0) as CFAttributedString
+        let text = TypesetText(builder, inlineCode: inlineCode)
+        return layout(text, range: NSRange(location: 0, length: text.length), fonts: fonts, left: left, top: top,
+                      width: width, lineHeight: lineHeight, wrap: wrap, inlineCode: inlineCode, hanging: hanging)
+    }
+
+    /// Lays out `range` of `text` alone at its own place (a table's cell): its lines keep their indices into the
+    /// whole string, so one display text covers every piece, as a page's table is one run of text to select.
+    public static func layout(_ text: TypesetText, range: NSRange, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
+                              width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
+                              inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0) -> TextLayout {
+        let builder = text.builder
         var result = TextLayout(bottom: top, string: builder.string, links: builder.links)
-        let length = CFAttributedStringGetLength(attributed)
-        guard length > 0 else { return result }
-        let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-        var start = 0
+        let end = min(NSMaxRange(range), text.length)
+        guard range.location < end, let typesetter = text.typesetter else { return result }
+        var start = range.location
         var cursorY = top
-        while start < length {
+        while start < end {
             let indent = result.lines.isEmpty ? 0 : hanging
-            let count = wrap ? CTTypesetterSuggestLineBreak(typesetter, start, Double(max(20, width - indent)))
+            let suggested = wrap ? CTTypesetterSuggestLineBreak(typesetter, start, Double(max(20, width - indent)))
                 : BlockLayout.forcedBreak(builder.string.string as NSString, from: start)
-            let lineRange = CFRange(location: start, length: max(1, count))
-            let line = CTTypesetterCreateLine(typesetter, lineRange)
+            let count = max(1, min(suggested, end - start))
+            let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
                 - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
             let height = lineHeight.height(ascent: ascent, descent: descent)
             let baseline = cursorY + (height - (ascent + descent)) / 2 + ascent
             let laid = LaidLine(origin: CGPoint(x: left + indent, y: baseline), ascent: ascent, descent: descent, top: cursorY,
-                                bottom: cursorY + height, line: line, range: NSRange(location: start, length: max(1, count)))
+                                bottom: cursorY + height, line: line, range: NSRange(location: start, length: count))
             result.lines.append(laid)
             result.maxLineWidth = max(result.maxLineWidth, lineWidth + indent)
             BlockLayout.appendGlyphs(of: line, origin: laid.origin, fonts: fonts, into: &result.glyphs,
                                      rects: &result.rects, lineTop: cursorY, lineHeight: inlineCode == nil ? 0 : height,
                                      inlineCode: inlineCode)
             cursorY += height
-            start += max(1, count)
+            start += count
         }
         result.bottom = cursorY
         if !builder.links.isEmpty {
-            builder.string.enumerateAttribute(TranscriptAttribute.link, in: NSRange(location: 0, length: length)) { value, range, _ in
+            let piece = NSRange(location: range.location, length: end - range.location)
+            builder.string.enumerateAttribute(TranscriptAttribute.link, in: piece) { value, range, _ in
                 if let number = value as? NSNumber { result.linkRanges.append((range, number.intValue)) }
             }
         }
@@ -178,4 +188,19 @@ public final class DefaultTranscriptPresenter: TranscriptPresenter {
     }
 
     public func palette(dark: Bool) -> TranscriptPalette { dark ? .dark : .light }
+}
+
+/// A display string typeset once (inline code's room included), for laying out several pieces of it at their own
+/// places with ``TextLayoutEngine/layout(_:range:fonts:left:top:width:lineHeight:wrap:inlineCode:hanging:)``.
+public struct TypesetText {
+    public let builder: DisplayBuilder
+    let typesetter: CTTypesetter?
+    public let length: Int
+
+    public init(_ builder: DisplayBuilder, inlineCode: InlineCodeStyle?) {
+        self.builder = builder
+        let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.padX ?? 0) as CFAttributedString
+        length = CFAttributedStringGetLength(attributed)
+        typesetter = length > 0 ? CTTypesetterCreateWithAttributedString(attributed) : nil
+    }
 }

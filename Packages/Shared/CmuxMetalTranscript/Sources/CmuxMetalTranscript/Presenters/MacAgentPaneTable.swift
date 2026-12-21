@@ -7,13 +7,25 @@ import Foundation
 /// centered in the column, 12.25 px text on 23 px lines; header cells 600 weight, padding 11/22/1.75/0 over a 1 px
 /// strong rule; body cells padding 8.5/22/8.5/0 over a 1 px 9 % rule, the first column 600 weight; the last column
 /// keeps the corner actions' 56 px. Columns wider than the column share it by how much text each holds and wrap.
+///
+/// Its text is the page's: cells joined by tabs, rows by newlines (what a browser's own copy of a table writes,
+/// verifier on 558bb23: React copied the rows as TSV), each cell laid out at its own place from that one string, so
+/// a drag highlights the cells it crosses and copy and VoiceOver read them.
 struct MacAgentPaneTable {
     var regular: MarkdownTextStyle
     var bold: MarkdownTextStyle
     var inlineCode: InlineCodeStyle
     var fonts: TranscriptFonts
 
-    struct Result { var glyphs: [PlacedGlyph] = []; var rects: [PlacedRect] = []; var bottom: CGFloat }
+    struct Result {
+        var glyphs: [PlacedGlyph] = []
+        var rects: [PlacedRect] = []
+        var lines: [LaidLine] = []
+        var text = ""
+        var links: [String] = []
+        var linkRanges: [(NSRange, Int)] = []
+        var bottom: CGFloat
+    }
 
     func layout(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, left: CGFloat, width: CGFloat,
                 top: CGFloat) -> Result {
@@ -23,12 +35,31 @@ struct MacAgentPaneTable {
         let columns = rows.map { $0.cells.count }.max() ?? 0
         var result = Result(bottom: top)
         guard columns > 0 else { return result }
+        // The table's one string: each cell's text, a tab between cells, a newline between rows.
+        var builder = DisplayBuilder()
+        var cells: [[NSRange]] = []
+        for (r, row) in rows.enumerated() {
+            if r > 0 { builder.append("\n", font: regular.body, color: MacColor.text.index) }
+            var ranges: [NSRange] = []
+            for (c, cell) in row.cells.enumerated() {
+                if c > 0 { builder.append("\t", font: regular.body, color: MacColor.text.index) }
+                let style = (header && r == 0) || c == 0 ? bold : regular
+                let start = builder.utf16Length
+                InlineMarkdown.append(bytes, cell, style: style, base: style.body, color: MacColor.text.index, into: &builder)
+                ranges.append(NSRange(location: start, length: builder.utf16Length - start))
+            }
+            cells.append(ranges)
+        }
+        let text = TypesetText(builder, inlineCode: inlineCode)
+        func cell(_ range: NSRange, left: CGFloat, top: CGFloat, width: CGFloat) -> TextLayout {
+            TextLayoutEngine.layout(text, range: range, fonts: fonts, left: left, top: top, width: width,
+                                    lineHeight: .fixed(23), wrap: true, inlineCode: inlineCode)
+        }
         // Natural widths: each column's widest cell on one line, plus its 22 px right padding.
         var natural = [CGFloat](repeating: 0, count: columns)
-        for (r, row) in rows.enumerated() {
-            for (c, cell) in row.cells.enumerated() {
-                let text = self.text(bytes, cell, bold: (header && r == 0) || c == 0, left: 0, top: 0, width: 10_000)
-                natural[c] = max(natural[c], ceil(text.maxLineWidth))
+        for row in cells {
+            for (c, range) in row.enumerated() {
+                natural[c] = max(natural[c], ceil(cell(range, left: 0, top: 0, width: 10_000).maxLineWidth))
             }
         }
         // The last column keeps the corner pill's room (Open, Copy: `--cv-table-tools-width`, 56 measured at 2x).
@@ -42,17 +73,18 @@ struct MacAgentPaneTable {
         let tableWidth = min(width, widths.reduce(0, +))
         let x0 = left + max(0, (width - tableWidth) / 2)
         var y = top
-        for (r, row) in rows.enumerated() {
+        for (r, row) in cells.enumerated() {
             let head = header && r == 0
             let padTop: CGFloat = head ? 11 : 8.5, padBottom: CGFloat = head ? 1.75 : 8.5
             var x = x0, bottom = y + padTop + 23
             for c in 0..<columns {
-                if c < row.cells.count {
-                    let text = self.text(bytes, row.cells[c], bold: head || c == 0, left: x, top: y + padTop,
-                                         width: max(20, widths[c] - pad[c]))
-                    result.glyphs += text.glyphs
-                    result.rects += text.rects
-                    bottom = max(bottom, text.bottom)
+                if c < row.count {
+                    let laid = cell(row[c], left: x, top: y + padTop, width: max(20, widths[c] - pad[c]))
+                    result.glyphs += laid.glyphs
+                    result.rects += laid.rects
+                    result.lines += laid.lines
+                    result.linkRanges += laid.linkRanges
+                    bottom = max(bottom, laid.bottom)
                 }
                 x += widths[c]
             }
@@ -61,17 +93,10 @@ struct MacAgentPaneTable {
                                            color: head ? MacColor.strongRule.index : MacColor.tableRule.index))
             y += 1
         }
+        result.text = builder.string.string
+        result.links = builder.links
         result.bottom = y
         return result
-    }
-
-    private func text(_ bytes: UnsafeBufferPointer<UInt8>, _ cell: Range<Int>, bold: Bool, left: CGFloat, top: CGFloat,
-                      width: CGFloat) -> TextLayout {
-        var builder = DisplayBuilder()
-        let style = bold ? self.bold : regular
-        InlineMarkdown.append(bytes, cell, style: style, base: style.body, color: MacColor.text.index, into: &builder)
-        return TextLayoutEngine.layout(builder, fonts: fonts, left: left, top: top, width: width,
-                                       lineHeight: .fixed(23), wrap: true, inlineCode: inlineCode)
     }
 
     /// The table's rows: each line's cells between its pipes (outer pipes optional), trimmed; a row of only
