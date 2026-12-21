@@ -19,6 +19,13 @@ struct LandingPage: Equatable, Sendable {
     /// tab's snapshot into its page in 80 to 100 ms (iOS 27.2 simulator, 2026-12-14).
     static let fade = 0.09
 
+    /// The page's bottom rows' animation when the phase changes (seconds, nil: none). They fade in
+    /// as a zoom lands on the page (`onPage`), and go in the update that leaves it: an animated
+    /// removal kept every row up for the fade, at the place a strip neighbour's row moves to
+    /// once the page stops being the row of live pages (bench recording, S pinch, 2026-12-21: the
+    /// next chat's composer slid across the bottom of the terminal's page for two frames).
+    static func rowFade(onPage: Bool) -> Double? { onPage ? fade : nil }
+
     /// The tab whose card is drawn in place of its live page.
     private(set) var landing: String?
     /// The tab whose live page stays mounted, unseen, until the zoom lands: the one the grid was

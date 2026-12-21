@@ -410,7 +410,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
             }
-            .animation(.easeOut(duration: LandingPage.fade), value: zoomState.phase == .page)
+            // Animated only on the way in (`LandingPage.rowFade`): leaving the page in an animated
+            // update kept the rows up for the fade, and a strip neighbour's row (a chat's composer)
+            // slid across the bottom of the page for two frames as a pinch began.
+            .animation(LandingPage.rowFade(onPage: zoomState.phase == .page).map { .easeOut(duration: $0) },
+                       value: zoomState.phase == .page)
 
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
