@@ -52,6 +52,18 @@ import Testing
         (window.childWindows ?? []).filter { $0 is OverlayHostPanel && $0.isVisible }
     }
 
+    @Test func pageDialogCoversTheEdgesBelowTheTitlebarWhenResized() {
+        for size in [NSSize(width: 1100, height: 720), NSSize(width: 800, height: 540)] {
+            let bounds = NSRect(origin: .zero, size: size)
+            let region = NSRect(x: 0, y: 0, width: size.width, height: size.height - 38)
+            var options = OverlayOptions(kind: .dialog, anchor: region, isModal: true)
+            let normal = WindowOverlayHost.origin(for: region.size, options: options, in: bounds)
+            #expect(normal.x > 0 && normal.y > 0)
+            options.pinsToAnchor = true
+            #expect(WindowOverlayHost.origin(for: region.size, options: options, in: bounds) == region.origin)
+        }
+    }
+
     @Test func aDialogShowsOnTheWindowItselfWithNoPanel() throws {
         try Self.inTree {
             let window = Self.window()

@@ -562,7 +562,7 @@ pub mod run_elsewhere;
 pub mod sccache_env;
 pub mod schema;
 pub mod secret_mcp;
-pub mod secret_scan;
+pub use cmux_redact::secret_scan;
 pub mod self_command;
 pub mod send_fanout;
 pub(crate) mod sender_env;

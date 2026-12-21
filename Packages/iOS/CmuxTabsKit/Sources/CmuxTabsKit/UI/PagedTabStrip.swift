@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import SwiftUI
 import UIKit
 
@@ -947,7 +948,7 @@ enum ChipMetrics {
 /// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
 ///
 /// Rows follow the system menu: the body text style at the person's text size, a title that wraps
-/// instead of being cut ("New Agent Chat With…" lost "With…" to an ellipsis; Aziz, 2026-12-03), an
+/// instead of being cut (a long row lost its last word to an ellipsis; Aziz, 2026-12-03), an
 /// icon column that scales with the text, and a wider menu at the accessibility sizes. Too many rows
 /// for the screen scroll.
 struct NewTabChipMenu: ViewModifier {
@@ -999,9 +1000,16 @@ struct NewTabChipMenu: ViewModifier {
                 if index > 0 { Divider().padding(.leading, 16 + iconColumn + 14) }
                 Button { onPick(option) } label: {
                     HStack(spacing: 14) {
-                        Image(tabsSymbol: option.systemImage)
-                            .font(.body)
-                            .frame(width: iconColumn)
+                        Group {
+                            if option.agents.isEmpty {
+                                Image(tabsSymbol: option.systemImage).font(.body)
+                            } else {
+                                // Wider than the column: it overhangs it evenly into the row's
+                                // margins, so the titles stay aligned with the other rows'.
+                                AgentTrioMark(agents: option.agents, size: (iconColumn * 0.55).rounded())
+                            }
+                        }
+                        .frame(width: iconColumn)
                         Text(option.title)
                             .font(.body)
                             .multilineTextAlignment(.leading)

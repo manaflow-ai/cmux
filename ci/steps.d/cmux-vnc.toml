@@ -1,0 +1,28 @@
+# Apple integration tests for the shared RFB (VNC) client engine (Packages/Shared/CmuxVNC).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/cmux-vnc.yml so the
+# step-table mac job runs it directly when the package or Xcode pins change.
+[step.cmux-vnc]
+job = "mac"
+# reads_diff = false: pure-tree SwiftPM tests of CmuxVNC (CmuxEgress local path dep included in inputs); never reads git diff or HEAD^1.
+reads_diff = false
+pr_scope = false
+timeout = 900
+title = "CmuxVNC Apple integration tests"
+about = "swift test --package-path Packages/Shared/CmuxVNC --filter CmuxVNCIntegrationTests on macOS"
+inputs = [
+  "ci/steps.d/cmux-vnc.toml",
+  "Packages/Shared/CmuxVNC/**",
+  "Packages/Shared/CmuxEgress/**", # SwiftPM local path dep
+  "scripts/select-ci-xcode.sh",
+  "scripts/ci/xcode-pins.txt",
+  ".xcode-version",
+]
+run = '''
+set -euo pipefail
+env_file="$(mktemp)"
+trap 'rm -f "$env_file"' EXIT
+GITHUB_ENV="$env_file" ./scripts/select-ci-xcode.sh
+# shellcheck disable=SC1090
+set -a && source "$env_file" && set +a
+swift test --package-path Packages/Shared/CmuxVNC --filter CmuxVNCIntegrationTests
+'''

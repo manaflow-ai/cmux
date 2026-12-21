@@ -858,6 +858,8 @@ pub struct HubCarrier {
     slot_faults: Arc<slot_faults::SlotFaults>,
     /// A take-over's make-before-break (`hub_carrier_handover.rs`).
     handover: handover::Handover,
+    /// Shared per-(daemon, lane) relay capacity backoff (`hub_carrier_capacity.rs`).
+    capacity: capacity::CapacityCooldown,
 }
 
 impl std::fmt::Debug for HubCarrier {
@@ -906,6 +908,7 @@ impl HubCarrier {
             relay_hold: relay_hold::RelayHold::default(),
             slot_faults: Arc::default(),
             handover: handover::Handover::default(),
+            capacity: capacity::CapacityCooldown::default(),
         })
     }
 
@@ -918,41 +921,11 @@ impl HubCarrier {
         timings: Timings,
         check: KeyCheck,
     ) -> Arc<Self> {
-        let ticket_cache = tickets::TicketCache::new(tickets);
-        Arc::new(Self {
-            tickets: Arc::new(tickets::CachedTickets(ticket_cache.clone())),
-            ticket_cache,
-            preminting: std::sync::atomic::AtomicBool::new(false),
-            identity: RwLock::new(StaticIdentity::from_private(private_key)),
-            generation: AtomicU64::new(0),
-            rekeyed: tokio::sync::Notify::new(),
-            routes: Mutex::new(HashMap::new()),
-            allowed: Arc::default(),
-            peer_services: Arc::default(),
-            peer_refresh: tokio::sync::Mutex::new(None),
-            timings,
-            stats: Arc::default(),
-            key_check: Some(check),
-            cmux_tui: RwLock::new(None),
-            session: RwLock::new(None),
-            consent: RwLock::new(None),
-            machine_call: RwLock::new(None),
-            transfer: RwLock::new(None),
-            lane_gh_broker: RwLock::new(None),
-            serve_reason: RwLock::new(None),
-            kept: mux::KeptCircuits::default(),
-            alive: Arc::new(()),
-            serves_kept: std::sync::atomic::AtomicBool::new(true),
-            acpmux_streams: std::sync::atomic::AtomicBool::new(true),
-            homes: rehome::Homes::default(),
-            serving_on: RwLock::new(None),
-            direct: direct::Direct::default(),
-            iroh: iroh_path::Iroh::default(),
-            nearest: Arc::default(),
-            relay_hold: relay_hold::RelayHold::default(),
-            slot_faults: Arc::default(),
-            handover: handover::Handover::default(),
-        })
+        let mut carrier = Self::new(tickets, private_key, timings);
+        if let Some(inner) = Arc::get_mut(&mut carrier) {
+            inner.key_check = Some(check);
+        }
+        carrier
     }
 
     /// False once the machine's node key is no longer this carrier's. Checked under the key's

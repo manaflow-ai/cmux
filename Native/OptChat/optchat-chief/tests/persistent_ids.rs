@@ -3,7 +3,7 @@
 //! that reads back as 0 (unreadable or missing field) or a moved home never
 //! gives an id that a recorded spawn already gave.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

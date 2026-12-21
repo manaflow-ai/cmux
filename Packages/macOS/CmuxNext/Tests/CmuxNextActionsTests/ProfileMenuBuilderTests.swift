@@ -21,6 +21,16 @@ struct ProfileMenuBuilderTests {
         #expect(!menu.items.contains { $0.title == "Default" || $0.title == "Profiles" })
     }
 
+    @Test func setupLeadsHelpInBothSidebarMenus() throws {
+        let registry = ActionRegistry.standard()
+        for id: ActionID in ["openSettings", "home.showSetup", "help.documentation"] { registry.bind(id) {} }
+        let builder = ProfileMenuBuilder(registry: registry)
+        for menu in [builder.make(profile: ProfileMenuProfile(name: "Default")), builder.makeAccount(who: ["Sample User"])] {
+            let help = try #require(menu.items.first { $0.identifier?.rawValue == "profileMenu.help" }?.submenu)
+            #expect(help.items.map { $0.identifier?.rawValue } == ["cmux.action.home.showSetup", "cmux.action.help.documentation"])
+        }
+    }
+
     /// Check for Updates… is a top-level row right under Help › (https://github.com/manaflow-ai/cmux/issues/82854), not
     /// tucked inside Help: one click from the footer, running the app menu's own updater action.
     @Test func checkForUpdatesIsATopLevelRowUnderHelp() throws {

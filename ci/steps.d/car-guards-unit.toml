@@ -1,0 +1,30 @@
+# Car guards planner and workflow contract tests (migrated from .github/workflows/cmux-next-car-guards.yml
+# for feat-cmux-next pull requests; nightly train workflow_call and workflow_dispatch stay in Actions).
+[step.car-guards-unit]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 180
+title = "cmux-next car guards unit and workflow contract tests"
+about = "run tests/test_car_guards.py (cmux-next-car-guards.yml PR check)"
+needs = []
+inputs = [
+  "ci/steps.d/car-guards-unit.toml",
+  "scripts/ci/car_guards.py",
+  "scripts/ci/nightly-next-car-guard.sh",
+  "scripts/ci/car-guard-python.sh",
+  "scripts/ci/focused_tests.py",
+  "scripts/ci/focused-tests-extra.json",
+  "tests/test_car_guards.py",
+  ".github/workflows/cmux-next-car-guards.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 -I tests/test_car_guards.py
+'''

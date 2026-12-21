@@ -138,6 +138,7 @@ pub struct Owner {
     /// Models a Cloud or older owner that never supports run storage.
     pub runs_unsupported: bool,
     pub reconnects: usize,
+    pub history_error: Option<OpError>,
     /// When set, `message.send` keys are remembered as the real owner does:
     /// a reused key with the same text replays (posts nothing), with other
     /// text it is refused with `idempotency_conflict`.
@@ -399,6 +400,9 @@ impl ConversationPort for FakeDaemon {
     ) -> Result<Vec<Message>, OpError> {
         let mut owner = self.0.lock().unwrap();
         owner.reads.push(conversation.to_owned());
+        if let Some(error) = owner.history_error.take() {
+            return Err(error);
+        }
         let messages = if owner.is_main(conversation) {
             &owner.messages
         } else {
@@ -602,7 +606,7 @@ pub struct Agents {
     pub prompt_sets: Vec<(String, String)>,
     /// Each turn's prompt blocks.
     pub prompts: Vec<Vec<Value>>,
-    /// Every `probe_models` request, in order.
+    /// Every harness requested for discovery on a catalog read, in order.
     pub probed: Vec<String>,
     pub prompt_ids: Vec<String>,
     pub events: BTreeMap<String, Vec<AcpmuxEvent>>,
@@ -1151,9 +1155,17 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
-        self.inner.lock().unwrap().probed.push(harness.to_owned());
-        Ok(())
+    fn model_catalog(
+        &self,
+        _harness: &str,
+        probe: &[String],
+    ) -> Result<optchat_chief::acpmux::ModelCatalog, String> {
+        self.inner.lock().unwrap().probed.extend_from_slice(probe);
+        Ok(Default::default())
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["piCompaction"] == json!(home))
     }
 
     fn allows_opencode_compaction(
@@ -1509,6 +1521,10 @@ impl Harness {
     /// Both owners connected.
     pub fn connect(&mut self) {
         self.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        self.connect_home();
+    }
+
+    pub fn connect_home(&mut self) {
         let owner = self.owner.clone();
         let summary = owner.lock().unwrap().summary.clone().unwrap();
         let reconnects = owner.clone();

@@ -1,4 +1,3 @@
-public import CmuxNextSidebar
 public import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -6,19 +5,15 @@ import UniformTypeIdentifiers
 extension MediaAppOps {
     /// `media.get` and `media.control` over the Now Playing card's sources (the App passes
     /// `NowPlayingSources`): the track the card shows and its transport, whether the card or the
-    /// New Tab player is on or not. Another app's Now Playing takes part only while
-    /// `sidebar.nowPlaying.otherApps` is on and the card or the New Tab player reads it, as for the card.
-    /// - Parameters:
-    ///   - nowPlaying: What the card's sources play now, read at each call.
-    ///   - perform: Runs a control on the card's sources.
-    @MainActor public static func card(_ nowPlaying: @escaping @MainActor @Sendable () -> SidebarNowPlaying?,
-                                       perform: @escaping @MainActor @Sendable (SidebarNowPlayingCommand) -> Void) -> MediaAppOps {
+    /// New Tab player is on or not.
+    @MainActor public static func card(_ nowPlaying: @escaping @MainActor @Sendable () -> (track: Track, artworkData: Data?)?,
+                                       perform: @escaping @MainActor @Sendable (Command) -> Void) -> MediaAppOps {
         let artwork = ArtworkURL()
         return MediaAppOps(track: {
-            nowPlaying().map { Track(card: $0, artwork: artwork.url(for: $0.artwork)) }
+            nowPlaying().map { var track = $0.track; track.artwork = artwork.url(for: $0.artworkData); return track }
         }, perform: { command in
             guard nowPlaying() != nil else { return false }
-            perform(command.card)
+            perform(command)
             return true
         })
     }
@@ -53,32 +48,10 @@ extension MediaAppOps {
     }
 }
 
-extension MediaAppOps.Track {
-    /// The card's track as `media.get` answers it, with `artwork` already a data URL.
-    public init(card shown: SidebarNowPlaying, artwork: String?) {
-        self.init(title: shown.title, artist: shown.artist, artwork: artwork, isPlaying: shown.isPlaying, position: shown.position,
-                  duration: shown.duration, rate: shown.rate, positionDate: shown.positionDate, canPrevious: shown.canPrevious,
-                  canNext: shown.canNext, source: shown.app?.name)
-    }
-}
-
-extension MediaAppOps.Command {
-    /// The card's control for this command.
-    var card: SidebarNowPlayingCommand {
-        switch self {
-        case .playPause: .playPause
-        case .previous: .previous
-        case .next: .next
-        case .seek(let seconds): .seek(seconds)
-        }
-    }
-}
-
 extension AppProviderChangeFeed {
     /// `media.changed` whenever what the card's sources play changes (another track, play or pause, a
     /// seek, new artwork), so an extension's player reads `media.get` again instead of polling.
-    /// - Parameter nowPlaying: What the card's sources play now (observed).
-    @MainActor public static func media(_ nowPlaying: @escaping @MainActor @Sendable () -> SidebarNowPlaying?) -> AppProviderChangeFeed {
+    @MainActor public static func media<Value: Equatable & Sendable>(_ nowPlaying: @escaping @MainActor @Sendable () -> Value) -> AppProviderChangeFeed {
         AppProviderChangeFeed(family: "media", value: nowPlaying)
     }
 }

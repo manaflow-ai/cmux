@@ -4,6 +4,8 @@
 [step.generated-files-guard-tests]
 job = "linux"
 timeout = 600
+# reads_diff = false: runs test_generated_files_guard.py on throwaway fixtures built from the tree, never the diff.
+reads_diff = false
 title = "The generated files guard's own tests"
 about = "tests/test_generated_files_guard.py on fixture repos (about 2.5 min)"
 inputs = [

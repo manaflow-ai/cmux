@@ -8,6 +8,8 @@
 # from their linux-guard lane entry. About a second.
 [step.agent-instructions]
 job = "linux"
+# reads_diff = false: pure-tree check of instruction/skill/plan files against budget and rules; never reads git diff or HEAD^1.
+reads_diff = false
 pr_scope = false
 timeout = 120
 title = "Agent instructions: no per-person preambles or dated headers, within budget"

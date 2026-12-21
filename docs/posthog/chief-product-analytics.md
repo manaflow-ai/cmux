@@ -86,14 +86,18 @@ again every 5 minutes), when the person never turned it on or when any of these 
 | `chief_subagents_spawned` | One `spawn` call | `count`, `harness`, `here`, `cloud`, `peer`, `settle_ms` |
 | `chief_subagent_started` | A subagent's session starts | `harness`, `harness_kind`, `goal`, `peer`, `start_ms` |
 | `chief_subagent_finished` | A subagent reports done | `outcome` (`landed`, `unlanded`, `stopped`, `done`), `landed`, `stopped`, `duration_ms`, `tools`, `tool_errors` |
-| `chief_compactor_failed` | A memory summary failed or hit a capacity limit (capped, see below) | `reason` (`node_failed`, `capacity`), `error_class`, `harness`, `http_status`, `failover`, `duration_ms`, `repeats_dropped` |
+| `chief_compactor_failed` | A memory summary or another call on the same pool failed or hit a capacity limit (capped, see below) | `reason` (`node_failed`, `auxiliary_failed`, `capacity`), `error_class`, `harness`, `http_status`, `failover`, `duration_ms`, `repeats_dropped` |
 | `chief_error` | A host-side failure (capped, see below) | `kind` (`harness_refused`, `capacity_wait`, `turn_ttl_refused`, `subagent_stuck`, `subagent_stop_refused`, `tell_undelivered`, `reply_too_long`, `subagent_workspace_failed`), `role`, `harness` |
-| `chief_usage_daily` | Once a UTC day is over, at the next unit or host start | `day`, `turns`, `compactor_nodes`, `subagent_prompts`, `turn_cost_usd`, `compactor_cost_usd`, `subagent_cost_usd`, `cost_usd`, the four token counts, `cache_hit_rate` |
+| `chief_usage_daily` | Once a UTC day is over, at the next unit or host start | `day`, `turns`, `compactor_nodes`, `auxiliary_calls`, `subagent_prompts`, `turn_cost_usd`, `compactor_cost_usd`, `auxiliary_cost_usd`, `subagent_cost_usd`, `cost_usd`, the four token counts, `cache_hit_rate` |
 | `chief_analytics_dropped` | The full queue refused events | `count` |
 
 `replied` is true when the turn posted a reply: a `reply` on the turn, or a successful `send` or
 `reply` tool call in it. The Chief normally answers by `send` and then ends its own turn, so most
 good turns have `turn_status: stopped` and `replied: true`; read "good turns" as `ok` plus that.
+
+The daily report counts memory summaries under `compactor_nodes`. It groups startup probes,
+image descriptions, reaction checks and memory reviews under `auxiliary_calls`. Each call
+contributes to the total cost and token counts once. Older reports combined both groups.
 
 `chief_compactor_failed` and `chief_error` send at most 10 events per reason or kind, per install
 and UTC hour (`catalog::BURST_PER_HOUR`); the next one sent carries `repeats_dropped`, the count

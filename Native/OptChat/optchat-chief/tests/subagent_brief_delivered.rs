@@ -6,7 +6,7 @@
 //! check later settled both as done with "(idle: its session went idle with no new reply since
 //! its last report)": two empty chats, no work, no error.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

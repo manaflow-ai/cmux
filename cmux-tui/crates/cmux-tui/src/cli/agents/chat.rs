@@ -33,9 +33,9 @@ use super::super::{GlobalArgs, UsageError, wire};
 use cmux_json::JsonSet as _;
 
 mod route;
-pub(in crate::cli) use route::app_acpmux;
 use route::scoped_chat_on;
 pub(super) use route::{ChatRoute, ChatTarget};
+pub(in crate::cli) use route::{app_acpmux, required_app_acpmux, same_socket};
 
 /// Items one read returns by default and at most.
 pub(in crate::cli) const DEFAULT_READ_LIMIT: usize = 50;

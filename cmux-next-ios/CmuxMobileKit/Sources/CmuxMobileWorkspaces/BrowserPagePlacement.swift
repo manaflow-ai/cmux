@@ -3,7 +3,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
-/// Where a newly opened browser page shows while linked to its Mac: in this iPhone's
+/// Where a browser page shows while linked to its Mac: in this iPhone's
 /// own web view, or the Mac's browser streamed. Settings → Browser → Open New Pages
 /// (`BrowserOpenDefault`, Automatic by default) picks the rule; with Automatic the page's
 /// address decides:
@@ -19,8 +19,10 @@ import Foundation
 /// | Other Mac-only page (`file:` image or folder, `view-source:`, `chrome:`) | stream | stream | stream |
 /// | Blank new tab (`about:blank`, no address yet) | stream | phone | stream |
 ///
-/// Decided once, when the tab first appears; Open on iPhone / Mirror from Mac on the
-/// tab's menu changes it afterwards and wins.
+/// Decided for every tab when it first appears (the tabs open before this iPhone first listed
+/// their Mac too), and for every tab again when the choice changes (`NativeBrowserTabs`). Open on
+/// iPhone / Mirror from Mac on a tab's menu, or browsing on its phone page, is the person's choice
+/// for that tab only and wins over every rule.
 public struct BrowserPagePlacement: Equatable, Sendable {
     public enum Target: String, Equatable, Sendable { case phone, stream }
 

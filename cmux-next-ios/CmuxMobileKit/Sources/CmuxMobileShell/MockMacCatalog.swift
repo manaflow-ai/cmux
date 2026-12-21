@@ -6,7 +6,7 @@ import Foundation
 
 /// Mock data on a real Mac's agent catalog (`CMUX_MOBILE_DEMO_MAC_CATALOG`: its `_acpmux/harnesses`
 /// and `_acpmux/models` replies, `{harnesses, models}`), read as the live app reads them: the mock
-/// Mac lists those agents (New Agent Chat With…, a started chat's picker), a new chat's picker shows
+/// Mac lists those agents (a started chat's picker), a new chat's picker shows
 /// their choices, and each mock chat runs its agent's models, so a pick of another agent's model is
 /// what the new chat runs (AgentHarnessSwitchUITests).
 enum MockMacCatalog {
