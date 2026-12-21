@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "hop/1 UDP relay PoP: per-leg repair and latest-wins (RFD 0142 R4, R5)"
+autotests = false
 
 [lints]
 workspace = true
@@ -49,21 +50,10 @@ tokio = { version = "1", default-features = false, features = ["io-util", "macro
 [target.'cfg(unix)'.dependencies]
 cmux-unix-socket = { workspace = true, optional = true }
 
-[[test]]
-name = "handoff"
-required-features = ["server"]
-
-[[test]]
-name = "loopback"
-required-features = ["server"]
-
-[[test]]
-name = "stun_answer"
-required-features = ["server"]
-
-[[test]]
-name = "stun_check"
-required-features = ["server"]
-
 [dev-dependencies]
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["server"]

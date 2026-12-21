@@ -502,15 +502,26 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
         .and_then(Value::as_object)
         .and_then(|launch| account_directory(launch, kind))
         .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
+    let recorded = text(value, &["workingDirectory", "working_directory"]);
+    let launched = value
+        .get("launchCommand")
+        .and_then(Value::as_object)
+        .and_then(|launch| text(launch, &["workingDirectory"]));
+    // Claude files a conversation under the folder it started in, and
+    // `claude --resume <id>` finds it only from there. Classic's binding pins
+    // that folder (`AgentResumeWorkingDirectory`); the agent's own folder
+    // follows Claude's later `cd`s. Other harnesses reopen where they worked.
+    let working_directory = if kind == "claude" {
+        binding.filter(|_| matching).and_then(|b| text(b, &["cwd"])).or(launched).or(recorded)
+    } else {
+        recorded.or(launched)
+    };
     Some(Agent {
         auto_resume,
         account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: text(value, &["workingDirectory", "working_directory"])
-            .or_else(|| text(value.get("launchCommand")?.as_object()?, &["workingDirectory"]))
-            .or(directory)
-            .map(str::to_string),
+        working_directory: working_directory.or(directory).map(str::to_string),
     })
 }
 

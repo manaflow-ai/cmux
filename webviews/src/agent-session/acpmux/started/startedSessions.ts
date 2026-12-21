@@ -87,28 +87,55 @@ const PR_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#]|
 /// The badge of a chat's pull requests: each counted once, whether acpmux recorded its URL, reads it
 /// as the folder's branch PR, or both.
 export function startedPullRequests(entry: AcpmuxSessionEntry): StartedPullRequests | undefined {
+  const rawUrls = entry.pullRequestUrls;
+  const branch = entry.pullRequest;
+  if ((!rawUrls || rawUrls.length === 0) && !branch) return undefined;
   // `owner/repo#N` (lowercase) to the repository's name as written.
   const recorded = new Map<string, { repo: string; number: number }>();
-  for (const url of entry.pullRequestUrls ?? []) {
-    const match = PR_URL.exec(url);
-    if (!match) continue;
-    const number = Number(match[2]);
-    const key = `${match[1]!.toLowerCase()}#${number}`;
-    if (!recorded.has(key)) recorded.set(key, { repo: match[1]!.split("/")[1]!, number });
+  if (rawUrls) {
+    for (let i = 0; i < rawUrls.length; i += 1) {
+      const match = PR_URL.exec(rawUrls[i]!);
+      if (!match) continue;
+      const number = Number(match[2]);
+      const fullRepo = match[1]!;
+      const key = `${fullRepo.toLowerCase()}#${number}`;
+      if (!recorded.has(key)) {
+        const slash = fullRepo.indexOf("/");
+        recorded.set(key, { repo: fullRepo.slice(slash + 1), number });
+      }
+    }
   }
-  const branch = entry.pullRequest;
   const urls = [...recorded.values()];
   // The branch PR carries a number only: a recorded URL with that number is the same one. When
   // recorded URLs in more than one repository have that number, it is one of them, but which is
   // not known, so the badge names no repository.
-  const sameNumber = branch ? urls.filter((pr) => pr.number === branch.number) : [];
-  const count = urls.length + (branch && sameNumber.length === 0 ? 1 : 0);
+  let sameCount = 0;
+  let singleSame: { repo: string; number: number } | undefined;
+  if (branch) {
+    for (let i = 0; i < urls.length; i += 1) {
+      const pr = urls[i]!;
+      if (pr.number === branch.number) {
+        sameCount += 1;
+        singleSame = pr;
+      }
+    }
+  }
+  const count = urls.length + (branch && sameCount === 0 ? 1 : 0);
   if (count === 0) return undefined;
-  const named = branch ? (sameNumber.length === 1 ? sameNumber[0] : undefined) : urls[urls.length - 1];
+  const named = branch ? (sameCount === 1 ? singleSame : undefined) : urls[urls.length - 1];
   // Every other one, newest first. A branch PR whose number more than one repository has stands
   // for one of them (unnamed), so one of those is left out to keep the count.
-  const rest = urls.filter((pr) => pr !== named).reverse();
-  const others: StartedPullRequestName[] = sameNumber.length > 1 ? dropOne(rest, branch!.number) : rest;
+  const others: StartedPullRequestName[] = [];
+  let dropOneBranch = sameCount > 1;
+  for (let i = urls.length - 1; i >= 0; i -= 1) {
+    const pr = urls[i]!;
+    if (pr === named) continue;
+    if (dropOneBranch && pr.number === branch!.number) {
+      dropOneBranch = false;
+      continue;
+    }
+    others.push(pr);
+  }
   return {
     count,
     number: branch?.number ?? named!.number,
@@ -140,11 +167,6 @@ export function sessionStatus(
 export const hasStatusLine = (child: StartedSession): boolean =>
   child.pullRequests !== undefined || sessionStatus(child.state, child.unread, child.pullRequests) !== "done";
 
-function dropOne(prs: StartedPullRequestName[], number: number): StartedPullRequestName[] {
-  const at = prs.findIndex((pr) => pr.number === number);
-  return at < 0 ? prs : [...prs.slice(0, at), ...prs.slice(at + 1)];
-}
-
 function pullRequestTone(pr: SessionPullRequest): StartedPullRequests["tone"] {
   if (pr.state !== "open") return pr.state;
   if (pr.checks === "failing") return "failing";
@@ -157,36 +179,40 @@ function pullRequestTone(pr: SessionPullRequest): StartedPullRequests["tone"] {
 export function startedSessions(
   sessions: readonly AcpmuxSessionEntry[],
   chatId: string | undefined,
-  { exclude = new Set<string>(), doing = false }: { exclude?: ReadonlySet<string>; doing?: boolean } = {},
+  { exclude, doing = false }: { exclude?: ReadonlySet<string>; doing?: boolean } = {},
 ): StartedSession[] {
   if (!chatId) return [];
-  return sessions
-    .filter((entry) => entry.spawnedBy === chatId && !entry.archived && !exclude.has(entry.sessionId))
-    .map((entry): StartedSession => {
-      const state = startedState(entry);
-      const pullRequests = startedPullRequests(entry);
-      const title = entry.displayTitle || entry.title || entry.sessionId;
-      const named = title === entry.name || title === entry.title?.trim();
-      return {
-        sessionId: entry.sessionId,
-        title,
-        state,
-        ...(named ? { named: true } : {}),
-        ...(state === "idle" && entry.unread ? { unread: true } : {}),
-        ...(pullRequests ? { pullRequests } : {}),
-        ...(entry.createdAt !== undefined ? { createdAt: entry.createdAt } : {}),
-        ...(entry.waitsForSlot ? { waitsForSlot: true } : {}),
-        ...(doing && entry.doing ? { doing: entry.doing } : {}),
-        ...(doing && entry.doing && entry.doingTool ? { doingTool: entry.doingTool } : {}),
-        ...(entry.retry ? { retry: entry.retry } : {}),
-        ...(entry.harness ? { harness: entry.harness } : {}),
-        ...(entry.startedBy === chatId ? { subsession: true } : {}),
-        ...(state === "idle" && entry.startedBy === chatId && entry.stoppedAt !== undefined
-          ? { stoppedAt: entry.stoppedAt }
-          : {}),
-      };
-    })
-    .sort((a, b) => (a.createdAt ?? Infinity) - (b.createdAt ?? Infinity));
+  const hasExclude = exclude !== undefined && exclude.size > 0;
+  const out: StartedSession[] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = sessions[i]!;
+    if (entry.spawnedBy !== chatId || entry.archived) continue;
+    if (hasExclude && exclude.has(entry.sessionId)) continue;
+    const state = startedState(entry);
+    const pullRequests = startedPullRequests(entry);
+    const title = entry.displayTitle || entry.title || entry.sessionId;
+    const named = title === entry.name || title === entry.title?.trim();
+    out.push({
+      sessionId: entry.sessionId,
+      title,
+      state,
+      ...(named ? { named: true } : {}),
+      ...(state === "idle" && entry.unread ? { unread: true } : {}),
+      ...(pullRequests ? { pullRequests } : {}),
+      ...(entry.createdAt !== undefined ? { createdAt: entry.createdAt } : {}),
+      ...(entry.waitsForSlot ? { waitsForSlot: true } : {}),
+      ...(doing && entry.doing ? { doing: entry.doing } : {}),
+      ...(doing && entry.doing && entry.doingTool ? { doingTool: entry.doingTool } : {}),
+      ...(entry.retry ? { retry: entry.retry } : {}),
+      ...(entry.harness ? { harness: entry.harness } : {}),
+      ...(entry.startedBy === chatId ? { subsession: true } : {}),
+      ...(state === "idle" && entry.startedBy === chatId && entry.stoppedAt !== undefined
+        ? { stoppedAt: entry.stoppedAt }
+        : {}),
+    });
+  }
+  if (out.length > 1) out.sort((a, b) => (a.createdAt ?? Infinity) - (b.createdAt ?? Infinity));
+  return out;
 }
 
 /// The chats chat `chatId` started that are not archived, as the session list gives them.
@@ -200,9 +226,14 @@ export function spawnedSessions(sessions: readonly AcpmuxSessionEntry[], chatId:
 /// The chats an offer's started tasks name, which their suggested tasks card draws.
 export function offerChildren(rows: readonly AcpmuxRow[]): Set<string> {
   const children = new Set<string>();
-  for (const row of rows)
-    if (row.kind === "sessionOffer")
-      for (const offer of row.offers ?? []) if (offer.childSessionId) children.add(offer.childSessionId);
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind !== "sessionOffer" || !row.offers) continue;
+    for (let j = 0; j < row.offers.length; j += 1) {
+      const childSessionId = row.offers[j]!.childSessionId;
+      if (childSessionId) children.add(childSessionId);
+    }
+  }
   return children;
 }
 
@@ -224,42 +255,63 @@ export function withStartedSessions(
   // that read only the rows a snapshot changed (conversation/prefixFlatMap.ts).
   const prompts = promptReads.read(rows).from;
   const turns = prompts.length + 1;
-  const startOf = (turn: number) => (turn === 0 ? 0 : prompts[turn - 1]!);
   // One pass: `children` is oldest first, those with no `createdAt` last. Prompts come in the order
   // they were made, so a child's turn (the last from the previous child's on whose prompt was made
   // at or before it) is found by halving, not by a walk of the chat's turns.
-  const groups = new Map<number, StartedSession[]>();
+  // Because `next` is monotonic non-decreasing across the loop, each distinct turn is encountered in
+  // ascending order with zero extra sort needed.
+  const turnOrder: number[] = [];
+  const turnGroups: StartedSession[][] = [];
   let next = 0;
-  for (const child of children) {
+  let lastTurn = -1;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
     if (child.createdAt === undefined) next = turns - 1;
     else {
       let high = turns - 1;
       while (next < high) {
         const mid = (next + high + 1) >> 1;
-        if (rows[startOf(mid)]!.at <= child.createdAt) next = mid;
+        const startIdx = mid === 0 ? 0 : prompts[mid - 1]!;
+        if (rows[startIdx]!.at <= child.createdAt) next = mid;
         else high = mid - 1;
       }
     }
-    const group = groups.get(next);
-    if (group) group.push(child);
-    else groups.set(next, [child]);
+    if (next === lastTurn) {
+      turnGroups[turnGroups.length - 1]!.push(child);
+    } else {
+      lastTurn = next;
+      turnOrder.push(next);
+      turnGroups.push([child]);
+    }
   }
   const summaries = summaryReads.read(rows).from;
   // Where each card goes (before the row at that index; `rows.length` is the end), ascending as the
   // turns are, and the card.
+  const cardCount = turnOrder.length;
   const marks: number[] = [];
   const cards: AcpmuxRow[] = [];
-  for (const turn of [...groups.keys()].sort((a, b) => a - b)) {
-    const start = startOf(turn);
-    const end = turn + 1 < turns ? startOf(turn + 1) : rows.length;
+  for (let i = 0; i < cardCount; i += 1) {
+    const turn = turnOrder[i]!;
+    const start = turn === 0 ? 0 : prompts[turn - 1]!;
+    const end = turn + 1 < turns ? prompts[turn]! : rows.length;
     const summary = summaries[firstAtOrAfter(summaries, start)];
     const at = summary !== undefined && summary < end ? summary : end;
     marks.push(at);
-    cards.push(cardRow(groups.get(turn)!, rows[at - 1]?.at ?? rows[at]?.at ?? 0, cache));
+    cards.push(cardRow(turnGroups[i]!, rows[at - 1]?.at ?? rows[at]?.at ?? 0, cache));
   }
   // Only this pass's cards stay cached, so another chat's cards do not pile up.
-  const made = new Set(cards.map((card) => card.id));
-  for (const id of cache.keys()) if (!made.has(id)) cache.delete(id);
+  if (cardCount === 1) {
+    if (cache.size > 1) {
+      const keepId = cards[0]!.id;
+      for (const id of cache.keys()) if (id !== keepId) cache.delete(id);
+    }
+  } else {
+    const made = new Set<string>();
+    for (let i = 0; i < cardCount; i += 1) made.add(cards[i]!.id);
+    if (cache.size > made.size) {
+      for (const id of cache.keys()) if (!made.has(id)) cache.delete(id);
+    }
+  }
   return placeCards(rows, marks, cards, cache);
 }
 
@@ -313,17 +365,31 @@ function placeCards(
   const lastRows = last?.rows.deref();
   const lastOut = last?.out.deref();
   const reuse = last && lastRows && lastOut ? last : undefined;
-  const sameCard = (index: number) => marks[index] === reuse!.marks[index] && cards[index] === reuse!.cards[index];
-  if (reuse && rows === lastRows && marks.length === reuse.marks.length && marks.every((_, index) => sameCard(index)))
-    return lastOut!;
+  if (reuse && rows === lastRows && marks.length === reuse.marks.length) {
+    let allSame = true;
+    for (let i = 0; i < marks.length; i += 1) {
+      if (marks[i] !== reuse.marks[i] || cards[i] !== reuse.cards[i]) {
+        allSame = false;
+        break;
+      }
+    }
+    if (allSame) return lastOut!;
+  }
   // `from`: the first row whose output may differ from the last pass's; `marked` cards come before it.
   let from = 0;
   let marked = 0;
   let out: AcpmuxRow[] = [];
   if (reuse) {
     from = keptPrefix(lastRows!, rows);
-    while (marked < marks.length && marked < reuse.marks.length && marks[marked]! < from && sameCard(marked))
+    while (
+      marked < marks.length &&
+      marked < reuse.marks.length &&
+      marks[marked]! < from &&
+      marks[marked] === reuse.marks[marked] &&
+      cards[marked] === reuse.cards[marked]
+    ) {
       marked += 1;
+    }
     // A card from `marked` on (either pass's) may differ: the output may differ from where it goes.
     if (marked < reuse.marks.length) from = Math.min(from, reuse.marks[marked]!);
     if (marked < marks.length) from = Math.min(from, marks[marked]!);
@@ -334,7 +400,8 @@ function placeCards(
   const kept = out.length;
   let next = from;
   for (let index = marked; index < marks.length; index += 1) {
-    for (; next < marks[index]!; next += 1) out.push(rows[next]!);
+    const mark = marks[index]!;
+    for (; next < mark; next += 1) out.push(rows[next]!);
     out.push(cards[index]!);
   }
   for (; next < rows.length; next += 1) out.push(rows[next]!);
@@ -343,13 +410,82 @@ function placeCards(
   return out;
 }
 
+function sameJsonNumber(a: number | undefined, b: number | undefined): boolean {
+  if (a === b) return true;
+  // JSON.stringify maps NaN and +/-Infinity to null, while undefined is omitted.
+  if (a === undefined || b === undefined) return false;
+  return !Number.isFinite(a) && !Number.isFinite(b);
+}
+
+function samePullRequests(a: StartedPullRequests | undefined, b: StartedPullRequests | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    !sameJsonNumber(a.count, b.count) ||
+    !sameJsonNumber(a.number, b.number) ||
+    a.repo !== b.repo ||
+    a.tone !== b.tone
+  ) {
+    return false;
+  }
+  const ao = a.others;
+  const bo = b.others;
+  if (ao === bo) return true;
+  if (!ao || !bo || ao.length !== bo.length) return false;
+  for (let i = 0; i < ao.length; i += 1) {
+    const x = ao[i]!;
+    const y = bo[i]!;
+    if (!sameJsonNumber(x.number, y.number) || x.repo !== y.repo) return false;
+  }
+  return true;
+}
+
+function sameRetry(a: RetryState | undefined, b: RetryState | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    sameJsonNumber(a.attempt, b.attempt) &&
+    sameJsonNumber(a.of, b.of) &&
+    a.reason === b.reason &&
+    sameJsonNumber(a.nextAt, b.nextAt)
+  );
+}
+
+function sameStartedSession(a: StartedSession, b: StartedSession): boolean {
+  if (a === b) return true;
+  return (
+    a.sessionId === b.sessionId &&
+    a.title === b.title &&
+    a.state === b.state &&
+    a.unread === b.unread &&
+    sameJsonNumber(a.createdAt, b.createdAt) &&
+    a.named === b.named &&
+    a.waitsForSlot === b.waitsForSlot &&
+    a.doing === b.doing &&
+    a.doingTool === b.doingTool &&
+    a.harness === b.harness &&
+    a.subsession === b.subsession &&
+    sameJsonNumber(a.stoppedAt, b.stoppedAt) &&
+    samePullRequests(a.pullRequests, b.pullRequests) &&
+    sameRetry(a.retry, b.retry)
+  );
+}
+
+function sameStartedGroup(a: readonly StartedSession[] | undefined, b: readonly StartedSession[]): boolean {
+  if (a === b) return true;
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!sameStartedSession(a[i]!, b[i]!)) return false;
+  }
+  return true;
+}
+
 function cardRow(group: StartedSession[], at: number, cache: StartedCache): AcpmuxRow {
   const id = `${STARTED_SESSIONS}-${group[0]!.sessionId}`;
-  const key = JSON.stringify(group);
   const kept = cache.get(id);
-  if (kept?.key === key && kept.row.at === at) return kept.row;
+  if (kept && kept.row.at === at && sameStartedGroup(kept.row.started, group)) return kept.row;
   const row: AcpmuxRow = { id, version: (kept?.row.version ?? 0) + 1, at, kind: STARTED_SESSIONS, started: group };
-  cache.set(id, { key, row });
+  cache.set(id, { key: "", row });
   return row;
 }
 
@@ -362,14 +498,20 @@ export type SessionMention = { text: string; sessionId: string; title: string; s
 
 /// A title more than one chat has stays text: which chat it names is not known. Session ids still name theirs.
 export function sessionMentions(children: readonly StartedSession[]): SessionMention[] {
-  const titled = (child: StartedSession) => child.named && child.title.length >= MIN_TITLE_MENTION;
   const claims = new Map<string, number>();
-  for (const child of children) if (titled(child)) claims.set(child.title, (claims.get(child.title) ?? 0) + 1);
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child.named && child.title.length >= MIN_TITLE_MENTION) {
+      claims.set(child.title, (claims.get(child.title) ?? 0) + 1);
+    }
+  }
   const mentions: SessionMention[] = [];
-  for (const child of children) {
-    const base = { sessionId: child.sessionId, title: child.title, state: child.state };
-    if (titled(child) && claims.get(child.title) === 1) mentions.push({ ...base, text: child.title });
-    mentions.push({ ...base, text: child.sessionId });
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child.named && child.title.length >= MIN_TITLE_MENTION && claims.get(child.title) === 1) {
+      mentions.push({ sessionId: child.sessionId, title: child.title, state: child.state, text: child.title });
+    }
+    mentions.push({ sessionId: child.sessionId, title: child.title, state: child.state, text: child.sessionId });
   }
   return mentions.sort((a, b) => b.text.length - a.text.length);
 }
@@ -383,35 +525,69 @@ export function splitMentions(
   mentions: readonly SessionMention[],
 ): (string | { mention: SessionMention; text: string })[] {
   if (!text || mentions.length === 0) return [text];
-  const { pattern, byText } = mentionPattern(mentions);
+  const built = mentionPattern(mentions);
+  if (text.length < built.minLen) return [text];
+  if (built.rawNames.length === 1) {
+    if (text.indexOf(built.rawNames[0]!) < 0) return [text];
+  } else if (!built.quickPattern!.test(text)) {
+    return [text];
+  }
+  const { pattern, byText } = built;
   const out: (string | { mention: SessionMention; text: string })[] = [];
   let plain = 0;
-  for (const match of text.matchAll(pattern)) {
-    const mention = byText.get(match[0])!;
-    if (match.index > plain) out.push(text.slice(plain, match.index));
-    out.push({ mention, text: match[0] });
-    plain = match.index + match[0].length;
+  if (built.minLen === 0) {
+    for (const match of text.matchAll(pattern)) {
+      const mention = byText.get(match[0])!;
+      if (match.index > plain) out.push(text.slice(plain, match.index));
+      out.push({ mention, text: match[0] });
+      plain = match.index + match[0].length;
+    }
+  } else {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text)) !== null) {
+      const matchedText = match[0];
+      const mention = byText.get(matchedText)!;
+      if (match.index > plain) out.push(text.slice(plain, match.index));
+      out.push({ mention, text: matchedText });
+      plain = match.index + matchedText.length;
+    }
   }
   if (out.length === 0) return [text];
   if (plain < text.length) out.push(text.slice(plain));
   return out;
 }
 
-const patterns = new WeakMap<readonly SessionMention[], { pattern: RegExp; byText: Map<string, SessionMention> }>();
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+type BuiltMentionPattern = {
+  pattern: RegExp;
+  quickPattern: RegExp | undefined;
+  rawNames: string[];
+  minLen: number;
+  byText: Map<string, SessionMention>;
+};
+
+const patterns = new WeakMap<readonly SessionMention[], BuiltMentionPattern>();
+const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+const escapeRegExp = (value: string) => value.replace(ESCAPE_RE, "\\$&");
 
 /// One alternation of every mention, longest first (``sessionMentions`` sorts them), built once a list.
-function mentionPattern(mentions: readonly SessionMention[]) {
+function mentionPattern(mentions: readonly SessionMention[]): BuiltMentionPattern {
   let built = patterns.get(mentions);
   if (!built) {
     const byText = new Map<string, SessionMention>();
-    for (const mention of mentions) if (!byText.has(mention.text)) byText.set(mention.text, mention);
-    const names = [...byText.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
+    for (let i = 0; i < mentions.length; i += 1) {
+      const mention = mentions[i]!;
+      if (!byText.has(mention.text)) byText.set(mention.text, mention);
+    }
+    const rawNames = [...byText.keys()].sort((a, b) => b.length - a.length);
+    const minLen = rawNames.length > 0 ? rawNames[rawNames.length - 1]!.length : 0;
+    const escaped = rawNames.map(escapeRegExp).join("|");
     const pattern = new RegExp(
-      `(?<![\\p{L}\\p{N}_\\-/:#?=@~.\\\\])(?:${names.join("|")})(?![\\p{L}\\p{N}_\\-/:#?=@\\\\]|\\.[\\p{L}\\p{N}])`,
+      `(?<![\\p{L}\\p{N}_\\-/:#?=@~.\\\\])(?:${escaped})(?![\\p{L}\\p{N}_\\-/:#?=@\\\\]|\\.[\\p{L}\\p{N}])`,
       "gu",
     );
-    built = { pattern, byText };
+    const quickPattern = rawNames.length > 1 ? new RegExp(escaped) : undefined;
+    built = { pattern, quickPattern, rawNames, minLen, byText };
     patterns.set(mentions, built);
   }
   return built;
