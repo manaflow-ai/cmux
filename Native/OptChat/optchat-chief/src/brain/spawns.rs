@@ -2151,9 +2151,10 @@ impl Brain {
             .and_then(|sid| self.session_summary(sid))
             .map(|s| s.harness);
         let to = self.next_engine().0.harness;
-        let target = from
-            .clone()
-            .filter(|from| peer.is_none() && !moved && !from.is_empty() && *from != to);
+        let to_exhausted = self.usage_limit_held_harness(&to);
+        let target = from.clone().filter(|from| {
+            peer.is_none() && !moved && !from.is_empty() && *from != to && !to_exhausted
+        });
         self.trace.emit(
             "subagent.auto_move",
             json!({"id": id, "from": from, "to": to, "moving": target.is_some(), "moved_before": moved}),
@@ -2168,6 +2169,8 @@ impl Brain {
                 "it was already moved once".to_owned()
             } else if from.as_deref().is_none_or(str::is_empty) {
                 "its harness is not known".to_owned()
+            } else if to_exhausted {
+                format!("the Chief's harness {to} also hit a usage limit")
             } else {
                 format!("the Chief's own turns run on {to} too")
             };
