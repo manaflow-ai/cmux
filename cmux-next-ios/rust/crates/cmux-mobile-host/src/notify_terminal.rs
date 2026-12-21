@@ -16,7 +16,9 @@
 //! - a kind no phone wants (`Wants`);
 //! - more than one per tab in `TERMINAL_SURFACE_GAP`, or more than
 //!   `TERMINAL_PER_MINUTE` in a minute in all: a program that loops OSC 9 must
-//!   not bury the asks (PR #24156 review M3).
+//!   not bury the asks (PR #24156 review M3);
+//! - a terminal agent's finished turn past the Mac's minute of turn-ending
+//!   pushes (`notify::TURN_PUSHES_PER_MINUTE`, shared with agent chats).
 //!
 //! A terminal push carries the program's own title and body (redacted), never
 //! the terminal's screen: until payloads are sealed (PR B) the screen, which
@@ -43,7 +45,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
-use crate::notify::{Reporter, text_label, valid_id};
+use crate::notify::{Reporter, TurnBudget, text_label, valid_id};
 use crate::notify_content::{PlaceMap, Places};
 
 /// An agent hook's and the terminal's own notification this close on one tab are one event.
@@ -107,6 +109,8 @@ pub struct TerminalClassifier {
     /// Per tab, when its last question with options pushed: a question hook there whose
     /// options could not be read is that question again.
     asked_on: HashMap<Option<u64>, Instant>,
+    /// The Mac's minute of turn-ending pushes, shared with the acpmux notifier.
+    budget: TurnBudget,
 }
 
 /// The tools an agent asks the person a question with (the daemon's notification body is
@@ -142,6 +146,11 @@ impl AgentEvent {
 const SEEN_LIMIT: usize = 512;
 
 impl TerminalClassifier {
+    /// Sharing `budget` with the acpmux notifier.
+    pub fn with_budget(budget: TurnBudget) -> Self {
+        Self { budget, ..Self::default() }
+    }
+
     fn first_time(&mut self, id: u64) -> bool {
         if !self.seen.insert(id) {
             return false;
@@ -315,6 +324,10 @@ impl TerminalClassifier {
             });
         }
         if let Some(AgentEvent { kind, state }) = agent_event {
+            // A finished turn counts against the Mac's minute, as an agent chat's does.
+            if kind == "completed" && !self.budget.try_take(now) {
+                return None;
+            }
             // The phone reads `notification_id` without `session_id` as a terminal tab's: no
             // Reply, Allow or Deny (those need an agent chat), a tap opens the tab. The body the
             // daemon gives is the tool an approval waits on ("Bash"), shown as its title. A
@@ -421,8 +434,8 @@ impl Wants {
 /// Runs until the process stops: subscribe to the daemon at `socket`, keep
 /// `places` current, and report terminal notifications. Reconnects with backoff
 /// (the app's daemon may not be up yet).
-pub async fn run(socket: PathBuf, places: Arc<Places>, reporter: Reporter) {
-    let mut classifier = TerminalClassifier::default();
+pub async fn run(socket: PathBuf, places: Arc<Places>, reporter: Reporter, budget: TurnBudget) {
+    let mut classifier = TerminalClassifier::with_budget(budget);
     let mut backoff = Duration::from_secs(2);
     loop {
         // A cold Mac: the daemon is not up yet. Waiting for the app's word, not the backoff, means
@@ -534,6 +547,7 @@ async fn query(socket: &Path, command: &str, surface: Option<u64>) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notify::TURN_PUSHES_PER_MINUTE;
     use crate::notify_content::{Place, PlaceMap};
     use serde_json::json;
 
@@ -790,14 +804,15 @@ mod tests {
         );
     }
 
-    /// The per-minute cap is for programs that loop OSC 9: agents finishing in many
-    /// workspaces at once all push.
+    /// The OSC 9 cap is for programs that loop: agents in many workspaces are not held to it.
+    /// Their finished turns share the Mac's minute of turn-ending pushes with agent chats
+    /// (`TURN_PUSHES_PER_MINUTE`); their asks are never capped.
     #[test]
-    fn terminal_agent_events_are_not_capped_like_program_alerts() {
+    fn terminal_agent_finished_turns_share_the_macs_turn_cap_and_asks_are_not_capped() {
         let t0 = Instant::now();
-        let mut c = TerminalClassifier::default();
+        let n = TERMINAL_PER_MINUTE as u64 + 5;
         let mut map = PlaceMap::default();
-        for tab in 0..(TERMINAL_PER_MINUTE as u64 + 5) {
+        for tab in 0..n * 2 {
             map.surfaces.insert(
                 100 + tab,
                 Place {
@@ -810,14 +825,33 @@ mod tests {
         }
         let many = Places::default();
         many.set(map);
-        let pushed = (0..(TERMINAL_PER_MINUTE as u64 + 5))
-            .filter(|tab| {
-                let mut h = hook(40 + tab, "Claude finished", "info", "");
-                h["surface"] = json!(100 + tab);
-                c.handle_at(&h, &many, t0).is_some()
-            })
+        let budget = TurnBudget::default();
+        // An agent chat's finished turn took one slot of the minute already.
+        let mut chats = crate::notify::Classifier::default().with_budget(budget.clone());
+        let own = json!({"method":"_acpmux/session_changed","params":{"recordKind":"turn_result","seq":1,
+            "session":{"sessionId":"s1","harness":"claude-code","lastTurn":{"turnId":"a","status":"completed"}}}});
+        assert!(chats.handle_at(&own, t0).is_some());
+        let mut c = TerminalClassifier::with_budget(budget);
+        let hook_on = |c: &mut TerminalClassifier,
+                       id: u64,
+                       tab: u64,
+                       title: &str,
+                       level: &str,
+                       body: &str,
+                       at: Instant| {
+            let mut h = hook(id, title, level, body);
+            h["surface"] = json!(100 + tab);
+            c.handle_at(&h, &many, at).is_some()
+        };
+        let finished =
+            (0..n).filter(|&tab| hook_on(&mut c, 40 + tab, tab, "Claude finished", "info", "", t0)).count();
+        assert_eq!(finished, TURN_PUSHES_PER_MINUTE - 1);
+        let asks = (n..n * 2)
+            .filter(|&tab| hook_on(&mut c, 40 + tab, tab, "Claude needs approval", "warning", "Bash", t0))
             .count();
-        assert_eq!(pushed, TERMINAL_PER_MINUTE + 5);
+        assert_eq!(asks as u64, n);
+        // The next minute has slots again.
+        assert!(hook_on(&mut c, 999, 0, "Claude finished", "info", "", t0 + Duration::from_secs(61)));
     }
 
     #[test]

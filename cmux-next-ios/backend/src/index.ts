@@ -22,6 +22,7 @@ import {
   notifyTargets,
   MAILBOX_MAX_HOLD_MS,
   MAILBOX_TTL_MS,
+  type ProviderTokenStore,
 } from "./push.ts";
 import {
   hasIcon,
@@ -90,7 +91,7 @@ export class CloudAttentionPush extends WorkerEntrypoint<Env> {
       const targets = (await store.listOwnerPush("", owner)).filter((target) => target.kinds.includes(wanted as PushKind))
       if (targets.length === 0) return { accepted: true, correlation_id: `no-targets:${event.event_id}` }
       const { sendCloudAttention } = await import("./push.ts")
-      const results = await sendCloudAttention(config, targets, event, Date.now())
+      const results = await sendCloudAttention(config, targets, event, Date.now(), fetch, apnsTokenStore(this.env))
       const dropped = results.filter((r) => r.outcome === "drop_target").map((r) => r.token)
       if (dropped.length) await store.dropPushTokens("", dropped)
       const sent = results.find((r) => r.outcome === "sent" && r.status === 200 && !!r.apns_id)
@@ -251,6 +252,19 @@ type Ctx = Caller & { readonly space: string; readonly hint?: DurableObjectLocat
  * the verified token, never from a path or body value. Every hub call passes that key again, and the hub
  * refuses one that is not its owner's.
  */
+/**
+ * The one place every isolate reads the APNs provider token from (push.ts `ProviderTokenStore`): a reserved TeamHub
+ * object per environment, as the TURN cache's (ice.ts). Without it each isolate signed its own and APNs answered
+ * 429 TooManyProviderTokenUpdates.
+ */
+export const apnsTokenStore = (env: Env): ProviderTokenStore => {
+  const hub = () => env.TEAM_HUB.get(env.TEAM_HUB.idFromName(JSON.stringify(["apns-token-v1", env.ENVIRONMENT])))
+  return {
+    read: (id) => hub().readApnsToken(id),
+    offer: (id, entry) => hub().offerApnsToken(id, entry),
+    retire: (id, token, now) => hub().retireApnsToken(id, token, now)
+  }
+}
 const userHub = (env: Env, caller: Ctx) =>
   env.TEAM_HUB.get(env.TEAM_HUB.idFromName(userHubName(ownerKey(env, caller), caller.space)), caller.hint ? { locationHint: caller.hint } : undefined)
 /** What every call into the caller's hub names: the owner key and build space, which must be the hub's own. */
@@ -921,7 +935,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       // `batches`: this Worker sends each phone one push across a lead and its batches (API 0.16.0), so the Mac
       // may send the batches; an older Worker ignores `batch` and would push them to everyone again.
       if (targets.length === 0) return json({ configured: true, sent: 0, failed: 0, dropped: 0, wants, batches: true })
-      const results = await sendApns(config, targets, { ...parsed, macId: deviceId, macName: clean(device.name, 40) }, Date.now())
+      const results = await sendApns(config, targets, { ...parsed, macId: deviceId, macName: clean(device.name, 40) }, Date.now(), fetch, apnsTokenStore(env))
       const drop = results.filter((r) => r.outcome === "drop_target").map((r) => r.token)
       if (drop.length) await withStore(env, ctx, (s) => s.dropPushTokens(space, drop))
       const failed = results.filter((r) => r.outcome === "failed")
