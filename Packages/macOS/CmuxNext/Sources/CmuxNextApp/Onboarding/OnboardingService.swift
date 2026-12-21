@@ -89,7 +89,7 @@ final class OnboardingService {
     var classicMigrationRun: Task<ClassicMigrationOutcome, any Error>?
     private var classicRestoreProgressHandle: ClassicRestoreProgressHandle?
     lazy var classicRestoreProgress = ClassicRestoreProgressCoordinator(
-        waitingForWelcome: services.environment.showsClassicWelcome && services.environment.relaunchBehind != nil,
+        waitingForWelcome: services.environment.noActivate || services.environment.relaunchBehind != nil,
         modal: { [weak self] in self?.setupModalController }, showPanel: { [weak self] progress in if let self, self.classicRestoreProgressHandle == nil { self.classicRestoreProgressHandle = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window, progress: progress) } }, updatePanel: { [weak self] progress in self?.classicRestoreProgressHandle?.update(progress) }, dismissPanel: { [weak self] in self?.classicRestoreProgressHandle?.dismiss(); self?.classicRestoreProgressHandle = nil })
 
     /// Keep in Sync's watches (imported cookies' too); `start` also seeds each profile's omnibar with its imported pages.

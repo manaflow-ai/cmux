@@ -97,7 +97,7 @@ public final class ClassicRestoreProgressCoordinator {
     }
 
     public func modalDidClose() {
-        guard let progress else { return }
+        guard !waitingForWelcome, let progress else { return }
         showPanel(progress)
         updatePanel(progress)
     }

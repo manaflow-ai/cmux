@@ -1,3 +1,4 @@
+@testable import CmuxNextApp
 @testable import CmuxNextOnboarding
 import Testing
 
@@ -39,11 +40,23 @@ struct ClassicRestoreProgressCoordinatorTests {
         #expect(skipped?.notice == "left in Classic")
     }
 
+    @Test func workLeftInClassicDoesNotGetAnAllHereMessage() {
+        #expect(ClassicImportStrings.notice(.init(leftCloudVMs: true, alreadyHere: 1)) == ClassicImportStrings.cloudVMsStay)
+        #expect(ClassicImportStrings.notice(.init(alreadyHere: 1)) == ClassicImportStrings.allHere)
+    }
+
+    @Test func backgroundLaunchDefersTheRestorePanel() {
+        let environment = AppEnvironment.current(["CMUX_NEXT_NO_ACTIVATE": "1"], arguments: ["cmux"])
+        let services = AppServices(environment: environment)
+        #expect(services.onboarding.classicRestoreProgress.waitingForWelcome)
+    }
+
     @Test func silentUpdateKeepsFailureUntilTheWelcomeIsVisible() {
         let coordinator = ClassicRestoreProgressCoordinator(
             waitingForWelcome: true, modal: { nil }, showPanel: { _ in Issue.record("Unexpected background panel") },
             updatePanel: { _ in Issue.record("Unexpected background update") }, dismissPanel: {})
         coordinator.publish(.init(fraction: 0, handled: 0, total: 2))
+        coordinator.modalDidClose()
         coordinator.finish(nil, failure: "retry") { _ in "left in Classic" }
         let state = SetupModalState(model: OnboardingModel(services: MockOnboardingServices(), step: .makeItYours))
         defer { state.stop() }
