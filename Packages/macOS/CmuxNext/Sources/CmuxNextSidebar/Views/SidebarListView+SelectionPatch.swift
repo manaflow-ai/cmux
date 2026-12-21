@@ -44,6 +44,7 @@ extension SidebarListViewComponents {
             guard let view = rowViews[.workspace(id)] as? WorkspaceRowView else { continue }
             paintSecondaryFills(view, id)
         }
+        metal?.rowsChanged(touched.map { SidebarRowKey.workspace($0) })
         revealPatchedSelection()
         // The flare moves with the selection in this same pass (`flush-goo`, ``CornerFlush/sidebarRowFlows``).
         reportGooeySelection()

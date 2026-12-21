@@ -643,8 +643,8 @@ extension SidebarListViewComponents {
             RowMotion.place(view, at: target, opening: opening, hidden: suppressed.contains(row.key), in: self)
             rowViews[row.key] = view
         }
-        metal?.realizeKept()
         followStuckHeader()
+        metal?.realizeKept()
         pruneOffscreenNow(realize: realize)
         if blocks != nil { for view in rowViews.values { (view as? SidebarBlockRowView)?.region.realizeItems() } }
         showLinesInView(realize: realize)

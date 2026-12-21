@@ -122,6 +122,7 @@ extension SidebarListViewComponents {
             let rest = frame(for: row)
             if view.frame != rest { Motion.withoutAnimation { view.frame = rest } }
         }
+        if previous?.key != stuckHeader?.key { metal?.rowsChanged([previous?.key, stuckHeader?.key]) }
         showStuckHeader(previous: previous)
     }
 

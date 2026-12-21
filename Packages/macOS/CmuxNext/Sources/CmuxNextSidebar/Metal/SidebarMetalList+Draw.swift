@@ -28,7 +28,6 @@ extension SidebarMetalList {
         if view.frame.size != frame.size { view.frame = CGRect(origin: .zero, size: frame.size) }
         view.targetSize = frame.size
         list.configure(view, row: row, animated: false)
-        (view as? SidebarBlockRowView)?.region.realizeItems()
         // The rename field draws the title over the row (`SidebarInlineRename`): the row's own title hides meanwhile.
         view.setTitleHidden(list.inlineRename.session?.key == row.key)
         Self.settle(view)

@@ -43,6 +43,9 @@ final class SidebarMetalList {
     private var contentDirty = false
     private var statesDirty = false
     private var changedRows: Set<SidebarRowKey> = []
+    /// The rows the drag hid at the last flush (`suppressed`, the card's riders): a row whose state changes off screen
+    /// is laid out again too, or its cached drawing would show beside the card when autoscroll brings it in.
+    private var lastHidden: Set<SidebarRowKey> = []
     /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
     private(set) var realizesRows = false
     private var hasRows = false
@@ -117,7 +120,7 @@ final class SidebarMetalList {
         flushObserver = nil
         canvas.removeFromSuperview()
         shelf.removeFromSuperview()
-        for sub in list.subviews where sub is SidebarRowView || sub is GroupLineView { sub.layer?.isHidden = false }
+        for sub in list.subviews where sub is SidebarRowView || sub is GroupLineView { sub.layer?.isHidden = sub.isHidden }
     }
 
     // MARK: Changes from the list
@@ -208,6 +211,7 @@ final class SidebarMetalList {
             engine.contentInsetTop = Double(list.displayed.rows.first?.y ?? 0)
             view.apply(snapshot, animated: animated)
         }
+        let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
         if contentDirty {
             contentDirty = false
             statesDirty = false
@@ -215,12 +219,15 @@ final class SidebarMetalList {
             engine.invalidateAllRows()
         } else if statesDirty {
             statesDirty = false
+            var ids = Set(engine.lastFrame.rows.map(\.id))
+            for key in changedRows.union(hidden.symmetricDifference(lastHidden)) { ids.insert(SidebarMetalRow.id(key)) }
             changedRows.removeAll()
-            engine.invalidateRows(engine.lastFrame.rows.map(\.id))
+            engine.invalidateRows(Array(ids))
         } else if !changedRows.isEmpty {
             engine.invalidateRows(changedRows.map(SidebarMetalRow.id))
             changedRows.removeAll()
         }
+        lastHidden = hidden
         clipMoved()
         if !realizesRows, keptKeys(list).contains(where: { list.rowViews[$0] == nil && list.displayed.row(for: $0) != nil }) {
             list.realizeVisibleRows()
@@ -240,8 +247,8 @@ final class SidebarMetalList {
 
     /// Views for the kept rows that have none (`realizeVisibleRows`, whose rect is empty while Metal draws).
     func realizeKept() {
-        guard !realizesRows, let list else { return }
-        for key in keptKeys(list) where list.rowViews[key] == nil {
+        guard let list else { return }
+        for key in keptKeys(list) where !realizesRows && list.rowViews[key] == nil {
             guard let row = list.displayed.row(for: key) else { continue }
             let target = list.frame(for: row)
             let view = list.dequeue(key, rebinding: true)
@@ -261,7 +268,7 @@ final class SidebarMetalList {
         for sub in list.subviews {
             let hide: Bool
             if let row = sub as? SidebarRowView {
-                hide = row.key != stuck
+                hide = row.key != stuck && !Self.drawsItself(row.key)
             } else if sub is GroupLineView {
                 hide = true
             } else {
@@ -271,8 +278,15 @@ final class SidebarMetalList {
         }
     }
 
-    /// Whether the Metal list leaves `key`'s slot empty: a row the drag carries, a row the stuck header draws.
+    /// Whether the Metal list leaves `key`'s slot empty: a block, a row the drag carries, a row the stuck header draws.
     func hides(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
-        list.suppressed.contains(key) || list.ridesUnderCard(key) || list.stuckHeader?.key == key
+        Self.drawsItself(key) || list.suppressed.contains(key) || list.ridesUnderCard(key) || list.stuckHeader?.key == key
+    }
+
+    /// A block (the top band, Pinned) keeps drawing with its own views: its tiles' active, hover and press looks live
+    /// in its region, which takes their presses and drags itself.
+    static func drawsItself(_ key: SidebarRowKey) -> Bool {
+        if case .block = key { return true }
+        return false
     }
 }
