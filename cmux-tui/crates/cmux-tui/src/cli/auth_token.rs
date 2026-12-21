@@ -35,6 +35,9 @@ pub(super) enum Invocation {
     },
     /// `--machine-routes`: a token for the team the app's Cloud machines are in (acpmux's Auto mode).
     MachineRoutesToken,
+    /// The bundled bridge already fixed its backend at startup. Do not
+    /// print a refreshed token for a different deployment.
+    ForIssuer(String),
 }
 
 /// One `auth.token` answer for a process of this cmux (the link's Cloud tunnel,
@@ -55,7 +58,14 @@ pub(crate) fn app_token(team: &str) -> Result<AppToken, String> {
 /// [`app_token`] for `team`, or for the app's current team when `None` (`cmux spill`'s Cloud
 /// machine whose row names no team).
 pub(crate) fn app_token_in(team: Option<&str>) -> Result<AppToken, String> {
-    let value = app_token_answer(team)?;
+    app_token_in_for(&GlobalArgs::default(), team)
+}
+
+pub(super) fn app_token_in_for(
+    global: &GlobalArgs,
+    team: Option<&str>,
+) -> Result<AppToken, String> {
+    let value = app_token_answer(global, team)?;
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let token = text("access_token").filter(|token| !token.trim().is_empty());
     match (token, text("team"), text("api_origin")) {
@@ -68,9 +78,8 @@ pub(crate) fn app_token_in(team: Option<&str>) -> Result<AppToken, String> {
 
 /// The app's whole `auth.token` answer for `team` (the app's current team when `None`): what
 /// `cmux --json auth token` prints, expiry included. `Err` as [`app_token_in`].
-pub(crate) fn app_token_answer(team: Option<&str>) -> Result<Value, String> {
-    let global = GlobalArgs::default();
-    let mut stream = super::app::connect_command(&global).map_err(|error| {
+pub(super) fn app_token_answer(global: &GlobalArgs, team: Option<&str>) -> Result<Value, String> {
+    let mut stream = super::app::connect_command(global).map_err(|error| {
         error.get("code").and_then(Value::as_str).unwrap_or("app.unreachable").to_owned()
     })?;
     let answer = super::app::request(
@@ -261,6 +270,12 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         }
     };
     let mut team = None;
+    if let [arg] = tail
+        && let Some(issuer) = arg.strip_prefix("--expect-api-origin=")
+        && !issuer.is_empty()
+    {
+        return Ok(Invocation::ForIssuer(issuer.to_owned()));
+    }
     let mut machine_routes = false;
     let mut args = tail.iter();
     while let Some(arg) = args.next() {
@@ -323,9 +338,17 @@ pub(super) fn token_line(value: &Value) -> Option<String> {
     (!token.is_empty() && !token.contains(char::is_whitespace)).then(|| format!("{token}\n"))
 }
 
+fn matches_issuer(value: &Value, expected: &str) -> bool {
+    !expected.is_empty()
+        && value
+            .get("api_origin")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim_end_matches('/') == expected)
+}
+
 pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     let messages = &crate::localization::catalog().auth_token;
-    let params = match invocation {
+    let params = match &invocation {
         Invocation::Help => {
             let mut stdout = std::io::stdout().lock();
             let _ = stdout.write_all(messages.usage.as_bytes());
@@ -334,6 +357,7 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
         }
         Invocation::Token { team } => request(team.as_deref()),
         Invocation::MachineRoutesToken => machine_routes_request(),
+        Invocation::ForIssuer(_) => request(None),
     };
     let mut stream = match super::app::connect_command(global) {
         Ok(stream) => stream,
@@ -341,6 +365,9 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     };
     let params = Value::Object(params);
     match super::app::request(&mut stream, "auth.token", params, AUTH_TOKEN_TIMEOUT) {
+        Ok(Ok(value)) if matches!(&invocation,Invocation::ForIssuer(issuer) if !matches_issuer(&value,issuer)) => {
+            super::app::failure("app.issuer_changed", messages.no_token, global.output, 1)
+        }
         Ok(Ok(value)) => match global.output {
             OutputMode::Quiet => 0,
             OutputMode::Json | OutputMode::JsonLines => {

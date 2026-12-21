@@ -149,14 +149,11 @@ mod tests {
                 },
             )
             .unwrap();
-        let rp = super::super::restore_point::RestorePoint {
-            v: 1,
-            seq: 199_950,
-            at: 10,
-            kind: "turn_result".into(),
-            ..Default::default()
-        };
-        hub.store.save_restore_point(&big_fresh.id, &serde_json::to_vec(&rp).unwrap()).unwrap();
+        hub.save_restore_point(
+            &big_fresh,
+            super::super::restore_point::RestorePoint { seq: 199_950, ..Default::default() },
+        );
+        assert_eq!(hub.restore_point_seq(&big_fresh), 199_950);
 
         let big_stale = install_chat(&hub, "big-stale", 200_000, None);
         let forked = install_chat(&hub, "forked", 500, Some(100));
@@ -170,6 +167,15 @@ mod tests {
         ];
         ids.sort_by_key(|id| hub.adoption_order_key(id));
         assert_eq!(ids, vec!["loaded", "big-fresh", "small", "big-stale", "forked"]);
+
+        // The old format can have split a steer from its refusal. A session
+        // that needs a full replay must not keep priority over short logs.
+        let mut legacy = hub.read_restore_point(&big_fresh).unwrap();
+        legacy.v = 1;
+        hub.store.save_restore_point(&big_fresh.id, &serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(hub.read_restore_point(&big_fresh).is_none());
+        assert_eq!(hub.restore_point_seq(&big_fresh), 0);
+        assert!(hub.adoption_order_key(&big_fresh.id) > hub.adoption_order_key(&small.id));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

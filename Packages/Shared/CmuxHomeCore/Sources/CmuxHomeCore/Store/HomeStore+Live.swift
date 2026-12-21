@@ -40,6 +40,8 @@ extension HomeStore {
         for (key, turn) in liveBook.turns(in: conversation) {
             if let reply = mirror.message(clientID: turn, in: conversation), reply.author == key.author {
                 changed = liveBook.end(key) || changed
+            } else {
+                changed = liveBook.settleSend(key, in: mirror) || changed
             }
         }
         if changed { publishLive(conversation) }

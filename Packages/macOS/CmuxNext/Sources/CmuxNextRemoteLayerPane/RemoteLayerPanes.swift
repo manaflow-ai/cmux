@@ -7,7 +7,7 @@ import Foundation
 public final class RemoteLayerPanes {
     public enum OpenError: Error, CustomStringConvertible {
         case noSource
-        public var description: String { "pass path, socket, sample or empty" }
+        public var description: String { "pass path, socket, helper, sample or empty" }
     }
 
     public private(set) var sessions: [String: RemoteLayerPaneSession] = [:]

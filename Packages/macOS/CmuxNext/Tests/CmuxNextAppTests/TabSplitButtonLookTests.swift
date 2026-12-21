@@ -52,4 +52,17 @@ import Testing
         #expect(TabStripRevealController.joinsStripReveal(plusMode: .hover, isChooser: true, chooserOnHover: false))
         #expect(!TabStripRevealController.joinsStripReveal(plusMode: .always, isChooser: false, chooserOnHover: true))
     }
+
+    @Test func compactSplitTrailingFillInsetTrimsFillAndCentersPlusGlyph() {
+        let bounds = CGRect(x: 0, y: 0, width: 28, height: 28)
+        let normal = PlusButtonLook.geometry(in: bounds, segment: .leading, hoverStyle: .plate,
+                                             showsChevron: false, roundsAsTabBarControl: true, scale: 2)
+        let trimmed = PlusButtonLook.geometry(in: bounds, segment: .leading, hoverStyle: .plate,
+                                              showsChevron: false, roundsAsTabBarControl: true,
+                                              trailingFillInset: 6, scale: 2)
+        #expect(normal.fill == bounds)
+        #expect(trimmed.fill == CGRect(x: 0, y: 0, width: 22, height: 28))
+        #expect(trimmed.glyphCenter.x == bounds.midX, "trimmed split fill keeps + dead-center with 0 pt shift")
+        #expect(trimmed.corners == [.layerMinXMinYCorner, .layerMinXMaxYCorner])
+    }
 }

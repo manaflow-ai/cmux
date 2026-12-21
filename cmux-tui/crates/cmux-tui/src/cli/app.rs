@@ -1555,42 +1555,8 @@ pub(super) struct AppSocket {
     pub named_by: Option<&'static str>,
 }
 
-/// App half of daemon commands (focus, tabs, snapshot, MCP). `--socket`/`--session`: only
-/// the owning app or `--app-socket` (cx-siev); else env's or bundle's app.
-pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
-    let messages = &crate::localization::catalog().app_control;
-    if let Some(path) = &global.app_socket {
-        return Ok(path.clone());
-    }
-    let exe = std::env::current_exe().ok();
-    let identity = AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref());
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let Some(flag) = explicit_daemon_route(global) else {
-        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY. So too a `cmux` in no
-        // bundle whose environment names a NIGHTLY build whose socket is not there.
-        let bundled = AppIdentity::from_bundle(exe.as_deref()).is_some();
-        return identity
-            .map(|identity| {
-                let own = identity.control_socket(&home);
-                if fallback_socket::stands_in(&identity, bundled, &own) {
-                    return fallback_socket::nightly(&home).unwrap_or(own);
-                }
-                own
-            })
-            .or_else(|| fallback_socket::nightly(&home))
-            .ok_or_else(|| messages.no_app.to_owned());
-    };
-    let no_app = || messages.explicit_no_app.replace("{flag}", flag);
-    let (daemon, _) = super::wire::resolve_socket_with_origin(global)
-        .map_err(|error| super::wire::resolve_failure_message(&error))?;
-    match identity {
-        Some(identity) if app_owns_daemon(&identity, &daemon) => Ok(identity.control_socket(&home)),
-        // A `cmux` in no app (a copied binary, ssh in): the channel app whose daemon this is.
-        // A `cmux` of one app never takes another app's (per-build isolation S4, cx-is1kf.5).
-        None => channel_owner(&daemon).map(|owner| owner.control_socket(&home)).ok_or_else(no_app),
-        Some(_) => Err(no_app()),
-    }
-}
+mod control_route;
+pub(super) use control_route::socket_path;
 
 /// The untagged channel apps (release, NIGHTLY, RC, staging): one of them owns a daemon a `cmux`
 /// in no app names. A tagged DEV build's daemon is reached with `--app-socket`.

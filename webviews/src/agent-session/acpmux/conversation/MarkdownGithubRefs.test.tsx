@@ -1,7 +1,7 @@
 // A GitHub reference in a reply's prose is the pull request chip, whatever form names it (Leo
 // 2026-11-07, on "Relay deploy (subrouter-internal#54):": "should we auto-render this as a link?").
 // A code span, a code block, a link's label and a URL keep theirs as written.
-import { afterEach, expect, test } from "bun:test";
+import { expect, test, afterEach } from "bun:test";
 import { observeText, resetGithubRefs } from "../../../githubRefsStore";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown } from "./Markdown";
@@ -59,6 +59,7 @@ test("known child helper hex prefixes take priority over GitHub commit auto-link
     </HelperLinksContext.Provider>,
   );
   expect(html).toContain('data-helper-link=""');
+  expect(html).toContain('<span class="cv-helper-link__label">Codebase Researcher</span>');
   expect(html).toContain('aria-label="Codebase Researcher"');
   expect(html).not.toContain("https://github.com/manaflow-ai/cmux/commit/af37618c");
   expect(html).toContain('href="https://github.com/manaflow-ai/cmux/commit/9a8b7c6d"');

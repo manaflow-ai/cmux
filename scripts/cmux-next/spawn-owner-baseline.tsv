@@ -58,7 +58,6 @@ cmux-tui/crates/acpmux/src/harness_health/probe.rs	2
 cmux-tui/crates/acpmux/src/harness_install.rs	1
 cmux-tui/crates/acpmux/src/hosted_mcp.rs	1
 cmux-tui/crates/acpmux/src/hub/adopted_fences.rs	1
-cmux-tui/crates/acpmux/src/hub/agent_pairs.rs	4
 cmux-tui/crates/acpmux/src/hub/auto_background.rs	1
 cmux-tui/crates/acpmux/src/hub/auto_resume.rs	1
 cmux-tui/crates/acpmux/src/hub/auto_resume/compact_first.rs	1

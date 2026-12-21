@@ -62,3 +62,46 @@ fn the_cost_is_the_family_mean_and_an_unread_host_fits() {
     assert_eq!(c.rss_bytes, 200 << 20);
     assert!(fits(&NEW_SESSION_PRIOR, &Room::of(&json!({}))));
 }
+
+/// Modern host-budget readings carry `pressure.cpu_busy_pct` (and `cpu_limit_pct`) rather than
+/// `pressure.load1`. A Mac at 26% busy on 15 cores with 45% RAM available has plenty of room
+/// regardless of session count; one at 95% busy against a 90% limit has no CPU room left.
+#[test]
+fn cpu_room_reads_cpu_busy_pct_and_falls_back_to_os_load() {
+    let calm_mac = Room::of(&json!({
+        "cpus": 16,
+        "ram": {"totalBytes": 48 * GIB},
+        "pressure": {
+            "available_ram_fraction": 0.45,
+            "cores": 15,
+            "cpu_busy_pct": 26.1,
+            "cpu_limit_pct": 90.0
+        }
+    }));
+    let cpu_free = calm_mac.cpu_cores.unwrap();
+    assert!((cpu_free - 9.585).abs() < 1e-6, "cpu_free={cpu_free}");
+    assert!(fits(&NEW_SESSION_PRIOR, &calm_mac));
+
+    let hot_mac = Room::of(&json!({
+        "ram": {"totalBytes": 48 * GIB},
+        "pressure": {
+            "available_ram_fraction": 0.45,
+            "cores": 15,
+            "cpu_busy_pct": 95.0,
+            "cpu_limit_pct": 90.0
+        }
+    }));
+    assert!(hot_mac.cpu_cores.unwrap() < 0.0);
+    assert!(!fits(&NEW_SESSION_PRIOR, &hot_mac));
+    assert!(fits(&CODEX_PRIOR, &hot_mac));
+
+    // Older readings without `cpu_busy_pct` fall back to OS `/load/0`.
+    let os_load = Room::of(&json!({
+        "cpus": 8,
+        "load": [2.0, 1.5, 1.0],
+        "ram": {"totalBytes": 32 * GIB},
+        "pressure": {"available_ram_fraction": 0.5}
+    }));
+    assert!((os_load.cpu_cores.unwrap() - 8.0).abs() < 1e-6);
+    assert!(fits(&NEW_SESSION_PRIOR, &os_load));
+}

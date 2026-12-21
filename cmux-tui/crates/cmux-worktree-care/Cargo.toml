@@ -10,8 +10,13 @@ description = "Machines that clean up after their agents: an inventory of every 
 [lints]
 workspace = true
 
+[features]
+default = ["cold"]
+# Content-addressed cloud archive and restore (`cold` module via `cmux-cas`, `zstd`, `blake3`).
+cold = ["dep:cmux-cas"]
+
 [dependencies]
-cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"] }
+cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"], optional = true }
 cmux-file-lock.workspace = true
 cmux-git.workspace = true
 flate2.workspace = true

@@ -33,6 +33,34 @@ BUILTIN_STEP_KINDS = frozenset({"action", "rpc", "cmux", "wait", "shot", "waitFo
 KIT_ONLY_STEP_KINDS = frozenset({"click", "look", "scroll", "key", "type", "hover", "move", "chat", "recording"})
 
 
+# Conceptual suite action prefixes that are NOT real macOS control-socket `action.run` IDs unless translated.
+CONCEPTUAL_ACTION_PREFIXES = ("ui.", "theme.", "composer.", "onboarding.", "terminal.")
+# Verified macOS AppAction mappings for declarative `ui.goto` routes.
+UI_GOTO_NATIVE_ACTIONS = {
+    "settings": "openSettings",
+    "agent-chat": "palette.newAgentChat",
+    "sidebar": "newTab.default",
+}
+# Verified `settings.set appearance.theme` values (matches hot-verify.py THEMES).
+THEME_SET_VALUES = {
+    "light": "Apple System Colors Light",
+    "dark": "Apple System Colors",
+}
+
+
+def unsupported_native_actions(steps: list[dict[str, Any]]) -> list[str]:
+    """Return any compiled step `action` names that are untranslated conceptual actions (not real AppActions)."""
+    bad: list[str] = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        action = step.get("action")
+        if isinstance(action, str) and action.startswith(CONCEPTUAL_ACTION_PREFIXES):
+            if action not in bad:
+                bad.append(action)
+    return bad
+
+
 def _translate_step(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """Convert one declarative Host-World suite step into one or more runner-valid steps."""
     step = {k: v for k, v in raw.items() if k not in ("wait_ms", "keyframe")}
@@ -54,6 +82,22 @@ def _translate_step(raw: dict[str, Any]) -> list[dict[str, Any]]:
             "direction": "up" if delta_y < 0 else "down",
             "pages": pages,
         }
+    elif action == "ui.goto":
+        args = step.get("args") if isinstance(step.get("args"), dict) else {}
+        route = str(args.get("route") or "").strip()
+        mapped = UI_GOTO_NATIVE_ACTIONS.get(route)
+        if mapped:
+            step["action"] = mapped
+            step.pop("args", None)
+    elif action == "theme.set":
+        args = step.get("args") if isinstance(step.get("args"), dict) else {}
+        theme = str(args.get("theme") or args.get("mode") or "").strip().lower()
+        theme_val = THEME_SET_VALUES.get(theme)
+        if theme_val:
+            step.pop("action", None)
+            step.pop("args", None)
+            step["rpc"] = "settings.set"
+            step["params"] = {"key": "appearance.theme", "value": theme_val}
 
     out = [step]
     wait_ms = raw.get("wait_ms")
@@ -254,8 +298,11 @@ def build_warm_web_shot_command(
         cmd += ["--min-contrast", str(shot_spec["min_contrast"])]
     if shot_spec.get("check_runtime_hygiene") is False:
         cmd.append("--no-hygiene-check")
-    if shot_spec.get("timeout_ms") is not None:
-        cmd += ["--timeout-ms", str(int(shot_spec["timeout_ms"]))]
+    timeout_ms = shot_spec.get("timeout_ms")
+    if timeout_ms is None and gallery:
+        timeout_ms = 60000
+    if timeout_ms is not None:
+        cmd += ["--timeout-ms", str(int(timeout_ms))]
 
     if before_path is not None:
         cmd += ["--before", str(before_path)]
@@ -314,19 +361,58 @@ def _evaluate_shot_frame_budget(
     frame_count = int(telemetry.get("frameCount") or 0)
     p95_budget = budgets.get("p95_frame_ms")
     p95_actual = telemetry.get("frameDeltaP95Ms")
+    vsync_period = telemetry.get("vsyncPeriodMs")
+    display_hz = telemetry.get("displayRefreshHz")
+    main_thread_work = telemetry.get("mainThreadWorkPerFrameMs")
     if (
         frame_count > 0
         and isinstance(p95_budget, (int, float))
         and p95_budget > 0
         and isinstance(p95_actual, (int, float))
-        and p95_actual > p95_budget
     ):
-        violations.append({
-            "kind": "frame-budget-p95",
-            "shot": shot_id,
-            "message": f"{shot_id}: p95 frame delta {p95_actual:.2f}ms exceeds budget {p95_budget:.2f}ms",
-            "details": {"actual_ms": p95_actual, "budget_ms": p95_budget, "frame_count": frame_count},
-        })
+        has_vsync = isinstance(vsync_period, (int, float)) and vsync_period > 0
+        effective_p95_budget = (
+            max(float(p95_budget), round(float(vsync_period) + 1.5, 2))
+            if has_vsync
+            else float(p95_budget)
+        )
+        if p95_actual > effective_p95_budget:
+            hz_note = f" (host {int(display_hz)}Hz vsync)" if has_vsync and display_hz else ""
+            violations.append({
+                "kind": "frame-budget-p95",
+                "shot": shot_id,
+                "message": f"{shot_id}: p95 frame delta {p95_actual:.2f}ms exceeds budget {effective_p95_budget:.2f}ms{hz_note}",
+                "details": {
+                    "actual_ms": p95_actual,
+                    "budget_ms": effective_p95_budget,
+                    "suite_budget_ms": p95_budget,
+                    "vsync_period_ms": vsync_period if has_vsync else None,
+                    "frame_count": frame_count,
+                },
+            })
+        # When running a 120 Hz suite on a 60 Hz headless virtual vsync display, rAF deltas are floor-clamped
+        # to 16.67ms; enforce the strict 120 Hz per-frame main-thread work budget (script + layout + style)
+        # so real 120 Hz regressions still fail honestly.
+        if (
+            has_vsync
+            and float(vsync_period) > float(p95_budget)
+            and isinstance(main_thread_work, (int, float))
+            and main_thread_work > float(p95_budget)
+        ):
+            violations.append({
+                "kind": "frame-budget-120hz-work",
+                "shot": shot_id,
+                "message": (
+                    f"{shot_id}: main-thread work {main_thread_work:.2f}ms/frame exceeds "
+                    f"{float(p95_budget):.2f}ms 120Hz frame budget"
+                ),
+                "details": {
+                    "work_per_frame_ms": main_thread_work,
+                    "budget_ms": p95_budget,
+                    "vsync_period_ms": vsync_period,
+                    "frame_count": frame_count,
+                },
+            })
 
     fsl = int(telemetry.get("forcedSyncLayouts") or 0)
     if "zero_forced_sync_layout" in assertions and fsl > 0:
@@ -562,11 +648,12 @@ def execute_warm_web_suite(
             resolved_png: str | None = str(out_png) if out_png.is_file() else None
 
             if report is None:
-                shot_error = (
+                head_error = (
                     f"{shot_id} daemon failed (rc={done.returncode}): "
-                    f"{((done.stderr or done.stdout or 'no JSON output').strip())[-300:]}"
+                    f"{((done.stderr or done.stdout or 'no JSON output').strip())[-400:]}"
                 )
-                fatal_errors.append(shot_error)
+                fatal_errors.append(head_error)
+                shot_error = f"{base_error}; {head_error}" if base_error else head_error
             else:
                 shot_info = report.get("screenshot") if isinstance(report.get("screenshot"), dict) else {}
                 reported_out = shot_info.get("outPath")

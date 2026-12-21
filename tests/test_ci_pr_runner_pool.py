@@ -9,10 +9,13 @@ import importlib.util
 import io
 import itertools
 import json
+import multiprocessing
+import os
 import re
 import sys
 import tempfile
 import urllib.error
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -24,6 +27,7 @@ _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 def _safe_load_yaml(stream):
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -58,6 +62,7 @@ def runs_on_of(job: dict) -> str:
 def env_of(job: dict) -> dict:
     """The env a job's steps start from (workflow_jobs.resolve)."""
     return workflow_jobs.resolve(job).env
+
 
 # Warm routing's cost model in the picker tests: a kept build of the merge base
 # compiles in 100 s, one of the pull request in 150 s, anything else in 400 s.
@@ -110,21 +115,111 @@ def choose(snap, *, event="pull_request", head="manaflow-ai/cmux", default=SMALL
     )[0]
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class PreferenceOrder(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is PreferenceOrder:
+            _ensure_fork_pool()
+
+    @_fork_case("PreferenceOrder")
     def test_blacksmith_headroom_must_fit_the_whole_run(self):
         snap = backlog(small=0, large=0, old=0)
         for entry in snap["pools"].values():
             entry["running"] = 0
         self.assertEqual(choose(snap, jobs=6, queue_rounds="0").runner, LARGE)
 
+    @_fork_case("PreferenceOrder")
     def test_12vcpu_first_while_it_has_headroom(self):
         choice = choose(backlog(small=0, large=0))
         self.assertEqual((choice.runner, choice.xcode_app), (LARGE, ""))
 
+    @_fork_case("PreferenceOrder")
     def test_6vcpu_26_when_12vcpu_is_backed_up(self):
         choice = choose(backlog(small=1, large=5))
         self.assertEqual((choice.runner, choice.xcode_app), (SMALL, ""))
 
+    @_fork_case("PreferenceOrder")
     def test_blacksmith_capacity_is_independent_per_label(self):
         # Blacksmith's plan caps each label independently. A full 12vcpu label
         # must not make the idle 6vcpu label look full too.
@@ -135,6 +230,7 @@ class PreferenceOrder(unittest.TestCase):
         self.assertEqual(pool.pool(snap, SMALL)["capacity"], 10)
         self.assertEqual(pool.pool(snap, OLD)["capacity"], 10)
 
+    @_fork_case("PreferenceOrder")
     def test_macos_15_last_with_its_own_xcode(self):
         # Every pool full: under one round queued on 12vcpu beats a cold
         # compile on macOS 15, more than its extra round does not.
@@ -142,6 +238,7 @@ class PreferenceOrder(unittest.TestCase):
         choice = choose(backlog(small=21, large=6, old=2))
         self.assertEqual((choice.runner, choice.xcode_app), (OLD, XCODE_15))
 
+    @_fork_case("PreferenceOrder")
     def test_a_full_pool_rolls_over(self):
         # 2026-09-24 23:16Z: 12vcpu ran 3 with 18 queued, 6vcpu 26 ran 10 with
         # 3 queued, macOS 15 ran 1 of 10. A free machine anywhere in the order
@@ -163,6 +260,7 @@ class PreferenceOrder(unittest.TestCase):
         self.assertTrue(pool.cold(OLD))
         self.assertFalse(pool.cold(LARGE) or pool.cold(SMALL) or pool.cold("glaeda-std-xcode-26.6"))
 
+    @_fork_case("PreferenceOrder")
     def test_shortest_queue_in_rounds_when_every_pool_is_full(self):
         # Queued jobs over capacity; the macOS 15 pool has no seed, so it
         # counts COLD_ROUNDS more.
@@ -178,10 +276,12 @@ class PreferenceOrder(unittest.TestCase):
         # A tie goes to the earlier pool in the order: 10 of 10 against 5 of 5.
         self.assertEqual(choose(backlog(small=9, large=4, old=20)).runner, LARGE)
 
+    @_fork_case("PreferenceOrder")
     def test_a_queued_release_or_nightly_job_reserves_its_pool(self):
         self.assertEqual(choose(backlog(small=0, large=0, large_reserved=1)).runner, SMALL)
         self.assertEqual(choose(backlog(small=9, large=0, old=0, large_reserved=1, old_reserved=1)).runner, SMALL)
 
+    @_fork_case("PreferenceOrder")
     def test_order_and_threshold_come_from_variables(self):
         order = f"{SMALL},{OLD}"
         self.assertEqual(choose(backlog(small=2, old=0), order=order).runner, SMALL)
@@ -190,6 +290,7 @@ class PreferenceOrder(unittest.TestCase):
         self.assertEqual(choose(backlog(small=13, old=0), order=order, max_queued="2").runner, OLD)
         self.assertEqual(choose(backlog(small=0, large=0), order=OLD).runner, OLD)
 
+    @_fork_case("PreferenceOrder")
     def test_runs_since_the_snapshot_spread_a_burst(self):
         # 12vcpu has 4 of its 5 machines free (1 running), 6vcpu 26 has 6
         # queued, macOS 15 is full with nothing queued: pushes after a sweep
@@ -202,6 +303,7 @@ class PreferenceOrder(unittest.TestCase):
         self.assertTrue(set(picks) <= {"L", "S", "O"})
         self.assertIn("replaying 4", choose(backlog(small=6), routed=4).reason)
 
+    @_fork_case("PreferenceOrder")
     def test_idle_slots_absorb_recent_runs(self):
         # 12vcpu 0 queued and 3 running: one run since the sweep takes one of
         # its two free machines, and this run the other. After two, it is full.
@@ -214,11 +316,13 @@ class PreferenceOrder(unittest.TestCase):
         self.assertEqual(pool.effective_queue({"queued": 0, "running": 2}, 10), 2)
         self.assertEqual(pool.effective_queue({"queued": 1, "running": 3}, 2), 3)
 
+    @_fork_case("PreferenceOrder")
     def test_only_runs_still_in_flight_are_replayed(self):
         runs = [{"id": 1, "status": "queued"}, {"id": 2, "status": "in_progress"},
                 {"id": 3, "status": "completed"}, {"id": 4, "status": "pending"}, {"id": 5, "status": "waiting"}]
         self.assertEqual(pool.count_in_flight(runs, exclude_run_id=2), 3)
 
+    @_fork_case("PreferenceOrder")
     def test_placed_runs_and_a_narrower_pick_for_e2e(self):
         # e2e_runner_pool.py reuses this rule: runs whose pool is known count
         # where they are, and the final pick may be limited to some pools
@@ -238,11 +342,13 @@ class PreferenceOrder(unittest.TestCase):
         reserved["pools"][SMALL]["reserved_queued"] = 1
         self.assertEqual(pool.decide(reserved, pool.Settings(), choose_from=(LARGE, SMALL), **args).runner, "")
 
+    @_fork_case("PreferenceOrder")
     def test_counting_errors_keep_the_default(self):
         choice = choose(backlog(), routed=RuntimeError("GET /actions/workflows/ci.yml/runs failed (500)"))
         self.assertEqual((choice.runner, choice.xcode_app), ("", ""))
         self.assertIn("500", choice.reason)
 
+    @_fork_case("PreferenceOrder")
     def test_macos_15_needs_an_xcode_pin(self):
         choice = choose(backlog(small=21, large=5, old=0), pins={})
         self.assertEqual(choice.runner, LARGE)  # shortest queue in rounds among the usable pools
@@ -251,9 +357,15 @@ class PreferenceOrder(unittest.TestCase):
 
 
 class FailSafe(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is FailSafe:
+            _ensure_fork_pool()
+
     def assert_default(self, choice):
         self.assertEqual((choice.runner, choice.xcode_app), ("", ""), choice.reason)
 
+    @_fork_case("FailSafe")
     def test_only_same_repository_pull_requests_move(self):
         self.assert_default(choose(backlog(), event="push"))
         self.assert_default(choose(backlog(), event="merge_group"))
@@ -261,6 +373,7 @@ class FailSafe(unittest.TestCase):
         self.assert_default(choose(backlog(), head=""))
         self.assert_default(choose(backlog(), head="someone/cmux", event="push"))
 
+    @_fork_case("FailSafe")
     def test_fork_heads_follow_the_settings_the_janitor_copied(self):
         # A fork run sees no repository variables: empty lane, no Xcode pins,
         # and whatever reached its env is ignored in favour of the snapshot.
@@ -280,6 +393,7 @@ class FailSafe(unittest.TestCase):
         self.assert_default(choose(no_settings, **fork))
         self.assert_default(choose(None, **fork))
 
+    @_fork_case("FailSafe")
     def test_fork_heads_only_use_ephemeral_pools(self):
         self.assertTrue(all(label.startswith(pool.EPHEMERAL_PREFIX) for label in pool.DEFAULT_ORDER))
         owned = "cmux-owned-mac-mini"
@@ -297,16 +411,19 @@ class FailSafe(unittest.TestCase):
             pool.POOLS.clear()
             pool.POOLS.update(original)
 
+    @_fork_case("FailSafe")
     def test_only_moves_off_the_6vcpu_macos_26_lane(self):
         self.assert_default(choose(backlog(), default=""))
         self.assert_default(choose(backlog(), default=OLD))
 
+    @_fork_case("FailSafe")
     def test_kill_switch_and_invalid_settings(self):
         self.assert_default(choose(backlog(), overflow="0"))
         for bad in ({"order": "warp-macos-26-arm64-12x"}, {"order": f"{LARGE},{LARGE}"},
                     {"max_queued": "-1"}, {"max_queued": "many"}):
             self.assert_default(choose(backlog(), **bad))
 
+    @_fork_case("FailSafe")
     def test_unknown_or_stale_snapshot(self):
         self.assert_default(choose(None))
         self.assert_default(choose({"pools": "nope"}))
@@ -315,6 +432,7 @@ class FailSafe(unittest.TestCase):
         self.assert_default(choose({**backlog(), "generated_at": "yesterday"}))
         self.assert_default(choose({**backlog(), "pools": {LARGE: {"queued": "x"}}}))
 
+    @_fork_case("FailSafe")
     def test_fetch_errors_keep_the_default(self):
         def boom():
             raise RuntimeError("GET /actions/artifacts failed (403)")
@@ -322,6 +440,7 @@ class FailSafe(unittest.TestCase):
         self.assert_default(choice)
         self.assertIn("403", choice.reason)
 
+    @_fork_case("FailSafe")
     def test_main_writes_outputs_and_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             snap_path = Path(tmp, "snap.json")
@@ -349,10 +468,16 @@ class FailSafe(unittest.TestCase):
 
 
 class TrustedArtifact(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TrustedArtifact:
+            _ensure_fork_pool()
+
     def artifact(self, **run):
         base = {"head_branch": "main", "repository_id": 1, "head_repository_id": 1}
         return {"expired": False, "workflow_run": {**base, **run}}
 
+    @_fork_case("TrustedArtifact")
     def test_only_main_of_this_repository(self):
         self.assertEqual(pool.SNAPSHOT_BRANCH, "main")
         self.assertTrue(pool.trusted_snapshot_artifact(self.artifact(), "main"))
@@ -364,6 +489,7 @@ class TrustedArtifact(unittest.TestCase):
         self.assertFalse(pool.trusted_snapshot_artifact({"expired": False}, "main"))
 
 
+    @_fork_case("TrustedArtifact")
     def test_newest_young_artifact_only(self):
         def at(minutes, **run):
             stamp = (NOW - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -451,6 +577,13 @@ BOTH_TOKENS = "${{ steps.route-token.outputs.token || steps.route-token-repo.out
 class OwnedPools(unittest.TestCase):
     """Owned Macs first when switched on, Blacksmith as overflow, never a queue."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is OwnedPools:
+            _ensure_fork_pool()
+
+
+    @_fork_case("OwnedPools")
     def test_root_demand_is_scoped_to_each_pool_gui_capacity(self):
         aws = "glaeda-aws-std-xcode-26.6"
         aws_root = pool.root_label(aws)
@@ -471,6 +604,7 @@ class OwnedPools(unittest.TestCase):
         )
         self.assertEqual(choice.runner, MINI)
 
+    @_fork_case("OwnedPools")
     def test_idle_runners_are_the_live_owned_capacity(self):
         def runner(labels, status="online", busy=False):
             return {"status": status, "busy": busy, "labels": [{"name": name} for name in labels]}
@@ -478,6 +612,7 @@ class OwnedPools(unittest.TestCase):
                    runner([MINI, "glaeda-root-std-xcode-26.6"]), runner([LIGHT]), runner(["cmux15"])]
         self.assertEqual(pool.live_owned_free(runners, (MINI, LIGHT)), {MINI: 2, LIGHT: 1})
 
+    @_fork_case("OwnedPools")
     def test_live_capacity_replaces_the_slot_count_and_snapshot_age(self):
         # The snapshot saw every mini busy and the slot variable gives none;
         # the runners say 3 are idle now.
@@ -494,6 +629,7 @@ class OwnedPools(unittest.TestCase):
                       default="", pins={})
         self.assertFalse(fork.runner.startswith("glaeda-"))
 
+    @_fork_case("OwnedPools")
     def test_live_capacity_charges_only_recent_runs_to_the_owned_pool(self):
         windows = []
 
@@ -510,6 +646,7 @@ class OwnedPools(unittest.TestCase):
         windows.clear()
         self.assertEqual(owned_choice(fleet(busy=0), live_owned={MINI: 5}, jobs=1, routed=routed).runner, MINI)
 
+    @_fork_case("OwnedPools")
     def test_main_reads_the_runners_only_with_the_route_token(self):
         fresh = fleet(busy=11)
         fresh["generated_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -540,6 +677,7 @@ class OwnedPools(unittest.TestCase):
             self.assertEqual(pool.main([], env), 0)
             self.assertIn("using the snapshot", stdout.getvalue())
 
+    @_fork_case("OwnedPools")
     def test_the_route_token_is_minted_for_same_repository_pull_requests_only(self):
         steps = _safe_load_yaml((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
         ids = [step.get("id") for step in steps]
@@ -601,6 +739,7 @@ class OwnedPools(unittest.TestCase):
     GROUP_RUNNERS = "/orgs/manaflow-ai/actions/runner-groups/23/runners?per_page=100&page=1"
     FLEET_GROUP_RUNNERS = "/orgs/manaflow-ai/actions/runner-groups/24/runners?per_page=100&page=1"
 
+    @_fork_case("OwnedPools")
     def test_runners_lists_the_org_glaeda_minis_group_beside_the_repository(self):
         # glaeda#1222 moved the minis to org runners in glaeda-minis, which the
         # repository endpoint does not list (run 36134461049: "0 of 32 owned
@@ -618,6 +757,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.live_owned_free(runners, (MINI,)), {MINI: 2})
         self.assertEqual(calls, [self.REPO_RUNNERS, self.GROUPS, self.GROUP_RUNNERS])
 
+    @_fork_case("OwnedPools")
     def test_runners_lists_the_approved_gcp_linux_group(self):
         # The canonical Linux fleet label is hosted in its own approved org
         # group, so the live admission picker can prove that it is registered
@@ -638,6 +778,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.live_owned_free(runners, ("cmux-fleet-linux-x64",)),
                          {"cmux-fleet-linux-x64": 1})
 
+    @_fork_case("OwnedPools")
     def test_org_only_census_keeps_repository_visibility_and_approved_groups(self):
         mini = {"id": 10, "status": "online", "busy": False, "labels": [{"name": MINI}]}
         client, calls = self.fake_api({
@@ -648,11 +789,13 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(client.runners(include_repository=False), [mini])
         self.assertEqual(calls, [self.GROUPS, self.GROUP_RUNNERS])
 
+    @_fork_case("OwnedPools")
     def test_org_only_census_still_requires_the_owned_group(self):
         client, _ = self.fake_api({self.GROUPS: {"runner_groups": []}})
         with self.assertRaisesRegex(RuntimeError, "no runner group glaeda-minis"):
             client.runners(include_repository=False)
 
+    @_fork_case("OwnedPools")
     def test_runners_fails_closed_when_approved_gcp_group_is_unreadable(self):
         client, _ = self.fake_api({
             self.REPO_RUNNERS: {"runners": []},
@@ -664,6 +807,7 @@ class OwnedPools(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "approved org runner group unreadable.*Self-hosted runners: read"):
             client.runners()
 
+    @_fork_case("OwnedPools")
     def test_runners_pages_through_a_full_group(self):
         page = [{"id": n, "status": "online", "busy": False, "labels": [{"name": MINI}]} for n in range(100)]
         second = self.GROUP_RUNNERS.replace("&page=1", "&page=2")
@@ -676,6 +820,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.live_owned_free(client.runners(), (MINI,)), {MINI: 101})
         self.assertEqual(calls[-1], second)
 
+    @_fork_case("OwnedPools")
     def test_runners_raises_when_the_org_group_is_unreadable(self):
         # Without the App's org permission the minis cannot be counted, so the
         # caller falls back to the snapshot instead of counting them all busy.
@@ -692,6 +837,7 @@ class OwnedPools(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no runner group glaeda-minis"):
             client.runners()
 
+    @_fork_case("OwnedPools")
     def test_attempt_2_picks_the_fleet_like_attempt_one_whoever_started_it(self):
         # The rescue re-runs a run stuck on a full std pool in full, and a
         # person re-runs after a code failure; either attempt 2 picks every
@@ -738,6 +884,8 @@ class OwnedPools(unittest.TestCase):
                 pool.main([], env)
                 values = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
             self.assertEqual(values["runner"], expected, (actor, attempt))
+
+    @_fork_case("OwnedPools")
     def test_label_follows_the_lane_xcode_pin(self):
         self.assertEqual(pool.owned_pools(PR_XCODE), (MINI, LIGHT))
         # Plain pools carry no Xcode version: the same labels for any pin.
@@ -746,6 +894,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.owned_pools(""), ())
         self.assertEqual(pool.owned_pools("/Applications/Xcode.app"), ())
 
+    @_fork_case("OwnedPools")
     def test_namespaced_pool_is_opt_in_through_the_explicit_order(self):
         aws = "glaeda-aws-std-xcode-26.6"
         self.assertEqual(pool.owned_pools(PR_XCODE), (MINI, LIGHT))
@@ -753,6 +902,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.owned_pools(PR_XCODE, f"{aws},glaeda-aws-light-xcode-26.3"),
                          (MINI, LIGHT, aws))
 
+    @_fork_case("OwnedPools")
     def test_namespaced_pool_order_is_accepted_and_default_stays_office_only(self):
         aws = "glaeda-aws-std-xcode-26.6"
         self.assertEqual(pool.settings("", aws, "", "1", PR_XCODE).order,
@@ -760,6 +910,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.settings("", "", "", "1", PR_XCODE).order,
                          (MINI, LIGHT, pool.LARGE_RUNNER, pool.DEFAULT_RUNNER, pool.MACOS_15_RUNNER))
 
+    @_fork_case("OwnedPools")
     def test_explicit_aws_pool_can_be_selected_with_its_own_capacity(self):
         aws = "glaeda-aws-std-xcode-26.6"
         snap = backlog(small=0, large=0, old=0)
@@ -768,6 +919,7 @@ class OwnedPools(unittest.TestCase):
                         owned_slots=json.dumps({aws: 5, pool.root_label(aws): 2}))
         self.assertEqual(choice.runner, aws)
 
+    @_fork_case("OwnedPools")
     def test_persistent_means_a_glaeda_pool_label(self):
         self.assertTrue(pool.persistent(MINI))
         self.assertTrue(pool.persistent("glaeda-light-xcode-26.6"))
@@ -778,12 +930,15 @@ class OwnedPools(unittest.TestCase):
         for label in (SMALL, "ubuntu-24.04", "glaeda-mini", "glaeda-class-std", ""):
             self.assertFalse(pool.persistent(label), label)
 
+    @_fork_case("OwnedPools")
     def test_off_by_default(self):
         self.assertEqual(owned_choice(fleet(small=0), owned="").runner, LARGE)
 
+    @_fork_case("OwnedPools")
     def test_order_naming_an_owned_pool_is_ignored_while_off(self):
         self.assertEqual(owned_choice(fleet(small=0), owned="", order=f"{MINI},{SMALL}").runner, SMALL)
 
+    @_fork_case("OwnedPools")
     def test_first_when_on_and_a_whole_run_fits(self):
         choice = owned_choice(fleet(busy=8))
         self.assertEqual((choice.runner, choice.xcode_app), (MINI, ""))
@@ -792,6 +947,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(choice.retry_runner, LARGE)
         self.assertEqual(owned_choice(fleet(), owned="").retry_runner, "")
 
+    @_fork_case("OwnedPools")
     def test_light_is_the_second_owned_pool(self):
         snap = fleet(busy=9)
         snap["pools"][LIGHT] = {"queued": 0, "running": 0}
@@ -801,6 +957,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(owned_choice(snap, owned_slots=json.dumps({MINI: 11, LIGHT: 2})).runner, LARGE)
         self.assertEqual(owned_choice(fleet(), owned_slots=both).runner, MINI)
 
+    @_fork_case("OwnedPools")
     def test_a_run_needs_a_machine_for_each_of_its_jobs(self):
         # 11 machines, 9 busy: one run's 3 jobs would not all start.
         self.assertEqual(owned_choice(fleet(busy=9)).runner, LARGE)
@@ -809,6 +966,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(owned_choice(fleet(), jobs=11).runner, MINI)
         self.assertEqual(owned_choice(fleet(busy=1), jobs=11).runner, LARGE)
 
+    @_fork_case("OwnedPools")
     def test_a_runs_peak_comes_from_its_routing(self):
         def jobs(**flags):
             base = dict(macos="true", full_suite="false", remote_daemon="false")
@@ -826,6 +984,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(jobs(macos="false", remote_daemon="true"), 1)
         self.assertEqual(jobs(macos="false"), 0)
 
+    @_fork_case("OwnedPools")
     def test_committed_peaks_count_jobs_not_created_yet(self):
         # Two machines busy, but the runs holding them declared 9 at their peak.
         snap = fleet(busy=2)
@@ -833,10 +992,12 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(owned_choice(snap).runner, LARGE)
         self.assertEqual(owned_choice(snap, jobs=2).runner, MINI)
 
+    @_fork_case("OwnedPools")
     def test_queued_jobs_take_machines_without_closing_the_pool(self):
         self.assertEqual(owned_choice(fleet(busy=5, queued=3)).runner, MINI)
         self.assertEqual(owned_choice(fleet(busy=5, queued=4)).runner, LARGE)
 
+    @_fork_case("OwnedPools")
     def test_replayed_runs_are_charged_a_compile_only_peak(self):
         # A run created since the snapshot has an unknown peak: any that could
         # have taken the pool is assumed to, and charged REPLAYED_RUN_JOBS (2):
@@ -849,6 +1010,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(owned_choice(fleet(), routed=4, jobs=4).runner, LARGE)
         self.assertEqual(owned_choice(fleet(busy=10), routed=1).runner, LARGE)
 
+    @_fork_case("OwnedPools")
     def test_newer_runs_with_known_routes_are_charged_what_they_took(self):
         # 5 machines, 5 newer runs. Guessed, the first two replays would close
         # the pool (3 each); known, only the one on the minis counts, at its peak.
@@ -864,12 +1026,14 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(owned_choice(fleet(), machines=5, jobs=3,
                                       routed=pool.Routed(unknown=1, owned={MINI: 1})).runner, LARGE)
 
+    @_fork_case("OwnedPools")
     def test_runs_off_the_owned_pools_still_queue_on_blacksmith(self):
         snap = backlog(small=0, large=0)
         snap["pools"][LARGE]["running"] = pool.BLACKSMITH_CAPACITIES[LARGE] - 1
         self.assertEqual(choose(snap).runner, LARGE)
         self.assertEqual(choose(snap, routed=pool.Routed(ephemeral=1)).runner, SMALL)
 
+    @_fork_case("OwnedPools")
     def test_route_lookup_reads_markers_then_the_changes_job(self):
         same = {"head_repository": {"id": 5}, "repository": {"id": 5}, "event": "pull_request"}
         dispatch = {**same, "event": "workflow_dispatch", "head_branch": "main"}
@@ -928,11 +1092,13 @@ class OwnedPools(unittest.TestCase):
         # One unfiltered page per lookup: main's dispatches cost no extra request.
         runs_since.assert_called_with(pool.CI_WORKFLOW, "2026-09-24T00:00:00Z")
 
+    @_fork_case("OwnedPools")
     def test_marker_step_and_routing_job_names_match_ci_yml(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         self.assertIn(f"      - name: {pool.MARKER_STEP}\n", workflow)
         self.assertIn(f"\n  {pool.ROUTING_JOB}:\n", workflow)
 
+    @_fork_case("OwnedPools")
     def test_route_lookups_stop_at_the_cap(self):
         same = {"head_repository": {"id": 5}, "repository": {"id": 5}, "run_attempt": 1, "status": "queued",
                 "event": "pull_request"}
@@ -944,15 +1110,18 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(routed, pool.Routed(unknown=len(runs)))
         self.assertEqual(get.call_count, 2 * pool.ROUTE_LOOKUPS)
 
+    @_fork_case("OwnedPools")
     def test_stale_snapshot_or_no_slots_skips_the_pool(self):
         self.assertNotEqual(owned_choice(fleet(age=pool.MAX_SNAPSHOT_MINUTES + 1)).runner, MINI)
         self.assertEqual(owned_choice(fleet(age=40)).runner, MINI)
         self.assertEqual(owned_choice(fleet(), owned_slots="").runner, LARGE)
         self.assertEqual(owned_choice(fleet(), machines=0).runner, LARGE)
 
+    @_fork_case("OwnedPools")
     def test_a_pool_the_janitor_saw_no_job_on_is_idle(self):
         self.assertEqual(owned_choice(backlog()).runner, MINI)
 
+    @_fork_case("OwnedPools")
     def test_bad_slot_entries_are_named(self):
         problems = pool.slot_problems('{"%s": 11, "glaeda-std-xcode-26.6x": 2, "%s": "3", "%s": 11.0}'
                                       % (MINI, LIGHT, "glaeda-xl-xcode-26.6"))
@@ -966,6 +1135,7 @@ class OwnedPools(unittest.TestCase):
         self.assertIn("not JSON", pool.slot_problems("nope")[0])
         self.assertIn("not a JSON object", pool.slot_problems("[1]")[0])
 
+    @_fork_case("OwnedPools")
     def test_namespaced_aws_pool_labels_are_valid_and_keep_role_family(self):
         aws = "glaeda-aws-std-xcode-26.3"
         root = "glaeda-aws-root-std-xcode-26.3"
@@ -975,6 +1145,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.side_label(aws), side)
         self.assertEqual(pool.pool_label(root), aws)
 
+    @_fork_case("OwnedPools")
     def test_namespaced_role_labels_are_not_pools_or_pool_inputs(self):
         aws = "glaeda-aws-std-xcode-26.3"
         root = "glaeda-aws-root-std-xcode-26.3"
@@ -983,6 +1154,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual((pool.root_label(root), pool.side_label(side), pool.gui_label(gui)), ("", "", ""))
         self.assertIn("names side runners", pool.slot_problems(json.dumps({aws: 8, side: 2}))[0])
 
+    @_fork_case("OwnedPools")
     def test_main_flags_bad_slots_only_on_same_repo_prs_while_owned_pools_are_on(self):
         cases = (("1", "pull_request", "manaflow-ai/cmux", True), ("", "pull_request", "manaflow-ai/cmux", False),
                  ("1", "push", "", False), ("1", "pull_request", "someone/cmux", False))
@@ -1000,6 +1172,7 @@ class OwnedPools(unittest.TestCase):
                 self.assertEqual("::error title=CI_OWNED_POOL_SLOTS::" in stdout.getvalue(), flagged, case)
                 self.assertEqual("**Error:**" in Path(tmp, "summary").read_text(), flagged, case)
 
+    @_fork_case("OwnedPools")
     def test_slots_take_a_bare_count_or_a_class_for_the_lane_pin(self):
         pin = "/Applications/Xcode_26.6.app"
         for raw in ("40", " 40\n", '{"std": 40}'):
@@ -1017,6 +1190,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.slots("true", pin), {})
         self.assertEqual(owned_choice(fleet(), owned_slots="40").runner, MINI)
 
+    @_fork_case("OwnedPools")
     def test_slot_problems_name_a_pin_no_slot_label_matches(self):
         # 2026-11-28: the pin moved to 27.2 while every slot still named 26.6, so nothing routed.
         raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
@@ -1027,6 +1201,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-ios-sim": 36}), "/Applications/Xcode_27.2.app"), [])
 
+    @_fork_case("OwnedPools")
     def test_slot_problems_name_a_pin_with_no_gui_or_session_slot(self):
         # cmux-next-media.yml run 46409970234 (2026-11-30): one plain 27.2 slot kept the 27.2 pin routable,
         # but every gui label named 26.6, so the media tour had no runner on the pin.
@@ -1047,6 +1222,7 @@ class OwnedPools(unittest.TestCase):
         # Slots with no gui or session label say nothing about those roles.
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-std-xcode-27.2": 4}), "/Applications/Xcode_27.2.app"), [])
 
+    @_fork_case("OwnedPools")
     def test_routable_xcode_keeps_the_pin_when_no_pool_names_it(self):
         # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0. Rewriting the pin
         # to the slots' 26.6 let a job that asked for 27.2 build with 26.6, so the pin stays and the drift is named.
@@ -1076,26 +1252,31 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(routed, "/Applications/Xcode_27.0.app")
         self.assertIn("only for Xcode 26.6, 27.2", drift)
 
+    @_fork_case("OwnedPools")
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
                                     ' "glaeda-light-xcode-26.6": true}' % MINI), {MINI: 11})
         for raw in ("", "nope", "[1]", '{"%s": "3"}' % MINI):
             self.assertEqual(pool.slots(raw), {}, raw)
 
+    @_fork_case("OwnedPools")
     def test_full_owned_only_order_keeps_todays_route(self):
         choice = owned_choice(fleet(busy=9), order=MINI)
         self.assertEqual(choice.runner, "")
         self.assertIn("busy", choice.reason)
 
+    @_fork_case("OwnedPools")
     def test_a_stale_xcode_label_in_the_order_is_dropped_and_reported(self):
         choice = owned_choice(fleet(small=0), order=f"glaeda-std-xcode-26.3,{SMALL}")
         self.assertEqual(choice.runner, SMALL)
         self.assertIn("dropped glaeda-std-xcode-26.3 (not the lane's Xcode pin)", choice.reason)
 
+    @_fork_case("OwnedPools")
     def test_fork_never_takes_an_owned_pool(self):
         settings = dict(FORK_SETTINGS, order=f"{MINI},{SMALL}")
         self.assertEqual(owned_choice(fleet(small=0, settings=settings), head="someone/cmux").runner, SMALL)
 
+    @_fork_case("OwnedPools")
     def test_a_host_fault_retry_past_attempt_two_skips_the_owned_pool(self):
         # github-actions[bot]'s attempt 3 is the rescue moving a job stuck or refused on attempt 2
         # (pool.host_fault_retry()); its attempt 2 picks like attempt 1.
@@ -1104,6 +1285,7 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(choice.runner, LARGE)
         self.assertTrue(choice.reason.startswith("retry attempt 3; "), choice.reason)
 
+    @_fork_case("OwnedPools")
     def test_a_code_failure_retry_picks_like_attempt_one_without_queueing(self):
         # Anyone else's full re-run follows a code failure: the fleet when it has room now.
         for attempt in (2, 3):
@@ -1114,11 +1296,13 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(owned_choice(fleet(busy=11), attempt=2, actor="teamleaderleo", queue_rounds="").runner,
                          LARGE)
 
+    @_fork_case("OwnedPools")
     def test_retry_with_only_owned_pools_keeps_todays_route(self):
         choice = owned_choice(fleet(), order=MINI, attempt=3, actor=pool.RESCUE_ACTOR)
         self.assertEqual((choice.runner, choice.xcode_app), ("", ""))
         self.assertIn("no ephemeral pool", choice.reason)
 
+    @_fork_case("OwnedPools")
     def test_retry_on_blacksmith_only_changes_nothing(self):
         self.assertEqual(choose(backlog(), attempt=3).runner, choose(backlog()).runner)
 
@@ -1139,6 +1323,7 @@ class OwnedPools(unittest.TestCase):
                 pool.main(["--snapshot", str(snapshot)], env)
             return dict(line.split("=", 1) for line in out.read_text().splitlines())
 
+    @_fork_case("OwnedPools")
     def test_main_reports_a_persistent_choice(self):
         first = self.output(1)
         self.assertEqual((first["runner"], first["persistent"], first["retry_runner"]), (MINI, "true", LARGE))
@@ -1166,6 +1351,13 @@ FULL = dict(full_suite="true", remote_daemon="true")
 class PerJobPlacement(unittest.TestCase):
     """CI_PR_POOL_OWNED_SPLIT: free owned machines take the jobs that fit, Blacksmith the rest."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is PerJobPlacement:
+            _ensure_fork_pool()
+
+
+    @_fork_case("PerJobPlacement")
     def test_the_plan_names_each_job(self):
         plan = routing(**FULL)
         self.assertTrue(plan.admission)
@@ -1180,6 +1372,7 @@ class PerJobPlacement(unittest.TestCase):
         idle = routing(macos="false")
         self.assertEqual((idle.admission, idle.after, idle.side), (False, (), ()))
 
+    @_fork_case("PerJobPlacement")
     def test_the_package_lane_is_a_side_lane_only_without_the_release_helper(self):
         # A package change under the compile-only policy: no helper build.
         routed = routing(macos="false", swift_packages="true", release_build="true")
@@ -1203,6 +1396,7 @@ class PerJobPlacement(unittest.TestCase):
         self.assertFalse(pool.package_lane_owned(full=False, full_suite="false", swift_packages="false",
                                                  release_build="false"))
 
+    @_fork_case("PerJobPlacement")
     def test_main_places_the_package_lane(self):
         out = self.output(busy=0, RUN_MACOS="false", RUN_SWIFT_PACKAGES="true", RUN_RELEASE_BUILD="true")
         self.assertEqual((out["runner"], out["owned_jobs"], out["jobs"]), (MINI, " swift-package ", "1"))
@@ -1210,6 +1404,7 @@ class PerJobPlacement(unittest.TestCase):
                            RUN_RELEASE_BUILD="true")
         self.assertNotIn(" swift-package ", full["owned_jobs"])
 
+    @_fork_case("PerJobPlacement")
     def test_admission_then_light_jobs(self):
         plan = routing(**FULL)
         self.assertEqual(pool.place(plan, 0), ((), 0))
@@ -1222,6 +1417,7 @@ class PerJobPlacement(unittest.TestCase):
         # A run without admission places its side lanes alone.
         self.assertEqual(pool.place(routing(macos="false", remote_daemon="true"), 1), (("remote-daemon",), 1))
 
+    @_fork_case("PerJobPlacement")
     def test_split_takes_the_free_machines_instead_of_overflowing(self):
         # 11 machines, 9 busy: a 3-machine run does not fit whole.
         self.assertEqual(owned_choice(fleet(busy=9)).runner, LARGE)
@@ -1235,6 +1431,7 @@ class PerJobPlacement(unittest.TestCase):
         # No machine free at all: Blacksmith, as before.
         self.assertEqual(owned_choice(fleet(busy=11), split="1").runner, LARGE)
 
+    @_fork_case("PerJobPlacement")
     def test_split_prefers_a_pool_the_whole_run_fits(self):
         snap = fleet(busy=9)
         snap["pools"][LIGHT] = {"queued": 0, "running": 0}
@@ -1249,6 +1446,7 @@ class PerJobPlacement(unittest.TestCase):
         snap["pools"][MINI]["running"] = 11
         self.assertEqual(owned_choice(snap, owned_slots=both, split="1", jobs=4).runner, LIGHT)
 
+    @_fork_case("PerJobPlacement")
     def test_root_room_counts_only_for_a_run_with_root_jobs(self):
         def counts(capacity, running):
             return {"capacity": capacity, "running": running, "queued": 0}
@@ -1265,12 +1463,14 @@ class PerJobPlacement(unittest.TestCase):
                            roots=roots, root_jobs=1)
         self.assertEqual((choice.label, choice.how), (LIGHT, "owned"))
 
+    @_fork_case("PerJobPlacement")
     def test_invalid_full_label_slots_are_not_replaced_by_the_class(self):
         pin = "/Applications/Xcode_26.6.app"
         raw = '{"std": 40, "%s": 0}' % MINI
         self.assertEqual(pool.slots(raw, pin), {})
         self.assertTrue(any("positive whole number" in problem for problem in pool.slot_problems(raw, pin)))
 
+    @_fork_case("PerJobPlacement")
     def test_split_is_off_unless_1(self):
         for value in ("", "0", "true"):
             self.assertEqual(owned_choice(fleet(busy=9), split=value).runner, LARGE, value)
@@ -1293,6 +1493,7 @@ class PerJobPlacement(unittest.TestCase):
                 pool.main(["--snapshot", str(snapshot)], env)
             return dict(line.split("=", 1) for line in out.read_text().splitlines())
 
+    @_fork_case("PerJobPlacement")
     def test_main_names_the_owned_jobs_and_marks_their_peak(self):
         full = {"RUN_FULL_SUITE": "true", "RUN_REMOTE_DAEMON": "true"}
         whole = self.output(busy=9, **full)
@@ -1320,6 +1521,13 @@ GUI_CONSOLE = getattr(pool, "MAC_GUI_CONSOLE", GUI_MINI) if PLAIN else GUI_MINI
 class QueueBehindBusyRunners(unittest.TestCase):
     """CI_PR_POOL_QUEUE_ROUNDS > 0: least expected wait from the load that exists now; nothing reserved."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is QueueBehindBusyRunners:
+            _ensure_fork_pool()
+
+
+    @_fork_case("QueueBehindBusyRunners")
     def test_rounds_setting(self):
         self.assertEqual(pool.settings("", "", "", queue_rounds="").queue_rounds, pool.DEFAULT_QUEUE_ROUNDS)
         self.assertEqual(pool.DEFAULT_QUEUE_ROUNDS, 1)
@@ -1335,6 +1543,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertEqual(pool.settings("", "", "").queue_rounds, 0)
         self.assertEqual(e2e_pool.settings("", "").queue_rounds, 0)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_expected_wait_is_queue_rounds_times_job_minutes(self):
         snap = backlog(small=11, large=4, old=0)
         snap["pools"][LARGE]["running"] = 5
@@ -1345,6 +1554,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         # macOS 15 is full (1 queued: a tenth of a round), and has no seed: a round more.
         self.assertEqual(pool.expected_wait(OLD, pool.pool(snap, OLD), 1), 11)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_12vcpu_or_6vcpu_by_expected_wait(self):
         # 12vcpu runs 5 with 8 queued (9 min); 6vcpu 10 with 12 queued (13 min).
         snap = backlog(small=12, large=8, old=30)
@@ -1361,6 +1571,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         idle = backlog(small=0, large=0, old=0)
         self.assertEqual(choose(idle, queue_rounds="").runner, LARGE)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_a_seeded_queue_before_a_cold_free_machine(self):
         # macOS 15 costs COLD_ROUNDS more, so 6vcpu 26's 4-minute queue beats it.
         snap = backlog(small=3, large=18, old=0)
@@ -1371,6 +1582,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         snap["pools"][SMALL]["queued"] = 10
         self.assertEqual(choose(snap, queue_rounds="").runner, OLD)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_a_busy_fleet_queues_within_its_rounds_whatever_blacksmiths_wait(self):
         # Every mini busy; this run's 3 jobs would wait 9 minutes on 12vcpu, 25 on 6vcpu.
         busy = fleet(busy=11, small=21, large=6, old=4)
@@ -1395,6 +1607,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertEqual(owned_choice(jammed, queue_rounds="").runner, LARGE)
         self.assertEqual(owned_choice(jammed, queue_rounds="2").runner, MINI)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_a_pool_the_run_starts_on_now_beats_an_earlier_one_it_queues_on(self):
         # Run 36318303703 (2026-09-27): std fit only by its root queue places
         # (0 of 17 root runners free) while light sat idle, so light never ran.
@@ -1415,6 +1628,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         roots[MINI], roots[LIGHT] = counts(19, 19), counts(2, 2)
         self.assertEqual(picked(queue_rounds=2).label, MINI)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_a_replayed_run_takes_light_as_the_run_itself_did(self):
         # The replay needs a root runner too: std's idle side runners alone
         # would charge a newer run to std while it took light, and the next
@@ -1431,6 +1645,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         second = owned_choice(snap, owned_slots=slots, root_jobs=1, queue_rounds="2", routed=1)
         self.assertEqual(second.runner, MINI)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_nothing_is_reserved_so_a_later_run_takes_idle_machines(self):
         # Run A took 3 of 11 minis for a run that peaks at 11; its later jobs
         # do not exist yet. Run B finds 8 idle minis and takes them: A's later
@@ -1441,6 +1656,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertEqual((choice.runner, choice.owned_budget), (MINI, 8))
         self.assertIn("8 of 11 owned machines free", choice.reason)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_root_runners_by_the_same_wait(self):
         # Run 36101290548 (2026-09-25): 36 std runners, 14 root, "-4 of 14 root
         # runners free" from commitments (11) and newer runs' peaks (7). The kill
@@ -1472,6 +1688,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertEqual(owned_choice(snap, machines=36, owned_slots=slots, jobs=2, root_jobs=2,
                                       queue_rounds="0").runner, LARGE)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_back_to_back_runs_keep_the_owned_queue_bounded(self):
         # 12 minis, rounds 1, Blacksmith jammed: full suites (peak 11) arrive one
         # after another, each seeing the earlier ones as young marker runs
@@ -1494,6 +1711,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
                 self.assertLessEqual(placed, limit, (rounds, young, runs))
             self.assertEqual(placed, limit, (rounds, young, runs))
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_a_marker_run_holds_its_admission_while_young_and_its_peak_after(self):
         self.assertEqual(pool.young_charge(11, 3), pool.REPLAYED_RUN_JOBS)
         self.assertEqual(pool.young_charge(2, 3), 2)
@@ -1510,6 +1728,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertEqual(routed.owned, {MINI: 22})
         self.assertEqual(routed.owned_now, {MINI: pool.REPLAYED_RUN_JOBS + 11})
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_a_replayed_run_takes_the_busy_fleet_within_the_rounds(self):
         # 11 minis busy with 6 queued; 12vcpu full (5 running) with a 1-minute
         # wait. The replayed run takes the minis however it is compared with
@@ -1527,6 +1746,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertIn("after replaying 1 newer run", owned_choice(snap, routed=1, queue_rounds="", jobs=4).reason)
         self.assertEqual(owned_choice(snap, routed=1, queue_rounds="", jobs=4).runner, LARGE)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_live_busy_fleet_queues_within_its_rounds(self):
         busy = fleet(busy=0, small=21, large=6, old=4)
         # Every runner busy, the API cannot see a queue: a round is 11 places.
@@ -1557,6 +1777,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         # Fleet first: a free Blacksmith machine does not beat a round's queue.
         self.assertEqual(owned_choice(fleet(busy=0), live_owned={MINI: 0}, queue_rounds="").runner, MINI)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_main_queues_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot = Path(tmp, "snap.json")
@@ -1575,6 +1796,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertEqual((outputs["runner"], outputs["owned_jobs"]), (MINI, " admission "))
         self.assertNotIn("queued", outputs)
 
+    @_fork_case("QueueBehindBusyRunners")
     def test_workflows_pass_the_variable(self):
         ci = _safe_load_yaml((WORKFLOWS / "ci.yml").read_text())
         step = next(step for step in ci["jobs"]["changes"]["steps"] if step.get("id") == "macos-pool")
@@ -1635,6 +1857,12 @@ UPSTREAM_ROUNDS_0 = (
 class KillSwitchMatchesUpstream(unittest.TestCase):
     """CI_PR_POOL_QUEUE_ROUNDS=0 is a true revert: the old accounting, committed and marker peaks included."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is KillSwitchMatchesUpstream:
+            _ensure_fork_pool()
+
+
     CODES = {"": "-", LARGE: "L", SMALL: "S", OLD: "O", MINI: "M", ROOT_MINI: "R"}
 
     @staticmethod
@@ -1657,6 +1885,7 @@ class KillSwitchMatchesUpstream(unittest.TestCase):
         return (f"{code[choice.runner]}{choice.owned_budget}{code[choice.root_runner]}{choice.root_budget}"
                 f"{code[choice.retry_runner]}")
 
+    @_fork_case("KillSwitchMatchesUpstream")
     def test_rounds_0_decides_as_upstream_main_did(self):
         cases = list(self.cases())
         # The kill switch still uses committed and marker peaks, while
@@ -1672,6 +1901,13 @@ class KillSwitchMatchesUpstream(unittest.TestCase):
 class RootRunners(unittest.TestCase):
     """glaeda's canonical-root jobs take the one root runner per mini, counted apart from the pool."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is RootRunners:
+            _ensure_fork_pool()
+
+
+    @_fork_case("RootRunners")
     def test_root_labels_are_owned_and_pair_with_their_pool(self):
         self.assertTrue(pool.persistent(ROOT_MINI))
         self.assertEqual((pool.root_label(MINI), pool.pool_label(ROOT_MINI)), (ROOT_MINI, MINI))
@@ -1679,6 +1915,7 @@ class RootRunners(unittest.TestCase):
         # The order never names a root label: it is dropped like any other.
         self.assertEqual(pool.owned_pools(PR_XCODE), (MINI, LIGHT))
 
+    @_fork_case("RootRunners")
     def test_slots_take_a_root_class_or_label(self):
         for raw in ('{"std": 40, "root-std": 10}', json.dumps({MINI: 40, ROOT_MINI: 10})):
             self.assertEqual(pool.slots(raw, PR_XCODE), {MINI: 40, ROOT_MINI: 10}, raw)
@@ -1688,6 +1925,7 @@ class RootRunners(unittest.TestCase):
         self.assertIn("more than the 4 machines", pool.slot_problems('{"std": 4, "root-std": 10}', PR_XCODE)[0])
         self.assertEqual(pool.slots('{"root-std": 10}', PR_XCODE), {})
 
+    @_fork_case("RootRunners")
     def test_place_holds_root_jobs_within_the_root_budget(self):
         plan = routing(**FULL)
         # Admission then cli-product-tests hold a root runner; the side lanes do not.
@@ -1698,6 +1936,7 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(pool.place(plan, 12, root_budget=0), (("remote-daemon",), 1))
         self.assertEqual(pool.place(plan, 12, root_budget=None), pool.place(plan, 12))
 
+    @_fork_case("RootRunners")
     def test_a_pool_fits_the_whole_run_only_with_its_root_runners_free(self):
         slots = json.dumps({MINI: 40, ROOT_MINI: 10})
         snap = fleet(busy=10)
@@ -1717,6 +1956,7 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(owned_choice(snap, owned_slots=slots, jobs=4, root_jobs=2,
                                       routed=pool.Routed(owned={MINI: 9})).runner, LARGE)
 
+    @_fork_case("RootRunners")
     def test_live_capacity_reads_idle_root_runners(self):
         slots = json.dumps({MINI: 40, ROOT_MINI: 10})
         runners = [{"status": "online", "busy": False, "labels": [{"name": MINI}, {"name": ROOT_MINI}]},
@@ -1732,6 +1972,7 @@ class RootRunners(unittest.TestCase):
                            jobs=3, root_jobs=1)
         self.assertEqual((off.runner, off.root_runner), (MINI, ""))
 
+    @_fork_case("RootRunners")
     def test_side_lanes_take_the_side_label_beside_a_root_count(self):
         self.assertTrue(pool.persistent(SIDE_MINI))
         self.assertEqual((pool.side_label(MINI), pool.pool_label(SIDE_MINI)), (SIDE_MINI, MINI))
@@ -1753,6 +1994,7 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(pool.side_runner(pool.Choice(MINI, PR_XCODE, "", LARGE, 5), {MINI: 36}), "")
         self.assertEqual(pool.side_runner(pool.Choice(LARGE, "", ""), {MINI: 36, ROOT_MINI: 16}), "")
 
+    @_fork_case("RootRunners")
     def test_live_routing_records_missing_side_label(self):
         runners = [{"status": "online", "busy": False,
                      "labels": [{"name": MINI}, {"name": ROOT_MINI}]}]
@@ -1762,6 +2004,7 @@ class RootRunners(unittest.TestCase):
         # A plain pool's side label is the pool's own, so it is never missing while the pool is online.
         self.assertEqual(routed[SIDE_MINI], 1 if PLAIN else 0)
 
+    @_fork_case("RootRunners")
     def test_gui_jobs_take_the_gui_label_beside_a_root_and_gui_count(self):
         gui = GUI_CONSOLE
         self.assertTrue(PLAIN or pool.persistent(gui))
@@ -1780,6 +2023,7 @@ class RootRunners(unittest.TestCase):
         self.assertIn("10 gui runners, more than the 4 machines",
                       pool.slot_problems('{"std": 4, "gui-std": 10}', PR_XCODE)[0])
 
+    @_fork_case("RootRunners")
     def test_the_session_label_is_an_owned_role_label_beside_the_gui_label(self):
         # glaeda#1530: a mini's console gui runner and its extra session runners carry
         # glaeda-session-<class>-xcode-<version>. Jobs that need a logged-in session but not the
@@ -1796,6 +2040,7 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(pool.slots('{"std": 4, "session-std": 8}', PR_XCODE)[session], 8)
         self.assertEqual(pool.slot_problems('{"std": 4, "session-std": 8}', PR_XCODE), [])
 
+    @_fork_case("RootRunners")
     def test_no_root_count_keeps_the_pool_label(self):
         choice = owned_choice(fleet(busy=0), jobs=4, root_jobs=2)
         self.assertEqual((choice.runner, choice.root_runner), (MINI, ""))
@@ -1806,6 +2051,7 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(fork.root_runner, "")
         self.assertEqual(owned_choice(fleet(busy=40), owned_slots=slots, root_jobs=1).root_runner, "")
 
+    @_fork_case("RootRunners")
     def test_gui_runners_take_the_gui_jobs_off_the_root_budget(self):
         plan = pool.run_plan(macos="true", full_suite="true", remote_daemon="true")
         keys = ("admission", *plan.after)
@@ -1818,6 +2064,7 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(pool.place(plan, 20, root_budget=0), (("remote-daemon",), 1))
         self.assertLessEqual(set(keys), set(pool.place(plan, 20, root_budget=1, gui_runners=True)[0]))
 
+    @_fork_case("RootRunners")
     def test_main_writes_the_root_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot = Path(tmp, "snap.json")
@@ -1845,6 +2092,7 @@ class RootRunners(unittest.TestCase):
         # Three owned jobs on two machines: cli-product-tests after admission reuses its machine.
         self.assertEqual(outputs["placed"], "3")
 
+    @_fork_case("RootRunners")
     def test_e2e_takes_the_root_label(self):
         snap = fleet(busy=0)
         load = e2e_pool.PoolLoad(snap)
@@ -1880,6 +2128,13 @@ def warm(*runner_ids, keys=(KEY,)):
 class WarmAffinity(unittest.TestCase):
     """Compile admission goes to the idle root runner the snapshot calls warm for its merge base."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is WarmAffinity:
+            _ensure_fork_pool()
+
+
+    @_fork_case("WarmAffinity")
     def test_warm_key_takes_twelve_hex_digits(self):
         self.assertEqual(pool.warm_key(MERGE_BASE), KEY)
         self.assertEqual(pool.warm_key(MERGE_BASE.upper()), KEY)
@@ -1890,6 +2145,7 @@ class WarmAffinity(unittest.TestCase):
         self.assertEqual((pool.pr_warm_key("14696"), pool.pr_warm_key(""), pool.pr_warm_key(None)),
                          ("pr-14696", "", ""))
 
+    @_fork_case("WarmAffinity")
     def test_a_merge_base_match_beats_a_pull_request_match(self):
         pr_warm = {"through": 9, "runners": {
             "cmux1-glaeda": {"keys": ["ffffffffffff", "pr-7"], "at": "2026-09-25T00:00:00Z"},
@@ -1904,10 +2160,12 @@ class WarmAffinity(unittest.TestCase):
         self.assertEqual(pick(runners, ROOT_MINI, "e" * 40, pr_warm, "9"), "")
         self.assertEqual(pick(runners, ROOT_MINI, "e" * 40, pr_warm, None), "")
 
+    @_fork_case("WarmAffinity")
     def test_runner_label_matches_glaedas(self):
         self.assertEqual(pool.runner_label("cmux7s-glaeda-1"), "glaeda-runner-cmux7s-glaeda-1")
         self.assertEqual(pool.runner_label("Mini 6_A"), "glaeda-runner-mini-6_a")
 
+    @_fork_case("WarmAffinity")
     def test_only_an_idle_warm_root_runner_with_its_own_label_is_picked(self):
         own = "glaeda-runner-cmux1-glaeda"
         expected = json.dumps([ROOT_MINI, own], separators=(",", ":"))
@@ -1964,6 +2222,7 @@ class WarmAffinity(unittest.TestCase):
             values["summary"] = summary.read_text()
         return values
 
+    @_fork_case("WarmAffinity")
     def test_side_lanes_take_the_light_side_runners_when_enough_are_idle(self):
         light_side, light_root = pool.side_label(LIGHT), pool.root_label(LIGHT)
         slots = '{"std": 40, "root-std": 10, "light": 4, "root-light": 2}'
@@ -1999,6 +2258,7 @@ class WarmAffinity(unittest.TestCase):
         # A retry attempt keeps its own route.
         self.assertEqual(self.outputs(std + idle, slots=slots, attempt="2", extra=lanes)["light_side_jobs"], "")
 
+    @_fork_case("WarmAffinity")
     def test_explicit_aws_order_uses_aws_light_side_runners(self):
         aws_light = "glaeda-aws-light-xcode-26.6"
         aws_side = pool.side_label(aws_light)
@@ -2010,6 +2270,7 @@ class WarmAffinity(unittest.TestCase):
             (aws_side, ("claude-wrapper",)),
         )
 
+    @_fork_case("WarmAffinity")
     def test_release_build_stays_with_the_picked_pool(self):
         # The universal Release compile never takes the light side runners ahead of the pick; the lanes
         # before it still do, and it takes the picked pool's side label.
@@ -2029,6 +2290,7 @@ class WarmAffinity(unittest.TestCase):
         self.assertEqual(values["runner"], LIGHT)
         self.assertNotIn(" release-build ", values["owned_jobs"])
 
+    @_fork_case("WarmAffinity")
     def test_light_side_lanes_on_the_light_pick_count_in_its_peak(self):
         # The janitor takes the side lanes off the marker's peak for the root share, so the peak holds them.
         light_side, light_root = pool.side_label(LIGHT), pool.root_label(LIGHT)
@@ -2039,6 +2301,7 @@ class WarmAffinity(unittest.TestCase):
                                                         "POOL_ORDER": LIGHT})
         self.assertEqual((values["runner"], values["light_side_runner"], values["jobs"]), (LIGHT, light_side, "3"))
 
+    @_fork_case("WarmAffinity")
     def test_side_lanes_alone_on_the_light_side_runners_hold_no_std_machine(self):
         # Nothing left for std once the side lanes take the light side runners: a full std still takes the run.
         light_side = pool.side_label(LIGHT)
@@ -2055,6 +2318,7 @@ class WarmAffinity(unittest.TestCase):
         artifact = {"name": "macos-pool-persistent-7-1-0p2-" + MINI}
         self.assertEqual(pool.run_marker([artifact], {"id": 7, "run_attempt": 1}), (MINI, 0))
 
+    @_fork_case("WarmAffinity")
     def test_main_names_the_warm_runner_for_admission(self):
         own = "glaeda-runner-cmux2-glaeda"
         runners = [live_runner(1, MINI, ROOT_MINI), live_runner(2, MINI, ROOT_MINI), live_runner(3, MINI)]
@@ -2084,6 +2348,7 @@ class WarmAffinity(unittest.TestCase):
             values = self.outputs(runners, owned_warm=off)
             self.assertEqual((values["admission_runner"], values["admission_warm"]), ("", ""), off)
 
+    @_fork_case("WarmAffinity")
     def test_main_waits_for_a_busy_warm_runner_when_it_costs_less(self):
         # cmux2 is warm and a minute from done (its admission ran 400 of a 420 s p50): 60 + 100 s
         # beats the idle cmux1's 400 s cold compile, within the one queue round's wait limit.
@@ -2098,6 +2363,7 @@ class WarmAffinity(unittest.TestCase):
         running["cmux2-glaeda"]["started_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.assertEqual(self.outputs(runners, running=running)["admission_runner"], "")
 
+    @_fork_case("WarmAffinity")
     def test_main_hands_admission_placement_the_pull_request_tier_too(self):
         state = {"through": 9, "runners": {
             "cmux1-glaeda": {"keys": ["ffffffffffff", "pr-7"], "at": "2026-09-25T00:00:00Z"},
@@ -2111,6 +2377,7 @@ class WarmAffinity(unittest.TestCase):
         self.assertEqual(json.loads(values["admission_warm"]), [["cmux1-glaeda"]])
         self.assertEqual(json.loads(values["admission_runner"])[1], "glaeda-runner-cmux1-glaeda")
 
+    @_fork_case("WarmAffinity")
     def test_distance_routing_pins_the_nearest_kept_build_on_any_mini(self):
         # No runner holds this run's merge base exactly. cmux2's root 1 sits two app Swift files behind it
         # (near, 140 s); cmux1's only root is 40 behind (far, 266.5 s). GitHub's pick of the two costs
@@ -2138,6 +2405,7 @@ class WarmAffinity(unittest.TestCase):
         self.assertEqual(values["admission_runner"], "")
         self.assertEqual(json.loads(values["admission_route"])["mode"], "key")
 
+    @_fork_case("WarmAffinity")
     def test_attempt_two_gets_no_pin(self):
         # Attempt 2 may take an owned pool again; admission is never pinned by the picker there.
         runners = [live_runner(1, MINI, ROOT_MINI), live_runner(2, MINI, ROOT_MINI), live_runner(3, MINI)]
@@ -2162,6 +2430,13 @@ def spread(runners, *, hot=(), seed=""):
 class OwnedLabelClassifier(unittest.TestCase):
     """One classifier says owned or hosted for every picker, in either label vocabulary (no hand-rolled prefix checks)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is OwnedLabelClassifier:
+            _ensure_fork_pool()
+
+
+    @_fork_case("OwnedLabelClassifier")
     def test_an_owned_label_is_owned_not_hosted_for_ios_side_and_e2e(self):
         for label in (MINI, LIGHT, ROOT_MINI, GUI_MINI, "mac-std", "mac-light", "mac-root-std", "mac-gui",
                       "mac-ios-sim", "glaeda-std-xcode-26.6", "glaeda-aws-std-xcode-26.6", "cmux-mac"):
@@ -2174,6 +2449,7 @@ class OwnedLabelClassifier(unittest.TestCase):
         for label in ("blacksmith-6vcpu-macos-26", "macos-26"):
             self.assertTrue(ios_pool.hosted_macos(label), label)
 
+    @_fork_case("OwnedLabelClassifier")
     def test_a_plain_pool_is_a_persistent_side_label_and_a_role_label_is_not(self):
         self.assertTrue(pool.persistent("mac-std") and pool.is_side_label("mac-std"))
         self.assertTrue(pool.persistent("mac-light") and pool.is_side_label("mac-light"))
@@ -2185,6 +2461,7 @@ class OwnedLabelClassifier(unittest.TestCase):
         self.assertTrue(pool.is_aws_label("glaeda-aws-std-xcode-26.6"))
         self.assertFalse(pool.is_aws_label("mac-std"))
 
+    @_fork_case("OwnedLabelClassifier")
     def test_ios_pool_slots_drop_role_labels_in_either_vocabulary(self):
         slots = json.dumps({MINI: 40, ROOT_MINI: 10, GUI_MINI: 5})
         self.assertEqual(ios_pool.pool_slots(slots, PR_XCODE), {MINI: 40})
@@ -2193,6 +2470,13 @@ class OwnedLabelClassifier(unittest.TestCase):
 class SpreadFirstAdmission(unittest.TestCase):
     """Compile admission goes to an idle root runner on a mini with no root job running."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is SpreadFirstAdmission:
+            _ensure_fork_pool()
+
+
+    @_fork_case("SpreadFirstAdmission")
     def test_runner_member_strips_the_glaeda_suffix(self):
         self.assertEqual(pool.runner_member("cmux7s-glaeda"), "cmux7s")
         self.assertEqual(pool.runner_member("cmux7s-glaeda-2"), "cmux7s")
@@ -2200,6 +2484,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         for name in ("", "blacksmith-6vcpu-macos-26", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
             self.assertEqual(pool.runner_member(name), "", name)
 
+    @_fork_case("SpreadFirstAdmission")
     def test_spreads_to_an_empty_mini(self):
         # mini-a compiles on its first root runner; its second is idle but shares the cores.
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI, busy=True), mini_runner("mini-a", 1, MINI, ROOT_MINI),
@@ -2220,6 +2505,7 @@ class SpreadFirstAdmission(unittest.TestCase):
                    mini_runner("mini-a", 0, MINI, ROOT_MINI)]
         self.assertEqual(spread(offline)[0], "glaeda-runner-mini-a-glaeda")
 
+    @_fork_case("SpreadFirstAdmission")
     def test_the_seed_picks_a_mini_first(self):
         # mini-a has four idle root runners, mini-b one: each mini is about equally likely.
         runners = ([mini_runner("mini-a", k, MINI, ROOT_MINI) for k in range(4)]
@@ -2235,6 +2521,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(spread(six, seed="1234"), spread(six, seed="1234"))
         self.assertEqual(spread(six)[0], "glaeda-runner-mini-a-glaeda")
 
+    @_fork_case("SpreadFirstAdmission")
     def test_keeps_the_warm_runner_when_its_mini_is_empty(self):
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI), mini_runner("mini-b", 0, MINI, ROOT_MINI),
                    mini_runner("mini-b", 1, MINI, ROOT_MINI)]
@@ -2242,11 +2529,13 @@ class SpreadFirstAdmission(unittest.TestCase):
             self.assertEqual(spread(runners, hot={"mini-b-glaeda-1"}, seed=seed),
                              ("glaeda-runner-mini-b-glaeda-1", True), seed)
 
+    @_fork_case("SpreadFirstAdmission")
     def test_spreads_away_from_a_warm_runner_whose_mini_is_busy(self):
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI, busy=True), mini_runner("mini-a", 1, MINI, ROOT_MINI),
                    mini_runner("mini-b", 0, MINI, ROOT_MINI)]
         self.assertEqual(spread(runners, hot={"mini-a-glaeda-1"}), ("glaeda-runner-mini-b-glaeda", False))
 
+    @_fork_case("SpreadFirstAdmission")
     def test_finds_nothing_when_every_mini_runs_a_root_job(self):
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI, busy=True), mini_runner("mini-a", 1, MINI, ROOT_MINI),
                    mini_runner("mini-b", 0, MINI, ROOT_MINI, busy=True), mini_runner("mini-b", 1, MINI, ROOT_MINI)]
@@ -2256,6 +2545,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(pool.spread_admission_runner(runners, MINI), ("", False))
         self.assertEqual(spread([]), ("", False))
 
+    @_fork_case("SpreadFirstAdmission")
     def test_warm_tiers_put_the_merge_base_before_the_pull_request(self):
         state = {"runners": {"b-glaeda": {"keys": [KEY, "pr-7"]}, "a-glaeda": {"keys": ["pr-7"]},
                              "c-glaeda": {"keys": [KEY]}, "d-glaeda": {"keys": ["pr-9"]}, "e-glaeda": "junk"}}
@@ -2264,6 +2554,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(pool.warm_tiers(MERGE_BASE, state, None), [["b-glaeda", "c-glaeda"]])
         self.assertEqual(pool.warm_tiers("", None, "7"), [])
 
+    @_fork_case("SpreadFirstAdmission")
     def test_a_merge_base_warm_mini_beats_a_pull_request_warm_one(self):
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI), mini_runner("mini-b", 0, MINI, ROOT_MINI),
                    mini_runner("mini-c", 0, MINI, ROOT_MINI)]
@@ -2276,6 +2567,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         labels, warm = pool.spread_admission_runner(runners, ROOT_MINI, tiers)
         self.assertEqual((json.loads(labels)[1], warm), ("glaeda-runner-mini-a-glaeda", True))
 
+    @_fork_case("SpreadFirstAdmission")
     def test_warmth_is_the_minis_not_the_runners(self):
         # The janitor recorded the keys against mini-b's first root runner, which lacks its
         # static label now; its other root runner takes the job, and glaeda's hook gives it
@@ -2287,6 +2579,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         runners[1] = mini_runner("mini-b", 0, MINI, ROOT_MINI, status="offline")
         self.assertEqual(spread(runners, hot={"mini-b-glaeda"}), ("glaeda-runner-mini-b-glaeda-1", True))
 
+    @_fork_case("SpreadFirstAdmission")
     def test_ignores_runners_lacking_their_pinned_label(self):
         # Not installed with its static label yet: a job naming it would wait forever.
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI, own=False), mini_runner("mini-b", 0, MINI, ROOT_MINI)]
@@ -2301,11 +2594,19 @@ class SpreadFirstAdmission(unittest.TestCase):
 class LiveCapacity(unittest.TestCase):
     """With the runner listing, a pool's capacity is its online runners, not CI_OWNED_POOL_SLOTS."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is LiveCapacity:
+            _ensure_fork_pool()
+
+
+    @_fork_case("LiveCapacity")
     def test_online_runners_count_per_label(self):
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI, busy=True), mini_runner("mini-a", 1, MINI, SIDE_MINI),
                    mini_runner("mini-b", 0, MINI, ROOT_MINI, status="offline"), mini_runner("mini-c", 0, LIGHT)]
         self.assertEqual(pool.live_online(runners, (MINI, ROOT_MINI, LIGHT)), {MINI: 2, ROOT_MINI: 1, LIGHT: 1})
 
+    @_fork_case("LiveCapacity")
     def test_aws_namespace_does_not_count_as_office_pool_capacity(self):
         aws = mini_runner("aws-m4pro-9", 0, MINI, ROOT_MINI,
                           "glaeda-aws-std-xcode-26.6", "glaeda-aws-root-std-xcode-26.6")
@@ -2315,6 +2616,7 @@ class LiveCapacity(unittest.TestCase):
         self.assertEqual(pool.live_owned_free([aws, office], (MINI, ROOT_MINI)),
                          {MINI: 1, ROOT_MINI: 1})
 
+    @_fork_case("LiveCapacity")
     def test_explicit_aws_order_exposes_only_its_namespace_labels(self):
         aws = "glaeda-aws-std-xcode-26.6"
         aws_root = "glaeda-aws-root-std-xcode-26.6"
@@ -2323,6 +2625,7 @@ class LiveCapacity(unittest.TestCase):
         self.assertEqual((slots.get(aws), slots.get(aws_root), slots.get(pool.side_label(aws))), (1, 1, 0))
         self.assertNotIn(MINI, slots)
 
+    @_fork_case("LiveCapacity")
     def test_routing_labels_come_from_the_online_runners_and_the_variable_only_without_them(self):
         gui = pool.gui_label(MINI)
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI), mini_runner("mini-a", 1, gui),
@@ -2339,6 +2642,7 @@ class LiveCapacity(unittest.TestCase):
         self.assertEqual(pool.routing_slots('{"std": 40, "root-std": 19}', PR_XCODE, None),
                          {MINI: 40, ROOT_MINI: 19})
 
+    @_fork_case("LiveCapacity")
     def test_capacity_is_the_online_count_when_listed(self):
         snap = fleet(busy=0)
         slot_counts = {MINI: 40, ROOT_MINI: 18}
@@ -2355,6 +2659,7 @@ class LiveCapacity(unittest.TestCase):
         _, capacity = pool.live_pools(snap, {MINI: 3, ROOT_MINI: 1}, slot_counts, {})
         self.assertEqual(capacity, {MINI: 40, ROOT_MINI: 18})
 
+    @_fork_case("LiveCapacity")
     def test_the_snapshot_queue_drains_by_what_the_machines_finished_since(self):
         snap = fleet(busy=0)
         snap["pools"][ROOT_MINI] = dict(snap["pools"].get(ROOT_MINI) or {}, queued=26)
@@ -2377,6 +2682,7 @@ class LiveCapacity(unittest.TestCase):
         self.assertEqual(queued(30, older=3), 3)
         self.assertEqual(queued(12, older=3, idle=1), 0)
 
+    @_fork_case("LiveCapacity")
     def test_an_offline_fleet_is_no_queue_to_join(self):
         busy = fleet(busy=0, small=21, large=6, old=4)
         # Every runner busy and 11 online: the queue is worth joining (test_live_busy_fleet_queues...).
@@ -2393,9 +2699,16 @@ class LiveCapacity(unittest.TestCase):
 class Wiring(unittest.TestCase):
     """Every pull-request macOS route in one CI run reads the one chosen pool."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is Wiring:
+            _ensure_fork_pool()
+
+
     def workflow(self, name):
         return _safe_load_yaml((WORKFLOWS / name).read_text())
 
+    @_fork_case("Wiring")
     def test_changes_job_chooses_once(self):
         changes = self.workflow("ci.yml")["jobs"]["changes"]
         self.assertEqual(changes["outputs"]["macos_pr_runner"], "${{ steps.macos-pool.outputs.runner }}")
@@ -2406,6 +2719,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(step["run"], "python3 scripts/ci/simple_pool_picker.py")
         self.assertEqual(step["env"]["DEFAULT_RUNNER"], "${{ vars.MACOS_RUNNER_PR }}")
 
+    @_fork_case("Wiring")
     def test_a_persistent_choice_publishes_the_rescue_marker(self):
         steps = self.workflow("ci.yml")["jobs"]["changes"]["steps"]
         mark = next(step for step in steps if step.get("id") == "macos-pool-marker")
@@ -2415,6 +2729,7 @@ class Wiring(unittest.TestCase):
                                                  "-${{ steps.macos-pool.outputs.jobs }}p${{ steps.macos-pool.outputs.placed }}"
                                                  "-${{ steps.macos-pool.outputs.runner }}")
 
+    @_fork_case("Wiring")
     def test_the_picker_reads_the_runs_routing(self):
         changes = self.workflow("ci.yml")["jobs"]["changes"]
         ids = [step.get("id") for step in changes["steps"]]
@@ -2437,6 +2752,7 @@ class Wiring(unittest.TestCase):
                 if ("runs-on:" in line or "CMUX_PRODUCT_RUNNER:" in line)
                 and "vars.MACOS_RUNNER_PR" in line]
 
+    @_fork_case("Wiring")
     def test_every_pr_route_in_the_run_reads_the_choice(self):
         expected = {
             # Compile admission (and its CMUX_PRODUCT_RUNNER mirror) tests its
@@ -2457,6 +2773,7 @@ class Wiring(unittest.TestCase):
                 self.assertIn("inputs.pr_runner", lanes[0], name)
                 self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", lanes[0], name)  # #67486
 
+    @_fork_case("Wiring")
     def test_a_rerun_of_failed_jobs_leaves_the_owned_pool_only_past_attempt_two(self):
         cli = self.workflow("ci-macos.yml")["jobs"]["cli-product-tests"]
         self.assertEqual(runs_on_of(cli), "${{ (github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
@@ -2465,6 +2782,7 @@ class Wiring(unittest.TestCase):
         # The Claude wrapper lane went with the wrapper; ci.yml runs no Mac job of its own.
         self.assertNotIn("claude-wrapper", self.workflow("ci.yml")["jobs"])
 
+    @_fork_case("Wiring")
     def test_callers_pass_the_choice(self):
         jobs = self.workflow("ci.yml")["jobs"]
         runner = "${{ needs.changes.outputs.macos_pr_runner }}"
@@ -2497,6 +2815,7 @@ class Wiring(unittest.TestCase):
             needs = jobs[name]["needs"]
             self.assertIn("changes", [needs] if isinstance(needs, str) else needs, name)
 
+    @_fork_case("Wiring")
     def test_xcode_pins_follow_the_chosen_pool(self):
         # A fork pull request never reads the lane's pin (see
         # tests/test_ci_fork_runner_routing.py); main's dispatch still does.
@@ -2513,6 +2832,7 @@ class Wiring(unittest.TestCase):
         for job in ("macos-compile-admission",):
             self.assertEqual(macos[job]["env"]["CMUX_CI_XCODE_APP"], main_dispatch, job)
 
+    @_fork_case("Wiring")
     def test_build_input_fingerprint_keys_on_the_chosen_xcode(self):
         # A run moved to the macOS 15 pool compiles under another Xcode, so it
         # must not skip its compile on a fingerprint taken under the lane's.
@@ -2526,6 +2846,7 @@ class Wiring(unittest.TestCase):
                              "contains(fromJSON(env.CI_OWNED_HEAD_REPOS), github.event.pull_request.head.repo.full_name) && vars.CMUX_CI_XCODE_APP_PR "
                              f"|| {MACOS_15_POOL_XCODE} }}}}", step_id)
 
+    @_fork_case("Wiring")
     def test_reusable_inputs_default_to_todays_route(self):
         for name, keys in (("ci-macos.yml", ("pr_runner", "pr_retry_runner", "pr_xcode_app")),
                            ("remote-daemon.yml", ("pr_runner", "pr_retry_runner"))):
@@ -2535,6 +2856,7 @@ class Wiring(unittest.TestCase):
                 self.assertEqual((inputs[key]["required"], inputs[key]["default"], inputs[key]["type"]),
                                  (False, "", "string"), (name, key))
 
+    @_fork_case("Wiring")
     def test_warm_admission_is_attempt_one_only_and_reads_the_merge_base(self):
         changes = self.workflow("ci.yml")["jobs"]["changes"]
         self.assertEqual(changes["outputs"]["macos_pr_admission_runner"],
@@ -2558,6 +2880,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("admission-placement", jobs)
         self.assertNotIn("late-placement", jobs)
 
+    @_fork_case("Wiring")
     def test_admission_uploads_its_warm_keys(self):
         steps = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
         names = [step.get("name") for step in steps]
@@ -2581,6 +2904,7 @@ class Wiring(unittest.TestCase):
         self.assertIs(upload["with"]["overwrite"], True)
         self.assertIn("steps.owned-warm-keys.outputs.path != ''", upload["if"])
 
+    @_fork_case("Wiring")
     def test_warm_state_is_read_never_written_as_labels(self):
         self.assertFalse((WORKFLOWS / "ci-owned-warm-labels.yml").exists())
         step = next(step for step in self.workflow("ci.yml")["jobs"]["changes"]["steps"]
@@ -2602,6 +2926,7 @@ class Wiring(unittest.TestCase):
             text = path.read_text()
             self.assertNotIn("permission-organization-self-hosted-runners: write", text, path.name)
 
+    @_fork_case("Wiring")
     def test_package_tests_take_an_owned_mac_only_where_the_picker_placed_them(self):
         # swift-package-tests builds the SDK 15 helper on a full suite with
         # release_build, so it never takes the pull request lane
@@ -2641,6 +2966,7 @@ class Wiring(unittest.TestCase):
                 self.assertIn("inputs.full_suite == 'true' && inputs.release_build == 'true'", step.get("if", ""),
                               step.get("name"))
 
+    @_fork_case("Wiring")
     def test_release_build_takes_an_owned_mac_only_where_the_picker_placed_them(self):
         # The universal Release build: the side label when owned_jobs names
         # ' release-build ' (same repository or main's dispatch), else the
@@ -2658,6 +2984,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR", env_of(job)["CMUX_CI_XCODE_APP"])
         self.assertEqual(pool.RELEASE_BUILD_JOB, "release-build")
 
+    @_fork_case("Wiring")
     def test_release_build_is_a_side_lane_of_a_full_suite_with_release_build(self):
         full = dict(macos="true", full_suite="true", remote_daemon="true")
         plan = pool.run_plan(**full, swift_packages="true", release_build="true")
@@ -2679,6 +3006,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(order, ["admission", "cli-product", "release-build", "remote-daemon", "swift-package"])
         self.assertIn("release-build", pool.SIDE_LANE_JOBS)
 
+    @_fork_case("Wiring")
     def test_the_picker_reads_the_package_lane_routing(self):
         env = next(step for step in self.workflow("ci.yml")["jobs"]["changes"]["steps"]
                    if step.get("id") == "macos-pool")["env"]
@@ -2733,6 +3061,12 @@ def sim_fleet(running=0, queued=0, committed=0, **kwargs) -> dict:
 class MainFullSuite(unittest.TestCase):
     """Main's full-suite dispatch takes the owned pools like a pull request."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is MainFullSuite:
+            _ensure_fork_pool()
+
+
     SLOTS = json.dumps({MINI: 36, ROOT_MINI: 14})
     PLAN = dataclasses.replace(pool.FULL_RUN, side=())
     # The reserve and queue arithmetic is exercised on a run of 9 machines and
@@ -2751,12 +3085,14 @@ class MainFullSuite(unittest.TestCase):
         ref = kwargs.pop("ref", pool.MAIN_REF)
         return choose(snap, **kwargs, ref=ref)
 
+    @_fork_case("MainFullSuite")
     def test_its_run_holds_one_machine_and_one_root_runner_beside_its_side_lanes(self):
         # Admission, then cli-product-tests on its machine and root runner.
         self.assertEqual((pool.owned_peak(self.PLAN), pool.root_peak(self.PLAN)), (1, 1))
         # By default main holds nothing back: it takes the minis like a pull request.
         self.assertEqual(pool.DEFAULT_MAIN_RESERVE, 0)
 
+    @_fork_case("MainFullSuite")
     def test_an_idle_fleet_takes_the_whole_run(self):
         choice = self.main_choice(self.snap())
         self.assertEqual((choice.runner, choice.root_runner), (MINI, ROOT_MINI))
@@ -2764,6 +3100,7 @@ class MainFullSuite(unittest.TestCase):
         self.assertEqual(choice.owned_budget, self.JOBS)
         self.assertGreaterEqual(choice.root_budget, self.JOBS)
 
+    @_fork_case("MainFullSuite")
     def test_a_split_run_queues_whole_on_the_owned_pool(self):
         # Every root runner busy and 22 jobs queued there: 6 queue places, the
         # run needs 12. A pull request would put the rest on the retry runner;
@@ -2797,6 +3134,7 @@ class MainFullSuite(unittest.TestCase):
         self.assertIn("the rest on the retry runner",
                       self.main_choice(self.snap(roots_busy=6), split="1", queue_rounds="0").reason)
 
+    @_fork_case("MainFullSuite")
     def test_queues_a_round_like_a_pull_request(self):
         # Every mini and root runner busy, Blacksmith backed up (12vcpu's wait
         # for 9 jobs is 15 minutes): a pull request queues its 9 root jobs
@@ -2818,11 +3156,13 @@ class MainFullSuite(unittest.TestCase):
         jammed["pools"][ROOT_MINI]["queued"] = 10
         self.assertEqual(self.main_choice(jammed, queue_rounds="1").runner, "")
 
+    @_fork_case("MainFullSuite")
     def test_never_a_blacksmith_pick(self):
         # A pull request would overflow to 12vcpu here; main keeps MACOS_RUNNER_PR.
         self.assertEqual(owned_choice(self.snap(busy=36), owned_slots=self.SLOTS, jobs=9, root_jobs=9).runner, LARGE)
         self.assertEqual(self.main_choice(self.snap(busy=36)).runner, "")
 
+    @_fork_case("MainFullSuite")
     def test_anything_else_keeps_its_route(self):
         for kwargs in ({"ref": "refs/heads/topic"}, {"ref": ""}, {"owned": ""}, {"attempt": 2},
                        {"default": ""}, {"overflow": "0"},
@@ -2830,6 +3170,7 @@ class MainFullSuite(unittest.TestCase):
             choice = self.main_choice(self.snap(), **kwargs)
             self.assertEqual((choice.runner, choice.root_runner), ("", ""), kwargs)
 
+    @_fork_case("MainFullSuite")
     def test_main_routes_the_full_suite_with_its_side_lanes(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot = Path(tmp, "snap.json")
@@ -2859,6 +3200,7 @@ class MainFullSuite(unittest.TestCase):
             values = dict(line.split("=", 1) for line in out.read_text().splitlines())
             self.assertEqual((values["runner"], values["owned_jobs"]), ("", ""))
 
+    @_fork_case("MainFullSuite")
     def test_ci_yml_routes_main_dispatch_through_the_picker(self):
         steps = _safe_load_yaml((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
         ids = [step.get("id") for step in steps]
@@ -2872,6 +3214,12 @@ class MainFullSuite(unittest.TestCase):
 class PullRequestAdmissionRootQueue(unittest.TestCase):
     """A split pull request whose root runners are past the queue bound queues admission there while shorter."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is PullRequestAdmissionRootQueue:
+            _ensure_fork_pool()
+
+
     SLOTS = MainFullSuite.SLOTS
     PLAN = MainFullSuite.PLAN
 
@@ -2882,6 +3230,7 @@ class PullRequestAdmissionRootQueue(unittest.TestCase):
         return owned_choice(snap, owned_slots=self.SLOTS, jobs=pool.owned_peak(self.PLAN),
                             root_jobs=pool.root_peak(self.PLAN), split="1", queue_rounds=rounds)
 
+    @_fork_case("PullRequestAdmissionRootQueue")
     def test_admission_queues_for_a_root_runner_when_blacksmith_is_longer(self):
         # 30 queued behind 14 busy root runners is past two rounds' bound, so before this admission and
         # every job after it took the retry runner. Its root wait (31 on 14, 22 min) is under 12vcpu's
@@ -2893,12 +3242,14 @@ class PullRequestAdmissionRootQueue(unittest.TestCase):
         self.assertIn("admission queues for a root runner, about 22 min against 41 min on Blacksmith",
                       choice.reason)
 
+    @_fork_case("PullRequestAdmissionRootQueue")
     def test_admission_takes_blacksmith_when_its_queue_is_shorter(self):
         choice = self.choice(roots_queued=30, blacksmith={"small": 0, "large": 0, "old": 0})
         self.assertEqual(choice.root_budget, 0)
         self.assertNotIn("admission queues for a root runner", choice.reason)
         self.assertNotIn("admission", pool.place(self.PLAN, choice.owned_budget, root_budget=choice.root_budget)[0])
 
+    @_fork_case("PullRequestAdmissionRootQueue")
     def test_admission_ends_half_a_job_before_the_rescues_budget(self):
         # Two rounds give the rescue 30 minutes. A root wait of 25 (34 queued, 35 on 14) leaves half a
         # job; 26 (36 queued, 37 on 14) does not, and the rescue would move it to Blacksmith's tail.
@@ -2908,15 +3259,24 @@ class PullRequestAdmissionRootQueue(unittest.TestCase):
         self.assertEqual(late.root_budget, 0)
         self.assertNotIn("admission queues for a root runner", late.reason)
 
+    @_fork_case("PullRequestAdmissionRootQueue")
     def test_the_kill_switch_keeps_the_split(self):
         choice = self.choice(roots_queued=30, blacksmith={"small": 60, "large": 40, "old": 40}, rounds="0")
         self.assertNotIn("admission queues for a root runner", choice.reason)
         self.assertNotIn("admission", pool.place(self.PLAN, choice.owned_budget,
                                                  root_budget=choice.root_budget)[0])
 
+
 class IOSRouting(unittest.TestCase):
     """ios_runner_pool.py: the E2E rule, owned Macs only, with counted simulator capacity."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is IOSRouting:
+            _ensure_fork_pool()
+
+
+    @_fork_case("IOSRouting")
     def test_an_owned_pick_asks_for_the_pool_and_simulator_labels(self):
         route, calls = ios_route(sim_fleet())
         self.assertEqual(calls, 1)
@@ -2927,6 +3287,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(json.loads(route.package_runs_on), MINI)
         self.assertEqual(json.loads(route.retry_runs_on), SMALL)
 
+    @_fork_case("IOSRouting")
     def test_pipeline_uses_a_configured_idle_simulator_in_pool_order(self):
         aws = "glaeda-aws-std-xcode-26.6"
         wrong = aws.replace("26.6", "26.5")
@@ -2962,6 +3323,7 @@ class IOSRouting(unittest.TestCase):
                 self.assertEqual(json.loads(output["retry_runs_on"]), SMALL)
                 client.runners.assert_called_once_with()
 
+    @_fork_case("IOSRouting")
     def test_pipeline_takes_an_idle_sim_first_runner_when_every_pool_is_full(self):
         # cmux#61812: "no configured pool has a free glaeda-ios-sim runner and simulator; staying on
         # blacksmith-6vcpu-macos-26", 6 min queued there and a cold 645 s build, with sim-first runners listening.
@@ -2994,6 +3356,7 @@ class IOSRouting(unittest.TestCase):
                 self.assertEqual(json.loads(output["runs_on"]), expected)
                 self.assertEqual(json.loads(output["retry_runs_on"]), SMALL)
 
+    @_fork_case("IOSRouting")
     def test_pipeline_aws_shares_the_simulator_limit_with_office_jobs(self):
         aws = "glaeda-aws-std-xcode-26.6"
         runner = mini_runner("cloud", 0, aws, IOS_SIM)
@@ -3005,6 +3368,7 @@ class IOSRouting(unittest.TestCase):
                                       jobs={1: [job]}, idle_sim_only=True)
             self.assertEqual(free.sim, expected)
 
+    @_fork_case("IOSRouting")
     def test_a_simulator_job_never_asks_for_the_pool_label_alone(self):
         for route in (ios_route(sim_fleet())[0], ios_route(requested="owned")[0],
                       ios_route(lane="screenshots", requested="owned")[0]):
@@ -3012,6 +3376,7 @@ class IOSRouting(unittest.TestCase):
             self.assertEqual(labels[-1], IOS_SIM)
             self.assertEqual([label for label in labels if pool.persistent(label)], [MINI])
 
+    @_fork_case("IOSRouting")
     def test_simulator_capacity_is_counted_before_routing(self):
         # Two simulator minis; both families need two.
         self.assertTrue(ios_route(sim_fleet(running=0))[0].persistent)
@@ -3027,21 +3392,25 @@ class IOSRouting(unittest.TestCase):
         self.assertTrue(ios_route(sim_fleet(), device_family="iphone",
                                   slots={**IOS_SLOTS, IOS_SIM: 3}, ios_since=2)[0].persistent)
 
+    @_fork_case("IOSRouting")
     def test_a_fork_pull_request_never_routes_or_reads(self):
         for requested in ("", "auto", "owned"):
             route, calls = ios_route(sim_fleet(), requested=requested, fork=True)
             self.assertEqual((route.label, route.persistent, calls), (SMALL, False, 0))
 
+    @_fork_case("IOSRouting")
     def test_no_simulator_slots_entry_never_routes_or_reads(self):
         route, calls = ios_route(sim_fleet(), slots={MINI: 40, ROOT_MINI: 10})
         self.assertEqual((route.label, route.persistent, calls), (SMALL, False, 0))
 
+    @_fork_case("IOSRouting")
     def test_a_busy_pool_keeps_the_ios_variable_not_the_12vcpu_overflow(self):
         snap = sim_fleet(busy=40, small=0, large=0)
         route, calls = ios_route(snap, variable=SMALL)
         self.assertEqual(calls, 1)
         self.assertEqual((route.label, json.loads(route.runs_on), route.persistent), (SMALL, SMALL, False))
 
+    @_fork_case("IOSRouting")
     def test_a_run_needs_two_pool_machines_but_no_root_runner(self):
         self.assertEqual(ios_pool.LANES["test-ios"].jobs, 2)
         self.assertFalse(ios_route(sim_fleet(busy=39))[0].persistent)
@@ -3050,11 +3419,13 @@ class IOSRouting(unittest.TestCase):
         snap["pools"][ROOT_MINI] = {"queued": 0, "running": 10}
         self.assertTrue(ios_route(snap)[0].persistent)
 
+    @_fork_case("IOSRouting")
     def test_both_switches_are_needed_and_off_reads_nothing(self):
         for ios_owned, owned in (("", "1"), ("1", ""), ("0", "1"), ("", "")):
             route, calls = ios_route(sim_fleet(), ios_owned=ios_owned, owned=owned)
             self.assertEqual((route.label, route.persistent, calls), (SMALL, False, 0), (ios_owned, owned))
 
+    @_fork_case("IOSRouting")
     def test_explicit_runners_and_other_defaults_are_never_rerouted(self):
         for requested in ("blacksmith-6vcpu-macos-26", "blacksmith-6vcpu-macos-15"):
             route, calls = ios_route(sim_fleet(), requested=requested)
@@ -3064,6 +3435,7 @@ class IOSRouting(unittest.TestCase):
         route, calls = ios_route(sim_fleet(), variable="blacksmith-6vcpu-macos-15")
         self.assertEqual((route.label, route.persistent, calls), ("blacksmith-6vcpu-macos-15", False, 0))
 
+    @_fork_case("IOSRouting")
     def test_ios_version_upload_release_and_seed_runs_stay_off_the_fleet(self):
         # seed_cache runs in the ci-cache-writer environment with the R2 write keys.
         for kwargs in ({"ios_version": "18.5"}, {"upload": "true"}, {"called": "true"}, {"seed_cache": "true"}):
@@ -3072,6 +3444,7 @@ class IOSRouting(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ios_route(requested="owned", **kwargs)
 
+    @_fork_case("IOSRouting")
     def test_owned_forces_the_pool_without_reading_the_queue(self):
         # CI_IOS_OWNED is not needed, so a proof run can precede it.
         route, calls = ios_route(requested="owned", ios_owned="",
@@ -3083,6 +3456,7 @@ class IOSRouting(unittest.TestCase):
                              owned_slots=json.dumps({IOS_SIM: 2}), pr_xcode_app="", order="", max_queued="",
                              measure=lambda: None, now=NOW)
 
+    @_fork_case("IOSRouting")
     def test_owned_fails_where_the_rescue_would_not_watch_or_no_simulator_mini_exists(self):
         # Without CI_PR_POOL_OWNED=1 ci-owned-pool-rescue.yml never runs, so a
         # forced job left queued would wait for good: fail, never fall back.
@@ -3095,6 +3469,7 @@ class IOSRouting(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "seed_cache"):
             ios_route(requested="owned", seed_cache="true")
 
+    @_fork_case("IOSRouting")
     def test_owned_takes_the_first_pin_pool_an_online_simulator_runner_carries(self):
         # hosted#1034: the first pin pool's every carrier was offline and the job
         # queued 46 minutes. A label routes while one online runner carries it.
@@ -3113,6 +3488,7 @@ class IOSRouting(unittest.TestCase):
         route, _ = ios_route(requested="owned", runners=None)
         self.assertEqual(json.loads(route.runs_on), [MINI, IOS_SIM])
 
+    @_fork_case("IOSRouting")
     def test_owned_without_a_fallback_queues_on_held_off_carriers(self):
         # feat-cmux-next run 46207146302: every glaeda-std-xcode-27.2 carrier was held off by its mini's gate
         # (GitHub lists that as offline), so the cmux-next lane, which has no fallback route, went red.
@@ -3140,11 +3516,13 @@ class IOSRouting(unittest.TestCase):
                                  max_queued="", measure=lambda: None, now=NOW, list_runners=lambda: runners,
                                  held_waits=True)
 
+    @_fork_case("IOSRouting")
     def test_owned_refuses_when_the_listing_answers_with_no_runners(self):
         # An empty listing is the API's answer, not a failed read: zero carriers registered.
         with self.assertRaisesRegex(ValueError, f"{MINI} 0 of 0 registered, {LIGHT} 0 of 0 registered"):
             ios_route(requested="owned", runners=[])
 
+    @_fork_case("IOSRouting")
     def test_a_package_only_run_needs_no_simulator(self):
         self.assertEqual(ios_pool.sim_jobs("test-ios", "", "CmuxMobileShell"), 0)
         self.assertEqual(ios_pool.sim_jobs("test-ios", "both", ""), 2)
@@ -3171,6 +3549,7 @@ class IOSRouting(unittest.TestCase):
 
     INCIDENT_SLOTS = {MINI: 32, ROOT_MINI: 15, IOS_SIM: 8}
 
+    @_fork_case("IOSRouting")
     def test_a_busy_blacksmith_lane_queues_for_the_owned_pool_within_the_rounds(self):
         # Run 36136190497: without the rounds, `committed` 43 of 32 read the std
         # pool full with 24 machines idle, and the run sat 15 minutes behind
@@ -3194,6 +3573,7 @@ class IOSRouting(unittest.TestCase):
         self.assertFalse(ios_route(snap, slots=self.INCIDENT_SLOTS, pull_requests_since=13,
                                    queue_rounds="0")[0].persistent)
 
+    @_fork_case("IOSRouting")
     def test_simulator_runs_never_take_the_light_pool(self):
         # Light minis carry no glaeda-ios-sim: an idle light pool does not beat
         # std's queue for a run whose jobs need a simulator.
@@ -3202,6 +3582,7 @@ class IOSRouting(unittest.TestCase):
         route, _ = ios_route(snap, slots={MINI: 40, LIGHT: 4, IOS_SIM: 2}, queue_rounds="2")
         self.assertEqual((route.label, json.loads(route.runs_on)), (MINI, [MINI, IOS_SIM]))
 
+    @_fork_case("IOSRouting")
     def test_a_left_out_light_pool_is_not_reported_as_full(self):
         # std full and queued, light idle: the run goes to Blacksmith, and the
         # reason names std, the one owned pool it may take, instead of saying
@@ -3215,6 +3596,7 @@ class IOSRouting(unittest.TestCase):
         self.assertFalse(route.persistent)
         self.assertIn(f"no room on {MINI} within 2 queue round(s)", messages[-1])
 
+    @_fork_case("IOSRouting")
     def test_the_rounds_still_bound_the_owned_queue_and_the_simulators(self):
         snap = self.incident_snapshot()
         # Enough newer runs replayed onto the std pool fill its queue bound: Blacksmith, the lane's default.
@@ -3230,23 +3612,27 @@ class IOSRouting(unittest.TestCase):
         route, calls = ios_route(snap, slots=self.INCIDENT_SLOTS, queue_rounds="x")
         self.assertEqual((route.persistent, calls), (False, 0))
 
+    @_fork_case("IOSRouting")
     def test_the_workflow_passes_the_queue_rounds(self):
         step = next(step for step in _safe_load_yaml((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
                     if step.get("id") == "pool")
         self.assertEqual(step["env"]["POOL_QUEUE_ROUNDS"], "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}")
         self.assertIn('--queue-rounds "$POOL_QUEUE_ROUNDS"', step["run"])
 
+    @_fork_case("IOSRouting")
     def test_the_screenshots_lane_never_reads_the_queue(self):
         route, calls = ios_route(sim_fleet(), lane="screenshots")
         self.assertEqual((route.label, route.persistent, calls), (SMALL, False, 0))
         self.assertEqual(ios_pool.sim_jobs("screenshots", ""), 1)
 
+    @_fork_case("IOSRouting")
     def test_the_kit_lane_uses_one_owned_mac_and_one_simulator(self):
         route, calls = ios_route(sim_fleet(), lane="kit")
         self.assertTrue(route.persistent)
         self.assertEqual(json.loads(route.runs_on), [MINI, IOS_SIM])
         self.assertEqual(calls, 1)
 
+    @_fork_case("IOSRouting")
     def test_a_queue_error_or_no_snapshot_keeps_the_default(self):
         def broken():
             raise RuntimeError("GET /actions/artifacts failed (500)")
@@ -3255,6 +3641,7 @@ class IOSRouting(unittest.TestCase):
         route, calls = ios_route(measure=lambda: ios_pool.IOSLoad(None))
         self.assertEqual((route.label, route.persistent, calls), (SMALL, False, 1))
 
+    @_fork_case("IOSRouting")
     def test_ios_runs_since_the_snapshot_are_in_flight_runs_of_both_workflows(self):
         class Client:
             def runs_since(self, workflow, since):
@@ -3268,6 +3655,7 @@ class IOSRouting(unittest.TestCase):
         # reliability matrix holds one simulator, like the kit.
         self.assertEqual(ios_pool.ios_runs_since(Client(), "2026-09-24T10:00:00Z", exclude_run_id=9), 5)
 
+    @_fork_case("IOSRouting")
     def test_in_flight_ios_runs_are_charged_what_their_title_needs(self):
         def title(package="simulator", family="both", runner="auto"):
             return {"display_title": f"iOS tests · main · {package} · full suite · {family} · iOS default · on {runner}"}
@@ -3282,6 +3670,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(charged({"display_title": "iOS screenshots"}), 2)
         self.assertEqual(charged({}), 2)
 
+    @_fork_case("IOSRouting")
     def test_auto_runs_the_picker_sent_to_blacksmith_hold_no_simulators(self):
         # 2026-09-25: every in-flight `auto` run was charged two simulators wherever it went, so the
         # picker read "-5 of 8 free" with nine simulator minis idle and kept sending runs to Blacksmith.
@@ -3308,6 +3697,7 @@ class IOSRouting(unittest.TestCase):
         # A run whose macOS jobs wait on Blacksmith reads `queued`: its status says nothing about its picker.
         self.assertEqual(charged(dict(run(9, 30), status="queued"), placed, NOW), 0)
 
+    @_fork_case("IOSRouting")
     def test_live_capacity_charges_runs_by_what_their_jobs_hold(self):
         # 2026-09-28: every in-flight run was charged its whole need from its title wherever it went,
         # so a burst of pull request runs sent to Blacksmith within a minute read as "-2 glaeda-ios-sim
@@ -3390,6 +3780,7 @@ class IOSRouting(unittest.TestCase):
         old = dict(run(9), created_at=pool.iso(NOW - dt.timedelta(minutes=90)))
         self.assertEqual(ios_pool.hold(old, None, MINI, None, NOW), ios_pool.Hold(0, 2))
 
+    @_fork_case("IOSRouting")
     def test_a_screenshots_run_needs_one_machine_and_one_simulator(self):
         capture = {"id": 1, "run_attempt": 1, "display_title": "iOS App Store screenshots (42)",
                    "path": ".github/workflows/ios-screenshots.yml",
@@ -3407,6 +3798,7 @@ class IOSRouting(unittest.TestCase):
         hosted = dict(waiting, labels=["blacksmith-6vcpu-macos-26"])
         self.assertEqual(ios_pool.hold(capture, [picker, hosted], MINI, placed, NOW), ios_pool.Hold())
 
+    @_fork_case("IOSRouting")
     def test_a_kit_run_needs_one_machine_and_one_simulator(self):
         kit = {"id": 1, "display_title": "cmux-next-ios kit tests",
                "path": ".github/workflows/cmux-next-ios-kit.yml",
@@ -3414,6 +3806,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual((ios_pool.charged_jobs(kit), ios_pool.charged_sim_jobs(kit)), (1, 1))
         self.assertEqual(ios_pool.charged_sim_jobs(kit, ios_pool.Placements(frozenset()), NOW), 0)
 
+    @_fork_case("IOSRouting")
     def test_kit_workflow_wiring_and_simulator_hold(self):
         workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
         picker = workflow["jobs"]["runner"]
@@ -3440,6 +3833,7 @@ class IOSRouting(unittest.TestCase):
         job["conclusion"] = "success"
         self.assertEqual(ios_pool.hold(kit, [job], MINI, None, NOW), ios_pool.Hold())
 
+    @_fork_case("IOSRouting")
     def test_matrix_phone_job_is_a_simulator_job(self):
         # The phone cells hold the simulator only while they run, like the kit's job; read as a
         # build, a finished phone job kept one runner and one simulator charged until the run ended.
@@ -3455,6 +3849,7 @@ class IOSRouting(unittest.TestCase):
         job["conclusion"] = "success"
         self.assertEqual(ios_pool.hold(matrix, [job], MINI, None, NOW), ios_pool.Hold())
 
+    @_fork_case("IOSRouting")
     def test_matrix_picks_with_the_phone_cells_lane_and_only_the_phone_job_reads_it(self):
         # glaeda's sim-first runner takes only simulator-class jobs; the phone cells are one, and
         # the matrix's runs_on serves that job alone, so its lane may take the sim-first label.
@@ -3471,6 +3866,7 @@ class IOSRouting(unittest.TestCase):
                        if "needs.runner.outputs.runs_on" in str(job.get("runs-on", ""))]
         self.assertEqual(kit_readers, ["kit-tests"])
 
+    @_fork_case("IOSRouting")
     def test_review_gate_picks_in_plan_from_the_gate_copy_and_budgets_every_leg(self):
         # cmux#48629 review: reviewer-path starts one leg per planned family (iPhone and iPad on a
         # push), so the picker budgets that many simulator minis; it runs in plan (no extra job),
@@ -3520,6 +3916,7 @@ class IOSRouting(unittest.TestCase):
         self.assertFalse(live(0, 0, "iphone").persistent)
 
 
+    @_fork_case("IOSRouting")
     def test_live_placements_reads_markers_again_after_a_picker_finishes(self):
         title = "iOS tests · main · simulator · full suite · both · iOS default · on auto"
         runs = [{"id": n, "run_attempt": 1, "display_title": title,
@@ -3559,6 +3956,7 @@ class IOSRouting(unittest.TestCase):
         self.assertIsNone(placed)
         self.assertEqual(ios_pool.hold(runs[0], jobs[1], MINI, placed, NOW), ios_pool.Hold(2, 2))
 
+    @_fork_case("IOSRouting")
     def test_run_jobs_read_skips_blacksmith_runs_and_reads_the_newest(self):
         title = "iOS tests · main · simulator · full suite · both · iOS default · on {}"
 
@@ -3592,6 +3990,7 @@ class IOSRouting(unittest.TestCase):
         ios_pool.run_jobs_read(client, [run(1, 30), run(2, 30)], ios_pool.Placements(frozenset({2})), NOW)
         self.assertEqual(client.paths, ["/actions/runs/2/jobs?filter=latest&per_page=100"])
 
+    @_fork_case("IOSRouting")
     def test_owned_placements_reads_one_page_of_watch_markers(self):
         def marker(run_id, minutes):
             return {"name": "owned-pool-watch", "workflow_run": {"id": run_id},
@@ -3627,6 +4026,7 @@ class IOSRouting(unittest.TestCase):
         with unittest.mock.patch("sys.stderr", io.StringIO()):
             self.assertIsNone(ios_pool.owned_placements(Broken()))
 
+    @_fork_case("IOSRouting")
     def test_the_snapshot_path_charges_only_runs_on_the_fleet(self):
         title = "iOS tests · main · simulator · full suite · both · iOS default · on auto"
         old = pool.iso(NOW - dt.timedelta(minutes=20))
@@ -3642,6 +4042,7 @@ class IOSRouting(unittest.TestCase):
         placed = ios_pool.Placements(frozenset({2}))
         self.assertEqual(ios_pool.ios_runs_since(Client(), since, exclude_run_id=None, placements=placed, now=NOW), 2)
 
+    @_fork_case("IOSRouting")
     def test_the_simulator_count_is_a_capability_not_a_pool(self):
         raw = json.dumps(IOS_SLOTS)
         self.assertEqual(pool.slot_problems(raw, PR_XCODE), [])
@@ -3650,6 +4051,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(pool.capability_slots(json.dumps({IOS_SIM: 0})), {})
         self.assertFalse(pool.persistent(IOS_SIM))
 
+    @_fork_case("IOSRouting")
     def test_e2e_still_needs_one_machine_and_its_root_label(self):
         self.assertEqual(e2e_pool.E2E_JOBS, 1)
         limits = e2e_pool.settings("", "", "1", PR_XCODE)
@@ -3657,6 +4059,7 @@ class IOSRouting(unittest.TestCase):
                                  owned_slots={MINI: 40, ROOT_MINI: 10})
         self.assertEqual(choice.root_runner, ROOT_MINI)
 
+    @_fork_case("IOSRouting")
     def test_a_capability_label_as_the_runner_variable_takes_the_default(self):
         # cmux#43307, run 43970068980: vars.MACOS_RUNNER_IOS read glaeda-ios-sim, and every output named it.
         for bad in (IOS_SIM, "glaeda-sim-xcode-26.6"):
@@ -3672,6 +4075,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(ios_pool.runner_variable(" blacksmith-12vcpu-macos-26 "), "blacksmith-12vcpu-macos-26")
         self.assertEqual(ios_pool.runner_variable(""), "")
 
+    @_fork_case("IOSRouting")
     def test_main_prints_outputs(self):
         out = io.StringIO()
         with unittest.mock.patch("sys.stdout", out):
@@ -3697,6 +4101,7 @@ class IOSRouting(unittest.TestCase):
         outputs = dict(line.split("=", 1) for line in out.getvalue().splitlines())
         self.assertEqual((outputs["jobs"], outputs["sim_jobs"]), ("1", "0"))
 
+    @_fork_case("IOSRouting")
     def test_the_same_repository_default_is_granted_with_the_simulator_and_xcode(self):
         # Leo, 2026-11-24: "we can do it better, no? simply have a scheduler that does better."
         base = dict(fork=False, owner="manaflow-ai", requested="auto", variable="", blocker="", overflow="",
@@ -3738,6 +4143,7 @@ class IOSRouting(unittest.TestCase):
             self.assertEqual(ios_pool.granted_default(ios_pool.ephemeral(SMALL), **{**base, "event": event}).label,
                              "cmux-mac", event)
 
+    @_fork_case("IOSRouting")
     def test_no_free_runner_keeps_the_default_it_logged_instead_of_the_grant(self):
         # cmux#53546: the picker logged "staying on blacksmith-6vcpu-macos-26" and the job still took
         # cmux-mac + glaeda-ios-sim + xcode-26.6, a 39 min queue. With 0 runners free the labels match the log.
@@ -3764,6 +4170,7 @@ class IOSRouting(unittest.TestCase):
         # Free runners still take the owned pool.
         self.assertTrue(self.live(2, 2).persistent)
 
+    @_fork_case("IOSRouting")
     def test_main_grants_the_same_repository_default_and_keeps_a_forks(self):
         def run(args, env):
             out = io.StringIO()
@@ -3789,6 +4196,7 @@ class IOSRouting(unittest.TestCase):
         load = ios_pool.IOSLoad(None, live=ios_pool.LiveFree(pool=pool_free, sim=sim_free))
         return ios_route(measure=lambda: load, **kwargs)[0]
 
+    @_fork_case("IOSRouting")
     def test_live_capacity_decides_without_the_snapshot(self):
         # Both families: two machines, two simulators.
         route = self.live(2, 2)
@@ -3804,6 +4212,7 @@ class IOSRouting(unittest.TestCase):
         self.assertFalse(self.live(9, 9, variable="blacksmith-12vcpu-macos-26").persistent)
         self.assertFalse(self.live(9, 9, ios_version="26.4").persistent)
 
+    @_fork_case("IOSRouting")
     def test_live_capacity_respects_the_pool_order(self):
         load = ios_pool.IOSLoad(None, live=ios_pool.LiveFree(pool=9, sim=9))
         kwargs = dict(ios_owned="1", owned="1", owned_slots=json.dumps(IOS_SLOTS), pr_xcode_app=PR_XCODE,
@@ -3812,6 +4221,7 @@ class IOSRouting(unittest.TestCase):
         light = LIGHT
         self.assertFalse(ios_pool.resolve("test-ios", "auto", "", order=f"{light},{SMALL}", **kwargs).persistent)
 
+    @_fork_case("IOSRouting")
     def test_live_free_counts_idle_pool_runners_and_simulator_minis(self):
         def runner(host, k, *labels, status="online", busy=False):
             name = f"{host}-glaeda" + (f"-{k}" if k else "")
@@ -3850,6 +4260,7 @@ class IOSRouting(unittest.TestCase):
                 "labels": [{"name": "self-hosted"}, {"name": "glaeda-mini"}, {"name": "glaeda-dedicated"},
                            {"name": "xcode-26.6"}, {"name": label}]}
 
+    @_fork_case("IOSRouting")
     def test_sim_first_label_follows_the_xcode_pin(self):
         self.assertEqual(pool.sim_first_label(PR_XCODE), self.SIM_FIRST)
         self.assertEqual(pool.sim_first_label(""), "")
@@ -3859,6 +4270,7 @@ class IOSRouting(unittest.TestCase):
         self.assertFalse(pool.sim_first(MINI))
         self.assertFalse(pool.sim_first(IOS_SIM))
 
+    @_fork_case("IOSRouting")
     def test_live_free_counts_idle_sim_first_runners_less_charged_simulators(self):
         # 2026-11-14, run 43600021760: a full mini takes its glaeda-ios-sim runners offline, so the
         # picker read "0 owned runner(s) and 0 glaeda-ios-sim free" and the phone cells waited 40 min
@@ -3891,6 +4303,7 @@ class IOSRouting(unittest.TestCase):
                                   placements=ios_pool.Placements(frozenset({7})), sim_first_label=self.SIM_FIRST)
         self.assertEqual(free.sim_first, 1)
 
+    @_fork_case("IOSRouting")
     def test_a_job_on_the_sim_first_label_holds_a_simulator_but_no_pool_machine(self):
         kit = {"id": 7, "path": ".github/workflows/ios-reliability-matrix.yml",
                "created_at": pool.iso(NOW - dt.timedelta(minutes=1))}
@@ -3906,6 +4319,7 @@ class IOSRouting(unittest.TestCase):
         # Never mistaken for a Blacksmith placement: the run's picker finished and its job has no pool label.
         self.assertFalse(ios_pool.hosted_macos(self.SIM_FIRST))
 
+    @_fork_case("IOSRouting")
     def test_live_sim_first_route_for_simulator_only_lanes(self):
         def live(pool_free, sim_free, sim_first, **kwargs):
             load = ios_pool.IOSLoad(None, live=ios_pool.LiveFree(pool=pool_free, sim=sim_free, sim_first=sim_first))
@@ -3934,6 +4348,7 @@ class IOSRouting(unittest.TestCase):
         self.assertFalse(live(0, 0, 1, lane="phone-cells", ios_version="26.4").persistent)
         self.assertFalse(live(0, 0, 1, lane="phone-cells", fork=True).persistent)
 
+    @_fork_case("IOSRouting")
     def test_main_emits_the_sim_first_label_alone_from_the_runners_listing(self):
         runners = [{"name": "mini-a-glaeda", "status": "online", "busy": True, "labels": [{"name": MINI}]},
                    self.sim_first_runner("mini-a")]
@@ -3969,6 +4384,7 @@ class IOSRouting(unittest.TestCase):
         # One runners listing, as before.
         self.assertEqual(reads, ["runners"])
 
+    @_fork_case("IOSRouting")
     def test_build_route_takes_the_sim_first_label_for_an_owned_test_ios_run(self):
         # 2026-11-17: cmux#44053's ios-simulator-build (job 133824519208) queued from 04:44Z on
         # glaeda-std-xcode-26.6 + glaeda-ios-sim behind glaeda-side-std's 101 queued jobs; glaeda#2057
@@ -3997,6 +4413,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(ios_pool.idle_sim_first(runners, self.SIM_FIRST), 1)
         self.assertEqual(ios_pool.idle_sim_first(runners, ""), 0)
 
+    @_fork_case("IOSRouting")
     def test_a_build_on_the_sim_first_label_is_still_the_build(self):
         run = {"id": 7, "display_title": "iOS tests · main · simulator · all · all · default · on owned",
                "created_at": pool.iso(NOW - dt.timedelta(minutes=1))}
@@ -4019,6 +4436,7 @@ class IOSRouting(unittest.TestCase):
                                NOW)
         self.assertEqual(failed, ios_pool.Hold())
 
+    @_fork_case("IOSRouting")
     def test_main_places_an_owned_build_on_an_idle_sim_first_runner(self):
         reads = []
 
@@ -4089,6 +4507,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(json.loads(outputs["build_runs_on"]), self.SIM_FIRST)
         self.assertEqual(reads, ["route"])
 
+    @_fork_case("IOSRouting")
     def test_kit_queue_reads_use_routing_token_before_exhausted_job_token(self):
         idle = [{"name": "mini-a-glaeda", "status": "online", "busy": False,
                  "labels": [{"name": MINI}, {"name": IOS_SIM}]}]
@@ -4140,6 +4559,7 @@ class IOSRouting(unittest.TestCase):
                     self.assertEqual(calls.count("route"), 2)  # live queue, then snapshot
                     self.assertEqual(calls.count("job"), 2)
 
+    @_fork_case("IOSRouting")
     def test_kit_uses_routing_token_for_snapshot_when_live_runners_are_unreadable(self):
         calls = []
 
@@ -4176,6 +4596,7 @@ class IOSRouting(unittest.TestCase):
         self.assertTrue(calls)
         self.assertEqual(set(calls), {"route"})
 
+    @_fork_case("IOSRouting")
     def test_main_reads_runners_with_the_route_token_and_falls_back_on_error(self):
         idle = [{"name": f"mini-{n}-glaeda", "status": "online", "busy": False,
                  "labels": [{"name": MINI}, {"name": IOS_SIM}]} for n in range(2)]
@@ -4216,8 +4637,15 @@ class IOSRouting(unittest.TestCase):
         self.assertIn(("test-ios.yml", "in_progress"), FakeGitHub.asked)
         self.assertIn(("ios-screenshots.yml", "queued"), FakeGitHub.asked)
 
+
 class E2EQueueRounds(unittest.TestCase):
     """e2e_runner_pool.py queues for an owned pool within CI_PR_POOL_QUEUE_ROUNDS, as pull requests do."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is E2EQueueRounds:
+            _ensure_fork_pool()
+
 
     LIGHT = "mac-light" if PLAIN else "glaeda-light-xcode-26.6"
     ROOT_LIGHT = "mac-root-light" if PLAIN else "glaeda-root-light-xcode-26.6"
@@ -4239,6 +4667,7 @@ class E2EQueueRounds(unittest.TestCase):
         return e2e_pool.decide(e2e_pool.PoolLoad(snap or self.snapshot(), pull_requests_since), limits,
                                now=NOW, owned_slots=self.SLOTS)
 
+    @_fork_case("E2EQueueRounds")
     def test_the_incident_snapshot_queues_for_a_mini_with_the_rounds(self):
         # Without the rounds `committed` reads every owned pool full: Blacksmith.
         for rounds in (None, "0"):
@@ -4256,6 +4685,7 @@ class E2EQueueRounds(unittest.TestCase):
             self.assertNotIn("free for this run now", choice.reason)
         self.assertFalse(pool.persistent(self.choice("2", 13).runner))
 
+    @_fork_case("E2EQueueRounds")
     def test_with_no_owned_room_the_blacksmith_pick_is_the_headroom_rules(self):
         # The rounds decide only whether an owned pool takes the run.
         for pull_requests_since in (22, 40):
@@ -4287,9 +4717,18 @@ class IrohReleaseGateWiring(unittest.TestCase):
     The `runner` picker job (e2e_runner_pool.py over a routing token) is gone: no job reads runner state to
     choose a label for another (CI v2 R2)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is IrohReleaseGateWiring:
+            _ensure_fork_pool()
+
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.jobs = _safe_load_yaml((WORKFLOWS / "iroh-release-gate.yml").read_text())["jobs"]
 
+    @_fork_case("IrohReleaseGateWiring")
     def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
         self.assertNotIn("runner", self.jobs)
         job = self.jobs["tailscale-version-skew"]
@@ -4305,6 +4744,12 @@ class IrohReleaseGateWiring(unittest.TestCase):
 
 class IOSWiring(unittest.TestCase):
     """The unsigned iOS jobs read ios_runner_pool.py; everything that signs or leaks stays on Blacksmith."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is IOSWiring:
+            _ensure_fork_pool()
+
     PLAIN_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 "
                      "&& needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on) }}")
     BOT = "contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)"
@@ -4320,6 +4765,7 @@ class IOSWiring(unittest.TestCase):
     def picker_step(self, runner):
         return next(step for step in runner["steps"] if step.get("id") == "pool")
 
+    @_fork_case("IOSWiring")
     def test_test_ios_mints_the_route_token_for_same_repository_runs_only(self):
         runner = self.workflow("test-ios.yml")["jobs"]["runner"]
         steps = {step.get("id"): step for step in runner["steps"]}
@@ -4330,6 +4776,7 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(mint["with"]["permission-administration"], "read")
         self.assertEqual(self.picker_step(runner)["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
 
+    @_fork_case("IOSWiring")
     def test_test_ios_macos_jobs_take_the_runner_jobs_pool(self):
         jobs = self.workflow("test-ios.yml")["jobs"]
         # The mobile-core packages test on Linux; no macOS job reads package_runs_on.
@@ -4367,6 +4814,7 @@ class IOSWiring(unittest.TestCase):
         options = self.workflow("test-ios.yml")[True]["workflow_dispatch"]["inputs"]["runner"]["options"]
         self.assertEqual(options, ["auto", "cmux-mac", "owned"])  # #68244: the owned label for the retired Blacksmith one
 
+    @_fork_case("IOSWiring")
     def test_screenshots_take_a_simulator_grant_without_actions_read(self):
         workflow = self.workflow("ios-screenshots.yml")
         jobs = workflow["jobs"]
@@ -4381,6 +4829,7 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(capture["env"]["SNAPSHOT_DERIVED_DATA_PATH"],
                          "${{ runner.temp }}/cmux-ios-snapshot-derived-data")
 
+    @_fork_case("IOSWiring")
     def test_a_persistent_pick_publishes_the_rescue_marker(self):
         for name in ("test-ios.yml",):
             steps = self.workflow(name)["jobs"]["runner"]["steps"]
@@ -4394,6 +4843,7 @@ class IOSWiring(unittest.TestCase):
             self.assertEqual(sim["with"]["name"], "macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}"
                                                   "-${{ steps.pool.outputs.sim_jobs }}-glaeda-ios-sim")
 
+    @_fork_case("IOSWiring")
     def test_streamed_validation_and_signing_stay_on_blacksmith(self):
         for name in ("ios-streamed-validate.yml", *SIGNING_WORKFLOWS):
             text = (WORKFLOWS / name).read_text()
@@ -4404,6 +4854,7 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(runs_on_of(validate), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
                                               "fromJSON(vars.RUNNER_POOLS).macos_26 }}")
 
+    @_fork_case("IOSWiring")
     def test_home_secrets_are_removed_however_the_job_ends(self):
         # A reused runner keeps $HOME: every job that writes a secret file there
         # must delete it in a later `if: always()` step.
@@ -4425,8 +4876,15 @@ class IOSWiring(unittest.TestCase):
 class LiveIdleRunners(unittest.TestCase):
     """With the runners read live, idle runners decide and in-flight peaks are only the fallback."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is LiveIdleRunners:
+            _ensure_fork_pool()
+
+
     SLOTS = json.dumps({MINI: 40, ROOT_MINI: 19})
 
+    @_fork_case("LiveIdleRunners")
     def test_live_roots_ignore_committed_peaks(self):
         # The shape of run 36172350539 (2026-09-25): a full suite needing 9 root
         # runners found all of them busy, and in-flight full suites' peaks
@@ -4447,6 +4905,7 @@ class LiveIdleRunners(unittest.TestCase):
         self.assertGreaterEqual(live.root_budget, 9)
         self.assertIn("0 of 19 root runners free", live.reason)
 
+    @_fork_case("LiveIdleRunners")
     def test_newer_runs_hold_one_root_runner_each_with_gui_runners(self):
         # The shape of run 36371179217 (2026-09-28): 15 root runners online and
         # 12 busy, 2 runs replayed and 3 newer runs with a 32-machine peak on
@@ -4473,6 +4932,7 @@ class LiveIdleRunners(unittest.TestCase):
         self.assertEqual((whole.runner, whole.root_runner, whole.root_budget), (MINI, ROOT_MINI, 0))
         self.assertIn("0 of 15 root runners free", whole.reason)
 
+    @_fork_case("LiveIdleRunners")
     def test_decide_charges_the_root_runners_newer_runs_hold(self):
         # Without `root_since` the root runners are charged the newer runs'
         # machines; with it, only the root runners they hold.
@@ -4488,6 +4948,7 @@ class LiveIdleRunners(unittest.TestCase):
         self.assertIn("6 of 10 root runners free", peak.reason)
         self.assertIn("9 of 10 root runners free", runs.reason)
 
+    @_fork_case("LiveIdleRunners")
     def test_a_failed_snapshot_download_leaves_the_owned_pools_to_the_live_runners(self):
         windows = []
 
@@ -4509,6 +4970,7 @@ class LiveIdleRunners(unittest.TestCase):
         # A retry never reads the fleet off the live runners alone.
         self.assertEqual(owned_choice(None, fetch=fail, live_owned={MINI: 6}, attempt=2).runner, "")
 
+    @_fork_case("LiveIdleRunners")
     def test_a_stale_or_missing_snapshot_does_not_skip_idle_minis(self):
         for snap in (fleet(busy=11, age=120), None, {"generated_at": pool.iso(NOW)}):
             live = owned_choice(snap, live_owned={MINI: 5})
@@ -4532,6 +4994,7 @@ class LiveIdleRunners(unittest.TestCase):
             owned_slots=json.dumps({MINI: 11}), jobs=3, fetch=lambda: stale, now=NOW, live_owned={MINI: 4})
         self.assertEqual((snap["source"], snap["warm"]), ("live", stale["warm"]))
 
+    @_fork_case("LiveIdleRunners")
     def test_runs_younger_than_a_job_bound_the_queue_by_their_peaks(self):
         # A full suite that took the minis 5 minutes ago: its admission and
         # side lanes run (3 of the 11 busy runners), its 8 later jobs are on
@@ -4555,6 +5018,7 @@ class LiveIdleRunners(unittest.TestCase):
         # A fork run still needs the janitor's copied settings.
         self.assertEqual(choose(None, head="someone/cmux", default="", pins={}, live_owned={MINI: 9}).runner, "")
 
+    @_fork_case("LiveIdleRunners")
     def test_the_summary_says_the_owned_pools_were_read_live(self):
         choice, snap = pool.choose(
             event="pull_request", repo="manaflow-ai/cmux", head_repo="manaflow-ai/cmux", default_runner=SMALL,
@@ -4565,6 +5029,7 @@ class LiveIdleRunners(unittest.TestCase):
         self.assertIn(f"{MINI}: 0 queued, 7 running of 11 slots", text)
         self.assertNotIn("Queue seen by the janitor", text)
 
+    @_fork_case("LiveIdleRunners")
     def test_routes_count_the_runs_on_each_owned_pool(self):
         client = pool.GitHub("t", "manaflow-ai/cmux")
         repo = {"id": 1}
@@ -4586,6 +5051,11 @@ class LiveIdleRunners(unittest.TestCase):
 
 
 class SharedRunnerStateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is SharedRunnerStateTests:
+            _ensure_fork_pool()
+
     def document(self):
         return {"schema": "runner-state/v1", "repository": "manaflow-ai/cmux", "complete": True,
                 "generated_at": "2026-11-02T05:00:00Z", "repository_runners": [],
@@ -4618,6 +5088,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         }
         return doc
 
+    @_fork_case("SharedRunnerStateTests")
     def test_fresh_embedded_queue_snapshot_avoids_both_artifact_reads(self):
         now = dt.datetime.now(dt.timezone.utc)
         client = pool.GitHub("synthetic-token", "manaflow-ai/cmux")
@@ -4628,6 +5099,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             snapshot = client.snapshot(now=now)
         self.assertEqual(snapshot["generated_at"], document["queue_snapshot"]["snapshot"]["generated_at"])
 
+    @_fork_case("SharedRunnerStateTests")
     def test_expired_runner_capacity_does_not_discard_valid_queue_evidence(self):
         observed = NOW - dt.timedelta(minutes=10)
         document = self.queue_document(observed, created=observed, generated=observed)
@@ -4640,6 +5112,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         self.assertEqual(snapshot, document["queue_snapshot"]["snapshot"])
         self.assertEqual(snapshot["generated_at"], pool.iso(observed))
 
+    @_fork_case("SharedRunnerStateTests")
     def test_queue_and_roster_expiry_are_checked_independently(self):
         for roster_age, queue_age, accepted in (
                 (301, 301, True), (45 * 60, 45 * 60, True),
@@ -4659,6 +5132,7 @@ class SharedRunnerStateTests(unittest.TestCase):
                 self.assertEqual(snapshot is not None, accepted)
                 self.assertEqual(get.call_count, 0 if accepted else 1)
 
+    @_fork_case("SharedRunnerStateTests")
     def test_expired_roster_keeps_queue_trust_checks(self):
         observed = NOW - dt.timedelta(minutes=10)
         for change in ("fork", "wrong branch", "expired", "naive time", "unapproved group"):
@@ -4681,6 +5155,7 @@ class SharedRunnerStateTests(unittest.TestCase):
                     self.assertIsNone(client.snapshot(now=NOW))
                 get.assert_called_once()
 
+    @_fork_case("SharedRunnerStateTests")
     def test_embedded_queue_snapshot_rejects_stale_artifact_without_redating(self):
         now = dt.datetime.now(dt.timezone.utc)
         client = pool.GitHub("synthetic-token", "manaflow-ai/cmux")
@@ -4690,6 +5165,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             self.assertIsNone(client.snapshot(now=now))
         get.assert_called_once()
 
+    @_fork_case("SharedRunnerStateTests")
     def test_embedded_queue_snapshot_rejects_old_source_snapshot_even_with_fresh_artifact(self):
         now = dt.datetime.now(dt.timezone.utc)
         client = pool.GitHub("synthetic-token", "manaflow-ai/cmux")
@@ -4701,6 +5177,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             self.assertIsNone(client.snapshot(now=now))
         get.assert_called_once()
 
+    @_fork_case("SharedRunnerStateTests")
     def test_naive_embedded_artifact_time_uses_existing_fallback(self):
         now = dt.datetime.now(dt.timezone.utc)
         client = pool.GitHub("synthetic-token", "manaflow-ai/cmux")
@@ -4711,6 +5188,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             self.assertIsNone(client.snapshot(now=now))
         get.assert_called_once()
 
+    @_fork_case("SharedRunnerStateTests")
     def test_naive_embedded_payload_time_uses_existing_fallback(self):
         now = dt.datetime.now(dt.timezone.utc)
         client = pool.GitHub("synthetic-token", "manaflow-ai/cmux")
@@ -4721,6 +5199,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             self.assertIsNone(client.snapshot(now=now))
         get.assert_called_once()
 
+    @_fork_case("SharedRunnerStateTests")
     def test_malformed_embedded_queue_snapshot_uses_existing_artifact_path(self):
         now = dt.datetime.now(dt.timezone.utc)
         client = pool.GitHub("synthetic-token", "manaflow-ai/cmux")
@@ -4731,6 +5210,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             self.assertIsNone(client.snapshot(now=now))
         get.assert_called_once()
 
+    @_fork_case("SharedRunnerStateTests")
     def test_malformed_optional_queue_snapshot_does_not_hide_runner_roster(self):
         doc = self.document()
         doc["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -4740,6 +5220,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             rows = pool.GitHub("synthetic-token", "manaflow-ai/cmux").runners()
         self.assertEqual([row["name"] for row in rows], ["synthetic-dedicated"])
 
+    @_fork_case("SharedRunnerStateTests")
     def test_embedded_queue_snapshot_rechecks_branch_fork_expiry_and_clock_skew(self):
         now = dt.datetime.now(dt.timezone.utc)
         variants = {
@@ -4760,6 +5241,7 @@ class SharedRunnerStateTests(unittest.TestCase):
                     document["queue_snapshot"]["artifact"]["workflow_run"]["head_repository_id"] = changes["head_repository_id"]
                 self.assertIsNone(pool.document_queue_snapshot(document, now=now, branch="main"))
 
+    @_fork_case("SharedRunnerStateTests")
     def test_accepted_document_returns_registered_runners_without_a_live_read(self):
         doc = self.document()
         doc["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -4769,6 +5251,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in rows], ["synthetic-dedicated"])
         self.assertEqual(pool.live_owned_free(rows, (MINI,)), {MINI: 1})
 
+    @_fork_case("SharedRunnerStateTests")
     def test_document_age_scope_schema_and_runner_types_are_validated(self):
         clock = dt.datetime(2026, 11, 2, 5, 1, tzinfo=dt.timezone.utc)
         doc = self.document()
@@ -4788,6 +5271,7 @@ class SharedRunnerStateTests(unittest.TestCase):
                 self.assertIsNone(pool.runner_state("manaflow-ai/cmux", raw=self.encode(bad), now=clock))
         self.assertIsNone(pool.runner_state("untrusted/repo", raw=self.encode(doc), now=clock))
 
+    @_fork_case("SharedRunnerStateTests")
     def test_document_missing_os_falls_back_to_api_instead_of_hiding_linux_capacity(self):
         doc = self.document()
         doc["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -4800,6 +5284,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             self.assertEqual(pool.GitHub("synthetic-token", "manaflow-ai/cmux").runners(), [])
         self.assertEqual(live.call_count, 2)
 
+    @_fork_case("SharedRunnerStateTests")
     def test_small_clock_skew_is_allowed_without_extending_stale_expiry(self):
         clock = dt.datetime(2026, 11, 2, 5, 1, tzinfo=dt.timezone.utc)
         for age, accepted in ((-5, True), (-6, False), (300, True), (301, False)):
@@ -4818,6 +5303,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             "labels": [{"name": "cmux-fleet-linux-x64"}]}]
         return doc
 
+    @_fork_case("SharedRunnerStateTests")
     def test_document_groups_cannot_expand_the_existing_trusted_groups(self):
         clock = dt.datetime(2026, 11, 2, 5, 1, tzinfo=dt.timezone.utc)
         doc = self.document()
@@ -4827,6 +5313,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         doc["repository_runners"] = doc["runner_groups"][pool.RUNNER_GROUP]
         self.assertIsNone(pool.runner_state("manaflow-ai/cmux", raw=self.encode(doc), now=clock))
 
+    @_fork_case("SharedRunnerStateTests")
     def test_malformed_compressed_oversized_and_truncated_documents_fail_closed(self):
         for raw in ("", "invalid-base64", "eA==", self.encode({}), "A" * (48 * 1024 + 1),
                     self.encode({"padding": "x" * (pool.RUNNER_STATE_MAX_BYTES + 1)})):
@@ -4835,6 +5322,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         encoded = self.encode(self.document())
         self.assertIsNone(pool.runner_state("manaflow-ai/cmux", raw=encoded[:-8]))
 
+    @_fork_case("SharedRunnerStateTests")
     def test_unavailable_document_retains_the_exact_existing_api_fallback(self):
         paths = []
         client = pool.GitHub("synthetic-token", "manaflow-ai/cmux")
@@ -4847,6 +5335,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         self.assertEqual(len(paths), 3)
         self.assertTrue(paths[0].startswith("/repos/manaflow-ai/cmux/actions/runners?"))
 
+    @_fork_case("SharedRunnerStateTests")
     def test_all_requested_picker_workflows_receive_repository_context(self):
         expected = {
             "cmux-next.yml": ("side_lane_placement.py", "dev_landing_place.py"),
@@ -4920,6 +5409,7 @@ class SharedRunnerStateTests(unittest.TestCase):
                 self.assertTrue(any(f"scripts/ci/{script}" in run for script in picker_scripts),
                                 f"runner state leaked to non-picker step in {workflow.name}: {run[:100]}")
 
+
 def with_moved_step_scripts(run: str) -> str:
     """A step's run text with the scripts/ci/nightly-steps/ scripts it calls appended.
 
@@ -4937,6 +5427,12 @@ class RunnerListingPages(unittest.TestCase):
     """A live runner listing reads to its total_count: GitHub lists oldest first, and ~3,700 cmux-fleet-linux
     registrations cut at 5 pages held no online runner (cmux#62792, run 46049698131)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is RunnerListingPages:
+            _ensure_fork_pool()
+
+
     PATH = "/orgs/manaflow-ai/actions/runner-groups/24/runners"
 
     def listing(self, total: int, *, with_total: bool = True):
@@ -4953,6 +5449,7 @@ class RunnerListingPages(unittest.TestCase):
         client.get_api = get_api
         return client, calls
 
+    @_fork_case("RunnerListingPages")
     def test_reads_past_five_pages_to_the_newest_online_runners(self):
         client, calls = self.listing(3_700)
         with unittest.mock.patch.dict(pool.os.environ, {}, clear=True):
@@ -4961,18 +5458,21 @@ class RunnerListingPages(unittest.TestCase):
         self.assertEqual(len(calls), 37)
         self.assertEqual(sum(1 for runner in found if runner["status"] == "online"), 3)
 
+    @_fork_case("RunnerListingPages")
     def test_stops_at_total_count_without_an_empty_page(self):
         client, calls = self.listing(300)
         with unittest.mock.patch.dict(pool.os.environ, {}, clear=True):
             self.assertEqual(len(client._runner_pages(self.PATH)), 300)
         self.assertEqual(len(calls), 3)
 
+    @_fork_case("RunnerListingPages")
     def test_a_listing_without_total_count_stops_on_a_short_page(self):
         client, calls = self.listing(250, with_total=False)
         with unittest.mock.patch.dict(pool.os.environ, {}, clear=True):
             self.assertEqual(len(client._runner_pages(self.PATH)), 250)
         self.assertEqual(len(calls), 3)
 
+    @_fork_case("RunnerListingPages")
     def test_the_variable_restores_the_old_five_page_stop_and_names_the_cut(self):
         client, calls = self.listing(3_700)
         stderr = io.StringIO()
@@ -4984,17 +5484,22 @@ class RunnerListingPages(unittest.TestCase):
         self.assertFalse(any(runner["status"] == "online" for runner in found))
         self.assertIn("read 500 of 3700 registrations", stderr.getvalue())
 
+    @_fork_case("RunnerListingPages")
     def test_a_bad_variable_keeps_the_default_bound(self):
         for raw in ("", "0", "-3", "five"):
             self.assertEqual(pool.runner_list_max_pages({pool.RUNNER_LIST_PAGES_VARIABLE: raw}),
                              pool.RUNNER_LIST_MAX_PAGES)
 
+    @_fork_case("RunnerListingPages")
     def test_the_quota_reserve_stops_a_long_listing(self):
         client, calls = self.listing(3_700)
         client.remaining = pool.ROUTE_QUOTA_RESERVE - 1
         with unittest.mock.patch.dict(pool.os.environ, {}, clear=True), self.assertRaises(pool.RateLimited):
             client._runner_pages(self.PATH)
         self.assertEqual(len(calls), 1)
+
+
+_FORK_CLASSES.update({"PreferenceOrder": PreferenceOrder, "FailSafe": FailSafe, "TrustedArtifact": TrustedArtifact, "OwnedPools": OwnedPools, "PerJobPlacement": PerJobPlacement, "QueueBehindBusyRunners": QueueBehindBusyRunners, "KillSwitchMatchesUpstream": KillSwitchMatchesUpstream, "RootRunners": RootRunners, "WarmAffinity": WarmAffinity, "OwnedLabelClassifier": OwnedLabelClassifier, "SpreadFirstAdmission": SpreadFirstAdmission, "LiveCapacity": LiveCapacity, "Wiring": Wiring, "MainFullSuite": MainFullSuite, "PullRequestAdmissionRootQueue": PullRequestAdmissionRootQueue, "IOSRouting": IOSRouting, "E2EQueueRounds": E2EQueueRounds, "IrohReleaseGateWiring": IrohReleaseGateWiring, "IOSWiring": IOSWiring, "LiveIdleRunners": LiveIdleRunners, "SharedRunnerStateTests": SharedRunnerStateTests, "RunnerListingPages": RunnerListingPages})
 
 
 if __name__ == "__main__":

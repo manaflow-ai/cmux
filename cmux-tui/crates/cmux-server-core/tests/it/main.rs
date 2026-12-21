@@ -8,6 +8,7 @@
 
 #[path = "../layout_ports.rs"]
 mod layout_ports;
+#[cfg(feature = "signing")]
 #[path = "../manifest_catalog.rs"]
 mod manifest_catalog;
 #[path = "../pairing.rs"]

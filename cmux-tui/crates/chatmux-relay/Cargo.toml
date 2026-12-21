@@ -64,12 +64,12 @@ async-trait = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 cmux-pty = { workspace = true, optional = true }
-futures-util = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 getrandom = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
-hyper-util = { workspace = true, optional = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
 ignore = { workspace = true, optional = true }
 notify = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
@@ -79,9 +79,9 @@ serde_json.workspace = true
 sha2.workspace = true
 subtle = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
-tokio-util = { workspace = true, optional = true }
+tokio-util = { version = "0.7", default-features = false, optional = true }
 tungstenite = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 x25519-dalek = { workspace = true, optional = true }

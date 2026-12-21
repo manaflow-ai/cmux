@@ -4245,11 +4245,140 @@ class GithubRefsSeedTest(unittest.TestCase):
             self.assertFalse((tree / "webviews/src/githubRefs.wasm.ts").exists())
 
     def test_the_look_tree_carries_the_crate(self):
-        # Every path under /* is kept unless a later pattern drops it: nothing may drop the crate (cmux#79868 keeps
-        # all of cmux-tui/crates/; test_web_sparse_cargo_paths.py checks every cargo path).
-        self.assertIn("/*", hv.WEB_SPARSE)
-        dropping = [p for p in hv.WEB_SPARSE if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
+        # WEB_SPARSE is an explicit allowlist: cmux-github-refs, Cargo.toml, and rust-toolchain.toml must stay in.
+        self.assertIn("/cmux-tui/crates/cmux-github-refs/", hv.WEB_SPARSE)
+        self.assertIn("/cmux-tui/Cargo.toml", hv.WEB_SPARSE)
+        self.assertIn("/cmux-tui/rust-toolchain.toml", hv.WEB_SPARSE)
+        crate_idx = hv.WEB_SPARSE.index("/cmux-tui/crates/cmux-github-refs/")
+        dropping = [p for p in hv.WEB_SPARSE[crate_idx + 1:]
+                    if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
         self.assertEqual(dropping, [])
+
+
+class SlimWebSparseTest(unittest.TestCase):
+    """WEB_SPARSE checks out only what webviews' dev server, generators, and bundle inputs read, skipping heavy
+    non-web trees (Packages Swift sources, cmux-tui workspace crates, tests/, docs/, webviews/test/, etc.)."""
+
+    @staticmethod
+    def _matches(path: str, patterns: list[str]) -> bool:
+        def compile_glob(glob: str) -> str:
+            i, n, out = 0, len(glob), []
+            while i < n:
+                if glob[i:i + 3] == "**/":
+                    out.append("(?:.*/)?")
+                    i += 3
+                elif glob[i:i + 2] == "**":
+                    out.append(".*")
+                    i += 2
+                elif glob[i] == "*":
+                    out.append("[^/]*")
+                    i += 1
+                elif glob[i] == "?":
+                    out.append("[^/]")
+                    i += 1
+                else:
+                    out.append(re.escape(glob[i]))
+                    i += 1
+            return "".join(out)
+
+        keep = False
+        for raw in patterns:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            negate = line.startswith("!")
+            body = line[1:] if negate else line
+            if body == "/*":
+                keep = not negate
+                continue
+            dir_only = body.endswith("/")
+            anchored = "/" in body.rstrip("/")
+            base = compile_glob(body.lstrip("/").rstrip("/"))
+            suffix = "/.*$" if dir_only else r"(?:/.*)?$"
+            rx = re.compile(("^" if anchored else "^(?:.*/)?") + base + suffix)
+            if rx.match(path):
+                keep = not negate
+        return keep
+
+    def test_web_sparse_keeps_dev_server_reads_and_gen_strings_catalogs(self):
+        repo = HERE.parents[2]
+        for read in hv.DEV_SERVER_READS:
+            probe = f"{read}/probe.txt"
+            self.assertTrue(self._matches(probe, hv.WEB_SPARSE), f"WEB_SPARSE excludes DEV_SERVER_READS {read}")
+        gs = (repo / "webviews/scripts/pages/gen-strings.mjs").read_text()
+        cats = re.findall(r'file:\s*["\'`]([^"\'`]+\.xcstrings(?:\.d)?)["\'`]', gs)
+        self.assertGreater(len(cats), 10)
+        for cat in cats:
+            rel = cat.replace("${sources}", "Packages/macOS/CmuxNext/Sources")
+            probe = f"{rel}/key.json" if rel.endswith(".xcstrings.d") else rel
+            self.assertTrue(self._matches(probe, hv.WEB_SPARSE), f"WEB_SPARSE excludes gen-strings catalog {rel}")
+
+    def test_web_sparse_excludes_heavy_non_web_trees(self):
+        excluded = (
+            "Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift",
+            "cmux-tui/crates/cmux-daemon/src/main.rs",
+            "cmux-next-ios/App.swift",
+            "web/app/page.tsx",
+            "webviews/test/foo.test.ts",
+            "webviews/bench/diff.bench.ts",
+            "webviews/shots/a.png",
+            "webviews/src/foo.test.tsx",
+            "webviews/src/bar.spec.ts",
+            "scripts/ci/check.py",
+            "tests/test_something.py",
+            "docs/readme.md",
+            "backend/main.go",
+        )
+        for path in excluded:
+            self.assertFalse(self._matches(path, hv.WEB_SPARSE), f"WEB_SPARSE unexpectedly includes {path}")
+
+    def test_web_sparse_includes_webviews_and_bundle_inputs(self):
+        included = (
+            ".node-version",
+            "webviews/package.json",
+            "webviews/src/App.tsx",
+            "webviews/dev-server/plugins.ts",
+            "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/k.json",
+            "schemas/settings/settings-schema.json",
+            "config/vite-plus/check.ts",
+            "clients/ts/cloud/src/generated.ts",
+            "Resources/markdown-viewer/marked.min.js",
+            "Resources/cmux-themes/dark",
+            "Resources/ghostty/themes/Dracula",
+            "Resources/theme-files/default.json",
+            "examples/looks/calm/cmux-setup.json",
+            "release-notes/next/highlights/tip.md",
+            "first-party-apps/widget-calendar/preview/scenes.json",
+            "design/icons/neko-candidates/lucide/cat.svg",
+            "cmux-tui/Cargo.toml",
+            "cmux-tui/rust-toolchain.toml",
+            "cmux-tui/crates/cmux-github-refs/src/lib.rs",
+            "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+            "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/cancelled.json",
+            "web/data/model-catalog/snapshot.json",
+            "web/services/upstreamError.ts",
+        )
+        for path in included:
+            self.assertTrue(self._matches(path, hv.WEB_SPARSE), f"WEB_SPARSE unexpectedly excludes {path}")
+
+    def test_web_sparse_extra_preserves_webviews_exclusions_and_keeps_globs(self):
+        extra = hv.web_sparse_extra([
+            "webviews",
+            ":(glob)release-notes/next/highlights/*.md",
+            ":(glob)extra-dir/*.json",
+            "other/imported.ts",
+            "web/services/upstreamError.ts",
+        ])
+        self.assertNotIn("/webviews", extra)
+        self.assertIn("/extra-dir/*.json", extra)
+        self.assertIn("/other/imported.ts", extra)
+        self.assertNotIn("/web/services/upstreamError.ts", extra)
+        combined = [*hv.WEB_SPARSE, *extra]
+        self.assertFalse(self._matches("webviews/test/foo.test.ts", combined))
+        self.assertTrue(self._matches("extra-dir/a.json", combined))
+        self.assertTrue(self._matches("other/imported.ts", combined))
 
 
 

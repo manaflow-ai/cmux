@@ -40,6 +40,8 @@ SIDEBAR_CHANGED = ["Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/SidebarRailV
 ONBOARDING_CHANGED = ["webviews/src/pages/onboarding/OnboardingStep.tsx"]
 MODEL_PICKER_CHANGED = ["Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountSwitcher.swift"]
 COMPOSER_CHANGED = ["webviews/src/agent-session/acpmux/composer/ComposerView.tsx"]
+APPEARANCE_CHANGED = ["Packages/macOS/CmuxNext/Sources/CmuxNextDesign/CardSurfaceView.swift"]
+MINIMAP_CHANGED = ["webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx"]
 
 
 def _validating_kit():
@@ -91,18 +93,53 @@ class HostWorldFlowSelectionTests(unittest.TestCase):
             self.assertIn(f"CMUX_HOST_WORLD_DIGEST={digest}", launch)
             self.assertFalse(any(arg.startswith("HOME=") or arg.startswith("CMUX_DATA_DIR=") for arg in launch))
 
-    def test_auto_selects_and_materializes_onboarding_replay(self) -> None:
+    def test_conceptual_suite_skips_natively_and_translated_suites_execute(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             scratch = Path(tmp)
+            # onboarding-replay uses conceptual actions (ui.goto onboarding, onboarding.next) -> must skip cleanly.
             flow, steps, info = _hv().choose_flow(
                 self._args(), {"changed": ONBOARDING_CHANGED}, _validating_kit(), scratch
             )
-            self.assertIsNotNone(flow)
-            self.assertEqual(flow["name"], "onboarding-replay")
-            self.assertEqual(info["steps_source"], "ui-proof-suites/onboarding-replay.json")
-            self.assertEqual(info["host_world"]["suite"], "onboarding-replay")
-            self.assertTrue(Path(info["host_world"]["flow_path"]).is_file())
-            self.assertGreater(len(steps), 0)
+            self.assertIsNone(flow)
+            self.assertEqual(steps, _hv().DEFAULT_WALK)
+            self.assertEqual(info["name"], "onboarding-replay")
+            self.assertIn("conceptual actions not supported natively", info.get("host_world_skipped", ""))
+            self.assertNotIn("host_world", info)
+
+            # appearance-glass translates ui.goto(settings)->openSettings and theme.set->rpc settings.set cleanly.
+            aflow, asteps, ainfo = _hv().choose_flow(
+                self._args(), {"changed": APPEARANCE_CHANGED}, _validating_kit(), scratch
+            )
+            self.assertIsNotNone(aflow)
+            self.assertEqual(aflow["name"], "appearance-glass")
+            self.assertEqual(ainfo["steps_source"], "ui-proof-suites/appearance-glass.json")
+            self.assertTrue(Path(ainfo["host_world"]["flow_path"]).is_file())
+            self.assertTrue(any(st.get("action") == "openSettings" for st in asteps))
+            self.assertTrue(any(st.get("rpc") == "settings.set" for st in asteps))
+            self.assertFalse(any(str(st.get("action") or "").startswith(("ui.", "theme.")) for st in asteps))
+
+            # thread-minimap-rail translates ui.goto(agent-chat)->palette.newAgentChat cleanly.
+            mflow, msteps, minfo = _hv().choose_flow(
+                self._args(), {"changed": MINIMAP_CHANGED}, _validating_kit(), scratch
+            )
+            self.assertIsNotNone(mflow)
+            self.assertEqual(mflow["name"], "thread-minimap-rail")
+            self.assertTrue(any(st.get("action") == "palette.newAgentChat" for st in msteps))
+
+    def test_no_host_world_suite_ever_emits_conceptual_native_action(self) -> None:
+        conceptual = ("ui.", "theme.", "composer.", "onboarding.", "terminal.")
+        for suite in ui_proof_suites.load_suites():
+            with self.subTest(suite=suite["name"]), tempfile.TemporaryDirectory() as tmp:
+                flow, steps, info = _hv().choose_flow(
+                    self._args(suite=suite["name"]), {"changed": []}, _validating_kit(), Path(tmp)
+                )
+                all_steps = [*(steps or []), *((flow or {}).get("cleanup") or [])]
+                for st in all_steps:
+                    act = st.get("action") if isinstance(st, dict) else None
+                    self.assertFalse(
+                        isinstance(act, str) and act.startswith(conceptual),
+                        f"suite {suite['name']} emitted untranslated conceptual native action {act!r}",
+                    )
 
     def test_explicit_suite_flag_selects_and_materializes_directly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,11 +192,11 @@ class HostWorldFlowSelectionTests(unittest.TestCase):
     def test_without_kit_kit_only_suite_skips_cleanly_to_generic_walk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             flow, steps, info = _hv().choose_flow(
-                self._args(), {"changed": MODEL_PICKER_CHANGED}, None, Path(tmp)
+                self._args(suite="annotation-composer"), {"changed": []}, None, Path(tmp)
             )
             self.assertIsNone(flow)
             self.assertEqual(steps, _hv().DEFAULT_WALK)
-            self.assertEqual(info["name"], "model-picker-auth")
+            self.assertEqual(info["name"], "annotation-composer")
             self.assertIn("needs the capture kit", info["steps_source"])
             self.assertIn("host_world_skipped", info)
             self.assertNotIn("host_world", info)
@@ -207,8 +244,10 @@ class HostWorldFlowSelectionTests(unittest.TestCase):
 
     def test_planned_flow_and_steps_cover_host_world_suites(self) -> None:
         self.assertEqual(_hv().planned_flow(SIDEBAR_CHANGED), "sidebar-rail")
-        self.assertEqual(_hv().planned_flow(ONBOARDING_CHANGED), "onboarding-replay")
-        self.assertEqual(_hv().planned_flow(MODEL_PICKER_CHANGED), "model-picker-auth")
+        self.assertEqual(_hv().planned_flow(APPEARANCE_CHANGED), "appearance-glass")
+        self.assertEqual(_hv().planned_flow(MINIMAP_CHANGED), "thread-minimap-rail")
+        self.assertIsNone(_hv().planned_flow(ONBOARDING_CHANGED))
+        self.assertIsNone(_hv().planned_flow(MODEL_PICKER_CHANGED))
         self.assertEqual(_hv().planned_flow(COMPOSER_CHANGED), "composer-attachment")
         self.assertGreater(len(_hv().planned_flow_steps("sidebar-rail")), 0)
         mp_steps = _hv().planned_flow_steps("model-picker-auth")

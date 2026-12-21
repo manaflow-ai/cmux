@@ -8,6 +8,11 @@ publish = false
 [features]
 default = []
 benchmark = []
+# TypeScript bindings generation (`generate_types` binary, invoked by
+# `scripts/generate-diff-sidecar-types.sh`). Off by default so the shipped
+# `cmux-diff-sidecar` fat-LTO binary skips `ts-rs`, `ts-rs-macros`, and
+# `#[derive(TS)]` expansion on every build.
+codegen = ["dep:ts-rs"]
 http-server = [
     "dep:axum",
     "dep:futures-util",
@@ -34,11 +39,16 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 tokio = { version = "1.52.3", features = ["fs", "io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7.18", features = ["io"], optional = true }
-ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
+ts-rs = { version = "12.0.1", features = ["serde-json-impl"], optional = true }
 uuid = { version = "1.22.0", features = ["v4"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.29.0"
+
+[[bin]]
+name = "generate_types"
+path = "src/bin/generate_types.rs"
+required-features = ["codegen"]
 
 [[bin]]
 name = "diff-sidecar-test-host"

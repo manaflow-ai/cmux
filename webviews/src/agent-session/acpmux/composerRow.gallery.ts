@@ -1,7 +1,8 @@
 // l10n-allow-file: gallery fixtures (sample chats and model names), not shipped UI.
 // The composer's controls row (Composer.tsx, ComposerPickers.tsx, composerLocation.css)
-// at the widths a chat pane takes (hq#1957 item 15): the permission mode, then one model button
-// ("Opus 5.5  Medium", Leo 2026-10-20) and the context ring; the box keeps +, the mic and Send or
+// at the widths a chat pane takes (hq#1957 item 15): the permission mode, then the model button
+// ("Opus 5.5") and its effort chip ("Medium"; Aziz, 2026-12-15: match the iPhone composer's model and
+// effort pickers, where Leo 2026-10-20 had one button read "Opus 5.5  Medium") and the context ring; the box keeps +, the mic and Send or
 // Stop. Labels stay whole while the row has room, and a narrow pane shortens the effort first, then
 // the model's name, and drops the permission label. Fast mode is a checkbox row of the model
 // button's menu, never a bolt in the row. These chats have started, so no location strip heads the
@@ -215,12 +216,12 @@ export default agentPaneEntry({
     },
     "claude-auto": {
       composerLook: "claude",
-      note: "Auto on the left; one model button, Opus 5.5  Medium, then the context ring on the right; mic and Send in the box.",
+      note: "Auto on the left; the model button, Opus 5.5 with no chevron, and its effort chip, Medium in quieter ink, then the context ring on the right; mic and Send in the box.",
       snapshot: row(),
     },
     "router-opus-on-codex": {
       composerLook: "claude",
-      note: "Codex running Opus 5.5 through a router (Lawrence 2026-11-10): the chip's logo is the model's own provider, Claude's, beside Opus 5.5  Medium, never the harness's OpenAI mark (chipFace.ts).",
+      note: "Codex running Opus 5.5 through a router (Lawrence 2026-11-10): the chip's logo is the model's own provider, Claude's, beside Opus 5.5 (its effort chip Medium after it), never the harness's OpenAI mark (chipFace.ts).",
       snapshot: {
         ...row({ harness: "codex", model: "claude-opus-5-5" }, { harness: "codex", family: "codex" }),
         catalog: CATALOG.map((entry) =>
@@ -260,7 +261,7 @@ export default agentPaneEntry({
     },
     "leo-report": {
       composerLook: "claude",
-      note: "Claude Opus 5.5 with Fast mode on, Medium and Auto: a narrower pane swaps whole units (effort's short name, the model's family, the mode's label, the model's mark alone), never an ellipsis; the effort stays inside the one model button and no bolt shows.",
+      note: "Claude Opus 5.5 with Fast mode on, Medium and Auto: a narrower pane swaps whole units (effort's short name, the model's family, the mode's label, the model's mark alone), never an ellipsis; the effort chip keeps at least its short name and no bolt shows.",
       snapshot: {
         ...row({}, { configOptions: [effort, fastMode], modes }),
         catalog: leoCatalog,
@@ -289,13 +290,13 @@ export default agentPaneEntry({
     },
     "fast-on": {
       composerLook: "claude",
-      note: "Fast on: the button still reads Opus 5.5  Medium, with no Fast word; the menu's Fast mode row is checked, and a click turns it off.",
+      note: "Fast on: the button still reads Opus 5.5 and the effort chip Medium, with no Fast word; the menu's Fast mode row is checked, and a click turns it off.",
       snapshot: row({}, { configOptions: [effort, speed("on")] }),
       play: toggleFast("on"),
     },
     "quiet-row-bypass": {
       composerLook: "claude",
-      note: "The plain row under the box with Bypass permissions: Opus 5.5  Medium whole while it fits, one form per unit, the status's live words unseen.",
+      note: "The plain row under the box with Bypass permissions: Opus 5.5 and Medium whole while they fit, one form per unit, the status's live words unseen.",
       snapshot: row({}, { modes: bypass }),
       play: quietRowAt(),
     },
