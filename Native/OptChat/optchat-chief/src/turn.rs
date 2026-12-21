@@ -1469,6 +1469,8 @@ pub fn run_with_drafts(
                    answered: bool,
                    ended_at: &mut Option<Instant>,
                    carry_by: &mut Option<Instant>| {
+        let carries = fold.carries();
+        let waiting_for_end = fold.carry_before_end();
         let fetched = fetch(fold);
         if let Err(e) = &fetched {
             log(&format!("turn {}: {e}", start.key));
@@ -1513,6 +1515,12 @@ pub fn run_with_drafts(
                 // Only journal progress may disarm the receipt deadline.
                 Some(by)
             } else {
+                // A newly observed start owns its own interval. The
+                // status cache may still describe the previous prompt,
+                // or fetching it may time out on this very read.
+                let advanced =
+                    fold.carries() > carries || (waiting_for_end && fold.ended().is_some());
+                let by = if advanced { receipt::deadline() } else { by };
                 receipt::carry_deadline(agents, &session, fetched.is_ok(), by)
             };
         }
@@ -1915,11 +1923,16 @@ pub fn run_with_drafts(
                 // the missing turn_end or even a new carried prompt.
                 let carries = fold.carries();
                 let awaiting_end = fold.ended().is_none();
+                let probing_start = carry_by.is_some() && awaiting_end && carries > 0;
                 if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
                     timed_out = false;
                     break;
                 }
-                if (fold.carries() > carries || (awaiting_end && fold.ended().is_some()))
+                // The previous probe could have observed a stale Idle.
+                // A readable, running continuation clears its probe
+                // deadline even if the next chunk has not arrived yet.
+                let live = probing_start && carry_by.is_none() && fold.ended().is_none();
+                if (live || fold.carries() > carries || (awaiting_end && fold.ended().is_some()))
                     && !interrupt.is_hard()
                     && !replaced.get()
                 {

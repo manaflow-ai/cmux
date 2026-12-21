@@ -711,6 +711,7 @@ pub struct Agents {
     /// The status `session` reports per session id; without one, `idle`
     /// once the session's last turn answered or lost its link, else `running`.
     pub session_status: BTreeMap<String, String>,
+    pub fail_status_once: bool,
     /// Sessions whose last turn answered or lost its link.
     pub turn_over: std::collections::BTreeSet<String>,
     /// Every folder the host trusted (`acp.trust.set`, level trusted).
@@ -1373,6 +1374,16 @@ impl AgentPort for FakeAgents {
             .get(peer.unwrap_or("here"))
             .cloned()
             .unwrap_or_else(|| json!({"harnesses": []})))
+    }
+
+    fn recovery_session(
+        &self,
+        id: &str,
+    ) -> Result<Option<cmux_chief::acp::SessionSummary>, String> {
+        if std::mem::take(&mut self.inner.lock().unwrap().fail_status_once) {
+            return Err("session status timed out".into());
+        }
+        self.session(id)
     }
 
     fn session(&self, id: &str) -> Result<Option<cmux_chief::acp::SessionSummary>, String> {

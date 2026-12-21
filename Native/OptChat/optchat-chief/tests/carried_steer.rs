@@ -166,7 +166,7 @@ fn pending_carry_with_gap(
     restart_first: bool,
     gap: Option<std::sync::mpsc::Sender<()>>,
 ) -> (Harness, Vec<serde_json::Value>) {
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
     let cfg = settings(dir.path());
     let owner = Arc::new(Mutex::new(Owner {
@@ -174,7 +174,7 @@ fn pending_carry_with_gap(
         ..Owner::default()
     }));
     // Wait for the original answer to be processed, not merely queued.
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
     let mut h = Harness::configured(
         dir,
         default_script(),
@@ -184,9 +184,7 @@ fn pending_carry_with_gap(
             if s.contains("following it") {
                 let _ = tx.send(());
             }
-            if s.contains("disconnected")
-                && let Some(tx) = &gap
-            {
+            if let Some(tx) = gap.as_ref().filter(|_| s.contains("disconnected")) {
                 let _ = tx.send(());
             }
         }),
@@ -502,23 +500,39 @@ fn explicit_stop_survives_failed_retirement_during_a_carry_disconnect() {
 
 #[test]
 fn the_last_carry_read_honors_a_complete_result_without_a_wake() {
-    carry_at_expiry(false);
+    carry_at_expiry(None);
 }
 
 #[test]
 fn the_last_carry_read_follows_a_successor_without_a_wake() {
-    carry_at_expiry(true);
+    carry_at_expiry(Some(Probe::Running));
 }
 
-fn carry_at_expiry(still_running: bool) {
-    use std::sync::{Arc, Mutex, mpsc};
+#[test]
+fn a_failed_status_probe_cannot_expire_a_newly_observed_carry() {
+    carry_at_expiry(Some(Probe::Timeout));
+}
+
+#[test]
+fn a_stale_idle_probe_cannot_expire_a_newly_observed_carry() {
+    carry_at_expiry(Some(Probe::Idle));
+}
+
+enum Probe {
+    Running,
+    Timeout,
+    Idle,
+}
+
+fn carry_at_expiry(probe: Option<Probe>) {
+    use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
     let cfg = settings(dir.path());
     let owner = Arc::new(Mutex::new(Owner {
         summary: Some(summary()),
         ..Owner::default()
     }));
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
     let mut h = Harness::configured(
         dir,
         Box::new(|_, _| vec![json!({"dir":"mux","kind":"turn_started","msg":{}})]),
@@ -547,7 +561,14 @@ fn carry_at_expiry(still_running: bool) {
     }
     let first = h.agents.inner.lock().unwrap().events["s1"].len() as u64;
     let mut events = carried_events();
-    let later = still_running.then(|| events.split_off(2));
+    let later = probe.is_some().then(|| events.split_off(2));
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        if matches!(probe, Some(Probe::Idle)) {
+            a.session_status.insert("s1".into(), "idle".into());
+        }
+        a.fail_status_once = matches!(probe, Some(Probe::Timeout));
+    }
     events.insert(0, json!({"dir":"mux","kind":"turn_end","msg":{}}));
     // No notification. Only the worker's deadline read can see T2.
     h.agents.append_events("s1", events);
@@ -565,8 +586,29 @@ fn carry_at_expiry(still_running: bool) {
             assert!(start.elapsed() < WAIT + Duration::from_secs(4));
             h.poll_step();
         }
+        if !matches!(probe, Some(Probe::Running)) {
+            // Give the worker a chance to retire this very prompt if it
+            // accidentally inherited the expired deadline of its parent.
+            std::thread::sleep(Duration::from_millis(300));
+            h.agents
+                .inner
+                .lock()
+                .unwrap()
+                .session_status
+                .insert("s1".into(), "running".into());
+            if matches!(probe, Some(Probe::Idle)) {
+                // No wake accompanies the status change.
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
         h.agents.push_events("s1", later);
     }
+    let start = std::time::Instant::now();
+    while h.brain.state().turn.is_some() {
+        assert!(start.elapsed() < WAIT + Duration::from_secs(4));
+        h.poll_step();
+    }
+    assert!(h.brain.state().orphans.is_empty(), "lost a running carry");
     h.settle_posts();
     assert_eq!(posts(&h), ["Corrected: 418."]);
     let agent = h.agents.inner.lock().unwrap();
