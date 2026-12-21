@@ -29,11 +29,6 @@ extension RemoteLayerPaneSession {
         return state.merging(resizing.report) { mine, _ in mine }.merging(access.report) { mine, _ in mine }
     }
 
-    /// SIGSTOP / SIGCONT to the helper (the hang check without a helper that hangs on purpose).
-    public func suspendForTesting(_ suspend: Bool) {
-        if pid > 0 { Darwin.kill(pid, suspend ? SIGSTOP : SIGCONT) }
-    }
-
     /// Shows `build` in Preview, or ends Preview (nil).
     func setPreview(_ build: RemoteLayerHelperSigner?) {
         preview = build
