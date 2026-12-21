@@ -159,6 +159,9 @@ final class PageStage {
         }
     }
 
+    /// The stage draws `flight` (its key frames are on the layers).
+    func owns(_ flight: ZoomFlight) -> Bool { self.flight?.id == flight.id }
+
     /// The media time a flight from rest began on the render server (its commit), once known:
     /// the begin Core Animation gave its key frames, else when the commit that carried them ended.
     func resolvedBegin(of flight: ZoomFlight) -> Double? {

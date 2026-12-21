@@ -343,9 +343,16 @@ final class TabZoomDriver {
         stepDeparting(interval)
         if var f = flight {
             if f.begin == nil {
-                // The commit that carried it is behind this tick: the render server's own begin,
-                // or (nothing drew it there) this frame's vsync.
-                f.begin = renderer?.resolvedBegin(of: f) ?? (link.timestamp - ZoomFlight.headStart)
+                if let begin = renderer?.resolvedBegin(of: f) {
+                    // The render server began it with the commit that carried it.
+                    f.begin = begin
+                } else if renderer?.owns(f) != true {
+                    // Nothing draws it there: this frame's vsync begins it.
+                    f.begin = link.timestamp - ZoomFlight.headStart
+                }
+                // Else the commit carrying it has not ended yet (this tick came first in the tap's
+                // turn): it holds at its start until the render server's begin is known, so the
+                // main thread's channels never run ahead of the page and land it early.
                 flight = f
             }
             #if DEBUG
