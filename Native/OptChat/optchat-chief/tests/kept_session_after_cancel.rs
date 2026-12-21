@@ -368,6 +368,40 @@ fn owner_stop_in_mailbox(stop_first: bool) {
 }
 
 #[test]
+fn a_tool_stop_cannot_settle_a_carry_announced_before_the_first_turn_end() {
+    let mut h = harness(endless_first_turn());
+    running(&mut h, "thanks");
+    let line = logged(&h, "user", "thanks")[0];
+    let sp = spawner(&h);
+    run(&mut h, move || sp.react(line, "like")).unwrap();
+    h.agents.inner.lock().unwrap().ignore_cancels = 1;
+    let (reply, result) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply });
+    result.try_recv().unwrap().unwrap();
+    h.agents.wait_cancels(1);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.events_error = Some("offline before turn_end".into());
+        inner.answer = Some(serde_json::json!({
+            "stopReason":"cancelled",
+            "_meta":{"claude":{"carried":{"seq":7,"promptIds":["p2"]}}}
+        }));
+    }
+    h.agents.hold(false);
+    loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        if let Input::TurnEnded { outcome, .. } = &input {
+            assert!(outcome.kept.is_none(), "kept an unsettled continuation");
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+    }
+    let owner = h.owner.lock().unwrap();
+    assert_ne!(owner.runs.last().unwrap()["status"], "done");
+}
+
+#[test]
 fn a_tool_stop_forced_in_the_journal_cannot_complete_a_recovered_run() {
     replay_tool_stop(Some(true), false, false, false);
 }

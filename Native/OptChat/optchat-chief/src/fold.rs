@@ -573,7 +573,9 @@ impl TurnFold {
     /// The prompt's answer says Claude Code runs on into a carried turn
     /// (`_meta.claude.carried`): wait for its `turn_started`, unless it came.
     pub fn expect_carry(&mut self) {
-        if self.ended.is_some() && self.carries == 0 {
+        // The live receipt can arrive before the journal has even
+        // delivered the first turn_end. It still announces more work.
+        if self.carries == 0 {
             self.expect_carry = true;
         }
     }

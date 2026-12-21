@@ -1214,7 +1214,11 @@ pub fn run_with_drafts(
                     ended_at = fold.ended().map(|_| Instant::now());
                     // The handoff can precede the receipt. An idle session
                     // may have only a failed turn_result for its carry.
-                    if handoff_until.is_some() {
+                    if fold.expects_carry() && fold.ended().is_none() {
+                        // No first turn_end yet. Bound this gap even
+                        // when the tool stop disabled the idle timeout.
+                        carry_by = Some(receipt::deadline());
+                    } else if handoff_until.is_some() {
                         carry_by =
                             receipt::carry_deadline(agents, &session, true, receipt::deadline());
                     }
