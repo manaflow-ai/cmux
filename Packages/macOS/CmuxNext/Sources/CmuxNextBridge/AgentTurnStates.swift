@@ -1,4 +1,3 @@
-public import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation
 public import Observation
@@ -448,7 +447,7 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
 /// session is its own observable record, so a pushed change of one chat
 /// redraws only the tabs and rows that read that chat, never every agent tab.
 @Observable @MainActor
-public final class AgentTurnStateStore: AgentTurnWatchSource {
+public final class AgentTurnStateStore {
     public static let shared = AgentTurnStateStore()
 
     /// One session's mirrored facts.
