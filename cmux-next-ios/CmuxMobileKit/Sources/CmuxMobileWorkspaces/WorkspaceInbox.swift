@@ -396,8 +396,9 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// aside: a row in its Mac's sidebar order sorts by its place there and not by its time, so a
     /// busy agent's new activity time (every title spinner tick) keeps it where it is.
     /// Its group too: the Mac's order shows a row in its group's run, under that group's header.
-    static func sortsAlike(_ a: Workspace, _ b: Workspace) -> Bool {
-        guard a.group == b.group else { return false }
+    /// `foldAside`: a group that only folded or opened is the same group here (its rows keep their places).
+    static func sortsAlike(_ a: Workspace, _ b: Workspace, foldAside: Bool = false) -> Bool {
+        guard a.group == b.group || foldAside && onlyFoldDiffers(a.group, b.group) else { return false }
         switch (a.sidebarIndex, b.sidebarIndex) {
         case let (x?, y?): return x == y && a.macID == b.macID
         case (nil, nil):
@@ -405,6 +406,13 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 && a.focusOrder == b.focusOrder
         default: return false
         }
+    }
+
+    /// Whether two groups of a row are the same group but for this phone's fold of it.
+    static func onlyFoldDiffers(_ a: MacWorkspaceGroup?, _ b: MacWorkspaceGroup?) -> Bool {
+        guard var a, let b else { return false }
+        a.isCollapsed = b.isCollapsed
+        return a == b
     }
 
     /// Newest activity first. A row with no known activity time (live: no
@@ -515,6 +523,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
         /// The recent rows' ids as they were before the first row moved (nil: none moved, so
         /// they are in the order they were).
         var recentBeforeMoves: [String]?
+        /// Rows of the lists and sections read to find the changed ones (tests: O(changed) per update).
+        var searched = 0
+        /// A row's workspace group folded or opened (this phone's fold, `WorkspaceGroupFolds`): its
+        /// run's header shows it, so the list's model is built again.
+        var folded = false
     }
 
     /// Each row's state before the change is the one the lists hold (`rowsByID`), not a copy of
@@ -540,6 +553,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
         // the list made an update cost rows changed x rows listed.
         var replaced: [Place: [String: Workspace]] = [:]
         var recentBeforeMoves: [String]?
+        var searched = 0
+        var folded = false
         for id in ids {
             guard let position = order[id], position < new.count, new[position].id == id else { return nil }
             let ws = new[position]
@@ -553,11 +568,17 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 return nil
             }
             guard was.macID == ws.macID else { return nil }
-            // Any change of the row's group (another group, or its fold, name or color) builds whole:
-            // the group's header and the rows it shows read the section's group, not the rows', and
-            // a fold hides or shows rows. Swapping only the member rows left a tapped header on its
-            // old fold, so Collapse / Expand Workspace Group did nothing (2026-12-03).
-            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) || was.group != ws.group { return nil }
+            // Any other change of the row's group (another group, its name or color) builds whole. The
+            // group's header and the rows it shows read the section's group, not the rows': swapping
+            // only the member rows left a tapped header on its old fold, so Collapse / Expand Workspace
+            // Group did nothing (2026-12-03). A fold alone keeps every row in its place and list, and
+            // each run's group is read again from its first row below, as `RecentSection.runs` reads
+            // it. A whole build for each fold was 6 ms at 5,000 rows (list bench, 2026-12-20).
+            if (was.sidebarIndex == nil) != (ws.sidebarIndex == nil) { return nil }
+            if was.group != ws.group {
+                guard Self.onlyFoldDiffers(was.group, ws.group) else { return nil }
+                folded = true
+            }
             let oldStatus = statuses[id]
             let matches = Self.matches(ws, macName: mac.name, query)
             var newStatus: WorkspaceStatus?
@@ -578,7 +599,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 let samePlace: Bool
                 switch to {
                 case .pinned: samePlace = was.pinIndex == ws.pinIndex
-                case .needsYou, .recent: samePlace = Self.sortsAlike(was, ws)
+                case .needsYou, .recent: samePlace = Self.sortsAlike(was, ws, foldAside: true)
                 }
                 if samePlace {
                     replaced[to, default: [:]][id] = ws
@@ -600,8 +621,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
                 placedMoved = true
             }
             if recentBeforeMoves == nil { recentBeforeMoves = recent.map(\.id) }
-            if from == .recent, sectionsInStep { sectionsInStep = removeFromSections(id) }
-            if let from { remove(id, from: from) }
+            if from == .recent, sectionsInStep { sectionsInStep = removeFromSections(was, order: order, searched: &searched) }
+            if let from { remove(was, from: from, order: order, searched: &searched) }
             if let to {
                 let index = insert(ws, into: to, order: order)
                 if to == .recent, sectionsInStep { sectionsInStep = insertIntoSections(ws, at: index) }
@@ -619,13 +640,21 @@ public struct WorkspaceInbox: Hashable, Sendable {
         // The sections are written too when no row moved, or when they kept in step with the
         // rows that did (they are not made again from the list below).
         let keptSections = !moved || (isMacOrder && sectionsInStep)
-        for (place, rows) in replaced where !rows.isEmpty { replace(rows, in: place, sections: keptSections) }
+        for (place, rows) in replaced where !rows.isEmpty {
+            replace(rows, in: place, sections: keptSections, order: order, searched: &searched)
+        }
         if !isMacOrder {
             recentSections = recent.isEmpty ? [] : [RecentSection(macID: "", group: nil, workspaces: recent)]
         } else if moved, !sectionsInStep {
             recentSections = RecentSection.runs(recent)
+        } else if folded {
+            // Each run shows its first row's group (`RecentSection.runs`): the fold just written.
+            for s in recentSections.indices where recentSections[s].group != nil {
+                recentSections[s].group = recentSections[s].workspaces.first?.group
+            }
         }
-        var result = PatchResult(moved: moved, membership: membership, recentBeforeMoves: recentBeforeMoves)
+        var result = PatchResult(moved: moved, membership: membership, recentBeforeMoves: recentBeforeMoves, searched: searched,
+                                 folded: folded)
         if moved {
             // (Every row of `recent` is one whose status is not needs-you: `place`.)
             let runs = Self.moveRuns(of: recent)
@@ -650,64 +679,101 @@ public struct WorkspaceInbox: Hashable, Sendable {
         return result
     }
 
-    /// Writes `rows` (by id) over the rows they replace in `place`'s list: one row by a scan for
-    /// it, more in one pass over the list. `sections`: the Mac-order sections too (not when the
-    /// caller builds them again from the list).
-    private mutating func replace(_ rows: [String: Workspace], in place: Place, sections: Bool) {
-        if rows.count == 1, sections, let ws = rows.values.first {
-            replace(ws, in: place)
-            return
-        }
+    /// Writes `rows` (by id) over the rows they replace in `place`'s list, each found where its
+    /// sort key puts it (`index(of:in:sortedBy:)`). `sections`: the Mac-order sections too (not
+    /// when the caller builds them again from the list). Each row is one it replaces with its sort
+    /// key unchanged (`patch`'s same place), so the list stays in its order.
+    ///
+    /// Each list was walked whole, its ids looked up in `rows`, and `recent` a second time in its
+    /// sections: 1.4 ms an update at 5,000 rows on the simulator and 3.9 ms on an iPhone 16 Plus,
+    /// for the 8 rows a frame a busy Mac changed (list bench, 2026-12-20).
+    private mutating func replace(_ rows: [String: Workspace], in place: Place, sections: Bool,
+                                  order: [String: Int], searched: inout Int) {
+        let before = Self.sortOrder(of: place, order: order)
         func write(_ list: inout [Workspace]) {
-            var left = rows.count
-            for index in list.indices {
-                guard let ws = rows[list[index].id] else { continue }
-                list[index] = ws
-                left -= 1
-                if left == 0 { return }
+            for ws in rows.values {
+                if let index = Self.index(of: ws, in: list, sortedBy: before, searched: &searched) { list[index] = ws }
             }
         }
         switch place {
         case .needsYou: write(&needsYou)
         case .pinned: write(&pinned)
         case .recent:
+            // A section of every row of `recent` holds the list's own storage (`RecentSection.runs`
+            // keeps a run of every row whole, and newest first is one such section): written while
+            // the section held it, the list was copied whole, every row of it, for each update.
+            let whole = recentSections.count == 1 && recentSections[0].workspaces.count == recent.count
+            if whole { recentSections[0].workspaces = [] }
             write(&recent)
+            if whole {
+                recentSections[0].workspaces = recent
+                return
+            }
             guard sections, isMacOrder else { return }
-            var left = rows.count
-            for s in recentSections.indices {
-                for index in recentSections[s].workspaces.indices {
-                    guard let ws = rows[recentSections[s].workspaces[index].id] else { continue }
-                    recentSections[s].workspaces[index] = ws
-                    left -= 1
-                    if left == 0 { return }
+            for ws in rows.values {
+                if let at = sectionPosition(of: ws, order: order, searched: &searched) {
+                    recentSections[at.section].workspaces[at.index] = ws
                 }
             }
         }
     }
 
-    private mutating func replace(_ ws: Workspace, in place: Place) {
+    private mutating func remove(_ ws: Workspace, from place: Place, order: [String: Int], searched: inout Int) {
+        let before = Self.sortOrder(of: place, order: order)
         switch place {
-        case .needsYou: if let i = needsYou.firstIndex(where: { $0.id == ws.id }) { needsYou[i] = ws }
-        case .pinned: if let i = pinned.firstIndex(where: { $0.id == ws.id }) { pinned[i] = ws }
-        case .recent:
-            if let i = recent.firstIndex(where: { $0.id == ws.id }) { recent[i] = ws }
-            if isMacOrder {
-                for s in recentSections.indices {
-                    if let i = recentSections[s].workspaces.firstIndex(where: { $0.id == ws.id }) {
-                        recentSections[s].workspaces[i] = ws
-                        break
-                    }
-                }
-            }
+        case .needsYou: if let index = Self.index(of: ws, in: needsYou, sortedBy: before, searched: &searched) { needsYou.remove(at: index) }
+        case .pinned: if let index = Self.index(of: ws, in: pinned, sortedBy: before, searched: &searched) { pinned.remove(at: index) }
+        case .recent: if let index = Self.index(of: ws, in: recent, sortedBy: before, searched: &searched) { recent.remove(at: index) }
         }
     }
 
-    private mutating func remove(_ id: String, from place: Place) {
-        switch place {
-        case .needsYou: needsYou.removeAll { $0.id == id }
-        case .pinned: pinned.removeAll { $0.id == id }
-        case .recent: recent.removeAll { $0.id == id }
+    /// The order `place`'s list is kept in: `init` sorts it so, and `insert` puts each row where it
+    /// goes in it. With no id twice (`patch` runs only then) `order` makes it a total order.
+    private static func sortOrder(of place: Place, order: [String: Int]) -> (Workspace, Workspace) -> Bool {
+        place == .pinned ? { pinOrder($0, $1, order: order) } : { isNewer($0, $1, order: order) }
+    }
+
+    /// Where row `ws` is in `list` (sorted by `before`; `ws` as the list holds it, or with the same
+    /// sort key): by binary search, checked by id. A row not where its key puts it (no list should
+    /// hold one) is found by a scan, as every row was before. `searched`: the rows read.
+    private static func index(of ws: Workspace, in list: [Workspace], sortedBy before: (Workspace, Workspace) -> Bool,
+                              searched: inout Int) -> Int? {
+        if let index = sortedIndex(of: ws, in: list, sortedBy: before, searched: &searched) { return index }
+        searched += list.count
+        return list.firstIndex { $0.id == ws.id }
+    }
+
+    /// `index(of:in:sortedBy:searched:)` without the scan: nil when the row is not where its key puts it.
+    private static func sortedIndex(of ws: Workspace, in list: [Workspace], sortedBy before: (Workspace, Workspace) -> Bool,
+                                    searched: inout Int) -> Int? {
+        var low = 0, high = list.count
+        while low < high {
+            let mid = (low + high) / 2
+            searched += 1
+            if before(list[mid], ws) { low = mid + 1 } else { high = mid }
         }
+        return low < list.count && list[low].id == ws.id ? low : nil
+    }
+
+    /// Where row `ws` of `recent` is in the Mac-order sections, which are `recent` in runs: its run
+    /// is the last whose first row does not sort after it, and the row is found in that run as in
+    /// a list. A scan of every run when it is not there (no section should miss it).
+    private func sectionPosition(of ws: Workspace, order: [String: Int], searched: inout Int) -> (section: Int, index: Int)? {
+        let before = Self.sortOrder(of: .recent, order: order)
+        var low = 0, high = recentSections.count
+        while low < high {
+            let mid = (low + high) / 2
+            searched += 1
+            if let first = recentSections[mid].workspaces.first, before(ws, first) { high = mid } else { low = mid + 1 }
+        }
+        if low > 0, let index = Self.sortedIndex(of: ws, in: recentSections[low - 1].workspaces, sortedBy: before, searched: &searched) {
+            return (low - 1, index)
+        }
+        for s in recentSections.indices {
+            searched += recentSections[s].workspaces.count
+            if let index = recentSections[s].workspaces.firstIndex(where: { $0.id == ws.id }) { return (s, index) }
+        }
+        return nil
     }
 
     /// The Move Up / Down runs of `recent` (rows whose status is not needs-you, as every row of
@@ -751,19 +817,16 @@ public struct WorkspaceInbox: Hashable, Sendable {
         return found
     }
 
-    /// Takes row `id` out of the Mac-order sections. True when they are then what
+    /// Takes row `ws` (as `recent` holds it) out of the Mac-order sections. True when they are then what
     /// `RecentSection.runs` makes of `recent` without the row: its run keeps other rows, so no
     /// run ends, none joins the one after it, and each keeps its ordinal. False: build them again.
-    private mutating func removeFromSections(_ id: String) -> Bool {
-        for s in recentSections.indices {
-            guard let index = recentSections[s].workspaces.firstIndex(where: { $0.id == id }) else { continue }
-            guard recentSections[s].workspaces.count > 1 else { return false }
-            recentSections[s].workspaces.remove(at: index)
-            // A run reads its group from its first row (`runs`).
-            if index == 0 { recentSections[s].group = recentSections[s].workspaces[0].group }
-            return true
-        }
-        return false
+    private mutating func removeFromSections(_ ws: Workspace, order: [String: Int], searched: inout Int) -> Bool {
+        guard let at = sectionPosition(of: ws, order: order, searched: &searched),
+              recentSections[at.section].workspaces.count > 1 else { return false }
+        recentSections[at.section].workspaces.remove(at: at.index)
+        // A run reads its group from its first row (`runs`).
+        if at.index == 0 { recentSections[at.section].group = recentSections[at.section].workspaces[0].group }
+        return true
     }
 
     /// Puts `ws`, now at `index` of `recent`, into the Mac-order sections. True when they are then
@@ -923,6 +986,9 @@ extension WorkspaceInbox {
         public private(set) var patches = 0
         /// Rows read to make inboxes: a whole build reads every row, an update the changed ones.
         public private(set) var rowsEvaluated = 0
+        /// Rows of the last inbox's lists read to find the rows an update changed (tests: an update
+        /// finds each changed row where its order puts it, not by a walk of every list).
+        public private(set) var rowsSearched = 0
         /// The store revision of the last inbox (`AppStore.rowsChanged(since:)` reads from it).
         public var revision: Int? { last?.input.workspacesRevision }
         /// The rows the last inbox changed in place, when it was an update that kept every row's
@@ -1043,7 +1109,9 @@ extension WorkspaceInbox {
             guard let result = inbox.patch(ids: changes.ids, new: input.workspaces, order: order,
                                            macs: input.macs, query: input.query, context: input.context) else { return nil }
             rowsEvaluated += changes.ids.count
-            lastPatch = result.membership || inbox.showsMacNames != before.showsMacNames ? nil
+            rowsSearched += result.searched
+            // A fold changes its run's header and hides or shows its rows: the list's model builds whole.
+            lastPatch = result.membership || result.folded || inbox.showsMacNames != before.showsMacNames ? nil
                 : Patch(rows: changes.ids, moved: result.moved, runEnds: result.runEnds)
             // A row that moved or changed lists changes the sections: the list's model is built again.
             let sameShape = inbox.needsYou.map(\.id) == before.needsYou
@@ -1052,7 +1120,7 @@ extension WorkspaceInbox {
                 && inbox.moveRuns == before.moveRuns
                 && inbox.showsMacNames == before.showsMacNames
             let sameOrder = result.recentBeforeMoves.map { Self.sameOrder(inbox.recent, $0, changed: changes.ids) } ?? true
-            lastPatchedRows = sameShape && sameOrder ? changes.ids : nil
+            lastPatchedRows = sameShape && sameOrder && !result.folded ? changes.ids : nil
             let needsYou = inbox.needsYou.map(\.id)
             if needsYou != lastNeedsYou {
                 lastNeedsYou = needsYou
