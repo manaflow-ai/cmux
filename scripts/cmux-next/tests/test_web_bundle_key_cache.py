@@ -198,5 +198,127 @@ class DigestCacheTest(unittest.TestCase):
         self.assertNotEqual(m6.output_digest(str(root)), d1)
 
 
+
+
+class SpecifierCacheTests(unittest.TestCase):
+    def setUp(self):
+        import subprocess
+        from pathlib import Path
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repo"
+        self.cache = os.path.join(self.tmp.name, "cache")
+        self.root.mkdir()
+        self.git_env = {
+            **os.environ,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+        }
+        subprocess.run(["git", "-C", str(self.root), "init", "-q", "-b", "main"], env=self.git_env, check=True)
+        self.write("web/data/a.json", '{"v": 1}\n')
+        self.write("web/data/b.json", '{"v": 2}\n')
+        self.write("webviews/src/local.ts", "export const x = 1;\n")
+        self.write("webviews/src/entry.ts", "import './local';\nimport a from '../../web/data/a.json';\nexport { a };\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], env=self.git_env, check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "-qm", "base"], env=self.git_env, check=True)
+
+    def tearDown(self):
+        os.environ.pop("CMUX_WEB_BUNDLE_KEY_CACHE", None)
+        self.tmp.cleanup()
+
+    def write(self, rel, text):
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def test_warm_specifier_cache_skips_reopening_webviews_files_and_matches_uncached(self):
+        import builtins
+        from unittest.mock import patch
+
+        m_unc = load("0")
+        with patch.object(m_unc, "toolchain_identity", return_value="test"):
+            want_inputs = m_unc.imported_inputs(str(self.root))
+            want_key = m_unc.source_key(str(self.root))
+        self.assertEqual(want_inputs, ["web/data/a.json"])
+
+        # Populate cache (RACY_NS=0 so fresh setUp files are cached immediately)
+        m1 = load(self.cache)
+        m1.DigestCache.RACY_NS = 0
+        with patch.object(m1, "toolchain_identity", return_value="test"):
+            self.assertEqual(m1.source_key(str(self.root)), want_key)
+        self.assertIn(os.path.abspath(self.root / "webviews/src/entry.ts"), m1.DIGESTS.specifiers)
+
+        # Second process must NOT reopen settled webviews/src files during imported_inputs
+        m2 = load(self.cache)
+        m2.DigestCache.RACY_NS = 0
+        real_open = builtins.open
+        reopened = []
+
+        def tracking_open(file, *args, **kwargs):
+            if isinstance(file, (str, os.PathLike)) and "webviews/src/" in os.fspath(file):
+                reopened.append(os.fspath(file))
+            return real_open(file, *args, **kwargs)
+
+        with patch.object(m2, "toolchain_identity", return_value="test"),                 patch.object(builtins, "open", side_effect=tracking_open):
+            got_inputs = m2.imported_inputs(str(self.root))
+            got_key = m2.source_key(str(self.root))
+        self.assertEqual(got_inputs, want_inputs)
+        self.assertEqual(got_key, want_key)
+        self.assertEqual(reopened, [])
+
+    def test_same_size_edit_with_restored_mtime_and_racy_edit_both_invalidate_specifier_cache(self):
+        from unittest.mock import patch
+
+        m1 = load(self.cache)
+        m1.DigestCache.RACY_NS = 0
+        with patch.object(m1, "toolchain_identity", return_value="test"):
+            k1 = m1.source_key(str(self.root))
+
+        # Same-size edit with mtime put back (ctime moves) switches a.json -> b.json
+        entry = self.root / "webviews/src/entry.ts"
+        st = os.stat(entry)
+        time.sleep(0.01)
+        entry.write_text("import './local';\nimport b from '../../web/data/b.json';\nexport { b };\n", encoding="utf-8")
+        os.utime(entry, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        m2 = load(self.cache)
+        with patch.object(m2, "toolchain_identity", return_value="test"):
+            self.assertEqual(m2.imported_inputs(str(self.root)), ["web/data/b.json"])
+            k2 = m2.source_key(str(self.root))
+        self.assertNotEqual(k2, k1)
+        # Default RACY_NS kept the just-written file out of the specifier cache
+        self.assertNotIn(os.path.abspath(entry), m2.DIGESTS.specifiers)
+
+    def test_legacy_v1_cache_without_specifiers_loads_and_upgrades(self):
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+
+        m1 = load(self.cache)
+        m1.DigestCache.RACY_NS = 0
+        with patch.object(m1, "toolchain_identity", return_value="test"):
+            want = m1.source_key(str(self.root))
+
+        cache_files = list(Path(self.cache).glob("*.json"))
+        self.assertEqual(len(cache_files), 1)
+        data = json.loads(cache_files[0].read_text(encoding="utf-8"))
+        self.assertIn("specifiers", data)
+        data.pop("specifiers")
+        cache_files[0].write_text(json.dumps(data), encoding="utf-8")
+
+        m2 = load(self.cache)
+        m2.DigestCache.RACY_NS = 0
+        with patch.object(m2, "toolchain_identity", return_value="test"):
+            self.assertEqual(m2.source_key(str(self.root)), want)
+        upgraded = json.loads(cache_files[0].read_text(encoding="utf-8"))
+        self.assertIn("specifiers", upgraded)
+        self.assertIn(os.path.abspath(self.root / "webviews/src/entry.ts"), upgraded["specifiers"])
+
+
 if __name__ == "__main__":
     unittest.main()
