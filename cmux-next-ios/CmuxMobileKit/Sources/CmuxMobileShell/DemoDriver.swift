@@ -10,6 +10,7 @@ import CmuxMobileModel
 import CmuxMobileTerminal
 import CmuxMobileTransport
 import CmuxMobileWorkspaces
+import CmuxTelemetryUplink
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -49,6 +50,7 @@ struct DemoDriver {
         case "settings": await settings()
         case "settings-bottom": await settingsScrolled(to: "bottom")
         case "settings-middle": await settingsScrolled(to: "appearance")
+        case "settings-diagnostics": await settingsDiagnostics()
         case "states": await states()
         case "retry-workspaces":
             // Nothing cached: the error page (cached rows would stay, CMUX-49).
@@ -721,6 +723,21 @@ struct DemoDriver {
         shell.tab = .settings
         await pause(0.8)
         shell.settingsScrollTarget = target
+    }
+
+    /// The root's Send crash reports and Share diagnostics switches (shown on a simulator with
+    /// `CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE=1`): a fresh install's defaults, then each switch on its own.
+    private func settingsDiagnostics() async {
+        TelemetryPreference.setCrashReportsChoice(nil)
+        TelemetryPreference.setUserChoice(nil)
+        shell.tab = .settings
+        await pause(0.8)
+        shell.settingsScrollTarget = "diagnostics"
+        await pause(2.0)
+        TelemetryPreference.setUserChoice(true)
+        await pause(1.5)
+        TelemetryPreference.setCrashReportsChoice(false)
+        await pause(1.5)
     }
 
     private func states() async {

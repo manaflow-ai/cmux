@@ -1,70 +1,83 @@
 import XCTest
 
-/// The App Store choice on a simulator, without starting an uploader.
+/// The App Store choices on a simulator, without starting an uploader: Send crash reports and Share
+/// diagnostics are native switches on the Settings root itself (the root's only switches), each stores its
+/// own choice, and neither appears anywhere else.
 final class DiagnosticsSharingUITests: XCTestCase {
-    /// Settings → Privacy & Security's title: the page with the choice since the root became a list of pages.
-    private static let privacy = "Privacy & Security"
-
-    @MainActor func testSettingsAndHelpShareOnePreference() throws {
+    @MainActor func testRootSwitchStoresTheChoiceAndIsTheOnlyCopy() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
-                                // Settings → Privacy & Security, the page that holds the choice.
-                                "-cmux-mobile-settings-page", "privacy"]
+                                "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings"]
         let choice = app.switches["settings.diagnostics.share"].firstMatch
+        let crash = app.switches["settings.diagnostics.crashReports"].firstMatch
         app.launchArguments += ["-cmuxMobile.settings.appearance", "light"]
         app.launch()
         app.passFirstRunSetup()
-        XCTAssertTrue(app.navigationBars[Self.privacy].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         reveal(choice, in: app)
-        let policy = app.descendants(matching: .any)["settings.diagnostics.policy"].firstMatch
-        XCTAssertTrue(policy.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["settings.diagnostics.notice"].exists)
+        // The footer: why, what is kept, and the policy.
+        XCTAssertTrue(app.descendants(matching: .any)["settings.diagnostics.notice"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["settings.diagnostics.policy"].exists)
+        XCTAssertTrue(crash.exists)
         if choice.value as? String == "0" { toggle(choice, expecting: "1") }
-        capture(app, "settings-enabled")
+        if crash.value as? String == "0" { toggle(crash, expecting: "1") }
+        capture(app, "root-enabled")
         toggle(choice, expecting: "0")
-        capture(app, "settings-disabled")
+        // Turning usage off leaves crash reports alone; then crash reports go off on their own.
+        XCTAssertEqual(crash.value as? String, "1")
+        toggle(crash, expecting: "0")
+        XCTAssertEqual(choice.value as? String, "0")
+        capture(app, "root-disabled")
+        toggle(choice, expecting: "1")
+        XCTAssertEqual(crash.value as? String, "0")
         app.terminate()
 
+        // The choice survives a relaunch.
         app.launchArguments = Array(app.launchArguments.dropLast()) + ["dark"]
         app.launch()
         app.passFirstRunSetup()
-        XCTAssertTrue(app.navigationBars[Self.privacy].waitForExistence(timeout: 30))
-        reveal(choice, in: app)
-        XCTAssertEqual(choice.value as? String, "0")
-        capture(app, "settings-disabled-relaunch")
-        app.navigationBars[Self.privacy].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-        let help = app.descendants(matching: .any)["settings.help"].firstMatch
-        reveal(help, in: app)
-        help.tap()
-        XCTAssertTrue(app.navigationBars["Help"].waitForExistence(timeout: 10))
-        reveal(choice, in: app)
-        XCTAssertEqual(choice.value as? String, "0")
-        XCTAssertTrue(app.descendants(matching: .any)["settings.diagnostics.notice"].waitForExistence(timeout: 5))
-        capture(app, "help-disabled")
-        toggle(choice, expecting: "1")
-        app.navigationBars["Help"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-        let privacy = app.descendants(matching: .any)["settings.privacy"].firstMatch
-        for _ in 0..<8 {
-            if privacy.exists && privacy.isHittable { break }
-            app.swipeDown(velocity: 500)
-        }
-        privacy.tap()
-        XCTAssertTrue(app.navigationBars[Self.privacy].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         reveal(choice, in: app)
         XCTAssertEqual(choice.value as? String, "1")
-        capture(app, "settings-enabled-from-help")
+        XCTAssertEqual(crash.value as? String, "0")
+        capture(app, "root-relaunch-dark")
+
+        // Search finds the crash switch and lands on the root's row. The field shows at the top of the root.
+        let field = app.searchFields.firstMatch
+        for _ in 0..<12 where !field.exists { app.swipeDown(velocity: 500) }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Settings search field")
+        field.tap()
+        field.typeText("crash reports")
+        let result = app.descendants(matching: .any)["settings.search.result.diagnostics.crashReports"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        XCTAssertTrue(crash.waitForExistence(timeout: 5))
+        capture(app, "root-from-search")
+
+        // No second copy on Privacy & Security or Help.
+        for (row, title) in [("settings.privacy", "Privacy & Security"), ("settings.help", "Help")] {
+            let link = app.descendants(matching: .any)[row].firstMatch
+            reveal(link, in: app)
+            link.tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
+            XCTAssertFalse(app.switches["settings.diagnostics.share"].exists, "\(title) still has a Share diagnostics switch")
+            XCTAssertFalse(app.switches["settings.diagnostics.crashReports"].exists, "\(title) has a Send crash reports switch")
+            app.navigationBars[title].buttons.firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        }
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<12 {
             if element.exists && element.isHittable { return }
             app.swipeUp(velocity: 500)
+        }
+        for _ in 0..<12 {
+            if element.exists && element.isHittable { return }
+            app.swipeDown(velocity: 500)
         }
         XCTFail("Could not scroll to \(element)")
     }

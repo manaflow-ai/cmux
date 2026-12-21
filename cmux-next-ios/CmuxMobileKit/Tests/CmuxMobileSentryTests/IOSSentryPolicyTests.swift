@@ -28,7 +28,7 @@ import Testing
         Row(config: .testFlight, audience: .team, shares: false, runs: true),
         Row(config: .testFlight, audience: .everyone, shares: false, runs: true),
         Row(config: .testFlight, audience: .everyone, shares: true, runs: true),
-        // App Store: the team always; everyone else only when sharing is on.
+        // App Store: the team always; everyone else only when crash reports are on.
         Row(config: .appStore, audience: .team, shares: false, runs: true),
         Row(config: .appStore, audience: .team, shares: true, runs: true),
         Row(config: .appStore, audience: .everyone, shares: false, runs: false),
@@ -37,7 +37,7 @@ import Testing
 
     @Test(arguments: table)
     func whoRuns(row: Row) {
-        let policy = IOSSentryPolicy(config: row.config, audience: row.audience, appStoreShares: row.shares)
+        let policy = IOSSentryPolicy(config: row.config, audience: row.audience, appStoreCrashReports: row.shares)
         #expect(policy.allowsSentry == row.runs)
     }
 
@@ -60,13 +60,37 @@ import Testing
         #expect(IOSSentryConfig.allCases.map(\.rawValue) == ["Debug", "Production", "TestFlight", "AppStore"])
     }
 
-    @Test func anAppStoreBuildWithNoChoiceFollowsTheOneDefaultConstant() throws {
+    @Test func crashReportsAreOnForANewAppStoreInstallAndHonourAnOptOut() throws {
         let defaults = try #require(UserDefaults(suiteName: "IOSSentryPolicyTests.\(UUID().uuidString)"))
-        #expect(TelemetryPreference.userChoice(defaults) == nil)
+        #expect(TelemetryPreference.crashReportsDefaultOn)
+        #expect(TelemetryPreference.crashReportsChoice(defaults) == nil)
+        #expect(TelemetryPreference.appStoreSendsCrashReports(defaults))
+        // Usage sharing keeps its own default, off.
         #expect(!TelemetryPreference.appStoreShares(defaults))
+        TelemetryPreference.setCrashReportsChoice(false, defaults: defaults)
+        #expect(!TelemetryPreference.appStoreSendsCrashReports(defaults))
+        TelemetryPreference.setCrashReportsChoice(true, defaults: defaults)
+        #expect(TelemetryPreference.appStoreSendsCrashReports(defaults))
+    }
+
+    /// Someone who turned Share diagnostics off before crash reports had their own switch keeps them off.
+    @Test func aShareDiagnosticsOptOutFromBeforeTheSplitKeepsCrashReportsOff() throws {
+        let defaults = try #require(UserDefaults(suiteName: "IOSSentryPolicyTests.\(UUID().uuidString)"))
+        defaults.set(false, forKey: TelemetryPreference.key)
+        #expect(!TelemetryPreference.appStoreSendsCrashReports(defaults))
+        defaults.set(true, forKey: TelemetryPreference.key)
+        #expect(TelemetryPreference.appStoreSendsCrashReports(defaults))
+    }
+
+    /// After the split, the usage switch never moves crash reports.
+    @Test func flippingShareDiagnosticsLeavesCrashReportsAlone() throws {
+        let defaults = try #require(UserDefaults(suiteName: "IOSSentryPolicyTests.\(UUID().uuidString)"))
         TelemetryPreference.setUserChoice(true, defaults: defaults)
-        #expect(TelemetryPreference.appStoreShares(defaults))
         TelemetryPreference.setUserChoice(false, defaults: defaults)
-        #expect(TelemetryPreference.appStoreShares(defaults) == false)
+        #expect(!TelemetryPreference.appStoreShares(defaults))
+        #expect(TelemetryPreference.appStoreSendsCrashReports(defaults))
+        TelemetryPreference.setCrashReportsChoice(false, defaults: defaults)
+        TelemetryPreference.setUserChoice(true, defaults: defaults)
+        #expect(!TelemetryPreference.appStoreSendsCrashReports(defaults))
     }
 }

@@ -8,7 +8,7 @@ import Foundation
 ///
 /// Sentry runs only when the build has a DSN (``IOSSentryBuild/dsn``) and ``IOSSentryPolicy`` allows it:
 /// the app calls ``launch(_:)`` at start, and ``evaluate()`` whenever the answer can change, which is when
-/// the signed-in account changes (the audience) and, in an App Store build, when the Share diagnostics
+/// the signed-in account changes (the audience) and, in an App Store build, when the Send crash reports
 /// choice does (``TelemetryPreference``). A change starts or stops the SDK at once
 /// (`SentrySDK.close()`), with no relaunch.
 ///
@@ -24,7 +24,7 @@ public final class IOSSentry {
 
     private let runtime: any MobileSentryRuntime
     private let audience: @Sendable () -> ConnectivityAudience
-    private let appStoreShares: @Sendable () -> Bool
+    private let appStoreCrashReports: @Sendable () -> Bool
     private let connectivity: ConnectivityTelemetry
     private let notificationCenter: NotificationCenter
     private var build: IOSSentryBuild?
@@ -35,19 +35,19 @@ public final class IOSSentry {
     /// - Parameters:
     ///   - runtime: The SDK; a test passes a recording one so Sentry never starts.
     ///   - audience: The audience of the signed-in account (the connectivity recorder's).
-    ///   - appStoreShares: Whether an App Store build shares diagnostics now.
+    ///   - appStoreCrashReports: Whether an App Store build sends crash reports now.
     ///   - connectivity: The recorder whose records become breadcrumbs.
-    ///   - notificationCenter: Where the Share diagnostics choice's change is heard (`UserDefaults.didChangeNotification`).
+    ///   - notificationCenter: Where the Send crash reports choice's change is heard (`UserDefaults.didChangeNotification`).
     public init(
         runtime: any MobileSentryRuntime = LiveMobileSentryRuntime(),
         audience: @escaping @Sendable () -> ConnectivityAudience = { ConnectivityTelemetry.shared.audience },
-        appStoreShares: @escaping @Sendable () -> Bool = { TelemetryPreference.appStoreShares() },
+        appStoreCrashReports: @escaping @Sendable () -> Bool = { TelemetryPreference.appStoreSendsCrashReports() },
         connectivity: ConnectivityTelemetry = .shared,
         notificationCenter: NotificationCenter = .default
     ) {
         self.runtime = runtime
         self.audience = audience
-        self.appStoreShares = appStoreShares
+        self.appStoreCrashReports = appStoreCrashReports
         self.connectivity = connectivity
         self.notificationCenter = notificationCenter
     }
@@ -55,7 +55,7 @@ public final class IOSSentry {
     /// Whether Sentry is running now.
     public var isRunning: Bool { runtime.isRunning }
 
-    /// Takes the build's identity, hooks the connectivity records and (App Store only) the Share choice, and
+    /// Takes the build's identity, hooks the connectivity records and (App Store only) the Send crash reports choice, and
     /// starts Sentry if it is allowed now. Call once, first thing at launch, on the main thread.
     /// - Returns: Whether Sentry is running.
     @discardableResult
@@ -86,7 +86,7 @@ public final class IOSSentry {
         let policy = IOSSentryPolicy(
             config: build.config,
             audience: audience,
-            appStoreShares: build.config == .appStore ? appStoreShares() : false
+            appStoreCrashReports: build.config == .appStore ? appStoreCrashReports() : false
         )
         if !policy.allowsSentry {
             if runtime.isRunning { runtime.stop() }

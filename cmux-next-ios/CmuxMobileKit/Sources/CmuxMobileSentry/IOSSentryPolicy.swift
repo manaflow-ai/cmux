@@ -31,19 +31,19 @@ public enum IOSSentryConfig: String, Sendable, Equatable, CaseIterable {
 /// | Debug | always (a developer's own build; it still needs a DSN) |
 /// | Production | the signed-in account is the cmux team's |
 /// | TestFlight | always |
-/// | AppStore | the account is the cmux team's, or the person shares diagnostics (``TelemetryPreference/appStoreShares(_:)``: their choice, else ``TelemetryPreference/appStoreDefaultOn``) |
+/// | AppStore | the account is the cmux team's, or the person sends crash reports (``TelemetryPreference/appStoreSendsCrashReports(_:)``: their choice, else on) |
 ///
 /// The DSN is not part of the table: a build with no DSN never starts Sentry (``IOSSentryBuild/dsn``).
 public struct IOSSentryPolicy: Sendable, Equatable {
     public var config: IOSSentryConfig
     public var audience: ConnectivityAudience
-    /// ``TelemetryPreference/appStoreShares(_:)``; read only for an App Store build.
-    public var appStoreShares: Bool
+    /// ``TelemetryPreference/appStoreSendsCrashReports(_:)``; read only for an App Store build.
+    public var appStoreCrashReports: Bool
 
-    public init(config: IOSSentryConfig, audience: ConnectivityAudience, appStoreShares: Bool) {
+    public init(config: IOSSentryConfig, audience: ConnectivityAudience, appStoreCrashReports: Bool) {
         self.config = config
         self.audience = audience
-        self.appStoreShares = appStoreShares
+        self.appStoreCrashReports = appStoreCrashReports
     }
 
     /// Whether Sentry should be running now.
@@ -51,7 +51,7 @@ public struct IOSSentryPolicy: Sendable, Equatable {
         switch config {
         case .debug, .testFlight: true
         case .production: audience == .team
-        case .appStore: audience == .team || appStoreShares
+        case .appStore: audience == .team || appStoreCrashReports
         }
     }
 }

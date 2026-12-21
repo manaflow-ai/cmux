@@ -31,7 +31,7 @@ import Testing
         let sentry = IOSSentry(
             runtime: runtime,
             audience: { audienceBox.withLock { $0 } },
-            appStoreShares: { sharesBox.withLock { $0 } },
+            appStoreCrashReports: { sharesBox.withLock { $0 } },
             connectivity: connectivity,
             notificationCenter: center
         )
