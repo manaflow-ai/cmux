@@ -788,6 +788,23 @@ def bun_install(cwd: Path) -> int:
 # removes the holders whose owner is gone, as fast-gates-base-* and ci-receipt-* do (tests/test_ci_holder_sweep.py).
 HOLDER_PREFIX = "fast-gate-webviews-base-"
 
+EXCUSED_FILE_ENV = "CI_NEW_RED_ONLY_EXCUSED_FILE"
+
+
+def _mark_excused(reason: str) -> None:
+    """Record that a failing head check was excused (base comparison, new-check transition,
+    optional-only typecheck, or nightly advisory), matching new_red_only.sh's marker protocol
+    so ci_steps.py never caches a diff-excused pass under a diff-free head tree key."""
+    path = os.environ.get(EXCUSED_FILE_ENV, "").strip()
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"{reason}\n")
+    except OSError:
+        pass
+
+
 CHANGED_FILES_ENV = "CMUX_WEB_LINT_CHANGED_FILES"
 
 
@@ -985,9 +1002,11 @@ def main(argv: list[str] | None = None) -> int:
             # the base and are compared normally.
             script = NEW_CHECK_SCRIPTS.get(check)
             if script and not (base_webviews / script).is_file():
+                _mark_excused(f"{check}:new-script-transition")
                 safe_print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
                 continue
             if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
+                _mark_excused("check:refresh-exports:new-script-transition")
                 safe_print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
                 continue
             base_code, base_output = base_done[check]
@@ -1008,10 +1027,12 @@ def main(argv: list[str] | None = None) -> int:
                 for line in old:
                     safe_print(f"  base: {line}", flush=True)
             if not new:
+                _mark_excused(f"{check}:base-excused")
                 safe_print(f"webviews checks: {check} fails on the base {args.base[:12]} too and this adds nothing to it",
                            flush=True)
                 continue
             if check == "typecheck" and (dropped := optional_only(new)):
+                _mark_excused(f"{check}:optional-only")
                 safe_print(f"webviews checks: typecheck adds errors only in optional units ({', '.join(dropped)}); "
                            "they are left out of this pull request's build and need a follow-up", flush=True)
                 for line in new:
@@ -1049,7 +1070,10 @@ def main(argv: list[str] | None = None) -> int:
         args.advisory_out.parent.mkdir(parents=True, exist_ok=True)
         args.advisory_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     safe_print(f"webviews checks: {', '.join(failed) + ' failed' if failed else 'all passed'}", flush=True)
-    return 1 if any(c not in advisory for c in failed) else 0
+    if failed and not any(c not in advisory for c in failed):
+        _mark_excused("advisory-only:" + ",".join(failed))
+        return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

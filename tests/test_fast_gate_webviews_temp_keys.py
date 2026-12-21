@@ -263,5 +263,68 @@ class WebviewsBunInstallLockAndNativeBindingTests(unittest.TestCase):
             inst.assert_called_once_with((repo / "webviews").resolve())
 
 
+
+
+class ExcusedMarkerTest(unittest.TestCase):
+    """CI_NEW_RED_ONLY_EXCUSED_FILE stays empty on clean head passes and records a reason whenever a
+    failing head check is excused via base comparison or optional-only filtering."""
+
+    def _run_main(self, head_result, base_result=None, extra_args=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "webviews").mkdir(parents=True)
+            base_wv = Path(tmp) / "base" / "webviews"
+            base_wv.mkdir(parents=True)
+            excused_file = Path(tmp) / "excused.txt"
+            excused_file.write_text("", encoding="utf-8")
+
+            class FakeBase:
+                def __init__(self, *_a):
+                    pass
+
+                def webviews(self):
+                    return base_wv
+
+                def close(self):
+                    pass
+
+            def fake_run_check(wv, check, fixit=False):
+                if wv == base_wv:
+                    return base_result
+                return head_result
+
+            @checks.contextlib.contextmanager
+            def noop_scope(*_a, **_kw):
+                yield
+
+            argv = ["--repo", str(repo), "--no-install", "--base", "a" * 40, "--only", "typecheck", *extra_args]
+            with unittest.mock.patch.dict(os.environ, {checks.EXCUSED_FILE_ENV: str(excused_file), "WEBVIEWS_CHECKS_JOBS": "1"}), \
+                    unittest.mock.patch.object(checks, "BaseTree", FakeBase), \
+                    unittest.mock.patch.object(checks, "changed_files_scope", noop_scope), \
+                    unittest.mock.patch.object(checks, "full_scan_scope", noop_scope), \
+                    unittest.mock.patch.object(checks, "crash_retried", side_effect=lambda _wv, _c, code, out, *_a: (code, out, False)), \
+                    unittest.mock.patch.object(checks, "run_check", side_effect=fake_run_check):
+                rc = checks.main(argv)
+            return rc, excused_file.read_text(encoding="utf-8")
+
+    def test_clean_head_pass_leaves_excused_file_empty(self):
+        rc, marker = self._run_main(head_result=(0, "ok\n"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(marker, "")
+
+    def test_base_excused_failure_writes_excused_marker(self):
+        err = "src/App.tsx(12,5): error TS2322: Type 'number' is not assignable to type 'string'.\n"
+        rc, marker = self._run_main(head_result=(1, err), base_result=(1, err))
+        self.assertEqual(rc, 0)
+        self.assertIn("typecheck:base-excused", marker)
+
+    def test_optional_only_excused_typecheck_writes_excused_marker(self):
+        err = "src/optional.tsx(1,1): error TS2307: Cannot find module.\n"
+        with unittest.mock.patch.object(checks, "optional_only", return_value=["optional-unit"]):
+            rc, marker = self._run_main(head_result=(1, err), base_result=(0, ""))
+        self.assertEqual(rc, 0)
+        self.assertIn("typecheck:optional-only", marker)
+
+
 if __name__ == "__main__":
     unittest.main()

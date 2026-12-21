@@ -190,5 +190,89 @@ class SizeColumnTest(unittest.TestCase):
             ci_steps.parse(doc)
 
 
+
+
+class CrateResultsLookupBatchTest(unittest.TestCase):
+    """crate_results.plan() uses store.lookup_many() in one batch when available (enabling PrismActionCache
+    POST /ac/has batching) and falls back cleanly to store.lookup() for legacy stores."""
+
+    def _run_plan(self, store, audit_map=None):
+        import crate_results
+        import io
+        from unittest import mock
+
+        class FakeWs:
+            files = {
+                "cmux-tui/crates/alpha/src/lib.rs": ("100644", "1" * 40),
+                "cmux-tui/crates/beta/src/lib.rs": ("100644", "2" * 40),
+                "cmux-tui/Cargo.lock": ("100644", "3" * 40),
+            }
+
+            def inputs(self, folder):
+                return sorted(p for p in self.files if p.startswith(folder) or p.endswith("Cargo.lock"))
+
+        planned = [
+            ("alpha", "cmux-tui/crates/alpha", ["--lib"], []),
+            ("beta", "cmux-tui/crates/beta", ["--lib"], []),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            out = io.StringIO()
+            with mock.patch.object(crate_results, "tree_files", return_value=FakeWs.files), \
+                    mock.patch.object(crate_results, "Workspace", return_value=FakeWs()), \
+                    mock.patch.object(crate_results, "crates", return_value=planned), \
+                    mock.patch.object(crate_results, "unreached", return_value=set()), \
+                    mock.patch.object(crate_results, "step_doc", return_value={"step": {"name": "x"}, "machine": {}}), \
+                    mock.patch.object(crate_results.ci_steps, "audited", side_effect=lambda k, _e: bool((audit_map or {}).get(k))):
+                miss = crate_results.plan(state, ["-p", "alpha", "-p", "beta", "--lib"], {}, store=store, out=out)
+            saved = json.loads(state.read_text(encoding="utf-8"))
+        return miss, saved, out.getvalue()
+
+    def test_plan_batches_via_lookup_many_when_supported(self):
+        class BatchStore:
+            error = ""
+
+            def __init__(self):
+                self.batches = []
+                self.single_calls = 0
+
+            def lookup(self, *_a):
+                self.single_calls += 1
+                raise AssertionError("plan() must prefer lookup_many over serial lookup")
+
+            def lookup_many(self, items):
+                self.batches.append(list(items))
+                return {
+                    "crate.alpha": {"run_url": "https://run/alpha"},
+                    "crate.beta": None,
+                }
+
+        store = BatchStore()
+        miss, saved, text = self._run_plan(store)
+        self.assertEqual(store.single_calls, 0)
+        self.assertEqual(len(store.batches), 1)
+        self.assertEqual([name for name, _k, _a in store.batches[0]], ["crate.alpha", "crate.beta"])
+        self.assertEqual(miss, ["-p", "beta", "--lib"])
+        self.assertEqual(sorted(saved["keys"]), ["beta"])
+        self.assertIn("1 of 2 reached crates reused, 1 run", text)
+
+    def test_plan_falls_back_to_serial_lookup_for_legacy_store(self):
+        class SerialStore:
+            error = ""
+
+            def __init__(self):
+                self.calls = []
+
+            def lookup(self, key, step, audit=False):
+                self.calls.append((step, key, audit))
+                return {"run_url": "https://run/beta"} if step == "crate.beta" else None
+
+        store = SerialStore()
+        miss, saved, _ = self._run_plan(store)
+        self.assertEqual([step for step, _k, _a in store.calls], ["crate.alpha", "crate.beta"])
+        self.assertEqual(miss, ["-p", "alpha", "--lib"])
+        self.assertEqual(sorted(saved["keys"]), ["alpha"])
+
+
 if __name__ == "__main__":
     unittest.main()

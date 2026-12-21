@@ -397,11 +397,17 @@ def plan(state: Path, args: list[str], env: dict[str, str], root: Path = ROOT, s
         return miss_args(reached, parse_args(args)[1]) if skip else args
     context = step_doc(env)
     keys = {name: crate_key(ws, folder, name, fl, ts, context) for name, folder, fl, ts in reached}
+    audit_flags = {entry[0]: ci_steps.audited(keys[entry[0]], env) for entry in reached}
+    if hasattr(store, "lookup_many"):
+        found = store.lookup_many([(f"crate.{entry[0]}", keys[entry[0]], audit_flags[entry[0]]) for entry in reached])
+    else:
+        found = {f"crate.{entry[0]}": store.lookup(keys[entry[0]], f"crate.{entry[0]}", audit_flags[entry[0]])
+                 for entry in reached}
     runs, audits = [], []
     for entry in reached:
         name = entry[0]
-        audit = ci_steps.audited(keys[name], env)
-        hit = store.lookup(keys[name], f"crate.{name}", audit)
+        audit = audit_flags[name]
+        hit = found.get(f"crate.{name}")
         if hit and not audit:
             print(f"crate results: {name} reused: its inputs (key {keys[name][:16]}) passed in "
                   f"{hit.get('run_url', '?')}; its tests do not run again", file=out)
