@@ -103,38 +103,34 @@ import Testing
         #expect(AgentTrio.shown(size: size) >= 0.8)
     }
 
-    /// Every logo sits in the middle of its tile, in front or behind, left or right, so its margins
-    /// are even (Aziz 2026-12-21: "i dislike how the margins around the icon in the square differ
-    /// based on whether it's placed in the left or right"). A logo behind stays at least
-    /// ``AgentTrio/clearance`` clear of the front tile's ring, and is the front's size unless that
-    /// could not fit.
-    @Test(arguments: [13.0, 15.0, 16.0, 20.0, 28.0, 44.0, 60.0])
+    /// Every logo sits in the middle of its tile at one size, in front or behind, left or right, so
+    /// its margins are even (Aziz 2026-12-21: "i dislike how the margins around the icon in the
+    /// square differ based on whether it's placed in the left or right").
+    @Test(arguments: [13.0, 15.0, 20.0, 30.0])
     func logosSitInTheMiddleOfTheirTiles(size: Double) {
-        let shown = size * AgentTrio.shown(size: size)
-        let room = size * AgentTrio.clearance - 1e-9
         for agent in Self.agents {
-            let front = AgentTrio.markRect(agent: agent, size: size, behind: false)
-            let back = AgentTrio.markRect(agent: agent, size: size, behind: true)
-            for mark in [front, back] {
-                #expect(abs(mark.midX) < 1e-9 && abs(mark.midY) < 1e-9, "\(agent) at \(size): off center")
-            }
-            // The edge of the part that shows, nearest the front tile, in the tile's frame.
-            #expect(back.maxX <= size / 2 - (size - shown) - room, "\(agent) at \(size): under the front tile")
-            #expect(back.width <= front.width + 1e-9)
-            if front.width <= size - 2 * ((size - shown) + size * AgentTrio.clearance) {
-                #expect(abs(back.width - front.width) < 1e-9, "\(agent) at \(size): its logo shrank behind with room to spare")
-            }
+            let mark = AgentTrio.markRect(agent: agent, size: size)
+            #expect(abs(mark.midX) < 1e-9 && abs(mark.midY) < 1e-9, "\(agent) at \(size): off center")
+            #expect(abs(mark.width - size * AgentTrio.markShare * AgentTrio.optical(agent)) < 1e-9)
         }
-        // The usual mark is the same size behind as in front at every size.
-        #expect(AgentTrio.markRect(agent: "codex", size: size, behind: true) == AgentTrio.markRect(agent: "codex", size: size, behind: false))
     }
 
-    /// One border for every tile: its colour and width depend on the surface and the size, never
-    /// on the agent.
+    /// One border rule for every tile: its width depends only on the size, and its colour is the
+    /// same step in lightness from its own fill, whatever the agent, so no tile's outline reads
+    /// thicker (a fixed white line was a grey ring on Codex's black tile and invisible on orange).
     @Test func everyTileSharesOneBorder() {
         #expect(AgentTrio.borderWidth(size: 15) == 0.5)
         #expect(AgentTrio.borderWidth(size: 60) == 2)
-        #expect(AgentTrio.border(dark: true) != AgentTrio.border(dark: false))
+        for dark in [false, true] {
+            for agent in Self.agents {
+                let fill = AgentTrio.Tile(agent: agent, dark: dark).fill
+                let from = AgentTrio.lightness(AgentTrio.components(fill))
+                let to = AgentTrio.lightness(AgentTrio.components(AgentTrio.border(fill: fill, dark: dark)))
+                let room = dark ? 100 - from : from
+                let step = min(AgentTrio.borderContrast, room)
+                #expect(abs((dark ? to - from : from - to) - step) < 0.1, "\(agent) dark: \(dark): \(from) -> \(to)")
+            }
+        }
     }
 }
 #endif
