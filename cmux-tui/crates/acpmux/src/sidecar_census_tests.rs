@@ -1813,3 +1813,18 @@ fn an_npx_server_that_npm_renamed_lets_a_harness_end() {
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// npm's title for `npx ARGS` (`npx-cli.js` puts `--` before the first positional word; npm's
+/// title holds only the positional args).
+#[test]
+fn npx_title_is_npm_exec_and_the_positional_args() {
+    let title = |args: &[&str]| {
+        npm_title::npx_title(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(title(&["-y", "chrome-devtools-mcp@latest"]), "npm exec chrome-devtools-mcp@latest");
+    assert_eq!(title(&["--yes", "pkg", "--headless", "-x"]), "npm exec pkg --headless -x");
+    assert_eq!(title(&["-p", "pkg", "bin", "a"]), "npm exec bin a");
+    assert_eq!(title(&["--package=pkg", "bin"]), "npm exec bin");
+    assert_eq!(title(&["--yes", "--", "-pkg", "a"]), "npm exec -pkg a");
+    assert_eq!(title(&["--yes", "node", "-e", "x"]), "npm exec node -e x");
+}
