@@ -14,7 +14,7 @@
   "observability": { "enabled": true },
   "vars": {
     "ENVIRONMENT": "local",
-    "API_VERSION": "0.21.0",
+    "API_VERSION": "0.22.0",
     // Telemetry (PROTOCOL.md "Telemetry"): the Axiom dataset follows the backend environment, not the app channel; the
     // token is the Worker secret AXIOM_TOKEN. TELEMETRY_ENABLED=false is the remote kill switch (shown in /v1/health).
     "AXIOM_DATASET": "cmux-ios-telemetry-preview",
@@ -36,7 +36,7 @@
       "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
       "vars": {
         "ENVIRONMENT": "dev",
-        "API_VERSION": "0.21.0",
+        "API_VERSION": "0.22.0",
         // Telemetry (PROTOCOL.md "Telemetry"): the Axiom dataset follows the backend environment, not the app channel; the
         // token is the Worker secret AXIOM_TOKEN. TELEMETRY_ENABLED=false is the remote kill switch (shown in /v1/health).
         "AXIOM_DATASET": "cmux-ios-telemetry-preview",
@@ -87,7 +87,7 @@
       "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
       "vars": {
         "ENVIRONMENT": "prod",
-        "API_VERSION": "0.21.0",
+        "API_VERSION": "0.22.0",
         // Telemetry (PROTOCOL.md "Telemetry"): the Axiom dataset follows the backend environment, not the app channel; the
         // token is the Worker secret AXIOM_TOKEN. TELEMETRY_ENABLED=false is the remote kill switch (shown in /v1/health).
         "AXIOM_DATASET": "cmux-ios-telemetry-prod",

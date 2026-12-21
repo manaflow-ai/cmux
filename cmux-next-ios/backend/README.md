@@ -21,6 +21,7 @@ parts of [`../PROTOCOL.md`](../PROTOCOL.md), which is the contract.
 - `src/ice.ts`: Cloudflare Realtime TURN credentials (1 h TTL; `turn:false` in the answer when none could be included).
 - `src/telemetry.ts`, `src/telemetry-dedupe.ts`: `POST /v1/diagnostics/telemetry`, validated from `contract/telemetry/*.json`, exported to Axiom (PROTOCOL.md "Telemetry"; secret `AXIOM_TOKEN`).
 - `src/push.ts`: APNs sender for `POST /v1/devices/:deviceId/notify` (fixed text per event kind; never agent output).
+- `src/live-activity.ts`: Live Activity pushes beside each notify (PROTOCOL.md "Live Activities"): fixed headline words, update or push-to-start, token pruning. The tokens live in the user's hub (`TeamHub`), not the database.
 - Rate limits: Workers rate limiting bindings per env (`ratelimits` in `wrangler.jsonc`), keyed by the caller's owner key (the Mac for notify). Tests run without them.
 
 ## Environments

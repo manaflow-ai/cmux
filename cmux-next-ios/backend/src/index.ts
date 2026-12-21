@@ -32,9 +32,11 @@ import {
   type Prefs,
   type PushKind,
   type Store,
+  type PushRegistration,
   modelKind as parseModelKind,
 } from "./store.ts";
 import { StoreSchemaError } from "./store-mysql.ts"
+import { activityKind, activitySends, mayStart, parseLiveActivities, sendActivityPushes, START_WINDOW_MS, type LiveActivityTokens } from "./live-activity.ts"
 import { userHubName, type Attachment, type HubOwner, type Ingress } from "./team-hub.ts"
 import { RELAY_SUBPROTOCOL, RELAY_TICKET_HEADER } from "./link-relay.ts";
 import { CHUNK_BATCH_MAX_BODY_BYTES, CHUNK_ID, CHUNK_MAX_BYTES, chunkPairName } from "./chunk-cache.ts"
@@ -454,6 +456,38 @@ const standbySocket = async (req: Request, env: Env, ctx: ExecutionContext, url:
   throw new HttpError(502, "hub_unavailable", "standby is unavailable")
 }
 
+/**
+ * The activity pushes of one notify (PROTOCOL.md "Live Activities"): an update to each target phone's activity of
+ * this Mac, else a push-to-start where the hub allows one; tokens APNs reports gone are dropped. Never throws.
+ */
+const updateLiveActivities = async (
+  env: Env,
+  caller: Ctx,
+  who: HubOwner,
+  config: NonNullable<ReturnType<typeof apnsConfig>>,
+  targets: ReadonlyArray<PushRegistration>,
+  event: Parameters<typeof sendActivityPushes>[2]
+) => {
+  try {
+    const hub = userHub(env, caller)
+    const plan = await hub.liveActivityPlan(
+      who,
+      event.macId,
+      targets.map((t) => ({ phone: t.deviceId.toLowerCase(), mayStart: mayStart(event.kind, t) })),
+      START_WINDOW_MS
+    )
+    const sends = activitySends(targets, plan)
+    if (sends.length === 0) return
+    const results = await sendActivityPushes(config, sends, event, Date.now())
+    const gone = results.filter((r) => r.outcome === "drop_target").map((r) => r.token)
+    if (gone.length) await hub.dropLiveActivityTokens(who, gone)
+    const failed = results.filter((r) => r.outcome === "failed")
+    if (failed.length) console.log(JSON.stringify({ msg: "live activity push failed", results: failed.map((r) => ({ event: r.event, status: r.status, reason: r.reason })) }))
+  } catch (e) {
+    console.log(JSON.stringify({ msg: "live activity update failed", error: String(e).slice(0, 200) }))
+  }
+}
+
 const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Response> => {
   const url = new URL(req.url)
   const path = url.pathname.replace(/\/+$/, "") || "/"
@@ -463,7 +497,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1", "live-activity-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
   // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
@@ -868,6 +902,9 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       if (device.ownerUserId !== me) throw new HttpError(403, "not_owner", "this device belongs to another user")
       if (method === "DELETE") {
         await withStore(env, ctx, (s) => s.deletePush(space, deviceId))
+        // Its Live Activity tokens go too; a hub that fails here never fails the DELETE (a notify skips a phone
+        // without a push registration anyway).
+        await userHub(env, caller).setLiveActivities(who, deviceId, null).catch((e) => console.log(JSON.stringify({ msg: "live activity tokens not cleared", error: String(e).slice(0, 200) })))
         return json({ deleted: true })
       }
       if (device.kind !== "phone") throw new HttpError(400, "bad_request", "only a phone takes push notifications")
@@ -890,10 +927,40 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       }
       if (b.previews !== undefined && b.previews !== null && typeof b.previews !== "boolean") throw new HttpError(400, "bad_request", "previews must be true or false")
       const previews = b.previews !== false
+      // PROTOCOL.md "Live Activities" (API 0.22.0): absent keeps the stored tokens, null forgets them.
+      let liveActivities = parseLiveActivities(b.liveActivities)
+      if (typeof liveActivities === "string") throw new HttpError(400, "bad_request", liveActivities)
+      if (liveActivities && Object.keys(liveActivities.activities).length > 0) {
+        // Only the caller's own Macs in this build space: a token for any other id is dropped (a Mac removed
+        // since the phone listed it), and the echo shows what was kept.
+        const mine = new Set((await withStore(env, ctx, (s) => s.listOwnerMacs(space, me))).map((m) => m.deviceId.toLowerCase()))
+        const activities = Object.fromEntries(Object.entries(liveActivities.activities).filter(([mac]) => mine.has(mac)))
+        liveActivities = { pushToStart: liveActivities.pushToStart, activities }
+      }
       const r = await withStore(env, ctx, (s) =>
         s.setPush({ deviceId, space, ownerUserId: me, token, environment: b.environment as "sandbox" | "production", topic: b.topic as string, kinds, mutedMacs, previews })
       )
-      return json({ push: { environment: r.environment, topic: r.topic, kinds: r.kinds, mutedMacs: r.mutedMacs, previews: r.previews, updatedAt: r.updatedAt } })
+      // The push registration stands whatever the hub answers: a failure here only leaves the echo out.
+      let stored: LiveActivityTokens | null | undefined
+      if (liveActivities !== undefined) {
+        try {
+          await userHub(env, caller).setLiveActivities(who, deviceId, liveActivities)
+          stored = liveActivities
+        } catch (e) {
+          console.log(JSON.stringify({ msg: "live activity tokens not stored", error: String(e).slice(0, 200) }))
+        }
+      }
+      return json({
+        push: {
+          environment: r.environment,
+          topic: r.topic,
+          kinds: r.kinds,
+          mutedMacs: r.mutedMacs,
+          previews: r.previews,
+          updatedAt: r.updatedAt,
+          ...(stored !== undefined ? { liveActivities: stored ?? { pushToStart: null, activities: {} } } : {})
+        }
+      })
     }
     if (sub === "notify" && method === "POST") {
       const parsed = parseNotify(await readJson(req))
@@ -921,7 +988,11 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       // `batches`: this Worker sends each phone one push across a lead and its batches (API 0.16.0), so the Mac
       // may send the batches; an older Worker ignores `batch` and would push them to everyone again.
       if (targets.length === 0) return json({ configured: true, sent: 0, failed: 0, dropped: 0, wants, batches: true })
-      const results = await sendApns(config, targets, { ...parsed, macId: deviceId, macName: clean(device.name, 40) }, Date.now())
+      const event = { ...parsed, macId: deviceId, macName: clean(device.name, 40) }
+      const results = await sendApns(config, targets, event, Date.now())
+      // The Mac's Live Activity on the same phones (PROTOCOL.md "Live Activities"), after the alerts and apart from
+      // them: nothing it does changes this answer or an alert push.
+      if (activityKind(kind)) ctx.waitUntil(updateLiveActivities(env, caller, who, config, targets, event))
       const drop = results.filter((r) => r.outcome === "drop_target").map((r) => r.token)
       if (drop.length) await withStore(env, ctx, (s) => s.dropPushTokens(space, drop))
       const failed = results.filter((r) => r.outcome === "failed")

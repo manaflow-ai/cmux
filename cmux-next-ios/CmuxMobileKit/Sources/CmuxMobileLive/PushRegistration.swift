@@ -1,12 +1,16 @@
 import Foundation
 import OSLog
+import class CmuxMobileSurfaces.LiveActivityTokenBoard
+import struct CmuxMobileSurfaces.LiveActivityTokens
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "push")
 
 /// This phone's APNs registration with the service (PROTOCOL.md
 /// `PUT /v1/devices/:id/push`): the token from the app delegate, the device
-/// id it belongs to (registered with the active team), and which events the
-/// user wants (Settings → Notifications). Sends whenever one of them changes.
+/// id it belongs to (registered with the active team), which events the
+/// user wants (Settings → Notifications), and the Live Activity tokens
+/// (``LiveActivityTokenBoard``, PROTOCOL.md "Live Activities"). Sends whenever
+/// one of them changes.
 @MainActor
 public final class PushRegistration {
     public static let shared = PushRegistration()
@@ -36,6 +40,8 @@ public final class PushRegistration {
     /// A cold background reply has no shell, and must never overwrite the
     /// Worker's saved muted-Mac or previews-off choices with defaults.
     private var preferences: Preferences?
+    /// The board's tokens as last seen: every PUT carries the whole set.
+    private var liveActivities: LiveActivityTokens
     /// What the service last accepted, so a repeat sends nothing.
     private var sent: String?
     private var serverStateUncertain = false
@@ -63,16 +69,24 @@ public final class PushRegistration {
         let environment: String
         let topic: String
         let preferences: Preferences
+        let liveActivities: LiveActivityTokens
 
-        var key: String { [deviceID, token, environment, preferences.key].joined(separator: "|") }
+        var key: String { [deviceID, token, environment, preferences.key, Self.key(liveActivities)].joined(separator: "|") }
+
+        /// The same set always gives the same key, whatever the dictionary's order.
+        static func key(_ tokens: LiveActivityTokens) -> String {
+            ([tokens.pushToStart ?? "-"] + tokens.activities.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: ",")
+        }
     }
 
     init(topic: String? = Bundle.main.bundleIdentifier,
+         board: LiveActivityTokenBoard = .shared,
          register: @escaping @MainActor (Registration) async throws -> Void = { registration in
              try await registration.api.putPush(deviceID: registration.deviceID, token: registration.token,
                                                 environment: registration.environment, topic: registration.topic,
                                                 kinds: registration.preferences.kinds, mutedMacs: registration.preferences.mutedMacs,
-                                                previews: registration.preferences.previews)
+                                                previews: registration.preferences.previews,
+                                                liveActivities: registration.liveActivities)
          },
          delete: @escaping @MainActor (LiveAPI, String) async throws -> Void = { api, deviceID in
              try await api.deletePush(deviceID: deviceID)
@@ -80,6 +94,21 @@ public final class PushRegistration {
         self.topic = topic
         self.register = register
         self.delete = delete
+        liveActivities = board.current
+        // ActivityKit hands tokens out one at a time (a start token, then each Mac's activity): a burst
+        // coalesces behind the PUT in flight (`pending`), and an unchanged set sends nothing (`sent`). The
+        // observer holds this object weakly; the app's one lives as long as the process.
+        // It reads the board again on the main actor, so a late hop never sets an older set.
+        board.observe { [weak self, board] _ in
+            Task { @MainActor [weak self] in self?.setLiveActivities(board.current) }
+        }
+    }
+
+    /// The Live Activity tokens changed (``LiveActivityTokenBoard``).
+    func setLiveActivities(_ tokens: LiveActivityTokens) {
+        guard tokens != liveActivities else { return }
+        liveActivities = tokens
+        sync()
     }
 
     /// The APNs device token (app delegate).
@@ -168,7 +197,7 @@ public final class PushRegistration {
             return
         }
         let registration = Registration(api: api, deviceID: deviceID, token: token, environment: Self.environment,
-                                        topic: topic, preferences: preferences)
+                                        topic: topic, preferences: preferences, liveActivities: liveActivities)
         // A write in flight may replace `sent` on the server. Keep the latest
         // desired value even when it matches the previously accepted value.
         if task != nil {

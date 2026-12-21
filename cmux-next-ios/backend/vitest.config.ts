@@ -34,6 +34,12 @@ const swiftBounds = (histogramSource.match(/boundsV1: \[Double\] = \[([^\]]*)\]/
 const kindBlock = recordSource.match(/enum Kind:[^{]*\{([\s\S]*?)\n    \}/)?.[1] ?? ""
 const swiftKinds = [...kindBlock.matchAll(/^\s*case (\w+)(?: = "([a-z_]+)")?\s*$/gm)].map((m) => m[2] ?? m[1])
 
+// test/live-activity.test.ts: the Swift `Headline` enum's words without an agent or a count (the Worker writes only
+// those), so src/live-activity.ts HEADLINES cannot drift from the app's.
+const activityPlanSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../CmuxMobileKit/Sources/CmuxMobileSurfaces/ActivityPlan.swift"), "utf8")
+const headlineBlock = activityPlanSource.slice(activityPlanSource.indexOf("public enum Headline"))
+const swiftHeadlines = [...headlineBlock.matchAll(/String\(localized: "([^"\\]*)"/g)].map((m) => m[1])
+
 // test/telemetry.test.ts: what each deployed environment binds (rate limits, Durable Objects, vars).
 const deployedBindings = Object.fromEntries(
   ["dev", "prod"].map((name) => {
@@ -68,6 +74,7 @@ export default defineConfig({
           TEST_TELEMETRY_CATALOGS: JSON.stringify(catalogFiles),
           TEST_SWIFT_HISTOGRAM_BOUNDS: JSON.stringify(swiftBounds),
           TEST_SWIFT_TELEMETRY_KINDS: JSON.stringify(swiftKinds),
+          TEST_SWIFT_HEADLINES: JSON.stringify(swiftHeadlines),
           // test/connectivity-alerts.test.ts: the Slack app and its two channels (the Slack call is faked).
           SLACK_BOT_TOKEN: "xoxb-test",
           CONNECTIVITY_ALERT_CHANNEL: "CTEAM",

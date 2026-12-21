@@ -30,7 +30,8 @@ export const apnsConfig = (env: Env): ApnsConfig | null =>
 export const signingConfig = (config: ApnsConfig, environment: PushRegistration["environment"]): ApnsConfig =>
   environment !== "production" && config.sandbox ? { keyP8: config.sandbox.keyP8, keyId: config.sandbox.keyId, teamId: config.teamId } : config
 
-const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<PushRegistration>, now: number) => {
+/** One provider token per environment of TARGETS (src/live-activity.ts signs its sends with them too). */
+export const tokensByEnvironment = async (config: ApnsConfig, targets: ReadonlyArray<PushRegistration>, now: number) => {
   const tokens = new Map<PushRegistration["environment"], string>()
   for (const t of targets) if (!tokens.has(t.environment)) tokens.set(t.environment, await providerToken(signingConfig(config, t.environment), now))
   return tokens
@@ -391,6 +392,9 @@ const TITLES: Record<PushKind, (agent: string) => string> = {
   chief: () => "Chief replied",
   terminal: () => "Terminal"
 }
+
+/** The banner title with previews off, which names no agent (a Live Activity's start alert uses it too). */
+export const previewsOffTitle = (kind: PushKind): string => TITLES[kind]("Your agent")
 
 /** Kinds that end a turn: a session's newer one replaces its older one on the phone. */
 const TURN_KINDS: ReadonlySet<PushKind> = new Set<PushKind>(["completed", "failed", "chief"])
