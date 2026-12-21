@@ -13,7 +13,8 @@ public nonisolated enum RemoteLayerShortcutsState: String, Equatable, Sendable {
 /// The one key that always gives cmux's shortcuts back to cmux: Option-Command-Return, the key cmux already keeps from
 /// a web page in browser focus mode (Toggle Browser Focus Mode, which has nothing to act on in a helper's pane). The
 /// key router reads it before any binding and before the pane's view, so no helper sees it, takes it or rebinds it.
-public nonisolated enum RemoteLayerShortcutsReturnKey {
+public nonisolated struct RemoteLayerShortcutsReturnKey {
+    public nonisolated init() {}
     /// Return, on every keyboard layout; the keypad's Enter (76) counts as it.
     public static let keyCode: UInt16 = 36
     public static let modifiers: NSEvent.ModifierFlags = [.option, .command]
