@@ -61,8 +61,11 @@ struct SSHLastShellExitTests {
                    'end': {'kind': 'process_ended', 'outcome': {'kind': 'exit', 'code': 0}}})
             if after == 'empty':
                 write({'event': 'empty'})
+        elif exited and command == 'restart-tab':
+            # A tab ref, as cmux-tui answers it: the tab went with its workspace.
+            refuse(frame, f"unknown tab {frame.get('surface', frame.get('tab'))}")
         elif exited and frame.get('surface') == surface:
-            # restart-tab, close-surface: the tab went with its workspace.
+            # close-surface: the tab went with its workspace.
             refuse(frame, f'unknown surface {surface}')
         elif exited and command == 'close-workspace':
             refuse(frame, f'unknown workspace {key}')
