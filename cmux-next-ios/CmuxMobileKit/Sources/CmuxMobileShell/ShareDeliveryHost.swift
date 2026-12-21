@@ -191,7 +191,7 @@ enum SharePreviewData {
         if let selected { model.selectedID = selected }
         if let query { model.query = query }
         if state == "handed-off" { model.phase = .handedOff(opened: false) }
-        if state == "save-failed" { model.phase = .failed("Couldn’t hand this to cmux. Try again.") }
+        if state == "save-failed" { model.phase = .failed(ShareStrings.couldNotSave) }
         return model
     }
 

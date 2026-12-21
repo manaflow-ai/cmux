@@ -22,7 +22,7 @@ public enum ShareStrings {
     static var noMatches: String { String(localized: "mobile.share.noMatches", defaultValue: "No chats or terminals match", bundle: .module) }
     static var preparing: String { String(localized: "mobile.share.preparing", defaultValue: "Preparing…", bundle: .module) }
     static var sending: String { String(localized: "mobile.share.sending", defaultValue: "Opening cmux…", bundle: .module) }
-    static var couldNotSave: String {
+    public static var couldNotSave: String {
         String(localized: "mobile.share.error.save", defaultValue: "Couldn’t hand this to cmux. Try again.", bundle: .module)
     }
     static var openCmux: String { String(localized: "mobile.share.openCmux", defaultValue: "Open cmux", bundle: .module) }
