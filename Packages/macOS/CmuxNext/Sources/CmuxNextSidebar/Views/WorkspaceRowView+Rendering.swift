@@ -127,12 +127,7 @@ extension WorkspaceRowView {
                 : (renaming || (isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills)) ? Palette.hoverFill : nil
             let painted = colorFill() ?? fill // `workspaceColors.indicatorStyle` (#25653): fill or rail
             paintFill(painted)
-            // Keyboard focus keeps the group ring. The active workspace gets its own outline so selection
-            // remains clear even when the selection fill is close to the sidebar background.
-            let outline = DesignSettings.shared.sidebarSections.selectedWorkspaceOutline.map(\.nsColor) ?? Palette.focusRing
-            layer?.borderColor = (isKeyboardFocused || isSelected) ? (isKeyboardFocused ? Palette.focusRing : outline).cgColor
-                : Palette.focusRing.cgColor
-            layer?.borderWidth = isKeyboardFocused || isSelected ? Metrics.dividerThickness * 1.5 : 0
+            WorkspaceRowOutline.apply(to: layer, keyboardFocused: isKeyboardFocused, selected: isSelected) // `WorkspaceRowOutline`
             (rowBadge.ringColor, rowBadge.chipColor) = (badgeBackdropColor(painted), Palette.sidebarStep.cgColor)
             updateNeedsYouGlow()
             // The sidebar's own tonal step, once more: a bar a step apart.

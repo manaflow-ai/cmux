@@ -56,8 +56,8 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// False: the bands never scroll; the list shrinks instead (to a
     /// minimum of three rows).
     public var pinnedBandsScroll: Bool
-    /// `sidebar.selectedWorkspaceOutline`: the active workspace row's outline. Nil follows the
-    /// current theme focus color, while a custom color makes the active row easier to spot.
+    /// `sidebar.selectedWorkspaceOutline`: an outline in this color around the active workspace row,
+    /// so it is easier to spot. Nil (the default) draws none: the shipped selection fill alone.
     public var selectedWorkspaceOutline: ThemeRGB?
     /// `sidebar.groupByComputer`: one workspace section per computer, each
     /// under its header. Off (the default) shows one list of workspaces with

@@ -7285,7 +7285,7 @@
       "type" : "array"
     },
     "sidebar.selectedWorkspaceOutline" : {
-      "description" : "The outline around the active workspace row. Unset follows the theme focus color.",
+      "description" : "An outline in this color around the active workspace row. Unset, no outline.",
       "title" : "Selected Workspace Outline",
       "type" : "string"
     },

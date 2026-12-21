@@ -74,19 +74,11 @@ import Testing
         #expect(secondary.withAlpha(1) == selection.withAlpha(1), "\(name): one hue")
     }
 
-    @Test func activeWorkspaceHasThemeOutlineAndCustomColorOverridesIt() throws {
+    /// `sidebar.selectedWorkspaceOutline` is opt-in: unset, the active row draws no border (the shipped look);
+    /// set, the active row alone draws an outline in that color.
+    @Test func activeWorkspaceOutlineIsOptIn() throws {
         let (list, window, ids) = try Self.sidebar("Default")
         defer { window.close() }
-        let selected = try #require(list.displayed.rows.first { $0.key == .workspace(ids[1]) })
-        let secondary = try #require(list.displayed.rows.first { $0.key == .workspace(ids[2]) })
-        let resting = try #require(list.displayed.rows.first { $0.key == .workspace(ids[0]) })
-        selected.updateLayer()
-        secondary.updateLayer()
-        resting.updateLayer()
-        #expect(selected.layer?.borderWidth == Metrics.dividerThickness * 1.5)
-        #expect(secondary.layer?.borderWidth == 0)
-        #expect(resting.layer?.borderWidth == 0)
-
         let before = DesignSettings.shared.sidebarSections.selectedWorkspaceOutline
         defer {
             var preferences = DesignSettings.shared.sidebarSections
@@ -94,11 +86,23 @@ import Testing
             DesignSettings.shared.sidebarSections = preferences
         }
         var preferences = DesignSettings.shared.sidebarSections
+        preferences.selectedWorkspaceOutline = nil
+        DesignSettings.shared.sidebarSections = preferences
+        let selected = try #require(list.displayed.rows.first { $0.key == .workspace(ids[1]) })
+        let secondary = try #require(list.displayed.rows.first { $0.key == .workspace(ids[2]) })
+        let resting = try #require(list.displayed.rows.first { $0.key == .workspace(ids[0]) })
+        for row in [selected, secondary, resting] {
+            row.updateLayer()
+            #expect(row.layer?.borderWidth == 0, "unset draws no outline")
+        }
+
         preferences.selectedWorkspaceOutline = ThemeRGB(hex: 0xFFFFFF)
         DesignSettings.shared.sidebarSections = preferences
-        selected.updateLayer()
-        let outline = try #require(selected.layer?.borderColor)
-        #expect(outline == ThemeRGB(hex: 0xFFFFFF).nsColor.cgColor)
+        for row in [selected, secondary, resting] { row.updateLayer() }
+        #expect(selected.layer?.borderWidth == Metrics.dividerThickness * 1.5)
+        #expect(selected.layer?.borderColor == ThemeRGB(hex: 0xFFFFFF).nsColor.cgColor)
+        #expect(secondary.layer?.borderWidth == 0)
+        #expect(resting.layer?.borderWidth == 0)
     }
 
     /// A dragged selected row keeps its selection fill on the lifted card.

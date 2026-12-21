@@ -88812,8 +88812,8 @@
       ],
       "default" : null,
       "default_label" : {
-        "key" : "settings.default.theme",
-        "text" : "Theme"
+        "key" : "settings.default.off",
+        "text" : "Off"
       },
       "group" : {
         "key" : "settings.group.sidebar",
@@ -88821,7 +88821,7 @@
       },
       "help" : {
         "key" : "settings.sidebar.selectedWorkspaceOutline.help",
-        "text" : "The outline around the active workspace row. Unset follows the theme focus color."
+        "text" : "An outline in this color around the active workspace row. Unset, no outline."
       },
       "kept_on_reset_all" : false,
       "key" : "sidebar.selectedWorkspaceOutline",

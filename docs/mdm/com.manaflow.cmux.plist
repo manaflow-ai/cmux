@@ -8458,7 +8458,7 @@
 		</dict>
 		<dict>
 			<key>pfm_description</key>
-			<string>The outline around the active workspace row. Unset follows the theme focus color.</string>
+			<string>An outline in this color around the active workspace row. Unset, no outline.</string>
 			<key>pfm_name</key>
 			<string>sidebar.selectedWorkspaceOutline</string>
 			<key>pfm_title</key>
