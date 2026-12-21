@@ -4,6 +4,8 @@
 # so the step-table linux job runs it directly without spawning a separate workflow job.
 [step.bench-relevance-pr]
 job = "linux"
+# reuse = false: diffs HEAD^1..HEAD and compares against live nightly baselines (--baselines --base-ref HEAD^1).
+reuse = false
 reads_diff = true
 tier = "push"
 land_gate = false

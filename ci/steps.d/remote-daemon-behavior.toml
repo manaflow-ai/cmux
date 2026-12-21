@@ -10,4 +10,5 @@ needs = ["go"]
 tier = "push"
 land_gate = true
 inputs = ["daemon/remote/**", "ci/steps.d/remote-daemon-behavior.toml"]
+ignore = ["**/*.md"]
 run = "go -C daemon/remote test -race ./..."
