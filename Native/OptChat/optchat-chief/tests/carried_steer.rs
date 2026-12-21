@@ -7,7 +7,7 @@
 //! answer, and its real answer was never posted (burst2 probe, round 1:
 //! a correction 4 s after the ask got no reply).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

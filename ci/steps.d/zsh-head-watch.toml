@@ -3,6 +3,8 @@
 # so the step-table mac job and land gates run it directly with content-addressed step caching.
 [step.zsh-head-watch]
 job = "mac"
+# reads_diff = false: pure-tree zsh git HEAD watch unit tests over Resources/shell-integration/**; never reads git diff or HEAD^1.
+reads_diff = false
 land_gate = true
 pr_scope = false
 timeout = 300
@@ -14,6 +16,7 @@ inputs = [
   "tests/test_zsh_git_head_watch_no_fork.py",
   ".github/workflows/cmux-next-shell-integration.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 tests/test_zsh_git_head_watch_no_fork.py
 '''

@@ -95,7 +95,7 @@ impl Hub {
         self.deleted.lock().insert(session.id.clone(), session.meta());
         // The purge's own notice, so every list drops the row as it drops a purged one.
         let _ = self.events.send(HubEvent {
-            session_id: session.id.clone(),
+            session_id: session.id_shared.clone(),
             record: Arc::new(EventRecord {
                 seq: session.read_meta(|m| m.last_seq) + 1,
                 at: now_ms(),

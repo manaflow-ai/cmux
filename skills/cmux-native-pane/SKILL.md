@@ -437,5 +437,13 @@ Views:
 - **Title and changes.** `helper.setTitle("...")` names the tab. After a change
   no input caused (a timer, finished work), call `helper.contentDidChange()` so
   the accessibility tree and caret follow.
+- **Keep it cheap.** Every main-thread wake sends cmux a frame signal, and
+  nothing tells the app its tab is hidden: no repeating timers or polling on
+  the main thread, stop animations when nothing changes, and stop work in
+  `helper.onConnection = { connected in ... }` when it is false. Call
+  `helper.run()` before loading data. `helper.cmux.call` opens a connection
+  and `helper.cmux.run` starts a process each time: never in a draw, a timer
+  or a per-item loop; use one `cmux.events` stream and notify once per real
+  change. Details: the SDK's `PROTOCOL.md`, "Performance".
 - **One copy per tab.** A helper cmux starts serves one tab; each `helper open`
   starts another copy.

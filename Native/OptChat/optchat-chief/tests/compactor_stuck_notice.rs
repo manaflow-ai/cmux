@@ -77,7 +77,7 @@ fn a_setup_error_posts_the_notice() {
     assert!(text.contains("a setup error"), "{text}");
 }
 
-mod common;
+use crate::common;
 
 use cmux_conversation::Op;
 use common::{Harness, default_script};

@@ -17,6 +17,7 @@ const STRONG_LIST_HINT = /\b(?:sessions|allSessions|sessionList|asks|workspaces|
 const SNAPSHOT_LIST_HINT = /\b(?:rows|items)\b/;
 const SNAPSHOT_OR_STORE_HINT = /\b(?:snapshot|paneSnapshot|appSnapshot|useSyncExternalStore|useContext)\b/;
 const ROW_COMPONENT_HINT = /(?:Row|Item|Card|Cell)\b|\.(?:\s*map\b|\s*\/[/*])|\\u/;
+import { changedWebviewsFiles, filterBaselineForFiles } from "./changed-files-scope.mjs";
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
@@ -367,13 +368,39 @@ export function compareToBaseline(
 }
 
 const SKIP_DIRS = new Set(["node_modules", "generated", "fixtures", "gallery", "prototype", "prototypes", "__tests__"]);
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-whole-list-rows.ts",
+  "webviews/scripts/whole-list-rows-baseline.tsv",
+  "webviews/scripts/oxcAstWalk.ts",
+  "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
+
+function isWholeListRowFileName(name: string): boolean {
+  return name.endsWith(".tsx") && !/[._](?:test|spec|gallery|stories)\.tsx$/.test(name);
+}
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed product `.tsx` files under `src/`, or null for a full scan. */
+export function changedWholeListRowFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed
+    .filter((rel) => {
+      if (!rel.startsWith("src/")) return false;
+      const parts = rel.split("/");
+      if (parts.slice(1, -1).some((dir) => SKIP_DIRS.has(dir))) return false;
+      return isWholeListRowFileName(parts.at(-1) ?? "");
+    })
+    .map((rel) => path.join(root, rel));
+}
 
 function collectSourceFiles(directory: string, out: string[] = []): string[] {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name)) collectSourceFiles(file, out);
-    } else if (entry.name.endsWith(".tsx") && !/[._](?:test|spec|gallery|stories)\.tsx$/.test(entry.name)) {
+    } else if (isWholeListRowFileName(entry.name)) {
       out.push(file);
     }
   }
@@ -394,9 +421,13 @@ export function scanSources(directory = path.join(root, "src")): Map<string, str
   return new Map(scanSlice(collectSourceFiles(directory)));
 }
 
-export async function scanSourcesAsync(directory = path.join(root, "src")): Promise<Map<string, string[]>> {
-  const files = collectSourceFiles(directory);
-  const chunks = await runInBoundedWorkers("whole-list-rows", fileURLToPath(import.meta.url), files, (slice) =>
+export async function scanSourcesAsync(
+  directory = path.join(root, "src"),
+  scopedFiles?: readonly string[] | null,
+): Promise<Map<string, string[]>> {
+  const files = scopedFiles ?? collectSourceFiles(directory);
+  if (files.length === 0) return new Map();
+  const chunks = await runInBoundedWorkers("whole-list-rows", fileURLToPath(import.meta.url), [...files], (slice) =>
     scanSlice(slice),
   );
   const found = new Map<string, string[]>();
@@ -410,10 +441,20 @@ if (!isMainThread && (workerData as Wave26WorkerData<string> | null)?.__wave26Wo
   const { items } = workerData as Wave26WorkerData<string>;
   parentPort!.postMessage(scanSlice(items));
 } else if (isMainThread && import.meta.main) {
-  const found = await scanSourcesAsync();
+  const updateBaseline = process.argv.includes("--update-baseline");
+  const scopedFiles = updateBaseline ? null : changedWholeListRowFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  const found = await scanSourcesAsync(path.join(root, "src"), scopedFiles);
   const counts = new Map([...found].map(([file, reads]) => [file, reads.length]));
-  const { grew, shrank } = compareToBaseline(found, readBaseline(), (file) => existsSync(path.join(root, file)));
-  if (process.argv.includes("--update-baseline")) {
+  const fullBaseline = readBaseline();
+  const baseline =
+    scopedFiles !== null
+      ? filterBaselineForFiles(
+          fullBaseline,
+          new Set(scopedFiles.map((file) => path.relative(root, file).replaceAll("\\", "/"))),
+        )
+      : fullBaseline;
+  const { grew, shrank } = compareToBaseline(found, baseline, (file) => existsSync(path.join(root, file)));
+  if (updateBaseline) {
     if (grew.length && existsSync(baselinePath)) {
       console.error("check-whole-list-rows: refusing to raise the baseline; read the row's own entry instead:");
       console.error(grew.join("\n"));
@@ -435,7 +476,9 @@ if (!isMainThread && (workerData as Wave26WorkerData<string> | null)?.__wave26Wo
     );
     console.error(shrank.join("\n"));
   }
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
   if (grew.length || shrinkVerdict("check-whole-list-rows", shrank)) process.exitCode = 1;
-  else
-    console.log(`Whole-list row reads checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
+  else if (scopedFiles !== null)
+    console.log(`Whole-list row reads checked (scoped: ${scopedFiles.length} file(s), ${total} on the baseline).`);
+  else console.log(`Whole-list row reads checked (${total} on the baseline).`);
 }

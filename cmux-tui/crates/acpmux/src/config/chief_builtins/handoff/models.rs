@@ -153,7 +153,7 @@ pub(crate) fn restore_model(found: &mut BTreeMap<String, HarnessProfile>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 

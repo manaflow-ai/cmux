@@ -365,3 +365,40 @@ test("a fork answered after the page reselected opens its own tab, or is taken b
     client.close();
   }
 });
+
+test("forkToAccount forks live onto an isolated routeId (or null for built-in login) and opens it here", async () => {
+  const { client, shown, answers, sent } = await forkingClient();
+  const opened: string[] = [];
+  (client as unknown as { select(id: string): Promise<string> }).select = async (id) => {
+    opened.push(id);
+    (client as unknown as { selectedSessionId: string }).selectedSessionId = id;
+    return id;
+  };
+  try {
+    const toIsolated = client.forkToAccount("chat-1", "agy-b");
+    await Promise.resolve();
+    expect(shown.forkPending?.since).toBeNumber();
+    expect((shown.forkPending as { since: number; switching?: true } | undefined)?.switching).toBe(true);
+    expect(sent[0]).toEqual({
+      method: "acp.session.fork",
+      params: { sessionId: "chat-1", live: true, routeId: "agy-b", cancelToken: expect.any(String) },
+    });
+    answers[0]!.resolve({ sessionId: "fork-agy-b" });
+    expect(await toIsolated).toBe("fork-agy-b");
+    expect(shown.forkPending).toBeUndefined();
+    expect(opened).toEqual(["fork-agy-b"]);
+
+    // Switching back to built-in CLI login sends explicit routeId: null.
+    const toBuiltin = client.forkToAccount("fork-agy-b", null);
+    await Promise.resolve();
+    expect(sent[1]).toEqual({
+      method: "acp.session.fork",
+      params: { sessionId: "fork-agy-b", live: true, routeId: null, cancelToken: expect.any(String) },
+    });
+    answers[1]!.resolve({ sessionId: "fork-builtin" });
+    expect(await toBuiltin).toBe("fork-builtin");
+    expect(opened).toEqual(["fork-agy-b", "fork-builtin"]);
+  } finally {
+    client.close();
+  }
+});

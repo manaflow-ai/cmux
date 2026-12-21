@@ -439,7 +439,7 @@ impl Hub {
         self.chat_activity_cache.note(&session.id, &record.kind, closed);
         if notify {
             let event = HubEvent {
-                session_id: session.id.clone(),
+                session_id: session.id_shared.clone(),
                 record: Arc::new(record.clone()),
                 remote: None,
                 update_line: Default::default(),

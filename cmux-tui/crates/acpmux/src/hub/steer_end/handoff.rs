@@ -40,6 +40,14 @@ fn handoffs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String
     HANDOFFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A guard for the opening prompt cannot follow a later AGY
+/// handoff, even though both prompts share the same mux turn id.
+pub(in crate::hub) fn handed_over(session: &Session, turn: &str) -> bool {
+    handoffs()
+        .get(&session.id)
+        .is_some_and(|h| h.turn_id == turn && (h.next_gen > 1 || !h.live.contains(&0)))
+}
+
 /// Lets go of chat `id`'s handoffs once no prompt waits and nothing is kept.
 fn release_idle(all: &mut std::collections::HashMap<String, HandoffSteer>, id: &str) {
     if all.get(id).is_some_and(|h| h.live.is_empty() && h.fallback.is_none()) {

@@ -5,7 +5,7 @@
 //! answer)" and marked it done, while acpmux went on running all three. Over the wire, that
 //! answer is the link's end (`TurnSignal::Lost`), never the turn's answer.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;

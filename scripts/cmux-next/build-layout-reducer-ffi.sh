@@ -42,6 +42,12 @@ hash_file() {
   fi
 }
 
+if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
+
 for target in "${targets[@]}"; do
   (cd "$crate_dir" && cargo build --locked --release --target "$target")
 done

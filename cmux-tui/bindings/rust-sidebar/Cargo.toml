@@ -13,7 +13,7 @@ workspace = true
 
 [dependencies]
 cmux-sdk = { path = "../rust", version = "=1.0.0" }
-crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events"] }
+crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "windows"] }
 ratatui = { version = "0.30", default-features = false }
 serde_json = { workspace = true }
 

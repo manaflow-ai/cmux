@@ -174,7 +174,8 @@ pub(super) fn muse_sign_in(store: &Path) -> Option<Option<String>> {
     )
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+// Shard-gated under acpmux_tests_server for next-acpmux-test-shards.
+#[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::*;
 

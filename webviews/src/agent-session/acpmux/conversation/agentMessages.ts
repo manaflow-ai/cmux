@@ -224,8 +224,8 @@ function readCommandMessage(command: string): AgentMessage | undefined {
   ) {
     return undefined;
   }
-  const heredoc = heredocBody(command);
-  const steps = shellStepParts(withoutHeredoc(command)).map(({ text, pipesNext }) => {
+  const { body: heredoc, stripped } = splitHeredoc(command);
+  const steps = shellStepParts(stripped).map(({ text, pipesNext }) => {
     const { words, redirects } = parseStep(text);
     // `CMUX_TAG=x scripts/cmux-debug-cli.sh send …`: assignments before the program are not it.
     const program = words.findIndex((word) => !/^\w+=/.test(word));
@@ -349,13 +349,45 @@ export function messageDelivery(
 /// message was not delivered" is the message, not its receipt) and without the recipient's name
 /// after "to" (a session named `undelivered` is not a failure). Only whole lines and the name are
 /// cut, so a short message ("not") never erases the receipt's words.
+const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+const TO_STRIP_CACHE = new Map<string, RegExp>();
+const SENT_LINE_RE = /^\s*sent (queued|held|delivered|steered) id=\S* to=/;
+const OUTCOME_LINE_RE = /^\s*outcome\s*:\s*(queued|done|noop|refused)\b/i;
+const ERROR_LINE_RE = /^\s*(?:error|failed|failure)\b/im;
+const UNDELIVERED_RE =
+  /(?:\bnot|\bnever|n['’]t)\s+(?:be\s+|been\s+)?(?:delivered|sent|queued)\b|\bfailed to (?:deliver|send|queue)\b|(?<![\w-])undeliver(?:able|ed)?(?![\w-])/i;
+const QUEUED_WORD_RE = /\bqueued\b/i;
+const STEERED_LINE_RE = /^\s*steered\s*$/im;
+const DELIVERED_WORD_RE = /\bdelivered\b/i;
+
+function hasNonAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 0x7f) return true;
+  }
+  return false;
+}
+
+function toStripRegex(target: string): RegExp {
+  let re = TO_STRIP_CACHE.get(target);
+  if (!re) {
+    re = new RegExp(`\\bto\\s+${target.replace(ESCAPE_RE, "\\$&")}(?![\\w-])`, "gi");
+    if (TO_STRIP_CACHE.size >= 64) TO_STRIP_CACHE.delete(TO_STRIP_CACHE.keys().next().value!);
+    TO_STRIP_CACHE.set(target, re);
+  }
+  return re;
+}
+
 function receiptWords(text: string, message?: Pick<AgentMessage, "text" | "to">): string {
   let rest = text.trim();
   const echoed = message?.text.trim();
   if (echoed && (rest === echoed || rest.startsWith(`${echoed}\n`))) rest = rest.slice(echoed.length).trim();
   const to = message?.to?.trim();
-  if (to)
-    rest = rest.replace(new RegExp(`\\bto\\s+${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"), "to");
+  if (to && rest.length >= to.length + 3) {
+    const lowerRest = rest.toLowerCase();
+    if (lowerRest.includes("to") && (hasNonAscii(to) || lowerRest.includes(to.toLowerCase()))) {
+      rest = rest.replace(toStripRegex(to), "to");
+    }
+  }
   return rest;
 }
 
@@ -363,25 +395,20 @@ function receiptWords(text: string, message?: Pick<AgentMessage, "text" | "to">)
 function deliveryWords(text: string): Delivery {
   // `acpmux send`'s stable first line, `sent STATE id=ID to=TARGET`: its state alone, so a
   // recipient named like a failure word is never read as one.
-  const sent = /^\s*sent (queued|held|delivered|steered) id=\S* to=/.exec(text)?.[1];
+  const sent = SENT_LINE_RE.exec(text)?.[1];
   if (sent) return sent === "queued" || sent === "held" ? "queued" : "delivered";
   // Chief's tell tool returns a plain-text outcome rather than JSON. Refusals are
   // successful tool calls at the transport layer, so the generic empty-output
   // fallback would otherwise label a cancelled or deleted agent as Sent.
-  const outcome = /^\s*outcome\s*:\s*(queued|done|noop|refused)\b/i.exec(text)?.[1]?.toLowerCase();
+  const outcome = OUTCOME_LINE_RE.exec(text)?.[1]?.toLowerCase();
   if (outcome === "refused") return "failed";
   if (outcome === "queued") return "queued";
   if (outcome === "done" || outcome === "noop") return "sent";
-  if (/^\s*(?:error|failed|failure)\b/im.test(text)) return "failed";
+  if (ERROR_LINE_RE.test(text)) return "failed";
   // "could not be delivered", "wasn't delivered", "failed to deliver", "undeliverable".
-  if (
-    /(?:\bnot|\bnever|n['’]t)\s+(?:be\s+|been\s+)?(?:delivered|sent|queued)\b|\bfailed to (?:deliver|send|queue)\b|(?<![\w-])undeliver(?:able|ed)?(?![\w-])/i.test(
-      text,
-    )
-  )
-    return "failed";
-  if (/\bqueued\b/i.test(text)) return "queued";
-  if (/^\s*steered\s*$/im.test(text) || /\bdelivered\b/i.test(text)) return "delivered";
+  if (UNDELIVERED_RE.test(text)) return "failed";
+  if (QUEUED_WORD_RE.test(text)) return "queued";
+  if (STEERED_LINE_RE.test(text) || DELIVERED_WORD_RE.test(text)) return "delivered";
   return "sent";
 }
 
@@ -423,24 +450,51 @@ function parseJson(text: string): unknown {
 
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n/;
 
-/// The body of the command's first here-document (`<<'EOF' … EOF`).
-function heredocBody(command: string): string | undefined {
-  if (!command.includes("<<")) return undefined;
-  const start = HEREDOC.exec(command);
-  if (!start) return undefined;
-  const body = command.slice(start.index + start[0].length);
-  const end = new RegExp(`^\\s*${start[2]}\\s*$`, "m").exec(body);
-  return end ? body.slice(0, end.index) : body;
+function findHeredocEnd(command: string, from: number, delimiter: string): { start: number; end: number } | undefined {
+  const len = command.length;
+  const dLen = delimiter.length;
+  let lineStart = from;
+  while (lineStart <= len) {
+    const nl = command.indexOf("\n", lineStart);
+    const lineEnd = nl === -1 ? len : nl;
+    if (lineEnd - lineStart >= dLen) {
+      let s = lineStart;
+      while (s < lineEnd) {
+        const c = command.charCodeAt(s);
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
+        s += 1;
+      }
+      let e = lineEnd;
+      while (e > s) {
+        const c = command.charCodeAt(e - 1);
+        if (c !== 32 && c !== 9 && c !== 13 && c !== 11 && c !== 12) break;
+        e -= 1;
+      }
+      if (e - s === dLen && command.startsWith(delimiter, s)) {
+        return { start: lineStart, end: lineEnd };
+      }
+    }
+    if (nl === -1) break;
+    lineStart = nl + 1;
+  }
+  return undefined;
 }
 
-/// The command with its here-document's body cut, so the body's lines are not read as steps.
-function withoutHeredoc(command: string): string {
-  if (!command.includes("<<")) return command;
+/// Splits the command's first here-document (`<<'EOF' … EOF`) into its body and the command with
+/// that body cut out in one pass so the body's lines are not read as shell steps.
+function splitHeredoc(command: string): { body: string | undefined; stripped: string } {
+  if (!command.includes("<<")) return { body: undefined, stripped: command };
   const start = HEREDOC.exec(command);
-  if (!start) return command;
-  const rest = command.slice(start.index + start[0].length);
-  const end = new RegExp(`^\\s*${start[2]}\\s*$`, "m").exec(rest);
-  return command.slice(0, start.index + start[0].length) + (end ? rest.slice(end.index + end[0].length) : "");
+  if (!start) return { body: undefined, stripped: command };
+  const bodyStart = start.index + start[0].length;
+  const end = findHeredocEnd(command, bodyStart, start[2]!);
+  if (!end) {
+    return { body: command.slice(bodyStart), stripped: command.slice(0, bodyStart) };
+  }
+  return {
+    body: command.slice(bodyStart, end.start),
+    stripped: command.slice(0, bodyStart) + command.slice(end.end),
+  };
 }
 
 /// A command line's steps, split at `&&`, `||`, `|`, `&`, `;` and line breaks outside quotes.

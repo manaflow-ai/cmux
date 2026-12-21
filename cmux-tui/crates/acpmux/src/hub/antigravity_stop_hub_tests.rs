@@ -223,6 +223,66 @@ async fn already_canceling_main_only_reply_spares_subagents_and_process() {
     assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_spares_the_antigravity_agent_tree() {
+    recovered_agy(false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_followed_by_ordinary_stop_spares_the_antigravity_agent_tree() {
+    recovered_agy(true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_retries_only_a_refused_antigravity_main_agent() {
+    recovered_agy(false, true).await;
+}
+
+async fn recovered_agy(repeat: bool, refuse_first: bool) {
+    let env = if refuse_first {
+        "FAKE_AGY_REFUSE_FIRST_THEN_ALREADY_CANCELING"
+    } else {
+        "FAKE_AGY_REFUSE_SECOND_MAIN_ONLY"
+    };
+    let (hub, s, dir) = chat_with_env(true, &[(env, "1")]).await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    let id = s.turn().unwrap().prompt_id;
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":id}}});
+    // "working" can arrive before the opening writer has relinquished
+    // its lease. Repeat only a side-effect-free refusal, as Chief does.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        match hub.conditional_cancel(&s, &params).await {
+            Err(e) if e.code == -32030 && tokio::time::Instant::now() < deadline => {
+                assert!(cancels(&dir).is_empty());
+                assert!(!hub.prompt_is_stopped(&s, &id).unwrap());
+                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            }
+            answer => {
+                answer.unwrap();
+                break;
+            }
+        }
+    }
+    if repeat {
+        hub.cancel(&s).await.unwrap();
+    }
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert_eq!(
+        got.len(),
+        if refuse_first { 2 } else { 1 },
+        "a main-only Stop cannot escalate to the entire tree: {got:?}"
+    );
+    for line in &got {
+        main_only_of_its_conversation(line);
+    }
+    assert!(!escalation_steps(&hub, &s).iter().any(|st| st[0] == "restart"));
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid);
+}
+
 /// When `escalate_stop` falls back from a refused main-only probe to `session/cancel` for the
 /// FIRST time on this turn, the fallback gets a full `CANCEL_GRACE` (10s) after the main-only
 /// probe finishes rather than a truncated `INTERRUPT_GRACE` (5s minus probe time), so an agent
@@ -564,12 +624,12 @@ async fn a_stop_on_isolated_home_session_finds_log_and_cancels_main_only() {
     assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
 }
 
-/// When Antigravity is actively streaming reply text (`reply_segment` open), an implicit mid-turn
-/// steer (`steer: true`, `send_now: false`) must queue behind the turn instead of interrupting
-/// Gemini mid-sentence: Gemini finishes its unbroken text in one `reply_segment`, ends turn 1,
-/// and the user's message/annotation runs cleanly as turn 2 after it.
+/// When Antigravity is actively streaming reply text (`reply_segment` open), an explicit queued
+/// follow-up (`steer: false`) waits behind the turn without splitting Gemini's streaming reply:
+/// Gemini finishes its unbroken text in one `reply_segment`, ends turn 1, and the queued message
+/// runs cleanly as turn 2 after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn antigravity_mid_stream_prompt_queues_after_turn_without_splitting_reply() {
+async fn antigravity_mid_stream_explicit_queue_waits_for_turn_without_splitting_reply() {
     let gate_dir = tempfile::tempdir().unwrap();
     let gate = gate_dir.path().join("release");
     let gate_str = gate.display().to_string();
@@ -590,7 +650,7 @@ async fn antigravity_mid_stream_prompt_queues_after_turn_without_splitting_reply
     })
     .await;
 
-    // Send a follow-up / annotation with `steer = true` while Gemini is mid-sentence streaming.
+    // Send an explicitly queued follow-up (`steer = false`) while Gemini is mid-sentence streaming.
     let mut events = hub.subscribe();
     let ann_opts = PromptOptions { prompt_id: Some("ann-1".into()), ..PromptOptions::default() };
     let ann_task = {
@@ -600,7 +660,7 @@ async fn antigravity_mid_stream_prompt_queues_after_turn_without_splitting_reply
                 &s,
                 vec![json!({"type": "text", "text": "Annotation 1"})],
                 "test",
-                true,
+                false,
                 ann_opts,
             )
             .await
@@ -682,10 +742,91 @@ async fn antigravity_mid_stream_prompt_queues_after_turn_without_splitting_reply
     );
 }
 
-/// Defense-in-depth: if an explicit `send_now` steer forces a mid-stream handoff on Antigravity
-/// while `reply_segment` is open, `on_steer_handoff_response` must NOT wipe `reply_segment` or
-/// emit `steer_read` mid-sentence — it keeps the rest of the streaming sentence in the same
-/// segment and flushes `steer_read` when `cuts_reply` (thought / tool call) ends the reply.
+/// Default mid-stream steer (`steer: true`, `send_now: false`) on Antigravity must steer
+/// immediately into `agy acp` (never silently demote to queue) while `on_steer_handoff_response`
+/// keeps `reply_segment` intact for the in-flight sentence tail and defers `steer_read` until
+/// `cuts_reply` (thought / tool call) ends the streaming reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_mid_stream_default_steer_steers_and_defers_steer_read_until_reply_cut() {
+    let (hub, s, dir) = chat_with_env(
+        true,
+        &[("FAKE_AGY_STEER", "1"), ("FAKE_AGY_STREAM_MODE", "midstream_handoff")],
+    )
+    .await;
+    let base_task = running_until(&hub, &s, |event| {
+        event.record.kind == "agent_message_chunk"
+            && event.record.msg["params"]["update"]["content"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("0 µs guest CPU over"))
+    })
+    .await;
+
+    let ann_opts =
+        PromptOptions { prompt_id: Some("ann-default".into()), ..PromptOptions::default() };
+    let ann_res = tokio::time::timeout(
+        WAIT,
+        hub.prompt_with(
+            &s,
+            vec![json!({"type": "text", "text": "Annotation 1"})],
+            "test",
+            true,
+            ann_opts,
+        ),
+    )
+    .await
+    .expect("default mid-stream steer finished")
+    .unwrap();
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base settled").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert_eq!(ann_res["stopReason"], "end_turn");
+    assert_eq!(cancels(&dir), ["steer Annotation 1"]);
+
+    let records = hub.events(&s.id, 0, 100_000).unwrap();
+    let queued: Vec<_> = records.iter().filter(|r| r.dir == "mux" && r.kind == "queued").collect();
+    assert!(queued.is_empty(), "default mid-stream steer must not queue: {queued:?}");
+
+    let chunks: Vec<(u64, String, String)> = records
+        .iter()
+        .filter(|r| r.dir == "in" && r.kind == "agent_message_chunk")
+        .map(|r| {
+            let seg = r
+                .msg
+                .pointer("/params/_meta/acpmux/segment")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let text = r
+                .msg
+                .pointer("/params/update/content/text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            (r.seq, seg, text)
+        })
+        .collect();
+    let steer_reads: Vec<(u64, String)> = records
+        .iter()
+        .filter(|r| r.dir == "mux" && r.kind == "steer_read")
+        .map(|r| (r.seq, r.msg["promptId"].as_str().unwrap_or("").to_owned()))
+        .collect();
+    assert_eq!(chunks.len(), 3, "expected 2 pre-cut chunks + 1 post-cut chunk: {chunks:?}");
+    assert_eq!(
+        chunks[0].1, chunks[1].1,
+        "in-flight sentence tail after default mid-stream steer must keep the same reply_segment: {chunks:?}"
+    );
+    assert_ne!(chunks[1].1, chunks[2].1, "reply after thought cut must start a fresh segment");
+    assert_eq!(steer_reads.len(), 1, "expected exactly one deferred steer_read: {steer_reads:?}");
+    assert_eq!(steer_reads[0].1, "ann-default");
+    assert!(
+        chunks[1].0 < steer_reads[0].0 && steer_reads[0].0 < chunks[2].0,
+        "deferred steer_read must land after the sentence tail and before the steer reply: {chunks:?} {steer_reads:?}"
+    );
+}
+
+/// Explicit `send_now` steer mid-stream on Antigravity also keeps `reply_segment` intact for the
+/// in-flight sentence tail and flushes `steer_read` when `cuts_reply` (thought / tool call) ends
+/// the streaming reply.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn antigravity_explicit_send_now_mid_stream_defers_steer_read_until_reply_cut() {
     let (hub, s, dir) = chat_with_env(
