@@ -3,6 +3,8 @@
 # so the step-table mac job runs them directly when auth packages or Xcode pins change.
 [step.auth-refresh-tests]
 job = "mac"
+# reads_diff = false: pure-tree SwiftPM tests of CmuxAuthRuntime/CmuxPhonePush (all local path deps in inputs); never reads git diff or HEAD^1.
+reads_diff = false
 pr_scope = false
 timeout = 900
 title = "Auth and session lifecycle (Apple Swift suites)"

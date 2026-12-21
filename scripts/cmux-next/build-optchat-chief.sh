@@ -258,6 +258,11 @@ target_dir_for_chief() {
 build_chief_target() {
   local target="$1" target_dir="$2"
   echo "==> building optchat-chief ($commit, $target)"
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   # An app build never ships the inspector's placeholder page: build.rs fails
   # when the page was not built (build-web-bundles.sh runs before this).
   # A kept target dir that lost a build script's output fails every later

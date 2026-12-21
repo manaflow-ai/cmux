@@ -16,6 +16,8 @@ mod claude_record;
 mod codex_pool_keeper;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
+#[path = "agent_host/interrupt_text.rs"]
+mod interrupt_text;
 #[path = "agent_host/managed_suggestions.rs"]
 mod managed_suggestions;
 #[path = "agent_host/orphan_exit.rs"]
@@ -71,6 +73,7 @@ fn spec(dir: &Path, session: &str) -> SpawnSpec {
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
         cwd_pin: None,
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: None,
         holder: None,
         copilot_scratch: None,
@@ -1072,6 +1075,7 @@ async fn a_fenced_line_to_a_protocol_1_host_is_not_counted_written() {
     let owner = match link::connect_with_max(record.clone(), 0, 1).await.unwrap() {
         Connect::Ready(link, adopted) => {
             assert_eq!(adopted.version, 1);
+            assert!(!link.write_receipts);
             link
         }
         Connect::Incompatible { .. } => panic!("a protocol-1 controller was refused"),

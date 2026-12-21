@@ -17,6 +17,8 @@ inputs = [
   "scripts/cmux-next/notices/*",
 ]
 pr_scope = false
+# reads_diff = false: verifies libghostty-vt notices, link graph, and license fixtures on the tree, never the diff.
+reads_diff = false
 run = '''
 python3 scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
 python3 cmux-tui/dist/scripts/package_notices.py check-data

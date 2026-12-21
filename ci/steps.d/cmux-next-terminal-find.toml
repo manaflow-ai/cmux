@@ -2,16 +2,20 @@
 job = "linux"
 tier = "push"
 land_gate = true
+reads_diff = false
 timeout = 300
 title = "Terminal find and wait pattern unit tests"
 about = "exercise terminal matching policy without compiling the daemon"
 needs = ["rust"]
 inputs = [
-  "cmux-tui/crates/cmux-terminal-find/*",
-  "cmux-tui/crates/cmux-terminal-find/src/*",
+  "ci/steps.d/cmux-next-terminal-find.toml",
+  "cmux-tui/crates/cmux-terminal-find/**",
   "cmux-tui/crates/cmux-tui-core/src/wait_pattern.rs",
   "cmux-tui/crates/cmux-tui-core/src/wait_pattern_tests.rs",
+  "cmux-tui/Cargo.toml",
   "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
 ]
 run = '''
 set -euo pipefail

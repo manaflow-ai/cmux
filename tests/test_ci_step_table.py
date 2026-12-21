@@ -880,7 +880,7 @@ class NightlyGateTest(unittest.TestCase):
         # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
         sh = "scripts/cmux-next/generate-third-party-notices.sh"
         start, why, (jobs, only) = self.landing([sh])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", *self.reading_parts([sh]),
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-parse", "bash32-scripts", *self.reading_parts([sh]),
                  "shell-guards-reading-changes", "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
@@ -3255,7 +3255,7 @@ class PipelineTest(unittest.TestCase):
         wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-schema-gate", "cmux-vm-sdk", "iroh-v2-backend", "web-complexity",
                      "web-typecheck", "webviews-typecheck", "web-lint-hook-tests", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
                      "web-tests-4", "vm-image-pins", "web-production-build", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
-        wants_node = {"ci-artifact-worker", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
+        wants_node = {"ci-artifact-worker", "cloudflare-relay", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
                       "webviews-typecheck", "web-lint-hook-tests", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
         self.assertEqual(table.steps["remote-daemon-packaging"].needs, ("go",))
         self.assertEqual(table.steps["web-tests-affected"].needs, ())
@@ -4937,6 +4937,72 @@ class IrohV2AndTerminalHangStepMigrationTest(unittest.TestCase):
         on = wf.get("on", wf.get(True))
         self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
         self.assertIn("workflow_dispatch", on)
+
+
+class CloudflareRelayAndBash32ParseStepMigrationTest(unittest.TestCase):
+    """cloudflare-relay and bash32-parse run on feat-cmux-next pull requests
+    through ci/steps.d instead of standalone GitHub Actions PR jobs."""
+
+    def test_cloudflare_relay_routes_at_land_and_ignores_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["cloudflare-relay"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertTrue(step.alone)
+        self.assertEqual(step.needs, ("node", "rust"))
+        self.assertIn("validate_wrangler_config.py", step.run)
+        self.assertIn("cargo test --locked", step.run)
+        self.assertIn("cargo clippy --locked --all-targets -- -D warnings", step.run)
+        self.assertIn("npm audit --audit-level=high", step.run)
+        self.assertIn("wrangler deploy --dry-run", step.run)
+        self.assertIn("check-edge-hashes.sh", step.run)
+        self.assertIn("relay_do_behavior.mjs", step.run)
+        for hit in (
+            "cmux-tui/relays/cloudflare-do/src/lib.rs",
+            "cmux-tui/crates/cmux-remote-protocol/src/lib.rs",
+            ".node-version-22",
+            "scripts/ci/check-edge-hashes.sh",
+            ".github/workflows/cloudflare-relay.yml",
+        ):
+            self.assertIn("cloudflare-relay", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("cloudflare-relay", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("cloudflare-relay", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/cloudflare-relay.yml").read_text(encoding="utf-8"))
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+        self.assertIn("feat-cmux-next", on["push"].get("branches", []))
+        self.assertIn("workflow_dispatch", on)
+
+    def test_bash32_parse_routes_at_land_and_skips_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["bash32-parse"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertFalse(step.alone)
+        self.assertEqual(step.needs, ())
+        self.assertIn("./scripts/ci/build-bash32.sh", step.run)
+        self.assertIn("./scripts/ci/check-bash32-parse.sh --every", step.run)
+        self.assertIn("tests/test_bash32_parse_guard.sh", step.run)
+        for hit in (
+            "scripts/ci/check-bash32-parse.sh",
+            "scripts/ci/build-bash32.sh",
+            "tests/test_bash32_parse_guard.sh",
+            "scripts/cmux-next/generate-third-party-notices.sh",
+            ".github/workflows/signing-keychain-macos.yml",
+        ):
+            self.assertIn("bash32-parse", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("bash32-parse", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("bash32-parse", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/signing-keychain-macos.yml").read_text(encoding="utf-8"))
+        cond = str(wf["jobs"]["bash32-syntax"].get("if") or "")
+        self.assertIn("github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next'", cond)
+
 
 class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
     """Detector: a workflow whose pull_request jobs all unconditionally skip
