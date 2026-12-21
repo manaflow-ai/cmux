@@ -62,7 +62,9 @@
   --sm-pad-rail-list: 0 10px 12px;
   --sm-pad-rail-footer: 0 14px;
   --sm-pad-body: 24px 28px 16px;
-  --sm-pad-footer: 0 24px;
+  /* Keep the CTA's horizontal inset equal to the vertical space left by the
+     36px control inside the 62px footer. */
+  --sm-pad-footer: 0 calc((var(--sm-footer-h) - var(--sm-cta-h)) / 2);
   --sm-pad-cta: 0 18px;
   --sm-pad-peek: 6px 6px 6px 18px;
   --sm-peek-h: 44px;
@@ -1169,7 +1171,6 @@
 /* Leave space for longer translations of Preview at the largest text size. */
 @media (max-width: 650px) {
   .sm-main {
-    --sm-pad-footer: 0 var(--sm-gap-12);
     --sm-pad-cta: 0 var(--sm-gap-10);
   }
 
