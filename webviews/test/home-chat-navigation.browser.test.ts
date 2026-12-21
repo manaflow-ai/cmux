@@ -58,7 +58,7 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
 
           // Chief posts while the reader is scrolled up: the button counts it; a click clears it.
           await page.evaluate(() =>
-            (window as Window & { cmuxGalleryArrive?: (body: string) => void }).cmuxGalleryArrive!(
+            (window as Window & { cmuxGalleryHomeArrive?: (body: string) => void }).cmuxGalleryHomeArrive!(
               "A new reply arrived while you were reading older messages.",
             ),
           );
@@ -98,7 +98,10 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
           if (process.env.CHAT_NAVIGATION_CAPTURE) {
             const output = path.resolve(process.env.CHAT_NAVIGATION_CAPTURE);
             await mkdir(output, { recursive: true });
-            await page.screenshot({ path: path.join(output, `${width}-${colorScheme}-scrolled-up.png`), fullPage: true });
+            await page.screenshot({
+              path: path.join(output, `${width}-${colorScheme}-scrolled-up.png`),
+              fullPage: true,
+            });
           }
           await page.keyboard.press("Meta+ArrowDown");
           await page.waitForFunction(
@@ -112,7 +115,15 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
             await writeFile(
               path.join(output, `${width}-${colorScheme}.json`),
               JSON.stringify(
-                { width, height, colorScheme, shownScroller: true, unreadCount: 1, click: true, keyboard: ["End", "Meta+ArrowDown"] },
+                {
+                  width,
+                  height,
+                  colorScheme,
+                  shownScroller: true,
+                  unreadCount: 1,
+                  click: true,
+                  keyboard: ["End", "Meta+ArrowDown"],
+                },
                 null,
                 2,
               ),

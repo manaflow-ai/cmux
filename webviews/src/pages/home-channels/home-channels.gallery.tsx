@@ -68,7 +68,7 @@ type Props = {
   sendLater?: SendLaterStyle;
   /** The Chief DM has two scheduled messages of mine, one the owner could not send. */
   scheduled?: boolean;
-  /** `window.cmuxGalleryArrive(text)` posts a Chief message in the selected conversation. */
+  /** `window.cmuxGalleryHomeArrive(text)` posts a Chief message in the selected conversation. */
   arrivals?: boolean;
 };
 
@@ -125,7 +125,7 @@ class GalleryBridgeHost {
 type GalleryHostWindow = Window & {
   cmuxGalleryHost?: GalleryBridgeHost;
   /** Chief posts a message in the open conversation (variant `chat-navigation`). */
-  cmuxGalleryArrive?: (body: string) => void;
+  cmuxGalleryHomeArrive?: (body: string) => void;
 };
 
 function HomeChannelsGallery({
@@ -177,7 +177,7 @@ function HomeChannelsGallery({
       host = bridge.client;
     }
     if (provider && arrivals && select)
-      (window as GalleryHostWindow).cmuxGalleryArrive = (body) => provider.arrive(select, body);
+      (window as GalleryHostWindow).cmuxGalleryHomeArrive = (body) => provider.arrive(select, body);
     const created = new HomeChannelsStore(provider, undefined, host);
     // The gallery owns its window hash: the page never writes it here.
     created.routed = false;
