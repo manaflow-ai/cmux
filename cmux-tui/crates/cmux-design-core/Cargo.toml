@@ -2,6 +2,7 @@
 name = "cmux-design-core"
 version = "0.1.0"
 edition.workspace = true
+autotests = false
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -24,3 +25,15 @@ cmux-theme-tokens = { workspace = true }
 cmux-config = { path = "../cmux-config", default-features = false, features = ["theme-tone"] }
 # Swift `String.prefix(_:)` counts grapheme clusters (the sidebar row decoration caps).
 unicode-segmentation = { workspace = true }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "ffi"
+path = "tests/ffi.rs"
+
+[[test]]
+name = "tokens"
+path = "tests/tokens.rs"

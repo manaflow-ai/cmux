@@ -154,6 +154,7 @@ extension HomeStore {
             rebuildRows()
             // A view joins mid-run: the owner's live text so far (`run.live`).
             if outcome == .applied {
+                settleLive(id)
                 requestLive(id)
                 requestAgentMessages(id)
             }

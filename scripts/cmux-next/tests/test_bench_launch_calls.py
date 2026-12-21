@@ -6,20 +6,22 @@ sidebar-churn-typing.py still passed it, so both benches died with a TypeError r
 (`--suite=typing-frame` step af2c1443198e6ff13d368cd0, 2026-10-31). This reads the signature from bench_launch.py
 and every `.launch(` call of a BenchApp from the scripts beside it, with no app and no Mac.
 Run: python3 -I scripts/cmux-next/tests/test_bench_launch_calls.py"""
-import ast, glob, os, unittest
+import ast, functools, glob, os, unicodedata, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 
 
+@functools.lru_cache(maxsize=1)
 def launch_parameters():
-    tree = ast.parse(open(os.path.join(ROOT, "bench_launch.py")).read())
+    with open(os.path.join(ROOT, "bench_launch.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == "BenchApp":
             for item in node.body:
                 if isinstance(item, ast.FunctionDef) and item.name == "launch":
                     args = item.args
-                    return {a.arg for a in args.args + args.kwonlyargs if a.arg != "self"}, args.kwarg is not None
+                    return frozenset(a.arg for a in args.args + args.kwonlyargs if a.arg != "self"), args.kwarg is not None
     raise AssertionError("bench_launch.py has no BenchApp.launch")
 
 
@@ -36,12 +38,17 @@ def bench_app_names(tree):
     return names
 
 
+@functools.lru_cache(maxsize=1)
 def launch_calls():
     """(path, line, receiver, keywords) for each .launch(...) on a name bound to a BenchApp."""
     out = []
     for path in sorted(glob.glob(os.path.join(ROOT, "*.py"))):
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        if "BenchApp" not in source and (source.isascii() or "BenchApp" not in unicodedata.normalize("NFKC", source)):
+            continue
         try:
-            tree = ast.parse(open(path).read())
+            tree = ast.parse(source)
         except SyntaxError:
             continue
         apps = bench_app_names(tree)
@@ -51,8 +58,8 @@ def launch_calls():
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "launch"
                     and ast.unparse(node.func.value) in apps):
                 out.append((os.path.basename(path), node.lineno, ast.unparse(node.func.value),
-                            [k.arg for k in node.keywords if k.arg]))
-    return out
+                            tuple(k.arg for k in node.keywords if k.arg)))
+    return tuple(out)
 
 
 class BenchLaunchCalls(unittest.TestCase):

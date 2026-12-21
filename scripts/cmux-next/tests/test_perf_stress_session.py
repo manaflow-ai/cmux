@@ -4,12 +4,15 @@ measured grid and the light session (every-action-sweep.py) when focus does not 
 the window placed on a screen with a Dock, agent chats that open late or are refused, and the shape check
 (even grid, Chromium running, window on its screen, the virtual display really main).
 Run: python3 -I scripts/cmux-next/tests/test_perf_stress_session.py"""
-import importlib.util, os, sys, unittest
+import atexit, concurrent.futures, importlib.util, os, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("perf_stress_session", os.path.join(HERE, "..", "perf-stress-session.py"))
 stress = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stress)
+_ORIG_STRESS_TIME = stress.time
+_STATE_WAIT = sys.modules.get("state_wait")
+_ORIG_STATE_WAIT_TIME = _STATE_WAIT.time if _STATE_WAIT is not None else None
 
 AREA = (1600.0, 1000.0)  # the fake layout area, window points
 SCREEN = [0, 0, 1920, 1080]  # the fake main screen: a 1920 x 1080 display (the fleet's virtual display is 1920 x 1200)
@@ -272,8 +275,30 @@ class FakeApp:
         return {}
 
 
+def _close_builders():
+    to_close = list(BUILDERS)
+    BUILDERS.clear()
+    if not to_close:
+        return
+    if len(to_close) == 1:
+        to_close[0].close()
+        return
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(to_close), 16)) as pool:
+        list(pool.map(lambda b: b.close(), to_close))
+
+
+atexit.register(_close_builders)
+
+
+def tearDownModule():
+    _close_builders()
+
+
 def builder(app, **options):
-    stress.time = app.clock = FakeClock()  # the fake answers at once; a wait that never succeeds ends at once too
+    clock = FakeClock()  # the fake answers at once; a wait that never succeeds ends at once too
+    stress.time = app.clock = clock
+    if _STATE_WAIT is not None:
+        _STATE_WAIT.time = clock
     # No web-dev.json: the developer's own file on this Mac must not decide the test.
     made = stress.Stress(app.rpc, log=lambda line: None, settle=0, web_dev_config=os.path.join(HERE, "no-such-web-dev.json"), **options)
     BUILDERS.append(made)
@@ -282,8 +307,9 @@ def builder(app, **options):
 
 class Case(unittest.TestCase):
     def tearDown(self):
-        while BUILDERS:
-            BUILDERS.pop().close()
+        stress.time = _ORIG_STRESS_TIME
+        if _STATE_WAIT is not None:
+            _STATE_WAIT.time = _ORIG_STATE_WAIT_TIME
 
 
 class BackgroundChromiumTests(Case):

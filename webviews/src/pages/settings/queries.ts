@@ -165,7 +165,7 @@ function applyOptimisticWrite(rows: Map<string, ListRow>, write: Write): void {
       ...row,
       value,
       stored: write.kind === "set" ? value : null,
-      customized: JSON.stringify(value) !== JSON.stringify(row.default),
+      customized: !deepEqual(value, row.default),
     });
   };
   if (write.kind === "set") apply(write.key, write.value);
@@ -202,17 +202,23 @@ function publishedDomains(snapshot: SnapshotResult): Domains {
 /** The schema row a dotted path belongs to: the row whose key equals the path or is its prefix. */
 function rowKeyOf(path: string): string {
   let key = path;
-  while (key && !rowsByKey.has(key)) key = key.includes(".") ? key.slice(0, key.lastIndexOf(".")) : "";
+  while (key && !rowsByKey.has(key)) {
+    const dot = key.lastIndexOf(".");
+    key = dot >= 0 ? key.slice(0, dot) : "";
+  }
   return key;
 }
 
 /** Diagnostics keyed by schema row. */
 function diagnosticsByKey(diagnostics: Diagnostic[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const diagnostic of diagnostics) {
+  for (let i = 0; i < diagnostics.length; i += 1) {
+    const diagnostic = diagnostics[i]!;
     const key = rowKeyOf(Array.isArray(diagnostic.path) ? diagnostic.path.join(".") : diagnostic.path);
     if (!key) continue;
-    out.set(key, [...(out.get(key) ?? []), diagnostic.message]);
+    const list = out.get(key);
+    if (list) list.push(diagnostic.message);
+    else out.set(key, [diagnostic.message]);
   }
   return out;
 }
@@ -220,9 +226,13 @@ function diagnosticsByKey(diagnostics: Diagnostic[]): Map<string, string[]> {
 /** Row notes keyed by schema row. */
 function notesByKey(notes: RowNoteData[]): Map<string, RowNoteData[]> {
   const out = new Map<string, RowNoteData[]>();
-  for (const note of notes) {
+  for (let i = 0; i < notes.length; i += 1) {
+    const note = notes[i]!;
     const key = rowKeyOf(note.path);
-    if (key) out.set(key, [...(out.get(key) ?? []), note]);
+    if (!key) continue;
+    const list = out.get(key);
+    if (list) list.push(note);
+    else out.set(key, [note]);
   }
   return out;
 }

@@ -80,7 +80,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 x25519-dalek = { workspace = true, optional = true }

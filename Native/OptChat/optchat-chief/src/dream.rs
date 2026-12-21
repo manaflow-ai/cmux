@@ -42,6 +42,11 @@ const LOOP_AGE_DAYS: i64 = 7;
 /// One model answer to one prompt (the host's deny-all compactor session, or
 /// the Messages API in the eval).
 pub trait DreamModel: Send + Sync {
+    /// Bind retries and evidence checks to the same route for this piece.
+    /// A model with a fixed destination can use itself throughout.
+    fn for_piece(&self) -> Option<Box<dyn DreamModel + '_>> {
+        None
+    }
     /// The answer, and its cost in dollars when the route reports it.
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String>;
 }
@@ -660,6 +665,8 @@ pub fn run(
             .collect();
         let forgotten = files.forgotten()?;
         let (text, hidden) = prompt(&today, profile, &rows, &forgotten, part, loops_ok);
+        let bound = model.for_piece();
+        let model = bound.as_deref().unwrap_or(model);
         let mut ops = None;
         let mut last_error = String::new();
         for _ in 0..2 {
@@ -802,7 +809,10 @@ pub fn model_for_route(
     if route.family == crate::acpmux::Family::Claude {
         Some(DEFAULT_CLAUDE_MODEL.to_owned())
     } else {
+        // A static summary profile is not a selection for the nightly
+        // review. Only its own override can opt into that transport.
         crate::compactor::sanitize_model_for_family(route.family, route.model.clone())
+            .filter(|m| !m.starts_with("direct:"))
     }
 }
 
@@ -827,16 +837,53 @@ pub struct JudgeDream {
     pub pick_route: std::sync::Arc<dyn Fn() -> (Option<String>, Option<String>) + Send + Sync>,
 }
 
+struct PieceJudge<'a> {
+    owner: &'a JudgeDream,
+    route: (Option<String>, Option<String>),
+    account: crate::compactor::ReviewAccount,
+}
+
+impl JudgeDream {
+    fn piece(&self) -> PieceJudge<'_> {
+        PieceJudge {
+            owner: self,
+            route: (self.pick_route)(),
+            account: Default::default(),
+        }
+    }
+}
+
 impl DreamModel for JudgeDream {
+    fn for_piece(&self) -> Option<Box<dyn DreamModel + '_>> {
+        Some(Box::new(self.piece()))
+    }
+
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
-        let (harness, model) = (self.pick_route)();
-        self.judge.judge_for(
-            &crate::brain::reaction_wake::JudgeAsk {
-                harness,
-                model,
-                effort: None,
-                prompt: format!("{system}\n\n{prompt}"),
-            },
+        self.piece().ask(system, prompt)
+    }
+}
+
+impl DreamModel for PieceJudge<'_> {
+    fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+        let (harness, model) = self.route.clone();
+        let ask = crate::brain::reaction_wake::JudgeAsk {
+            harness,
+            model,
+            effort: None,
+            prompt: format!("{system}\n\n{prompt}"),
+        };
+        let current = || (self.owner.pick_route)() == self.route;
+        if ask.pi_text_review() {
+            return self
+                .owner
+                .judge
+                .review_if_current(&ask, &self.account, &current);
+        }
+        if !current() {
+            return Err("Memory review route changed before sending".into());
+        }
+        self.owner.judge.judge_for(
+            &ask,
             crate::brain::reaction_wake::JudgePurpose::MemoryReview,
         )
     }
@@ -906,6 +953,47 @@ mod route_tests {
     use super::*;
     use crate::acpmux::Family;
     use crate::compactor_follow::Route;
+
+    #[test]
+    fn a_review_separates_the_instructions_from_the_source_with_a_blank_line() {
+        struct Recording;
+        impl crate::brain::ReactionJudge for Recording {
+            fn judge(&self, ask: &crate::brain::JudgeAsk) -> Result<String, String> {
+                assert_eq!(ask.prompt, "review instructions\n\nprivate source");
+                Ok("ok".into())
+            }
+        }
+        for (harness, model) in [
+            ("pi", "morph-ultra/morph-dsv41flash"),
+            ("codex", "gpt-6.3-astra"),
+            ("claude", DEFAULT_CLAUDE_MODEL),
+        ] {
+            let review = JudgeDream {
+                judge: std::sync::Arc::new(Recording),
+                pick_route: std::sync::Arc::new(move || (Some(harness.into()), Some(model.into()))),
+            };
+            assert_eq!(
+                review
+                    .ask("review instructions", "private source")
+                    .unwrap()
+                    .0,
+                "ok"
+            );
+        }
+    }
+
+    #[test]
+    fn a_direct_summary_profile_does_not_opt_the_review_in() {
+        let direct = "direct:morph-ultra/morph-kimik31";
+        let pi = Route {
+            fast: false,
+            harness: "pi".into(),
+            family: Family::Other,
+            model: Some(direct.to_owned()),
+        };
+        assert_eq!(model_for_route(None, &pi), None);
+        assert_eq!(model_for_route(Some(direct), &pi).as_deref(), Some(direct));
+    }
 
     #[test]
     fn dream_model_follows_route_and_never_sends_claude_to_non_claude() {
