@@ -16,13 +16,15 @@ struct SidebarPriorityChiefInternalTests {
         try #require(AgentTurnStateFeed.Message(line: try JSONSerialization.data(withJSONObject: object)))
     }
 
-    /// One `_acpmux/session_changed` with the session's whole row.
+    /// One `_acpmux/session_changed` with the session's whole row, in its state for a minute (an idle row
+    /// ages out of the view after a while, so not since 1970).
     private func changed(_ id: String, cwd: String, state: String, requiresOpen: Bool, tags: [String: String] = [:]) throws
         -> AgentTurnStateFeed.Message {
-        try line(["jsonrpc": "2.0", "method": "_acpmux/session_changed", "params": [
+        let since = (Date().timeIntervalSince1970 - 60) * 1000
+        return try line(["jsonrpc": "2.0", "method": "_acpmux/session_changed", "params": [
             "sessionId": id, "kind": "status",
             "session": ["sessionId": id, "name": id, "cwd": cwd, "status": "idle", "tags": tags,
-                        "lane": ["state": state, "since": 1_000, "requiresOpen": requiresOpen]],
+                        "lane": ["state": state, "since": since, "requiresOpen": requiresOpen]],
         ]])
     }
 
