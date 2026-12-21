@@ -130,6 +130,9 @@ final class TabZoomStressUITests: XCTestCase {
             if state != "page" { break }
         }
         attachLogs()
+        let straddled = pageTapsStraddlingTheZoom(at: page)
+        print("TABZOOM_PAGE_TAP straddled=\(straddled)")
+        XCTAssertGreaterThan(straddled, 0, "no page tap came down before the zoom and lifted after it began: the test drove nothing")
         XCTAssertEqual(keyboards, 0, "a tap on the page behind the tabs button brought the keyboard up over the grid")
         XCTAssertEqual(stuck, 0, "Done brought the page back")
     }
@@ -598,6 +601,29 @@ final class TabZoomStressUITests: XCTestCase {
 
     static func touchLog(beside frames: URL) -> URL { frames.deletingLastPathComponent().appendingPathComponent("tabs-touches.jsonl") }
 
+    /// How many touches at `point` (the app's touch log, in points) came down while the zoom
+    /// rested on the page and lifted after it had begun: the taps that race the zoom's start.
+    @MainActor
+    private func pageTapsStraddlingTheZoom(at point: CGPoint) -> Int {
+        guard let frames = TabZoomFrameTimeUITests.logFile(),
+              let raw = try? String(contentsOf: Self.touchLog(beside: frames), encoding: .utf8) else { return 0 }
+        var downOnPage = false, count = 0
+        for line in raw.split(separator: "\n") {
+            guard let data = line.data(using: .utf8),
+                  let touch = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let x = touch["x"] as? Double, let y = touch["y"] as? Double,
+                  abs(x - Double(point.x)) < 2, abs(y - Double(point.y)) < 2 else { continue }
+            let zoom = touch["zoom"] as? String ?? ""
+            let resting = zoom.isEmpty || zoom.hasPrefix("page")
+            switch touch["touch"] as? String {
+            case "down": downOnPage = resting
+            case "up": if downOnPage, !resting { count += 1 }; downOnPage = false
+            default: break
+            }
+        }
+        return count
+    }
+
     /// When a second touch goes down (seconds after the first went down, `taps`) to land `after`
     /// seconds into a zoom started by a tap (toward the grid, or the page): the first tap lifts
     /// 50 ms in, and its zoom moves first this run's median start after that lift (`starts`: the
@@ -757,15 +783,18 @@ final class TabZoomStressUITests: XCTestCase {
         }
     }
 
-    /// Taps one right after the other, in one record: XCTest plays each touch as the one before it
-    /// lifts (each held 50 ms). The second comes down while the first tap's action is still on its
-    /// way to the screen.
+    /// Taps one right after the other, in one record: each comes down as the one before it lifts
+    /// (each held 50 ms), so the second comes down while the first tap's action is still on its way
+    /// to the screen. Paths that share an offset play together, as fingers down at once: the first
+    /// version gave every path the record's lead, and the "page tap" came down with the tabs
+    /// button and lifted before the zoom (2026-12-21).
     @MainActor
     private func tapsBackToBack(_ points: [CGPoint]) {
         guard let kit = AzizFlings.Kit(), let record = kit.record() else { return }
-        for point in points {
-            guard let path = kit.path(at: point, offset: AzizFlings.lead) else { continue }
-            kit.lift(path, at: AzizFlings.lead + 0.05)
+        for (index, point) in points.enumerated() {
+            let down = AzizFlings.lead + 0.05 * Double(index)
+            guard let path = kit.path(at: point, offset: down) else { continue }
+            kit.lift(path, at: down + 0.05)
             kit.add(path, to: record)
         }
         _ = kit.synthesize(record)
