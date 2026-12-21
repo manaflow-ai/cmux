@@ -524,7 +524,7 @@ struct DemoDriver {
         case _ where Self.linkNoticeNames.contains(name): await linkNotice(name)
         case _ where Self.macRefusalNames.contains(name): await macRefusal(name)
         case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
-        case _ where Self.bannerVisitNames.contains(name): await bannerVisit()
+        case _ where Self.bannerVisitNames.contains(name): await bannerVisit(name)
         case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
         case _ where Self.chiefWithoutMacNames.contains(name): await chiefWithoutMac(name)

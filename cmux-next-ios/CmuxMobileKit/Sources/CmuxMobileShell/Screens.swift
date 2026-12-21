@@ -308,7 +308,12 @@ struct WorkspacesScreen: View {
     /// (`CMUX_MOBILE_LIST_REFRESH_SECONDS`, DEBUG and Demo builds only).
     private static var rigRefresh: (() async -> Void)? {
         #if DEBUG
-        ListStressSettings.shared.refreshSeconds.map { seconds in { try? await Task.sleep(for: .seconds(seconds)) } }
+        ListStressSettings.shared.refreshSeconds.map { seconds in
+            {
+                try? await Task.sleep(for: .seconds(seconds))
+                DemoDriver.rigRefreshed?()
+            }
+        }
         #else
         nil
         #endif

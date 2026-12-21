@@ -18,6 +18,35 @@ final class WorkspacesTopGapUITests: XCTestCase {
 
     @MainActor func testLaunchBannerGivesItsRoomBackDark() { bannerVisit("dark") }
     @MainActor func testLaunchBannerGivesItsRoomBackLight() { bannerVisit("light") }
+    /// The launch on his timeline: last known rows, a banner, "Updating…" for a second, then none.
+    @MainActor func testTheLaunchOnHisTimeline() {
+        let app = launch("dark", demo: "banner-launch")
+        XCTAssertTrue(banner(app).waitForExistence(timeout: 10), "no banner")
+        attach(app, "launch-1-banner")
+        XCTAssertTrue(banner(app).waitForNonExistence(timeout: 20), "the banner stayed")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        check(app, "launch-2-gone")
+    }
+
+    /// The banner goes as a pull to refresh's read answers, while the wheel's slot closes.
+    @MainActor func testBannerGoesAsAPullEndsDark() { bannerGoesAsAPullEnds("dark") }
+    @MainActor func testBannerGoesAsAPullEndsLight() { bannerGoesAsAPullEnds("light") }
+
+    @MainActor
+    private func bannerGoesAsAPullEnds(_ look: String) {
+        let app = launch(look, demo: "banner-pull", refresh: 1.6)
+        XCTAssertTrue(banner(app).waitForExistence(timeout: 10), "\(look): no banner")
+        pullFieldOut(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        attach(app, "pull-\(look)-1-banner")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(banner(app).waitForNonExistence(timeout: 10), "\(look): the pull did not answer")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        check(app, "pull-\(look)-2-gone")
+    }
+
     @MainActor func testNoBannerDark() { check(launch("dark"), "no-banner-dark") }
 
     /// The field pulled out while the banner is up, and then the banner goes.
@@ -44,11 +73,13 @@ final class WorkspacesTopGapUITests: XCTestCase {
     // MARK: Steps
 
     @MainActor
-    private func launch(_ look: String, demo: String? = nil, seconds: Double? = nil) -> XCUIApplication {
+    private func launch(_ look: String, demo: String? = nil, seconds: Double? = nil,
+                        refresh: Double? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_SEARCH_LEDGER"] = "1"
         if let seconds { app.launchEnvironment["CMUX_MOBILE_DEMO_BANNER_SECONDS"] = "\(seconds)" }
+        if let refresh { app.launchEnvironment["CMUX_MOBILE_LIST_REFRESH_SECONDS"] = "\(refresh)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", look]
         if let demo { app.launchArguments += ["-cmux-mobile-demo", demo] }

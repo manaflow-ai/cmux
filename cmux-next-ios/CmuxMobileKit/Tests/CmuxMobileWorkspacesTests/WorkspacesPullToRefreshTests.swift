@@ -443,6 +443,48 @@ struct WorkspacesPullToRefreshTests {
         window.isHidden = true
     }
 
+    /// The connection banner over the list goes while the slot slides (Aziz's iPhone, 2026-12-21: a gap the
+    /// banner's height, 52 pt, stayed between the search field and "Pinned"). A pull joins a read already
+    /// out, so the read's answer takes "Updating…" away and closes the slot at the same moment. The slide
+    /// kept the top it started with, the banner's room in it, and left the list resting that far below
+    /// its top, where nothing brought it back.
+    @Test(arguments: [1, 4, 10], [true, false])
+    func aBannerThatGoesDuringASlideLeavesNoGap(goesAt: Int, closing: Bool) async throws {
+        let gate = Gate()
+        let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), hold: .zero,
+                                                 refresh: { await gate.run() })
+        defer { window.isHidden = true }
+        let bar: CGFloat = 170
+        list.bar = bar
+        var banner = BannerContentInset()
+        banner.apply(52, to: list, animated: false)
+        #expect(list.contentOffset.y == -(bar + 52))
+        var clock: CFTimeInterval = 0
+        refresh.steppedClock = { clock }
+        func slide(bannerGoesAt: Int?) {
+            var frame = 0
+            while refresh.isSliding, frame < 120 {
+                clock += 1.0 / 60
+                frame += 1
+                if frame == bannerGoesAt { banner.apply(0, to: list, animated: false) }
+                refresh.stepMotion()
+            }
+            #expect(!refresh.isSliding, "the slide never ended")
+        }
+        list.fingerDown = true
+        list.contentOffset.y = -(bar + 52 + ListPullToRefresh.triggerDistance + 40)
+        refresh.scrolled()
+        await frames { gate.started == 1 }
+        list.fingerDown = false
+        refresh.lifted()
+        slide(bannerGoesAt: closing ? nil : goesAt)
+        gate.finish()
+        await frames { refresh.isSliding }
+        slide(bannerGoesAt: closing ? goesAt : nil)
+        #expect(abs(list.contentInset.top) < 0.001, "the list keeps \(list.contentInset.top) pt of room")
+        #expect(abs(list.contentOffset.y + bar) < 0.001, "the rows rest \(-bar - list.contentOffset.y) pt below the list's top")
+    }
+
     /// Mail's hold (Aziz's recording, 2026-12-05): a reload that answers at once still keeps the rows
     /// resting under the turning wheel until ``ListPullToRefresh/holdAfterLift`` after the lift.
     @Test func anInstantReloadHoldsTheRowsInTheSlotForMailsHoldAfterTheLift() async throws {
