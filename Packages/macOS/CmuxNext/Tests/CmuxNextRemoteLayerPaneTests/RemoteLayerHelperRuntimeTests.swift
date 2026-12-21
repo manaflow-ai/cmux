@@ -48,6 +48,14 @@ extension RemoteLayerHelperRuntimeTests {
                      focused: false, active: true))
     }
 
+    /// A shared or background runtime starts its helper under the same Helpers: Allowed Sources rule as a pane.
+    @Test func runtimeLauncherFollowsTheAllowedSourcesPolicy() async throws {
+        let panes = RemoteLayerPanes(sourcePolicy: .init(.developerID))
+        let runtime = await panes.runtime(for: RemoteLayerPaneSessionTests.source)
+        let launcher = try #require(runtime.launcher as? RemoteLayerHelperLauncher)
+        #expect(launcher.sourcePolicy.current() == .developerID)
+    }
+
     @Test func negotiateOnePaneWithLegacyWireAndRejectUnsupportedVersions() async throws {
         for version in [1, 99] {
             let launcher = Stand.StandInLauncher()

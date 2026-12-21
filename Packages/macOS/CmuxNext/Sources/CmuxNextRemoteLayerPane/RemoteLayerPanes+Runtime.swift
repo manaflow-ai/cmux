@@ -46,7 +46,7 @@ extension RemoteLayerPanes {
         if let existing = runtimes[key], existing.generation == 0 || existing.isRunning || existing.startTask != nil || existing.supervising {
             return existing
         }
-        let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode)
+        let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode, sourcePolicy: sourcePolicy)
         let runtime = RemoteLayerHelperRuntime(source: source, launcher: launcher)
         runtime.owner = self
         runtime.quitting = shuttingDown
