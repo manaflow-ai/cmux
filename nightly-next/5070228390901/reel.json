@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "build": "5070228390901",
+  "notes": "notes/5070228390901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86252,
+      "title": "test(next titlebar): cover settled collapsed band presence",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87453,
+      "title": "Align Classic restore progress band in welcome modal and keep at 100%",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87453/hv-08e5914d66a2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87443,
+      "title": "fix(onboarding): align setup footer CTA inset",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87443/hv-7cad9a126c5f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87401,
+      "title": "Clear the Chief’s activity when a quiet turn finishes",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87401/hv-c97bc7cda119-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
