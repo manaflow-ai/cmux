@@ -10,6 +10,7 @@ import Foundation
 ///   `CMUX_LIST_BENCH_OUT=/path.jsonl`; `CMUX_LIST_BENCH_EXIT=1` quits the app after the run.
 /// - `debug.list_bench {run: true, phases?, fixtures?, appearances?, out?}`: the same run, answered when it ends with
 ///   its `LISTBENCH` lines. `{pose: STATE, appearance?}`: one still state (``SidebarListBenchSubject/pose(_:)``).
+///   `{renderer: "metal" | "old"}` (alone or with either): draws the bench's list with Metal or with views.
 ///
 /// Next to the results file, `<out>.phases.jsonl` gets one line per phase start and end with the wall clock, so a
 /// screen recording of the run is cut by phase.
@@ -30,6 +31,12 @@ public final class SidebarListBenchSession {
 
     /// `debug.list_bench`.
     public func handle(_ params: [String: JSONValue]) async -> JSONValue {
+        if let renderer = params["renderer"]?.stringValue {
+            SidebarMetalList.force(subject.list, renderer == "metal")
+            if params["run"] == nil, params["pose"] == nil {
+                return .object(["renderer": .string(subject.list.metal == nil ? "old" : "metal")])
+            }
+        }
         if let state = params["pose"]?.stringValue {
             if let appearance = params["appearance"]?.stringValue { setAppearance(appearance) }
             return JSONValue(foundation: subject.pose(state)) ?? .null

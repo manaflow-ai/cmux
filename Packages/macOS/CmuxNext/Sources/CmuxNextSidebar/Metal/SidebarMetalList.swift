@@ -74,7 +74,8 @@ final class SidebarMetalList {
     /// (the old-and-Metal behavior tests run one case on both).
     static func sync(_ list: SidebarListView, on override: Bool? = nil) {
         SidebarTunablesWatch.shared.metalLists.add(list)
-        let on = (override ?? SidebarMetalSwitch.isOn()) && list.enclosingScrollView != nil
+        let switchOn = SidebarMetalSwitch.isOn() || SidebarTunablesWatch.shared.metalForced.contains(list)
+        let on = (override ?? switchOn) && list.enclosingScrollView != nil
         if on, list.metal == nil, let made = SidebarMetalList(list: list) {
             list.metal = made
             made.attach(to: list)
@@ -85,6 +86,12 @@ final class SidebarMetalList {
             list.realizeVisibleRows()
             list.reload(animated: false)
         }
+    }
+
+    /// Draws `list` with Metal (or as the switch says) from now on, whatever the switch: the list bench's own list.
+    static func force(_ list: SidebarListView, _ on: Bool) {
+        if on { SidebarTunablesWatch.shared.metalForced.add(list) } else { SidebarTunablesWatch.shared.metalForced.remove(list) }
+        sync(list)
     }
 
     /// Puts the Metal view under the list's clip and the templates' shelf in the list, and draws the list now.

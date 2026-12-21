@@ -50,6 +50,8 @@ final class SidebarTunablesWatch {
     private let rows = NSHashTable<WorkspaceRowView>.weakObjects()
     /// The lists that follow `sidebar.metalList` and draw their rows again with Metal when a value here changes.
     let metalLists = NSHashTable<SidebarListView>.weakObjects()
+    /// Lists that draw with Metal whatever the switch says (the list bench's own list, `debug.list_bench {renderer}`).
+    let metalForced = NSHashTable<SidebarListView>.weakObjects()
     /// The values the live rows drew with; nil until a row first asks.
     private var snapshot: Snapshot?
     /// The one registration of the values: armed again by the read after it fired. While the hop of a change was a flag
