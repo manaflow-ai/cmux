@@ -544,38 +544,51 @@ struct WorkspaceHostBar: ViewModifier {
                         WorkspaceGridTitle(source: source, shown: true)
                     }
                 }
-                if showsGrid && !source.isSelectingTabs {
-                    // The grid's More is the bar's own item, so a pop from the grid morphs it into
-                    // the list's filter and compose, as Back morphs into its sidebar button (Aziz,
-                    // 2026-12-08). Select Tabs draws its own Close | More and Done.
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            // Every action on the workspace as a whole (`WorkspaceGridMenu`):
-                            // New Tab, Select Tabs, its own rows, Close All Tabs and Close
-                            // Workspace.
-                            WorkspaceGridMenuRows(source: source, facts: model.facts)
-                        } label: {
-                            Label("More", systemImage: "ellipsis")
-                        }
-                        .accessibilityIdentifier("tabs.overview.more")
-                    }
-                } else if !showsGrid && !stripOwnsButtons {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            // The page's field gives up the keyboard before the zoom turns the
-                            // page's touches off: dropped by UIKit then instead, a web page's
-                            // field took its keyboard down but left WebKit's form bar (up, down,
-                            // Done) over the grid, on Done. The kit's own Tabs button ran first
-                            // in the same turn; this one opens the grid through the binding.
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                            showsGrid = true
-                        } label: {
-                            Label("Tabs", systemImage: "square.on.square")
-                        }
-                        .accessibilityIdentifier("workspace.tabs")
-                    }
+                let showsMore = showsGrid && !source.isSelectingTabs
+                let showsTabs = !showsGrid && !stripOwnsButtons
+                if #available(iOS 26.4, *) {
+                    // Both items are the bar's for the screen's life, and the tap that opens or
+                    // leaves the grid only shows one and hides the other: declared in turn, the
+                    // tap made the More item and built its menu's rows in the turn that starts the
+                    // zoom, before its first frame (10 to 20 ms of it on a simulator under load).
+                    ToolbarItem(placement: .topBarTrailing) { moreMenu(model) }
+                        .hidden(!showsMore)
+                    ToolbarItem(placement: .topBarTrailing) { tabsButton }
+                        .hidden(!showsTabs)
+                } else if showsMore {
+                    ToolbarItem(placement: .topBarTrailing) { moreMenu(model) }
+                } else if showsTabs {
+                    ToolbarItem(placement: .topBarTrailing) { tabsButton }
                 }
             }
+    }
+
+    /// The grid's More is the bar's own item, so a pop from the grid morphs it into the list's
+    /// filter and compose, as Back morphs into its sidebar button (Aziz, 2026-12-08). Select Tabs
+    /// draws its own Close | More and Done.
+    private func moreMenu(_ model: WorkspaceHostBarModel) -> some View {
+        Menu {
+            // Every action on the workspace as a whole (`WorkspaceGridMenu`): New Tab, Select
+            // Tabs, its own rows, Close All Tabs and Close Workspace.
+            WorkspaceGridMenuRows(source: source, facts: model.facts)
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .accessibilityIdentifier("tabs.overview.more")
+    }
+
+    private var tabsButton: some View {
+        Button {
+            // The page's field gives up the keyboard before the zoom turns the page's touches
+            // off: dropped by UIKit then instead, a web page's field took its keyboard down but
+            // left WebKit's form bar (up, down, Done) over the grid, on Done. The kit's own Tabs
+            // button ran first in the same turn; this one opens the grid through the binding.
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            showsGrid = true
+        } label: {
+            Label("Tabs", systemImage: "square.on.square")
+        }
+        .accessibilityIdentifier("workspace.tabs")
     }
 }
 
