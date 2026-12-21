@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50772963142",
+  "recorded_at": "2026-12-21T09:55:33Z",
+  "reason": "cmux-tui 30501d36b8a0 changes the image's cmux-tui (pinned 511ef35b4c47)",
+  "dry_run": false,
+  "cmux_tui": "30501d36b8a07504691ef6fb05f30370f6ce294b",
+  "fixes": [
+    {
+      "sha": "e64f3ce0a3b44a5be44a3f28fa633d50d0bc1b6a",
+      "mergedAt": "2026-12-21T08:58:19Z",
+      "subject": "fix(ci): clear bench-coverage-map and acpmux test-shard base reds on feat-cmux-next (#87547)"
+    },
+    {
+      "sha": "7e7ff19289939c15ed46e7d2643f6d22ce97f31a",
+      "mergedAt": "2026-12-21T07:39:07Z",
+      "subject": "build(rust): unify external dependency debuginfo and dev codegen-units in cmux-tui/Cargo.toml for cross-channel kache/sccache reuse (#87532)"
+    },
+    {
+      "sha": "203d11894cd932dfe679a72c2de60b2f5fd34f9e",
+      "mergedAt": "2026-12-20T23:29:35-08:00",
+      "subject": "test(acpmux): update agent_tools integration test for default-off forum and slow-foreground settings (#87530)"
+    },
+    {
+      "sha": "8e51bb3f33719b4a87e35959378d41954253e646",
+      "mergedAt": "2026-12-21T06:54:31Z",
+      "subject": "perf(rust): decouple remaining core library crates from per-commit build stamps (#87520)"
+    },
+    {
+      "sha": "876354c471c3f996a63aee4e315ac916a4f71215",
+      "mergedAt": "2026-12-20T21:28:02-08:00",
+      "subject": "refactor(acpmux,ci): gate Claude bundled skills on agents.guidance.claude and prefetch hot-verify tree inputs (#87499)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-21T09:55:33Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
