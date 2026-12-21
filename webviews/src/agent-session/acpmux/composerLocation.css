@@ -1600,6 +1600,11 @@
    own ink, never the bright shared ring; Increase Contrast keeps the shared ring. The step back is 88%, the
    most it can be and keep 4.5:1 (68% drew "High" at 3.03:1 light, 3.99:1 dark). */
 .acpmux-composer-foot .acpmux-model .acpmux-model-detail:not([data-auth-warn]) { color: color-mix(in srgb, currentcolor var(--instrument-ink-effort-label, 88%), transparent); }
+/* The effort chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort
+   pickers): the level alone, no chevron and no fill at rest, one step back of the model's name in
+   the same 88 % the model button's effort took. The chip rests in the row's one ink (cmux#72448);
+   its label takes the step back, as the model button's detail does. */
+.acpmux-composer-foot .acpmux-effort .acpmux-picker-button > span { color: color-mix(in srgb, currentcolor var(--instrument-ink-effort-label, 88%), transparent); }
 /* The shared ring (pages/shared/desktop.css) draws from these two tokens with !important, so the
    button narrows them on itself. */
 @media not (prefers-contrast: more) {

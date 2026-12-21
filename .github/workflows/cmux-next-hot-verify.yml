@@ -130,6 +130,16 @@ on:
         required: false
         default: ""
         type: string
+      proof_backend:
+        description: "Requested Host-World UI-proof backend (auto, warm-web-daemon, host-world-native)"
+        required: false
+        default: "auto"
+        type: string
+      force_display:
+        description: "Force the macOS display fleet look even when a pure-webview PR qualifies for warm-web-daemon"
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -382,6 +392,11 @@ jobs:
               echo "hot verify plan: the NEXT nightly's commit is not readable here; against the merge base" >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
+          # Prefetch each planned revision's cmux-tui-tree-inputs.txt blob into the blob-less checkout so
+          # cmux_tui_tree_key.py (which disables lazy fetch globally) finds it locally even when the PR edits it.
+          for rev in "$HEAD_SHA" ${base[1]+"${base[1]}"}; do
+            timeout 30 git cat-file blob "$rev:scripts/cmux-next/cmux-tui-tree-inputs.txt" >/dev/null 2>&1 || true
+          done
           status=0
           # 600 s, the plan's budget in the job comment above: at 300 s cmux#79007's plan was cut off (exit 124,
           # run 48556686726, 2026-12-10) and its cmux/ui-proof sat pending for 8 h with no look and nothing red.
@@ -410,6 +425,9 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          LAYERS: ${{ steps.plan.outputs.layers }}
+          NEEDS_BUILD: ${{ steps.plan.outputs.needs_build }}
+          KIND: ${{ github.event.action == 'closed' && 'merge' || 'head' }}
         run: |
           set -euo pipefail
           fork_point="$(git merge-base "refs/remotes/origin/$BASE_REF" "$HEAD_SHA")"
@@ -417,14 +435,31 @@ jobs:
           args=(plan --json --files)
           ((${#changed[@]})) && args+=("${changed[@]}")
           args+=(--pr-title "$PR_TITLE" --pr-body "$PR_BODY")
+          route_labels=()
           IFS=',' read -r -a labels <<< "$PR_LABELS"
           for label in "${labels[@]}"; do
-            [[ -n "$label" ]] && args+=(--pr-label "$label")
+            if [[ -n "$label" ]]; then
+              args+=(--pr-label "$label")
+              route_labels+=(--pr-label "$label")
+            fi
           done
           python3 scripts/cmux-next/ui_proof_suites.py "${args[@]}" > "$RUNNER_TEMP/ui-proof-plan.json"
           selected="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(x["name"] for x in d.get("selected", [])))' "$RUNNER_TEMP/ui-proof-plan.json")"
           echo "suites=${selected:-none}" >> "$GITHUB_OUTPUT"
-          echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -f scripts/cmux-next/ui_proof_warm_web.py ]]; then
+            python3 scripts/cmux-next/ui_proof_warm_web.py plan-route \
+              --plan-json "$RUNNER_TEMP/ui-proof-plan.json" \
+              --layers "$LAYERS" --needs-build "$NEEDS_BUILD" --kind "$KIND" \
+              --pr-body "$PR_BODY" ${route_labels[@]+"${route_labels[@]}"} \
+              --github-output | tee "$RUNNER_TEMP/warm-web-route.out" >> "$GITHUB_OUTPUT"
+            route_backend="$(sed -n 's/^proof_backend=//p' "$RUNNER_TEMP/warm-web-route.out" | head -n 1)"
+            route_reason="$(sed -n 's/^warm_web_reason=//p' "$RUNNER_TEMP/warm-web-route.out" | head -n 1)"
+            echo "ui-proof suites: ${selected:-none} · backend: ${route_backend:-host-world-native} (${route_reason:-default})" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "warm_web_eligible=false" >> "$GITHUB_OUTPUT"
+            echo "proof_backend=host-world-native" >> "$GITHUB_OUTPUT"
+            echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       # CI_POOL_FIRST: the dispatch goes out on a CI pool App first (each its own installation hour), then cmux-bot,
       # then the other pools, then github.token (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES).
       # The base branch's scripts/ checkout above carries both helpers.
@@ -475,6 +510,7 @@ jobs:
           HEAD_SHA: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
           KIND: ${{ github.event.action == 'closed' && 'merge' || 'head' }}
           LAYERS: ${{ steps.plan.outputs.layers }}
+          PROOF_BACKEND: ${{ steps.ui-proof-plan.outputs.proof_backend || 'host-world-native' }}
           EVENT_AT: ${{ github.event.pull_request.updated_at }}
         run: |
           set -uo pipefail
@@ -485,8 +521,8 @@ jobs:
           pause=30
           for attempt in 1 2 3; do
             if gh workflow run cmux-next-hot-verify.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-                -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$event_at" -f kind="$KIND" 2> "$RUNNER_TEMP/dispatch.err"; then
-              echo "hot verify: the look ($LAYERS) runs on feat-cmux-next for ${HEAD_SHA:0:12} (attempt $attempt)" | tee -a "$GITHUB_STEP_SUMMARY"
+                -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$event_at" -f kind="$KIND" -f proof_backend="$PROOF_BACKEND" 2> "$RUNNER_TEMP/dispatch.err"; then
+              echo "hot verify: the look ($LAYERS, backend=$PROOF_BACKEND) runs on feat-cmux-next for ${HEAD_SHA:0:12} (attempt $attempt)" | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             # The wrapper's own ::notice lines name the rate limit it moved past; only gh's answer says why it
@@ -536,6 +572,9 @@ jobs:
       kind: ${{ steps.check.outputs.kind }}
       attempt: ${{ steps.check.outputs.attempt }}
       event_at: ${{ steps.check.outputs.event_at }}
+      warm_web: ${{ steps.warm-web-route.outputs.warm_web_eligible || 'false' }}
+      warm_web_suites: ${{ steps.warm-web-route.outputs.warm_web_suites || 'none' }}
+      warm_web_reason: ${{ steps.warm-web-route.outputs.warm_web_reason || '' }}
     steps:
       # A reused pool workspace breaks this sparse checkout (see the plan job).
       - name: Drop a reused workspace's repository
@@ -554,6 +593,11 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             /scripts/cmux-next/hot-verify-pr.sh
+            /scripts/cmux-next/ui_proof_suites.py
+            /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/ui_proof_clip.py
+            /scripts/cmux-next/ui_proof_warm_web.py
+            /scripts/cmux-next/ui-proof-suites
             /scripts/ci/gh_budget_wait.sh
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
@@ -575,6 +619,11 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             /scripts/cmux-next/hot-verify-pr.sh
+            /scripts/cmux-next/ui_proof_suites.py
+            /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/ui_proof_clip.py
+            /scripts/cmux-next/ui_proof_warm_web.py
+            /scripts/cmux-next/ui-proof-suites
             /scripts/ci/gh_budget_wait.sh
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
@@ -665,6 +714,55 @@ jobs:
           EVENT_AT: ${{ inputs.event_at }}
         run: |
           bash scripts/cmux-next/hot-verify-pr.sh
+      # Trusted re-verification on feat-cmux-next so no PR can spoof proof_backend=warm-web-daemon for a native change,
+      # and manual workflow_dispatch runs route pure-webview PRs automatically unless force_display is checked.
+      - name: Check warm-web-daemon eligibility
+        id: warm-web-route
+        if: ${{ steps.check.outputs.ok == 'true' && steps.check.outputs.kind != 'merge' && steps.check.outputs.layers == 'web' && inputs.force_display != true && inputs.proof_backend != 'host-world-native' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: 30
+          PR: ${{ steps.check.outputs.pr }}
+          LAYERS: ${{ steps.check.outputs.layers }}
+          KIND: ${{ steps.check.outputs.kind }}
+          PROOF_BACKEND: ${{ inputs.proof_backend || 'auto' }}
+          FORCE_DISPLAY: ${{ inputs.force_display }}
+        run: |
+          set -euo pipefail
+          meta="$RUNNER_TEMP/warm-web-pr.json"
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,labels > "$meta"
+          mapfile -t changed < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          mapfile -t labels < <(python3 - "$meta" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          for item in data.get("labels", []):
+              if item.get("name"):
+                  print(item["name"])
+          PY
+          )
+          pr_title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("title") or "")' "$meta")"
+          pr_body="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("body") or "")' "$meta")"
+          args=(plan --json --files)
+          ((${#changed[@]})) && args+=("${changed[@]}")
+          args+=(--pr-title "$pr_title" --pr-body "$pr_body")
+          route_labels=()
+          for label in "${labels[@]}"; do
+            if [[ -n "$label" ]]; then
+              args+=(--pr-label "$label")
+              route_labels+=(--pr-label "$label")
+            fi
+          done
+          python3 scripts/cmux-next/ui_proof_suites.py "${args[@]}" > "$RUNNER_TEMP/warm-web-plan.json"
+          python3 scripts/cmux-next/ui_proof_warm_web.py plan-route \
+            --plan-json "$RUNNER_TEMP/warm-web-plan.json" \
+            --layers "$LAYERS" --needs-build false --kind "$KIND" \
+            --proof-backend "$PROOF_BACKEND" --force-display-str "$FORCE_DISPLAY" \
+            --pr-body "$pr_body" ${route_labels[@]+"${route_labels[@]}"} \
+            --github-output | tee "$RUNNER_TEMP/warm-web-route.out" >> "$GITHUB_OUTPUT"
+          echo "warm-web-daemon route: $(cat "$RUNNER_TEMP/warm-web-route.out" | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # An open PR's web layer on files.cmux.com: one dispatch of cmux-next-web-bundle-publish.yml's own pr path (its
   # build job runs the PR's web build with no secret; its publish job holds its own credentials). Nothing waits
@@ -920,7 +1018,7 @@ jobs:
     name: hot verify request pr=${{ needs.target.outputs.pr }} head=${{ needs.target.outputs.head }} attempt=${{ needs.target.outputs.attempt }} kind=${{ needs.target.outputs.kind }} event=${{ needs.target.outputs.event_at }} layers=${{ needs.target.outputs.layers }}${{ needs.rust.outputs.key != '' && format(' tree={0}', needs.rust.outputs.key) || '' }}
     needs: [target, rust]
     # After the rust job: skipped when the change has no rust layer.
-    if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && (needs.rust.result == 'success' || needs.rust.result == 'skipped')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web != 'true' && (needs.rust.result == 'success' || needs.rust.result == 'skipped')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # The request job is an empty webhook hand-off for the build fleet.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
@@ -944,9 +1042,249 @@ jobs:
   # verdict (needs a build, failed shots) comes back in out.tar and is never retried.
   # Every write goes through .github/actions/pr-media-publish (the private-terms list, OCR, the shared privacy
   # check) from this protected branch's own scripts; out.tar is data from a fleet worker.
+  # Fast Host-World warm-web-daemon capture for pure-webview PRs: runs on cmux-linux without blocking on the scarce
+  # macOS display pool. Unprivileged (no secrets, no pr-media environment, contents: read only) because it executes
+  # the PR's Vite gallery dev server and webview code; its output tar is published as data-only by `publish`.
+  capture-web-daemon:
+    name: warm-web-daemon UI proof
+    needs: [target]
+    if: ${{ (!cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Seed a reused workspace with the pool mirror
+        if: runner.environment == 'self-hosted'
+        run: *seed-pool-mirror
+      - name: Checkout the PR head for warm-web-daemon
+        timeout-minutes: 2
+        id: checkout-head
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.target.outputs.head }}
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &warm-web-sparse |
+            /webviews/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+            /examples/gallery/
+            /examples/looks/
+            /examples/setups/
+            /scripts/
+            /.github/
+            /config/vite-plus/
+            /schemas/
+            /design/icons/neko-candidates/
+            /first-party-apps/*/preview/**
+            /Resources/ghostty/themes/
+            /Resources/cmux-themes/
+            /Resources/markdown-viewer/
+            /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift
+            /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
+            /web/data/model-catalog/
+            /web/services/upstreamError.ts
+            /release-notes/next/highlights/
+            /.gitmodules
+      - name: Drop the stalled PR head clone
+        if: ${{ steps.checkout-head.outcome == 'failure' }}
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+      - name: Checkout the PR head for warm-web-daemon (again)
+        if: ${{ steps.checkout-head.outcome == 'failure' }}
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.target.outputs.head }}
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *warm-web-sparse
+      - name: Checkout trusted warm-web-daemon scripts
+        timeout-minutes: 2
+        id: checkout-trusted
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &warm-web-trusted-sparse |
+            /.node-version*
+            /.gitmodules
+            /scripts/cmux-next/ui_proof_suites.py
+            /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/ui_proof_clip.py
+            /scripts/cmux-next/ui_proof_warm_web.py
+            /scripts/cmux-next/ui-proof-suites
+            /scripts/ci/toolchain-r2.sh
+            /scripts/ci/toolchain-archives.sha256
+            /scripts/ci/r2-cache.sh
+            /scripts/ci/lan_cache_fetch.py
+            /scripts/ci/apt-retry.sh
+            /scripts/ci/apt-no-service-restarts.sh
+            /scripts/ci/ensure-system-chrome.sh
+            /scripts/ci/pin-browser-test-font.sh
+            /webviews/scripts/visual-proof-daemon.ts
+            /webviews/scripts/visual-proof/
+            /webviews/scripts/ui-invariants/
+            /webviews/test/support/systemChrome.ts
+            /.github/actions/ci-infra-lay
+      - name: Drop the stalled trusted scripts clone
+        if: ${{ steps.checkout-trusted.outcome == 'failure' }}
+        run: rm -rf "$GITHUB_WORKSPACE/.build/node-pin"
+      - name: Checkout trusted warm-web-daemon scripts (again)
+        if: ${{ steps.checkout-trusted.outcome == 'failure' }}
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *warm-web-trusted-sparse
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.build/node-pin/.github/actions/ci-infra-lay
+        with:
+          path: .build/node-pin/scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/.build/node-pin/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Restore pinned Node from the CI cache bucket
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/.build/node-pin/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
+      - name: Setup Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .build/node-pin/.node-version
+      - name: Cache Playwright's apt packages
+        continue-on-error: true
+        uses: ./.github/actions/playwright-apt-cache
+        with:
+          engines: chromium
+      - name: Install headless Chrome, ffmpeg and tesseract
+        timeout-minutes: 4
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          trusted="$GITHUB_WORKSPACE/.build/node-pin/scripts/ci"
+          bash "$trusted/apt-no-service-restarts.sh" || true
+          bash "$trusted/ensure-system-chrome.sh"
+          if [[ -x "$trusted/pin-browser-test-font.sh" ]]; then
+            bash "$trusted/pin-browser-test-font.sh" || true
+          fi
+          if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null; then
+            bash "$trusted/apt-retry.sh" -y -qq --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng >/dev/null
+          fi
+      - name: Capture warm-web-daemon before/after proof
+        id: capture
+        env:
+          PR: ${{ needs.target.outputs.pr }}
+          HEAD_SHA: ${{ needs.target.outputs.head }}
+          SUITES: ${{ needs.target.outputs.warm_web_suites }}
+          CMUX_GALLERY_IN_VM: "1"
+        run: |
+          set -euo pipefail
+          trusted="$GITHUB_WORKSPACE/.build/node-pin/scripts/cmux-next"
+          origin_url="$(git remote get-url origin)"
+          git init -q --bare "$RUNNER_TEMP/history"
+          git -C "$RUNNER_TEMP/history" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 "$origin_url" \
+            "$HEAD_SHA" "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
+          base_sha="$(git -C "$RUNNER_TEMP/history" merge-base origin/feat-cmux-next "$HEAD_SHA")"
+          git fetch --no-recurse-submodules -q --no-tags --depth=1 --filter=blob:none origin "$base_sha"
+          git diff --no-renames --name-only "$base_sha" HEAD > "$RUNNER_TEMP/changed.txt"
+
+          # Materialize a sparse base worktree for real before-vs-after pixel diffs.
+          git worktree add -f -f -q --no-checkout --detach "$RUNNER_TEMP/base" "$base_sha"
+          git -C "$RUNNER_TEMP/base" sparse-checkout set --no-cone --stdin < "$(git rev-parse --git-path info/sparse-checkout)"
+          git -C "$RUNNER_TEMP/base" checkout -q --detach "$base_sha"
+
+          # Install head dependencies once and hardlink into base when lockfile + package.json match.
+          (cd "$GITHUB_WORKSPACE/webviews" && bun install --frozen-lockfile)
+          if git -C "$GITHUB_WORKSPACE" diff --quiet "$base_sha" HEAD -- webviews/bun.lock webviews/package.json 2>/dev/null \
+              && cp -al "$GITHUB_WORKSPACE/webviews/node_modules" "$RUNNER_TEMP/base/webviews/node_modules" 2>/dev/null; then
+            rm -rf "$RUNNER_TEMP/base/webviews/node_modules/.cache" "$RUNNER_TEMP/base/webviews/node_modules/.vite" || true
+            echo "warm-web-daemon: reused webviews/node_modules via hardlinks for base worktree"
+          else
+            (cd "$RUNNER_TEMP/base/webviews" && bun install --frozen-lockfile)
+          fi
+
+          # Plan exact approved suites from trusted feat-cmux-next registry.
+          mapfile -t changed < "$RUNNER_TEMP/changed.txt"
+          plan_args=(--suites-dir "$trusted/ui-proof-suites" plan --json --files)
+          ((${#changed[@]})) && plan_args+=("${changed[@]}")
+          if [[ -n "$SUITES" && "$SUITES" != none ]]; then
+            plan_args+=(--suite "$SUITES")
+          fi
+          python3 "$trusted/ui_proof_suites.py" "${plan_args[@]}" > "$RUNNER_TEMP/warm-web-plan.json"
+
+          # Overlay feat-cmux-next's trusted visual-proof daemon and invariant engine (after git diff & base
+          # worktree setup) so older PR branches get latest verifier fixes and PR code cannot tamper with its verifier.
+          trusted_wv="$GITHUB_WORKSPACE/.build/node-pin/webviews"
+          mkdir -p "$GITHUB_WORKSPACE/webviews/scripts" "$GITHUB_WORKSPACE/webviews/test/support"
+          cp "$trusted_wv/scripts/visual-proof-daemon.ts" "$GITHUB_WORKSPACE/webviews/scripts/visual-proof-daemon.ts"
+          rm -rf "$GITHUB_WORKSPACE/webviews/scripts/visual-proof" "$GITHUB_WORKSPACE/webviews/scripts/ui-invariants"
+          cp -R "$trusted_wv/scripts/visual-proof" "$GITHUB_WORKSPACE/webviews/scripts/visual-proof"
+          cp -R "$trusted_wv/scripts/ui-invariants" "$GITHUB_WORKSPACE/webviews/scripts/ui-invariants"
+          cp "$trusted_wv/test/support/systemChrome.ts" "$GITHUB_WORKSPACE/webviews/test/support/systemChrome.ts"
+
+          mkdir -p "$RUNNER_TEMP/warm-web-artifact"
+          rc=0
+          python3 "$trusted/ui_proof_warm_web.py" \
+            --suites-dir "$trusted/ui-proof-suites" \
+            capture \
+            --plan-json "$RUNNER_TEMP/warm-web-plan.json" \
+            --work-dir "$RUNNER_TEMP/warm-web-work" \
+            --out "$RUNNER_TEMP/warm-web-out" \
+            --ui-proof-dir "$RUNNER_TEMP/warm-web-artifact/ui-proof" \
+            --out-tar "$RUNNER_TEMP/warm-web-artifact/out.tar" \
+            --pr "$PR" \
+            --head "$HEAD_SHA" \
+            --base "$base_sha" \
+            --changed-file "$RUNNER_TEMP/changed.txt" \
+            --head-webviews "$GITHUB_WORKSPACE/webviews" \
+            --base-webviews "$RUNNER_TEMP/base/webviews" \
+            --daemon-script "$GITHUB_WORKSPACE/webviews/scripts/visual-proof-daemon.ts" || rc=$?
+          if [[ ! -s "$RUNNER_TEMP/warm-web-artifact/out.tar" ]]; then
+            if [[ "$rc" == 2 ]]; then
+              echo "::warning title=warm-web-daemon::capture produced 0 screenshots (infra/startup failure); skipping out.tar so publish dispatches force_display=true macOS fallback"
+              exit 0
+            fi
+            echo "::error title=warm-web-daemon::capture exited $rc without producing out.tar"
+            exit "${rc:-1}"
+          fi
+          if [[ "$rc" != 0 ]]; then
+            echo "::warning title=warm-web-daemon::capture exited $rc (visual/invariant failure recorded in receipt.json; publish will post the failing proof record)"
+          fi
+      - name: Upload warm-web-daemon proof artifact
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: warm-web-proof-${{ needs.target.outputs.pr }}-${{ needs.target.outputs.head }}
+          path: ${{ runner.temp }}/warm-web-artifact
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
+
   publish:
     name: post the look
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.look_result != '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: [target, capture-web-daemon]
+    if: ${{ (always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (inputs.look_result != '' || (needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web == 'true'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 50  # 20, plus hot-verify-ci.py's QUOTA_WAIT_SECONDS (1800) for a post out of quota
     # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
@@ -988,7 +1326,9 @@ jobs:
             scripts/ci/pr_media_ocr.swift
             scripts/cmux-next/hot-verify-ci.py
             scripts/cmux-next/ui_proof_clip.py
+            scripts/cmux-next/ui_proof_exec.py
             scripts/cmux-next/ui_proof_suites.py
+            scripts/cmux-next/ui_proof_warm_web.py
             scripts/cmux-next/ui-proof-suites
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
@@ -1030,7 +1370,9 @@ jobs:
             scripts/ci/pr_media_ocr.swift
             scripts/cmux-next/hot-verify-ci.py
             scripts/cmux-next/ui_proof_clip.py
+            scripts/cmux-next/ui_proof_exec.py
             scripts/cmux-next/ui_proof_suites.py
+            scripts/cmux-next/ui_proof_warm_web.py
             scripts/cmux-next/ui-proof-suites
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
@@ -1132,6 +1474,14 @@ jobs:
           EVENT_AT: ${{ inputs.event_at }}
         run: |
           bash scripts/cmux-next/hot-verify-pr.sh
+      - name: Download warm-web-daemon proof artifact
+        id: warm-web-download
+        if: ${{ steps.check.outputs.ok == 'true' && inputs.look_result == '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: warm-web-proof-${{ inputs.pr }}-${{ inputs.head }}
+          path: ${{ runner.temp }}/artifact
       - name: Read the look's result
         id: result
         if: ${{ steps.check.outputs.ok == 'true' }}
@@ -1141,16 +1491,25 @@ jobs:
           HEAD_SHA: ${{ inputs.head }}
         run: |
           set -euo pipefail
-          python3 scripts/cmux-next/hot-verify-ci.py result --pr "$PR" --head "$HEAD_SHA" > "$RUNNER_TEMP/result.out"
-          url="$(sed -n 's/^url=//p' "$RUNNER_TEMP/result.out")"
-          reason="$(sed -n 's/^reason=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
-          echo "hot verify: the fleet's look: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"
-            echo "lost=$(sed -n 's/^lost=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"; } >> "$GITHUB_OUTPUT"
+          if [[ -n "$LOOK_RESULT" ]]; then
+            python3 scripts/cmux-next/hot-verify-ci.py result --pr "$PR" --head "$HEAD_SHA" > "$RUNNER_TEMP/result.out"
+            url="$(sed -n 's/^url=//p' "$RUNNER_TEMP/result.out")"
+            reason="$(sed -n 's/^reason=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
+            echo "hot verify: the fleet's look: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"
+              echo "lost=$(sed -n 's/^lost=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
+              echo "warm_web=false"; } >> "$GITHUB_OUTPUT"
+          elif [[ -s "$RUNNER_TEMP/artifact/out.tar" ]]; then
+            echo "hot verify: warm-web-daemon capture produced out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "url="; echo "tar=true"; echo "reason=warm-web-daemon capture"; echo "lost="; echo "warm_web=true"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "hot verify: warm-web-daemon capture produced no out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "url="; echo "tar=false"; echo "reason=warm-web-daemon capture produced no out.tar"; echo "lost=warm-web"; echo "warm_web=true"; } >> "$GITHUB_OUTPUT"
+          fi
       # The fleet step's out.tar, from the fleet artifact store's signed link (the controller's look_result): data
       # from a fleet worker, unpacked and checked below before anything is published.
       - name: Download the look's out.tar
-        if: ${{ steps.check.outputs.ok == 'true' && steps.result.outputs.tar == 'true' }}
+        if: ${{ steps.check.outputs.ok == 'true' && steps.result.outputs.tar == 'true' && steps.result.outputs.url != '' }}
         env:
           URL: ${{ steps.result.outputs.url }}
         run: |
@@ -1203,7 +1562,7 @@ jobs:
       # the fleet hand-off stays data-only and does not require the controller to understand another request field.
       - name: Plan Host-World UI proof suites for the result
         id: ui-proof-plan
-        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
+        if: ${{ steps.result.outputs.warm_web != 'true' && steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -1242,13 +1601,25 @@ jobs:
           echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package Host-World UI proof clips
         id: ui-proof-package
-        if: ${{ steps.ui-proof-plan.outcome == 'success' && steps.ui-proof-plan.outputs.suites != '' && steps.ui-proof-plan.outputs.suites != 'none' }}
+        if: ${{ (steps.result.outputs.warm_web == 'true' && steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true') || (steps.ui-proof-plan.outcome == 'success' && steps.ui-proof-plan.outputs.suites != '' && steps.ui-proof-plan.outputs.suites != 'none') }}
         env:
+          WARM_WEB: ${{ steps.result.outputs.warm_web }}
+          WARM_WEB_SUITES: ${{ needs.target.outputs.warm_web_suites }}
           PLAN: ${{ steps.ui-proof-plan.outputs.plan }}
           OUT: ${{ steps.stage.outputs.out }}
           PROOF_DIR: ${{ runner.temp }}/ui-proof
         run: |
           set -euo pipefail
+          if [[ "${WARM_WEB:-false}" == true ]]; then
+            if [[ -f "$RUNNER_TEMP/artifact/ui-proof/manifest.json" ]]; then
+              rm -rf "$PROOF_DIR"
+              cp -R "$RUNNER_TEMP/artifact/ui-proof" "$PROOF_DIR"
+              { echo "has_proof=true"; echo "suites=${WARM_WEB_SUITES:-none}"; echo "mode=warm-web-daemon"; } >> "$GITHUB_OUTPUT"
+            else
+              { echo "has_proof=false"; echo "suites=none"; echo "mode=warm-web-daemon"; } >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
           python3 - "$PLAN" "$OUT" "$PROOF_DIR" <<'PY'
           import json, os, subprocess, sys
           from pathlib import Path
@@ -1260,13 +1631,52 @@ jobs:
           proof.mkdir(parents=True, exist_ok=True)
           stage = json.loads((Path(os.environ["RUNNER_TEMP"]) / "hv" / "stage.json").read_text())
           allowed = {item.get("rel") for item in stage.get("staged", []) if isinstance(item, dict)}
-          candidates = [
-              ("video.mp4", ".video-timestamps.json"),
-              ("flow/after.mp4", "flow/.after-timestamps.json"),
-              ("flow/before.mp4", "flow/.before-timestamps.json"),
-          ]
+
+          receipt = {}
+          receipt_path = out / "receipt.json"
+          if receipt_path.is_file():
+              try:
+                  loaded = json.loads(receipt_path.read_text())
+                  if isinstance(loaded, dict):
+                      receipt = loaded
+              except (OSError, ValueError):
+                  receipt = {}
+          hw_info = receipt.get("host_world")
+          if not isinstance(hw_info, dict):
+              flow_rec = receipt.get("flow") if isinstance(receipt.get("flow"), dict) else {}
+              hw_info = flow_rec.get("host_world") if isinstance(flow_rec.get("host_world"), dict) else {}
+          executed_suite = str(hw_info.get("suite") or "") or None
+
+          selected = [item for item in plan.get("selected", []) if isinstance(item, dict) and item.get("name")]
+          planned_names = [str(item["name"]) for item in selected]
+          if executed_suite:
+              mode = "direct-host-world"
+              candidates = [
+                  ("flow/after.mp4", "flow/.after-timestamps.json"),
+                  ("video.mp4", ".video-timestamps.json"),
+                  ("flow/before.mp4", "flow/.before-timestamps.json"),
+              ]
+              targets = [item for item in selected if str(item["name"]) == executed_suite]
+              if not targets:
+                  targets = [{
+                      "name": executed_suite,
+                      "fps": hw_info.get("fps") or 120,
+                      "why": hw_info.get("title") or executed_suite,
+                      "backend": hw_info.get("backend") or "host-world-native",
+                      "budgets": {},
+                  }]
+          else:
+              mode = "legacy-repackaged"
+              candidates = [
+                  ("video.mp4", ".video-timestamps.json"),
+                  ("flow/after.mp4", "flow/.after-timestamps.json"),
+                  ("flow/before.mp4", "flow/.before-timestamps.json"),
+              ]
+              targets = selected[:1]
+
           packaged = []
-          for item in plan.get("selected", []):
+          entries = []
+          for item in targets:
               name = str(item.get("name") or "")
               if not name:
                   continue
@@ -1290,11 +1700,29 @@ jobs:
                   print(f"::warning title=ui proof::{name}: packaging failed with exit {exc.returncode}")
                   continue
               packaged.append(name)
-          (proof / "manifest.json").write_text(json.dumps({"schema": "cmux.ui-proof-ci.v1", "suites": packaged}, indent=2) + "\n")
-          print("packaged=" + ",".join(packaged))
+              entries.append({
+                  "suite": name,
+                  "mode": mode,
+                  "executed": executed_suite == name,
+                  "clip": str(clip.relative_to(out)),
+                  **({"fixture_digest": hw_info.get("fixture_digest")} if executed_suite == name and hw_info.get("fixture_digest") else {}),
+              })
+          skipped_unexecuted = [name for name in planned_names if name not in packaged]
+          manifest = {
+              "schema": "cmux.ui-proof-ci.v1",
+              "mode": mode,
+              "executed_suite": executed_suite,
+              "planned_suites": planned_names,
+              "suites": packaged,
+              "skipped_unexecuted": skipped_unexecuted,
+              "entries": entries,
+          }
+          (proof / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print("packaged=" + ",".join(packaged) + " mode=" + mode + " executed_suite=" + str(executed_suite or "none"))
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"has_proof={'true' if packaged else 'false'}\n")
               output.write(f"suites={','.join(packaged) or 'none'}\n")
+              output.write(f"mode={mode}\n")
           PY
       - name: Upload Host-World UI proof bundle
         id: ui-proof-upload
@@ -1325,6 +1753,7 @@ jobs:
           EVENT_AT: ${{ inputs.event_at }}
           KIND: ${{ inputs.kind }}
           LOST: ${{ steps.result.outputs.lost }}
+          WARM_WEB: ${{ steps.result.outputs.warm_web }}
         run: |
           set -uo pipefail
           # A look lost at the controller's 3 h queue bound gets no second look: its pool was full for 3 h and a second
@@ -1338,9 +1767,11 @@ jobs:
           # failure that is not a rate limit is tried again, at most 3 tries, 20 s doubling.
           err="${RUNNER_TEMP:-/tmp}/again.err"
           pause=20
+          fallback_flags=()
+          [[ "${WARM_WEB:-false}" == true ]] && fallback_flags=(-f force_display=true -f proof_backend=host-world-native)
           for attempt in 1 2 3; do
             if gh workflow run cmux-next-hot-verify.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-                -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$EVENT_AT" -f kind="${KIND:-head}" -f attempt=1 2> "$err"; then
+                -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$EVENT_AT" -f kind="${KIND:-head}" -f attempt=1 ${fallback_flags[@]+"${fallback_flags[@]}"} 2> "$err"; then
               echo "hot verify: the look returned no out.tar or no receipt; one more look runs for ${HEAD_SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
@@ -1491,6 +1922,7 @@ jobs:
           HEAD_SHA: ${{ inputs.head }}
           OUT: ${{ steps.stage.outputs.out }}
           EVENT_AT: ${{ inputs.event_at }}
+          WARM_WEB: ${{ steps.result.outputs.warm_web }}
         run: |
           set -uo pipefail
           pushed=()
@@ -1500,8 +1932,13 @@ jobs:
           # "no look at this head" for a look that had run and failed (cmux#55190 on 2026-11-27: the fleet
           # NIGHTLY's web ABI was older than the head's overlay).
           rc=0
-          python3 scripts/ci/ui_proof_verdict.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
-            --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
+          if [[ "${WARM_WEB:-false}" == true ]]; then
+            python3 scripts/cmux-next/ui_proof_warm_web.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
+              --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
+          else
+            python3 scripts/ci/ui_proof_verdict.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
+              --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
+          fi
           [[ "$rc" -le 1 ]] || echo "::warning title=hot verify::ui_proof_verdict.py record exited $rc"
           [[ -s "$OUT/proof-record.md" ]] || { echo "::warning title=hot verify::no proof record was built"; exit 0; }
           python3 scripts/ci/ui_proof_verdict.py post-record --file "$OUT/proof-record.md" --pr "$PR" \

@@ -732,7 +732,7 @@ import {
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
-import { type PaneFolds } from "./conversation/wakeFolds";
+import { FOLD_AWAY_RESET_MS, foldsAfterTimeAway, type PaneFolds } from "./conversation/wakeFolds";
 import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
@@ -2395,7 +2395,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
-    await client.setChatRoute(sessionId, routeId);
+    try {
+      await client.setChatRoute(sessionId, routeId);
+    } catch (error) {
+      const candidate =
+        error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
+      const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
+      if (reason !== "route.account_home_mismatch") throw error;
+      await client.forkToAccount(sessionId, routeId);
+    }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
     setChatRoute,
@@ -3773,6 +3781,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         expanded: Set<string>;
         opened: ReadonlySet<string>;
         viewToggles: ReadonlyMap<TranscriptView, ReadonlySet<string>>;
+        leftAt?: number;
       }
     >
   >(() => new Map());
@@ -3791,23 +3800,44 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         )
       : requestedSubagent;
     if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
-    const kept = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
+    const nowMs = Date.now();
+    const keptRaw = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
+    const kept = keptRaw ? foldsAfterTimeAway(keptRaw, keptRaw.leftAt, nowMs) : undefined;
     if (subagentChat !== undefined)
       setChatFolds(
         new Map(chatFolds).set(subagentChat, {
           expanded,
           opened: openedGroups,
           viewToggles,
+          leftAt: nowMs,
         }),
       );
     // A never-shown chat opens with the folds its turns were shaped with (`shapeAhead`), since
     // turnViewFrom reuses turns only under the same folds object.
     const ahead = shownSessionId === undefined ? undefined : aheadFolds.current.get(shownSessionId);
     if (shownSessionId !== undefined) aheadFolds.current.delete(shownSessionId);
-    setExpanded(kept?.expanded ?? ahead ?? new Set());
+    setExpanded(kept ? new Set(kept.expanded) : (ahead ?? new Set()));
     setViewToggles(kept?.viewToggles ?? new Map());
     setOpenedGroups(kept?.opened ?? new Set());
   }
+  // Returning to a hidden tab/pane after time away closes stale manually-opened tool/turn folds
+  // while leaving auto-opened subagent history and Thinking/Verbose view toggles intact.
+  const foldsHiddenAtRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        foldsHiddenAtRef.current = Date.now();
+        return;
+      }
+      const leftAt = foldsHiddenAtRef.current;
+      foldsHiddenAtRef.current = undefined;
+      if (leftAt !== undefined && Date.now() - leftAt >= FOLD_AWAY_RESET_MS) {
+        setExpanded((current) => (current.size ? new Set() : current));
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   // A page rebuilt after a hidden release restores its chat's folds (wake `folds`).
   const [wokenFolds, setWokenFolds] = useState<{ session: string; folds: PaneFolds } | undefined>(undefined);
   if (wokenFolds && shownSessionId !== undefined && subagentChat === shownSessionId) {
@@ -7771,6 +7801,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       canResume: Boolean(
         state.canSend &&
         current &&
+        current.summary?.status !== "closed" &&
         !current.isWorking &&
         !current.queue.some((entry) => !entry.heldByStop && !entry.held && !entry.awaitingOwner) &&
         goal?.status !== "active" &&
@@ -7784,6 +7815,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     drawnSessionId: shownSessionId,
     canResume: Boolean(
       restartChat &&
+      snapshot.summary?.status !== "closed" &&
       !snapshot.isWorking &&
       !queueRunsNext &&
       snapshot.summary?.goal?.status !== "active" &&

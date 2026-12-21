@@ -28,6 +28,14 @@ pub fn is_limit_error(message: &str) -> bool {
         || is_usage_limit_error(message)
 }
 
+/// Fail over for a rejected sign-in, including a process that exited
+/// after reporting it only on stderr. Keep gateway and usage limits local.
+pub(crate) fn auth_fallback(message: &str, stderr: &str) -> bool {
+    let rejected =
+        |text: &str| is_limit_error(text) && !is_usage_limit_error(text) && !is_gateway_error(text);
+    rejected(message) || (message.starts_with("agent process closed") && rejected(stderr))
+}
+
 /// A usage window or rate limit can recover without changing the person's sign-in.
 pub(crate) fn is_usage_limit_error(message: &str) -> bool {
     let m = message.to_lowercase();

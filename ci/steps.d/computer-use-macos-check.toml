@@ -14,6 +14,9 @@ timeout = 600
 title = "Computer Use (the Screen Sharing helper) compiles for macOS"
 about = "cargo check -p cmux-computer-use --target aarch64-apple-darwin: the macOS desktop code the nightly's Screen Sharing helper builds from compiles at the landing head"
 needs = ["rust"]
+# reads_diff = false: pure cargo check for aarch64-apple-darwin on the matched crate/lockfile tree, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
 inputs = [
   "ci/steps.d/computer-use-macos-check.toml",
   "cmux-tui/crates/cmux-computer-use/**",

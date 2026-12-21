@@ -1,6 +1,5 @@
 public import CmuxNextBrowser
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 import CmuxNextRemoteLocalhost
 public import Foundation
 
@@ -17,7 +16,7 @@ extension RemoteLocalhostService {
     /// on the machine's derived proxy store, while blank and non-loopback URLs start in the profile store guarded with
     /// `.noLoopback` so any later localhost navigation routes through `daemon`. Nil if `daemon` cannot forward loopback
     /// right now (remote localhost off or machine update needed) or proxy setup fails.
-    public func boundConfiguration(for daemon: DaemonService, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
+    public func boundConfiguration(for daemon: any RemoteLocalhostDaemon, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
         var configuration = base
         configuration.initialURL = url
         if let url, LoopbackHost(url: url)?.isLoopback == true {
@@ -42,10 +41,10 @@ extension RemoteLocalhostService {
 
     /// Computes the tab strip badge for browser `tab` (Cloud browser tabs show `.cloud` on blank, web and loopback URLs).
     public func tabStripBadge(for tab: TabModel, url: URL?, engine: BrowserEngineKind,
-                              known: (daemon: DaemonService, workspace: String?)? = nil,
+                              known: (daemon: any RemoteLocalhostDaemon, workspace: String?)? = nil,
                               isCloudMachine: (String) -> Bool) -> TabStripBadge {
         let fallback = badge(for: tab, url: url, engine: engine, known: known)
-        let daemon = known?.daemon ?? machines.daemon(forTab: tab)
+        let daemon = known?.daemon ?? machines.remoteDaemon(forTab: tab)
         let cloudID = boundMachine(ofTab: tab.id).flatMap { isCloudMachine($0) || isProxyMachine($0) ? $0 : nil }
             ?? (isCloudMachine(daemon.machineID) ? daemon.machineID : nil)
         // A Cloud v2 machine that carries only its own ports (an older control plane or machine): a public page of

@@ -414,10 +414,13 @@ def check(roots):
                 batch = max(64, len(paths) // (workers * 4))
                 chunks = [paths[i:i + batch] for i in range(0, len(paths), batch)]
                 with ctx.Pool(processes=workers) as pool:
-                    for d_map, noms, l_texts in pool.map(_scan_closure_chunk, chunks):
-                        per_file_decls.update(d_map)
-                        nominal.update(noms)
-                        lock_texts.update(l_texts)
+                    parts = pool.map(_scan_closure_chunk, chunks)
+                    pool.close()
+                    pool.join()
+                for d_map, noms, l_texts in parts:
+                    per_file_decls.update(d_map)
+                    nominal.update(noms)
+                    lock_texts.update(l_texts)
             except (OSError, ValueError):
                 per_file_decls, nominal, lock_texts = _scan_closure_chunk(paths)
         else:

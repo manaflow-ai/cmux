@@ -71,9 +71,18 @@ let current: readonly QuickAction[] = QUICK_ACTION_DEFAULTS;
 const listeners = new Set<() => void>();
 
 /// The host pushed `layout.json` (or `{}` when it was removed): the header follows at once.
+function sameQuickActions(a: readonly QuickAction[], b: readonly QuickAction[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.id !== b[i]!.id || a[i]!.mode !== b[i]!.mode) return false;
+  }
+  return true;
+}
+
 export function configureQuickActions(layout: Record<string, unknown> | undefined): void {
   const next = readQuickActions(layout);
-  if (JSON.stringify(next) === JSON.stringify(current)) return;
+  if (sameQuickActions(next, current)) return;
   current = next;
   for (const listener of listeners) listener();
 }

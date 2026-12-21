@@ -1,6 +1,6 @@
 import XCTest
 
-/// Settings > Appearance > App Icon: each icon can be picked and reaches the Home Screen, Automatic
+/// Settings > Appearance's App Icon section: each icon can be picked and reaches the Home Screen, Automatic
 /// goes back to the primary icon, and the choice survives a relaunch. One frame per state, light and
 /// dark, plus the Home Screen after each pick (`cmux-next-ios-sim.sh test ui=AppIconPickerUITests`).
 final class AppIconPickerUITests: XCTestCase {
@@ -12,26 +12,22 @@ final class AppIconPickerUITests: XCTestCase {
     @MainActor func testPickEveryIconLight() { pickEvery("light") }
     @MainActor func testPickEveryIconDark() { pickEvery("dark") }
 
-    /// The choice is iOS's own (`alternateIconName`): a relaunch shows it chosen, on the page, on
-    /// Appearance's row and in About's header.
+    /// The choice is iOS's own (`alternateIconName`): a relaunch shows it chosen on Appearance's picker
+    /// and in About's header.
     @MainActor func testChoiceSurvivesRelaunch() {
-        var app = launch("light", page: "appIcon")
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        var app = launch("light", page: "appearance")
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 30))
         pick(app, "AppIcon-Mono")
         app.terminate()
 
-        // One cold launch onto Appearance: its row names Mono, and the page it opens shows Mono chosen.
+        // One cold launch onto Appearance: its picker shows Mono chosen.
         app = launch("light", page: "appearance")
-        let row = app.buttons["settings.appIcon"]
-        XCTAssertTrue(row.waitForExistence(timeout: 60))
-        XCTAssertTrue(row.label.contains("Mono"), "Appearance's row says \(row.label)")
-        shot(app, "relaunch-mono-appearance")
-        row.tap()
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 60))
+        XCTAssertTrue(tile(app, "AppIcon-Mono").waitForExistence(timeout: 10))
         XCTAssertTrue(tile(app, "AppIcon-Mono").isSelected, "Mono is not chosen after a relaunch")
         XCTAssertFalse(tile(app, "AppIcon").isSelected)
         pause(1)
-        shot(app, "relaunch-mono-picker")
+        shot(app, "relaunch-mono-appearance")
 
         // Back to Automatic: the primary icon again.
         pick(app, "AppIcon")
@@ -39,23 +35,26 @@ final class AppIconPickerUITests: XCTestCase {
         app.terminate()
     }
 
-    /// The page at the largest accessibility text size: one icon per row beside its name.
+    /// Appearance at the largest accessibility text size: one icon per row beside its name.
     @MainActor func testPickerAX5() {
-        let app = launch("dark", page: "appIcon", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        let app = launch("dark", page: "appearance", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 30))
         pause(1)
         shot(app, "ax5-dark-top")
-        app.swipeUp()
-        pause(1)
-        shot(app, "ax5-dark-bottom")
+        // Theme's and Color's cards come first: three screens down to the icons' end.
+        for index in 1...3 {
+            app.swipeUp()
+            pause(1)
+            shot(app, "ax5-dark-\(index)")
+        }
         app.terminate()
     }
 
     /// Every icon on a tinted and a clear Home Screen (SpringBoard's Edit > Customize). Proof only: when
     /// this iOS names the controls differently the test records what it saw and skips.
     @MainActor func testEveryIconOnTintedAndClearHomeScreens() throws {
-        let app = launch("light", page: "appIcon")
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 60))
+        let app = launch("light", page: "appearance")
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 60))
         for look in ["Tinted", "Clear"] {
             guard setHomeScreenLook(look) else {
                 setHomeScreenLook("Default")
@@ -114,8 +113,8 @@ final class AppIconPickerUITests: XCTestCase {
     }
 
     @MainActor private func pickEvery(_ appearance: String) {
-        let app = launch(appearance, page: "appIcon")
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30), "\(appearance): App Icon page")
+        let app = launch(appearance, page: "appearance")
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 30), "\(appearance): Appearance page")
         pause(1)
         shot(app, "\(appearance)-initial")
         for name in Self.choices {

@@ -227,21 +227,18 @@ impl Mux {
             .context("stored topology intent has an invalid path")?;
         match operation {
             ResourceOperation::WorkspaceCreate => {
-                let argv = if fields.contains_key("argv") || fields.contains_key("shell") {
-                    Some(effect_command(fields)?)
-                } else {
-                    None
-                };
+                let argv = effect_fields::workspace_create_command(fields)?;
+                // Keep command output and the exit banner. Plain shells still close on exit,
+                // and an internal caller's explicit policy takes precedence.
+                let on_exit =
+                    effect_on_exit(fields)?.or(argv.is_some().then_some(TerminalOnExit::Keep));
                 let options = TerminalEffectOptions {
                     argv,
                     cwd: optional_owned_string(fields, "cwd")?,
                     name: optional_owned_string(fields, "terminal_name")?,
                     created_screen_name: None,
                     size: effect_cell_size(fields)?,
-                    // Internal owner jobs retain their terminal view.
-                    // Generic workspace.create still rejects this field
-                    // at catalog admission, preserving its public shape.
-                    on_exit: effect_on_exit(fields)?,
+                    on_exit,
                 };
                 let name = optional_owned_string(fields, "name")?;
                 let create = || self.effect_create_workspace_terminal(intent, name, options);

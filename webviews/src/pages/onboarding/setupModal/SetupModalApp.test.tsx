@@ -20,6 +20,7 @@ function fixture(classic: boolean): SetupModalPayload {
     upgradingClassic: classic,
     canSwitchToClassic: classic,
     switchingToClassic: false,
+    classicRestoreProgress: null,
     step: "workStyle",
     completedSteps: [],
     completedCount: 0,
@@ -152,17 +153,15 @@ test("Classic welcome separates setup, return and dismiss actions", async () => 
     expect(host.textContent).toContain("Chat with an agent right next to your terminal.");
     expect(host.textContent).not.toContain("New workspaces open in");
     expect(host.textContent).toContain("You can switch back to cmux Classic anytime.");
-    expect(host.querySelector(".sm-primary-cta")?.textContent).toBe("Set up cmux");
+    expect(host.querySelector(".sm-primary-cta")?.textContent).toBe("Continue");
     await click(".sm-primary-cta");
     // Assistive activation has no physical press and still reaches the native confirmation.
     await click(".sm-welcome-return button");
-    await click(".sm-welcome-skip");
     await click('[aria-label="Close setup"]');
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(calls.map(([op]) => op)).toEqual([
-      "cmux.onboarding.setup.begin",
-      "cmux.onboarding.setup.switchToClassic",
       "cmux.onboarding.setup.close",
+      "cmux.onboarding.setup.switchToClassic",
       "cmux.onboarding.setup.close",
       "cmux.onboarding.setup.close",
     ]);
@@ -230,11 +229,11 @@ test("holding Return on Classic waits for release and cancels on focus loss", as
   }
 });
 
-test("Return starts setup without advancing past work style", async () => {
+test("Return dismisses the Classic welcome instead of forcing the setup modal", async () => {
   const { calls, close } = await mount(true);
   try {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    expect(calls).toEqual([["cmux.onboarding.setup.begin", {}]]);
+    expect(calls).toEqual([["cmux.onboarding.setup.close", {}]]);
   } finally {
     await close();
   }
@@ -1019,6 +1018,30 @@ test("surface blur runs from None to Frosted and defaults to None on a custom ba
     expect(host.querySelector('input[name="Surface blur"]:checked')?.getAttribute("value")).toBe("none");
     await click('input[value="frosted"]');
     expect(calls).toEqual([["cmux.onboarding.makeItYours.material", { value: "frosted" }]]);
+  } finally {
+    await close();
+  }
+});
+
+test("Classic welcome shows restore progress in a divider band and keeps it visible at 100%", async () => {
+  const { host, emit, close } = await mount(true, "workStyle", undefined, {
+    classicRestoreProgress: { fraction: 0.5, handled: 2, total: 4 },
+  });
+  try {
+    const band = host.querySelector(".sm-classic-restore");
+    expect(band).not.toBeNull();
+    expect(band?.parentElement?.classList.contains("sm-welcome")).toBe(true);
+    expect(band?.textContent).toContain("Restoring Classic workspaces");
+    expect(band?.textContent).toContain("2 of 4 (50%)");
+    expect(band?.textContent).toContain("You can dismiss this welcome while the restore continues.");
+
+    await emit({
+      ...fixture(true),
+      classicRestoreProgress: { fraction: 1, handled: 4, total: 4 },
+    });
+    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Classic workspaces restored");
+    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("4 of 4 (100%)");
+    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Your workspaces are ready.");
   } finally {
     await close();
   }

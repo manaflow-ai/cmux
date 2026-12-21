@@ -1,7 +1,7 @@
 // Review of #20592: Ultracode rides the session's free effort option (effort=ultracode /
 // effort=xhigh). A pick on acpmux's own `ultracode` id is a mode switch the app confirms with a
 // sheet, and a non-person pane is refused it. Since Leo 2026-10-20 the composer has one model button
-// and Ultracode is the top level of its menu's Effort column; the button names it while it is on. At the
+// and Ultracode is the top level of its menu's Effort column; the effort chip names it while it is on. At the
 // composer's boundary: the real picker and a host that records what the pane sends.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -156,8 +156,9 @@ test("Ultracode on and off ride the free effort option, never acpmux's ultracode
   await act(async () => render("off"));
   await pick("Ultracode");
   await act(async () => render("on"));
-  // The button names Ultracode while it is on, never the word Reasoning.
-  const button = host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!;
+  // The effort chip after the model names Ultracode while it is on, never the word Reasoning (Aziz,
+  // 2026-12-15: match the iPhone composer's model and effort pickers; the model button named it before).
+  const button = host.querySelector<HTMLButtonElement>(".acpmux-effort .acpmux-picker-button")!;
   expect(button.textContent).toContain("Ultracode");
   expect(button.textContent).not.toContain("Reasoning");
   await pick("Extra High");

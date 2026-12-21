@@ -174,6 +174,7 @@ impl Hub {
                 }
                 Some(Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp?))
             });
+        work.resolve_early_owners(self, session);
         (work, checkpoint)
     }
     /// `incarnation`'s checkpoint through `settled` (the log's last seq while no append ran),

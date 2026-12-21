@@ -33,4 +33,21 @@ struct HomeMappingRulesTests {
         }
         #expect(message.parts[2] == .text("PR #1: open", mentions: []))
     }
+
+    @Test func aCLIReplyKeepsItsDisplayRootWithoutInventingThreadEvidence() throws {
+        for explicit in [false, true] {
+            let root = explicit ? #", "thread_root":"msg_1""# : ""
+            let wire = try JSONDecoder().decode(ConversationMessage.self, from: Data("""
+            {"id":"msg_2","conversation":"conv_1","seq":2,"client_msg_id":"cli-1234567890abcdef1234567890abcdef",
+             "author":"user_local","created_at":"2026-11-26T10:00:00.000Z","parts":[{"type":"text","text":"[from Basil] my notes"}],
+             "reply_to":{"message_id":"msg_1","part_index":0}\(root)}
+            """.utf8))
+            let history = HomeCoreMapping.historyPage(messages: [wire], threads: [])
+            let first = try #require(history.messages.first)
+            for message in [HomeCoreMapping.message(wire), first] {
+                #expect(message.threadRoot == MessageID("msg_1"))
+                #expect(message.hasExplicitThreadRoot == explicit)
+            }
+        }
+    }
 }

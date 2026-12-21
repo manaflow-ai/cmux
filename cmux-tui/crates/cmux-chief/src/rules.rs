@@ -111,7 +111,7 @@ pub fn agent_sender_as(
     message: &Message,
     owner: &str,
 ) -> Option<cmux_conversation::agent_sender::AgentSender> {
-    let sender = cmux_conversation::agent_sender::of_client_msg_id(&message.client_msg_id)?;
+    let sender = cmux_conversation::agent_sender::of_message(message)?;
     is_owner_author_as(summary, message, owner).then_some(sender)
 }
 
