@@ -32,8 +32,8 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
         self.descriptionField = descriptionField
         self.strip = strip
         let count = CGFloat([field, descriptionField].compactMap { $0 }.count)
-        let fields = count == 0 ? 0 : count * Self.fieldHeight + (count - 1) * Self.fieldSpacing + Self.gap
-        let height = Self.top + fields + (strip == nil ? 0 : MenuSwatchStrip.height)
+        let fieldsHeight = count == 0 ? 0 : count * Self.fieldHeight + (count - 1) * Self.fieldSpacing + Self.gap
+        let height = Self.top + fieldsHeight + (strip == nil ? 0 : MenuSwatchStrip.height)
         let width = max(Self.minimumWidth, 2 * Self.inset + (strip?.naturalWidth ?? 0))
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
         // The menu widens the header to its widest row.
