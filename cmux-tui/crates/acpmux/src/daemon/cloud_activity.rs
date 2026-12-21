@@ -603,9 +603,8 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
             }
         }
         let cadence = renew_cadence(settled, at_work, tracker.cached_idle_line().is_some());
-        if renew || sent_line {
-            next_renew = tokio::time::Instant::now() + cadence;
-        }
+        let target = tokio::time::Instant::now() + cadence;
+        next_renew = if renew || sent_line { target } else { next_renew.min(target) };
     }
 }
 
@@ -667,7 +666,7 @@ async fn send(path: &Path, line: &Value) -> bool {
 #[path = "cloud_activity_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod renew_idle_tests {
     use super::*;
 
