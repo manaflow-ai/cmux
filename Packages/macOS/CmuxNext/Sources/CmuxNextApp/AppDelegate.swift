@@ -361,10 +361,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ManagedPolicyBridge(settings: settings, updater: services.updater, auth: services.cloud.auth).start()
         self.settings = settings
         services.settings = settings
-        services.registry.shortcutBindingsDidChange = { [weak services] in
-            guard let services, let menu = NSApp.mainMenu else { return }
-            MainMenu.refreshShortcutKeyEquivalents(in: menu, registry: services.registry)
-        }
         services.onboarding.classicFolderDefaults = .standard
         let classicUpgrade = services.environment.classicUpgrade
         services.onboarding.importClassicSettings = { [weak services] in

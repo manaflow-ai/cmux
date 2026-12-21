@@ -96,7 +96,6 @@ extension ActionRegistry {
         chordOverrides.removeValue(forKey: id)
         alternateShortcuts.removeValue(forKey: id)
         shortcutOverrides[id] = .some(shortcut)
-        shortcutBindingsDidChange?()
     }
 
     /// Restores the default shortcut.
@@ -105,7 +104,6 @@ extension ActionRegistry {
         chordOverrides.removeValue(forKey: id)
         alternateShortcuts.removeValue(forKey: id)
         shortcutOverrides.removeValue(forKey: id)
-        shortcutBindingsDidChange?()
     }
 
     /// Groups of actions that claim the same shortcut with the same required
@@ -166,7 +164,6 @@ extension ActionRegistry {
     public func setAlternateShortcuts(_ keys: [[Shortcut]], for id: ActionID) {
         let id = canonicalID(for: id)
         alternateShortcuts[id] = keys.isEmpty ? nil : keys
-        shortcutBindingsDidChange?()
     }
 
     func currentShortcutIndex() -> ShortcutIndex {
