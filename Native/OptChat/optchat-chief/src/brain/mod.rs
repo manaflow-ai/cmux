@@ -1184,7 +1184,7 @@ pub struct Brain {
     auxiliary_harness: Option<CompactorHarness>,
     /// Harnesses the host prepared for selectable, deny-all memory sessions.
     compactor_options: Option<Vec<String>>,
-    summary_route: Option<crate::compactor_follow::Pick>,
+    summary_route: Option<engine_control::SummaryRoute>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1641,7 +1641,7 @@ impl Brain {
     }
 
     pub fn with_summary_route(mut self, pick: Option<crate::compactor_follow::Pick>) -> Brain {
-        self.summary_route = pick;
+        self.summary_route = pick.map(engine_control::SummaryRoute::new);
         self
     }
 
@@ -1883,6 +1883,7 @@ impl Brain {
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
+            self.summary_route.as_ref().and_then(|r| r.check_at),
         ]
         .into_iter()
         .flatten()
@@ -2060,6 +2061,9 @@ impl Brain {
             }
             Input::SummaryProgress => {
                 let snapshot = self.chat.status();
+                if self.watch_paused_route(!snapshot.stuck.is_empty()) {
+                    return;
+                }
                 let notice = turns::stuck_notice_for(
                     &snapshot,
                     self.turn_harness(),
@@ -2578,6 +2582,7 @@ impl Brain {
             self.outbox_timer = None;
             self.flush_outbox();
         }
+        self.check_paused_route(now);
         self.on_resume_timer();
         self.on_steer_deadline(now);
         self.reaction_timer(now);

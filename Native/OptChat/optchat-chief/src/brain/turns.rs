@@ -109,6 +109,9 @@ impl Brain {
         if self.state.stopped_reply.take().is_some() {
             self.save();
         }
+        // A named profile may have changed the effective compactor
+        // between turns without an engine-control request.
+        self.refresh_summary_route();
         self.phase = Phase::Settling;
         // The bound counts from the first wait for this turn: a wait that
         // starts over (the log changed under it) does not reset it.

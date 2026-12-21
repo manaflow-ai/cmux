@@ -64,7 +64,70 @@ fn apply_reactions(choice: &mut EngineChoice, fields: ReactionFields) -> Result<
     Ok(())
 }
 
+/// Named profile edits write engine.json directly. Remember the effective
+/// route, not the last turn model: a separately chosen summary model stays
+/// on its own account through a turn switch.
+pub(super) struct SummaryRoute {
+    pick: crate::compactor_follow::Pick,
+    active: crate::compactor_follow::Route,
+    pub(super) check_at: Option<std::time::Instant>,
+}
+
+impl SummaryRoute {
+    pub(super) fn new(pick: crate::compactor_follow::Pick) -> Self {
+        Self {
+            active: pick(),
+            pick,
+            check_at: None,
+        }
+    }
+}
+
 impl Brain {
+    pub(super) fn refresh_summary_route(&mut self) -> bool {
+        let Some(route) = &mut self.summary_route else {
+            return false;
+        };
+        let next = (route.pick)();
+        if route.active == next {
+            return false;
+        }
+        route.active = next;
+        route.check_at = None;
+        self.chat.compactor_changed();
+        true
+    }
+
+    /// While work is stuck, also notice a profile edit on an idle Chief.
+    /// Healthy summaries need no timer or extra reads. An unchanged route
+    /// never retries a request or resets the provider's own backoff.
+    pub(super) fn watch_paused_route(&mut self, paused: bool) -> bool {
+        if paused && self.refresh_summary_route() {
+            // The notification belonged to the old route. Only a
+            // successful summary on the replacement can clear its notice.
+            return true;
+        }
+        if let Some(route) = &mut self.summary_route {
+            if paused {
+                route.check_at.get_or_insert_with(|| {
+                    std::time::Instant::now() + std::time::Duration::from_secs(5)
+                });
+            } else {
+                route.check_at = None;
+            }
+        }
+        false
+    }
+
+    pub(super) fn check_paused_route(&mut self, now: std::time::Instant) {
+        if let Some(route) = &mut self.summary_route
+            && route.check_at.is_some_and(|at| at <= now)
+        {
+            route.check_at = None;
+            self.watch_paused_route(!self.chat.status().stuck.is_empty());
+        }
+    }
+
     pub(super) fn engine_control(&mut self, request: EngineRequest) -> Value {
         let Some(file) = self.settings.engine_file.clone() else {
             return error(
@@ -243,12 +306,8 @@ impl Brain {
             if let Err(e) = apply_reactions(&mut choice, *reactions) {
                 return e;
             }
-            let previous = self.summary_route.as_ref().map(|pick| pick());
             if let Err(e) = crate::engine::save(&file, &choice) {
                 return error("write_failed", format!("{}: {e}", file.display()));
-            }
-            if previous != self.summary_route.as_ref().map(|pick| pick()) {
-                self.chat.compactor_changed();
             }
             (self.log)(&format!(
                 "engine set: {}",
@@ -265,6 +324,7 @@ impl Brain {
                 probe.push(h);
             }
         }
+        self.refresh_summary_route();
         self.engine_answer(&choice, &probe, &direct, harnesses)
     }
 
