@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   carryAllowances,
+  changedFilesFromEnv,
   filterBaselineForFiles,
   findDesignTokenViolationsAsync,
   findTokenOnlyViolations,
@@ -388,5 +389,29 @@ describe("design token --fix", () => {
     // Scoped scan of a clean TS file returns zero findings without touching base-red CSS sheets.
     const violations = await findDesignTokenViolationsAsync(scoped);
     expect(violations).toEqual([]);
+  });
+
+  test("CMUX_WEB_LINT_CHANGED_FILES scopes PR runs and falls back on global inputs", async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "design-tokens-changed-"));
+    try {
+      const listTs = join(dir, "ts.txt");
+      writeFileSync(listTs, "webviews/src/agent-session/acpmux/streamReveal.ts\nREADME.md\n");
+      const scoped = changedFilesFromEnv(listTs);
+      expect(scoped).toHaveLength(1);
+      expect(scoped![0]).toEndWith("src/agent-session/acpmux/streamReveal.ts");
+
+      const listGlobal = join(dir, "global.txt");
+      writeFileSync(listGlobal, "webviews/scripts/design-tokens-baseline.jsonl\n");
+      expect(changedFilesFromEnv(listGlobal)).toBeUndefined();
+
+      const listSchema = join(dir, "schema.txt");
+      writeFileSync(listSchema, "schemas/motion-scale/motion-scale.json\n");
+      expect(changedFilesFromEnv(listSchema)).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

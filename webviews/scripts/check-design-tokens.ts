@@ -1092,6 +1092,46 @@ function resolveScopedFile(raw: string): string | undefined {
   return undefined;
 }
 
+const GLOBAL_CHANGED_INPUTS = new Set([
+  "schemas/motion-scale/motion-scale.json",
+  "webviews/scripts/check-design-tokens.ts",
+  "webviews/scripts/design-token-values.ts",
+  "webviews/scripts/design-tokens-baseline.jsonl",
+  "webviews/scripts/check-glass-never-opaque.ts",
+  "webviews/scripts/check-icon-scale.ts",
+  "webviews/scripts/oxcAst.ts",
+  "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/src/pages/shared/desktop.css",
+]);
+const CSS_CUSTOM_PROP_DEF = /(?:^|[;{}\n])\s*--[\w-]+\s*:/;
+
+/**
+ * Under the fast gates (`CMUX_WEB_LINT_CHANGED_FILES`, matching `check-stable-ref-reads.mjs`),
+ * scope PR checks to the changed files so untouched base-red sheets do not trigger false failures
+ * or a full base re-run. Falls back to full scan (`undefined`) if any checker/baseline/schema/token
+ * definition file changed.
+ */
+export function changedFilesFromEnv(listPath: string | undefined): string[] | undefined {
+  if (!listPath || !existsSync(listPath)) return undefined;
+  const repoPaths = readFileSync(listPath, "utf8")
+    .split("\n")
+    .map((line) => line.trim().replaceAll("\\", "/"))
+    .filter(Boolean);
+  if (repoPaths.some((file) => GLOBAL_CHANGED_INPUTS.has(file))) return undefined;
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const rel of repoPaths) {
+    if (!rel.startsWith("webviews/")) continue;
+    const abs = resolveScopedFile(rel.slice("webviews/".length));
+    if (!abs || seen.has(abs)) continue;
+    // A CSS sheet that defines custom properties can change cross-sheet token-copy or glass resolution.
+    if (abs.endsWith(".css") && CSS_CUSTOM_PROP_DEF.test(readFileSync(abs, "utf8"))) return undefined;
+    seen.add(abs);
+    resolved.push(abs);
+  }
+  return resolved;
+}
+
 /** Parse `--files <path...>` or `--files=a,b` from CLI args; returns undefined when not in scoped mode. */
 export function parseScopedFiles(argv: readonly string[]): string[] | undefined {
   const raw: string[] = [];
@@ -1726,9 +1766,11 @@ if (
   fixAll();
 } else if (import.meta.main) {
   const cliArgs = process.argv.slice(2);
-  const scopedFiles = parseScopedFiles(cliArgs);
+  const explicitScoped = parseScopedFiles(cliArgs);
   const updateBaseline = cliArgs.includes("--update-baseline");
-  if (scopedFiles !== undefined && updateBaseline) {
+  const scopedFiles =
+    explicitScoped ?? (updateBaseline ? undefined : changedFilesFromEnv(process.env.CMUX_WEB_LINT_CHANGED_FILES));
+  if (explicitScoped !== undefined && updateBaseline) {
     console.error("Cannot combine --files with --update-baseline; update baselines on the full tree.");
     process.exitCode = 1;
   } else {
