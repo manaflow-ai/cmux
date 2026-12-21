@@ -656,7 +656,8 @@ cmux-vnc = { path = "crates/cmux-vnc" }
 cmux-computer-use = { path = "crates/cmux-computer-use", default-features = false }
 anyhow = "1"
 async-trait = "0.1"
-axum = { version = "0.8", features = ["ws", "macros"] }
+# `ws` is opt-in per crate (cmux-relay, cmux-remote); `macros` and `form` are unused.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "original-uri", "query", "tokio", "tower-log", "tracing"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 indexmap = "2"
@@ -667,7 +668,8 @@ toml_edit = "0.22"
 portable-pty = "0.9"
 crossterm = "0.29"
 crossbeam-channel = "0.5"
-ratatui = "0.30"
+# Drop default `macros` (ratatui-macros) and `all-widgets` (widget-calendar -> time/time-macros).
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 # ratatui-core 0.1 adds one cell for each halfwidth katakana sound mark
 # (U+FF9E, U+FF9F) because unicode-width gave them 0; unicode-width 0.2.3
 # gives them 1 itself, so with 0.2.3 each mark takes 2 cells in every layout
@@ -1022,9 +1024,6 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."autocfg"]
-opt-level = 0
-
-[profile.dev.package."axum-macros"]
 opt-level = 0
 
 [profile.dev.package."basic-toml"]
