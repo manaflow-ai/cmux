@@ -2832,6 +2832,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CCmuxAppFFI",
                 "CmuxNextActions",
                 "CmuxNextCompat",
+                "CmuxNextControl",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
                 "CmuxNextPages",
@@ -2840,6 +2841,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextSignposts",
                 "CmuxNextWakeups",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
+                .product(name: "CmuxMetalListCore", package: "CmuxMetalList"),
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
             ],
             resources: [
@@ -3512,6 +3514,8 @@ let package = !targetsLinux ? Package(
         .package(path: "../../Shared/CmuxRemoteLayerKit"),
         // The visible-rows contract: each list's work meter, and the test helper (Leo 2026-11-18, ask-1105ee4cc6).
         .package(path: "../../Shared/CmuxVisibleRows"),
+        // The list bench's fixtures, update script and record, shared with the iPhone and the Metal list (metal-sidebar).
+        .package(path: "../../Shared/CmuxMetalList"),
         // Crash reports: the shared scrubber and the Sentry SDK at the same cap as the shared package.
         // The dynamic SDK (Sentry-Dynamic): see CmuxSentryTelemetry's Package.swift (personality routines).
         .package(path: "../../Shared/CmuxSentryTelemetry"),
