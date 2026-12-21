@@ -68,6 +68,35 @@ final class InlineTaskComposerUITests: XCTestCase {
         }
     }
 
+    /// The composer and the compose button sit over the whole list. At rest neither takes the
+    /// accessibility hit test for the rows under them (VoiceOver touches a row, `isHittable`); open,
+    /// the compose button that stepped aside is out of accessibility. A `.accessibilityHidden(false)`
+    /// on the full-screen compose host took every hit test over the list (ConnectMacStepsUITests).
+    @MainActor
+    func testRowsUnderTheComposerStayReachableAndTheSteppedAsideButtonIsHidden() {
+        let app = launch()
+        XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30), "the inline composer\n\(app.debugDescription)")
+        let row = app.buttons["workspace.row.ws-cmux"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "a workspace row\n\(app.debugDescription)")
+        settle()
+        XCTAssertTrue(row.isHittable, "the row under the composer's overlay answers accessibility\n\(app.debugDescription)")
+        let newWorkspace = app.buttons["workspaces.new"]
+        XCTAssertTrue(newWorkspace.isHittable, "the compose button at rest")
+
+        tapCapsule(app)
+        let send = app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "the open composer's send\n\(app.debugDescription)")
+        settle()
+        XCTAssertFalse(newWorkspace.exists, "the compose button stepped aside is out of accessibility\n\(app.debugDescription)")
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(waitGone(send), "the composer closed")
+        XCTAssertTrue(newWorkspace.waitForExistence(timeout: 5), "the compose button is back in accessibility")
+        settle()
+        XCTAssertTrue(row.isHittable, "the row answers accessibility again after the composer closed")
+        app.terminate()
+    }
+
     /// The Mac refuses the start: the draft comes back in the composer with the Mac's words.
     @MainActor
     func testARefusedStartKeepsTheDraftAndSaysWhy() {

@@ -1543,7 +1543,8 @@ public struct WorkspacesList: View {
     /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
     /// the target Mac, and the other ways to start in its panel, drawn from `model` (a snapshot of
     /// `composeModel()`, `WorkspaceComposeHost`). `presented` tells the snapshot the panel opened or closed.
-    func composeButton(_ model: WorkspaceComposeModel, presented: @escaping (Bool) -> Void) -> some View {
+    func composeButton(_ model: WorkspaceComposeModel, steppedAside: Bool = false,
+                       presented: @escaping (Bool) -> Void) -> some View {
         let target = model.target
         return WorkspaceComposeButton(
             creator: creator, target: target, showsMacPicker: model.showsMacPicker, sameNames: model.sameNames,
@@ -1554,7 +1555,8 @@ public struct WorkspacesList: View {
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
             browsesFolders: model.browsesFolders,
             unavailable: { newWorkspaceUnavailable() },
-            presented: presented
+            presented: presented,
+            steppedAside: steppedAside
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
