@@ -132,7 +132,15 @@ impl MeshControlFrom {
     /// that lists `move` itself, never by the lifecycle default or `read`, and only through
     /// `sameUser`: a chat moves between the person's own machines alone (`hub/transfer_pull.rs`). It also
     /// needs the sender's hub-stamped daemon id, which the target dials back for the pages.
+    ///
+    /// A sender the hub stamped as a Cloud machine is refused every op but a move, by any entry.
     pub fn allows(&self, from: &crate::mesh::Sender, own_user: Option<&str>, op: &str) -> bool {
+        // A Cloud machine's sender (hub-stamped `cloudMachine`) gets no lifecycle op and no read
+        // here, whatever this entry lists and whoever it names: only a chat move, by the grant
+        // below. Denied first, so a new op is refused for it until it is named here.
+        if from.cloud_machine && !matches!(op, MOVE_OP | MOVE_OUT_OP | MOVE_FORGET_OP) {
+            return false;
+        }
         let granted = match op {
             "start" | "resume" | "stop" => self.ops.iter().any(|allowed| allowed == op),
             "read" => self
