@@ -109,14 +109,24 @@ cmux_next_cas_settings() {
     'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))' \
     CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
     CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES
-  local maps=() p
-  if [[ -n "$repo" ]]; then
-    p="${repo%/}"
-    case "$p" in *[[:space:]]*) ;; /?*) maps+=("$p=/^repo") ;; esac
+  # Match scripts/ci/fleet-compilation-cache.sh: emit *_OTHER_PREFIX_MAPPINGS
+  # only on Xcode >= 27 (or when version.plist cannot be read), since Xcode 26.6
+  # fails appintentsmetadataprocessor when source roots are remapped.
+  local xcode_major="" dev_dir="${DEVELOPER_DIR:-}"
+  [[ -n "$dev_dir" ]] || dev_dir="$(xcode-select -p 2>/dev/null || true)"
+  if [[ -n "$dev_dir" && -f "$dev_dir/../version.plist" ]]; then
+    xcode_major="$(sed -n '/<key>CFBundleShortVersionString<\/key>/{n;s/.*<string>\([0-9][0-9]*\).*/\1/p;}' "$dev_dir/../version.plist" | head -n 1)"
   fi
-  if [[ -n "$dd" ]]; then
-    p="${dd%/}"
-    case "$p" in *[[:space:]]*) ;; /?*) maps+=("$p=/^dd") ;; esac
+  local maps=() p
+  if [[ -z "$xcode_major" ]] || (( xcode_major >= 27 )); then
+    if [[ -n "$repo" ]]; then
+      p="${repo%/}"
+      case "$p" in *[[:space:]]*) ;; /?*) maps+=("$p=/^repo") ;; esac
+    fi
+    if [[ -n "$dd" ]]; then
+      p="${dd%/}"
+      case "$p" in *[[:space:]]*) ;; /?*) maps+=("$p=/^dd") ;; esac
+    fi
   fi
   if (( ${#maps[@]} > 0 )); then
     printf '%s\n' \

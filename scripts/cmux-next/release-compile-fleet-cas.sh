@@ -159,11 +159,22 @@ if (( use_cache )); then
   # Match scripts/ci/fleet-compilation-cache.sh: prefix-map checkout and DerivedData to
   # /^repo and /^dd so keys are path-portable across checkouts and reusable across channels,
   # and disable Swift batch mode when caching is enabled (Xcode 27.2 replayCachedDiagnostics guard).
+  # Match scripts/ci/fleet-compilation-cache.sh: Xcode 26.6 does not unmap
+  # *_OTHER_PREFIX_MAPPINGS in appintentsmetadataprocessor; emit them only on
+  # Xcode >= 27 (or when version.plist cannot be read).
+  _xcode_major=""
+  _dev_dir="${DEVELOPER_DIR:-}"
+  [[ -n "$_dev_dir" ]] || _dev_dir="$(xcode-select -p 2>/dev/null || true)"
+  if [[ -n "$_dev_dir" && -f "$_dev_dir/../version.plist" ]]; then
+    _xcode_major="$(sed -n '/<key>CFBundleShortVersionString<\/key>/{n;s/.*<string>\([0-9][0-9]*\).*/\1/p;}' "$_dev_dir/../version.plist" | head -n 1)"
+  fi
   prefix_maps=()
-  for _pair in "${src%/}:/^repo" "${derived_data%/}:/^dd"; do
-    _p="${_pair%%:*}" _t="${_pair#*:}"
-    case "$_p" in *[[:space:]]*) ;; /?*) prefix_maps+=("$_p=$_t") ;; esac
-  done
+  if [[ -z "$_xcode_major" ]] || (( _xcode_major >= 27 )); then
+    for _pair in "${src%/}:/^repo" "${derived_data%/}:/^dd"; do
+      _p="${_pair%%:*}" _t="${_pair#*:}"
+      case "$_p" in *[[:space:]]*) ;; /?*) prefix_maps+=("$_p=$_t") ;; esac
+    done
+  fi
   other_prefix_lines=()
   if (( ${#prefix_maps[@]} > 0 )); then
     other_prefix_lines=(
