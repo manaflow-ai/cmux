@@ -88,6 +88,23 @@ public enum ComposerBarGeometry {
         return restInset + (keyboardInset - restInset) * p
     }
 
+    /// The sides of the row that lie along iPhone Duo's vertical bar (the side rail with the
+    /// status, Back and the tab bar). Messages on a Duo's cover display ends the field on the safe
+    /// area's edge beside that bar, with none of the 28 pt concentric padding: the bar's own
+    /// inset is the margin there (field 83.33 to 378.33 pt of 466, the bar's safe inset 87.67).
+    /// The "+" keeps its inset on the side away from the bar.
+    public struct BarSides: OptionSet, Equatable, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let left = BarSides(rawValue: 1)
+        public static let right = BarSides(rawValue: 2)
+    }
+
+    /// The field's trailing (right) inset: none beside the vertical bar.
+    public static func trailingInset(_ sideInset: CGFloat, barSides: BarSides) -> CGFloat {
+        barSides.contains(.right) ? 0 : sideInset
+    }
+
     /// Frames of the row's parts.
     public struct Layout: Equatable, Sendable {
         /// The "+" circle, in the row's coordinates.
@@ -104,14 +121,17 @@ public enum ComposerBarGeometry {
     ///   - oneLineHeight: the field's one-line height; the "+" and the send
     ///     capsule center on that last line.
     ///   - sideInset: the current side inset (see `sideInset`).
+    ///   - edges: which of the row's sides lie along iPhone Duo's vertical bar
+    ///     (`barSides`): that side takes no inset.
     ///   - scale: the display scale. The "+" and the send capsule land on
     ///     whole pixels the way Messages' do.
-    public static func layout(width: CGFloat, fieldBottom: CGFloat, fieldHeight: CGFloat, oneLineHeight: CGFloat, sideInset: CGFloat, scale: CGFloat) -> Layout {
+    public static func layout(width: CGFloat, fieldBottom: CGFloat, fieldHeight: CGFloat, oneLineHeight: CGFloat, sideInset: CGFloat,
+                              barSides: BarSides = [], scale: CGFloat) -> Layout {
         let lineMidY = fieldBottom - oneLineHeight / 2
         let plusY = pixelCeil(lineMidY - plusDiameter / 2, scale: scale)
-        let plus = CGRect(x: sideInset, y: plusY, width: plusDiameter, height: plusDiameter)
+        let plus = CGRect(x: barSides.contains(.left) ? 0 : sideInset, y: plusY, width: plusDiameter, height: plusDiameter)
         let fieldX = plus.maxX + plusToFieldGap
-        let field = CGRect(x: fieldX, y: fieldBottom - fieldHeight, width: max(0, width - sideInset - fieldX), height: fieldHeight)
+        let field = CGRect(x: fieldX, y: fieldBottom - fieldHeight, width: max(0, width - trailingInset(sideInset, barSides: barSides) - fieldX), height: fieldHeight)
         let send = CGRect(
             x: field.width - sendTrailingInset - sendSize.width,
             y: pixelCeil(lineMidY - sendSize.height / 2, scale: scale) - field.minY,

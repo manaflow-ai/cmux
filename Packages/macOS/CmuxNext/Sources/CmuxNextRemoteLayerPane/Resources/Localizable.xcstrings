@@ -3280,6 +3280,270 @@
         }
       }
     },
+    "remoteLayer.blocked.notAllowedSource": {
+      "comment": "Title of a pane status card when Helpers: Allowed Sources requires Developer ID code. %@ is the helper name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "value": "%@ is blocked by helper trust settings",
+            "state": "translated"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "value": "حظرت إعدادات الثقة بالتطبيقات المساعدة تشغيل %@",
+            "state": "translated"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "value": "Postavke povjerenja za pomoćne aplikacije blokiraju %@",
+            "state": "translated"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "value": "%@ er blokeret af tillidsindstillingerne for hjælpeprogrammer",
+            "state": "translated"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "value": "Die Vertrauenseinstellungen für Hilfsprogramme blockieren %@",
+            "state": "translated"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "value": "Los ajustes de confianza de las aplicaciones auxiliares bloquean %@",
+            "state": "translated"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "value": "Les réglages de confiance des applications auxiliaires bloquent %@",
+            "state": "translated"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "value": "Le impostazioni di attendibilità delle app ausiliarie bloccano %@",
+            "state": "translated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "value": "ヘルパーの信頼設定により %@ はブロックされました",
+            "state": "translated"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "value": "ការកំណត់ទំនុកចិត្តលើកម្មវិធីជំនួយបានរារាំង %@",
+            "state": "translated"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "value": "도우미 신뢰 설정에 따라 %@ 실행이 차단됨",
+            "state": "translated"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "value": "Tillitinnstillingene for hjelpeprogrammer blokkerer %@",
+            "state": "translated"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "value": "Ustawienia zaufania aplikacji pomocniczych blokują %@",
+            "state": "translated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "value": "Os ajustes de confiança dos apps auxiliares bloqueiam %@",
+            "state": "translated"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "value": "Настройки доверия к вспомогательным приложениям блокируют %@",
+            "state": "translated"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "value": "การตั้งค่าความเชื่อถือแอปตัวช่วยปิดกั้น %@",
+            "state": "translated"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "value": "Yardımcı uygulama güven ayarları %@ uygulamasını engelliyor",
+            "state": "translated"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "value": "Налаштування довіри до допоміжних програм блокують %@",
+            "state": "translated"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "value": "Cài đặt tin cậy ứng dụng trợ giúp đã chặn %@",
+            "state": "translated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "value": "辅助程序信任设置已阻止 %@",
+            "state": "translated"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "value": "輔助程式信任設定已阻擋 %@",
+            "state": "translated"
+          }
+        }
+      }
+    },
+    "remoteLayer.blocked.notAllowedSourceDetail": {
+      "comment": "Detail of a pane status card when Helpers: Allowed Sources requires Developer ID and sealed code.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "value": "Only sealed helpers signed with Developer ID can run.",
+            "state": "translated"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "value": "لا يمكن تشغيل سوى التطبيقات المساعدة المختومة والموقّعة باستخدام Developer ID.",
+            "state": "translated"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "value": "Mogu se pokrenuti samo zapečaćene pomoćne aplikacije potpisane certifikatom Developer ID.",
+            "state": "translated"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "value": "Kun forseglede hjælpeprogrammer signeret med Developer ID kan køre.",
+            "state": "translated"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "value": "Nur versiegelte, mit Developer ID signierte Hilfsprogramme können ausgeführt werden.",
+            "state": "translated"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "value": "Solo pueden ejecutarse aplicaciones auxiliares selladas y firmadas con Developer ID.",
+            "state": "translated"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "value": "Seules les applications auxiliaires scellées et signées avec Developer ID peuvent s’exécuter.",
+            "state": "translated"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "value": "Possono essere eseguite solo le app ausiliarie sigillate e firmate con Developer ID.",
+            "state": "translated"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "value": "Developer ID で署名され、封印されたヘルパーのみ実行できます。",
+            "state": "translated"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "value": "មានតែកម្មវិធីជំនួយដែលបានបិទត្រា និងចុះហត្ថលេខាដោយ Developer ID ប៉ុណ្ណោះដែលអាចដំណើរការ។",
+            "state": "translated"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "value": "Developer ID로 서명되고 봉인된 도우미만 실행할 수 있습니다.",
+            "state": "translated"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "value": "Bare forseglede hjelpeprogrammer signert med Developer ID kan kjøre.",
+            "state": "translated"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "value": "Można uruchamiać tylko zapieczętowane aplikacje pomocnicze podpisane certyfikatem Developer ID.",
+            "state": "translated"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "value": "Apenas apps auxiliares selados e assinados com Developer ID podem ser executados.",
+            "state": "translated"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "value": "Можно запускать только вспомогательные приложения с защищённым кодом и подписью Developer ID.",
+            "state": "translated"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "value": "เรียกใช้ได้เฉพาะแอปตัวช่วยที่ปิดผนึกและลงนามด้วย Developer ID เท่านั้น",
+            "state": "translated"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "value": "Yalnızca mühürlenmiş ve Developer ID ile imzalanmış yardımcı uygulamalar çalışabilir.",
+            "state": "translated"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "value": "Можна запускати лише допоміжні програми із захищеним кодом і підписом Developer ID.",
+            "state": "translated"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "value": "Chỉ có thể chạy ứng dụng trợ giúp đã niêm phong và ký bằng Developer ID.",
+            "state": "translated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "value": "只能运行已封印且使用 Developer ID 签名的辅助程序。",
+            "state": "translated"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "value": "只能執行已封印且使用 Developer ID 簽署的輔助程式。",
+            "state": "translated"
+          }
+        }
+      }
+    },
     "remoteLayer.blocked.showOnce": {
       "comment": "Button on that card: asks, on cmux's approval card, to show the helper for this one start.",
       "extractionState": "manual",
@@ -6969,6 +7233,137 @@
         }
       }
     },
+    "remoteLayer.openAtLaunch": {
+      "comment": "Helper pane menu. Start this helper in the background when cmux launches.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open at Launch"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح عند بدء التشغيل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otvori pri pokretanju"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn ved start"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Start öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir al iniciar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir au démarrage"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri all’avvio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起動時に開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បើកនៅពេលចាប់ផ្ដើម"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시작 시 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne ved oppstart"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz przy uruchomieniu"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir ao iniciar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открывать при запуске"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดเมื่อเริ่มต้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Başlangıçta aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відкривати під час запуску"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở khi khởi động"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动时打开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟動時打開"
+          }
+        }
+      }
+    },
     "remoteLayer.sample.name": {
       "extractionState": "manual",
       "localizations": {
@@ -7096,6 +7491,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "範例助手"
+          }
+        }
+      }
+    },
+    "remoteLayer.crash.legacyOneSurface": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this version of the helper shows one pane at a time"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يعرض هذا الإصدار من التطبيق المساعد جزءًا واحدًا في كل مرة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ova verzija pomoćne aplikacije prikazuje jedno okno odjednom"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "denne version af hjælpeappen viser én rude ad gangen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "diese Version der Hilfs-App zeigt jeweils nur einen Bereich"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "esta versión de la app auxiliar muestra un panel a la vez"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cette version de l’app d’assistance n’affiche qu’un panneau à la fois"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "questa versione dell’app di supporto mostra un pannello alla volta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このバージョンのヘルパーは一度に 1 つのペインしか表示できません"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កំណែនៃកម្មវិធីជំនួយនេះបង្ហាញផ្ទាំងមួយក្នុងមួយពេល"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 버전의 헬퍼는 한 번에 하나의 패널만 표시합니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "denne versjonen av hjelpeappen viser én rute om gangen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ta wersja aplikacji pomocniczej pokazuje jeden panel naraz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "esta versão do app auxiliar mostra um painel por vez"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "эта версия вспомогательного приложения показывает одну панель за раз"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แอปผู้ช่วยเวอร์ชันนี้แสดงได้ทีละหนึ่งบานหน้าต่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "yardımcı uygulamanın bu sürümü aynı anda tek bir bölme gösterir"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ця версія допоміжної програми показує одну панель за раз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "phiên bản này của ứng dụng trợ giúp chỉ hiển thị một ngăn mỗi lần"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此版本的辅助应用一次只能显示一个面板"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此版本的輔助 App 一次只能顯示一個面板"
           }
         }
       }

@@ -26,9 +26,9 @@ final class RemoteLayerPaneResizing {
 
     /// A new helper run: what its channel calls with each message, off the main thread, so a fence deadline sees an
     /// answer the main thread has not handled yet.
-    func started() -> @Sendable (RemoteLayerMessage) -> Void {
+    func started(answers: RemoteLayerFenceAnswers = RemoteLayerFenceAnswers()) -> @Sendable (RemoteLayerMessage) -> Void {
         end()
-        answers = RemoteLayerFenceAnswers()
+        self.answers = answers
         return answers.peek
     }
 

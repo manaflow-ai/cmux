@@ -36,7 +36,7 @@ struct RemoteLayerAccessMessagesTests {
     func oldHelloDecodes() throws {
         let line = ##"{"t":"hello","version":1,"geometry":{"width":1,"height":2,"screenX":3,"screenY":4,"scale":2},"##
             + ##""appearance":{"dark":true,"background":"#000000","foreground":"#ffffff","accent":"#0000ff"},"focused":false,"active":true}"##
-        let expected = M.Hello(geometry: Self.geometry, appearance: Self.appearance, focused: false, active: true)
+        let expected = M.Hello(version: 1, geometry: Self.geometry, appearance: Self.appearance, focused: false, active: true)
         #expect(try Self.feed(line) == [.hello(expected)])
         guard case .hello(let hello)? = try Self.feed(line).first else {
             Issue.record("not a hello")
@@ -75,7 +75,7 @@ struct RemoteLayerAccessMessagesTests {
         let line = ##"{"t":"hello","version":1,"geometry":{"width":1,"height":2,"screenX":3,"screenY":4,"scale":2},"##
             + ##""appearance":{"dark":true,"background":"#000000","foreground":"#ffffff","accent":"#0000ff"},"focused":false,"active":true,"##
             + ##""cmux":{"access":"control","cli":"/c","quota":9}}"##
-        let expected = M.Hello(geometry: Self.geometry, appearance: Self.appearance, focused: false, active: true,
+        let expected = M.Hello(version: 1, geometry: Self.geometry, appearance: Self.appearance, focused: false, active: true,
                                cmux: M.CmuxAccess(api: 1, access: .control, cli: "/c"))
         #expect(try Self.feed(line) == [.hello(expected)])
     }
