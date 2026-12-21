@@ -50,7 +50,9 @@ if [ ! -d "$module_dir" ] || ! grep -q CmuxMobileLinkFFILinuxTests "$kit_dir/Pac
   echo "build-linux-ffi.sh: library built and binding checked; the kit has no Linux FFI module or CmuxMobileLinkFFILinuxTests, so no Swift run"
   exit 0
 fi
-cp "$gen/CmuxMobileLinkFFIFFI.h" "$module_dir/CmuxMobileLinkFFIFFI.h"
+if ! cmp -s "$gen/CmuxMobileLinkFFIFFI.h" "$module_dir/CmuxMobileLinkFFIFFI.h" 2>/dev/null; then
+  cp "$gen/CmuxMobileLinkFFIFFI.h" "$module_dir/CmuxMobileLinkFFIFFI.h"
+fi
 # Only the archive in the search path: the linker must not pick the shared object.
 cp "$lib_out/libcmux_mobile_link_ffi.a" "$lib_only/"
 
@@ -59,6 +61,49 @@ if [ "${SKIP_TEST:-}" = 1 ]; then
   exit 0
 fi
 
+# SwiftPM bakes the absolute checkout path into .build/<triple>/debug/ModuleCache,
+# *.pch, debug.yaml, and build.db. Restoring a .build archive onto another checkout
+# path (e.g. a different elastic runner slot) fails Clang with:
+#   "PCH was compiled with module cache path .../w8/..., but the path is currently .../w19/..."
+# Similarly, a regenerated C header or upgraded Swift toolchain invalidates cached PCMs.
+# Purge only path/header/toolchain-bound outputs when any of those changed, keeping
+# checkouts, repositories, artifacts, and workspace-state.json warm.
+sanitize_swiftpm_build_dir() {
+  local build_dir="$kit_dir/.build"
+  local want_path header_sha swift_ver want_key recorded_key="" has_outputs=0 entry
+  want_path="$(cd "$kit_dir" && pwd -P)/.build"
+  if command -v sha256sum >/dev/null 2>&1; then
+    header_sha="$(sha256sum "$module_dir/CmuxMobileLinkFFIFFI.h" | awk '{print $1}')"
+  else
+    header_sha="$(shasum -a 256 "$module_dir/CmuxMobileLinkFFIFFI.h" | awk '{print $1}')"
+  fi
+  swift_ver="$(swift --version 2>&1 | head -n 1 || true)"
+  want_key="$want_path|$header_sha|$swift_ver"
+  if [ -d "$build_dir" ] && [ ! -L "$build_dir" ]; then
+    [ ! -f "$build_dir/.cmux-build-path" ] || recorded_key="$(cat "$build_dir/.cmux-build-path")"
+    for entry in "$build_dir"/* "$build_dir"/.[!.]*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      case "${entry##*/}" in
+        artifacts|checkouts|repositories|workspace-state.json|Package.resolved|app-ffi-linux|.cmux-build-path) ;;
+        *) has_outputs=1; break ;;
+      esac
+    done
+    if [ "$has_outputs" -eq 1 ] && [ "$recorded_key" != "$want_key" ]; then
+      echo "build-linux-ffi.sh: SwiftPM .build state changed (relocated checkout, header, or toolchain); purging path-bound outputs while keeping checkouts/repositories/artifacts"
+      for entry in "$build_dir"/* "$build_dir"/.[!.]*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        case "${entry##*/}" in
+          artifacts|checkouts|repositories|workspace-state.json|Package.resolved|app-ffi-linux) ;;
+          *) rm -rf -- "$entry" ;;
+        esac
+      done
+    fi
+  fi
+  mkdir -p "$build_dir"
+  printf '%s\n' "$want_key" > "$build_dir/.cmux-build-path"
+}
+
+sanitize_swiftpm_build_dir
 export CMUX_SWIFTPM_TARGET_LINUX=1 CMUX_MOBILE_LINK_FFI_LINUX=1
 
 # R2-restored SwiftPM .build caches from another elastic runner path embed the producer's absolute
