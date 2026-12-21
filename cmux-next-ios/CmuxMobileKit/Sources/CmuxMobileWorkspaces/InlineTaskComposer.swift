@@ -745,7 +745,6 @@ private struct InlineComposerDemoHooks: ViewModifier {
     }
 }
 #endif
-#endif
 
 /// The composer's place row: Equatable on what it is handed, so a letter typed (a run of the
 /// composer's body) never runs it; only its own reading of the creator does, through the
@@ -770,3 +769,4 @@ struct InlineComposerPlaceRow: View, Equatable {
         }
     }
 }
+#endif
