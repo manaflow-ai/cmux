@@ -58,7 +58,22 @@ Then `web/index.html`, `web/app.js` and `web/style.css`. The sample
 - Read and act through `await cmux.call(op, params)`. It resolves to the
   answer (`{value}` for a read) or throws an `Error` with `error.code`:
   `scope.missing` (not granted), `operation.unsupported`, `gesture.required`
-  (ops that move focus never run from a pane).
+  (ops that move focus never run from a pane). The pane does not define a
+  `cmux` global, so put this at the top of `app.js` first:
+
+  ```js
+  // The pane's bridge to cmux: ops go out under this page's own origin.
+  let cmuxCallId = 0;
+  const cmux = globalThis.cmux ?? {
+    async call(op, params = {}) {
+      const host = globalThis.webkit?.messageHandlers?.cmuxPage;
+      if (!host) throw Object.assign(new Error("page.unhosted"), { code: "page.unhosted" });
+      const reply = await host.postMessage({ t: "call", id: ++cmuxCallId, op: `${location.host}.${op}`, params });
+      if (reply.t === "ok") return { value: reply.value };
+      throw Object.assign(new Error(`${reply.code}: ${reply.message ?? ""}`), { code: reply.code });
+    },
+  };
+  ```
 - No event stream reaches a pane yet: read again on a timer (every few
   seconds) or on a button.
 - Every scope the page uses goes in the manifest with a reason the user
@@ -100,7 +115,7 @@ Once it shows as installed, open it beside the chat and keep building; each
 save reloads it:
 
 ```sh
-cmux app open local/standup-board
+cmux app open --app local/standup-board
 ```
 
 For a Chief or agent map, request `await cmux.call("agent_tree.list", {})` and

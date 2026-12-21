@@ -33,7 +33,8 @@ fn the_custom_pane_skill_ships_to_every_chief() {
         "compaction.slots",
         "optionalScopes",
         "cmux app store --app local/standup-board",
-        "cmux app open local/standup-board",
+        "cmux app open --app local/standup-board",
+        "messageHandlers?.cmuxPage",
         "Submit for Review",
     ] {
         assert!(text.contains(needle), "skill lacks {needle}");
