@@ -179,8 +179,8 @@ public actor AgentSessionAttachClient {
     /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
     /// is the acpmux run the app holds a key for, nil when it holds none.
     public struct PersonKey: Sendable, Equatable {
-        public var instance: String?; public var fullAccess: Bool
-        public init(instance: String?, fullAccess: Bool = false) { self.instance = instance; self.fullAccess = fullAccess }
+        public var instance: String?
+        public init(instance: String?) { self.instance = instance }
     }
 
     /// `surface`: the tab's surface id in the daemon's store.
@@ -382,7 +382,11 @@ public actor AgentSessionAttachClient {
             if claudeAuth == .own { params["claude_machine_login"] = true }
             if claudeAuth == .team { params["claude_team_route"] = true }
         }
-        let modes = Self.remoteStartModes(callerOwnsVM: callerOwnsVM, servesKeyedReason: servesKeyedReason, fullAccess: personKey?.fullAccess == true, permissionMode: permissionMode, startMode: startMode); if servesPermissionMode, let mode = modes.permission { params["permission_mode"] = mode }; if servesStartMode, let mode = modes.mode { params["mode"] = mode }
+        // The person's start mode, which the daemon reads only on their own Cloud VM (`agent-session-start-permission-mode-v1`).
+        if callerOwnsVM, servesPermissionMode, let mode = startPermissionMode(permissionMode) { params["permission_mode"] = mode }
+        // The mode pick goes only with the owner word: the daemon applies it on the caller's own
+        // Cloud VM and nowhere else.
+        if callerOwnsVM, servesVMKind, servesStartMode, let startMode, !startMode.isEmpty { params["mode"] = startMode }
         // The chat's hosted MCP servers, likewise only to the caller's own Cloud VM (an empty list: none).
         if callerOwnsVM, servesVMKind, servesHostedMcp, let hostedMcpServers { params["hosted_mcp_servers"] = hostedMcpServers }
         // The owner's model credential, only over the owner answer of the link to their own Cloud VM

@@ -115,7 +115,7 @@ import CmuxPagePushBound
     /// Captured Return requests not yet answered to the page, including admission races.
     var capturedQuestionKeyReplies: [String: CapturedQuestionKeyReply] = [:]
     /// The keyed restart the chat's machine offers, when it runs on another machine.
-    private(set) var remoteApprovals: AgentPaneRemoteApprovals?; public let remoteFullAccess = AgentPaneRemoteFullAccess()
+    private(set) var remoteApprovals: AgentPaneRemoteApprovals?
     /// The canonical host key of the current remote chat, when its tab record supplied one.
     private(set) var remoteHostID: String?
     /// The current connection is a chat on another machine (``RemoteAcpmuxWire``): its folders are
@@ -130,7 +130,7 @@ import CmuxPagePushBound
     /// Cloud repository actions use the current machine/attachment daemon frame connection.
     public var cloudRepository: (@Sendable (String, [String: any Sendable], Duration?) async throws -> Data)?
     /// A `session/new` took the person's send gesture: the first `session/prompt` on that
-    /// connection goes with it within ``startCreditLifetime``. On another machine the start needs
+    /// connection goes with it within ``AgentPaneGestureCredit/startLifetime``. On another machine the start needs
     /// that gesture; on this Mac it needs none but carries one it finds.
     var startCredit = AgentPaneGestureCredit()
     /// Starts and opens of a chat here that may still replace an unstarted new chat: while any is
@@ -153,10 +153,11 @@ import CmuxPagePushBound
     /// chat tab reports no agent status (`AgentRoster/lastPromptBySurface` is for terminals), so a file's
     /// "Add to chat" reads this to find the chat a person messaged last (`ChatQuoteDelivery`).
     public internal(set) var lastPromptSentMs: UInt64?
-    /// How long a start's gesture waits for its first prompt (the start may take 75 s).
-    static let startCreditLifetime: TimeInterval = 120
-    /// Told when an allow went to another daemon run without the person's proof: that daemon holds no key of this app for that run, so it refuses the allow.
+    /// Told when an allow went to another daemon run without the person's proof: that daemon
+    /// holds no key of this app for that run, so it refuses the allow.
     public var onRemoteApprovalsOff: (@MainActor (AgentPaneRemoteApprovals?) -> Void)?
+    /// Told when a chat on an SSH machine asked for Full access that the person has not granted there.
+    public var onRemoteFullAccessNeeded: (@MainActor (AgentPaneRemoteApprovals) -> Void)?
     /// Told when a peer of this Mac's daemon did not count an allow signed by this Mac
     /// (peer-route approvals, ``AcpmuxMacApprover``): it has not enrolled this Mac, or the allow
     /// was not a one-time allow. nil: a later answer counted, and what was said no longer holds.
@@ -243,7 +244,6 @@ import CmuxPagePushBound
     /// Reconnects made for the person proof since one last proved; bounded so a daemon that can
     /// never take the key does not reconnect the pane forever.
     var personRecoveries = 0
-    static let personRecoveryReconnects = 3
     /// The recovery running for the current unproven connection.
     var personRecovery: Task<Void, Never>?
     /// `_acpmux/markUnread` on the host's socket (Mark as Unread, cx-ncc.78). Replaced in tests.
@@ -552,7 +552,7 @@ import CmuxPagePushBound
         if intent.method == "_acpmux/plan/build", !gestures.hasFreshAnswerGesture { return nil }
         // A prompt held for the trust answer after a new chat's start takes the start's credit; a Cloud start sent from a
         // folder pick's acceptance (#40957's too-big card) takes the pick's (``grantPicked(_:)`` spent the click). Tickets outlive both.
-        if !gestures.isAvailable, let fresh = intent.method == "session/prompt" ? startCredit.take(connection: current, now: gestures.uptime, lifetime: Self.startCreditLifetime)
+        if !gestures.isAvailable, let fresh = intent.method == "session/prompt" ? startCredit.take(connection: current, now: gestures.uptime, lifetime: AgentPaneGestureCredit.startLifetime)
             : intent.method == "cloud.startChat" ? pickCredit.take(connection: current, now: gestures.uptime, lifetime: AgentPaneUserGestures.lifetime) : nil,
             fresh || intent.method != "session/prompt" {
             return fresh ? gestures.reserve(connection: current, intent: intent, paid: true) : nil

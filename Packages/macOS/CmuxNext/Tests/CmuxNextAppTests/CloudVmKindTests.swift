@@ -69,32 +69,6 @@ struct CloudVmKindTests {
         #expect(DaemonCapability.agentSessionStartPermissionMode.rawValue == "agent-session-start-permission-mode-v1")
     }
 
-    /// SSH peers take an explicit mode only with both the keyed daemon run and this Mac's
-    /// separately authenticated per-machine grant. Key enrollment by itself keeps the asking
-    /// default, even when the page picked Bypass permissions.
-    @Test func aKeyedPeerSendsItsModeOnlyAfterTheFullAccessGrant() {
-        let ungranted = AgentSessionAttachClient.startParams(
-            cwd: "/work", harness: "claude", homeConfirmed: false,
-            personKey: .init(instance: "run-a", fullAccess: false),
-            servesKeyedReason: true, callerOwnsVM: false, servesVMKind: false,
-            servesPermissionMode: true, permissionMode: nil,
-            startMode: "bypassPermissions", servesStartMode: true)
-        #expect(ungranted["require_person_key"] as? Bool == true)
-        #expect(ungranted["permission_mode"] == nil)
-        #expect(ungranted["mode"] == nil)
-
-        let granted = AgentSessionAttachClient.startParams(
-            cwd: "/work", harness: "claude", homeConfirmed: false,
-            personKey: .init(instance: "run-a", fullAccess: true),
-            servesKeyedReason: true, callerOwnsVM: false, servesVMKind: false,
-            servesPermissionMode: true, permissionMode: nil,
-            startMode: "bypassPermissions", servesStartMode: true)
-        #expect(granted["require_person_key"] as? Bool == true)
-        #expect(granted["person_instance"] as? String == "run-a")
-        #expect(granted["permission_mode"] as? String == "fullAccess")
-        #expect(granted["mode"] as? String == "bypassPermissions")
-    }
-
     /// The person's mode pick goes only with the owner word, and only to a daemon that takes it: a
     /// teammate's or a team machine's start never names a mode (the daemon would ignore it anyway).
     @Test func aStartSendsTheModePickOnlyWithTheOwnerWord() {

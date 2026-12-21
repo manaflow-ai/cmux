@@ -76,6 +76,9 @@ extension AgentPaneTransport {
 /// (``recoverPersonProof``) and, once that lookup ends, the pane reconnects once and the new
 /// connection proves. No clock decides any of it.
 extension AgentPaneTransport {
+    /// Reconnects for the person proof before the pane gives up (``personRecoveries``).
+    static let personRecoveryReconnects = 3
+
     func personProofSettled(_ proven: Bool, connection: Int, reprove: Bool) {
         guard connection == current else { return }
         personRecovery?.cancel()

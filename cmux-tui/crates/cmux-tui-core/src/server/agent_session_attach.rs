@@ -52,6 +52,9 @@ mod inventory_socket;
 mod refusal;
 pub(crate) use refusal::Refusal;
 use refusal::Refused;
+#[path = "agent_session_settings.rs"]
+mod settings;
+use settings::{SetConfigParams, SetModeParams, SetModelParams, SetPolicyParams, setting};
 #[path = "agent_session_side.rs"]
 mod side;
 #[path = "agent_session_side_known.rs"]
@@ -594,6 +597,7 @@ enum AgentSessionCommand {
     SetModel(SetModelParams),
     SetMode(SetModeParams),
     SetConfig(SetConfigParams),
+    SetPolicy(SetPolicyParams),
     Login(LoginParams),
     Context(context::Params),
     QueueApprove(QueueDecisionParams),
@@ -629,6 +633,7 @@ impl AgentSessionCommand {
             "agent-session-set-model" => Self::SetModel(from_value(params).ok()?),
             "agent-session-set-mode" => Self::SetMode(from_value(params).ok()?),
             "agent-session-set-config" => Self::SetConfig(from_value(params).ok()?),
+            "agent-session-set-policy" => Self::SetPolicy(from_value(params).ok()?),
             "agent-session-login" => Self::Login(from_value(params).ok()?),
             "agent-session-context" => Self::Context(from_value(params).ok()?),
             "agent-session-queue-approve" => Self::QueueApprove(from_value(params).ok()?),
@@ -677,28 +682,6 @@ struct ViewParams {
     /// off.
     #[serde(default)]
     seen_seq: Option<u64>,
-}
-
-/// `agent-session-set-model`: the model the attached chat uses from its next turn.
-#[derive(Deserialize)]
-struct SetModelParams {
-    surface: SurfaceId,
-    model_id: String,
-}
-
-/// `agent-session-set-mode`: one of the modes the attached chat's agent reported.
-#[derive(Deserialize)]
-struct SetModeParams {
-    surface: SurfaceId,
-    mode_id: String,
-}
-
-/// `agent-session-set-config`: one value of a config option the attached chat's agent reported.
-#[derive(Deserialize)]
-struct SetConfigParams {
-    surface: SurfaceId,
-    config_id: String,
-    value: String,
 }
 
 /// `agent-session-btw`: the person's side question about the attached chat.
@@ -1454,6 +1437,7 @@ fn command_surface(command: &AgentSessionCommand) -> SurfaceId {
         AgentSessionCommand::SetModel(params) => params.surface,
         AgentSessionCommand::SetMode(params) => params.surface,
         AgentSessionCommand::SetConfig(params) => params.surface,
+        AgentSessionCommand::SetPolicy(params) => params.surface,
         AgentSessionCommand::Login(params) => params.surface,
         AgentSessionCommand::Context(params) => params.surface(),
         AgentSessionCommand::QueueApprove(params) | AgentSessionCommand::QueueDecline(params) => {
@@ -1736,6 +1720,7 @@ fn run_on_worker(
                 | AgentSessionCommand::SetModel(_)
                 | AgentSessionCommand::SetMode(_)
                 | AgentSessionCommand::SetConfig(_)
+                | AgentSessionCommand::SetPolicy(_)
                 | AgentSessionCommand::Login(_)
                 | AgentSessionCommand::Context(_)
                 | AgentSessionCommand::QueueApprove(_)
@@ -1757,6 +1742,7 @@ fn run_on_worker(
             AgentSessionCommand::SetModel(_)
                 | AgentSessionCommand::SetMode(_)
                 | AgentSessionCommand::SetConfig(_)
+                | AgentSessionCommand::SetPolicy(_)
                 | AgentSessionCommand::Login(_)
                 | AgentSessionCommand::Context(_)
                 | AgentSessionCommand::Btw(_)
@@ -1845,21 +1831,6 @@ fn run_on_worker(
         return refuse(writer, id, Refusal::Limit);
     }
     true
-}
-
-/// One setting (`session/set_model`, `session/set_mode` or `session/set_config_option`) on the
-/// attached session: `params` beside the pinned `sessionId`, sent only when its ids are `valid`.
-fn setting(
-    attachment: &Attachment,
-    valid: bool,
-    method: &str,
-    mut params: Value,
-) -> Result<Value, Refused> {
-    if !valid {
-        return Err(Refusal::BadRequest.into());
-    }
-    params.insert("sessionId", json!(attachment.session));
-    attachment.link.call(method, attachment.stamp(params), CALL_TIMEOUT).map_err(Refused::of_link)
 }
 
 /// Only content fields, never ACP routing or provenance. Preserve the ordered blocks verbatim.

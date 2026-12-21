@@ -66,6 +66,12 @@ public nonisolated final class AcpmuxSecretKey: @unchecked Sendable { // crash-a
         mac(domain: "acpmux-person-decision-v1", parts: [instance, session, permission, option, nonce])
     }
 
+    /// `personPolicy` of one chat's policy raise over acpmux's challenge (acpmux `policy_proof`,
+    /// `hub/person/policy_grant.rs`).
+    public func policyProof(instance: String, session: String, policy: String, nonce: String) -> String {
+        mac(domain: "acpmux-person-policy-v1", parts: [instance, session, policy, nonce])
+    }
+
     /// What a daemon run that holds this key answers to `_acpmux/person_holds` (acpmux `holds`).
     public func holdsProof(instance: String, nonce: String) -> String {
         mac(domain: "acpmux-person-holds-v1", parts: [instance, nonce])
@@ -215,6 +221,17 @@ public nonisolated final class AcpmuxRemotePersonKeys: Sendable {
             guard let current = entries[machine], current.instance == instance else { return false }
             entries[machine] = Entry(instance: current.instance, key: current.key, fullAccess: true)
             return true
+        }
+    }
+
+    /// The proof of a raise of `session` to `policy` over acpmux's challenge (`instance`,
+    /// `nonce`), only while the person granted Full access to that very daemon run: a challenge
+    /// from another run (a restart, another daemon that names this one) or before the grant gets
+    /// none, so this app never signs a raise the person did not consent to.
+    public func policyProof(machine: String, instance: String, session: String, policy: String, nonce: String) -> String? {
+        entries.withLock { entries in
+            guard let entry = entries[machine], entry.fullAccess, entry.instance == instance else { return nil }
+            return entry.key.policyProof(instance: instance, session: session, policy: policy, nonce: nonce)
         }
     }
 

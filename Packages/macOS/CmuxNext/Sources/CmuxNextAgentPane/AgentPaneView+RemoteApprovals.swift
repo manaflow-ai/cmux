@@ -20,18 +20,18 @@ extension AgentPaneView {
                             button: restart == nil ? nil : Self.remoteApprovalsRestart, action: restart)
     }
 
-    /// A remote SSH mode switch tried to widen an ungranted chat. The daemon remains in its
-    /// asking mode until the person authenticates locally and explicitly grants this machine.
+    /// A Full access pick in a chat on an SSH machine the person has not granted it: the chat
+    /// stays in Ask, and the notice offers the grant (local authentication on this Mac).
     func showRemoteFullAccessGrant(_ approvals: AgentPaneRemoteApprovals) {
-        guard remoteApprovalsNotice == nil || peerApprovalsReason != nil else { return }
+        guard remoteApprovalsNotice == nil || peerApprovalsReason != nil, let grant = approvals.grantFullAccess else { return }
         hideRemoteApprovalsOff()
         remoteApprovals = approvals
-        showApprovalsNotice(title: Self.remoteFullAccessTitle(approvals.label),
-                            detail: Self.remoteFullAccessDetail(approvals.label),
-                            button: approvals.grantFullAccess == nil ? nil : Self.remoteFullAccessGrant,
-                            action: approvals.grantFullAccess == nil ? nil : { [weak self] notice in
-            self?.grantRemoteFullAccess(notice)
-        })
+        showApprovalsNotice(title: AgentPaneRemoteApprovals.fullAccessTitle(approvals.label),
+                            detail: AgentPaneRemoteApprovals.fullAccessDetail(approvals.label),
+                            button: AgentPaneRemoteApprovals.fullAccessGrant) { [weak self] notice in
+            guard let self, self.remoteApprovalsNotice === notice else { return }
+            notice.runApprovalsAction(in: self) { await grant() ? nil : AgentPaneRemoteApprovals.fullAccessGrantFailed }
+        }
     }
 
     /// Peer-route approvals: a peer of this Mac's agent daemon did not count this Mac's allow.
@@ -114,53 +114,31 @@ extension AgentPaneView {
         guard let peer = named, let approver = model.transport.peerApprover, let enroll = approver.enroll,
               remoteApprovalsNotice === notice, let socket = model.transport.acpmuxSocket else { return }
         let daemon = approver.daemon(socket: socket)
-        notice.buttonEnabled = false
-        pushPaneNotices()
-        // task-owner: one enroll per click; the notice it updates belongs to this pane
-        Task { @MainActor [weak self, weak notice] in
-            let failure = await enroll(peer, daemon)
-            guard let self, let notice, self.remoteApprovalsNotice === notice else { return }
-            // Enrolled: the prompt is still open there, and Allow once now counts.
-            guard let failure else { return self.hideRemoteApprovalsOff() }
-            notice.buttonEnabled = true
-            notice.detail = Self.peerApprovalsEnrollFailed(peer, failure)
-            self.pushPaneNotices()
-        }
+        // Enrolled: the prompt is still open there, and Allow once now counts.
+        notice.runApprovalsAction(in: self) { await enroll(peer, daemon).map { Self.peerApprovalsEnrollFailed(peer, $0) } }
     }
 
     private func restartWithApprovals(_ notice: AgentPaneNotice) {
         guard let approvals = remoteApprovals, remoteApprovalsNotice === notice else { return }
-        notice.buttonEnabled = false
-        pushPaneNotices()
-        // task-owner: one keyed restart per click; the notice it updates belongs to this pane
-        Task { @MainActor [weak self, weak notice] in
-            let failure = await approvals.restart()
-            guard let self, let notice, self.remoteApprovalsNotice === notice else { return }
-            guard let failure else { return self.hideRemoteApprovalsOff() }
-            notice.buttonEnabled = true
-            notice.detail = Self.remoteApprovalsRestartFailed(approvals.label, failure)
-            self.pushPaneNotices()
-        }
+        notice.runApprovalsAction(in: self) { await approvals.restart().map { Self.remoteApprovalsRestartFailed(approvals.label, $0) } }
     }
+}
 
-    private func grantRemoteFullAccess(_ notice: AgentPaneNotice) {
-        guard let approvals = remoteApprovals, remoteApprovalsNotice === notice,
-              let grant = approvals.grantFullAccess else { return }
-        notice.buttonEnabled = false
-        pushPaneNotices()
-        // task-owner: one authenticated grant per click; the grant is bound to the daemon run
-        // by the app-side key store and never sent as a page capability.
-        // main-hop-allow: this bounded, user-clicked authentication result only updates this pane's notice.
-        Task { @MainActor [weak self, weak notice] in
-            let granted = await grant()
-            guard let self, let notice, self.remoteApprovalsNotice === notice else { return }
-            guard granted else {
-                notice.buttonEnabled = true
-                notice.detail = Self.remoteFullAccessGrantFailed
-                self.pushPaneNotices()
-                return
-            }
-            self.hideRemoteApprovalsOff()
+extension AgentPaneNotice {
+    /// One click of an approvals notice's button: the button is off while `work` runs; then, while
+    /// `view` still shows this notice, nil (done) hides it and a text turns the button back on
+    /// with that text as the reason.
+    func runApprovalsAction(in view: AgentPaneView, _ work: @escaping @MainActor () async -> String?) {
+        buttonEnabled = false
+        view.pushPaneNotices()
+        // task-owner: one action per click; the notice it updates belongs to this pane
+        Task { @MainActor [weak view, weak self] in
+            let failure = await work()
+            guard let view, let self, view.remoteApprovalsNotice === self else { return }
+            guard let failure else { return view.hideRemoteApprovalsOff() }
+            buttonEnabled = true
+            detail = failure
+            view.pushPaneNotices()
         }
     }
 }

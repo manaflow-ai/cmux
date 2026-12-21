@@ -4,6 +4,9 @@ import Foundation
 /// (``AgentPaneTransport/startCredit``, ``AgentPaneTransport/remoteTrustCredit``): the connection
 /// and the uptime it was given at. Spending it clears it.
 struct AgentPaneGestureCredit {
+    /// How long a start's gesture waits for its first prompt (the start may take 75 s).
+    static let startLifetime: TimeInterval = 120
+
     private var held: (connection: Int, at: TimeInterval)?
 
     mutating func give(connection: Int, at: TimeInterval) { held = (connection, at) }

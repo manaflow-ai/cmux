@@ -62,6 +62,8 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
         -> AgentTabRemoteStart.Started)?
 
     func handshake(sessionId: String?) async throws -> AgentPaneHandshake {
+        // An SSH machine's pane may offer Full access there, granted after local authentication.
+        let approvals = self.approvals?.offeringFullAccess { await LocalDeviceOwnerAuthenticator().authenticate(reason: $0) }
         var surface = surface
         var session = sessionId ?? self.session
         // The tab this run opened may have been provisional when this host was made: the store's
@@ -100,7 +102,9 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                         throw AgentSessionRemoteError(code: refusal.code, message: servesTrust ? refusal.userMessage : refusal.withoutTrust.userMessage, folder: refusal.folder, facts: refusal.pageFacts)
                     }
                     let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, endpoint: endpoint)
-                    return (AgentTabRemoteClient(client: client, mode: .attach), started.session, started.surface)
+                    // A machine the person granted Full access: the new chat is raised on its first attach.
+                    let fullAccess = approvals.flatMap { AgentRemoteFullAccessRaise(machine: $0.machineID, session: started.session) }
+                    return (AgentTabRemoteClient(client: client, mode: .attach, fullAccess: fullAccess), started.session, started.surface)
                 }, host: hostID, linksAlias: linksHost, trust: servesTrust ? ask : nil, ownerCloud: ownerCloud, cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
                 servesLogin: servesLogin, servesSide: servesSide, servesFork: servesFork, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
             }
