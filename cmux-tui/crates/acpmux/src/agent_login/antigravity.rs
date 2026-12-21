@@ -91,9 +91,9 @@ pub(super) fn suppress_browser_open(
         let existing = cmd
             .as_std()
             .get_envs()
-            .rev()
-            .find_map(|(k, v)| (k == "PATH").then(|| v.map(std::ffi::OsStr::to_os_string)))
-            .flatten()
+            .filter(|(k, _)| *k == "PATH")
+            .last()
+            .and_then(|(_, v)| v.map(std::ffi::OsStr::to_os_string))
             .or_else(|| std::env::var_os("PATH"));
         let mut paths = vec![dir];
         if let Some(existing) = existing {
