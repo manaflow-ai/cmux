@@ -44,6 +44,11 @@ crates=()
 if (( ${#crates[@]} )); then
   export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
   export CARGO_TARGET_DIR="${CMUX_CU_CARGO_TARGET_DIR:-$repo_root/.build/cmux-computer-use-target}"
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   (cd "$repo_root/cmux-tui" && cargo build --release --locked "${crates[@]}" --target aarch64-apple-darwin)
   engine="${engine:-$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcmux_computer_use_ffi.dylib}"
   screen_rules="${screen_rules:-$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcmux_rd_screen_ffi.dylib}"
