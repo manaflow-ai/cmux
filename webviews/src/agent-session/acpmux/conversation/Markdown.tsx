@@ -430,7 +430,7 @@ function Blocks({
 export type FreshTail = { steps: Reveal[]; text: string; now: number };
 
 /// The characters that can open or close inline Markdown (or break the line) in a fresh suffix.
-const FRESH_SYNTAX = /[*`_~[\]()$\\\n]/;
+const FRESH_SYNTAX = /[*`_~[\]()$\\\n<>]/;
 
 /// Whether plain text appended to `prefix` draws as `prefix`'s own drawing followed by that text:
 /// nothing in `prefix` is left open for the text to join (an unpaired `**`, `` ` ``, `$` or `[`, a
@@ -529,6 +529,8 @@ export type MarkdownProps = InlineOptions & {
   artifactRevision?: number;
   /** Epoch timestamp of the message, used to date bare UTC clock times. */
   messageAt?: number;
+  /** Whether a bare `#N` outside a transcript may fall back to `githubRepository` (default true). */
+  allowBareFallback?: boolean;
 };
 
 const EMPTY_KEYED_BLOCKS: readonly KeyedBlock[] = [];
@@ -548,6 +550,7 @@ export function Markdown({
   fresh,
   now = 0,
   githubRepository,
+  allowBareFallback,
   plainCode = false,
   artifactIdentity,
   artifactRevision,
@@ -628,6 +631,7 @@ export function Markdown({
     return {
       linkIcon,
       githubRepository,
+      ...(allowBareFallback === false ? { allowBareFallback } : {}),
       notes: { numbers, anchor: (id) => `${notePrefix}fn-${id}` },
       overBudget,
       ...(started ? { started } : {}),
@@ -640,6 +644,7 @@ export function Markdown({
       ...(claims?.length ? { claims } : {}),
     };
   }, [
+    allowBareFallback,
     commits,
     githubRepository,
     helpers,

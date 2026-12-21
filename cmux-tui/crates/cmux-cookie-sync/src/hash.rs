@@ -20,11 +20,13 @@ impl Fnv {
         }
     }
 
+    #[cfg(any(test, feature = "full"))]
     pub(crate) fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
 
     /// A length-prefixed field, so ("ab", "c") and ("a", "bc") differ.
+    #[cfg(any(test, feature = "full"))]
     pub(crate) fn field(&mut self, bytes: &[u8]) {
         self.u64(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         self.bytes(bytes);

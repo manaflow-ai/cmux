@@ -1,6 +1,5 @@
 import CmuxNextActions
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextSettings
 import Foundation
 

@@ -670,6 +670,7 @@ body {
   border-spacing: 0;
   border-top: var(--cmux-md-table-border);
   border-left: var(--cmux-md-table-border);
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
   white-space: normal;
 }
 

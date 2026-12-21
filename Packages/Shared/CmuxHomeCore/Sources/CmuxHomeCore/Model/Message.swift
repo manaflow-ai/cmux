@@ -276,6 +276,9 @@ public struct Message: Hashable, Sendable, Codable, Identifiable {
     public var replyTo: PartRef?
     /// The first message of the thread this message belongs to.
     public var threadRoot: MessageID?
+    /// True for an explicit wire thread root. Older replies may have
+    /// a display root inferred from their parent. Missing on old caches.
+    public var hasExplicitThreadRoot: Bool?
     /// A thread root's object (title, owner, resolution); nil for other messages.
     public var thread: ThreadInfo?
 

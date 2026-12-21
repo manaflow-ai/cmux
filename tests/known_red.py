@@ -21,11 +21,16 @@ import ast
 import datetime as _dt
 import functools
 import re
+import unicodedata
 import unittest
 from pathlib import Path
 
 ISSUE_URL = "https://github.com/manaflow-ai/cmux/issues/{n}"
 ISSUE_IN_REASON = re.compile(r"(?:github\.com/[^/\s]+/[^/\s]+/issues/\d+|#\d+)")
+_SKIP_IDENT_B = re.compile(rb"\bskip\b")
+_UNITTEST_IDENT_B = re.compile(rb"\bunittest\b")
+_SKIP_IDENT = re.compile(r"\bskip\b")
+_UNITTEST_IDENT = re.compile(r"\bunittest\b")
 
 
 def _today() -> _dt.date:
@@ -111,7 +116,19 @@ def audit(paths) -> list[str]:
     `path:line: skip reason not readable` of each whose reason is not worked out from the file (fails closed)."""
     found = []
     for path in paths:
-        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        raw = Path(path).read_bytes()
+        if b"@" not in raw:
+            continue
+        if not (_SKIP_IDENT_B.search(raw) and _UNITTEST_IDENT_B.search(raw)):
+            if raw.isascii():
+                continue
+            text = raw.decode("utf-8")
+            nfkc = unicodedata.normalize("NFKC", text)
+            if not (_SKIP_IDENT.search(nfkc) and _UNITTEST_IDENT.search(nfkc)):
+                continue
+        else:
+            text = raw.decode("utf-8")
+        tree = ast.parse(text)
         constants, bare = _constants(tree), _skip_names(tree)
         for node in ast.walk(tree):
             for dec in getattr(node, "decorator_list", []):

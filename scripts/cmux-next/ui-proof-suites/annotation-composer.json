@@ -24,7 +24,15 @@
       "webviews/src/agent-session/acpmux/Composer*.tsx",
       "webviews/src/agent-session/acpmux/composer/**",
       "webviews/src/agent-session/acpmux/composerModel.ts",
-      "webviews/src/agent-session/acpmux/QueuedImages.tsx"
+      "webviews/src/agent-session/acpmux/QueuedImages.tsx",
+      "webviews/src/agent-session/acpmux/annotations/**",
+      "webviews/src/agent-session/acpmux/Composer*",
+      "webviews/src/agent-session/acpmux/composer*",
+      "webviews/src/agent-session/acpmux/QueuedImages*",
+      "webviews/src/agent-session/acpmux/autosize/**",
+      "webviews/src/agent-session/acpmux/agentText.ts",
+      "webviews/src/agent-session/acpmux/unsentDraftThrottle.ts",
+      "webviews/src/agent-session/acpmux/unsentPrompts.ts"
     ],
     "symbols": [
       "AnnotationOverlay",
@@ -44,7 +52,10 @@
       "send dock",
       "queued images"
     ],
-    "routes": ["agent-chat", "diff"]
+    "routes": [
+      "agent-chat",
+      "diff"
+    ]
   },
   "fixture": {
     "id": "annotation-and-composer",
@@ -57,18 +68,121 @@
       "annotations": 3,
       "attachment_png": "${host_world:fixture_png}",
       "theme": "dark",
-      "viewport": {"width": 1280, "height": 800}
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
     }
   },
+  "web_shots": [
+    {
+      "name": "annotation-markers",
+      "label": "Annotation overlay markers",
+      "gallery": "annotations.overlay/markers",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "annotation-editor-new",
+      "label": "Annotation comment composer",
+      "gallery": "annotations.overlay/editor-new",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "viewer-send-dock",
+      "label": "Viewer send dock with queued annotation",
+      "gallery": "annotations.send-dock/single",
+      "theme": "dark",
+      "viewport": {
+        "width": 960,
+        "height": 640
+      },
+      "telemetry": true
+    },
+    {
+      "name": "composer-multiline-grow",
+      "label": "Multiline composer growth at transcript bottom",
+      "gallery": "agent-pane.transcript-composer-grow/bottom-five-lines",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    }
+  ],
   "steps": [
-    {"name": "Open new agent chat composer", "action": "palette.newAgentChat", "wait_ms": 500},
-    {"name": "Capture empty composer", "shot": "composer-empty", "keyframe": true},
-    {"name": "Attach deterministic fixture PNG", "action": "insertPhoto", "args": {"path": "${host_world:fixture_png}"}, "wait_ms": 400},
-    {"name": "Capture composer with attachment chip", "shot": "composer-attached", "keyframe": true},
-    {"name": "Wait for attachment Remove button", "look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "timeout": 10}},
-    {"name": "Remove attachment chip", "click": {"element": {"role": "AXButton", "labelContains": "Remove"}, "press": true}},
-    {"name": "Verify attachment chip removed", "look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "absent": true, "timeout": 5}},
-    {"name": "Capture composer after removal", "shot": "composer-removed", "keyframe": true}
+    {
+      "name": "Open new agent chat composer",
+      "action": "palette.newAgentChat",
+      "wait_ms": 500
+    },
+    {
+      "name": "Capture empty composer",
+      "shot": "composer-empty",
+      "keyframe": true
+    },
+    {
+      "name": "Attach deterministic fixture PNG",
+      "action": "insertPhoto",
+      "args": {
+        "path": "${host_world:fixture_png}"
+      },
+      "wait_ms": 400
+    },
+    {
+      "name": "Capture composer with attachment chip",
+      "shot": "composer-attached",
+      "keyframe": true
+    },
+    {
+      "name": "Wait for attachment Remove button",
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Remove"
+        },
+        "timeout": 10
+      }
+    },
+    {
+      "name": "Remove attachment chip",
+      "click": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Remove"
+        },
+        "press": true
+      }
+    },
+    {
+      "name": "Verify attachment chip removed",
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "Remove"
+        },
+        "absent": true,
+        "timeout": 5
+      }
+    },
+    {
+      "name": "Capture composer after removal",
+      "shot": "composer-removed",
+      "keyframe": true
+    }
   ],
   "assertions": [
     "zero_element_overlap",
@@ -76,6 +190,9 @@
     "click_readback_verified"
   ],
   "cleanup": [
-    {"name": "Close chat tab", "action": "closeTab"}
+    {
+      "name": "Close chat tab",
+      "action": "closeTab"
+    }
   ]
 }

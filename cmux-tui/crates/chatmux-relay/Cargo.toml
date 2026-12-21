@@ -7,9 +7,48 @@ license.workspace = true
 publish.workspace = true
 description = "chatmux machine relay: outbound pairing, trust, and heartbeat client (Rust port of the npm cmux-relay CLI)"
 
+[features]
+# Default enables the full machine relay daemon/CLI (HTTP/WebSocket client, preview
+# proxy, PTY sessions, filesystem watcher, pairing, and enrollment). Callers that only
+# need CLI parsing, error types, cute-code fingerprints, or vendored relay wire models
+# (`cli`, `error`, `fingerprint`, `relay_wire`) can opt out of `full` to avoid pulling
+# `reqwest`, `hyper`, `rustls`, `tokio`, `tokio-tungstenite`, `notify`, and `cmux-pty`.
+default = ["full"]
+full = [
+    "dep:anyhow",
+    "dep:async-trait",
+    "dep:base64",
+    "dep:bytes",
+    "dep:cmux-egress",
+    "dep:cmux-json",
+    "dep:cmux-pty",
+    "dep:cmux-unix-socket",
+    "dep:futures-util",
+    "dep:getrandom",
+    "dep:http",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:ignore",
+    "dep:libc",
+    "dep:notify",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:subtle",
+    "dep:time",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:tokio-util",
+    "dep:tungstenite",
+    "dep:url",
+    "dep:windows-sys",
+    "dep:x25519-dalek",
+]
+
 [[bin]]
 name = "chatmux-relay"
 path = "src/main.rs"
+required-features = ["full"]
 
 [lib]
 path = "src/lib.rs"
@@ -18,41 +57,41 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
-cmux-egress.workspace = true
-cmux-json.workspace = true
-anyhow.workspace = true
-async-trait.workspace = true
-base64.workspace = true
-bytes.workspace = true
-cmux-pty.workspace = true
-futures-util.workspace = true
-getrandom.workspace = true
-http.workspace = true
-http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
-ignore.workspace = true
-notify.workspace = true
-reqwest.workspace = true
-rustls.workspace = true
+cmux-egress = { workspace = true, optional = true }
+cmux-json = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+cmux-pty = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+getrandom = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
+ignore = { workspace = true, optional = true }
+notify = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-subtle.workspace = true
-time.workspace = true
-tokio.workspace = true
-tokio-tungstenite.workspace = true
-tokio-util.workspace = true
-tungstenite.workspace = true
-url.workspace = true
-x25519-dalek.workspace = true
+subtle = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"], optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+tokio-util = { version = "0.7", default-features = false, optional = true }
+tungstenite = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+x25519-dalek = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-cmux-unix-socket.workspace = true
-libc.workspace = true
+cmux-unix-socket = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.

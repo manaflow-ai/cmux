@@ -309,12 +309,32 @@ import json, sys
 s = (json.load(sys.stdin).get("workspace") or {}).get("schemes") or []
 print(next((n for n in ("cmux-next-exe", "CmuxNextAppExecutable-Package", "CmuxNextAppExecutable") if n in s), ""))')" || true
   [[ -n "$scheme" ]] || { tail -20 "$out/list.err" >&2; die "no scheme for the wrapper package"; }
+  local cas_settings=() _cas_s _cas_limit=10737418240 _cas_dir="$root/dd"
+  if [[ -f "$src/scripts/ci/fleet-compilation-cache.sh" ]]; then
+    while IFS= read -r _cas_s; do
+      [[ -n "$_cas_s" ]] || continue
+      cas_settings+=("$_cas_s")
+      case "$_cas_s" in COMPILATION_CACHE_CAS_PATH=*) _cas_dir="${_cas_s#*=}" ;; esac
+    done < <(CMUX_FLEET_CAS_REPO_ROOT="$src" CMUX_FLEET_CAS_DERIVED_DATA="$root/dd" bash "$src/scripts/ci/fleet-compilation-cache.sh" 2>/dev/null || true)
+    if [[ -f "$src/scripts/cmux-next/lib/compilation-cache.sh" ]]; then
+      # shellcheck disable=SC1091
+      _cas_limit="$(source "$src/scripts/cmux-next/lib/compilation-cache.sh"; cmux_next_cas_limit_bytes "$_cas_dir")"
+    fi
+    cas_settings=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_LIMIT_SIZE=$_cas_limit" ${cas_settings[@]+"${cas_settings[@]}"})
+  elif [[ -f "$src/scripts/cmux-next/lib/compilation-cache.sh" ]]; then
+    # shellcheck disable=SC1091
+    while IFS= read -r _cas_s; do
+      [[ -n "$_cas_s" ]] && cas_settings+=("$_cas_s")
+    done < <(source "$src/scripts/cmux-next/lib/compilation-cache.sh"; cmux_next_cas_settings "$root/dd" "$src")
+  else
+    cas_settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=10737418240)
+  fi
   xcb() {
     (cd "$root/app-exe" && xcodebuild -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=macOS' -derivedDataPath "$root/dd" \
       -skipPackagePluginValidation -skipMacroValidation -showBuildTimingSummary \
       ARCHS=arm64 ONLY_ACTIVE_ARCH=YES "DEAD_CODE_STRIPPING=$dead_strip" \
-      COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=10737418240 \
+      ${cas_settings[@]+"${cas_settings[@]}"} \
       COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
       "OTHER_SWIFT_FLAGS=\$(inherited)${defines:+ $defines}" ${settings[@]+"${settings[@]}"} \
       ${live_args[@]+"${live_args[@]}"} \

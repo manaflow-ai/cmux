@@ -8,6 +8,8 @@
 [step.swift-build-break-lint]
 job = "linux"
 timeout = 300
+# reads_diff = false: lints Packages/macOS/CmuxNext against the Packages tree, never the diff.
+reads_diff = false
 title = "Swift compile breaks a source read catches (merged tip)"
 about = "swift_build_break_lint.py over Packages/macOS/CmuxNext against an index of every package: a public declaration using an internally imported module's type, a nonisolated deinit under a main-actor base without one, a completion-less SDK call with an async overload in async code"
 inputs = [

@@ -4,7 +4,7 @@
 //! (a CI event is the Cloud Chief's webhook job); the owner lists,
 //! pauses, resumes and deletes them (Home's Chief settings).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

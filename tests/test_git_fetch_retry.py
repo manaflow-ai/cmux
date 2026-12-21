@@ -32,6 +32,13 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 WARM_STEP = "Checkout build ref (warm nightly-next builder)"
 
@@ -471,7 +478,7 @@ class StopOnRefusal(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_the_warm_fetch_and_submodule_update_are_bounded(self) -> None:
-        doc = yaml.safe_load(nightly_text())
+        doc = _safe_load_yaml(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         self.assertEqual(step["env"]["WORKFLOW_SHA"], "${{ github.sha }}")
@@ -498,7 +505,7 @@ class Workflow(unittest.TestCase):
     def test_the_retry_wrapper_runs_from_a_fresh_workspace(self) -> None:
         # Extract the helper-fetch lines and the retry function and run them where the workspace has no
         # script and the workflow commit is not local: the cp/curl fallbacks must not abort under set -e.
-        doc = yaml.safe_load(nightly_text())
+        doc = _safe_load_yaml(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         start = script.index('fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"')
@@ -541,7 +548,7 @@ class BackendDeploys(unittest.TestCase):
     JOBS = ("deploy-staging", "deploy-dashboard-staging", "deploy-development")
 
     def setUp(self) -> None:
-        self.doc = yaml.safe_load((ROOT / ".github/workflows/backend.yml").read_text())
+        self.doc = _safe_load_yaml((ROOT / ".github/workflows/backend.yml").read_text())
 
     def test_a_failed_blobless_checkout_is_finished_through_the_helper(self) -> None:
         for name in self.JOBS:

@@ -507,22 +507,42 @@ impl Hub {
     /// its end back to that prompt.
     /// The blocks of the prompt logged as `msg` (a `user_message`), rebuilt as `resend_of` does;
     /// None when it cannot be sent again whole (hidden context, an inbox digest, a part not kept).
+    #[cfg(test)]
     pub(in crate::hub) fn logged_prompt_blocks(
         &self,
         session: &Session,
         msg: &Value,
     ) -> Option<Vec<Value>> {
+        self.read_prompt_blocks(session, msg).ok().flatten()
+    }
+
+    // An intentionally omitted block needs the sender to resend. A
+    // failed journal read needs another read, never another execution.
+    pub(in crate::hub) fn read_prompt_blocks(
+        &self,
+        session: &Session,
+        msg: &Value,
+    ) -> Result<Option<Vec<Value>>, RpcError> {
         let kind = msg.pointer("/_meta/provenance/kind").and_then(Value::as_str);
         if msg.get("hiddenContext").is_some() || kind == Some(DIGEST_KIND) {
-            return None;
+            return Ok(None);
         }
+        let failure = std::cell::Cell::new(None);
         let image = |id: &str| {
-            let kept = self.prompt_image(&session.id, id).ok()?;
+            let kept = self
+                .prompt_image(&session.id, id)
+                .map_err(|error| {
+                    if error.code != -32002 {
+                        failure.set(Some(error));
+                    }
+                })
+                .ok()?;
             Some(
                 json!({"type": "image", "mimeType": kept.get("mimeType")?, "data": kept.get("data")?}),
             )
         };
-        prompt_blocks(msg, image)
+        let blocks = prompt_blocks(msg, image);
+        failure.into_inner().map_or(Ok(blocks), Err)
     }
 
     fn resend_of(&self, session: &Session, cut_turn: &str, prompt_id: &str) -> Option<Vec<Value>> {

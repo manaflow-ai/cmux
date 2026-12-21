@@ -35,9 +35,12 @@ interpolations are scanned.
 from __future__ import annotations
 
 import argparse
+import multiprocessing
+import os
 import re
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -341,12 +344,16 @@ def scan_source(text: str, path: str) -> List[Finding]:
     return [by_line[line] for line in sorted(by_line)]
 
 
+_ERRNO_ROOT = ""
+
+
 def tracked_swift_sources(root: Path) -> List[str]:
     listed = subprocess.run(
         ["git", "ls-files", "-z", "--", "*.swift"],
         cwd=root,
         capture_output=True,
         check=True,
+        timeout=60,
     ).stdout.decode("utf-8").split("\0")
     return sorted(path for path in listed if path)
 
@@ -355,18 +362,77 @@ def tracked_test_sources(root: Path) -> List[str]:
     return [path for path in tracked_swift_sources(root) if TEST_PATH.match(path)]
 
 
-def unscanned_test_sources(root: Path) -> List[str]:
-    """Swift files with tests in them that no root in TEST_ROOTS or NOT_SCANNED covers."""
-    unscanned = []
-    for path in tracked_swift_sources(root):
-        if TEST_PATH.match(path) or (EXCLUDED_PATH and EXCLUDED_PATH.match(path)):
-            continue
+def _unscanned_chunk(paths: List[str]) -> List[str]:
+    root_str = _ERRNO_ROOT
+    unscanned: List[str] = []
+    for path in paths:
         try:
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
         except OSError:
             continue
+        if b"Testing" not in raw_b and b"XCTest" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         if TEST_IMPORT.search(text):
             unscanned.append(path)
+    return unscanned
+
+
+def _scan_errno_chunk(paths: List[str]) -> Tuple[List[Finding], Optional[Tuple[str, str]]]:
+    root_str = _ERRNO_ROOT
+    findings: List[Finding] = []
+    for path in paths:
+        try:
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
+        except OSError as error:
+            return findings, (path, str(error))
+        if b"errno" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        findings.extend(scan_source(text, path))
+    return findings, None
+
+
+def unscanned_test_sources(root: Path, _all_swift: Optional[List[str]] = None) -> List[str]:
+    """Swift files with tests in them that no root in TEST_ROOTS or NOT_SCANNED covers."""
+    global _ERRNO_ROOT
+    sources = _all_swift if _all_swift is not None else tracked_swift_sources(root)
+    candidates = [
+        path for path in sources
+        if not TEST_PATH.match(path) and not (EXCLUDED_PATH and EXCLUDED_PATH.match(path))
+    ]
+    workers = min(os.cpu_count() or 1, 8)
+    _ERRNO_ROOT = str(root)
+    try:
+        if (
+            len(candidates) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_unscanned_chunk", None) is _unscanned_chunk
+        ):
+            chunk_size = max(64, (len(candidates) + workers * 4 - 1) // (workers * 4))
+            chunks = [candidates[i:i + chunk_size] for i in range(0, len(candidates), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_unscanned_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_unscanned_chunk(candidates)]
+        else:
+            parts = [_unscanned_chunk(candidates)]
+    finally:
+        _ERRNO_ROOT = ""
+    unscanned: List[str] = []
+    for part in parts:
+        unscanned.extend(part)
     return unscanned
 
 
@@ -386,8 +452,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    all_swift: Optional[List[str]] = None
     if not args.paths:
-        unscanned = unscanned_test_sources(root)
+        all_swift = tracked_swift_sources(root)
+        unscanned = unscanned_test_sources(root, _all_swift=all_swift)
         if unscanned:
             for path in unscanned:
                 print(f"{path}: Swift tests outside every scanned root", file=sys.stderr)
@@ -397,17 +465,39 @@ def main(argv: Optional[List[str]] = None) -> int:
                 file=sys.stderr,
             )
             return 1
-    paths = args.paths or tracked_test_sources(root)
+    paths = args.paths or [path for path in (all_swift if all_swift is not None else tracked_swift_sources(root)) if TEST_PATH.match(path)]
 
+    global _ERRNO_ROOT
     findings: List[Finding] = []
-    for path in paths:
-        try:
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
-        except OSError as error:
-            print(f"{path}: cannot read: {error}", file=sys.stderr)
+    workers = min(os.cpu_count() or 1, 8)
+    _ERRNO_ROOT = str(root)
+    try:
+        if (
+            len(paths) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_errno_chunk", None) is _scan_errno_chunk
+        ):
+            chunk_size = max(64, (len(paths) + workers * 4 - 1) // (workers * 4))
+            chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_errno_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_errno_chunk(paths)]
+        else:
+            parts = [_scan_errno_chunk(paths)]
+    finally:
+        _ERRNO_ROOT = ""
+    for part_findings, err in parts:
+        if err is not None:
+            err_path, err_msg = err
+            print(f"{err_path}: cannot read: {err_msg}", file=sys.stderr)
             return 2
-        if "errno" in text:
-            findings.extend(scan_source(text, path))
+        findings.extend(part_findings)
 
     if findings:
         for finding in findings:

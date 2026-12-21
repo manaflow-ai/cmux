@@ -5,6 +5,7 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import { appPopupHost } from "../shared/pagePopupHost";
 import { subscribePageStreams } from "../shared/pageStreams";
@@ -74,4 +75,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "feed") mountFeedPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "feed") {
+  void holdFirstPaint(mountFeedPage(root).start());
+}

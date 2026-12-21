@@ -960,8 +960,13 @@ test("InlineAddAccountDrawer renders inside .models-stack-children, does not aut
   expect(drawer).not.toBeNull();
   expect(codexStack().querySelector('[data-stack-add="codex"]')).toBeNull();
 
-  // Typing into the label input while chatgptDevice.phase === "connected" must NEVER trigger rename!
-  const labelInput = drawer.querySelector<HTMLInputElement>("input")!;
+  // Browser sign-in hides the optional Account label field; API key shows it and typing must NEVER trigger rename!
+  expect(drawer.querySelector(".models-inline-label-field")).toBeNull();
+  const apiKeyTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
+    btn.textContent?.includes("API key"),
+  )!;
+  await click(apiKeyTab);
+  const labelInput = drawer.querySelector<HTMLInputElement>(".models-inline-label-field input")!;
   await changeValue(labelInput, "W");
   await changeValue(labelInput, "Work");
   expect(page.provider.modelRuns).toEqual([]);

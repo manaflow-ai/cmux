@@ -112,12 +112,15 @@ function DaemonGateConnection({
   source,
   strings,
   restart,
+  onFirstScreen,
   children,
 }: {
   source: DaemonSource;
   strings: Strings;
   /** Restart cmux-tui (the app's own confirm), when the host can: the blocked state's action. */
   restart?: () => void;
+  /** Called once a visible non-connecting gate state (form, pairing, blocked) is shown. */
+  onFirstScreen?: () => void;
   children: (daemon: DaemonSocket, pages?: string, owner?: DaemonSocket) => ReactNode;
 }) {
   const { t, format } = strings;
@@ -312,6 +315,9 @@ function DaemonGateConnection({
   // Reconnecting the same endpoints keeps presentation and drafts mounted. A different owner
   // or daemon endpoint gets a new subtree, so its cached content can never carry across.
   const ready = phase.kind === "ready" ? phase : phase.kind === "connecting" ? phase.previous : undefined;
+  useEffect(() => {
+    if (!ready && phase.kind !== "connecting") onFirstScreen?.();
+  }, [ready, phase.kind, onFirstScreen]);
   if (ready) return <Fragment key={ready.endpoint}>{children(ready.daemon, ready.pages, ready.owner)}</Fragment>;
   if (phase.kind === "connecting") return <section className="hc-gate" aria-busy="true" />;
   return (

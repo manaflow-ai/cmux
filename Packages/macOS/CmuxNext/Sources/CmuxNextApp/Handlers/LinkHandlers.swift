@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAppInstallLink
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextMacScreen
 import Foundation
 
@@ -25,7 +26,7 @@ enum LinkHandlers {
             if let url = URL(string: trimmed), let draft = DeepLink.buildDraft(for: url, linkScheme: services.linkScheme) { // Fork and customize: a new chat, its ask unsent
                 return _ = registry.perform(DeepLink.buildChatAction, invocation: ActionInvocation(arguments: ["draft": .string(draft)], origin: .user))
             }
-            if let url = URL(string: trimmed), AppInstallLink.matches(url, linkScheme: services.linkScheme) { return AppInstallLink.open(trimmed, bundled: services.bundledCLI, window: services.windows.active?.window ?? services.keyWindowSource()) }
+            if let url = URL(string: trimmed), AppInstallLink.matches(url, linkScheme: services.linkScheme) { return AppInstallLink.open(trimmed, bundled: services.bundledCLI, window: services.windows.active?.window ?? services.keyWindowSource(), presentToast: { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }, askConsent: { await CmuxDialogCenter.shared.present(CmuxDialogSpec(title: $0, lines: $1, buttons: [.cancel($2), CmuxDialogButton(id: "install", title: $3, role: .default)], identifier: "AppInstallLink.consent"), in: $4.map { .window($0) } ?? .app).button == "install" }) }
             // A screen link (`cmux://mac-screen?device=&display=`, or `https://cmux.com/deeplink/screen?…`): that device's Screen Sharing tab.
             if let url = URL(string: trimmed), let record = MacScreenRecord(link: url, linkScheme: services.linkScheme) { return services.macScreenTabs.openAddress(record, in: nil, focus: !background) }
             if let url = URL(string: trimmed), let reference = DeepLink.agentReference(url, linkScheme: services.linkScheme) { // a footer's `cmux://agent?id=aid-…`
