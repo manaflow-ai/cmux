@@ -216,7 +216,8 @@ const isRunningTool = (tool: Tool) => tool.status === "pending" || tool.status =
 /// call). Comments and string literals are skipped so documentation like `// cu.click()` is never
 /// treated as a call.
 export function scriptCalls(source: string): string[] {
-  if (!source.includes("cmux") && !source.includes("cu")) return [];
+  // No call can match without one of the namespaces the pattern reads (`ip.` included: iPhone Use).
+  if (!source.includes("cmux") && !source.includes("cu") && !source.includes("ip")) return [];
   const names: string[] = [];
   const seen = new Set<string>();
   const slice = source.length > 256 << 10 ? source.slice(0, 256 << 10) : source;
