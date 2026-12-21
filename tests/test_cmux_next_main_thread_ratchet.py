@@ -394,5 +394,105 @@ class TreeRatchetTests(unittest.TestCase):
             self.assertTrue(row.path.startswith("Packages/macOS/CmuxNext/Sources/"), row.tsv())
 
 
+class FastScannerEquivalenceTests(unittest.TestCase):
+    def test_code_of_matches_char_scanner_on_tricky_swift_lines(self):
+        gr = ratchet.load_guardrails()
+        scope = gr.swift_scope
+
+        def ref_code_of(line: str) -> str:
+            if '"' not in line and "/" not in line:
+                return line
+            if scope.COMMENT_LINE.match(line):
+                return ""
+            out, in_string, i = [], False, 0
+            while i < len(line):
+                c = line[i]
+                if in_string:
+                    if c == "\\":
+                        i += 2
+                        continue
+                    if c == '"':
+                        in_string = False
+                        out.append(c)
+                    i += 1
+                    continue
+                if c == '"':
+                    in_string = True
+                    out.append(c)
+                elif line.startswith("//", i):
+                    break
+                else:
+                    out.append(c)
+                i += 1
+            return "".join(out)
+
+        samples = [
+            "",
+            "let x = 1 + 2",
+            "    // pure comment",
+            "    /* block comment",
+            "    * doc line",
+            "let ratio = a / b",
+            "let ratio = a / b // comment",
+            'let url = "https://example.com/a//b" // trailing',
+            'let escaped = "a\\"b\\\\" + "c" // end',
+            'let unclosed = "abc',
+            'let unclosed_bs = "abc\\',
+            'let tricky = "\\"',
+            'let closed_esc = "\\""',
+            'let closed_bs = "\\\\"',
+            'let multi = """hello // not comment""" // real comment',
+        ]
+        for line in samples:
+            with self.subTest(line=line):
+                self.assertEqual(scope.code_of(line), ref_code_of(line))
+
+    def test_full_tree_fast_path_matches_incremental_file_debt(self):
+        import re
+
+        gr = ratchet.load_guardrails()
+        src = (
+            "import Observation\n"
+            "@MainActor @Observable\n"
+            "final class S {\n"
+            "    var items: [String: Int] = [:]\n"
+            "    func drop(_ k: String) {\n"
+            "        items.removeValue(forKey: k)\n"
+            "        items.removeValue(forKey: k) // quiet-write-allow: intentional\n"
+            "    }\n"
+            "    func fmt() -> DateFormatter {\n"
+            "        DateFormatter()\n"
+            "    }\n"
+            "    func hop(_ xs: [Int]) {\n"
+            "        for _ in xs { Task { @MainActor in _ = 1 } }\n"
+            "    }\n"
+            "}\n"
+        )
+        lines = src.split("\n")
+        observed = gr.ObservedTypes(None, None, [src], complete=True)
+        types = gr.GenericTypes(None, None, [src])
+        fast_change = gr.FileChange("S.swift", lines, added=[], is_new=True,
+                                    head_types=types, base_types=types,
+                                    head_observed=observed, base_observed=observed)
+        fast_change.memo["_full_tree_file"] = True
+        fast_change.memo["_raw_text"] = src
+        slow_change = gr.FileChange("S.swift", lines,
+                                    added=[gr.Added("S.swift", i + 1, line) for i, line in enumerate(lines)],
+                                    is_new=True, head_types=types, base_types=types,
+                                    head_observed=observed, base_observed=observed)
+        rules = {r.id: r for r in gr.RULES}
+        for rule_id in ratchet.RULES:
+            rule = rules[rule_id]
+            fast_hits = [(h.path, h.number, h.text) for h in rule.find([fast_change], gr.collections.Counter())]
+            slow_hits = [(h.path, h.number, h.text) for h in rule.find([slow_change], gr.collections.Counter())]
+            self.assertEqual(fast_hits, slow_hits, rule_id)
+        # Also verify a pattern with \s+ (which could match across newlines in multiline mode) matches line-by-line.
+        pat = re.compile(r"\bfunc\s+\w+")
+        m = gr.Matcher(pat, None)
+        fast_ml = [(h.path, h.number, h.text) for h in gr.file_debt(fast_change, m)[0]]
+        slow_ml = [(h.path, h.number, h.text) for h in gr.file_debt(slow_change, m)[0]]
+        self.assertEqual(fast_ml, slow_ml)
+
+
 if __name__ == "__main__":
     unittest.main()
