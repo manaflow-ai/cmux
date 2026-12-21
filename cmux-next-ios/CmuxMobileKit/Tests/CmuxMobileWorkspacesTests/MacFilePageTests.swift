@@ -13,7 +13,7 @@ import WebKit
 /// nil)`): every picture, movie, style sheet and script beside it failed, a page over 24 MiB or
 /// not UTF-8 did not open, and a tab restored before its link was up showed a card.
 @MainActor
-@Suite(.serialized) struct MacFilePageTests {
+@Suite(.serialized, .timeLimit(.minutes(5))) struct MacFilePageTests {
     // MARK: Helpers
 
     /// A folder of the "Mac's" files for one test.
@@ -70,7 +70,12 @@ import WebKit
     static func loaded(_ web: WKWebView) async throws -> Loaded {
         let script = """
         const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-        for (let y = 0; y <= document.documentElement.scrollHeight; y += 400) { window.scrollTo(0, y); await sleep(30); }
+        // At most 120 steps and 30 s: a tall page is walked in bigger steps. An off-screen web view
+        // throttles its timers, so a walk of 400 px steps down a very tall page never ended (the
+        // 25 MiB corpus page held a slot for 10 hours, 2026-12-21).
+        const height = document.documentElement.scrollHeight, step = Math.max(400, Math.ceil(height / 120));
+        const walkEnd = Date.now() + 30000;
+        for (let y = 0; y <= height && Date.now() < walkEnd; y += step) { window.scrollTo(0, y); await sleep(30); }
         window.scrollTo(0, 0);
         const imgs = [...document.images];
         const done = (el, ok, bad) => new Promise(r => { el.addEventListener(ok, r, {once: true}); el.addEventListener(bad, r, {once: true}); setTimeout(r, 8000); });

@@ -45,10 +45,12 @@ import WebKit
                   let text = try? String(contentsOf: file, encoding: .utf8), text.contains("__ROOT__") else { continue }
             try text.replacingOccurrences(of: "__ROOT__", with: "/" + path).write(to: file, atomically: true, encoding: .utf8)
         }
-        var huge = Data("<!doctype html><html><head><title>huge</title></head><body>".utf8)
-        let line = Data(String(repeating: "<p>x</p>", count: 4096).utf8)
+        // 25 MiB on the wire, a small DOM: the padding is a comment. Millions of elements made the
+        // page's WebContent process 9 GB and its scroll walk endless, which proves nothing about streaming.
+        var huge = Data("<!doctype html><html><head><title>huge</title></head><body><p>huge</p><!--".utf8)
+        let line = Data(String(repeating: "padding ", count: 4096).utf8)
         while huge.count < 25 << 20 { huge.append(line) }
-        huge.append(Data(#"<img src="../assets/img/red.png"></body></html>"#.utf8))
+        huge.append(Data(#"--><img src="../assets/img/red.png"></body></html>"#.utf8))
         try FileManager.default.createDirectory(at: root.appending(path: "huge"), withIntermediateDirectories: true)
         try huge.write(to: root.appending(path: "huge/index.html"))
         var index = try JSONDecoder().decode(Index.self, from: Data(contentsOf: root.appending(path: "index.json")))
@@ -113,7 +115,7 @@ import WebKit
                 files)
     }
 
-    @Test func everyCorpusPageLoadsWhole() async throws {
+    @Test(.timeLimit(.minutes(30))) func everyCorpusPageLoadsWhole() async throws {
         let (root, index) = try Self.corpus()
         #expect(index.pages.count >= 21)
         var results: [Result] = []
