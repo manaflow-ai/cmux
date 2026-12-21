@@ -4,7 +4,7 @@
 //! the same summary tree, merged coarser (an eighth to a quarter of the
 //! budget, 16-32 KB at 128 KB), with every line still zoomable.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

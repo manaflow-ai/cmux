@@ -5,10 +5,53 @@
 // inside it is code, and "```x``` y" opens nothing.
 
 const OPENER = /^\s*(`{3,})([^\s`]*)[^`]*$/;
+const CLOSE_FALLBACK_CACHE = new Map<number, RegExp>();
+
+function isAsciiWs(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+}
+
+function closesBacktickFence(open: number, line: string): boolean {
+  const len = line.length;
+  let i = 0;
+  while (i < len) {
+    const c = line.charCodeAt(i);
+    if (c >= 128) {
+      let re = CLOSE_FALLBACK_CACHE.get(open);
+      if (!re) {
+        re = new RegExp("^\\s*`{" + open + ",}\\s*$");
+        CLOSE_FALLBACK_CACHE.set(open, re);
+      }
+      return re.test(line);
+    }
+    if (!isAsciiWs(c)) break;
+    i += 1;
+  }
+  const tickStart = i;
+  while (i < len && line.charCodeAt(i) === 96) i += 1;
+  if (i - tickStart < open) return false;
+  while (i < len) {
+    const c = line.charCodeAt(i);
+    if (c >= 128) {
+      let re = CLOSE_FALLBACK_CACHE.get(open);
+      if (!re) {
+        re = new RegExp("^\\s*`{" + open + ",}\\s*$");
+        CLOSE_FALLBACK_CACHE.set(open, re);
+      }
+      return re.test(line);
+    }
+    if (!isAsciiWs(c)) return false;
+    i += 1;
+  }
+  return true;
+}
 
 /** The fence after `line`: `open` is the length of the fence the line starts in (0 outside one),
  * and the result is the length of the fence it leaves open (0 outside one). */
 export function fenceStep(open: number, line: string): number {
-  if (open === 0) return OPENER.exec(line)?.[1]!.length ?? 0;
-  return new RegExp(`^\\s*\`{${open},}\\s*$`).test(line) ? 0 : open;
+  if (open === 0) {
+    if (line.indexOf("```") < 0) return 0;
+    return OPENER.exec(line)?.[1]!.length ?? 0;
+  }
+  return closesBacktickFence(open, line) ? 0 : open;
 }

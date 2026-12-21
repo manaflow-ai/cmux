@@ -30,3 +30,22 @@ fn a_nightly_owners_brain_gets_no_build_space() {
     let env = brain_environment(&config(), "c1", None, &|_| None);
     assert!(!env.contains_key("CMUX_BUILD_SPACE"));
 }
+
+#[test]
+fn named_chief_review_uses_the_owner_choices_and_never_the_launchers_profile() {
+    let model = "direct:morph-ultra/morph-kimik31";
+    let inherited = |key: &str| key.starts_with("OPTCHAT_").then(|| "unrelated".to_owned());
+    let absent = brain_environment(&config(), "c1", None, &inherited);
+    assert!(!absent.contains_key("OPTCHAT_MEMORY_REVIEW"));
+    assert!(!absent.contains_key("OPTCHAT_MEMORY_REVIEW_MODEL"));
+    let config: BrainsConfig = serde_json::from_value(serde_json::json!({
+        "home":"/h","executable":"/b","app":{
+            "memory_review":"0","memory_review_model":model,"compactor_model":"unrelated"
+        }
+    }))
+    .unwrap();
+    let env = brain_environment(&config, "c1", None, &inherited);
+    assert_eq!(env["OPTCHAT_MEMORY_REVIEW"], "0");
+    assert_eq!(env["OPTCHAT_MEMORY_REVIEW_MODEL"], model);
+    assert!(!env.contains_key("OPTCHAT_COMPACTOR_MODEL"));
+}

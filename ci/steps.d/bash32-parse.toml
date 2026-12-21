@@ -1,0 +1,35 @@
+# Full macOS /bin/bash 3.2.57 syntax parse check across every tracked shell script plus
+# the parser guard self-test (asserting no SKIP).
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/signing-keychain-macos.yml
+# (the bash32-syntax job) so the step-table linux job and land gates run it directly.
+[step.bash32-parse]
+job = "linux"
+# reads_diff = false: pure-tree --every GNU bash 3.2.57 syntax check across **/*.sh; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "Shell scripts: full GNU bash 3.2.57 parse check"
+about = "build pinned GNU bash 3.2.57, run check-bash32-parse.sh --every, and run tests/test_bash32_parse_guard.sh with no SKIP"
+inputs = [
+  "ci/steps.d/bash32-parse.toml",
+  "**/*.sh",
+  "scripts/ci/build-bash32.sh",
+  "scripts/ci/check-bash32-parse.sh",
+  "tests/test_bash32_parse_guard.sh",
+  ".github/workflows/signing-keychain-macos.yml",
+]
+run = '''
+set -euo pipefail
+out="$(mktemp -d)"
+cleanup() { rm -rf "$out"; }
+trap cleanup EXIT
+bash32_dir="${CI_TOOLS:-$out}/bash32-3.2.57"
+mkdir -p "$(dirname "$bash32_dir")"
+flock "${CI_TOOLS:-$out}/bash32.lock" ./scripts/ci/build-bash32.sh "$bash32_dir"
+export CMUX_PARSE_BASH="$bash32_dir/bin/bash"
+./scripts/ci/check-bash32-parse.sh --every
+"$CMUX_PARSE_BASH" tests/test_bash32_parse_guard.sh | tee "$out/guard.out"
+! grep -q "^SKIP" "$out/guard.out"
+'''

@@ -30,6 +30,7 @@ import Testing
             "InterestFeedContentSuggestions",
             "LiveCaption",
             "GlobalMediaControls",
+            "HardwareMediaKeyHandling",
             "BackgroundTracing",
         ] {
             #expect(disabledFeatures.contains(feature), "missing disabled feature: \(feature)")

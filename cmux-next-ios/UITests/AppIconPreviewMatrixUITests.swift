@@ -1,6 +1,6 @@
 import XCTest
 
-/// Settings > App Icon, every tile as drawn: each icon selected and not, light and dark, at every text
+/// Settings > Appearance > App Icon, every tile as drawn: each icon selected and not, light and dark, at every text
 /// size. Proof only, not in a flow (about 15 minutes): `appicon-matrix-<look>-<size>-<icon>-<state>`
 /// attachments, one per tile, plus the page (`appicon-matrix-<look>-<size>-page`).
 final class AppIconPreviewMatrixUITests: XCTestCase {
@@ -23,11 +23,11 @@ final class AppIconPreviewMatrixUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                     "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
-                                    "-cmuxMobile.settings.appearance", look, "-cmux-mobile-settings-page", "appIcon",
+                                    "-cmuxMobile.settings.appearance", look, "-cmux-mobile-settings-page", "appearance",
                                     "-UIPreferredContentSizeCategoryName", category]
             app.launch()
             app.passFirstRunSetup()
-            XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 60), "\(look) \(size): App Icon page")
+            XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 60), "\(look) \(size): Appearance page")
             pause(1)
             attach(app.screenshot(), "\(look)-\(size)-page")
             var unselected = Set<String>()

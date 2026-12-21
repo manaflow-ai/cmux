@@ -260,6 +260,11 @@ public final class LiveCoordinator {
     /// Each Mac's last agent catalog (its agents, models, effort levels, modes), so a new chat's
     /// picker shows the Mac's choices at once while the Mac is asked again (``newChatChoices``).
     @ObservationIgnored public var catalogCache: AgentCatalogCache? = .standard
+    /// Each Mac's New Agent Chat trio for the buttons that start one, seeded from ``catalogCache``
+    /// when the Mac's session is made, then from every catalog the Mac answers. Nil: kept nowhere (tests).
+    @ObservationIgnored public var newChatTrios: NewChatTrios? = .shared
+    /// Macs whose harness list is being read again after `_acpmux/harnesses_changed`.
+    @ObservationIgnored var trioReads: Set<String> = []
     /// Where each Mac's chat list is kept across relaunches (`AcpmuxHub+ListDisk.swift`): a launch
     /// follows the list from the last run's position instead of reading it whole. Nil: not kept.
     @ObservationIgnored public var chatListDisk: AcpmuxListDisk? = .standard
@@ -537,8 +542,11 @@ public final class LiveCoordinator {
         let startWith: @MainActor (Bool, AgentChatStart) async throws -> AppTabStartResult = { [weak self, weak owner] homeConfirmed, picks in
             guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
             let shown: AgentHarnessChoice? = made.source?.picker?.choices?.harness
+            // The composer's folder chip before the first message chose this folder: it wins over
+            // the tab's own (the Mac's folder chip on a new chat does the same).
             return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
-                                                        homeConfirmed: homeConfirmed, picks: picks, choice: shown)
+                                                        homeConfirmed: homeConfirmed, picks: picks, choice: shown,
+                                                        chosenFolder: made.source?.chosenFolder)
         }
         // The composer's picker before the first message: the Mac's own choices for the tab's agent.
         var choices: NewChatPicker.Read?
@@ -548,7 +556,7 @@ public final class LiveCoordinator {
                 return self.newChatChoices(macID: macID, folder: summary.cwd, harness: tabHarness)
             }
         }
-        let hooks = StartOnSendAgentSource.Hooks(
+        var hooks = StartOnSendAgentSource.Hooks(
             startWith: startWith,
             sessionSource: { [weak self, weak owner] session in
                 guard let self, let owner else { return nil }
@@ -574,6 +582,9 @@ public final class LiveCoordinator {
                 guard let owner else { return false }
                 return await owner.creation.appTabFolderMarkedUntrusted(cwd, tabID: tabID, macID: owner.macID)
             })
+        // `agent-session-start` takes any folder as its `cwd` (the daemon checks home and trust and
+        // asks through the chat), so the folder chip shows on every tab the phone starts.
+        hooks.choosesFolder = true
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
         let source = StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in
@@ -581,6 +592,25 @@ public final class LiveCoordinator {
         }, hooks: hooks)
         made.source = source
         return source
+    }
+
+    /// `_acpmux/harnesses_changed` from `macID`: its `newChatTrio` when the note has one (kept with the
+    /// Mac's catalog on disk too, for the next launch), else the harness list read again (its trio
+    /// goes through `trioRead`). One read per Mac at a time.
+    func harnessesChanged(_ params: JSONValue, macID: String, account: String) {
+        if let trio = AgentCatalog.newChatTrio(params["newChatTrio"]) {
+            newChatTrios?.note(trio: trio, mac: macID)
+            if var kept = catalogCache?.entry(account: account, mac: macID)?.catalog, kept.newChatTrio != trio {
+                kept.newChatTrio = trio
+                catalogCache?.save(kept, account: account, mac: macID)
+            }
+            return
+        }
+        guard trioReads.insert(macID).inserted, let owner = sessions[macID] else { return }
+        Task { @MainActor [weak self] in
+            defer { self?.trioReads.remove(macID) }
+            _ = try? await owner.creation.agentCatalog(on: macID, models: false)
+        }
     }
 
     /// No choices: the coordinator is gone.
@@ -1217,6 +1247,18 @@ public final class LiveCoordinator {
         session.creation.catalogRead = { [weak self] macID, catalog in
             self?.catalogCache?.save(catalog, account: account, mac: macID)
         }
+        session.creation.trioRead = { [weak self] macID, catalog in
+            self?.newChatTrios?.note(catalog, mac: macID)
+        }
+        if let kept = catalogCache?.entry(account: account, mac: macID) {
+            newChatTrios?.seed(kept.catalog, mac: macID)
+        }
+        // The person's trio changed on the Mac (a new chat, a new last pick): the note's own trio at
+        // once; a note without one (another harness change) reads the harness list again. A note
+        // never stands for the catalog: one with no `harnesses` empties nothing.
+        session.acpmux.onHarnessesChanged = { [weak self] params in
+            self?.harnessesChanged(params, macID: macID, account: account)
+        }
         session.creation.keptCatalog = { [weak self] macID in self?.catalogCache?.entry(account: account, mac: macID)?.catalog }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
@@ -1475,6 +1517,7 @@ public final class LiveCoordinator {
         transcriptCache = nil
         pageCache = nil
         catalogCache = nil
+        newChatTrios = nil
         chatListDisk = nil
         keptSessionIDs = [:]
         ChiefSources.shared.stop()

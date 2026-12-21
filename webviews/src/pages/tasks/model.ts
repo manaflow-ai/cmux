@@ -323,17 +323,54 @@ export function visibleTasks(mirror: Mirror, pending: readonly Intent[]): Task[]
       }
     }
   }
-  let order = [...tasks.values()].filter((task) => !task.archived && !task.deleted).sort(byOrder);
-  for (const move of moves) {
-    const moving = order.find((task) => task.id === move.task);
-    if (!moving) continue;
-    order = order.filter((task) => task.id !== move.task);
-    const after = move.after ? order.findIndex((task) => task.id === move.after) : -1;
-    const before = move.before ? order.findIndex((task) => task.id === move.before) : -1;
-    const at = after >= 0 ? after + 1 : before >= 0 ? before : order.length;
-    order.splice(at, 0, moving);
+  const order = [...tasks.values()].filter((task) => !task.archived && !task.deleted).sort(byOrder);
+  if (moves.length === 0 || order.length === 0) return order;
+  type Node = { task: Task; prev: Node | null; next: Node | null };
+  const byId = new Map<string, Node>();
+  let head: Node | null = null;
+  let tail: Node | null = null;
+  for (const task of order) {
+    const node: Node = { task, prev: tail, next: null };
+    if (tail) tail.next = node;
+    else head = node;
+    tail = node;
+    byId.set(task.id, node);
   }
-  return order;
+  for (const move of moves) {
+    const moving = byId.get(move.task);
+    if (!moving) continue;
+    // Unlink moving first so self-referential after/before targets behave like filtering it out.
+    if (moving.prev) moving.prev.next = moving.next;
+    else head = moving.next;
+    if (moving.next) moving.next.prev = moving.prev;
+    else tail = moving.prev;
+    moving.prev = null;
+    moving.next = null;
+
+    const afterNode = move.after && move.after !== move.task ? byId.get(move.after) : undefined;
+    const beforeNode = !afterNode && move.before && move.before !== move.task ? byId.get(move.before) : undefined;
+    if (afterNode) {
+      moving.prev = afterNode;
+      moving.next = afterNode.next;
+      if (afterNode.next) afterNode.next.prev = moving;
+      else tail = moving;
+      afterNode.next = moving;
+    } else if (beforeNode) {
+      moving.next = beforeNode;
+      moving.prev = beforeNode.prev;
+      if (beforeNode.prev) beforeNode.prev.next = moving;
+      else head = moving;
+      beforeNode.prev = moving;
+    } else {
+      moving.prev = tail;
+      if (tail) tail.next = moving;
+      else head = moving;
+      tail = moving;
+    }
+  }
+  const reordered: Task[] = [];
+  for (let node = head; node; node = node.next) reordered.push(node.task);
+  return reordered;
 }
 
 function maxNumber(tasks: Map<string, Task>): number {

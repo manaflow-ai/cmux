@@ -1039,8 +1039,16 @@ dependencies = [
 name = "cmux-wallpaper"
 version = "0.1.0"
 dependencies = [
+ "cmux-wallpaper-manifest",
  "cmux-wallpaper-signature",
  "naga",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-wallpaper-manifest"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 

@@ -39,6 +39,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, a chat's agent picker,
     /// a new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
+    /// Every catalog the Mac answers, models or not: its New Agent Chat trio (`NewChatTrios`).
+    var trioRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
     /// Each Mac's newest catalog this connection read (``agentCatalog(on:models:)``), which carries what
     /// its New Tab picked last (acpmux `lastPicks`): New Agent Chat's plain tap opens in its last started
     /// folder (``options(on:)``) and a start fills what nobody picked from it (``macsLastCatalog(_:)``).
@@ -553,6 +555,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
         lastCatalogs[macID] = catalog
         if models != nil { catalogRead?(macID, catalog) }
+        // Every answer carries the New Agent Chat trio, with or without models.
+        trioRead?(macID, catalog)
         return catalog
     }
 
@@ -1767,11 +1771,15 @@ extension LiveWorkspaceCreationBackend {
     /// then the agent the Mac's tab names; with none the daemon starts the Mac's default agent, as
     /// the Mac's own first send does. `cwd` is what the phone knows of the tab's folder otherwise.
     public func startAppTab(tabID: String, macID: String, cwd: String?, homeConfirmed: Bool = false,
-                            picks: AgentChatStart = AgentChatStart(), choice: AgentHarnessChoice? = nil) async throws -> AppTabStartResult {
+                            picks: AgentChatStart = AgentChatStart(), choice: AgentHarnessChoice? = nil,
+                            chosenFolder: String? = nil) async throws -> AppTabStartResult {
         guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return .offline }
         if Self.predatesAppTabStart(daemonCapabilities(macID)) { return .unsupported }
         let pending = pendingTabStarts[tabID]
-        let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
+        // A folder the person chose in the chat's folder chip first, then the tab's own.
+        // `~/…` (as the phone shows a folder) resolves under the Mac's home, as New Agent Chat's does.
+        let chosen = Self.macFolder(chosenFolder, known: Set((sync.tree?.directories ?? [:]).values))
+        let folder = chosen ?? pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
         // The Mac's own record of the tab's agent, never the phone's stand-in name for a tab with
         // none ("agent", DaemonTree), which no harness is called.
         let tabHarness = sync.tree?.agentTabs[tabID]?.harness

@@ -13,14 +13,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-pr-autofix.yml"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=1)
 def jobs() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    return yaml.load(WORKFLOW.read_text(), Loader=_YAML_SAFE_LOADER)["jobs"]
 
 
 def generated_step() -> dict:

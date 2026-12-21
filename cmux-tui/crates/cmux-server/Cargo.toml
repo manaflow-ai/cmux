@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "cmux server and VM software, I/O: store apply and rollback, service units, Postgres runner, health probes and the `cmux server` verbs (plans in cmux-server-core)"
+autotests = false
 
 [lints]
 workspace = true
@@ -13,41 +14,118 @@ workspace = true
 [[bin]]
 name = "cmux-server"
 path = "src/main.rs"
+required-features = ["full"]
+
+[features]
+default = ["full"]
+# Enrollment identity reader (`pairing::EnrolledIdentity`), skipping reqwest, tokio,
+# tokio-tungstenite, cmux-egress, tar, flate2, and cmux-signed-envelope (`aws-lc-rs`).
+pairing-identity = [
+    "dep:base64",
+    "dep:url",
+    "dep:x25519-dalek",
+    "dep:zeroize",
+]
+# Cloud machine HTTP client and timers (`cloud_http`, `deadline`) for `cmux-host`,
+# skipping `reqwest/blocking`, `cmux-egress/blocking`, `cmux-egress/ws`, `tokio-tungstenite`,
+# `tar`, `flate2`, and `cmux-signed-envelope` (`aws-lc-rs`).
+host-support = [
+    "dep:cmux-build-space",
+    "dep:cmux-cloud-environment",
+    "dep:cmux-egress",
+    "cmux-egress?/http",
+    "dep:cmux-link",
+    "dep:cmux-tui-util",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:tokio",
+    "dep:url",
+]
+# Full server software: package store, Postgres, services, health, pairing network, and CLI.
+full = [
+    "pairing-identity",
+    "host-support",
+    "cmux-egress?/blocking",
+    "cmux-egress?/ws",
+    "reqwest?/blocking",
+    "dep:cmux-json",
+    "dep:cmux-signed-envelope",
+    "dep:flate2",
+    "dep:futures-util",
+    "dep:sha2",
+    "dep:tar",
+    "dep:tokio-tungstenite",
+]
 
 [dependencies]
-cmux-egress = { workspace = true, features = ["blocking"] }
-cmux-json.workspace = true
-base64.workspace = true
-cmux-build-space.workspace = true
-cmux-cloud-environment.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, optional = true }
+cmux-json = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+cmux-build-space = { workspace = true, optional = true }
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false, optional = true }
 cmux-server-core = { path = "../cmux-server-core" }
-cmux-signed-envelope.workspace = true
+cmux-signed-envelope = { workspace = true, optional = true }
 # Shared elapsed authority budgets; cmux-link has no server dependency.
-cmux-link.workspace = true
+cmux-link = { path = "../cmux-link", default-features = false, optional = true }
 # Patience: bounded waits for a transient refusal (another apply's lock).
-cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
-futures-util.workspace = true
-flate2.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false, optional = true }
+futures-util = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
 getrandom.workspace = true
 libc.workspace = true
-# Blocking HTTPS for package downloads. reqwest's blocking client runs a
-# private tokio runtime on its own thread; the crate itself stays sync.
-reqwest = { workspace = true, features = ["blocking"] }
-rustls.workspace = true
+# Async HTTP for `cloud_http`; `reqwest/blocking` is enabled only under `full` for package downloads.
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-tar = { version = "0.4", default-features = false }
-tokio.workspace = true
-tokio-tungstenite.workspace = true
-url.workspace = true
-x25519-dalek.workspace = true
-zeroize.workspace = true
+sha2 = { workspace = true, optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+x25519-dalek = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
-cmux-egress = { workspace = true, features = ["blocking", "capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 cmux-build-space = { workspace = true, features = ["testing"] }
 tempfile = "3"
 ring.workspace = true
 aws-lc-rs.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["full"]
+
+[[test]]
+name = "cli"
+path = "tests/cli.rs"
+required-features = ["full"]
+
+[[test]]
+name = "pairing_native"
+path = "tests/pairing_native.rs"
+required-features = ["full"]
+
+# The pause gate affects every HTTP client in the test process.
+[[test]]
+name = "pause_gate"
+path = "tests/pause_gate.rs"
+required-features = ["host-support"]
+
+[[test]]
+name = "pg_integration"
+path = "tests/pg_integration.rs"
+required-features = ["full"]
+
+[[test]]
+name = "service_ownership"
+path = "tests/service_ownership.rs"
+required-features = ["full"]
+
+[[test]]
+name = "session_service"
+path = "tests/session_service.rs"
+required-features = ["full"]

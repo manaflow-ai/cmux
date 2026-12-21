@@ -3,7 +3,7 @@
 //! with the agent's zoom; the HTTP server is loopback only, needs its token,
 //! takes GET only, and never writes the memory.
 
-mod common;
+use crate::common;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};

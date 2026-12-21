@@ -173,11 +173,24 @@ STUB
 cat > "$bin/xcodebuild" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${FAKE_XCODEBUILD_LOG:-}" ]]; then
+  printf '%s\n' "$*" >> "$FAKE_XCODEBUILD_LOG"
+fi
+if [[ "${FAKE_FAIL_XCODEBUILD:-0}" == "1" ]]; then
+  exit 1
+fi
 out=""
+lib=""
 while [[ $# -gt 0 ]]; do
-  if [[ "$1" == "-output" ]]; then out="$2"; shift 2; else shift; fi
+  case "$1" in
+    -output) out="$2"; shift 2 ;;
+    -library) lib="$2"; shift 2 ;;
+    *) shift ;;
+  esac
 done
-mkdir -p "$out"
+mkdir -p "$out/macos-arm64"
+printf '<plist/>\n' > "$out/Info.plist"
+cp "$lib" "$out/macos-arm64/$(basename "$lib")"
 STUB
 
 chmod 755 "$bin"/*
@@ -193,9 +206,11 @@ set_old_lib_rs() {
   touch -t 202501010000.00 "$lib_rs"
 }
 
+xcodebuild_log="$work/xcodebuild.log"
 run_build() {
   : > "$cargo_log"
   : > "$clang_log"
+  : > "$xcodebuild_log"
   env \
     PATH="$bin:/usr/local/bin:/usr/bin:/bin" \
     CMUX_APP_FFI_ARCHS=arm64 \
@@ -205,6 +220,7 @@ run_build() {
     CMUX_FLEET_RUST_TARGET_SLOTS=1 \
     FAKE_CARGO_LOG="$cargo_log" \
     FAKE_CLANG_DYLIB_LOG="$clang_log" \
+    FAKE_XCODEBUILD_LOG="$xcodebuild_log" \
     "$@" \
     bash "$repo/scripts/cmux-next/build-app-ffi.sh" >"$work/run.out" 2>"$work/run.err" || {
       cat "$work/run.err" >&2
@@ -226,13 +242,51 @@ grep -qx "REBUILD target=aarch64-apple-darwin features= lto=fat" "$cargo_log" ||
 grep -q -- "-liconv -framework CoreFoundation" "$clang_log" || fail "first build clang missing native libs: $(cat "$clang_log")"
 if grep -q -- "-lSystem" "$clang_log"; then fail "first build clang did not filter -lSystem"; fi
 
-# 2. Warm unchanged rebuild: hits sidecar cache, preserves lib.rs mtime, skips relink.
+# 2a. Warm unchanged rebuild into same out_root: hits both native-static-libs sidecar AND xcframework stamp,
+# skipping clang/dsymutil/xcodebuild completely while preserving Info.plist mtime.
+plist_mtime0="$(mtime_ns "$out_root/CCmuxAppFFI.xcframework/Info.plist")"
 run_build FAKE_NATIVE_LIBS="-lSHOULD_NOT_BE_CALLED"
 [[ "$(mtime_ns "$lib_rs")" == "$m0" ]] || fail "warm unchanged rebuild touched src/lib.rs"
 [[ "$(wc -l < "$cargo_log" | tr -d ' ')" == "1" ]] || fail "warm unchanged rebuild invoked cargo more than once: $(cat "$cargo_log")"
 grep -qx "FRESH target=aarch64-apple-darwin features= lto=fat" "$cargo_log" || fail "warm unchanged rebuild did not stay fresh: $(cat "$cargo_log")"
 grep -q "reused cached native-static-libs" "$work/run.err" || fail "warm rebuild did not report cache reuse: $(cat "$work/run.err")"
+grep -q "reused $out_root/CCmuxAppFFI.xcframework" "$work/run.err" || fail "warm rebuild did not reuse xcframework: $(cat "$work/run.err")"
+[[ ! -s "$clang_log" ]] || fail "warm unchanged rebuild unexpectedly ran clang: $(cat "$clang_log")"
+[[ ! -s "$xcodebuild_log" ]] || fail "warm unchanged rebuild unexpectedly ran xcodebuild: $(cat "$xcodebuild_log")"
+[[ "$(mtime_ns "$out_root/CCmuxAppFFI.xcframework/Info.plist")" == "$plist_mtime0" ]] || fail "warm unchanged rebuild touched xcframework Info.plist"
+
+# 2b. Warm rebuild into a fresh out_root (same persistent target): hits sidecar cache and passes cached libs to clang.
+run_build CMUX_APP_FFI_OUT="$work/out-fresh" FAKE_NATIVE_LIBS="-lSHOULD_NOT_BE_CALLED"
+[[ "$(mtime_ns "$lib_rs")" == "$m0" ]] || fail "fresh out_root warm rebuild touched src/lib.rs"
 grep -q -- "-liconv -framework CoreFoundation" "$clang_log" || fail "warm rebuild clang missing cached libs: $(cat "$clang_log")"
+[[ -s "$xcodebuild_log" ]] || fail "fresh out_root did not run xcodebuild"
+
+# 2c. Missing inner dylib or missing macos/libcmux_app_ffi.a invalidates xcframework stamp and rebuilds.
+rm -f "$out_root/CCmuxAppFFI.xcframework/macos-arm64/libcmux_app_ffi.dylib"
+run_build FAKE_NATIVE_LIBS="-lSHOULD_NOT_BE_CALLED"
+[[ -s "$xcodebuild_log" ]] || fail "missing inner dylib did not trigger xcframework rebuild"
+rm -f "$out_root/macos/libcmux_app_ffi.a"
+run_build FAKE_NATIVE_LIBS="-lSHOULD_NOT_BE_CALLED"
+[[ -s "$xcodebuild_log" ]] || fail "missing macos/libcmux_app_ffi.a did not trigger xcframework rebuild"
+
+# 2d. Header change invalidates xcframework stamp and rebuilds even when cargo is fresh.
+first_hdr="$(bash "$repo/scripts/cmux-next/build-app-ffi.sh" --list-headers | head -n 1)"
+printf '/* header edit */\n' >> "$repo/$first_hdr"
+run_build FAKE_NATIVE_LIBS="-lSHOULD_NOT_BE_CALLED"
+[[ -s "$clang_log" && -s "$xcodebuild_log" ]] || fail "header change did not invalidate xcframework stamp"
+
+# 2e. Failed xcodebuild clears xcframework stamp so subsequent run rebuilds cleanly.
+rm -f "$out_root/macos/libcmux_app_ffi.a"
+if env PATH="$bin:/usr/local/bin:/usr/bin:/bin" CMUX_APP_FFI_ARCHS=arm64 CMUX_APP_FFI_OUT="$out_root" \
+    CMUX_APP_FFI_PERSIST_TARGET=1 CMUX_FLEET_RUST_TARGET_ROOT="$cache_root" CMUX_FLEET_RUST_TARGET_SLOTS=1 \
+    FAKE_CARGO_LOG="$cargo_log" FAKE_CLANG_DYLIB_LOG="$clang_log" FAKE_XCODEBUILD_LOG="$xcodebuild_log" \
+    FAKE_FAIL_XCODEBUILD=1 FAKE_NATIVE_LIBS="-lSHOULD_NOT_BE_CALLED" \
+    bash "$repo/scripts/cmux-next/build-app-ffi.sh" >/dev/null 2>&1; then
+  fail "expected xcodebuild failure to exit non-zero"
+fi
+[[ ! -f "$out_root/CCmuxAppFFI.xcframework.stamp" ]] || fail "failed xcodebuild left stale xcframework stamp"
+run_build FAKE_NATIVE_LIBS="-lSHOULD_NOT_BE_CALLED"
+[[ -s "$xcodebuild_log" ]] || fail "recovery run after failed xcodebuild did not rebuild xcframework"
 
 # 3. Missing sidecar falls back cleanly: touches lib.rs, re-extracts, re-caches.
 rm -f "$sidecar"
