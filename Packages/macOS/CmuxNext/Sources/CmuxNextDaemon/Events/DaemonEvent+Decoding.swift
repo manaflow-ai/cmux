@@ -45,11 +45,6 @@ extension DaemonEvent {
             case "selection-changed": return .selectionChanged(try d(SelectionDelta.self))
             case "workspace-presentation-changed": return .workspacePresentationChanged(try d(WorkspacePresentationDelta.self))
             case "tree-changed": return .treeChanged(transaction: try d(EventPayload.TransactionField.self).clientTransactionID)
-            // The daemon's last workspace closed (`exit` in an SSH machine's only shell; a
-            // machine's daemon has no home workspace). A daemon before the fix that keeps the
-            // `tree-changed` ahead of it sends no other word of that close, so this reads the
-            // tree again: the store drops the workspace instead of keeping it with a dead tab.
-            case "empty": return .treeChanged(transaction: nil)
             // Personal state (`profiles-v1`) changed: the store refetches
             // `list-personal` alone (a group fold must not refetch the tree).
             case "personal-changed": return .personalChanged
