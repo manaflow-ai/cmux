@@ -19,6 +19,7 @@ import { machineColor } from "../machineColor";
 import { chatMachine, type ChatPlace } from "../chatMachine";
 import { cloudV2Machine, isCloudV2Chat } from "../cloudV2";
 import { homePath } from "../sessionList";
+import { useSessionPlugins } from "./useSessionPlugins";
 import { chatProject } from "./chatFolders";
 import { Counts } from "../changes/Counts";
 import { openCloudEnvironment } from "../cloudEnvironment";
@@ -178,6 +179,7 @@ export function EnvironmentSection({
   screenSharingLook?: "row" | "trailing" | "grouped";
 }) {
   const t = useT();
+  const plugins = useSessionPlugins(summary);
   const machine = chatMachine(summary, machineName, peerKinds, place);
   // A Cloud v2 chat's machine (cloudV2.ts): its size and state are the bridge's word, and the app has no route to
   // its screen, so View screen is not offered.
@@ -461,6 +463,29 @@ export function EnvironmentSection({
             <Counts additions={edits.additions} deletions={edits.deletions} />
           </span>
         </Row>
+      )}
+      {plugins.names.length > 0 && (
+        <li>
+          <Button
+            bare
+            className="acpmux-session-info-row acpmux-session-info-row--button"
+            aria-expanded={plugins.open}
+            onClick={plugins.toggle}
+          >
+            <Icon name={plugins.open ? "disclosure.expanded" : "disclosure.collapsed"} size={ROW_ICON} row />
+            <span className="acpmux-session-info-row__name">{t("sessionInfo.environment.plugins")}</span>
+            <span className="acpmux-session-info-row__end">{plugins.names.length}</span>
+          </Button>
+          {plugins.open && (
+            <ul className="acpmux-session-info-list acpmux-session-info-plugins">
+              {plugins.names.map((name) => (
+                <li key={name} className="acpmux-session-info-row">
+                  <bdi>{name}</bdi>
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
       {cloud && (

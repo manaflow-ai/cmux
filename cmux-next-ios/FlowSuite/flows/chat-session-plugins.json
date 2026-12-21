@@ -1,0 +1,13 @@
+{
+  "id": "chat-session-plugins",
+  "title": "Session Info lists the chat’s reported mods and plugins on demand and omits the row for an empty inventory",
+  "source": ["parity:2026-12-20-chat-mods"],
+  "kit": ["CmuxMobileLiveTests/ChatPolishParityLiveTests"],
+  "ui": ["ChatModsUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishScreens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/UITests/ChatModsUITests.swift"
+  ]
+}

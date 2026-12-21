@@ -2094,6 +2094,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             guard let value = value?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return value
         }
+        var seen = Set<String>()
+        let pluginNames = (info["tools"]?.arrayValue ?? []).compactMap { tool -> String? in
+            guard tool["kind"] == .string("plugin"), tool["enabled"] == .bool(true),
+                  let name = text(tool["name"]), seen.insert(name).inserted else { return nil }
+            return name
+        }
         return AgentSessionDetails(
             name: text(info["name"]),
             sessionID: text(info["sessionId"]) ?? sessionID,
@@ -2101,7 +2107,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             cwd: text(info["cwd"]),
             // A chat on an acpmux peer runs there; otherwise on this Mac (`machine`, its name).
             host: text(info["peer"]) ?? text(info["machine"]) ?? text(info["host"]) ?? macName,
-            status: sessionStatus(info, macName: macName, fallbackHarness: fallbackHarness))
+            status: sessionStatus(info, macName: macName, fallbackHarness: fallbackHarness),
+            pluginNames: pluginNames)
     }
 
     public func bookmarks() async throws -> [Int] {

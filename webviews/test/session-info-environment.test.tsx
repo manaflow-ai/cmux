@@ -484,3 +484,31 @@ test("Environment lists no grant rows", async () => {
   expect(environment.querySelector("li[data-grant]")).toBeNull();
   expect(environment.textContent).not.toContain(translate("permission.revoke"));
 });
+
+test("the inline chat panel expands and collapses the reported mod and plugin names as text", async () => {
+  const name = "<preview> 날씨";
+  const tool = {
+    id: "plugin:preview",
+    kind: "plugin",
+    name,
+    source: "claude",
+    enabled: true,
+    canToggle: false,
+  } as const;
+  const list = await renderSessionInfo({
+    summary: summaryAt("/project", {
+      tools: [tool, tool, { ...tool, id: "skill:files", kind: "skill", name: "files" }],
+    }),
+    rows: [],
+  });
+  const button = [...list.querySelectorAll("button")].find((row) => row.textContent?.includes("Mods and plugins"))!;
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(list.textContent).not.toContain(name);
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(list.textContent!.split(name)).toHaveLength(2);
+  expect(list.querySelector("preview")).toBeNull();
+  expect(list.textContent).not.toContain("files");
+  await act(async () => button.click());
+  expect(list.textContent).not.toContain(name);
+});
