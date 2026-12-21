@@ -48,6 +48,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import threading
 from typing import NamedTuple
 
 try:
@@ -239,6 +240,24 @@ _ARGUMENT_LABEL = re.compile(r"\s*([A-Za-z_]\w*)\s*:")
 _PLAIN_LITERAL = re.compile(r'"([^"\\]*)"')
 
 
+_MASK_OPEN = re.compile(r'//|/\*|(#*)("""|")')
+_BLOCK_COMMENT_TOKEN = re.compile(r"/\*|\*/")
+_INTERP_TOKEN = re.compile(r'//|/\*|(#*)("""|")|[()]')
+_NON_NL = re.compile(r"[^\n]")
+_STRING_STOPS: dict[tuple[str, str], re.Pattern[str]] = {}
+
+
+def _string_stop_re(hashes: str, quotes: str) -> re.Pattern[str]:
+    key = (hashes, quotes)
+    pat = _STRING_STOPS.get(key)
+    if pat is None:
+        alts = [re.escape("\\" + hashes), re.escape(quotes + hashes)]
+        if quotes == '"':
+            alts.append("\n")
+        pat = _STRING_STOPS[key] = re.compile("|".join(alts))
+    return pat
+
+
 def mask_code(text: str) -> str:
     """TEXT with comments and string-literal contents blanked (same length; line breaks and quote delimiters
     kept), so the parentheses, brackets and commas left are code.
@@ -246,12 +265,21 @@ def mask_code(text: str) -> str:
     Handles nested block comments, multi-line and raw (`#"..."#`) strings, and strings inside `\\( ... )`
     interpolations.
     """
-    n, out = len(text), list(text)
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text
+    n = len(text)
+    out: list[str] = []
+    kept = 0
 
     def blank(start: int, end: int) -> None:
-        for k in range(start, min(end, n)):
-            if out[k] != "\n":
-                out[k] = " "
+        nonlocal kept
+        end = min(end, n)
+        if end <= start:
+            return
+        out.append(text[kept:start])
+        seg = text[start:end]
+        out.append(" " * len(seg) if "\n" not in seg else _NON_NL.sub(" ", seg))
+        kept = end
 
     def comment_end(i: int) -> int:
         if text.startswith("//", i):
@@ -259,54 +287,69 @@ def mask_code(text: str) -> str:
             return n if j < 0 else j
         depth, j = 1, i + 2
         while j < n and depth:
-            if text.startswith("/*", j):
-                depth, j = depth + 1, j + 2
-            elif text.startswith("*/", j):
-                depth, j = depth - 1, j + 2
-            else:
-                j += 1
+            m = _BLOCK_COMMENT_TOKEN.search(text, j)
+            if m is None:
+                return n
+            depth += 1 if m.group(0) == "/*" else -1
+            j = m.end()
         return j
 
-    def string_end(literal: re.Match) -> tuple[int, int]:
-        """(end of the contents, end of the closing delimiter) of the literal LITERAL opens."""
-        hashes, quotes = literal.groups()
-        close, escape, j = quotes + hashes, "\\" + hashes, literal.end()
+    def string_end(hashes: str, quotes: str, j: int) -> tuple[int, int]:
+        """(end of the contents, end of the closing delimiter) of the literal opened before J."""
+        close, escape = quotes + hashes, "\\" + hashes
+        escape_len = len(escape)
+        close_len = len(close)
+        stops = _string_stop_re(hashes, quotes)
         while j < n:
-            if text.startswith(escape + "(", j):
-                j = interpolation_end(j + len(escape) + 1)
-            elif text.startswith(escape, j):
-                j += len(escape) + 1
+            m = stops.search(text, j)
+            if m is None:
+                return n, n
+            j = m.start()
+            if text.startswith(escape, j):
+                if j + escape_len < n and text[j + escape_len] == "(":
+                    j = interpolation_end(j + escape_len + 1)
+                else:
+                    j += escape_len + 1
             elif text.startswith(close, j):
-                return j, j + len(close)
-            elif quotes == '"' and text[j] == "\n":
-                return j, j  # an unterminated one-line literal ends at its line break
+                return j, j + close_len
             else:
-                j += 1
+                return j, j  # an unterminated one-line literal ends at its line break
         return n, n
 
     def interpolation_end(j: int) -> int:
         depth = 1
         while j < n and depth:
-            if text.startswith(("//", "/*"), j):
-                j = comment_end(j)
-            elif (literal := _STRING_OPEN.match(text, j)) is not None:
-                j = string_end(literal)[1]
+            m = _INTERP_TOKEN.search(text, j)
+            if m is None:
+                return n
+            tok = m.group(0)
+            if tok == "//" or tok == "/*":
+                j = comment_end(m.start())
+            elif tok == "(":
+                depth += 1
+                j = m.end()
+            elif tok == ")":
+                depth -= 1
+                j = m.end()
             else:
-                depth += (text[j] == "(") - (text[j] == ")")
-                j += 1
+                j = string_end(m.group(1), m.group(2), m.end())[1]
         return j
 
     i = 0
     while i < n:
-        if text.startswith(("//", "/*"), i):
-            j = comment_end(i)
-            blank(i, j)
+        m = _MASK_OPEN.search(text, i)
+        if m is None:
+            break
+        tok = m.group(0)
+        if tok == "//" or tok == "/*":
+            start = m.start()
+            j = comment_end(start)
+            blank(start, j)
             i = j
-        elif (literal := _STRING_OPEN.match(text, i)) is not None:
-            contents, i = string_end(literal)
-            blank(literal.end(), contents)
         else:
-            i += 1
+            contents, i = string_end(m.group(1), m.group(2), m.end())
+            blank(m.end(), contents)
+    out.append(text[kept:])
     return "".join(out)
 
 
@@ -504,10 +547,29 @@ _SCAN_NEEDLES = (
 _LOOP_MULTILINE = re.compile(LOOP.pattern, re.M)
 
 
+_ALL_TRIGGER_NEEDLES_B = tuple(sorted({
+    b"main-actor-ok",
+    b"@MainActor",
+    b"while",
+    b"repeat",
+    *(n.encode("ascii") for needles in _PER_RULE_NEEDLES.values() for n in needles),
+}))
+_ALL_TRIGGER_RE_B = (
+    re.compile(b"|".join(re.escape(n) for n in _ALL_TRIGGER_NEEDLES_B))
+    if all(_PER_RULE_NEEDLES.get(name) is not None for name, _ in RULES)
+    else None
+)
+
+
 def scan_file(path: str, default_main: bool, rows: list[Row] | None = None) -> list[tuple[int, str, str]]:
     """(line number, rule, source line) for every main-actor hit; ROWS are the file's exemption rows."""
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        text = handle.read()
+    with open(path, "rb") as handle:
+        raw_b = handle.read()
+    if not rows and _ALL_TRIGGER_RE_B is not None and _ALL_TRIGGER_RE_B.search(raw_b) is None:
+        return []
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     has_inline = "main-actor-ok" in text
     has_main_task = "Task" in text and "@MainActor" in text
     active_rules = [
@@ -585,6 +647,17 @@ def changed_files(root: str, spec: str) -> set[str] | None:
     return None if paths & whole else paths
 
 
+def _scan_main_actor_chunk(
+    items: list[tuple[str, str, bool, list[Row] | None]],
+) -> list[tuple[str, list[tuple[int, str, str]]]]:
+    out: list[tuple[str, list[tuple[int, str, str]]]] = []
+    for path, relative, default_main, file_rows in items:
+        file_hits = scan_file(path, default_main, file_rows)
+        if file_hits:
+            out.append((relative, file_hits))
+    return out
+
+
 def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list[tuple[int, str]]]]:
     package_root = os.path.join(root, PACKAGE)
     sources = os.path.join(package_root, "Sources")
@@ -593,18 +666,54 @@ def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list
     rows = load_exemptions(root)
     result: dict[str, dict[str, list[tuple[int, str]]]] = {}
     seen: set[str] = set()
+    root_prefix = root.rstrip(os.sep) + os.sep
+    root_plen = len(root_prefix)
+    pkg_prefix = package_root.rstrip(os.sep) + os.sep
+    pkg_plen = len(pkg_prefix)
+    work: list[tuple[str, str, bool, list[Row] | None]] = []
     for dirpath, _, files in os.walk(sources):
         for filename in sorted(files):
             if not filename.endswith(".swift"):
                 continue
             path = os.path.join(dirpath, filename)
-            relative = os.path.relpath(path, root).replace(os.sep, "/")
+            relative = (
+                path[root_plen:].replace(os.sep, "/")
+                if path.startswith(root_prefix)
+                else os.path.relpath(path, root).replace(os.sep, "/")
+            )
             if only is not None and relative not in only:
                 continue
             seen.add(relative)
-            in_package = os.path.relpath(path, package_root).replace(os.sep, "/")
-            for line, rule, text in scan_file(path, default_isolation(in_package, targets) is True, rows.get(relative)):
-                result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
+            in_package = (
+                path[pkg_plen:].replace(os.sep, "/")
+                if path.startswith(pkg_prefix)
+                else os.path.relpath(path, package_root).replace(os.sep, "/")
+            )
+            work.append((path, relative, default_isolation(in_package, targets) is True, rows.get(relative)))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_main_actor_chunk", None) is _scan_main_actor_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for batch in pool.map(_scan_main_actor_chunk, chunks):
+                    for relative, file_hits in batch:
+                        for line, rule, text in file_hits:
+                            result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
+            work = []
+        except (OSError, ValueError):
+            pass
+    for relative, file_hits in _scan_main_actor_chunk(work):
+        for line, rule, text in file_hits:
+            result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
     # A row for a file that is gone is stale too.
     for relative, file_rows in rows.items():
         if relative not in seen and (only is None or relative in only):

@@ -1,5 +1,6 @@
 [package]
 name = "cmux-remote-browser-host"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
@@ -57,3 +58,42 @@ cc = "1"
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_qualifications = "warn"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "admission"
+path = "tests/admission.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "host"
+path = "tests/host.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "launch"
+path = "tests/launch.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "page_background_cef"
+path = "tests/page_background_cef.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "sandbox_cef"
+path = "tests/sandbox_cef.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "shared_host_bench"
+path = "tests/shared_host_bench.rs"
+
+# crate-level inner attribute
+[[test]]
+name = "shared_host_cef"
+path = "tests/shared_host_cef.rs"

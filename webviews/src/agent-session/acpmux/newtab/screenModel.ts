@@ -1,5 +1,6 @@
 // The new tab screen's pure state (variant B, plans/cmux-next/new-tab.md sections 3-4): field
 // rows for the typed text, the `!` conversion and chat cards. No React, no host.
+import { intl } from "../../../ui/intl";
 import { withoutInlineTokens } from "../attachments";
 import type { AcpmuxSnapshot } from "../model";
 import { ageLabel, recentSessions } from "../newTabModel";
@@ -722,6 +723,10 @@ export type ChatCard = {
 /// newest first, skipping a chat a session card shows: same harness chat (`harness:id` holds the
 /// session's agent session id; Leo 2026-10-13: each lane showed twice) or same title. With `fold`
 /// (list layout) a chat another chat's agent started lists under it (`children`); the grid gives every chat a card.
+function compareDeviceChats(collator: Intl.Collator, a: DeviceChat, b: DeviceChat): number {
+  return b.updatedAt - a.updatedAt || collator.compare(a.key, b.key);
+}
+
 export function recentChatCards(
   sessions: AcpmuxSnapshot["sessions"],
   now = Date.now(),
@@ -731,33 +736,79 @@ export function recentChatCards(
   fold = true,
 ): ChatCard[] {
   const live = liveChatCards(sessions, now, t, count, fold);
-  const shown = new Set(live.map((card) => card.title.trim().toLowerCase()));
-  // Every session's, archived too: its transcript must not return as a device chat.
-  const agents = new Set(
-    sessions.flatMap((session) => {
-      const id = normalizedSessionEntry(session as Parameters<typeof normalizedSessionEntry>[0]).agentSessionId;
-      return id ? [id] : [];
-    }),
-  );
-  const fill = [...device]
-    .sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key))
-    .filter((chat) => !(fold && chat.parent) && !agents.has(chat.key.slice(chat.key.indexOf(":") + 1)))
-    .filter((chat) => !shown.has((chat.title ?? "").trim().toLowerCase()))
-    .slice(0, Math.max(0, count - live.length))
-    .map((chat): ChatCard => ({
-      sessionId: chat.key,
-      chatKey: chat.key,
-      chatId: chat.key.slice(chat.key.indexOf(":") + 1),
-      title: chat.title ?? t("sidebar.newChat"),
-      harness: chat.harness,
-      age: ageLabel(chat.updatedAt, now, t),
-      state: "idle",
-    }));
-  const cards = [...live, ...fill];
-  if (!fold) return cards;
-  const parents = new Set(cards.flatMap((card) => [card.sessionId, card.chatKey].filter((id): id is string => !!id)));
+  const need = Math.max(0, count - live.length);
+  let cards: ChatCard[];
+  if (need === 0 || device.length === 0) {
+    cards = live;
+  } else {
+    const shown = new Set<string>();
+    for (let i = 0; i < live.length; i += 1) shown.add(live[i]!.title.trim().toLowerCase());
+    // Every session's, archived too: its transcript must not return as a device chat.
+    const agents = new Set<string>();
+    for (let i = 0; i < sessions.length; i += 1) {
+      const id = normalizedSessionEntry(sessions[i] as Parameters<typeof normalizedSessionEntry>[0]).agentSessionId;
+      if (id) agents.add(id);
+    }
+    const keyCollator = intl.Collator();
+    let top: DeviceChat[] = [];
+    if (need <= 32) {
+      for (let i = 0; i < device.length; i += 1) {
+        const chat = device[i]!;
+        if (fold && chat.parent) continue;
+        if (top.length === need && compareDeviceChats(keyCollator, chat, top[need - 1]!) >= 0) continue;
+        const chatId = chat.key.slice(chat.key.indexOf(":") + 1);
+        if (agents.has(chatId)) continue;
+        if (shown.has((chat.title ?? "").trim().toLowerCase())) continue;
+        let at = top.length === need ? need - 1 : top.length;
+        top[at] = chat;
+        while (at > 0 && compareDeviceChats(keyCollator, top[at]!, top[at - 1]!) < 0) {
+          const tmp = top[at - 1]!;
+          top[at - 1] = top[at]!;
+          top[at] = tmp;
+          at -= 1;
+        }
+      }
+    } else {
+      for (let i = 0; i < device.length; i += 1) {
+        const chat = device[i]!;
+        if (fold && chat.parent) continue;
+        const chatId = chat.key.slice(chat.key.indexOf(":") + 1);
+        if (agents.has(chatId)) continue;
+        if (shown.has((chat.title ?? "").trim().toLowerCase())) continue;
+        top.push(chat);
+      }
+      top.sort((a, b) => compareDeviceChats(keyCollator, a, b));
+      if (top.length > need) top = top.slice(0, need);
+    }
+    if (top.length === 0) {
+      cards = live;
+    } else {
+      cards = [...live];
+      for (let i = 0; i < top.length; i += 1) {
+        const chat = top[i]!;
+        cards.push({
+          sessionId: chat.key,
+          chatKey: chat.key,
+          chatId: chat.key.slice(chat.key.indexOf(":") + 1),
+          title: chat.title ?? t("sidebar.newChat"),
+          harness: chat.harness,
+          age: ageLabel(chat.updatedAt, now, t),
+          state: "idle",
+        });
+      }
+    }
+  }
+  if (!fold || cards.length === 0) return cards;
+  const parents = new Set<string>();
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i]!;
+    if (card.sessionId) parents.add(card.sessionId);
+    if (card.chatKey) parents.add(card.chatKey);
+  }
   const children = indexChildren(sessions, device, now, t, parents);
-  return cards.map((card) => withChildren(card, children));
+  if (children.size === 0) return cards;
+  const childCollator = intl.Collator();
+  return cards.map((card) => withChildren(card, children, childCollator));
 }
 
 /// The cards a template's page draws (`sections`): none, with no pass over the chats, when the page
@@ -843,7 +894,9 @@ function indexChildren(
     if (!session.spawnedBy || !parents.has(session.spawnedBy)) continue;
     if (!listed(session) || sessionMark(session, false) === "input") continue;
     const child = { parent: session.spawnedBy, at: activityTime(session) ?? 0, card: sessionCard(session, now, t) };
-    indexed.set(session.spawnedBy, [...(indexed.get(session.spawnedBy) ?? []), child]);
+    const bucket = indexed.get(session.spawnedBy);
+    if (bucket) bucket.push(child);
+    else indexed.set(session.spawnedBy, [child]);
   }
   for (const chat of device) {
     if (!chat.parent || !parents.has(chat.parent)) continue;
@@ -860,16 +913,18 @@ function indexChildren(
         state: "idle",
       } satisfies ChatCard,
     };
-    indexed.set(chat.parent, [...(indexed.get(chat.parent) ?? []), child]);
+    const bucket = indexed.get(chat.parent);
+    if (bucket) bucket.push(child);
+    else indexed.set(chat.parent, [child]);
   }
   return indexed;
 }
 
-function withChildren(card: ChatCard, indexed: Map<string, ChildCard[]>): ChatCard {
+function withChildren(card: ChatCard, indexed: Map<string, ChildCard[]>, collator: Intl.Collator): ChatCard {
   const parents = [...new Set([card.sessionId, card.chatKey].filter((id): id is string => Boolean(id)))];
   const children = parents
     .flatMap((parent) => indexed.get(parent) ?? [])
-    .sort((a, b) => b.at - a.at || a.card.sessionId.localeCompare(b.card.sessionId))
+    .sort((a, b) => b.at - a.at || collator.compare(a.card.sessionId, b.card.sessionId))
     .map((child) => child.card);
   return children.length > 0 ? { ...card, children } : card;
 }

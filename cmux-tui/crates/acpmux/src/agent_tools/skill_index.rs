@@ -19,6 +19,14 @@ const SKILL_SERVERS: &[(&str, &str)] = &[
 ];
 
 impl AgentTools {
+    /// Drop cmux's built-in skills plugin when `agents.guidance.claude` is off, matching Codex/Other.
+    pub fn for_claude_guidance(mut self) -> Self {
+        if !crate::agent_guidance::Switches::current().claude {
+            self.plugin_dir = None;
+        }
+        self
+    }
+
     /// The session plugin's skills these servers have the tools for, in [`SKILL_FILES`] order,
     /// each with its folder in the plugin. Empty without a plugin folder.
     pub fn skill_index(&self) -> Vec<UserSkill> {

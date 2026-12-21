@@ -27,6 +27,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from owned_linux_spill import KEEP_ENVIRONMENT, KEEP_SECRET  # noqa: E402
@@ -141,7 +147,7 @@ def jobs() -> list[tuple[str, str, str, str | None]]:
     """(workflow, job, runs-on, what it holds) for every job with a string runs-on."""
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        workflow = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for name, job in (workflow.get("jobs") or {}).items():
             runs_on = job.get("runs-on") if isinstance(job, dict) else None
             if isinstance(runs_on, str):
@@ -153,7 +159,7 @@ def secret_free_gate_candidates() -> list[tuple[str, str, str]]:
     """(workflow, job, runs-on) for every job rule 2 asks to overflow: secret-free, not started by pull_request_target."""
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        workflow = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         if outsider_target(workflow):
             continue
         for name, job in (workflow.get("jobs") or {}).items():
@@ -172,7 +178,7 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
     def test_no_release_secret_on_an_overflow_runs_on(self) -> None:
         bad = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            workflow = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
             for name, job in (workflow.get("jobs") or {}).items():
                 runs_on = job.get("runs-on") if isinstance(job, dict) else None
                 if isinstance(runs_on, str) and _overflows(runs_on) and (kept := kept_secret(workflow, job)):

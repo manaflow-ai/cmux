@@ -9,6 +9,9 @@ timeout = 600
 title = "View row windows: unit and property tests"
 about = "run the cmux-view-rows library tests and require a nonempty passing test result"
 needs = ["rust"]
+# reads_diff = false: pure cargo test on cmux-view-rows and lockfile tree, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
 inputs = [
   "ci/steps.d/cmux-view-rows-unit.toml",
   "cmux-tui/crates/cmux-view-rows/**",

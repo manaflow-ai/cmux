@@ -92,7 +92,7 @@ extension ProjectionCore {
 
     /// The posted reply as the transcript shows it (HomeMapping.id: no alias).
     private func finalMessage(_ item: TranscriptItem) -> Message {
-        let roots = HomeMapping.roots(in: shown, aliases: aliases, summary: summary, media: media, links: links)
+        let roots = HomeMapping.roots(in: shown, me: me, aliases: aliases, summary: summary, media: media, links: links)
         return HomeMapping.message(item, aliases: aliases, me: me, summary: summary, media: media, links: links, roots: roots, videos: videos)
     }
 

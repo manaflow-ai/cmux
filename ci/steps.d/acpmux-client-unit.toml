@@ -9,6 +9,9 @@ timeout = 600
 title = "acpmux client: default and Tokio tests"
 about = "run the client library and FFI tests in both feature configurations"
 needs = ["rust"]
+# reads_diff = false: pure cargo test on acpmux-client + acpmux-list-types and lockfile tree, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
 inputs = [
   "ci/steps.d/acpmux-client-unit.toml",
   "cmux-tui/crates/acpmux-client/**",

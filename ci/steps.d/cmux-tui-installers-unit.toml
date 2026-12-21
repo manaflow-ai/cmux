@@ -1,0 +1,36 @@
+# Linux installer and signed release verifier shell suites (migrated from .github/workflows/cmux-tui-spec.yml's
+# inventory job for feat-cmux-next PRs so installer regressions run directly in the step-table linux job without
+# gating unrelated spec/SDK edits).
+[step.cmux-tui-installers-unit]
+job = "linux"
+# reads_diff = false: pure-tree shell suites over machine-join.sh, install-static.sh, and linux-release-verify.sh; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 420
+title = "cmux-tui Linux installers and signed release verification suites"
+about = "run machine-join.test.sh and linux-release-verify.test.sh (cmux-tui-spec.yml inventory)"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-tui-installers-unit.toml",
+  "cmux-tui/scripts/machine-join.sh",
+  "cmux-tui/scripts/machine-join.test.sh",
+  "cmux-tui/scripts/linux-release-verify.sh",
+  "cmux-tui/scripts/linux-release-verify.test.sh",
+  "cmux-tui/scripts/linux-release-verify-gen.py",
+  "cmux-tui/scripts/install-static-pin.py",
+  "web/public/tui/install-static.sh",
+  "web/services/vms/drivers/linuxRelease.ts",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json",
+  ".github/workflows/cmux-tui-spec.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+sh cmux-tui/scripts/linux-release-verify.test.sh
+sh cmux-tui/scripts/machine-join.test.sh
+'''

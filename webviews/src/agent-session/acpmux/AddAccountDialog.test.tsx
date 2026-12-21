@@ -299,6 +299,8 @@ test("Antigravity's Add account adds a new isolated account in place with Google
   });
   const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
   expect(ways).toEqual(["Sign in with Antigravity", "Use the Antigravity login on this Mac", "Use an API key"]);
+  // Browser sign-in gets the email from OAuth, so it hides the optional label field.
+  expect(dialog.querySelector('input[name="name"]')).toBeNull();
   await submit(dialog);
   await settleReact();
   expect(calls).toEqual([["start", "antigravity", undefined, "Antigravity 2"]]);
@@ -626,3 +628,58 @@ for (const [family, text] of [
     expect(added).toEqual([]);
   });
 }
+
+test("Account label input is hidden on Browser and CLI login, shown on API key and Setup token", async () => {
+  const { AddAccountPanel } = await import("./AddAccountDialog");
+  await render("antigravity", []);
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel
+        family="antigravity"
+        harnessName="Antigravity"
+        add={async () => {}}
+        onClose={() => {}}
+        onAdded={() => {}}
+      />,
+    );
+  });
+  const panel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  const pickTab = async (value: string) => {
+    const input = panel.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`)!;
+    expect(input).not.toBeNull();
+    await act(async () => input.click());
+  };
+  // Default Browser tab: no Account label input.
+  expect(panel.querySelector('input[name="name"]')).toBeNull();
+  // CLI login tab: no Account label input.
+  await pickTab("cli");
+  expect(panel.querySelector('input[name="name"]')).toBeNull();
+  // API key tab: shows Account label input.
+  await pickTab("key");
+  expect(panel.querySelector('input[name="name"]')).not.toBeNull();
+  // Claude Setup token tab: shows Account label input; Browser tab hides it.
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel key="claude" family="claude" add={async () => {}} onClose={() => {}} onAdded={() => {}} />,
+    );
+  });
+  const claudePanel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(claudePanel.querySelector('input[name="name"]')).toBeNull();
+  const tokenTab = claudePanel.querySelector<HTMLInputElement>('input[type="radio"][value="token"]')!;
+  await act(async () => tokenTab.click());
+  expect(claudePanel.querySelector('input[name="name"]')).not.toBeNull();
+});
+
+test("pageToOpen returns undefined when the CLI opens the sign-in page itself", async () => {
+  const { pageToOpen } = await import("./localAccountSignIn");
+  const base = {
+    account: "codex-2",
+    loginId: "login-self",
+    url: "https://auth.openai.com/oauth/authorize",
+    needsCode: false,
+    expiresAtMs: Date.now() + 60_000,
+    added: true,
+  };
+  expect(pageToOpen(base)).toBe(base.url);
+  expect(pageToOpen({ ...base, opensItself: true })).toBeUndefined();
+});

@@ -39,3 +39,12 @@ async fn a_chats_tool_list_never_falls_back_to_the_daemons() {
     let path = scope(HashMap::new(), async { var_in("PATH", daemon) }).await;
     assert_eq!(path, daemon("PATH"));
 }
+
+#[test]
+fn a_scoped_chat_never_adopts_the_launchers_chief_marker() {
+    for key in ["CMUX_CHIEF_OWNER_SOCKET", "CMUX_CHIEF_HOME"] {
+        let inherited = |_: &str| Some("/launcher".into());
+        assert_eq!(sync_scope(HashMap::new(), || var_in(key, inherited)), None);
+        assert_eq!(var_in(key, inherited).as_deref(), Some("/launcher"));
+    }
+}

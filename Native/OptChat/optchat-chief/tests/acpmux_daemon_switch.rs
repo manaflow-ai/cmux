@@ -8,7 +8,7 @@
 //! chat on the daemon it was made on, and never tells the Chief one is gone because another
 //! daemon of the home holds it.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

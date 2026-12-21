@@ -33,10 +33,13 @@ import argparse
 import codecs
 import fnmatch
 import json
+import multiprocessing
 import os
 import re
+import stat
 import subprocess
 import sys
+import threading
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,57 +78,55 @@ MASK_SEEDS = tuple({lead + sym for lead in ("f", "fu", "sh", "b") for sym in MAS
                    | {codecs.decode(seed, "rot13") for seed in ("shx", "shpx")})
 
 
-_MASKED_LOWER = [re.compile(p.pattern) for p in MASKED]
-_MASKED_F_SEEDS = tuple(
-    {lead + sym for lead in ("f", "fu") for sym in MASK_SYMBOLS}
-    | {codecs.decode(seed, "rot13") for seed in ("shx", "shpx")}
-)
-_MASKED_F1_SEEDS = tuple("f" + sym for sym in MASK_SYMBOLS)
-_MASKED_SH_SEEDS = tuple("sh" + sym for sym in MASK_SYMBOLS)
-_MASKED_B_SEEDS = tuple("b" + sym for sym in MASK_SYMBOLS)
-_MASKED_A_SEEDS = ("a**", "a$$", "a*$", "a$*")
+def _phrase_search(lowered: str, body_re: re.Pattern[str]) -> bool:
+    """Exact equivalent of (?<![a-z])<body_re>(?![a-z]) using fast C literal prefix skip."""
+    pos = 0
+    n = len(lowered)
+    while True:
+        m = body_re.search(lowered, pos)
+        if m is None:
+            return False
+        s, e = m.start(), m.end()
+        if (s == 0 or not ("a" <= lowered[s - 1] <= "z")) and (e == n or not ("a" <= lowered[e] <= "z")):
+            return True
+        pos = s + 1
 
 
-def _has_boundary_seed(lowered: str, seeds: tuple[str, ...]) -> bool:
-    for seed in seeds:
-        pos = lowered.find(seed)
-        while pos >= 0:
-            if pos == 0:
-                return True
-            prev = lowered[pos - 1]
-            if not ("a" <= prev <= "z" or "0" <= prev <= "9"):
-                return True
-            pos = lowered.find(seed, pos + 1)
-    return False
+def _build_seed_trie_re(seeds: tuple[str, ...]) -> re.Pattern[str]:
+    trie: dict[str, dict] = {}
+    for seed in sorted(set(seeds)):
+        node = trie
+        for ch in seed:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+
+    def _emit(node: dict[str, dict]) -> str:
+        if "" in node and len(node) == 1:
+            return ""
+        parts = [re.escape(ch) + _emit(sub) for ch, sub in sorted((c, s) for c, s in node.items() if c != "")]
+        body = parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+        if "" in node:
+            is_single = len(body) == 1 or (len(body) == 2 and body[0] == "\\")
+            return f"{body}?" if (len(parts) > 1 or is_single) else f"(?:{body})?"
+        return body
+
+    return re.compile(_emit(trie))
+
+
+_MASK_SEED_RE = _build_seed_trie_re(MASK_SEEDS)
 
 
 def _has_masked(text: str, lowered: str) -> bool:
-    """Exact equivalent of MASKED_ANY.search(text) is not None, guarding each pattern by its required seed."""
-    if not text.isascii():
-        return maybe_masked(lowered) and MASKED_ANY.search(text) is not None
-    if "k" in lowered and _has_boundary_seed(lowered, _MASKED_F_SEEDS):
-        if _MASKED_LOWER[0].search(lowered) is not None:
-            return True
-    if ("in" in lowered or "ed" in lowered) and _has_boundary_seed(lowered, _MASKED_F1_SEEDS):
-        if _MASKED_LOWER[1].search(lowered) is not None:
-            return True
-    if "f**" in lowered and _MASKED_LOWER[2].search(lowered) is not None:
-        return True
-    if any(s in lowered for s in _MASKED_SH_SEEDS) and _MASKED_LOWER[3].search(lowered) is not None:
-        return True
-    if "s**" in lowered and _MASKED_LOWER[4].search(lowered) is not None:
-        return True
-    if "tch" in lowered and _has_boundary_seed(lowered, _MASKED_B_SEEDS) and _MASKED_LOWER[5].search(lowered) is not None:
-        return True
-    if "hole" in lowered and any(s in lowered for s in _MASKED_A_SEEDS) and _MASKED_LOWER[6].search(lowered) is not None:
-        return True
-    if "c*n" in lowered and _MASKED_LOWER[7].search(lowered) is not None:
-        return True
-    return False
+    """Exact equivalent of MASKED_ANY.search(text) is not None, guarded by a single-pass seed trie."""
+    if _MASK_SEED_RE.search(lowered) is None:
+        return False
+    return MASKED_ANY.search(text) is not None
 
 
 def maybe_masked(lowered: str) -> bool:
-    return any(seed in lowered for seed in MASK_SEEDS)
+    return _MASK_SEED_RE.search(lowered) is not None
+
+
 # A long run with digits is an id, hash or encoded blob: its letters are noise.
 BLOB = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
 # Words are Unicode-aware, so `retardée` or `assíncrona` stay one (non-English) word.
@@ -149,15 +150,24 @@ class Lexicon:
     tok: dict[str, str]
     phrases: list[tuple[re.Pattern[str], tuple[str, ...], str]]
     memo: dict[str, tuple[str, str] | None] = field(default_factory=dict)
+    _clean_words: set[str] = field(default_factory=set, repr=False)
     _sub_items: tuple[tuple[str, str], ...] = field(init=False, repr=False)
     _min_len: int = field(init=False, repr=False)
     _ascii_word_re: re.Pattern[str] = field(init=False, repr=False)
+    _phrase_fast: tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...] = field(init=False, repr=False)
+    _phrase_anchor_re: re.Pattern[str] | None = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._sub_items = tuple(self.sub.items())
         all_words = list(self.sub) + list(self.tok)
         self._min_len = min((len(w) for w in all_words), default=1)
         self._ascii_word_re = re.compile(rf"[A-Za-z0-9_@$!]{{{max(1, self._min_len)},}}")
+        self._phrase_fast = tuple(
+            (re.compile(r"\s+".join(map(re.escape, words))), words, severity)
+            for _, words, severity in self.phrases
+        )
+        anchors = tuple(sorted({max(words, key=len) for _, words, _ in self.phrases if words}))
+        self._phrase_anchor_re = _build_seed_trie_re(anchors) if anchors else None
 
     @classmethod
     def load(cls, path: Path = WORDS_FILE) -> "Lexicon":
@@ -212,9 +222,12 @@ class Lexicon:
                             found = (part, severity)
                             break
                 memo[raw] = found
+                if found is None:
+                    self._clean_words.add(raw)
                 return found
             if raw.isdigit():
                 memo[raw] = None
+                self._clean_words.add(raw)
                 return None
         for word in ALNUM.findall(raw):
             if not word.isascii():
@@ -250,20 +263,31 @@ class Lexicon:
                         found = (piece, severity)
                         break
         memo[raw] = found
+        if found is None:
+            self._clean_words.add(raw)
         return found
+
+    def _file_triggers(self, text: str) -> tuple[tuple[str, ...], bool, bool]:
+        """Return (bad_words, has_masked, has_phrase) for TEXT; all empty/False means find() flags no line."""
+        words_found = self._ascii_word_re.findall(text) if text.isascii() else WORD.findall(text)
+        clean = self._clean_words
+        unknown = set(words_found) - clean if clean else set(words_found)
+        judge = self.judge_word
+        bad_words = tuple(raw for raw in unknown if judge(raw) is not None)
+        lowered = text.lower()
+        has_masked = _has_masked(text, lowered)
+        has_phrase = (
+            self._phrase_anchor_re is not None
+            and self._phrase_anchor_re.search(lowered) is not None
+            and any(all(word in lowered for word in words) and _phrase_search(lowered, body_re)
+                    for body_re, words, _ in self._phrase_fast)
+        )
+        return bad_words, has_masked, has_phrase
 
     def may_match(self, text: str) -> bool:
         """A cheap whole-file test: False means find() flags no line of the text."""
-        words_found = self._ascii_word_re.findall(text) if text.isascii() else WORD.findall(text)
-        judge = self.judge_word
-        for raw in set(words_found):
-            if judge(raw):
-                return True
-        lowered = text.lower()
-        if _has_masked(text, lowered):
-            return True
-        return any(all(word in lowered for word in words) and pattern.search(lowered)
-                   for pattern, words, _ in self.phrases)
+        bad_words, has_masked, has_phrase = self._file_triggers(text)
+        return bool(bad_words) or has_masked or has_phrase
 
     def find(self, line: str) -> list[tuple[str, str]]:
         """Return (matched text, severity) for each profane word in the line. A long line (minified code, a JSON
@@ -293,8 +317,8 @@ class Lexicon:
             if found:
                 hits.append(found)
         lowered = " ".join(clean.lower().split())
-        for pattern, words, severity in self.phrases:
-            if all(word in lowered for word in words) and pattern.search(lowered):
+        for body_re, words, severity in self._phrase_fast:
+            if all(word in lowered for word in words) and _phrase_search(lowered, body_re):
                 hits.append((" ".join(words), severity))
         return hits
 
@@ -393,12 +417,15 @@ def _scan_files(paths: list[str]) -> list[dict]:
     assert _WORKER is not None
     repo, lex, allow = _WORKER
     repo_str = str(repo)
+    lstat = os.lstat
+    isreg = stat.S_ISREG
+    join = os.path.join
     hits: list[dict] = []
     for path in paths:
-        full = os.path.join(repo_str, path)
-        if os.path.islink(full) or not os.path.isfile(full):
-            continue  # a submodule (gitlink) or a symlink to another tracked file
+        full = join(repo_str, path)
         try:
+            if not isreg(lstat(full).st_mode):
+                continue  # a submodule (gitlink) or a symlink to another tracked file
             with open(full, "rb") as handle:
                 data = handle.read()
         except OSError:
@@ -406,20 +433,47 @@ def _scan_files(paths: list[str]) -> list[dict]:
         if b"\0" in data[:8000]:
             continue
         text = data.decode("utf-8", errors="replace")
-        if lex.may_match(text):
+        bad_words, has_masked, has_phrase = lex._file_triggers(text)
+        if not bad_words and not has_masked and not has_phrase:
+            continue
+        if has_masked or has_phrase:
             hits.extend(scan_text(text, path, lex, allow))
+        else:
+            for n, line in enumerate(text.splitlines(), 1):
+                if not any(w in line for w in bad_words):
+                    continue
+                if line.lower().startswith(TRAILERS):
+                    continue  # a person's name, not the author's wording
+                hits.extend(_judge(path, n, line, lex, allow))
     return hits
 
 
 def scan_tree(repo: Path, words: Path, allowlist: Path, jobs: int) -> list[dict]:
     """Every tracked regular text file; submodules and symlinks are not read."""
+    global _WORKER
     allow = Allowlist.load(allowlist)
     paths = [p for p in git(repo, "ls-files", "-z").decode(errors="surrogateescape").split("\0")
              if p and not allow.skips_path(p)]
-    chunks = [paths[i:i + 400] for i in range(0, len(paths), 400)]
+    chunks = [paths[i:i + 120] for i in range(0, len(paths), 120)]
     if jobs <= 1:
         _init_worker(repo, words, allowlist)
         return [hit for chunk in chunks for hit in _scan_files(chunk)]
+    if (
+        threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_files", None) is _scan_files
+    ):
+        try:
+            ctx = multiprocessing.get_context("fork")
+            lex = Lexicon.load(words)
+            prev_worker = _WORKER
+            _WORKER = (repo, lex, allow)
+            try:
+                with ProcessPoolExecutor(jobs, mp_context=ctx) as pool:
+                    return [hit for result in pool.map(_scan_files, chunks) for hit in result]
+            finally:
+                _WORKER = prev_worker
+        except (OSError, ValueError):
+            pass
     with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(repo, words, allowlist)) as pool:
         return [hit for result in pool.map(_scan_files, chunks) for hit in result]
 

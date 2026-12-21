@@ -5,7 +5,7 @@
 //! Inspector shows), the change book journals it like an inspector delete,
 //! and all of it holds after the host restarts.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

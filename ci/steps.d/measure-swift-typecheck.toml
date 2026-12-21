@@ -3,12 +3,17 @@
 # so the step-table mac job runs it directly when probes change.
 [step.measure-swift-typecheck]
 job = "mac"
+# reads_diff = false: pure-tree xcrun swiftc -typecheck over scripts/measure/*.swift with Xcode selector inputs closed.
+reads_diff = false
 timeout = 600
 title = "Measure Swift probes typecheck"
 about = "xcrun swiftc -typecheck on every scripts/measure/*.swift probe using the pinned Xcode"
 inputs = [
   "ci/steps.d/measure-swift-typecheck.toml",
   "scripts/measure/*.swift",
+  "scripts/select-ci-xcode.sh",
+  "scripts/ci/xcode-pins.txt",
+  ".xcode-version",
 ]
 run = '''
 set -euo pipefail

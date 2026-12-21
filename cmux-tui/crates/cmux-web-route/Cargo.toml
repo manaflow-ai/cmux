@@ -11,7 +11,7 @@ description = "Where a cmux link or web client URL points: agent session links (
 workspace = true
 
 [dependencies]
-regex.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl"] }
 
 [dev-dependencies]
 serde_json.workspace = true

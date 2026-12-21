@@ -1,0 +1,40 @@
+# Device presence Worker checks (migrated from .github/workflows/presence.yml's test job).
+# Runs managed relay catalog freshness, tsgo typecheck, and Bun unit tests on workers/presence.
+[step.presence-worker-tests]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+reads_diff = false
+timeout = 300
+title = "presence Worker checks (relay catalog, typecheck, unit tests)"
+about = "run workers/presence relay-catalog:check, typecheck, and bun test (presence.yml test)"
+needs = []
+inputs = [
+  "ci/steps.d/presence-worker-tests.toml",
+  "workers/presence/**",
+  "config/iroh/managed-relay-catalog.json",
+  "web/tools/generate-managed-iroh-relay-catalog.ts",
+  "scripts/ci/ensure-bun.sh",
+  ".github/workflows/presence.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS/bin"
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+(
+  cd workers/presence
+  flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
+  bun run relay-catalog:check
+  bun run typecheck
+  bun test
+)
+'''

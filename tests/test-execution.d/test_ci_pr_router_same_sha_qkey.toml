@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_pr_router_same_sha_qkey.py"
+lane = "linux-guard"

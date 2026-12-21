@@ -94,7 +94,43 @@ fi
 cache_dir="$cache_root/in-tree-$source_commit$profile_suffix/$arch_key"
 cache_bin="$cache_dir/acpmux"
 
-sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+write_acpmux_ref() {
+  local bin_path="$1"
+  shift
+  local bin_sha
+  bin_sha="$(sha256_of "$bin_path")"
+  [[ -n "$bin_sha" ]] || { echo "error: failed to compute sha256 for $bin_path" >&2; return 1; }
+  local tmp_ref="$bin_path.ref.tmp.$$"
+  printf '%s\n' "$@" "sha256=$bin_sha" > "$tmp_ref"
+  mv -f "$tmp_ref" "$bin_path.ref"
+}
+
+deliver_acpmux_output() {
+  local src="$1" dst="$2"
+  [[ -n "$dst" && "$dst" != "$src" ]] || return 0
+  mkdir -p "$(dirname "$dst")"
+  if ! { [[ -f "$dst" && ! -L "$dst" && -x "$dst" ]] && { [[ "$src" -ef "$dst" ]] || cmp -s "$src" "$dst"; }; }; then
+    local tmp_bin="$dst.tmp.$$"
+    cp -f "$src" "$tmp_bin"
+    chmod 755 "$tmp_bin"
+    mv -f "$tmp_bin" "$dst"
+  fi
+  if [[ -f "$src.ref" ]]; then
+    if ! { [[ -f "$dst.ref" && ! -L "$dst.ref" ]] && { [[ "$src.ref" -ef "$dst.ref" ]] || cmp -s "$src.ref" "$dst.ref"; }; }; then
+      local tmp_ref="$dst.ref.tmp.$$"
+      cp -f "$src.ref" "$tmp_ref"
+      mv -f "$tmp_ref" "$dst.ref"
+    fi
+  fi
+}
 
 # A binary's architectures, space separated: `lipo -archs`, else what file(1) names (a Mac with only the
 # /usr/bin/lipo stub, no developer tools: air-blue, 2026-11-21, where the fetched acpmux was skipped in silence).
@@ -132,7 +168,7 @@ if [[ -n "${NX_APP:-}" && ! -x "$cache_bin" ]]; then
     cp -f "$app_bin" "$cache_bin.tmp.$$"
     chmod 755 "$cache_bin.tmp.$$"
     mv -f "$cache_bin.tmp.$$" "$cache_bin"
-    printf '%s\n' "commit=$source_commit" "source=nx-app" "archs=$app_archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
+    write_acpmux_ref "$cache_bin" "commit=$source_commit" "source=nx-app" "archs=$app_archs"
     echo "acpmux from the fleet-built app $NX_APP (no Cargo build)" >&2
   else
     echo "warning: not using the acpmux of NX_APP: $why" >&2
@@ -212,7 +248,7 @@ if [[ ! -x "$cache_bin" && -n "$own_tree_dir" ]]; then
       chmod 755 "$staged"
       mv -f "$staged" "$cache_bin"
       tree_archs="$(binary_archs "$cache_bin")"; tree_archs="${tree_archs:-$archs}"
-      printf '%s\n' "commit=$source_commit" "source=same-tree${have}" "archs=$tree_archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
+      write_acpmux_ref "$cache_bin" "commit=$source_commit" "source=same-tree${have}" "archs=$tree_archs"
       echo "acpmux from the same-tree fetch${have} (no Cargo build)" >&2
     else
       echo "acpmux: the same-tree fetch has no${missing} slice for this build (needs $archs; fetched:${have})." \
@@ -228,12 +264,7 @@ if [[ -x "$cache_bin" ]]; then
   else
     echo "acpmux ${source_mode} $arch_key already cached at $cache_bin"
   fi
-  if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
-    mkdir -p "$(dirname "$output")"
-    cp -f "$cache_bin" "$output"
-    cp -f "$cache_bin.ref" "$output.ref"
-    chmod 755 "$output"
-  fi
+  deliver_acpmux_output "$cache_bin" "$output"
   exit 0
 fi
 
@@ -335,13 +366,23 @@ fi
 # all 200+ crates (cx-t3e5). Cargo locks it against concurrent builds.
 build_root="${CMUX_NEXT_ACPMUX_TARGET_DIR:-$source_root/cmux-tui/target/acpmux-app}$profile_suffix"
 mkdir -p "$build_root" "$cache_dir"
-built_slices=()
+arch_list=()
 for arch in $archs; do
+  arch_list+=("$arch")
+done
+built_slices=()
+if [[ ${#arch_list[@]} -eq 1 ]]; then
+  arch="${arch_list[0]}"
   target="$([[ "$arch" == arm64 ]] && printf aarch64 || printf x86_64)-apple-darwin"
   target_dir="$build_root"
   if [[ -n "$fleet_target_helper" ]]; then
     target_dir="$(fleet_rust_target_dir "acpmux$profile_suffix" "$target" "$source_root/cmux-tui")"
     mkdir -p "$target_dir"
+  fi
+  if [[ -f "$source_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$source_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
   fi
   echo "==> building acpmux ($source_mode $source_commit, $target)"
   (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
@@ -350,7 +391,60 @@ for arch in $archs; do
   slice="$target_dir/$target/release/$acpmux_pkg"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   built_slices+=("$slice")
-done
+else
+  # Multi-arch universal build: compile each target slice concurrently with its
+  # own Cargo target dir (avoiding .cargo-lock serialization) and isolated
+  # ZIG_LOCAL_CACHE_DIR (preventing ghostty-vt-sys concurrent .zig-cache races).
+  build_logs="$(mktemp -d "${TMPDIR:-/tmp}/cmux-acpmux-build.XXXXXX")"
+  trap 'rm -rf "$build_logs"' EXIT
+  pids=()
+  for arch in "${arch_list[@]}"; do
+    target="$([[ "$arch" == arm64 ]] && printf aarch64 || printf x86_64)-apple-darwin"
+    if [[ -n "$fleet_target_helper" ]]; then
+      target_dir="$(fleet_rust_target_dir "acpmux$profile_suffix" "$target" "$source_root/cmux-tui")"
+    else
+      target_dir="$build_root/$target"
+    fi
+    zig_cache="$target_dir/zig-cache"
+    mkdir -p "$target_dir" "$zig_cache"
+    slice="$target_dir/$target/release/$acpmux_pkg"
+    built_slices+=("$slice")
+    if [[ -f "$source_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+      # shellcheck source=lib/rust-cache-env.sh
+      source "$source_root/scripts/cmux-next/lib/rust-cache-env.sh"
+      cmux_next_rust_cache_env
+    fi
+    echo "==> building acpmux ($source_mode $source_commit, $target) [parallel]"
+    (
+      rc=0
+      (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" ZIG_LOCAL_CACHE_DIR="$zig_cache" cargo build \
+        --locked --release --package "$acpmux_pkg" ${acpmux_bin_args[@]+"${acpmux_bin_args[@]}"} --target "$target" \
+        ${acpmux_units_config[@]+"${acpmux_units_config[@]}"} $shipping_features) \
+        > "$build_logs/$arch.log" 2>&1 || rc=$?
+      printf '%s\n' "$rc" > "$build_logs/$arch.rc"
+    ) &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || true
+  done
+  build_failed=0
+  for arch in "${arch_list[@]}"; do
+    rc=1
+    [[ -s "$build_logs/$arch.rc" ]] && read -r rc < "$build_logs/$arch.rc"
+    [[ ! -s "$build_logs/$arch.log" ]] || cat "$build_logs/$arch.log"
+    if [[ "$rc" -ne 0 ]]; then
+      echo "error: acpmux $arch cargo build failed (exit $rc)" >&2
+      build_failed="$rc"
+    fi
+  done
+  if [[ "$build_failed" -ne 0 ]]; then
+    exit "$build_failed"
+  fi
+  for slice in "${built_slices[@]}"; do
+    [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
+  done
+fi
 
 staged="$cache_bin.tmp.$$"
 rm -f "$staged"
@@ -362,13 +456,10 @@ else
 fi
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
-printf '%s\n' "commit=$source_commit" "source=$source_mode" "profile=${profile_spec:-release}" "archs=$archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
+write_acpmux_ref "$cache_bin" "commit=$source_commit" "source=$source_mode" "profile=${profile_spec:-release}" "archs=$archs"
 
 if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
-  mkdir -p "$(dirname "$output")"
-  cp -f "$cache_bin" "$output"
-  cp -f "$cache_bin.ref" "$output.ref"
-  chmod 755 "$output"
+  deliver_acpmux_output "$cache_bin" "$output"
   [[ "$print_path" -eq 1 ]] && printf '%s\n' "$output"
   echo "built acpmux at $output"
 elif [[ "$print_path" -eq 1 ]]; then

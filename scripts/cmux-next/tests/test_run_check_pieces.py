@@ -5,14 +5,17 @@
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
+import multiprocessing
 import os
 import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -63,6 +66,87 @@ def make_fake_bin(package: Path, name: str, body: str) -> Path:
     return exe
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class RunCheckPiecesClassificationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -87,7 +171,6 @@ class RunCheckPiecesClassificationTests(unittest.TestCase):
                 "bun run check:closed-kit",
                 "bun run check:effect-cleanup",
                 "vp lint",
-                "vp check --no-fmt --no-lint",
             },
         )
         self.assertEqual(self.mod.piece_priority("vp check --no-fmt --no-lint", scripts), self.mod.PRIORITY_VP_HEAVY)
@@ -172,6 +255,11 @@ class RunCheckPiecesClassificationTests(unittest.TestCase):
 
 
 class RunCheckPiecesExecutionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _run_cases_in_fork_pool(cls)
+
+    @_fork_case
     def test_prerequisite_runs_strictly_before_parallel_checks(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-check-prereq-") as tmp:
             pkg = Path(tmp)
@@ -207,6 +295,7 @@ class RunCheckPiecesExecutionTests(unittest.TestCase):
             for i in range(6):
                 self.assertIn(f"reader-{i}:ready-v1", res.stdout)
 
+    @_fork_case
     def test_mid_chain_mutating_barrier_separates_batches(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-check-barrier-") as tmp:
             pkg = Path(tmp)
@@ -299,6 +388,7 @@ class RunCheckPiecesExecutionTests(unittest.TestCase):
             self.assertGreaterEqual(serial_elapsed, 0.9)
             self.assertLess(parallel_elapsed, serial_elapsed * 0.75)
 
+    @_fork_case
     def test_heavy_jobs_cap_bounds_heavy_without_starving_light(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-check-heavy-") as tmp:
             pkg = Path(tmp)
@@ -354,6 +444,7 @@ class RunCheckPiecesExecutionTests(unittest.TestCase):
             self.assertEqual(peak, 1, "heavy checks exceeded CMUX_WEB_CHECK_HEAVY_JOBS=1")
             self.assertTrue((pkg / "light.ran").exists())
 
+    @_fork_case
     def test_jobs_1_runs_strictly_serially_and_cli_overrides_env(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-check-serial-") as tmp:
             pkg = Path(tmp)
@@ -386,6 +477,7 @@ class RunCheckPiecesExecutionTests(unittest.TestCase):
             res_env = run_cli(pkg, env_overrides={"CMUX_WEB_CHECK_JOBS": "1"})
             self.assertEqual(res_env.returncode, 0, res_env.stderr)
 
+    @_fork_case
     def test_deterministic_output_ordering_and_stream_separation(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-check-order-") as tmp:
             pkg = Path(tmp)
@@ -418,6 +510,7 @@ class RunCheckPiecesExecutionTests(unittest.TestCase):
             )
             self.assertEqual(res.stderr, "err-p0\nerr-p1\nerr-p2\n")
 
+    @_fork_case
     def test_failure_propagation_preserves_order_and_runs_all_pieces(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-check-fail-") as tmp:
             pkg = Path(tmp)
@@ -438,6 +531,7 @@ class RunCheckPiecesExecutionTests(unittest.TestCase):
             expected_summary = f"\n3 red:\n  {p0}\n  {p1}\n  {p3}\n"
             self.assertTrue(res.stderr.endswith(expected_summary), repr(res.stderr))
 
+    @_fork_case
     def test_invalid_jobs_arguments_fail_cleanly(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cmux-check-invalid-") as tmp:
             pkg = Path(tmp)

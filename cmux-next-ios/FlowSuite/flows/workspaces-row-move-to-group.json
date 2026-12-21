@@ -1,0 +1,16 @@
+{
+  "id": "workspaces-row-move-to-group",
+  "title": "A Workspaces row's long-press menu offers the tab grid's Move to Group… (the Mac's groups, then Move Workspace to New Group) and, for a row in a group, Remove from Group at its top level, right after Pin, Mark as Read / Unread and Archive; choosing a group moves the row into it and Remove from Group takes it out, light and dark",
+  "source": ["regression:workspaces-row-move-to-group"],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceGridMenuTests"
+  ],
+  "ui": ["WorkspaceRowMoveToGroupUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesListMenus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceGridMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+WorkspaceMenu.swift",
+    "cmux-next-ios/UITests/WorkspaceRowMoveToGroupUITests.swift"
+  ]
+}

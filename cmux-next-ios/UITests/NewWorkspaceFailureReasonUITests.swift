@@ -61,7 +61,7 @@ final class NewWorkspaceFailureReasonUITests: XCTestCase {
         for look in Self.looks {
             let app = launch(["-cmux-mobile-refuse-next-create"], look: look)
             tapNewWorkspace(app)
-            expectToast(app, detail: "is a new folder on this Mac", "\(look): the Mac's reason is said")
+            expectToast(app, detail: "Open a workspace there first", "\(look): the Mac's reason is said")
             XCTAssertFalse(app.descendants(matching: .any)["toast.action"].exists, "\(look): no Retry for the Mac's refusal")
             attach(app, "4-refused-toast-\(look)")
             app.terminate()

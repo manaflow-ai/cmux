@@ -391,7 +391,7 @@ impl Hub {
         let mut missed = None;
         let pooled = if shaped {
             self.pool_claim(
-                &meta,
+                &mut meta,
                 &profile,
                 &defaults.env,
                 credential.as_ref(),
@@ -1352,12 +1352,10 @@ impl Hub {
         let live = session.child.lock().await.clone();
         let head_ok = match live {
             Some(child) => super::repo_sync::child_gates_its_tools(&child),
-            None => {
-                let meta = session.meta();
-                let cfg = self.config.read().await;
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                    .is_ok_and(|p| super::repo_sync::gates_its_tools(&p))
-            }
+            None => self
+                .waking_profile(&session.meta())
+                .await
+                .is_ok_and(|(p, _)| super::repo_sync::gates_its_tools(&p)),
         };
         let cwd = session.read_meta(|m| m.cwd.clone());
         let _repo_ready = super::repo_sync::wait_for_start(session, cwd, head_ok, || {
@@ -1404,14 +1402,7 @@ impl Hub {
         // waits for the owner's Mac to send it again, and never starts on the machine's route.
         self.owner_credential_ready(session).await?;
         let meta = session.meta();
-        let agent = meta.harness.clone();
-        let (profile, defaults) = {
-            let cfg = self.config.read().await;
-            let profile =
-                super::resolve::session_profile(&cfg, &agent, &meta.cwd, meta.remote_origin)
-                    .map_err(RpcError::invalid_params)?;
-            (profile, cfg.defaults_for(&agent))
-        };
+        let (profile, defaults) = self.waking_profile(&meta).await?;
         let digest = profile.launch_digest();
         self.ensure_child(session, (&profile, digest, &defaults.env), stops).await
     }

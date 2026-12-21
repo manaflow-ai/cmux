@@ -15,9 +15,14 @@ agent-session-folders-v1 did so on 2026-10-31 and no tip reached the feed.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
+import multiprocessing
+import os
 import re
+import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -53,18 +58,83 @@ def function_body(text: str, name: str) -> str:
     return text[start.end():index - 1]
 
 
+_SCAN_PATHS: list[Path] | None = None
+
+
+def _scan_constants_slice(args: tuple[int, int]) -> list[tuple[int, Path, list[tuple[str, str]]]]:
+    assert _SCAN_PATHS is not None
+    start, stride = args
+    paths = _SCAN_PATHS
+    out: list[tuple[int, Path, list[tuple[str, str]]]] = []
+    for pos in range(start, len(paths), stride):
+        path = paths[pos]
+        raw = path.read_bytes()
+        has_const = b"const" in raw and b"str" in raw and b'"' in raw
+        has_alias = b"use" in raw and b"::" in raw and b"as" in raw
+        if not (has_const or has_alias):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        entries: list[tuple[str, str]] = []
+        if has_const:
+            for name, value in CONST.findall(text):
+                entries.append((name, value))
+        if has_alias:
+            for module_path, original, alias in ALIAS.findall(text):
+                entries.append((alias, f"use:{module_path}::{original}"))
+        if entries:
+            out.append((pos, path, entries))
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_constants() -> dict[str, tuple[tuple[Path, str], ...]]:
+    paths: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(CRATES):
+        dirnames[:] = [d for d in dirnames if d != "target"]
+        base = Path(dirpath)
+        for filename in filenames:
+            if filename.endswith(".rs"):
+                paths.append(base / filename)
+    global _SCAN_PATHS
+    prev_paths = _SCAN_PATHS
+    _SCAN_PATHS = paths
+    try:
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpus = os.cpu_count() or 1
+        workers = min(cpus, 8)
+        if (
+            len(paths) >= 64
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_constants_slice", None) is _scan_constants_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_constants_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_constants_slice((0, 1))]
+        else:
+            parts = [_scan_constants_slice((0, 1))]
+    finally:
+        _SCAN_PATHS = prev_paths
+    rows = [item for part in parts for item in part]
+    rows.sort(key=lambda item: item[0])
+    found: dict[str, list[tuple[Path, str]]] = {}
+    for _, path, entries in rows:
+        for name, val in entries:
+            found.setdefault(name, []).append((path, val))
+    return {k: tuple(v) for k, v in found.items()}
+
+
 def constants() -> dict[str, list[tuple[Path, str]]]:
     """Each `const NAME: &str = "..."` (value) and `use path::ORIG as NAME;` (alias "use:path::ORIG")."""
-    found: dict[str, list[tuple[Path, str]]] = {}
-    for path in CRATES.rglob("*.rs"):
-        if "target" in path.parts:
-            continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for name, value in CONST.findall(text):
-            found.setdefault(name, []).append((path, value))
-        for module_path, original, alias in ALIAS.findall(text):
-            found.setdefault(alias, []).append((path, f"use:{module_path}::{original}"))
-    return found
+    return {k: list(v) for k, v in _cached_constants().items()}
 
 
 def narrow(candidates: list[tuple[Path, str]], modules: list[str]) -> list[tuple[Path, str]]:
