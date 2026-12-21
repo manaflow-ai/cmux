@@ -62,8 +62,8 @@ final class TerminalGridReporter {
 
     /// A revealed view's grid of its predicted size: it waits for the view's layout, never at once and never only
     /// for a refresh (``TerminalGridReportCoalescer/viewRevealed(_:)``).
-    func revealed(_ grid: TerminalGridSize) {
-        coalescer.viewRevealed(grid)
+    func revealed(_ grid: TerminalGridSize, forced: Bool = false) {
+        coalescer.viewRevealed(grid, forced: forced)
     }
 
     /// A revealed view's grid waits for its layout.

@@ -585,6 +585,25 @@ struct TerminalGridReportCoalescerTests {
         #expect(rig.sent.grids == [had, grown], "the revealed grid never reached the PTY: \(rig.sent.grids)")
     }
 
+    /// A reveal that owes a forced report sends the layout's grid as that report, never the predicted one: the PTY
+    /// gets its grid again (a new surface, an ownership change) and sees no bounce.
+    @Test func aForcedRevealSendsTheLayoutsGridNotThePrediction() async throws {
+        let rig = Rig(ticking: true)
+        let ticks = try #require(rig.ticks)
+        let had = Self.grid(103, 88), predicted = Self.grid(100, 87)
+        rig.coalescer.reportNow(had)
+        rig.clock.advance(by: Self.frame)
+        ticks.refresh()
+        ticks.refresh()
+        rig.coalescer.viewRevealed(predicted, forced: true)
+        ticks.refresh()
+        #expect(rig.sent.grids == [had], "the predicted grid went: \(rig.sent.grids)")
+        rig.coalescer.reportAtRest(had)
+        rig.clock.advance(by: .milliseconds(100))
+        await rig.drain()
+        #expect(rig.sent.grids == [had, had], "the forced report was not the layout's grid, once: \(rig.sent.grids)")
+    }
+
     /// The case the coalescer's at-once rule protects stays: a size that shows (a key spring) bouncing inside one
     /// refresh (34, 35, 34 columns) still reaches the PTY as two resizes, the first at once (RESIZE P0 7).
     @Test func aBounceOfSizesThatShowStillReachesThePTY() async throws {

@@ -2,8 +2,7 @@ import CmuxNextTerminalGeometry
 
 extension TerminalSurfaceView {
     /// Sends `report`, the grid ``updateSurfaceSize(forceReport:justShown:drawingAhead:replacingAhead:revealResized:)``
-    /// asked for: a forced one now; a key spring's or a drag's (`live`) through the coalescer's refresh; a reveal's grid
-    /// of its predicted size (`justShown`, `revealed`) waits for the reveal's layout; any other grid at rest now, in
+    /// asked for: a reveal's grid of its predicted size waits for the reveal's layout; a forced one now; a key spring's or a drag's (`live`) through the coalescer's refresh; any other grid at rest now, in
     /// place of a reveal's grid that waits.
     ///
     /// The reveal's grid: `prepareForReveal` sized the surface to the frame its pane's geometry predicts, and the
@@ -14,11 +13,14 @@ extension TerminalSurfaceView {
     /// (``TerminalGridReporter/atRest(_:)``: nothing when the PTY has it) and the host's layout sends a prediction no
     /// layout corrected (``revealLayoutEnded()``), so a real size change still reaches the program in the same pass.
     func sendGrid(_ report: TerminalGridSize, force: Bool, live: Bool, justShown: Bool, revealed: Bool, replacingAhead: Bool) {
-        if force {
-            gridReports.now(report)
-        } else if !live, justShown, revealed {
-            gridReports.revealed(report)
+        if !live, justShown, revealed {
+            // A reveal that owes a forced report (a new surface, an ownership change while hidden) waits too: the
+            // layout's grid goes as that report, never the prediction (a dev build bounced every reveal of one
+            // workspace this way, 0.8-2.3 ms each).
+            gridReports.revealed(report, forced: force)
             superview?.needsLayout = true // the host's layout ends the wait
+        } else if force {
+            gridReports.now(report)
         } else if !live {
             gridReports.atRest(report)
         } else {
