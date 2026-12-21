@@ -20,6 +20,8 @@ mod daemon_env;
 mod interrupt_text;
 #[path = "agent_host/managed_suggestions.rs"]
 mod managed_suggestions;
+#[path = "agent_host/mcp_leftovers.rs"]
+mod mcp_leftovers;
 #[path = "agent_host/orphan_exit.rs"]
 mod orphan_exit;
 #[path = "agent_host/reattach_once.rs"]
