@@ -841,6 +841,20 @@
         "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを4,000文字以内にしてください。"}}
       }
     },
+    "mobile.feedback.attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Add attachment"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anhang hinzufügen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ajouter une pièce jointe"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إضافة مرفق"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Añadir archivo adjunto"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "加入附件"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "添加附件"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "첨부 파일 추가"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "添付ファイルを追加"}}
+      }
+    },
     "mobile.feedback.photos": {
       "extractionState": "manual",
       "localizations": {

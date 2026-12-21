@@ -250,6 +250,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle(MobileNavigationText.settings)
             .navigationBarTitleDisplayMode(.inline)
+            // Keep a scrolled row from showing through the navigation title. This is especially
+            // noticeable when the feedback field is brought into view from the Settings root.
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar { leading() }
             .navigationDestination(for: SettingsRoute.self) { route in
                 destination(route)

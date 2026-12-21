@@ -51,9 +51,8 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         let field = app.textViews["settings.feedback.field"].firstMatch
         let send = app.buttons["settings.feedback.send"].firstMatch
         let status = app.staticTexts["settings.feedback.status"].firstMatch
-        let photos = app.buttons["settings.feedback.photos"].firstMatch
-        let files = app.buttons["settings.feedback.files"].firstMatch
-        XCTAssertTrue(photos.exists && files.exists, "Feedback should offer Photos & videos and Files attachments.")
+        let attachments = app.buttons["settings.feedback.attach"].firstMatch
+        XCTAssertTrue(attachments.exists, "Feedback should offer one attachment menu button.")
         XCTAssertFalse(send.isEnabled)
         if outcome == "sending" { shot(app, "feedback-\(appearance)-empty") }
         // Cover both the text itself and the padding above the first line.

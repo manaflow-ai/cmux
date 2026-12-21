@@ -289,16 +289,20 @@ struct FeedbackComposer: View {
 
     private var attachmentControls: some View {
         HStack(spacing: 0) {
-            Button { showPhotos = true } label: {
-                Image(systemName: "photo.on.rectangle").frame(width: 44, height: 44).contentShape(.rect)
+            // Match the workspace composer. One paperclip opens the attachment choices instead
+            // of putting separate Photos and Files controls in the composer row.
+            Menu {
+                Button(FeedbackStrings.photos, systemImage: "photo.on.rectangle") { showPhotos = true }
+                    .accessibilityIdentifier("settings.feedback.photos")
+                Button(FeedbackStrings.files, systemImage: "paperclip") { showFiles = true }
+                    .accessibilityIdentifier("settings.feedback.files")
+            } label: {
+                Image(systemName: "paperclip")
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
-            .accessibilityLabel(FeedbackStrings.photos)
-            .accessibilityIdentifier("settings.feedback.photos")
-            Button { showFiles = true } label: {
-                Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(.rect)
-            }
-            .accessibilityLabel(FeedbackStrings.files)
-            .accessibilityIdentifier("settings.feedback.files")
+            .accessibilityLabel(FeedbackStrings.attachments)
+            .accessibilityIdentifier("settings.feedback.attach")
             if importing {
                 CmuxSpinner(tint: feedbackTheme.colors.label2.color, role: .inline)
             } else if !attachments.isEmpty {
@@ -307,7 +311,6 @@ struct FeedbackComposer: View {
                     .accessibilityIdentifier("settings.feedback.attachmentCount")
             }
         }
-        .buttonStyle(.cmuxPressFill)
         .foregroundStyle(feedbackTheme.colors.label2)
         .disabled(sending || importing || attachments.count >= FeedbackClient.maxAttachmentCount)
         .padding(.leading, 4)
@@ -435,6 +438,7 @@ enum FeedbackStrings {
     static let tooLong = String(localized: "mobile.feedback.tooLong", defaultValue: "Shorten your feedback to 4,000 characters or fewer.", bundle: .module)
     static let photos = String(localized: "mobile.feedback.photos", defaultValue: "Photos & videos", bundle: .module)
     static let files = String(localized: "mobile.feedback.files", defaultValue: "Files", bundle: .module)
+    static let attachments = String(localized: "mobile.feedback.attachments", defaultValue: "Add attachment", bundle: .module)
     static let uploading = String(localized: "mobile.feedback.uploading", defaultValue: "Uploading attachments…", bundle: .module)
     static let metadataDisclosure = String(localized: "mobile.feedback.metadataDisclosure", defaultValue: "What’s included", bundle: .module)
     static let metadataBody = String(localized: "mobile.feedback.metadataBody", defaultValue: "Includes app version, build, device OS, and language to help reproduce issues. Photos and videos are sent only when attached.", bundle: .module)
