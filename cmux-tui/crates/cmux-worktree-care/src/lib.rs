@@ -19,7 +19,7 @@
 //!   manifest in the archive store. Then the folder goes.
 //! - [`restore`]: the worktree back from its manifest, files, index and
 //!   sparse patterns as they were.
-//! - [`cold`]: a cold folder removed only once a cloud copy is verified by
+//! - `cold` (`cold` feature): a cold folder removed only once a cloud copy is verified by
 //!   content hash to hold every byte, and brought back byte for byte the
 //!   moment something needs it.
 //!
@@ -33,6 +33,7 @@ pub mod budget;
 pub mod caches;
 pub mod care;
 mod clones;
+#[cfg(feature = "cold")]
 pub mod cold;
 pub mod disk;
 mod external;
