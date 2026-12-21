@@ -908,7 +908,9 @@ class AppReviewGateTests(unittest.TestCase):
                 {"NSPrivacyAccessedAPIType": c, "NSPrivacyAccessedAPITypeReasons": codes.get(c, ["X.1"])}
                 for c in categories]}, **(extra or {}))).decode()
         write(self.root, "cmux-next-ios/App/PrivacyInfo.xcprivacy", body(app))
-        for name in ("NotificationContent", "NotificationService"):
+        # The Live Activity extension links no required-reason API: an empty manifest unless a case names one.
+        extensions.setdefault("LiveActivity", [])
+        for name in ("NotificationContent", "NotificationService", "LiveActivity"):
             if name in extensions:
                 write(self.root, f"cmux-next-ios/{name}/PrivacyInfo.xcprivacy", body(extensions[name]))
 

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The Live Activity's Lock Screen and Dynamic Island views. It links only
+	     CmuxMobileSurfaces (Foundation) and draws the state ActivityKit hands it: no
+	     required-reason API. The app's own manifest (App/PrivacyInfo.xcprivacy) declares
+	     what the app collects; this extension collects nothing more. -->
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array/>
+</dict>
+</plist>

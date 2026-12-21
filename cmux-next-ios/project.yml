@@ -149,10 +149,18 @@ settings:
     CMUX_MOBILE_APP_PROFILE: cmux Internal Distribution
     CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux Internal Distribution Notification Content
     CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux Internal Distribution Notification Service
+    CMUX_MOBILE_LIVE_ACTIVITY_PROFILE: cmux Internal Distribution Live Activity
     # The keychain group the app shares with its notification service
     # extension: the push key and the Macs' trust record (verify/notifications-trust.md).
     CMUX_MOBILE_KEYCHAIN_GROUP: $(DEVELOPMENT_TEAM).$(CMUX_MOBILE_APP_BUNDLE_ID).push
     CURRENT_PROJECT_VERSION: "1"
+    # Whether the app carries the Live Activity extension (CmuxMobileLiveActivity: the Lock
+    # Screen and Dynamic Island of a Mac's agents). The App Store distribution configurations
+    # have no profile for its bundle id (<app>.live-activity) yet, so they build it unsigned
+    # and the app's "Live Activity" phase removes it before the app is signed. Turning it on
+    # there takes the profile ($(CMUX_MOBILE_LIVE_ACTIVITY_PROFILE)) in asc_ensure_signing.py,
+    # scripts/ci/ios_ci_profiles.py and testflight-build.sh (its extension list and checks).
+    CMUX_MOBILE_LIVE_ACTIVITY: "YES"
   configs:
     Debug:
       CMUX_MOBILE_DEV_TAG: $(CMUX_MOBILE_TAG)
@@ -183,6 +191,7 @@ settings:
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
     TestFlight:
       CMUX_MOBILE_INSTANCE_LABEL: INTERNAL
+      CMUX_MOBILE_LIVE_ACTIVITY: "NO"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_TESTFLIGHT
       SWIFT_OPTIMIZATION_LEVEL: -O
       CMUX_MOBILE_TAG: ""
@@ -193,6 +202,7 @@ settings:
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
     TestFlightStaging:
       CMUX_MOBILE_INSTANCE_LABEL: "INTERNAL STAGING"
+      CMUX_MOBILE_LIVE_ACTIVITY: "NO"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_TESTFLIGHT
       SWIFT_OPTIMIZATION_LEVEL: -O
       CMUX_MOBILE_TAG: ""
@@ -203,6 +213,7 @@ settings:
       CMUX_MOBILE_STACK_ENVIRONMENT: development
     AppStore:
       CMUX_MOBILE_INSTANCE_LABEL: ""
+      CMUX_MOBILE_LIVE_ACTIVITY: "NO"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE
       SWIFT_OPTIMIZATION_LEVEL: -O
       CMUX_MOBILE_TAG: ""
@@ -225,8 +236,10 @@ settings:
       CMUX_MOBILE_APP_PROFILE: cmux App Store CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux App Store CI Notification Content
       CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux App Store CI Notification Service
+      CMUX_MOBILE_LIVE_ACTIVITY_PROFILE: cmux App Store CI Live Activity
     Beta:
       CMUX_MOBILE_INSTANCE_LABEL: BETA
+      CMUX_MOBILE_LIVE_ACTIVITY: "NO"
       # The AppStore configuration's compile conditions: no code tells the beta apart at compile
       # time. What differs at run time (the connectivity report's `config`) reads the bundle id.
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE
@@ -247,6 +260,7 @@ settings:
       CMUX_MOBILE_APP_PROFILE: cmux Beta CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux Beta CI Notification Content
       CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux Beta CI Notification Service
+      CMUX_MOBILE_LIVE_ACTIVITY_PROFILE: cmux Beta CI Live Activity
 packages:
   CmuxMobileKit:
     path: CmuxMobileKit
@@ -310,6 +324,8 @@ targets:
       - target: CmuxMobileNotificationContent
       # Opens sealed pushes (verify/notifications-trust.md).
       - target: CmuxMobileNotificationService
+      # The Lock Screen and Dynamic Island of a Mac's agents (CMUX_MOBILE_LIVE_ACTIVITY above).
+      - target: CmuxMobileLiveActivity
     # UI tests run with `xcodebuild test -scheme CmuxMobileApp` on one simulator (verify/parity/pq_tabs.py).
     scheme:
       testTargets:
@@ -411,6 +427,12 @@ targets:
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_APP_PROFILE)
     postBuildScripts:
+      # The Live Activity ships only where the build can sign it (CMUX_MOBILE_LIVE_ACTIVITY above).
+      - name: Live Activity
+        basedOnDependencyAnalysis: false
+        script: |
+          [ "${CMUX_MOBILE_LIVE_ACTIVITY}" = NO ] || exit 0
+          rm -rf "${TARGET_BUILD_DIR}/${PLUGINS_FOLDER_PATH}/CmuxMobileLiveActivity.appex"
       # I56 (Aziz 2026-12-03: voice is removed from the iPhone app's v1). Release, Production,
       # TestFlight, TestFlightStaging and AppStore compile every microphone and speech API out
       # (CmuxMobileVoice VoiceBuild), so their Info.plist asks for neither and declares no audio
@@ -462,6 +484,10 @@ targets:
         CmuxMobileKeychainGroup: $(CMUX_MOBILE_KEYCHAIN_GROUP)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Live Activities: one per Mac with agents at work (CmuxMobileLiveActivity), updated by
+        # push from the service; frequent updates let a running turn's progress keep pace.
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
         # A browser tab opened on the iPhone loads a Mac's `localhost:<port>` dev
         # server, forwarded over the link (SECURITY.md `localhost`), usually plain
         # http. Local hosts only: other http:// sites stay refused.
@@ -632,6 +658,72 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  # Live Activity extension: the Lock Screen banner and the Dynamic Island of one Mac's agents
+  # (MacActivityAttributes in CmuxMobileSurfaces). It links only CmuxMobileSurfaces (Foundation)
+  # and compiles SurfaceIntents, so its buttons name the intents the app performs. Its styling
+  # is self-contained (system font, SF Symbols, cmux's symbol set) to stay light.
+  CmuxMobileLiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LiveActivity
+        excludes: ["*.entitlements"]
+      - SurfaceIntents
+      # cmux's own symbols (cmux.buddy, the agents' marks), as the app has them.
+      - path: Symbols/Symbols.xcassets
+        buildPhase: resources
+    dependencies:
+      - package: CmuxMobileKit
+        product: CmuxMobileSurfaces
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: ActivityKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CMUX_MOBILE_APP_BUNDLE_ID).live-activity
+        PRODUCT_NAME: CmuxMobileLiveActivity
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        DEVELOPMENT_TEAM: 7WLXT3NR37
+        CODE_SIGN_STYLE: Automatic
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        CODE_SIGN_ENTITLEMENTS: LiveActivity/LiveActivity.entitlements
+      configs:
+        # Signed only once the profile exists (CMUX_MOBILE_LIVE_ACTIVITY); until then built
+        # unsigned and removed from the app by its "Live Activity" phase.
+        TestFlight:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_LIVE_ACTIVITY_PROFILE)
+          CODE_SIGNING_ALLOWED: $(CMUX_MOBILE_LIVE_ACTIVITY)
+        TestFlightStaging:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_LIVE_ACTIVITY_PROFILE)
+          CODE_SIGNING_ALLOWED: $(CMUX_MOBILE_LIVE_ACTIVITY)
+        AppStore:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_LIVE_ACTIVITY_PROFILE)
+          CODE_SIGNING_ALLOWED: $(CMUX_MOBILE_LIVE_ACTIVITY)
+        Beta:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_LIVE_ACTIVITY_PROFILE)
+          CODE_SIGNING_ALLOWED: $(CMUX_MOBILE_LIVE_ACTIVITY)
+    info:
+      path: LiveActivity/Info.plist
+      properties:
+        CFBundleDisplayName: cmux
+        CFBundleName: cmux
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, de, fr, ar, es, zh-Hant, zh-Hans, ko, ja]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   # XCUITest: real touches on a simulator (a long press then a drag reorders grid cards,
   # which simulated HID drags could not do). Runs against mock data, or the paired Mac
   # when TEST_RUNNER_CMUX_MOBILE_UI_WORKSPACE names a live workspace.
