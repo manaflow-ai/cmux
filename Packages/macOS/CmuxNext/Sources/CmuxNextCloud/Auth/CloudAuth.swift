@@ -33,6 +33,8 @@ public final class CloudAuth {
     /// The bundled cmux that runs this sign-in's person calls on the daemon (``CloudOwnerAPIClient``'s `cloud.owner.*`):
     /// the Cloud service sets it once at start. Nil (a test, a build without cmux): those calls answer "cmux is not available".
     @ObservationIgnored public var machineIO: CloudMachineIO?
+    /// Why cmux NIGHTLY did not sign this signed-out build in, in its words (never a token); Settings > Accounts shows it.
+    public var nightlySignInFailure: String?
 
     /// Sets ``machineIO`` to `io` and answers it.
     public func runningPersonCalls(on io: CloudMachineIO?) -> CloudMachineIO? {
@@ -182,8 +184,8 @@ public final class CloudAuth {
     /// Captures the auth launch keys; call in main before LaunchIdentity.stripInheritedEnvironment().
     public nonisolated static func captureLaunchEnvironment() { _ = launchEnvironment }
 
-    /// Asks a running cmux NIGHTLY for a NEW session of this build's own (`auth.session.request`: the person
-    /// says yes in NIGHTLY), waiting at most the given time; nil when there is none.
+    /// Asks a running cmux NIGHTLY for a NEW session of this build's own (`auth.session.request`: the person says yes
+    /// in NIGHTLY), waiting at most the given time; nil when there is none, after it logged why (``nightlySignInFailure``).
     public typealias ConsentSession = @Sendable (Duration) async -> (accessToken: String?, refreshToken: String)?
 
     /// `environment` nil reads this process's environment plus the captured auth launch keys.
@@ -338,11 +340,8 @@ public final class CloudAuth {
     /// (``launchSignIn(configuration:environment:home:)``); otherwise the person signs it in once, in the browser.
     /// `memoryOnly` (a launch that signs in from an explicit file, ``LaunchSignIn/memoryOnly``) keeps the session
     /// in memory and never opens the Keychain or the file fallback.
-    /// A build that Rust says asks (``asksNightlyForConsent(configuration:autoLogin:memoryOnly:storeReadFailed:)``)
-    /// and finds its own store empty at its first read asks a running NIGHTLY for a NEW session (`consentSession`,
-    /// after the person says yes there) and keeps it in this own store, so later launches stay signed in and a
-    /// sign-out revokes it like any session of its own. It is minted for this build, never NIGHTLY's own session.
-    /// A store that could not be read is not empty: no ask.
+    /// A build Rust says asks (``asksNightlyForConsent(configuration:autoLogin:memoryOnly:storeReadFailed:)``) that reads
+    /// its own store cleanly empty keeps a NEW session NIGHTLY mints for it (`consentSession`) here, revoked by a sign-out.
     static func tokenStore(configuration: CloudConfiguration, consentSession: ConsentSession? = nil,
                            autoLogin: Bool = false, memoryOnly: Bool = false) -> any StackAuthTokenStoreProtocol {
         if memoryOnly { return MemoryStackTokenStore() }
@@ -385,9 +384,7 @@ public final class CloudAuth {
                 let failed = await own.tokenReadFailureCount() > 0
                 guard asksNightlyForConsent(configuration: configuration, autoLogin: autoLogin, memoryOnly: memoryOnly,
                                             storeReadFailed: failed) != nil else { return nil }
-                return await consentSession(timeout).flatMap {
-                    ImportedTokenPair(accessToken: $0.accessToken, refreshToken: $0.refreshToken)
-                }
+                return await consentSession(timeout).flatMap { ImportedTokenPair(accessToken: $0.accessToken, refreshToken: $0.refreshToken) }
             }
         }
         guard !sources.isEmpty else { return own }
@@ -432,6 +429,8 @@ public final class CloudAuth {
 
     /// Starts restoring the stored session (and dev auto sign-in).
     public func start() { coordinator.start() }
+    /// Signs this launch in with a session adopted after its restore settled signed out (``AuthCoordinator/restoreAdoptedSession()``).
+    public func restoreAdoptedSession() async { await coordinator.restoreAdoptedSession() }
 
     public func awaitRestored() async { await coordinator.awaitBootstrapped() }
     /// The signed-in user once the stored session has restored, for code that binds an install to it: before

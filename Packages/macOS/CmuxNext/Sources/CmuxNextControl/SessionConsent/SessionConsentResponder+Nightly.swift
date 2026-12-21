@@ -27,26 +27,25 @@ extension SessionConsentResponder {
     }
 
     /// The web route call (`cmux cloud install-post`, Rust sends it) with NIGHTLY's current tokens (`Authorization: Bearer`, `X-Stack-Refresh-Token`);
-    /// `(0, empty)` when NIGHTLY has no tokens or the call failed. Nothing here logs a token or the answer.
+    /// `(0, empty)` when NIGHTLY has no tokens or the call failed, which is logged with why. Nothing here logs a token
+    /// or the answer's body; the caller logs its status.
     static func mintSession(_ call: SessionConsentMintCall, auth: CloudAuth) async -> (status: Int, body: Data) {
-        guard let tokens = try? await auth.tokens() else { return (0, Data()) }
+        guard let tokens = try? await auth.tokens() else {
+            sessionConsentLog.error("session mint not sent: cmux NIGHTLY could not read its own session")
+            return (0, Data())
+        }
         guard var origin = URLComponents(url: call.url, resolvingAgainstBaseURL: false) else { return (0, Data()) }
         (origin.path, origin.query) = ("", nil)
-        guard let url = origin.url, let answer = try? await InstallHTTPTransport(baseURL: url, buildSpace: auth.configuration.buildSpace, machineIO: auth.machineIO)
-            .post(call.url.path, json: call.body, bearer: tokens.access, headers: ["X-Stack-Refresh-Token": tokens.refresh]) else { return (0, Data()) }
-        return (answer.status, answer.body)
-    }
-}
-
-extension SessionConsentClient {
-    /// What a signed-out build asks NIGHTLY with (`CloudAuth.ConsentSession`, `auth.session.request`): its bundle
-    /// id, tag, Stack project and API origin, waiting the time Rust gives (150 s, the person's answer included).
-    public static func consentSession(_ configuration: CloudConfiguration,
-                                      tag: String? = LaunchIdentity.current().tag) -> CloudAuth.ConsentSession {
-        { timeout in
-            await SessionConsentClient(socketPath: nightlySocketPath(), timeout: timeout)
-                .requestTokens(bundleID: configuration.bundleID ?? "", tag: tag, stackProjectID: configuration.stackProjectID,
-                               apiOrigin: configuration.apiBaseURL.absoluteString)
+        guard let url = origin.url else { return (0, Data()) }
+        var minted: (status: Int, body: Data) = (0, Data())
+        do {
+            let answer = try await InstallHTTPTransport(baseURL: url, buildSpace: auth.configuration.buildSpace, machineIO: auth.machineIO)
+                .post(call.url.path, json: call.body, bearer: tokens.access, headers: ["X-Stack-Refresh-Token": tokens.refresh])
+            minted = (answer.status, answer.body)
+        } catch {
+            sessionConsentLog.error(
+                "session mint to \(call.url.absoluteString, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
         }
+        return minted
     }
 }

@@ -33,7 +33,8 @@ extension AccountsModel {
         func button(_ action: CmuxAccountAction, _ title: String, destructive: Bool = false) -> Button {
             Button(id: "cmux.\(action.rawValue)", title: title, disabled: false, help: nil, destructive: destructive)
         }
-        let error = account.failed ? AccountsStrings.cmuxSignInFailed : nil
+        let nightly = account.signedIn ? nil : account.nightlySignInFailure.map(AccountsStrings.cmuxNightlySignInFailed)
+        let error = account.failed ? AccountsStrings.cmuxSignInFailed : nightly
         let backend = account.backend.map(AccountsStrings.cmuxBackend)
         let name = account.signedIn ? account.name : nil
         let detail = account.signedIn && account.label != name ? account.label : nil
@@ -57,7 +58,7 @@ extension AccountsModel {
         }
         return .init(title: AccountsStrings.cmuxTitle, name: nil, detail: nil, avatar: nil, initials: nil,
                      status: AccountsStrings.cmuxSignedOut,
-                     statusKind: account.failed ? "attention" : "quiet", busy: false,
+                     statusKind: error != nil ? "attention" : "quiet", busy: false,
                      buttons: [button(.signIn, AccountsStrings.signInToCmux)],
                      note: backend, error: error, signInBackend: account.signInBackend)
     }
@@ -85,6 +86,10 @@ extension AccountsStrings {
     static var cmuxSwitchAccount: String { text("accounts.cmux.switchAccount", "Switch Account…") }
     static var cmuxSignOut: String { text("accounts.cmux.signOut", "Sign Out") }
     static var cmuxSignInFailed: String { text("accounts.cmux.signInFailed", "Sign-in did not finish. Try again.") }
+    /// cmux NIGHTLY's refusal of this build's sign-in request: `reason` is NIGHTLY's own words.
+    static func cmuxNightlySignInFailed(_ reason: String) -> String {
+        String(format: text("accounts.cmux.nightlySignInFailed", "Sign-in from cmux NIGHTLY failed: %@"), reason)
+    }
     /// A dev build's Cloud backend line: `label` is an origin, then where it came from.
     static func cmuxBackend(_ label: String) -> String {
         String(format: text("accounts.cmux.backend", "Cloud backend: %@"), label)

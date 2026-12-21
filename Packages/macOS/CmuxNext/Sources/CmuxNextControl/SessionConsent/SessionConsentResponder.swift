@@ -1,6 +1,11 @@
 public import CmuxNextSettings
 public import Darwin
 public import Foundation
+import os
+
+/// NIGHTLY's record of each `auth.session.request` (`auth`): who asked, the decision, the person's answer and the
+/// mint's HTTP status. Never a token or the mint's body.
+let sessionConsentLog = Logger(subsystem: "com.cmuxterm.app.next", category: "auth")
 
 /// cmux NIGHTLY's answer to `auth.session.request` on its control socket: a local cmux build of the same
 /// user asks for a session, the person says yes or no in NIGHTLY, and on yes NIGHTLY mints a NEW session for
@@ -12,7 +17,8 @@ public import Foundation
 /// id it asks for, NIGHTLY's own Stack project (else `backend_mismatch` naming both), NIGHTLY signed in (else
 /// `not_found`), one dialog at a time (else `busy`). This type keeps the socket answer, the dialog's deadline
 /// and the HTTP call. It is answered ahead of the socket's access mode, and the connection
-/// closes after its one answer. No refusal, error or log carries a token.
+/// closes after its one answer. Each decision is logged (``sessionConsentLog``); no refusal, error or log carries a
+/// token.
 public struct SessionConsentResponder: Sendable {
     /// The control socket method.
     public static let method = "auth.session.request"
@@ -93,19 +99,37 @@ public struct SessionConsentResponder: Sendable {
                            accountEmail: state.accountEmail),
             consentPending: !acquired)
         let decision = rules.decision(facts)
+        let asker = signer?.identifier ?? "a process with no readable signature"
         guard case .ask(let ask) = decision, acquired else {
             if acquired { await gate.release() }
-            if case .refuse(let error) = decision { return ControlRouter.encode(id: request.id, error: error) }
-            return ControlRouter.encode(id: request.id, error: ControlError(code: "busy", message: "another sign-in request is waiting"))
+            var refusal = ControlError(code: "busy", message: "another sign-in request is waiting")
+            if case .refuse(let error) = decision { refusal = error }
+            sessionConsentLog.notice(
+                "session request from \(asker, privacy: .public): refused \(refusal.code, privacy: .public) (\(refusal.message, privacy: .public))")
+            return ControlRouter.encode(id: request.id, error: refusal)
         }
+        sessionConsentLog.notice("session request from \(asker, privacy: .public): asking the person")
         let allowed = await answer(ask)
         await gate.release()
-        guard allowed else { return ControlRouter.encode(id: request.id, error: ask.declined) }
+        guard allowed else {
+            sessionConsentLog.notice("session request from \(asker, privacy: .public): declined (Don't Allow, or no answer in time)")
+            return ControlRouter.encode(id: request.id, error: ask.declined)
+        }
         guard let call = rules.mintCall(authWebOrigin: state.authWebOrigin, ask: ask) else {
+            sessionConsentLog.error("session request from \(asker, privacy: .public): Sign In, but the app FFI made no mint call")
             return ControlRouter.encode(id: request.id, error: SessionConsentRules.unavailable)
         }
         let (status, body) = await mint(call)
-        return ControlRouter.encode(id: request.id, result: rules.mintResult(status: status, body: body))
+        let result = rules.mintResult(status: status, body: body)
+        let route = status == 0 ? "no HTTP answer" : "HTTP \(status)"
+        switch result {
+        case .success:
+            sessionConsentLog.notice("session request from \(asker, privacy: .public): Sign In; the mint answered \(route, privacy: .public), session sent")
+        case .failure(let refusal):
+            sessionConsentLog.error(
+                "session request from \(asker, privacy: .public): Sign In; the mint answered \(route, privacy: .public), refused \(refusal.code, privacy: .public) (\(refusal.message, privacy: .public))")
+        }
+        return ControlRouter.encode(id: request.id, result: result)
     }
 
     /// The person's answer, or false once the deadline passes (the dialog's task is cancelled, which closes it).
