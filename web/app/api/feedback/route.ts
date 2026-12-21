@@ -7,7 +7,6 @@ import { env } from "@/app/env";
 import { reportMissingRateLimitRule } from "../../../services/rateLimitObservability";
 import { recordSpanError, setSpanAttributes, withApiRouteSpan } from "../../../services/telemetry";
 
-
 const feedbackRecipient = "feedback@manaflow.com";
 const maxAttachmentCount = 10;
 const maxAttachmentBytes = 4 * 1024 * 1024;
@@ -37,12 +36,18 @@ const feedbackSchema = z.object({
   email: z.string().trim().email().max(320),
   message: z.string().trim().min(1).max(4000),
   buildType: z.string().trim().max(20).optional().default(""),
+  channel: z.string().trim().max(40).optional().default(""),
   appVersion: z.string().trim().max(120).optional().default(""),
   appBuild: z.string().trim().max(120).optional().default(""),
   appCommit: z.string().trim().max(120).optional().default(""),
   bundleIdentifier: z.string().trim().max(200).optional().default(""),
   osVersion: z.string().trim().max(200).optional().default(""),
+  iosVersion: z.string().trim().max(200).optional().default(""),
+  deviceModel: z.string().trim().max(200).optional().default(""),
   locale: z.string().trim().max(120).optional().default(""),
+  pairedMacAppVersion: z.string().trim().max(200).optional().default(""),
+  connectionState: z.string().trim().max(200).optional().default(""),
+  recentErrorCodes: z.string().trim().max(1200).optional().default(""),
   hardwareModel: z.string().trim().max(120).optional().default(""),
   chip: z.string().trim().max(200).optional().default(""),
   memoryGB: z.string().trim().max(20).optional().default(""),
@@ -115,12 +120,18 @@ export async function POST(request: Request) {
         email: getString(formData, "email"),
         message: getString(formData, "message"),
         buildType: getString(formData, "buildType"),
+        channel: getString(formData, "channel"),
         appVersion: getString(formData, "appVersion"),
         appBuild: getString(formData, "appBuild"),
         appCommit: getString(formData, "appCommit"),
         bundleIdentifier: getString(formData, "bundleIdentifier"),
         osVersion: getString(formData, "osVersion"),
+        iosVersion: getString(formData, "iosVersion"),
+        deviceModel: getString(formData, "deviceModel"),
         locale: getString(formData, "locale"),
+        pairedMacAppVersion: getString(formData, "pairedMacAppVersion"),
+        connectionState: getString(formData, "connectionState"),
+        recentErrorCodes: getString(formData, "recentErrorCodes"),
         hardwareModel: getString(formData, "hardwareModel"),
         chip: getString(formData, "chip"),
         memoryGB: getString(formData, "memoryGB"),
@@ -143,12 +154,10 @@ export async function POST(request: Request) {
         return attachmentsResult.errorResponse;
       }
 
-      const {
-        appBuild, appCommit, appVersion, architecture, buildType, bundleIdentifier,
-        chip, displayInfo, email, hardwareModel, locale, memoryGB, message, osVersion,
-      } = parsed.data;
-      const subject = buildSubject(email, message, appVersion, buildType);
+      const { appBuild, appVersion, buildType, email, message } = parsed.data;
+      const subject = buildSubject(email, message, appVersion, appBuild, buildType);
       const attachments = attachmentsResult.attachments;
+      const body = feedbackBody(parsed.data, attachments);
       setSpanAttributes(span, {
         "cmux.feedback.attachment_count": attachments.length,
         "cmux.feedback.attachment_bytes": attachments.reduce((sum, attachment) => sum + attachment.size, 0),
@@ -160,40 +169,8 @@ export async function POST(request: Request) {
         to: [feedbackRecipient],
         replyTo: email,
         subject,
-        text: buildTextBody({
-          email,
-          message,
-          buildType,
-          appVersion,
-          appBuild,
-          appCommit,
-          bundleIdentifier,
-          osVersion,
-          locale,
-          hardwareModel,
-          chip,
-          memoryGB,
-          architecture,
-          displayInfo,
-          attachments,
-        }),
-        html: buildHtmlBody({
-          email,
-          message,
-          buildType,
-          appVersion,
-          appBuild,
-          appCommit,
-          bundleIdentifier,
-          osVersion,
-          locale,
-          hardwareModel,
-          chip,
-          memoryGB,
-          architecture,
-          displayInfo,
-          attachments,
-        }),
+        text: body.text,
+        html: body.html,
         attachments: attachments.map((attachment) => ({
           content: attachment.content,
           contentType: attachment.contentType,
@@ -297,8 +274,12 @@ function buildSubject(
   email: string,
   message: string,
   appVersion: string,
+  appBuild: string,
   buildType: string,
 ) {
+  if (isIOSFeedback(buildType)) {
+    return `cmux feedback [iOS ${appVersion || "unknown"} build ${appBuild || "unknown"}]`;
+  }
   const firstNonEmptyLine =
     message
       .split(/\r?\n/)
@@ -319,109 +300,76 @@ function buildSubject(
   return `cmux feedback from ${email}${stamp}: ${summary}`;
 }
 
-function buildTextBody(input: {
-  email: string;
-  message: string;
-  buildType: string;
-  appVersion: string;
-  appBuild: string;
-  appCommit: string;
-  bundleIdentifier: string;
-  osVersion: string;
-  locale: string;
-  hardwareModel: string;
-  chip: string;
-  memoryGB: string;
-  architecture: string;
-  displayInfo: string;
-  attachments: PreparedAttachment[];
-}) {
-  const attachmentLines =
-    input.attachments.length === 0
-      ? "Attachments: none"
-      : [
-          "Attachments:",
-          ...input.attachments.map(
-            (attachment) =>
-              `- ${attachment.filename} (${attachment.contentType}, ${attachment.size} bytes)`,
-          ),
-        ].join("\n");
+type Feedback = z.infer<typeof feedbackSchema>;
 
-  return [
-    `From: ${input.email}`,
-    `Build type: ${input.buildType || "unknown"}`,
-    `App version: ${input.appVersion || "unknown"}`,
-    `App build: ${input.appBuild || "unknown"}`,
-    `App commit: ${input.appCommit || "unknown"}`,
-    `Bundle identifier: ${input.bundleIdentifier || "unknown"}`,
-    `macOS: ${input.osVersion || "unknown"}`,
-    `Locale: ${input.locale || "unknown"}`,
-    `Hardware model: ${input.hardwareModel || "unknown"}`,
-    `Chip: ${input.chip || "unknown"}`,
-    `Memory: ${input.memoryGB || "unknown"}`,
-    `Architecture: ${input.architecture || "unknown"}`,
-    `Displays: ${input.displayInfo || "unknown"}`,
-    attachmentLines,
+function isIOSFeedback(buildType: string) {
+  return /^ios(?:-|$)/i.test(buildType);
+}
+
+// Use the same labels and values in both email formats. On iOS the attachment
+// itself keeps its filename, but the diagnostic section never repeats it.
+function feedbackFields(input: Feedback): Record<string, string> {
+  const common = {
+    From: input.email,
+    "Build type": input.buildType,
+    "App version": input.appVersion,
+    "App build": input.appBuild,
+  };
+  if (isIOSFeedback(input.buildType)) {
+    return {
+      ...common,
+      Channel: input.channel || input.buildType,
+      "Bundle identifier": input.bundleIdentifier,
+      "iOS version": input.iosVersion || input.osVersion,
+      "Device model": input.deviceModel || input.hardwareModel,
+      Locale: input.locale,
+      "Paired Mac app version": input.pairedMacAppVersion || "Unavailable",
+      "Connection state": input.connectionState || "Not connected",
+      "Recent non-content error codes": input.recentErrorCodes || "None observed",
+    };
+  }
+  return {
+    ...common,
+    "App commit": input.appCommit,
+    "Bundle identifier": input.bundleIdentifier,
+    macOS: input.osVersion,
+    Locale: input.locale,
+    "Hardware model": input.hardwareModel,
+    Chip: input.chip,
+    Memory: input.memoryGB,
+    Architecture: input.architecture,
+    Displays: input.displayInfo,
+  };
+}
+
+function feedbackBody(input: Feedback, attachments: PreparedAttachment[]) {
+  const fields = Object.entries(feedbackFields(input));
+  const ios = isIOSFeedback(input.buildType);
+  const files = attachments.map((file, index) => {
+    const name = ios ? `Attachment ${index + 1}` : file.filename;
+    return `${name} (${file.contentType}, ${file.size} bytes)`;
+  });
+  const text = [
+    ...fields.map(([label, value]) => `${label}: ${value || "unknown"}`),
+    files.length ? "Attachments:" : "Attachments: none",
+    ...files.map((file) => `- ${file}`),
     "",
     "Message:",
     input.message,
   ].join("\n");
-}
-
-function buildHtmlBody(input: {
-  email: string;
-  message: string;
-  buildType: string;
-  appVersion: string;
-  appBuild: string;
-  appCommit: string;
-  bundleIdentifier: string;
-  osVersion: string;
-  locale: string;
-  hardwareModel: string;
-  chip: string;
-  memoryGB: string;
-  architecture: string;
-  displayInfo: string;
-  attachments: PreparedAttachment[];
-}) {
-  const attachmentMarkup =
-    input.attachments.length === 0
-      ? "<p><strong>Attachments:</strong> none</p>"
-      : `<p><strong>Attachments:</strong></p><ul>${input.attachments
-          .map(
-            (attachment) =>
-              `<li>${escapeHtml(attachment.filename)} (${escapeHtml(
-                attachment.contentType,
-              )}, ${attachment.size} bytes)</li>`,
-          )
-          .join("")}</ul>`;
-
-  return `
+  const attachmentMarkup = files.length
+    ? `<p><strong>Attachments:</strong></p><ul>${files.map((file) => `<li>${escapeHtml(file)}</li>`).join("")}</ul>`
+    : "<p><strong>Attachments:</strong> none</p>";
+  const html = `
     <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#111827;line-height:1.5">
       <h1 style="font-size:18px;margin:0 0 16px">cmux feedback</h1>
-      <p><strong>From:</strong> ${escapeHtml(input.email)}</p>
-      <p><strong>Build type:</strong> ${escapeHtml(input.buildType || "unknown")}</p>
-      <p><strong>App version:</strong> ${escapeHtml(input.appVersion || "unknown")}</p>
-      <p><strong>App build:</strong> ${escapeHtml(input.appBuild || "unknown")}</p>
-      <p><strong>App commit:</strong> ${escapeHtml(input.appCommit || "unknown")}</p>
-      <p><strong>Bundle identifier:</strong> ${escapeHtml(
-        input.bundleIdentifier || "unknown",
-      )}</p>
-      <p><strong>macOS:</strong> ${escapeHtml(input.osVersion || "unknown")}</p>
-      <p><strong>Locale:</strong> ${escapeHtml(input.locale || "unknown")}</p>
-      <p><strong>Hardware model:</strong> ${escapeHtml(input.hardwareModel || "unknown")}</p>
-      <p><strong>Chip:</strong> ${escapeHtml(input.chip || "unknown")}</p>
-      <p><strong>Memory:</strong> ${escapeHtml(input.memoryGB || "unknown")}</p>
-      <p><strong>Architecture:</strong> ${escapeHtml(input.architecture || "unknown")}</p>
-      <p><strong>Displays:</strong> ${escapeHtml(input.displayInfo || "unknown")}</p>
+      ${fields.map(([label, value]) => `<p><strong>${label}:</strong> ${escapeHtml(value || "unknown")}</p>`).join("\n")}
       ${attachmentMarkup}
       <h2 style="font-size:15px;margin:24px 0 8px">Message</h2>
-      <pre style="white-space:pre-wrap;font:13px/1.6 SFMono-Regular,Menlo,monospace;background:#f3f4f6;border-radius:10px;padding:12px">${escapeHtml(
-        input.message,
-      )}</pre>
+      <pre style="white-space:pre-wrap;font:13px/1.6 SFMono-Regular,Menlo,monospace;background:#f3f4f6;border-radius:10px;padding:12px">${escapeHtml(input.message)}</pre>
     </div>
   `.trim();
+  return { text, html };
 }
 
 const attachmentExtensionsByType: Record<string, readonly string[]> = {

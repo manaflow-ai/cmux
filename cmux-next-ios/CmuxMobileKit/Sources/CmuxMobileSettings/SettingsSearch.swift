@@ -165,7 +165,7 @@ enum SettingsSearchIndex {
         }
 
         add("help", help, [.help], Self.help, ["support", "troubleshooting", "faq"])
-        add("help.feedback", String(localized: "Send feedback"), in: help, [.help], Self.help, ["bug", "report", "issue"])
+        add("feedback", FeedbackStrings.send, [], Self.help, ["feedback", "bug", "report", "issue"])
         add("help.diagnostics", String(localized: "Diagnostic code"), in: help, [.help], Self.help, ["copy logs", "logs", "support"])
 
         add("about", about, [.about], Self.about, ["version", "build", "cmux"])

@@ -106,6 +106,16 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
 
 Hang reports go to cmux.com only after you agree to send them, and the app never asks while telemetry is off.
 
+## iPhone feedback
+
+When you tap Send in Settings, cmux sends your message, reply address and any attached images or videos to
+`cmux.com`. Files can include their original names and embedded metadata. A rejected selection stays out of
+the draft. You can send the message with the attachments still shown in the composer.
+
+Expand **What’s included** to review the diagnostics before sending. These include the app version, build,
+channel, bundle ID, iOS version, device model, locale, paired Mac app version when available, connection state
+and recent error codes. Diagnostics exclude terminal output, chat history, workspace content, filenames and location.
+
 ## Usage patterns (local only)
 
 Usage patterns are off until you turn on Record Usage Patterns (`diagnostics.usagePatterns`, Settings > Privacy and

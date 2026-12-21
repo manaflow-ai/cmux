@@ -51,6 +51,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var notificationPermission: NotificationPermission?
     /// The search field's text (Search Settings, at the bottom).
     @State private var query = ""
+    @State private var feedback = FeedbackDraft()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
@@ -200,8 +201,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         }
                     }
                 }
+                feedbackSection(proxy)
                 Section {
-                    // Help, Troubleshooting and Support, Send feedback, Diagnostics and Copy Logs: one nested page.
+                    // Help, Troubleshooting and Support, Diagnostics and Copy Logs: one nested page.
                     NavigationLink(value: SettingsRoute.help) {
                         tileLabel("Help", SettingsSearchIndex.help)
                     }
@@ -217,13 +219,18 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     VersionFooter().id("bottom")
                 }
               } else {
-                // Search: every page and setting this launch can show, each pushing the pages that hold it.
-                SettingsSearchResults(results: SettingsSearchIndex.results(searchText, in: SettingsSearchIndex.entries(searchAvailability)),
-                                      query: searchText) { entry in
-                    path = entry.path
+                let results = SettingsSearchIndex.results(searchText, in: SettingsSearchIndex.entries(searchAvailability))
+                // Show the same inline field for a matching search, with its current draft and status.
+                if results.contains(where: { $0.id == "feedback" }) { feedbackSection(proxy) }
+                let pages = results.filter { $0.id != "feedback" }
+                if !pages.isEmpty || results.isEmpty {
+                    SettingsSearchResults(results: pages, query: searchText) { entry in
+                        path = entry.path
+                    }
                 }
               }
             }
+            .scrollDismissesKeyboard(.interactively)
             .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
             // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
             // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
@@ -272,6 +279,31 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
         }
         .cmuxMobileNeutralControlTint()
+        .task(id: feedback.pending?.id) { [feedback, request = feedback.pending] in
+            if let request { await feedback.submit(request) }
+        }
+        .onChange(of: auth.user?.id) { feedback = FeedbackDraft() }
+    }
+
+    private func feedbackSection(_ proxy: ScrollViewProxy) -> some View {
+        // Observe the submission state here. Only the field reads the per-keystroke bindings.
+        @Bindable var draft = feedback
+        return Section {
+            FeedbackComposer(message: $draft.message, replyEmail: $draft.replyEmail, attachments: $draft.attachments,
+                             email: auth.user?.email, metadata: feedbackMetadata,
+                             sending: feedback.pending != nil, uploadProgress: feedback.uploadProgress,
+                             result: feedback.status,
+                             enqueue: { email, metadata in feedback.enqueue(email: email, metadata: metadata) }) {
+                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) {
+                    proxy.scrollTo("feedback", anchor: .center)
+                }
+            }
+            .id("feedback")
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowBackground(Color.clear)
+        } header: {
+            Text(FeedbackStrings.send)
+        }
     }
 
     /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
@@ -306,6 +338,29 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .dark: String(localized: "Dark")
         case .system: String(localized: "Automatic")
         }
+    }
+
+    /// Diagnostic context captured when the person taps Send. It contains only
+    /// stable app/device/link facts, never workspace, terminal, chat, or path content.
+    private var feedbackMetadata: FeedbackAppMetadata {
+        var metadata = FeedbackAppMetadata.current()
+        let macs = store.activeTeam?.macs ?? []
+        let connected = macs.filter { store.macConnection[$0.id] == .connected }
+        let connecting = macs.contains { store.macConnection[$0.id] == .connecting }
+        metadata.pairedMacAppVersion = connected.compactMap { store.macAppVersions[$0.id] }.first
+            ?? macs.compactMap { store.macAppVersions[$0.id] }.first ?? ""
+        metadata.connectionState = store.isOffline ? "offline" : connected.isEmpty
+            ? (connecting ? "connecting" : "not connected") : "connected"
+        var codes: [String] = []
+        for mac in macs {
+            if case .failed = store.macConnection[mac.id] { codes.append("connection_failed") }
+            if let refusal = store.workspacesRefusalNow(mac.id) {
+                codes.append(refusal == .needsPairing ? "unpaired" : "unavailable")
+            }
+        }
+        if store.isOffline { codes.append("offline") }
+        metadata.recentErrorCodes = Array(Set(codes)).sorted()
+        return metadata
     }
 
     /// A root row with its tile.
@@ -414,7 +469,7 @@ private struct PathAccess {
 /// Pushed settings pages.
 public enum SettingsRoute: Hashable, Sendable {
     case account, team, transport, devices, terminal, composer, notifications, acknowledgements
-    /// Help: the help links, Send feedback, and Diagnostics (Share diagnostics, the diagnostic code, Copy Logs).
+    /// Help: the help links and Diagnostics (Share diagnostics, the diagnostic code, Copy Logs).
     case help
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser

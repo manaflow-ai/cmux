@@ -19,6 +19,15 @@ import Testing
         #expect(roots == expected)
     }
 
+    @Test func feedbackIsInlineForBugAndReportSearches() {
+        let entries = SettingsSearchIndex.entries(everything)
+        for query in ["bug", "report", "feedback"] {
+            let match = SettingsSearchIndex.results(query, in: entries).first { $0.id == "feedback" }
+            #expect(match?.path == [])
+            #expect(match?.trail == nil)
+        }
+    }
+
     @Test func idsAreUnique() {
         let ids = SettingsSearchIndex.entries(everything).map(\.id)
         #expect(Set(ids).count == ids.count)
