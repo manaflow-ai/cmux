@@ -119,12 +119,15 @@ await requireBrowserLane("composer-row-steps.test.ts", async () => {
    *  does. Since #24938 took the harness label out of it, the row holds only the mode, the model
    *  button (its provider's logo before the name, cmux#38053) and the context ring, so it keeps
    *  every whole label down to a 300 px pane (a 264 px composer); at 280 px the logo's width makes
-   *  the effort take its short name, the fonts deciding it. Below that the row runs out, which
+   *  the effort take its short name, the fonts deciding it. The effort chip after the model (Aziz,
+   *  2026-12-15: match the iPhone composer's model and effort pickers) draws its label 9 px from the
+   *  model's, where the one button drew it 4 px on, so this stage's row steps it near a 408 px pane:
+   *  420 px is the nearest width checked above that. Below that the row runs out, which
    *  test/composer-model-quiet.test.ts measures (204 and 164 px composers shorten whole units);
    *  every width here checks that nothing is cut, ellipsized or overlapping while the row still has
    *  room. */
   const QUIET: Record<number, Expected> = Object.fromEntries(
-    [760, 520, 500, 460, 440, 400, 300].map((width) => [
+    [760, 520, 500, 460, 440, 420, 300].map((width) => [
       width,
       { model: "Opus 5.5", effort: "Medium", access: "Auto", mic: true },
     ]),
