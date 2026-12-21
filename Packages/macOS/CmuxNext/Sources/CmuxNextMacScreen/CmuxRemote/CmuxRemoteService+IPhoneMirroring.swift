@@ -7,7 +7,7 @@ extension CmuxRemoteService {
     /// (`remote-host-call computer_use.iphone_mirroring`, the verified app only; CmuxRemote IPhoneMirroring.swift).
     /// `request` and the answer are JSON objects; the app hands this to CmuxNextPhone's `MirroringHostCall`.
     public func iphoneMirroring(_ request: Data) async throws -> Data {
-        let params = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: request)
-        return try JSONEncoder().encode(try await call("computer_use.iphone_mirroring", params, timeout: .seconds(25)))
+        let params = try await Self.hostCallParams(request)
+        return try await Self.hostCallAnswer(try await call("computer_use.iphone_mirroring", params, timeout: .seconds(25)))
     }
 }

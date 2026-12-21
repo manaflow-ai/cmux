@@ -20,15 +20,31 @@ public struct PhoneLookAnswers {
     /// `phone.list`: every phone this Mac sees, read again, with what each can do, and the tools missing to see more.
     public static func list(_ phones: PhoneService) async throws -> [String: ActionResultValue] {
         let listed = try await phones.reload()
-        let rows = listed.map { device -> [String: Any] in
-            ["id": device.id.description, "name": device.name, "model": device.model, "os": device.osVersion,
-             "ready": device.state.isReady, "capabilities": phones.capabilities(device).names]
+        let rows = listed.map { device in
+            ListRow(id: device.id.description, name: device.name, model: device.model, os: device.osVersion,
+                    ready: device.state.isReady, capabilities: phones.capabilities(device).names)
         }
-        let data = try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
-        var result: [String: ActionResultValue] = ["count": .int(listed.count), "devices": .string(String(decoding: data, as: UTF8.self))]
+        var result: [String: ActionResultValue] = ["count": .int(listed.count), "devices": .string(try await listJSON(rows))]
         let missing = await phones.missingTools.map(\.rawValue).sorted()
         if !missing.isEmpty { result["missing"] = .string(missing.joined(separator: ",")) }
         return result
+    }
+
+    /// One phone of `phone.list`'s `devices`.
+    nonisolated struct ListRow: Sendable {
+        let id, name, model, os: String
+        let ready: Bool
+        let capabilities: [String]
+    }
+
+    /// `phone.list`'s `devices` as a JSON array, keys sorted, coded off the main actor.
+    @concurrent nonisolated static func listJSON(_ rows: [ListRow]) async throws -> String {
+        let objects = rows.map { row -> [String: Any] in
+            ["id": row.id, "name": row.name, "model": row.model, "os": row.os, "ready": row.ready,
+             "capabilities": row.capabilities]
+        }
+        let data = try JSONSerialization.data(withJSONObject: objects, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// The tree as JSON with ids in depth-first order, keys sorted.

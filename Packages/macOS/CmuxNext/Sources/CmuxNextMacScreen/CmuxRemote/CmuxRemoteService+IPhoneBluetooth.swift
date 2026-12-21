@@ -7,8 +7,8 @@ extension CmuxRemoteService {
     /// (`remote-host-call computer_use.iphone_bluetooth`, the verified app only; CmuxRemote IPhoneBluetooth.swift).
     /// `request` and the answer are JSON objects; the app hands this to CmuxNextPhone's `BluetoothHostCall`.
     public func iphoneBluetooth(_ request: Data) async throws -> Data {
-        let params = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: request)
+        let params = try await Self.hostCallParams(request)
         // A gesture's reports and a first capture take seconds; the worker bounds a write to 15 s.
-        return try JSONEncoder().encode(try await call("computer_use.iphone_bluetooth", params, timeout: .seconds(25)))
+        return try await Self.hostCallAnswer(try await call("computer_use.iphone_bluetooth", params, timeout: .seconds(25)))
     }
 }
