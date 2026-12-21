@@ -389,8 +389,8 @@ async fn a_start_gives_an_old_row_the_chief_tag_its_summary_now_keeps() {
 async fn quiet_live_turn_crossing_marks_without_another_record() {
     let mut config = crate::config::Config::default();
     config.store.mode = crate::config::StoreMode::Memory;
-    // The task ticks once a second. The old deadline is due on the first tick,
-    // while the unmarked chunk below moves it past that tick.
+    // The old deadline is due in ~500 ms (`stalled_turn_ms - 1_000`), while the unmarked chunk
+    // below moves it forward to ~1_500 ms from now.
     config.stalled_turn_ms = Some(1_500);
     let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
     let v1 =
@@ -422,7 +422,8 @@ async fn quiet_live_turn_crossing_marks_without_another_record() {
     // the low-level logging API and does not impersonate the agent tap.
     v1.append(&session, "in", "agent_message_chunk", serde_json::json!({"delta": "x"}));
     session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
-    tokio::time::sleep(std::time::Duration::from_millis(1_600)).await;
+    // Past the old ~500 ms deadline, but before the rescheduled ~1_500 ms deadline.
+    tokio::time::sleep(std::time::Duration::from_millis(1_000)).await;
     assert!(subscription.receiver.try_next().is_none(), "the old crossing must be rescheduled");
 
     let crossing =

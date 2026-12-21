@@ -325,6 +325,16 @@ impl Expiries {
             || self.stalled_ordered.first().is_some_and(|(at, _)| *at <= now)
     }
 
+    /// Earliest scheduled expiry or stalled-turn deadline (Unix ms), or `None` when no deadline is
+    /// pending.
+    fn next_due(&self) -> Option<u64> {
+        match (self.ordered.first(), self.stalled_ordered.first()) {
+            (Some((a, _)), Some((b, _))) => Some((*a).min(*b)),
+            (Some((a, _)), None) | (None, Some((a, _))) => Some(*a),
+            (None, None) => None,
+        }
+    }
+
     fn mark_due(&mut self, state: &TeeState, now: u64) {
         for _ in 0..BATCH {
             if self.ordered.first().is_none_or(|(at, _)| *at > now) {
@@ -640,6 +650,54 @@ async fn reconcile_remote(v1: &Hub, v2: &V2, state: &TeeState) {
     }
 }
 
+/// Recheck cadence for already-fired stalled turns and refused-origin slot polls, armed ONLY when
+/// those sets are non-empty.
+const AUX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+/// One-shot follow-up delay after remote submissions to observe an asynchronous writer refusal
+/// (`v2.hub.origins_refused()`). Cleared immediately once checked if no origin is refused.
+const REMOTE_REFUSAL_CHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Computes the next dynamic timer deadline for `start_v2_tee`, plus whether waking at that
+/// deadline counts as a stalled-fired recheck tick. Returns `None` when idle (no scheduled
+/// expiries, no fired stalled turns, no rebuild retry, no refused origins waiting for a slot, and
+/// no pending remote refusal check), allowing the loop to park at `std::future::pending()`.
+fn next_tee_wake(
+    expiries: &Expiries,
+    now_ms: u64,
+    now_inst: tokio::time::Instant,
+    rebuild_retry_at: Option<std::time::Instant>,
+    refused_any: bool,
+    remote_refusal_check_at: Option<tokio::time::Instant>,
+) -> Option<(tokio::time::Instant, bool)> {
+    let mut best: Option<(tokio::time::Instant, bool)> = None;
+    let mut consider = |deadline: tokio::time::Instant, is_clock_tick: bool| match best {
+        None => best = Some((deadline, is_clock_tick)),
+        Some((cur, _)) if deadline < cur => best = Some((deadline, is_clock_tick)),
+        Some((cur, cur_tick)) if deadline == cur => {
+            best = Some((cur, cur_tick || is_clock_tick));
+        }
+        Some(_) => {}
+    };
+
+    if let Some(at_ms) = expiries.next_due() {
+        let wait = std::time::Duration::from_millis(at_ms.saturating_sub(now_ms));
+        consider(now_inst + wait, false);
+    }
+    if !expiries.stalled_fired.is_empty() {
+        consider(now_inst + AUX_POLL_INTERVAL, true);
+    }
+    if let Some(deadline) = rebuild_retry_at {
+        consider(deadline.into(), false);
+    }
+    if refused_any {
+        consider(now_inst + AUX_POLL_INTERVAL, false);
+    }
+    if let Some(deadline) = remote_refusal_check_at {
+        consider(deadline, false);
+    }
+    best
+}
+
 pub(crate) fn start_v2_tee(
     v1: Arc<Hub>,
     v2: Arc<V2>,
@@ -666,9 +724,8 @@ pub(crate) fn start_v2_tee(
         if !v2.allows_surfaces(&["list", "peers"]) {
             write_off_mirror_marks(&v1, &v2).await;
         }
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
         let mut remote_reconciled = false;
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut remote_refusal_check_at: Option<tokio::time::Instant> = None;
         loop {
             let rebuild_ready = v2.hub.rebuild_count() != rebuild_seen
                 && rebuild_retry_at.is_none_or(|deadline| std::time::Instant::now() >= deadline);
@@ -700,6 +757,11 @@ pub(crate) fn start_v2_tee(
                 refusals_seen = refusals;
                 refused::moved(&v2.hub, &state);
             }
+            if remote_refusal_check_at
+                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+            {
+                remote_refusal_check_at = None;
+            }
             // One atomic load a turn: the writer dropped an origin's source or record since the
             // last, so the origins the index refused are offered again (`refused.rs`).
             let slots = v2.hub.origin_slots_freed();
@@ -712,20 +774,28 @@ pub(crate) fn start_v2_tee(
                     reconcile_remote(&v1, &v2, &state).await;
                 }
             }
+            let now_ms = crate::store::now_ms();
+            let next_wake = next_tee_wake(
+                &expiries,
+                now_ms,
+                tokio::time::Instant::now(),
+                rebuild_retry_at,
+                state.refused_any.load(Ordering::Acquire),
+                remote_refusal_check_at,
+            );
             let clock_tick = tokio::select! {
                 biased;
-                _ = tick.tick() => true,
-                _ = state.notify.notified() => false,
-                _ = v1.link_v2.handed_back_ready.notified() => false,
                 _ = async {
-                    if let Some(deadline) = rebuild_retry_at {
-                        tokio::time::sleep_until(deadline.into()).await;
+                    if let Some((deadline, _)) = next_wake {
+                        tokio::time::sleep_until(deadline).await;
                     } else {
                         std::future::pending::<()>().await;
                     }
-                } => false,
+                } => next_wake.is_some_and(|(_, is_clock_tick)| is_clock_tick),
+                _ = state.notify.notified() => false,
+                _ = v1.link_v2.handed_back_ready.notified() => false,
                 _ = std::future::ready(()), if state.has_pending()
-                    || expiries.has_due(crate::store::now_ms())
+                    || expiries.has_due(now_ms)
                     || (v2.hub.rebuild_count() != rebuild_seen
                         && rebuild_retry_at.is_none_or(|deadline| std::time::Instant::now() >= deadline)) => false,
             };
@@ -785,7 +855,15 @@ pub(crate) fn start_v2_tee(
                 }
             }
             walk_handed_back(&v1, &v2, &state);
+            let remote_before = state.remote_submits.load(Ordering::Relaxed);
+            let origins_before = state.origin_writes.load(Ordering::Relaxed);
             drain_marks(&v1, &v2, &state, &mut expiries);
+            if state.remote_submits.load(Ordering::Relaxed) != remote_before
+                || state.origin_writes.load(Ordering::Relaxed) != origins_before
+            {
+                remote_refusal_check_at =
+                    Some(tokio::time::Instant::now() + REMOTE_REFUSAL_CHECK_DELAY);
+            }
             tokio::task::yield_now().await;
         }
     };
@@ -886,3 +964,72 @@ mod snapshot_tests;
 mod status_state_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 mod tests;
+
+#[cfg(test)]
+mod idle_wake_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn expiries_next_due_returns_earliest_and_none_when_empty() {
+        let mut expiries = Expiries::default();
+        assert_eq!(expiries.next_due(), None);
+
+        expiries.set("c1", Some(50_000));
+        assert_eq!(expiries.next_due(), Some(50_000));
+
+        expiries.set_stalled("c2", Some(30_000));
+        assert_eq!(expiries.next_due(), Some(30_000));
+
+        expiries.set("c3", Some(20_000));
+        assert_eq!(expiries.next_due(), Some(20_000));
+
+        expiries.set("c3", None);
+        assert_eq!(expiries.next_due(), Some(30_000));
+
+        expiries.set_stalled("c2", None);
+        expiries.set("c1", None);
+        assert_eq!(expiries.next_due(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn next_tee_wake_parks_when_idle_and_sleeps_until_exact_expiry() {
+        let mut expiries = Expiries::default();
+        let now_inst = tokio::time::Instant::now();
+
+        // Completely idle: no timer armed at all (std::future::pending()).
+        assert_eq!(next_tee_wake(&expiries, 10_000, now_inst, None, false, None), None);
+
+        // Future expiry 45s away: sleeps directly for 45s (no 1 Hz polling).
+        expiries.set("c1", Some(55_000));
+        assert_eq!(
+            next_tee_wake(&expiries, 10_000, now_inst, None, false, None),
+            Some((now_inst + Duration::from_secs(45), false))
+        );
+
+        // Fired stalled turn arms the 1s clock_tick recheck, overriding the 45s expiry.
+        expiries.set_stalled("c2", Some(10_000));
+        let due = expiries.take_stalled_due(10_000);
+        assert_eq!(due, vec![(10_000, "c2".to_owned())]);
+        assert_eq!(
+            next_tee_wake(&expiries, 10_000, now_inst, None, false, None),
+            Some((now_inst + AUX_POLL_INTERVAL, true))
+        );
+
+        // Clearing the fired turn and expiry returns to idle (None).
+        expiries.clear_fired(10_000, "c2");
+        expiries.set("c1", None);
+        assert_eq!(next_tee_wake(&expiries, 10_000, now_inst, None, false, None), None);
+
+        // Refused origins or one-shot remote refusal check arm their respective timers.
+        assert_eq!(
+            next_tee_wake(&expiries, 10_000, now_inst, None, true, None),
+            Some((now_inst + AUX_POLL_INTERVAL, false))
+        );
+        let check_at = now_inst + REMOTE_REFUSAL_CHECK_DELAY;
+        assert_eq!(
+            next_tee_wake(&expiries, 10_000, now_inst, None, false, Some(check_at)),
+            Some((check_at, false))
+        );
+    }
+}

@@ -382,6 +382,21 @@ impl Tracker {
         self.sent_phases = None;
         self.sent_person_prompt = None;
     }
+
+    /// Whether the last successfully delivered line reported 0 sessions at work.
+    pub(super) fn is_sent_idle(&self) -> bool {
+        matches!(self.sent, Some((0, _)))
+    }
+}
+
+/// Whether the periodic [`RENEW`] timer should stay armed after an activity check.
+///
+/// Stays armed while startup has not settled, while any session is at work, or while the idle
+/// (`turns: 0`) report has not yet been delivered to the Cloud agent. Disarms once startup has
+/// settled, `at_work == 0`, and the idle report was delivered so an idle daemon avoids waking
+/// every 20 s to call `spawn_blocking(|| hub.sessions_at_work_detail())`.
+pub(super) fn should_arm_renew(settled: bool, at_work: usize, sent_idle: bool) -> bool {
+    !settled || at_work > 0 || !sent_idle
 }
 
 /// Adds call `id` to session `sid`'s set.
@@ -465,8 +480,9 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
     let mut person_prompts = hub.subscribe_person_prompts();
     let mut parked = hub.parked.subscribe();
     let mut tracker = Tracker::new(crate::config::socket_path().to_string_lossy().into_owned());
-    let mut tick = tokio::time::interval(RENEW);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Fire once immediately at start, then arm RENEW only while startup is unsettled, work is
+    // running, or delivery failed; disarm completely once settled and idle (`at_work == 0`).
+    let mut next_renew: Option<tokio::time::Instant> = Some(tokio::time::Instant::now());
     loop {
         let renew = tokio::select! {
             ev = events.recv() => match ev {
@@ -498,7 +514,13 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
                     false
                 }
             },
-            _ = tick.tick() => true,
+            _ = async {
+                if let Some(deadline) = next_renew {
+                    tokio::time::sleep_until(deadline).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => true,
             // After a pause the agent's count may have run out: a line goes at once.
             Ok(()) = resumes.changed() => true,
             // A person's prompt: its time goes at once (the line sees it changed).
@@ -507,6 +529,13 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
             Ok(()) = parked.changed() => false,
         };
         if !path.exists() {
+            if !tracker.is_sent_idle() || !hub.startup_settled() {
+                if renew || next_renew.is_none() {
+                    next_renew = Some(tokio::time::Instant::now() + RENEW);
+                }
+            } else {
+                next_renew = None;
+            }
             continue;
         }
         // Read before the sessions: once settled, this look already sees adoption's sessions.
@@ -532,21 +561,35 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
         if let Some(at) = hub.last_person_prompt_at() {
             tracker.person_prompted(at);
         }
-        let Some(line) = tracker.line(at_work as u64, renew, now) else { continue };
-        if flushes_before(&line) {
-            flush_to_disk().await;
-            // A turn that started during the flush: the idle line is stale, so it waits and the
-            // next tick sends the count anew.
-            let hub = hub.clone();
-            let busy =
-                tokio::task::spawn_blocking(move || !hub.sessions_at_work_detail().is_empty());
-            if busy.await.unwrap_or(true) {
-                tracker.unsent();
-                continue;
+        let mut sent_line = false;
+        if let Some(line) = tracker.line(at_work as u64, renew, now) {
+            let mut stale = false;
+            if flushes_before(&line) {
+                flush_to_disk().await;
+                // A turn that started during the flush: the idle line is stale, so it waits and
+                // the next tick sends the count anew.
+                let hub = hub.clone();
+                let busy =
+                    tokio::task::spawn_blocking(move || !hub.sessions_at_work_detail().is_empty());
+                if busy.await.unwrap_or(true) {
+                    tracker.unsent();
+                    stale = true;
+                }
+            }
+            if !stale {
+                if send(&path, &line).await {
+                    sent_line = true;
+                } else {
+                    tracker.unsent();
+                }
             }
         }
-        if !send(&path, &line).await {
-            tracker.unsent();
+        if should_arm_renew(settled, at_work, tracker.is_sent_idle()) {
+            if renew || sent_line || next_renew.is_none() {
+                next_renew = Some(tokio::time::Instant::now() + RENEW);
+            }
+        } else {
+            next_renew = None;
         }
     }
 }
@@ -608,6 +651,103 @@ async fn send(path: &Path, line: &Value) -> bool {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "cloud_activity_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod renew_idle_tests {
+    use super::*;
+
+    #[test]
+    fn renew_disarms_only_when_settled_idle_and_delivered() {
+        assert!(should_arm_renew(false, 0, true), "unsettled startup keeps renew armed");
+        assert!(should_arm_renew(false, 1, false), "unsettled busy keeps renew armed");
+        assert!(should_arm_renew(true, 1, false), "active work keeps renew armed");
+        assert!(should_arm_renew(true, 0, false), "undelivered idle line keeps renew armed");
+        assert!(!should_arm_renew(true, 0, true), "settled idle with delivered 0 disarms renew");
+    }
+
+    #[test]
+    fn tracker_sent_idle_tracks_delivery_and_unsent() {
+        let mut tracker = Tracker::new("/tmp/a.sock".to_owned());
+        assert!(!tracker.is_sent_idle());
+
+        let busy = tracker.line(1, false, 1_000);
+        assert!(busy.is_some());
+        assert!(!tracker.is_sent_idle());
+
+        let idle = tracker.line(0, false, 2_000);
+        assert!(idle.is_some());
+        assert!(tracker.is_sent_idle());
+
+        tracker.unsent();
+        assert!(!tracker.is_sent_idle(), "unsent clears delivered-idle state so renew retries");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disarmed_renew_parks_indefinitely_and_wakes_immediately_on_notification() {
+        let (tx, mut rx) = tokio::sync::watch::channel(0u64);
+        let next_renew: Option<tokio::time::Instant> = None;
+
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let woken_task = woken.clone();
+        let task = tokio::spawn(async move {
+            let mut next_renew = next_renew;
+            loop {
+                let renew = tokio::select! {
+                    _ = async {
+                        if let Some(deadline) = next_renew {
+                            tokio::time::sleep_until(deadline).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    } => true,
+                    res = rx.changed() => {
+                        if res.is_err() {
+                            break;
+                        }
+                        false
+                    }
+                };
+                woken_task.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let busy = *rx.borrow() > 0;
+                if should_arm_renew(true, usize::from(busy), !busy) {
+                    if renew || next_renew.is_none() {
+                        next_renew = Some(tokio::time::Instant::now() + RENEW);
+                    }
+                } else {
+                    next_renew = None;
+                }
+            }
+        });
+
+        // Idle for 10 minutes: zero wakeups (previously 30 wakes at RENEW = 20s).
+        tokio::time::advance(Duration::from_secs(600)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Notification wakes immediately and re-arms RENEW while busy.
+        tx.send(1).unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // RENEW fires at 20s while busy.
+        tokio::time::advance(RENEW).await;
+        tokio::task::yield_now().await;
+        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // Returning to idle wakes once and disarms RENEW again.
+        tx.send(0).unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        // Another 10 minutes idle: zero wakeups.
+        tokio::time::advance(Duration::from_secs(600)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        drop(tx);
+        task.await.unwrap();
+    }
+}
 
 /// The report a fresh daemon sends for `at_work` at `now_ms`, for scenarios outside this module
 /// (`hub/agent_timer_tests.rs`).
