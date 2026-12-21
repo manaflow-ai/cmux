@@ -12,7 +12,7 @@ import UIKit
 @MainActor
 @Suite(.serialized) struct LiveBuildModelTests {
     /// An agent that says what the test tells it to.
-    private final class Agent: AgentSessionSource {
+    @MainActor private final class Agent: AgentSessionSource {
         let summary = AgentSessionSummary(id: "lb-chat", name: "chat", harness: "claude", agentName: "Claude", cwd: "~/web",
                                           workspaceTitle: "web", macName: "Mac", status: .ready, macID: "mac-studio")
         let isOffline = false
@@ -26,10 +26,11 @@ import UIKit
         func emit(_ events: AgentSessionEvent...) { for event in events { continuation?.yield(event) } }
     }
 
-    private final class Voice {
+    @MainActor private final class Voice {
         var started = 0, stopped = 0
-        lazy var voice = LiveBuildVoice(start: { [unowned self] _ in started += 1 }, stop: { [unowned self] in stopped += 1 },
-                                        pane: { _, _, _ in AnyView(EmptyView()) })
+        var voice: LiveBuildVoice {
+            LiveBuildVoice(start: { _ in self.started += 1 }, stop: { self.stopped += 1 }, pane: { _, _, _ in AnyView(EmptyView()) })
+        }
     }
 
     private let chat = WorkspaceTab(id: "lb-chat", kind: .agent, title: "Claude", harness: "claude")
@@ -97,11 +98,11 @@ import UIKit
             source.startLiveBuild(chat.id)
         }
         #expect(kept != nil, "Live Build keeps its workspace while the page under it is built again")
-        #expect((voice.started, voice.stopped) == (1, 0))
+        #expect(voice.started == 1 && voice.stopped == 0)
         host.close()
         host.close()
         host.left()
-        #expect((voice.started, voice.stopped) == (1, 1))
+        #expect(voice.started == 1 && voice.stopped == 1)
         #expect(!host.coversPages)
         #expect(kept == nil)
     }

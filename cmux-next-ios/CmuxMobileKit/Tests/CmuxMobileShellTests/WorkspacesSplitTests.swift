@@ -179,13 +179,17 @@ import UIKit
         #expect(shell.workspacesPath.count == 1, "the workspace stays open unfolded")
     }
 
+    @MainActor private final class VoiceCount {
+        var started = 0, stopped = 0
+    }
+
     /// Live Build stays up through a fold and back, with one voice session: the container under it
     /// is swapped and the workspace's page is built again, and neither ends it.
     @Test func foldingAndUnfoldingKeepLiveBuild() async throws {
         let shell = makeShell()
         try openWorkspace(shell)
-        var started = 0, stopped = 0
-        shell.liveBuild = LiveBuildHost(voice: LiveBuildVoice(start: { _ in started += 1 }, stop: { stopped += 1 },
+        let voice = VoiceCount()
+        shell.liveBuild = LiveBuildHost(voice: LiveBuildVoice(start: { _ in voice.started += 1 }, stop: { voice.stopped += 1 },
                                                               pane: { _, _, _ in AnyView(Text(verbatim: "voice")) }))
         let host = UIHostingController(rootView: ShellTabs(shell: shell))
         func layout(_ wide: Bool) {
@@ -223,12 +227,12 @@ import UIKit
             try await Task.sleep(for: .milliseconds(700)) // test: a dismissal would run in this time
             #expect(presented() === cover, "wide \(wide): the same screen stays up")
             #expect(shell.liveBuild.model === model)
-            #expect((started, stopped) == (1, 0), "wide \(wide): one voice session")
+            #expect(voice.started == 1 && voice.stopped == 0, "wide \(wide): one voice session")
         }
         shell.liveBuild.close()
         try await settle { !shell.liveBuild.coversPages }
         #expect(!shell.liveBuild.coversPages, "the workspace has its pages back")
-        #expect(stopped == 1)
+        #expect(voice.stopped == 1)
     }
 }
 #endif
