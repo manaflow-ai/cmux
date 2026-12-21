@@ -3,6 +3,8 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDaemonService
+import CmuxNextRemote
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -142,6 +144,55 @@ struct WorkspaceNothingToDoRefusalTests {
             let result = try #require(run.results.first)
             let fields = try await result.value.get()
             #expect(fields["machine_id"] == .string(remote.machineID))
+        }
+    }
+
+    /// One computer that is both an SSH machine and a paired server under one name (`devdesk` in the report):
+    /// `--machine <name>` opens the workspace on whichever of the two is connected, SSH first when both are;
+    /// `server:<name>` and `ssh:<name>` pick one kind, and the name resolves for the Priority view and notifications.
+    @Test func aNameThatIsBothAnSSHMachineAndAPairedServerReachesTheConnectedOne() async throws {
+        try await CrossMachineTabMoveTests.withMachines { world in
+            let services = world.services, ssh = world.machine, machines = services.machines
+            let name = ssh.host.label
+            let reach = try ServerReach(hostID: "host_sharedname01", installID: "inst_sharedname01", name: name,
+                                        route: .overlay(linkSocket: "/tmp/cmux-shared-name-unused.sock"))
+            let server = ServerMachineSession(reach: reach, binary: nil, paths: .init(root: URL(fileURLWithPath: "/tmp/cmux-shared-name-unused")),
+                                              environment: { [:] }, localIdentity: { nil }, mainWork: services.mainWork)
+            machines.add(server)
+            func open(_ machine: String) async throws -> String? {
+                let run = services.registry.capturingRun {
+                    _ = services.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(arguments: ["machine": .string(machine)], origin: .cli))
+                }
+                let fields = try await #require(run.results.first).value.get()
+                if case .string(let id)? = fields["machine_id"] { return id }
+                return nil
+            }
+
+            // Both listed, only the SSH machine connected: SSH, as before.
+            #expect(machines.machineIDs(peer: name) == [ssh.machineID, server.machineID])
+            #expect(try await open(name) == ssh.machineID)
+            #expect(machines.connectedMachineID(peer: name) == ssh.machineID, "Priority view origin")
+            #expect(machines.peer(name, isMachine: ssh.machineID) && machines.peer(name, isMachine: server.machineID), "notification ring")
+            #expect(services.registry.capturingRefusal {
+                _ = services.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(arguments: ["machine": .string("server:\(name)")], origin: .cli))
+            } == WorkspaceVerbStrings.machineNotConnected, "server:NAME asks the server only")
+
+            // The reported setup: the paired server connected, the SSH machine not.
+            await ssh.daemon.shutdownConnectionAndWait()
+            let socket = world.otherSocket
+            server.daemon.start(remote: { socket })
+            let deadline = ContinuousClock.now + .seconds(30)
+            while server.daemon.connection == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+            try #require(server.daemon.connection != nil, "the server session did not connect")
+            #expect(try await open(name) == server.machineID)
+            #expect(try await open(name.uppercased()) == server.machineID)
+            #expect(try await open("server:\(name)") == server.machineID)
+            #expect(machines.connectedMachineID(peer: name) == server.machineID, "Priority view origin")
+            #expect(machines.machineName(peer: name) == name, "sidebar tag and session link host")
+            #expect(services.registry.capturingRefusal {
+                _ = services.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(arguments: ["machine": .string("ssh:\(name)")], origin: .cli))
+            } == WorkspaceVerbStrings.machineNotConnected, "ssh:NAME asks the SSH machine only")
+            await server.daemon.shutdownConnectionAndWait()
         }
     }
 

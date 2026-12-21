@@ -62,7 +62,7 @@ extension SidebarPriorityFeed {
             remote: { [weak machines] in machines?.priorityMachines ?? [] },
             peer: { [weak machines] in machines?.machineName(peer: $0) },
             local: { nil }, localID: { MachineRegistry.localID },
-            peerID: { [weak machines] in machines?.machineID(peer: $0) },
+            peerID: { [weak machines] in machines?.connectedMachineID(peer: $0) },
             localTab: { [weak services] id, machine in
                 services?.agentTabs.tab(showing: id, where: { _, candidate in machine == nil || candidate == machine })
             })

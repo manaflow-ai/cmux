@@ -101,8 +101,12 @@ struct CrossMachineTabMoveTests {
         let macConnection: DaemonConnection
         let macPane: PaneModel
         let target: WorkspaceModel
+        /// The other machine's daemon socket, for a second session (a paired server) that reaches the same daemon.
+        let otherSocket: String
 
-        init(services: AppServices, machine: SSHMachineSession, macConnection: DaemonConnection, macPane: PaneModel, target: WorkspaceModel) {
+        init(services: AppServices, machine: SSHMachineSession, macConnection: DaemonConnection, macPane: PaneModel, target: WorkspaceModel,
+             otherSocket: String) {
+            self.otherSocket = otherSocket
             self.services = services
             self.machine = machine
             self.macConnection = macConnection
@@ -219,7 +223,8 @@ struct CrossMachineTabMoveTests {
             }
             while target() == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
             let workspace = try #require(target(), "the other machine's workspace has no pane")
-            try await body(World(services: services, machine: machine, macConnection: macConnection, macPane: pane, target: workspace))
+            try await body(World(services: services, machine: machine, macConnection: macConnection, macPane: pane, target: workspace,
+                                    otherSocket: vmSocket))
             result = .success(())
         } catch {
             result = .failure(error)
