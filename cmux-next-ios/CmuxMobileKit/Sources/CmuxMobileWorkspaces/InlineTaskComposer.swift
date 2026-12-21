@@ -387,14 +387,8 @@ struct InlineTaskComposer: View {
     /// `MenuSnapshot`: the Mac's recent folders reorder as its agents work, and the composer's own
     /// body never reads them, so neither an open menu nor the card is rebuilt by it.
     private var placeRow: some View {
-        let creator = creator
-        let sameNames = sameNames
-        let actions = wiredMenuActions
-        return MenuSnapshotHost(same: InlineComposerPlaceModel.same, passesWhileOpen: { $0.mac != $1.mac },
-                                read: { Self.placeModel(creator, sameNames: sameNames) }) { model, _ in
-            InlineComposerPlaceMenus(model: model, probe: Self.probe(creator), actions: actions)
-                .equatable()
-        }
+        InlineComposerPlaceRow(creator: creator, sameNames: sameNames, actions: wiredMenuActions)
+            .equatable()
     }
 
     /// The menus' build counters' prefix: this composer's creator's (`MenuBuildProbe`, DEBUG tests).
@@ -752,3 +746,27 @@ private struct InlineComposerDemoHooks: ViewModifier {
 }
 #endif
 #endif
+
+/// The composer's place row: Equatable on what it is handed, so a letter typed (a run of the
+/// composer's body) never runs it; only its own reading of the creator does, through the
+/// `MenuSnapshotHost`, and that one skips a reading equal to the last.
+struct InlineComposerPlaceRow: View, Equatable {
+    let creator: WorkspaceCreator
+    let sameNames: MacNameDisambiguation
+    let actions: InlineComposerMenuActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.creator === rhs.creator && lhs.actions === rhs.actions && lhs.sameNames == rhs.sameNames
+    }
+
+    var body: some View {
+        let creator = creator
+        let sameNames = sameNames
+        let actions = actions
+        MenuSnapshotHost(same: InlineComposerPlaceModel.same, passesWhileOpen: { $0.mac != $1.mac },
+                         read: { InlineTaskComposer.placeModel(creator, sameNames: sameNames) }) { model, _ in
+            InlineComposerPlaceMenus(model: model, probe: InlineTaskComposer.probe(creator), actions: actions)
+                .equatable()
+        }
+    }
+}
