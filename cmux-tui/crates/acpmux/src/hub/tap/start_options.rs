@@ -167,10 +167,14 @@ impl Picker {
 }
 
 impl StartModel {
-    pub(in crate::hub) async fn offered(&self) -> bool {
-        // timeout: optional provider discovery, with the original
-        // error retained when no matching catalog arrives.
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+    pub(in crate::hub) async fn offered(&self, selection: std::time::Duration) -> bool {
+        // A cold picker can take longer than the normal discovery
+        // interval just to answer. Allow one more measured round trip
+        // for its provider update, bounded even on a stalled machine.
+        // timeout: no matching update preserves the original error.
+        use std::time::Duration;
+        let grace = Duration::from_secs(3) + selection.min(Duration::from_secs(9));
+        tokio::time::timeout(grace, async {
             while !self.advertised.load(Ordering::Acquire) {
                 self.changed.notified().await;
             }

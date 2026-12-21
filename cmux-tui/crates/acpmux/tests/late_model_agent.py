@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 
 case, calls, model = sys.argv[1:]
 base = "origin/current"
@@ -63,9 +64,15 @@ for line in sys.stdin:
         elif case == "first-empty":
             send(id=rid, result={})
         elif (attempt == 1 and not case.startswith("interactive")) or case == "twice":
+            if case == "slow-catalog":
+                # Cold picker. The provider refresh races the rejected
+                # selection on a slower event loop and lands after 3 s.
+                time.sleep(2)
             msg = "account disabled" if case == "denied" else "Invalid params: model not found: " + model
             provider = "foreign" if case == "mismatch" else model.split("/")[0]
             send(id=rid, error={"code": -32602, "message": msg, "data": {"modelId": model, "providerId": provider}})
+            if case == "slow-catalog":
+                time.sleep(3.6)
             if case != "before":
                 advertise()
         elif case in ("late-current", "richer", "interactive-reset", "interactive-richer"):

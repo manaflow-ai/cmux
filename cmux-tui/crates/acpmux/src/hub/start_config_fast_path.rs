@@ -79,6 +79,7 @@ impl Hub {
             (opencode && model.contains('/')).then(|| session.watch_start_model(model)).flatten();
         let missing = watch.is_some()
             && !session.read_meta(|m| advertises(m.config_options.as_deref(), model));
+        let started = tokio::time::Instant::now();
         let error = match self.set_model(session, model).await {
             Ok(_) => return Ok(()),
             Err(error) => error,
@@ -93,7 +94,7 @@ impl Hub {
             return Err(error);
         }
         let Some(watch) = watch.filter(|_| missing) else { return Err(error) };
-        if !watch.offered().await
+        if !watch.offered(started.elapsed()).await
             || !self.child_for(session).await?.drain_updates().await
             || !watch.current(session)
         {

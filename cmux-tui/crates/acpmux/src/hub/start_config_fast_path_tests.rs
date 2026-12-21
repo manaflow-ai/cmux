@@ -286,6 +286,13 @@ async fn opencode_late_catalog_retries_only_the_newly_advertised_model() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_late_catalog_allows_for_a_slow_first_selection() {
+    let (answer, calls) = delayed_catalog("opencode", "slow-catalog").await;
+    assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
+    assert_eq!(calls, vec![("model".to_owned(), LATE.to_owned()); 2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn opencode_late_catalog_never_guesses_another_model_or_replays_other_errors() {
     for (harness, case, tries) in [
         ("opencode", "different", 1),
