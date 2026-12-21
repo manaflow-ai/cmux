@@ -33,11 +33,12 @@ func makeEngine(_ fixture: ListFixture, motion: ListMotion = .none, height: Doub
                 let next = engine.frame(at: 2)
                 #expect(next.blankRows == 0)
                 #expect(engine.counters.rowsLaidOut - before < 30)
-                // The middle of a 5,000-row list costs what its top does.
+                // The middle of a 5,000-row list costs what a screen down from its top does (the top itself
+                // visits fewer rows: it has no overscan above it).
                 engine.scroll(by: engine.contentHeight / 2, phase: .wheel)
                 let middle = engine.frame(at: 3)
                 #expect(middle.blankRows == 0)
-                #expect(abs(middle.visitedRows - first.visitedRows) <= 6)
+                #expect(abs(middle.visitedRows - next.visitedRows) <= 6)
                 #expect(engine.counters.blankFrames == 0)
             }
         }
