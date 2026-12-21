@@ -82,8 +82,12 @@ impl Brain {
                 if self.state.turn.is_some() && self.turn_side().is_none() {
                     self.set_typing(true);
                 }
+                let resumed = self.clear_usage_limit_hold_if_engine_changed();
                 self.catch_up();
                 self.describe_pending();
+                if resumed {
+                    self.maybe_start_turn();
+                }
                 // After the catch-up: a waiting message has started its turn.
                 self.prewarm_next_turn();
             }

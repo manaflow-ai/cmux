@@ -6,7 +6,7 @@
 //! out; a saved watch survives a host restart, and the host kills the watch's
 //! process group when it stops.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

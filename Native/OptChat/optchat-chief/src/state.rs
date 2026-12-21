@@ -151,6 +151,11 @@ pub struct HostState {
     /// person's next turn names them (brain/budget_hold.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_spawns: Vec<String>,
+    /// The Chief paused after its turn harness hit an account usage limit
+    /// (brain/usage_limit_hold.rs): cleared when the engine switches to another
+    /// harness or the owner explicitly sends a message / retries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_limit_hold: Option<UsageLimitHold>,
     /// E22: ids a posted reply named in `answers_pending`: the turn that
     /// ends their work answers them even when it says nothing (a done
     /// marker), so a waiting `cmux chief -p` ends.
@@ -267,6 +272,25 @@ pub struct HostState {
 /// Their reports remain in the conversation log; this is only the routing and
 /// workspace metadata needed for recent replies and `agents`.
 pub const SPAWNS_KEPT: usize = 256;
+
+/// Durable record of a Chief pause triggered by an account usage limit
+/// (`brain/usage_limit_hold.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageLimitHold {
+    /// The configured turn harness whose account hit the usage limit.
+    pub harness: String,
+    /// The actual harness profile reported by acpmux when fallback differed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// The usage-limit error line reported by the harness.
+    pub reason: String,
+    /// When the pause started (ms since the epoch).
+    pub since_ms: u64,
+    /// Highest main-conversation seq already handled when the pause started, so
+    /// a pre-pause unlogged message replayed across a restart does not unpause.
+    #[serde(default)]
+    pub handled_seq: u64,
+}
 
 /// One watch the Chief started with `watch`: the host runs `command` off
 /// the turn until a line of its output matches `until` (or, without

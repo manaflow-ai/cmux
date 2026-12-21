@@ -5,6 +5,8 @@
 # so the step-table linux job and land gates run it directly.
 [step.cloudflare-relay]
 job = "linux"
+# reuse = false: runs npm audit against the live npm advisory registry, so the verdict can change on an identical tree.
+reuse = false
 tier = "push"
 land_gate = true
 pr_scope = false
@@ -26,6 +28,7 @@ inputs = [
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cloudflare-relay.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"

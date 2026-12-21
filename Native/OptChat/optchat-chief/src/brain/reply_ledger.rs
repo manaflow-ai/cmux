@@ -236,7 +236,7 @@ impl Brain {
     /// unanswered gets a check after the wait of its tries. `why` is how the
     /// turn ended without answering.
     pub(super) fn schedule_reply_checks(&mut self, why: &str) {
-        if self.state.awaiting.is_empty() {
+        if self.state.awaiting.is_empty() || self.usage_limit_held() {
             return;
         }
         let now = now_ms();
@@ -261,15 +261,21 @@ impl Brain {
     /// turn was cut by the stop) gets the longest wait, so the resume turn
     /// answers it first.
     pub(super) fn rearm_reply_checks(&mut self) {
+        if self.usage_limit_held() {
+            return;
+        }
         let now = now_ms();
         let long = self.reply_waits.last().copied().unwrap_or_default();
-        for a in self
+        let queued: Vec<bool> = self
             .state
             .awaiting
-            .iter_mut()
-            .filter(|a| a.due_ms.is_none())
-        {
-            a.due_ms = Some(now + long.as_millis() as u64);
+            .iter()
+            .map(|a| self.reply_queued(&a.id))
+            .collect();
+        for (a, queued) in self.state.awaiting.iter_mut().zip(queued) {
+            if !queued && a.due_ms.is_none() {
+                a.due_ms = Some(now + long.as_millis() as u64);
+            }
         }
     }
 
@@ -291,6 +297,9 @@ impl Brain {
 
     /// When the next retry check is due, on the brain's clock.
     pub(super) fn next_reply_due(&self) -> Option<Instant> {
+        if self.usage_limit_held() {
+            return None;
+        }
         let at = self.state.awaiting.iter().filter_map(|a| a.due_ms).min()?;
         Some(Instant::now() + Duration::from_millis(at.saturating_sub(now_ms())))
     }
@@ -299,6 +308,9 @@ impl Brain {
     /// turn moves it later; else a retry turn starts for the due messages,
     /// or the failure note posts for those out of tries.
     pub fn fire_reply_checks_at(&mut self, now: u64) {
+        if self.usage_limit_held() {
+            return;
+        }
         if !self
             .state
             .awaiting

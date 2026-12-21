@@ -27,7 +27,12 @@
       "webviews/src/agent-session/acpmux/conversation/markdownModel*",
       "webviews/src/agent-session/acpmux/conversation/tableFormats*",
       "webviews/src/agent-session/acpmux/conversation/TableBlock*",
-      "webviews/src/agent-session/acpmux/conversation/CodeBlockDiagram*"
+      "webviews/src/agent-session/acpmux/conversation/CodeBlockDiagram*",
+      "webviews/src/pages/markdown/**",
+      "webviews/src/markdown-viewer/**",
+      "webviews/src/markdown-task-checkbox.css",
+      "webviews/src/ui/TaskCheckbox*",
+      "webviews/src/agent-session/acpmux/composer/plainDocAgentText*"
     ],
     "symbols": [
       "MarkdownField",

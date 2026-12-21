@@ -377,7 +377,10 @@ impl super::Brain {
             self.reaction_wake.pending.remove(&message.seq);
             return;
         }
-        if self.reaction_wake.judge.is_none() || !self.reaction_config().can_wake {
+        if self.reaction_wake.judge.is_none()
+            || !self.reaction_config().can_wake
+            || self.usage_limit_held()
+        {
             self.note_reactions(main, message);
             return;
         }
@@ -451,6 +454,12 @@ impl super::Brain {
             .collect();
         for seq in due {
             if let Some(p) = self.reaction_wake.pending.remove(&seq) {
+                if self.usage_limit_held() {
+                    if let Some(main) = self.state.conversation.clone() {
+                        self.note_reactions(&main, &p.message);
+                    }
+                    continue;
+                }
                 self.judge_reactions(p.message, now);
             }
         }

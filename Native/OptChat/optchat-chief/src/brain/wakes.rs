@@ -189,6 +189,9 @@ impl Brain {
 
     /// When the next wake is due, on the brain's clock.
     pub(super) fn next_wake(&self) -> Option<Instant> {
+        if self.usage_limit_held() {
+            return None;
+        }
         let at = self.state.wakes.first()?.at_ms;
         let now = now_ms();
         Some(Instant::now() + Duration::from_millis(at.saturating_sub(now)))
@@ -197,6 +200,9 @@ impl Brain {
     /// Fires every wake due at `now_ms` (wall clock, ms since the epoch):
     /// each queues its note, which starts a turn.
     pub fn fire_wakes_at(&mut self, now_ms: u64) {
+        if self.usage_limit_held() {
+            return;
+        }
         // A follow-up the Chief set for itself that comes due in the
         // person's quiet hours (set or changed after it) moves to their end.
         let quiet = self.wake_settings.quiet.clone();

@@ -59,6 +59,11 @@ pub(super) async fn run(client: &reqwest::Client, request: &Request) -> Answer {
     if let Some(team) = &request.team {
         builder = builder.header(TEAM_HEADER, team);
     }
+    if let Some(backend) =
+        crate::effective_cloud_backend(request.cloud_backend.as_deref(), &request.api, "machine.io")
+    {
+        builder = builder.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
+    }
     let response = match builder.send().await {
         Ok(response) => response,
         Err(e) if e.is_timeout() => {
@@ -78,6 +83,7 @@ pub(super) async fn run(client: &reqwest::Client, request: &Request) -> Answer {
     let status = response.status().as_u16();
     let code =
         response.headers().get("x-cmux-vm-error").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let backend_diagnostics = crate::diagnostics_from_headers(response.headers(), status);
     let body = match crate::http::bounded_body(response, crate::MAX_ANSWER_BYTES).await {
         Err(crate::http::BodyError::TooLarge(limit)) => {
             return Answer::error(
@@ -103,5 +109,5 @@ pub(super) async fn run(client: &reqwest::Client, request: &Request) -> Answer {
     };
     // The route's answer as it gave it: the app reads a refusal (a plan's upgrade fields
     // included) exactly as it reads that route's.
-    Answer { status, body, code, file: None }
+    Answer { status, body, code, file: None, backend_diagnostics }
 }
