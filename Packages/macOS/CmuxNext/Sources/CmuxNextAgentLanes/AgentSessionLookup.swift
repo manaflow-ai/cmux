@@ -31,7 +31,7 @@ extension AgentSessionLookup {
     @concurrent public static func read(_ session: String?, in environment: AcpmuxEnvironment?) async -> AgentSessionLookup {
         guard let session, let environment else { return .unanswered }
         do {
-            guard let found = try await environment.session(session) else { return .unknown }
+            guard let found = try await AcpmuxSessionPage(socketPath: environment.socketPath).session(session) else { return .unknown }
             return .known(harness: found.peer == nil ? found.chat.harness : nil)
         } catch {
             return .unanswered
