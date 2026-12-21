@@ -43,20 +43,20 @@ enum DaemonClosedHistory {
     }
 
     /// Owner facts for Cmd-Shift-T window scoping (reopen-closed.md 4).
-    private static func ownerFacts(_ entry: Entry, installs: [String], in services: AppServices) -> WindowRules.OwnerFacts {
+    private static func ownerFacts(_ entry: Entry, installs: [String], shown: String?, in services: AppServices) -> WindowRules.OwnerFacts {
         let registry = services.windows.registry.value
         let recorded = entry.daemon.isLocal ? entry.item.window.flatMap { CloudInstallIDs.windowID($0, installs: installs) } : nil
         let workspace = entry.item.workspaceID.flatMap { entry.daemon.store.workspace(resourceID: $0) }
         return WindowRules.OwnerFacts(kind: entry.item.kind, local: entry.daemon.isLocal, recordedWindow: recorded,
                                       recordedOpen: recorded.flatMap { registry.window($0) }.map(\.isOpen),
-                                      workspaceWindow: workspace.flatMap { registry.owner(of: $0.id) })
+                                      workspaceWindow: workspace.flatMap { registry.owner(of: $0.id) }, shownHere: workspace.map { $0.id == shown } ?? false)
     }
 
     /// Cmd-Shift-T's newest unclaimed group owned by `window` (or no live window).
     static func newest(for window: String?, in services: AppServices) -> Entry? {
         let all = entries(allKinds, in: services, excludingClaimed: true), installs = services.cloud.installIDs.all()
-        guard !all.isEmpty else { return nil }
-        let index = WindowRules().newestClosed(all.map { ownerFacts($0, installs: installs, in: services) }, window: window)
+        let shown = window.flatMap { services.windows.controller(for: $0)?.state.workspaceID } // a view-only window has no record (closed::owner)
+        let index = WindowRules().newestClosed(all.map { ownerFacts($0, installs: installs, shown: shown, in: services) }, window: window)
         return index.flatMap { all.indices.contains($0) ? all[$0] : nil }
     }
 

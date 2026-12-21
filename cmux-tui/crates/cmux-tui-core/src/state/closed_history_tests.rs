@@ -231,6 +231,39 @@ fn a_close_belongs_to_the_window_that_shows_the_workspace_when_every_sidebar_lis
     assert_eq!(pane_tab_ids(&mux, second[0]).len(), 2, "win_2's tab stays closed");
 }
 
+/// Open Space in New Window: the new window shows a workspace that only the
+/// first window's record lists (its owner). A tab closed there left the
+/// window that shows it; before, the owner's listing named the first window
+/// and Cmd-Shift-T in the second reopened nothing.
+#[test]
+fn a_close_in_a_window_showing_a_workspace_another_window_lists_is_the_showing_windows() {
+    let mux = Mux::new_for_test("closed-v2-shown-elsewhere", SurfaceOptions::default());
+    let first = terminal_tabs(&mux, 2);
+    let second = terminal_tabs(&mux, 1);
+    let (a, b) = (workspace_key(&mux, first[0]), workspace_key(&mux, second[0]));
+    mutate(
+        &mux,
+        "window_record.put",
+        json!({"install_id": "install_a", "window_id": "win_1",
+               "record": {"workspace_key": b, "workspace_keys": [a, b]}}),
+        "put-win-1",
+    );
+    mutate(
+        &mux,
+        "window_record.put",
+        json!({"install_id": "install_a", "window_id": "win_2",
+               "record": {"workspace_key": a, "workspace_keys": []}}),
+        "put-win-2",
+    );
+    assert!(mux.close_surface(first[1]).unwrap());
+
+    let all = read(&mux, "closed.list", json!({}));
+    assert_eq!(all[0]["window"], "install_a/win_2", "{all}");
+    let press = mutate(&mux, "closed.reopen", json!({"window": "install_a/win_2"}), "press");
+    assert_eq!(press["closed_id"], all[0]["id"]);
+    assert_eq!(pane_tab_ids(&mux, first[0]).len(), 2);
+}
+
 /// A group whose window record is live is never reopened from another
 /// window: a press in another window refuses, the group stays, and its own
 /// window still reopens it (decision P1-2).
