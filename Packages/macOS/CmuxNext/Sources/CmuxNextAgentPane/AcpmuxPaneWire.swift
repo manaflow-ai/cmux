@@ -84,9 +84,6 @@ public nonisolated struct AgentPaneRemoteApprovals: Sendable {
     public let machineID: String
     public let label: String
     public let restart: @Sendable () async -> Failure?
-    /// Authenticates and records this Mac's explicit Full access grant for the machine's
-    /// currently keyed daemon run. Returning false leaves the chat in asking mode.
-    public let grantFullAccess: (@Sendable () async -> Bool)?
     /// Who decided that a keyed restart before a new chat loses nothing.
     public enum Preparation: Sendable, Equatable {
         /// That machine's cmux-tui answered `agent_session.needs_keyed_start` with
@@ -104,12 +101,10 @@ public nonisolated struct AgentPaneRemoteApprovals: Sendable {
     public let prepare: (@Sendable (Preparation) async -> Bool)?
 
     public init(machineID: String, label: String, restart: @escaping @Sendable () async -> Failure?,
-                grantFullAccess: (@Sendable () async -> Bool)? = nil,
                 prepare: (@Sendable (Preparation) async -> Bool)? = nil) {
         self.machineID = machineID
         self.label = label
         self.restart = restart
-        self.grantFullAccess = grantFullAccess
         self.prepare = prepare
     }
 }

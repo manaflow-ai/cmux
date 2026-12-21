@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 
 /// Full access on an SSH machine (cmux#86971). A chat there starts in Ask: that machine's daemon
 /// never takes a caller's word for the person's consent. The person grants Full access per
@@ -30,16 +31,14 @@ extension AgentPaneRemoteApprovals {
     /// Whether the person granted Full access to this machine's current daemon run.
     var fullAccessGranted: Bool { AcpmuxRemotePersonKeys.shared.fullAccess(machine: machineID) }
 
-    /// A copy whose ``grantFullAccess`` authenticates the person on this Mac with `authenticate`,
-    /// keys the machine's daemon with ``restart`` when this app holds no key for it, and records
-    /// the grant for the daemon run that holds the key.
-    public func offeringFullAccess(authenticate: @escaping @Sendable (_ reason: String) async -> Bool) -> Self {
-        let (machine, restart) = (machineID, restart)
-        return Self(machineID: machineID, label: label, restart: restart, grantFullAccess: {
-            await AcpmuxRemotePersonKeys.shared.authenticateAndGrantFullAccess(
-                machine: machine, authenticate: { await authenticate(Self.fullAccessReason) },
-                restart: { await restart() == nil })
-        }, prepare: prepare)
+    /// Authenticates the person on this Mac, keys the machine's daemon with ``restart`` when this
+    /// app holds no key for it, and records the grant for the daemon run that holds the key. False
+    /// (the person cancelled, or no run holds this app's key) grants nothing.
+    func grantFullAccess() async -> Bool {
+        let restart = restart
+        return await AcpmuxRemotePersonKeys.shared.authenticateAndGrantFullAccess(machine: machineID, authenticate: {
+            (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Self.fullAccessReason)) == true
+        }, restart: { await restart() == nil })
     }
 
     static func fullAccessTitle(_ machine: String) -> String {

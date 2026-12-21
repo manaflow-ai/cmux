@@ -23,14 +23,14 @@ extension AgentPaneView {
     /// A Full access pick in a chat on an SSH machine the person has not granted it: the chat
     /// stays in Ask, and the notice offers the grant (local authentication on this Mac).
     func showRemoteFullAccessGrant(_ approvals: AgentPaneRemoteApprovals) {
-        guard remoteApprovalsNotice == nil || peerApprovalsReason != nil, let grant = approvals.grantFullAccess else { return }
+        guard remoteApprovalsNotice == nil || peerApprovalsReason != nil else { return }
         hideRemoteApprovalsOff()
         remoteApprovals = approvals
         showApprovalsNotice(title: AgentPaneRemoteApprovals.fullAccessTitle(approvals.label),
                             detail: AgentPaneRemoteApprovals.fullAccessDetail(approvals.label),
                             button: AgentPaneRemoteApprovals.fullAccessGrant) { [weak self] notice in
             guard let self, self.remoteApprovalsNotice === notice else { return }
-            notice.runApprovalsAction(in: self) { await grant() ? nil : AgentPaneRemoteApprovals.fullAccessGrantFailed }
+            notice.runApprovalsAction(in: self) { await approvals.grantFullAccess() ? nil : AgentPaneRemoteApprovals.fullAccessGrantFailed }
         }
     }
 

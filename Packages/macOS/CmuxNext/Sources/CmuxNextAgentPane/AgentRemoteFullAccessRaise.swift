@@ -21,9 +21,10 @@ public nonisolated final class AgentRemoteFullAccessRaise: Sendable {
     private let keys: AcpmuxRemotePersonKeys
     private let done = Mutex(false)
 
-    /// A raise of `session` on `machine`, or nil when the person granted that machine nothing.
-    public init?(machine: String, session: String, keys: AcpmuxRemotePersonKeys = .shared) {
-        guard keys.fullAccess(machine: machine) else { return nil }
+    /// A raise of `session` on `machine` (an SSH machine, nil for any other), or nil when the
+    /// person granted that machine nothing.
+    public init?(machine: String?, session: String, keys: AcpmuxRemotePersonKeys = .shared) {
+        guard let machine, keys.fullAccess(machine: machine) else { return nil }
         self.machine = machine
         self.session = session
         self.keys = keys

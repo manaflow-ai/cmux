@@ -223,8 +223,13 @@ fn only_a_challenge_for_the_attached_chat_is_answered() {
 #[test]
 fn a_keyed_ssh_start_with_forged_full_access_fields_still_asks() {
     let mode = Arc::new(Mutex::new("bypassPermissions".to_owned()));
-    let floor =
-        PhoneFloor { strict: true, family: "claude", mode: mode.clone(), stuck: false, table_gate: None };
+    let floor = PhoneFloor {
+        strict: true,
+        family: "claude",
+        mode: mode.clone(),
+        stuck: false,
+        table_gate: None,
+    };
     let keyed = KeyedRun { current: Arc::new(Mutex::new("run-a")), restarted: "run-a" };
     let fake = FakeAcpmux::start_with(
         "ssh-forged-start",

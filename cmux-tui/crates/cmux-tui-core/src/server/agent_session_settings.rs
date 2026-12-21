@@ -88,7 +88,10 @@ pub(super) fn setting(
 
 /// `agent-session-set-policy` on the attached session (module docs): `{applied: true}` when
 /// acpmux took it, `{applied: false, challenge}` when it asks the person's proof for this chat.
-pub(super) fn set_policy(attachment: &Attachment, params: SetPolicyParams) -> Result<Value, Refused> {
+pub(super) fn set_policy(
+    attachment: &Attachment,
+    params: SetPolicyParams,
+) -> Result<Value, Refused> {
     let SetPolicyParams { policy, policy_nonce, person_policy, .. } = params;
     let proof = match (policy_nonce, person_policy) {
         (None, None) => None,
