@@ -179,3 +179,13 @@ test("tour waits for a visible New Tab and restages if its field was replaced du
   flushRafs();
   expect(replacement.children).toHaveLength(0);
 });
+
+test("the tour also types in the Classic New Tab field with design A enabled", () => {
+  const field = mountNewTabField();
+  field.classList.replace("nt-field", "acpmux-newtab-field");
+  expect(onboardingPrompt.prepare()).toBe(true);
+  expect(onboardingPrompt.start()).toBe(true);
+  expect(field.textContent).toBe("A");
+  rafQueue.shift()!(performance.now() + 5000);
+  expect(onboardingPrompt.typedLength()).toBe(onboardingPromptText.length);
+});

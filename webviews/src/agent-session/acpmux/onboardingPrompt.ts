@@ -16,7 +16,10 @@ function clear() {
 }
 
 function prepare() {
-  const field = Array.from(document.querySelectorAll<HTMLElement>(".nt-field.acpmux-md-field")).find(
+  const fields = document.querySelectorAll<HTMLElement>(
+    ".nt-field.acpmux-md-field, .acpmux-newtab-field.acpmux-md-field",
+  );
+  const field = Array.from(fields).find(
     (el) => el.offsetWidth > 20 && el.offsetHeight > 10 && getComputedStyle(el).visibility === "visible",
   );
   if (!field) return false;

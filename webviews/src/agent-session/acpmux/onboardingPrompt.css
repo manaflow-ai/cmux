@@ -1,12 +1,12 @@
 /* Share the editor's text origin. Only characters already typed can wrap. */
-.nt-field.acpmux-md-field:has(> .cmux-onb-prompt) {
+:is(.nt-field, .acpmux-newtab-field).acpmux-md-field:has(> .cmux-onb-prompt) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.nt-field.acpmux-md-field:has(> .cmux-onb-prompt) > :is(.acpmux-md-root, .acpmux-md-standin, .cmux-onb-prompt) {
+:is(.nt-field, .acpmux-newtab-field).acpmux-md-field:has(> .cmux-onb-prompt) > :is(.acpmux-md-root, .acpmux-md-standin, .cmux-onb-prompt) {
   grid-area: 1 / 1;
 }
-.nt-field.acpmux-md-field:has(> .cmux-onb-prompt:not(:empty)) > :not(.cmux-onb-prompt) {
+:is(.nt-field, .acpmux-newtab-field).acpmux-md-field:has(> .cmux-onb-prompt:not(:empty)) > :not(.cmux-onb-prompt) {
   visibility: hidden;
 }
 .cmux-onb-prompt {
