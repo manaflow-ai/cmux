@@ -422,10 +422,7 @@ public final class TerminalHostView: NSView {
         super.layout()
         placeSurface()
         current?.gridReports.revealLayoutEnded() // a reveal's grid no layout replaced goes now
-        if let scroller {
-            let strip = scroller.strip(in: terminalBounds)
-            if scroller.frame != strip { scroller.frame = strip }
-        }
+        if let scroller, case let strip = scroller.strip(in: terminalBounds), scroller.frame != strip { scroller.frame = strip }
         if let bottomAccessory, !bottomAccessory.isHidden {
             let frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: accessoryHeight)
             if bottomAccessory.frame != frame { bottomAccessory.frame = frame }
