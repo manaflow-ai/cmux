@@ -60,10 +60,17 @@ fn cmux_next_scroll_subscription_read_deadline_covers_a_partial_line() {
         stream,
         deadline: Instant::now() + Duration::from_millis(50),
     });
-    // Keep the peer alive: EOF would make the old blocking read return.
-    let error = reader.read_line(&mut String::new()).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    drop(peer);
+    // Keep the peer alive through the deadline, but give the regression a
+    // finite fallback: a broken wrapper must fail on EOF, not hang CI.
+    let (done, close) = std::sync::mpsc::channel();
+    let peer_thread = std::thread::spawn(move || {
+        let _ = close.recv_timeout(Duration::from_secs(2));
+        drop(peer);
+    });
+    let result = reader.read_line(&mut String::new());
+    let _ = done.send(());
+    peer_thread.join().unwrap();
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
 }
 
 struct Daemon {
