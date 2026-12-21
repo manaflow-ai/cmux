@@ -14,6 +14,7 @@ struct WindowRulesWireTypesPlugin: BuildToolPlugin {
         // The package is Packages/macOS/CmuxNext; the generator and the crate are at the repo root.
         let repo = context.package.directoryURL.appending(path: "../../..").standardized
         let script = repo.appending(path: "cmux-tui/bindings/codegen/swift_ffi/generate.py")
+        let pick = repo.appending(path: "cmux-tui/bindings/codegen/swift_app/pick-python.sh")
         guard let file = Self.bindings[target.name] else {
             throw PluginError.unknownTarget(target.name)
         }
@@ -22,13 +23,10 @@ struct WindowRulesWireTypesPlugin: BuildToolPlugin {
         return [
             .prebuildCommand(
                 displayName: "Generate the \(target.name) wire types from cmux-tui/bindings/codegen/swift_ffi/\(file)",
-                // The same interpreter pick as DaemonWireTypesPlugin: Xcode runs plugins with PATH=/usr/bin:/bin,
-                // whose python3 is macOS's 3.9, and the generator needs 3.10+.
                 executable: URL(filePath: "/bin/sh"),
-                // -B: no __pycache__ beside the generator (a plugin may write only its work directory).
                 arguments: [
-                    "-c", Self.pickPython, "sh", script.path(percentEncoded: false), out.path(percentEncoded: false),
-                    bindings.path(percentEncoded: false),
+                    pick.path(percentEncoded: false), script.path(percentEncoded: false),
+                    out.path(percentEncoded: false), bindings.path(percentEncoded: false),
                 ],
                 outputFilesDirectory: out
             ),
@@ -51,18 +49,4 @@ struct WindowRulesWireTypesPlugin: BuildToolPlugin {
             }
         }
     }
-
-    static let pickPython = #"""
-    names="python3 python3.14 python3.13 python3.12 python3.11 python3.10"
-    for py in $(for dir in /opt/homebrew/bin /usr/local/bin \
-        /Library/Frameworks/Python.framework/Versions/Current/bin; do
-        for name in $names; do echo "$dir/$name"; done; done) \
-        $(for name in $names; do command -v "$name"; done); do
-        [ -n "$py" ] && [ -x "$py" ] || continue
-        "$py" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null || continue
-        exec "$py" -I -B "$1" --out "$2" --bindings "$3"
-    done
-    echo "error: WindowRulesWireTypesPlugin needs Python 3.10+ (brew install python)" >&2
-    exit 1
-    """#
 }
