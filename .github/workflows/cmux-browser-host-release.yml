@@ -35,7 +35,8 @@ on:
     tags:
       - "cmux-browser-host-v*"
   pull_request:
-    branches: [feat-cmux-next]
+    # feat-cmux-next PRs run version checks and notices via ci/steps.d/cmux-browser-host-release.toml (land_gate); main does not carry this release.
+    branches-ignore: [feat-cmux-next, main]
     paths: *release-paths
 
 permissions: {}

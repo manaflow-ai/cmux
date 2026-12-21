@@ -1,0 +1,41 @@
+# cmux-browser-host Linux release version, packaging script tests, and third-party notices generation.
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/cmux-browser-host-release.yml
+# so the step-table linux job and land gates run it directly.
+[step.cmux-browser-host-release]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "cmux-browser-host Linux release version and notices"
+about = "browser-host-release.py crate-version, release/notices unit tests, and linux_release_notices.py generation"
+inputs = [
+  "ci/steps.d/cmux-browser-host-release.toml",
+  "cmux-tui/crates/cmux-browser-host/**",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/rust-toolchain.toml",
+  ".github/workflows/cmux-browser-host-release.yml",
+  "scripts/cmux-next/browser-host-release.py",
+  "tests/test_browser_host_release_package.py",
+  "cmux-tui/build-support/notices/**",
+  "cmux-tui/dist/notices/**",
+  "cmux-tui/dist/npm/cmux/LICENSE",
+  "LICENSE",
+]
+run = '''
+set -euo pipefail
+python3 scripts/cmux-next/browser-host-release.py crate-version cmux-tui/crates/cmux-browser-host/Cargo.toml
+python3 tests/test_browser_host_release_package.py
+python3 cmux-tui/build-support/notices/browser-host/test_linux_release_notices.py
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+cache="${CMUX_NOTICES_CACHE:-$HOME/.cache/cmux-notices}"
+if ! mkdir -p "$cache" 2>/dev/null || [ ! -w "$cache" ]; then
+  cache="$out/cmux-notices-cache"
+fi
+CMUX_NOTICES_CACHE="$cache" \
+  python3 cmux-tui/build-support/notices/browser-host/linux_release_notices.py \
+    --out "$out/THIRD_PARTY_LICENSES.linux.md"
+test -s "$out/THIRD_PARTY_LICENSES.linux.md"
+'''

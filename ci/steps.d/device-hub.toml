@@ -1,0 +1,36 @@
+# Device hub Worker checks (frozen npm install, deferred TypeScript check, vitest suite on workerd,
+# and production/dev wrangler deploy --dry-run bundles).
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/device-hub.yml
+# so the step-table linux job and land gates run it directly.
+[step.device-hub]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 600
+title = "Device hub Worker (typecheck, workerd tests, dry-run bundles)"
+about = "workers/device-hub: npm ci, tsc --noEmit (deferred fail), vitest on workerd, and production/dev wrangler deploy --dry-run"
+needs = ["node"]
+inputs = [
+  "ci/steps.d/device-hub.toml",
+  "workers/device-hub/**",
+  ".node-version-22",
+  ".github/workflows/device-hub.yml",
+]
+run = '''
+set -euo pipefail
+cd workers/device-hub
+npm ci --no-audit --no-fund
+typecheck_ok=1
+npx tsc --noEmit || typecheck_ok=0
+npx vitest run
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --env="" --outdir "$out/dist-prod"
+WRANGLER_SEND_METRICS=false npx wrangler deploy --dry-run --env dev --outdir "$out/dist-dev"
+if [ "$typecheck_ok" -ne 1 ]; then
+  echo "::error title=type check::the type check failed; see output above. The checks after it ran anyway."
+  exit 1
+fi
+'''
