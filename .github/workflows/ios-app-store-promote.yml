@@ -1,0 +1,167 @@
+name: iOS App Store NEXT promotion
+run-name: cmux iOS ${{ inputs.operation }} ${{ inputs.version }} (${{ inputs.build_number }})
+
+# The production upload is intentionally a separate workflow. App Review is
+# asynchronous, so submission and release each need their own dispatch and
+# confirmation after the exact upload has been verified again.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Promotion operation
+        required: true
+        type: choice
+        default: submit-preview
+        options:
+          - submit-preview
+          - submit
+          - release-preview
+          - release
+      upload_run:
+        description: Successful ios-app-store.yml run ID that produced the build
+        required: true
+        type: string
+      source_sha:
+        description: Full source SHA shown in the upload run title and manifest
+        required: true
+        type: string
+      version:
+        description: App Store version, for example 1.0.4
+        required: true
+        type: string
+      build_number:
+        description: 14-digit build number shown in the upload manifest
+        required: true
+        type: string
+      confirm:
+        description: PREVIEW, SUBMIT, or RELEASE, matching the selected operation
+        required: true
+        type: string
+
+concurrency:
+  group: ios-app-store-promotion
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  promote:
+    name: Promote official cmux App Store build
+    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout promotion verifier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci/ios_appstore_promote.py
+          sparse-checkout-cone-mode: false
+
+      - name: Install pinned asc
+        env:
+          ASC_CLI_VERSION: 7.2.0
+          ASC_CLI_SHA256: b77872625ba50d95a3a92b3d289d28617e1ccec6d9ae80206ef1956bcb6121ba
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          curl -fsSL --retry 3 -o "$bin/asc" \
+            "https://github.com/rudrankriyam/App-Store-Connect-CLI/releases/download/$ASC_CLI_VERSION/asc_${ASC_CLI_VERSION}_linux_amd64"
+          echo "$ASC_CLI_SHA256  $bin/asc" | sha256sum -c -
+          chmod 755 "$bin/asc"
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/asc" --version
+
+      - name: Download the exact upload manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_RUN: ${{ inputs.upload_run }}
+        run: |
+          set -euo pipefail
+          [[ "$UPLOAD_RUN" =~ ^[1-9][0-9]*$ ]] || { echo "::error::upload_run must be a positive integer"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/upload"
+          gh run download "$UPLOAD_RUN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "cmux-next-ios-appstore-$UPLOAD_RUN" \
+            --dir "$RUNNER_TEMP/upload"
+          mapfile -t manifests < <(find "$RUNNER_TEMP/upload" -type f -name MANIFEST.md -print)
+          [[ "${#manifests[@]}" == 1 ]] || {
+            echo "::error::expected exactly one MANIFEST.md in the pinned upload artifact"; exit 1;
+          }
+          printf 'MANIFEST=%s\n' "${manifests[0]}" >> "$GITHUB_ENV"
+          printf '%s\n' "- upload artifact: \`cmux-next-ios-appstore-$UPLOAD_RUN\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "- manifest: \`${manifests[0]}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Materialize shared App Store Connect key
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          [[ "$ASC_API_KEY_ID" == "RUML2V4CW7" ]] || { echo "::error::unexpected App Store Connect key id"; exit 1; }
+          [[ "$ASC_API_ISSUER_ID" == "94d76068-119d-45cd-8700-86eb7a1a6235" ]] || {
+            echo "::error::unexpected App Store Connect issuer"; exit 1;
+          }
+          [[ -n "$ASC_API_KEY_P8_BASE64" ]] || { echo "::error::missing App Store Connect private key"; exit 1; }
+          key_dir="$RUNNER_TEMP/asc"
+          mkdir -p "$key_dir"
+          chmod 700 "$key_dir"
+          key="$key_dir/AuthKey_${ASC_API_KEY_ID}.p8"
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          {
+            echo "ASC_KEY_ID=$ASC_API_KEY_ID"
+            echo "ASC_ISSUER_ID=$ASC_API_ISSUER_ID"
+            echo "ASC_PRIVATE_KEY_PATH=$key"
+          } >> "$GITHUB_ENV"
+          unset ASC_API_KEY_P8_BASE64
+
+      - name: Verify, preview, submit, or release the exact build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          OPERATION: ${{ inputs.operation }}
+          UPLOAD_RUN: ${{ inputs.upload_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/ci/ios_appstore_promote.py \
+            --operation "$OPERATION" \
+            --upload-run "$UPLOAD_RUN" \
+            --manifest "$MANIFEST" \
+            --source-sha "$SOURCE_SHA" \
+            --version "$VERSION" \
+            --build-number "$BUILD_NUMBER" \
+            --confirm "$CONFIRM" | tee "$RUNNER_TEMP/promotion-result.txt"
+          cat "$RUNNER_TEMP/promotion-result.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up App Store Connect key
+        if: always()
+        run: |
+          if [[ -n "${ASC_PRIVATE_KEY_PATH:-}" ]]; then
+            python3 -I - "$ASC_PRIVATE_KEY_PATH" <<'PY'
+          import pathlib
+          import sys
+          pathlib.Path(sys.argv[1]).unlink(missing_ok=True)
+          PY
+          fi
+          if [[ -n "${RUNNER_TEMP:-}" ]]; then
+            python3 -I - "$RUNNER_TEMP/asc" <<'PY'
+          import pathlib
+          import shutil
+          import sys
+          shutil.rmtree(sys.argv[1], ignore_errors=True)
+          PY
+          fi
