@@ -72,14 +72,15 @@ struct AppWindowImage {
     /// - Returns: The image, how many areas it masks, and each area's name and frame in window
     ///   coordinates (``ScreenshotMask/Rules/name``), so the result can say what is grey.
     /// - Throws: ``WindowScreenshotFailure`` or ``ScreenshotMask/Failure``.
-    static func maskedCapture(_ window: NSWindow, allowingCustomPaneViews: Set<ObjectIdentifier> = []) async throws -> (image: CGImage, masked: Int, areas: [ScreenshotMask.Area]) {
+    static func maskedCapture(_ window: NSWindow, showing panes: Set<ObjectIdentifier> = []) async throws -> (image: CGImage, masked: Int, areas: [ScreenshotMask.Area]) {
+        let rules = ScreenshotMask.Rules.app.showing(panes)
         for _ in 0..<ScreenshotMask.attempts {
-            let sampler = ScreenshotMask.Sampler(window: window, rules: ScreenshotMask.Rules.app.allowing(allowingCustomPaneViews) { ($0 as? InternalPageView).map { allowingCustomPaneViews.contains(ObjectIdentifier($0.content)) } ?? false })
+            let sampler = ScreenshotMask.Sampler(window: window, rules: rules)
             defer { sampler.stop() }
             await ScreenshotMask.waitToSettle()
             let base = try await window.screenshotImage(includeChild: { _ in false })
             var layers: [WindowImageLayer] = []
-            for (page, rect) in PageRegistry.shownChromiumPages(in: window) where !ScreenshotMask.isCovered(page, rules: ScreenshotMask.Rules.app.allowing(allowingCustomPaneViews) { ($0 as? InternalPageView).map { allowingCustomPaneViews.contains(ObjectIdentifier($0.content)) } ?? false }) {
+            for (page, rect) in PageRegistry.shownChromiumPages(in: window) where !ScreenshotMask.isCovered(page, rules: rules) {
                 guard let image = await page.chromiumImage() else { continue }
                 layers += WindowImageLayer.chromiumPage(image, rect, holes: page.chromiumWindowHoles, clip: page.chromiumWindowClip, devTools: await page.chromiumDevTools()) // a chat leaves its pane's tabs uncovered
             }
@@ -99,8 +100,14 @@ struct AppWindowImage {
 }
 
 extension ScreenshotMask.Rules {
-    /// The app's masked capture rules. App pages are masked unless listed in
-    /// ``ScreenshotMask/shownAppPages``.
+    /// What an agent's or a script's capture of a window covers: every browser page area, every
+    /// chat and conversation, and every app page not known to show nothing secret. A page's
+    /// pixels reach automation only through the browser host's guarded capture (`cmux browser
+    /// page screenshot`, which hides the secrets sessions typed), and a chat's text only through
+    /// `cmux agents chat read`, which masks secrets; a window capture masks them whole. App pages
+    /// are masked unless listed in ``ScreenshotMask/shownAppPages``, so a new page is masked
+    /// until someone checks it. An app's own pane (native scene or web) is masked too, except a
+    /// local development app's pane its caller opened (``AppPaneCapture``, ``Rules/showing(_:)``).
     static let app = ScreenshotMask.Rules(
         covers: ScreenshotMask.covers,
         area: { view in

@@ -1,7 +1,6 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentLanes
-import CmuxNextAppCore
 import CmuxNextApps
 import CmuxNextControl
 import CmuxNextDaemonService
@@ -36,6 +35,7 @@ final class AppsService {
     /// The App Store page per tab key: React (apps-web-DESIGN.md), or native (Debug `apps.store.surface`).
     private var webStorePages: [String: PageWebView] = [:]
     private var nativeStorePages: [String: AppStoreNativeView] = [:]
+    /// Which local development app panes each caller opened, for its masked captures (``AppPaneCaptureOwnership``).
     var appPaneOwners = AppPaneCaptureOwnership()
     /// The route of the show running now, for the page it makes (``makeView(for:in:)``).
     private var pendingRoute: String?
@@ -124,16 +124,14 @@ final class AppsService {
     /// the app's palette ops, by name or its last segment, for example an app's connectAccount) in it when
     /// given. User runs select and focus the tab; automation opens it without moving focus. Returns the command's run, whose failure the caller reports.
     @discardableResult
-    func openApp(_ appID: String, command: String? = nil, focus: Bool = true, origin: ActionOrigin = .user, invocation: ActionInvocation? = nil) throws(AppsServiceError) -> ActionWork? {
+    func openApp(_ appID: String, command: String? = nil, focus: Bool = true, origin: ActionOrigin = .user) throws(AppsServiceError) -> ActionWork? {
         if let reason = client.unavailableReason { throw .unavailable(reason) }
         guard let app = client.app(appID), app.installed else { throw .unknownApp }
         guard app.enabled else { throw .disabled }
         switch AppOpenTarget(app) {
         case .scenePane:
             guard AppPanePage.opens(app), let provider = pageProvider(appID: appID) else { throw .noPage }
-            let active = services.windows.active, existingViews = Set(services.pages.keys(of: provider.page).compactMap { services.pages.existingView($0) }.map(ObjectIdentifier.init))
-            guard let view = services.pages.show(provider.page, in: active, focus: focus) else { throw .noWindow }
-            if !existingViews.contains(ObjectIdentifier(view)), let invocation { appPaneOwners.claim(tabKey: view.key, view: view.content, for: invocation) }
+            guard services.pages.show(provider.page, in: services.windows.active, focus: focus) != nil else { throw .noWindow }
         case .web(let url):
             // A web app is a browser tab in the active workspace, through the one browser-open path
             // (`openBrowser`), so the browser's policy, engine and placement rules apply as for any tab.
@@ -168,6 +166,7 @@ final class AppsService {
         return provider
     }
 }
+
 // MARK: InternalPageProvider (the App Store as a tab)
 
 nonisolated extension InternalPageID {

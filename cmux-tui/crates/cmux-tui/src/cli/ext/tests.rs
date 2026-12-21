@@ -1049,7 +1049,12 @@ fn the_picture_is_read_from_the_screenshot_reply_or_its_refusal() {
     let reply = r#"{"ok":true,"run":{"result":{"path":"/tmp/s.png","width":2880,"height":1800,"scale":2.0,"method":"window"}}}"#;
     assert_eq!(
         shot::picture_from(0, reply, ""),
-        Ok(shot::Picture { path: "/tmp/s.png".into(), width: Some(2880), height: Some(1800) })
+        Ok(shot::Picture {
+            path: "/tmp/s.png".into(),
+            width: Some(2880),
+            height: Some(1800),
+            ..Default::default()
+        })
     );
     let refused = r#"{"ok":false,"error":{"code":"screenshot.unavailable","reason":"the window is not on screen"}}"#;
     let problem = shot::picture_from(1, refused, "").unwrap_err();
@@ -1114,8 +1119,12 @@ fn shot_outlines_what_rendered_and_takes_no_picture_of_a_preview() {
     let fake = FakeDaemon::start(&local, "local/pic", true);
     let outcome = dev::once(&global(&fake.socket), &dev_options(&dir), false);
     assert!(shot::shown(&outcome), "{:?}", outcome.placed);
-    let picture =
-        Ok(shot::Picture { path: "/tmp/p.png".into(), width: Some(10), height: Some(20) });
+    let picture = Ok(shot::Picture {
+        path: "/tmp/p.png".into(),
+        width: Some(10),
+        height: Some(20),
+        ..Default::default()
+    });
     let (text, code) = shot::report(&outcome, &dir, Some(&picture), None, false);
     assert_eq!(code, exit::OK);
     assert!(
@@ -1149,8 +1158,12 @@ fn a_record_that_cannot_be_written_fails_the_shot() {
     let recorded = shot::record(&dir, &outcome);
     let error = recorded.clone().unwrap_err();
     assert!(error.starts_with("cannot create"), "{error}");
-    let picture =
-        Ok(shot::Picture { path: "/tmp/p.png".into(), width: Some(10), height: Some(20) });
+    let picture = Ok(shot::Picture {
+        path: "/tmp/p.png".into(),
+        width: Some(10),
+        height: Some(20),
+        ..Default::default()
+    });
     let (text, code) = shot::report(&outcome, &dir, Some(&picture), Some(&recorded), false);
     assert_eq!(code, exit::RECORD_FAILED);
     assert!(text.contains("not recorded: cannot create"), "{text}");

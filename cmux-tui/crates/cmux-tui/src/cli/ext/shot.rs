@@ -15,6 +15,13 @@
 //! The picture is taken by the same `cmux` in a child process
 //! (`window screenshot --out PATH --json`), so it reaches the app the way a
 //! person's `cmux window screenshot` does, with the same global options.
+//!
+//! A pane (`cmux.pane/1`) shows only once a tab opens it, so for a pane the
+//! same child first runs `app open ID` (automation: no focus change). That
+//! open is also what lets the caller's masked capture show its own pane: an
+//! agent's capture shows a local development app's pane that the same session
+//! opened, and masks every other app pane. The reply's `masked_app_panes` says
+//! when the extension's pane is still grey, and why.
 
 use std::path::{Path, PathBuf};
 
@@ -75,12 +82,14 @@ pub(super) fn record(dir: &Path, outcome: &Outcome) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The picture `window screenshot` took: where, and its size in pixels.
-#[derive(Debug, Clone, PartialEq)]
+/// The picture `window screenshot` took: where, its size in pixels, and
+/// the app panes it leaves grey (`masked_app_panes`: app id, why).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct Picture {
     pub path: String,
     pub width: Option<u64>,
     pub height: Option<u64>,
+    pub masked_panes: Vec<(String, String)>,
 }
 
 /// The first value named `key` in `value`, depth first (the app's run reply
@@ -105,10 +114,24 @@ pub(super) fn picture_from(status: i32, stdout: &str, stderr: &str) -> Result<Pi
     let path = reply.as_ref().and_then(|r| find(r, "path")).and_then(Value::as_str);
     if let (0, Some(path)) = (status, path) {
         let size = |key| reply.as_ref().and_then(|r| find(r, key)).and_then(Value::as_u64);
+        let masked_panes = reply
+            .as_ref()
+            .and_then(|r| find(r, "masked_app_panes"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|pane| {
+                Some((
+                    pane.field("app").as_str()?.to_string(),
+                    pane.field("why").as_str().unwrap_or_default().to_string(),
+                ))
+            })
+            .collect();
         return Ok(Picture {
             path: path.to_string(),
             width: size("width"),
             height: size("height"),
+            masked_panes,
         });
     }
     let said = reply
@@ -121,14 +144,26 @@ pub(super) fn picture_from(status: i32, stdout: &str, stderr: &str) -> Result<Pi
     Err(Problem::message(format!("no picture: {said}")))
 }
 
-/// The `window screenshot` child's words: the global ones but an output mode
-/// (the child's is always `--json`, which another mode cannot join), then the verb.
-pub(super) fn screenshot_argv(globals: &[String], out: Option<&Path>) -> Vec<String> {
-    let mut argv: Vec<String> = globals
+/// A child's global words: the caller's but an output mode (the child's is
+/// always `--json`, which another mode cannot join).
+fn child_globals(globals: &[String]) -> Vec<String> {
+    globals
         .iter()
         .filter(|word| !matches!(word.as_str(), "--json" | "--jsonl" | "--quiet"))
         .cloned()
-        .collect();
+        .collect()
+}
+
+/// The `app open` child's words, which open the extension's pane before the picture.
+pub(super) fn open_argv(globals: &[String], app: &str) -> Vec<String> {
+    let mut argv = child_globals(globals);
+    argv.extend(["app".into(), "open".into(), app.into(), "--json".into()]);
+    argv
+}
+
+/// The `window screenshot` child's words: the global ones, then the verb.
+pub(super) fn screenshot_argv(globals: &[String], out: Option<&Path>) -> Vec<String> {
+    let mut argv = child_globals(globals);
     argv.extend(["window".into(), "screenshot".into()]);
     if let Some(out) = out {
         argv.extend(["--out".into(), out.display().to_string()]);
@@ -137,15 +172,52 @@ pub(super) fn screenshot_argv(globals: &[String], out: Option<&Path>) -> Vec<Str
     argv
 }
 
-/// Takes the picture with this same `cmux`.
-fn take(globals: &[String], out: Option<&Path>) -> Result<Picture, Problem> {
+/// Runs this same `cmux` with `argv`.
+fn child(argv: Vec<String>) -> Result<std::process::Output, Problem> {
     let exe = std::env::current_exe()
         .map_err(|error| Problem::message(format!("no picture: cannot find this cmux: {error}")))?;
-    let ran = cmux_process::Command::new(exe)
-        .args(screenshot_argv(globals, out))
+    cmux_process::Command::new(exe)
+        .args(argv)
         .stdin(cmux_process::Stdio::null())
         .output()
-        .map_err(|error| Problem::message(format!("no picture: {error}")))?;
+        .map_err(|error| Problem::message(format!("no picture: {error}")))
+}
+
+/// Why `app open`'s child did not open the pane, from its exit status and
+/// words; none when it did.
+pub(super) fn open_problem(app: &str, status: i32, stdout: &str, stderr: &str) -> Option<Problem> {
+    if status == 0 {
+        return None;
+    }
+    let said = stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .and_then(|r| find(&r, "reason").or_else(|| find(&r, "message")).cloned())
+        .and_then(|v| v.as_str().map(str::to_string))
+        .or_else(|| Some(stderr.trim().to_string()).filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| format!("it ended with {status}"));
+    Some(Problem::message(format!("no picture: cmux app open {app} did not open its pane: {said}")))
+}
+
+/// Takes the picture with this same `cmux`, opening the pane of `pane_app` first.
+fn take(
+    globals: &[String],
+    out: Option<&Path>,
+    pane_app: Option<&str>,
+) -> Result<Picture, Problem> {
+    if let Some(app) = pane_app {
+        let ran = child(open_argv(globals, app))?;
+        if let Some(problem) = open_problem(
+            app,
+            ran.status.code().unwrap_or(1),
+            &String::from_utf8_lossy(&ran.stdout),
+            &String::from_utf8_lossy(&ran.stderr),
+        ) {
+            return Err(problem);
+        }
+    }
+    let ran = child(screenshot_argv(globals, out))?;
     picture_from(
         ran.status.code().unwrap_or(1),
         &String::from_utf8_lossy(&ran.stdout),
@@ -153,19 +225,54 @@ fn take(globals: &[String], out: Option<&Path>) -> Result<Picture, Problem> {
     )
 }
 
-/// The interfaces that produce a visible surface once installed. A pane or a
-/// Session Info section shows only where a person or agent opens it.
+/// The interfaces a window always shows once installed: the sidebar's. A
+/// Session Info section shows only where a person opens it.
 const ALWAYS_ON_SCREEN: [&str; 2] = ["cmux.section/1", "cmux.sidebar.rows/1"];
 
-/// The placement a window shows now: installed, on, not hidden, in the
-/// sidebar (a preview mount renders, but no window shows it).
+/// A pane: on screen once a tab opens it, which `ext shot` does (`app open`).
+const PANE: &str = "cmux.pane/1";
+
+/// The placement a window shows now, or once `ext shot` opens its pane:
+/// installed, on, not hidden, in the sidebar or a pane (a preview mount
+/// renders, but no window shows it). The sidebar comes first: it needs no
+/// tab opened.
 fn on_screen(outcome: &Outcome) -> Option<&Value> {
     if outcome.installed != Some(true) {
         return None;
     }
-    outcome.placed.iter().find(|place| {
+    let shown = |place: &&Value, interfaces: &[&str]| {
         place.field("shown").as_bool() == Some(true)
-            && place.field("interface").as_str().is_some_and(|i| ALWAYS_ON_SCREEN.contains(&i))
+            && place.field("interface").as_str().is_some_and(|i| interfaces.contains(&i))
+    };
+    let placed = &outcome.placed;
+    placed
+        .iter()
+        .find(|place| shown(place, &ALWAYS_ON_SCREEN))
+        .or_else(|| placed.iter().find(|place| shown(place, &[PANE])))
+}
+
+/// The app whose pane `ext shot` opens before the picture: the extension's,
+/// when the placement it pictures is its pane.
+pub(super) fn pane_to_open(outcome: &Outcome) -> Option<&str> {
+    on_screen(outcome)
+        .filter(|place| place.field("interface").as_str() == Some(PANE))
+        .and(outcome.app.as_deref())
+}
+
+/// Why the picture shows the extension's pane grey, with the step that
+/// shows it; none when its pane is not masked.
+fn masked_pane_note(outcome: &Outcome, picture: &Picture) -> Option<String> {
+    let app = outcome.app.as_deref()?;
+    let (_, why) = picture.masked_panes.iter().find(|(id, _)| id == app)?;
+    Some(match why.as_str() {
+        "no-caller" => "its pane is grey: the capture names no session (run it from a cmux terminal or agent), so it shows no app pane"
+            .to_string(),
+        "not-opened-by-caller" => format!(
+            "its pane is grey: this session did not open it; cmux app open {app} from this session shows it in your captures"
+        ),
+        "not-dev-app" => "its pane is grey: only a local development app's pane (cmux ext dev) shows in an agent's capture"
+            .to_string(),
+        other => format!("its pane is grey ({other})"),
     })
 }
 
@@ -193,18 +300,24 @@ pub(super) fn report(
         match &outcome.next {
         Some(next) => next.clone(),
         None if outcome.installed == Some(true) && outcome.placed.iter().any(|place| {
-            place.field("interface").as_str().is_some_and(|i| ALWAYS_ON_SCREEN.contains(&i))
+            place.field("interface").as_str().is_some_and(|i| ALWAYS_ON_SCREEN.contains(&i) || i == PANE)
         }) =>
         {
-            "no window shows it now (its contribution is hidden)".to_string()
+            "no window shows it now (it is hidden)".to_string()
         }
-        None => "it is not in a shown cmux surface, so no window shows it until it is opened; the outline is what it rendered".to_string(),
+        None => "it is not in the sidebar or a pane, so no window shows it until it is opened; the outline is what it rendered".to_string(),
     }
     };
     if json_out {
         let mut value = outcome.to_json(dir);
         let shot = match picture {
-            Some(Ok(p)) => json!({ "path": p.path, "width": p.width, "height": p.height }),
+            Some(Ok(p)) => {
+                let mut shot = json!({ "path": p.path, "width": p.width, "height": p.height });
+                if let Some(note) = masked_pane_note(outcome, p) {
+                    shot["masked"] = json!(note);
+                }
+                shot
+            }
             Some(Err(problem)) => json!({ "error": problem.text() }),
             None if outcome.ok() => json!({ "error": format!("no picture: {}", not_shown()) }),
             None => Value::Null,
@@ -247,9 +360,16 @@ pub(super) fn report(
             };
             let place = on_screen(outcome)
                 .and_then(|place| place.field("where").as_str())
-                .map(|place| format!("; the extension is in the {place}"))
+                .map(|place| {
+                    // A pane's place reads "a tab (...)"; the sidebar's "sidebar, ... region".
+                    let the = if place.starts_with("a ") { "" } else { "the " };
+                    format!("; the extension is in {the}{place}")
+                })
                 .unwrap_or_default();
             text.push_str(&format!("\npicture of the window{size}: {}{place}", p.path));
+            if let Some(note) = masked_pane_note(outcome, p) {
+                text.push_str(&format!("\n{note}"));
+            }
         }
         Some(Err(problem)) => text.push_str(&format!("\n{}", problem.text())),
         None if outcome.ok() => text.push_str(&format!("\nno picture: {}", not_shown())),
@@ -288,7 +408,8 @@ pub(super) fn run(
     } else {
         dev::once(global, &options.dev, true)
     };
-    let picture = (outcome.ok() && shown(&outcome)).then(|| take(globals, options.out.as_deref()));
+    let picture = (outcome.ok() && shown(&outcome))
+        .then(|| take(globals, options.out.as_deref(), pane_to_open(&outcome)));
     let recorded = (options.record && outcome.ok()).then(|| record(&dir, &outcome));
     let (text, code) = report(&outcome, &dir, picture.as_ref(), recorded.as_ref(), json_out);
     println!("{text}");

@@ -1,10 +1,17 @@
-public import AppKit
 public import CmuxNextActions
 
-/// Caller-bound app-pane tabs that may be revealed by a masked screenshot.
+/// Which app panes a caller's masked capture (`cmux window|pane|tab screenshot` from an agent or a
+/// script) shows: the pane of a local development app (`local/<name>`, loaded by `cmux ext dev`
+/// from source on this Mac) that the same caller opened with `cmux app open`. Every other app pane
+/// stays masked: a store, bundled or default app can show accounts, mail or Chief data through its
+/// grants, so opening one never makes it visible to a capture.
+///
+/// The caller is the run's own claim (``ActionInvocation/callerAgentSession`` and the others),
+/// which names who asks and grants nothing; the boundary is the app's source, the claim only keeps
+/// one session's dev pane out of another's captures by default.
 @MainActor
 public struct AppPaneCaptureOwnership {
-    private enum Owner: Equatable {
+    private enum Owner: Hashable {
         case agent(String)
         case terminal(String)
         case app(String)
@@ -19,29 +26,30 @@ public struct AppPaneCaptureOwnership {
         }
     }
 
-    private final class Entry {
-        let owner: Owner
-        weak var view: NSView?
-
-        init(owner: Owner, view: NSView) {
-            self.owner = owner
-            self.view = view
-        }
+    /// Why a masked capture leaves an app pane grey (`masked_app_panes[].why`).
+    public enum Hidden: String, Sendable, Equatable {
+        /// Not a local development app: its pane is always masked.
+        case notDevApp = "not-dev-app"
+        /// The run names no caller (no session, terminal or app), so it owns no pane.
+        case noCaller = "no-caller"
+        /// A local development app this caller has not opened (`cmux app open <id>` shows it).
+        case notOpenedByCaller = "not-opened-by-caller"
     }
 
-    private var owners: [String: Entry] = [:]
+    private var opened: [Owner: Set<String>] = [:]
 
     public init() {}
 
-    public mutating func claim(tabKey: String, view: NSView, for invocation: ActionInvocation) {
-        if let owner = Owner(invocation) { owners[tabKey] = Entry(owner: owner, view: view) }
+    /// `invocation`'s caller opened app `appID` (`app.open`), whether its pane was new or already open.
+    public mutating func claim(appID: String, for invocation: ActionInvocation) {
+        guard let owner = Owner(invocation) else { return }
+        opened[owner, default: []].insert(appID)
     }
 
-    public func views(for invocation: ActionInvocation) -> Set<ObjectIdentifier> {
-        guard let owner = Owner(invocation) else { return [] }
-        return Set(owners.values.compactMap { entry in
-            guard entry.owner == owner, let view = entry.view else { return nil }
-            return ObjectIdentifier(view)
-        })
+    /// Why `invocation`'s masked capture covers app `app`'s pane; nil when it shows it.
+    public func hidden(_ app: AppRecord?, from invocation: ActionInvocation) -> Hidden? {
+        guard let app, app.source == .local else { return .notDevApp }
+        guard let owner = Owner(invocation) else { return .noCaller }
+        return opened[owner]?.contains(app.id) == true ? nil : .notOpenedByCaller
     }
 }

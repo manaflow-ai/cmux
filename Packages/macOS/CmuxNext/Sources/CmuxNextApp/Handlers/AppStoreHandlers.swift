@@ -49,10 +49,12 @@ enum AppStoreHandlers {
             let command = invocation["command"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             let work: ActionWork?
             do throws(AppsServiceError) {
-                work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin, invocation: invocation)
+                work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin)
             } catch {
                 throw Self.failure(error)
             }
+            // A local development app's pane shows in this caller's masked captures, new or already open (AppPaneCaptureOwnership).
+            services.apps.appPaneOwners.claim(appID: appID, for: invocation)
             if let work { registry.track(work) }
         })
         // The root palette lists "Open <App>" and the commands of visible apps.

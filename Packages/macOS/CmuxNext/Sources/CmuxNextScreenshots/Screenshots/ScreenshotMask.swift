@@ -46,15 +46,13 @@ public struct ScreenshotMask {
             self.name = name
         }
 
-        /// Returns the same mask with selected view instances and their hosts
-        /// exempted. The app supplies the host predicate because pane
-        /// containers live in its composition target.
-        public func allowing(_ viewIDs: Set<ObjectIdentifier>, host: @escaping @MainActor (NSView) -> Bool) -> Rules {
+        /// The same rules with the views in `viewIDs` never covered whole (an agent's own app pane,
+        /// `AppPaneCapture`); what they hold is still judged by these rules.
+        public func showing(_ viewIDs: Set<ObjectIdentifier>) -> Rules {
+            guard !viewIDs.isEmpty else { return self }
             let base = self
             return Rules(
-                covers: { view in
-                    !viewIDs.contains(ObjectIdentifier(view)) && !host(view) && base.covers(view)
-                },
+                covers: { view in !viewIDs.contains(ObjectIdentifier(view)) && base.covers(view) },
                 area: base.area,
                 isAppPage: base.isAppPage,
                 coversContents: base.coversContents,
