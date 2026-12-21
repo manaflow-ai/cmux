@@ -633,8 +633,8 @@ test("large stylesheets defer CSSOM animation scan past initial load, then cache
     await sheet.flush();
     expect(docReads).toBe(1);
 
-    // Wait for the post-paint deferred CSSOM scan (rAF + setTimeout(0)) to populate the cache.
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    // Flush the post-paint deferred CSSOM scan (next rAF + setTimeout(0)) to populate the cache.
+    await sheet.flush();
 
     // Subsequent historical row mounts now hit the cached selector with zero getAnimations calls.
     for (let i = 0; i < 10; i += 1) {
