@@ -1,7 +1,8 @@
 import Foundation
 
 /// A machine name over several kinds of machine (an SSH machine and a paired server can be one computer, one name).
-public nonisolated enum MachineNames {
+public nonisolated struct MachineNames {
+    public nonisolated init() {}
     /// The ids `target` means, one per kind at most, in `kinds` order: each kind's machine by id, else by one unique name
     /// (``WindowRules/machine(target:machines:active:)``; a name two machines of one kind share means none of that
     /// kind). A `KIND:` prefix (`ssh:devdesk`) asks that kind only. Names compare as ``normalized(_:)`` leaves them.
