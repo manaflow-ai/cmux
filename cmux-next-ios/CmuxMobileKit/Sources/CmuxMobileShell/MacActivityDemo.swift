@@ -12,7 +12,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "live-activity"
 /// - `CMUX_MOBILE_LIVE_ACTIVITY_DEMO=<fixture>` at launch: one activity ("Studio") in that state;
 ///   `all`: several Macs, each in another state.
 /// - `cmux-dev://live-activity?fixture=<fixture>`: the first demo activity steps to it;
-///   `all` starts the Macs again; `end` ends every activity.
+///   `all` starts the Macs again; `end` ends every activity; `stale` marks the first one stale (the
+///   offline look: the service and the app stopped updating it).
 ///
 /// The activity controller leaves the activities alone while the demo runs.
 @MainActor
@@ -48,6 +49,11 @@ public enum MacActivityDemo {
         switch name {
         case "end":
             for activity in running { await activity.end(nil, dismissalPolicy: .immediate) }
+        case "stale":
+            // A stale date just ahead: iOS marks the activity stale once it passes.
+            if let first = running.first {
+                await first.update(ActivityContent(state: first.content.state, staleDate: now.addingTimeInterval(2)))
+            }
         case "all":
             for activity in running { await activity.end(nil, dismissalPolicy: .immediate) }
             for (mac, fixture) in fleet { start(mac, fixture.state(now: now)) }
