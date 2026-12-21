@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 ///
 /// Each state writes `before` (views), `after` (Metal) and a diff image, and prints `METALPARITY {json}` with the
 /// largest and mean channel difference (0-255) and the share of pixels off by more than 8. The images go to
-/// `CMUX_METAL_PARITY_OUT` (default: a `metal-sidebar-parity` folder in the temporary directory).
+/// `CMUX_METAL_PARITY_OUT` (default: the package's `.build/metal-sidebar-parity`, which a fleet step returns).
 @MainActor @Suite(.serialized, .closesItsWindows, .enabled(if: MTLCreateSystemDefaultDevice() != nil, "the Metal list needs a GPU"))
 struct SidebarMetalRenderParityTests {
     typealias Run = SidebarMetalDragParityTests.Run
@@ -197,7 +197,8 @@ struct SidebarMetalRenderParityTests {
 
     static var folder: URL {
         let path = ProcessInfo.processInfo.environment["CMUX_METAL_PARITY_OUT"]
-            ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("metal-sidebar-parity")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent(".build/metal-sidebar-parity").path
         let url = URL(fileURLWithPath: path, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
