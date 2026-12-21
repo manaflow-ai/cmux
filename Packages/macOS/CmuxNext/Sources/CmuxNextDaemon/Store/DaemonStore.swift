@@ -243,6 +243,8 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored var personalRefetch = PersonalRefetch()
     /// `refresh()` callers waiting for a snapshot requested after their call.
     @ObservationIgnored var refreshWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Where the last gone-target read of the tree was asked (`noteGoneTarget`): asked once per point.
+    @ObservationIgnored var goneTargetMark: GoneTargetMark?
     /// Spacing and budget of failed-snapshot retries; reset by the next applied one.
     @ObservationIgnored var resyncPacer = RetryPacer(.resync)
     /// The pending retry of a failed snapshot (cancelled when the driver ends).

@@ -21,6 +21,18 @@ struct SSHLastShellExitTests {
         static let command = "test-exit"
     }
 
+    /// The daemon loses the tab's runtime but keeps the tab in its tree: Restart is refused with
+    /// "unknown surface" for a tab the tree still lists.
+    private struct LoseRuntime: DaemonRequest {
+        typealias Response = EmptyResponse
+        static let command = "test-lose-runtime"
+    }
+
+    private struct Reads: DaemonRequest {
+        typealias Response = JSONValue
+        static let command = "test-reads"
+    }
+
     /// argv: the workspace key, its tab's surface, and what the stream says after the exit:
     /// `empty` (the daemon before the fix: no `tree-changed`), or `lost` (only `surface-exited`
     /// came: every later word of the close was missed).
@@ -30,6 +42,8 @@ struct SSHLastShellExitTests {
     key, surface, after = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     lock = threading.Lock()
     exited = False
+    runtime_lost = False
+    reads = 0
     def write(value):
         with lock:
             print(json.dumps(value), flush=True)
@@ -51,7 +65,15 @@ struct SSHLastShellExitTests {
             reply(frame, {'app': 'cmux-tui', 'protocol': 12, 'generation': 'ssh-last-exit', 'session': 'ssh-machine',
                           'capabilities': []})
         elif command == 'list-workspaces':
+            reads += 1
             reply(frame, tree())
+        elif command == 'test-reads':
+            reply(frame, {'reads': reads})
+        elif command == 'test-lose-runtime':
+            runtime_lost = True
+            reply(frame, {})
+        elif runtime_lost and command == 'restart-tab':
+            refuse(frame, f'unknown surface {surface}')
         elif command == 'list-agents':
             reply(frame, {'agents': []})
         elif command == 'test-exit':
@@ -145,6 +167,31 @@ struct SSHLastShellExitTests {
                 #expect(store.noteGoneTarget(error), "\(command)'s refusal does not name a gone target: \(error)")
             }
             try await store.waitUntil("the closed workspace goes") { store.workspaces.isEmpty }
+        }
+    }
+
+    /// A tab the tree still lists after the read (the daemon lost its runtime, not the tab): its
+    /// refusals read the tree once, not once per try.
+    @Test func refusalsForATabTheTreeStillListsReadTheTreeOnce() async throws {
+        let store = DaemonStore()
+        try await Self.connected(store, key: Self.first, surface: 7, after: "lost") { connection in
+            _ = try await connection.request(LoseRuntime())
+            let before = try #require(try await connection.request(Reads())["reads"]?.doubleValue)
+            for _ in 0..<5 {
+                do {
+                    _ = try await connection.request(RestartTabRequest(surface: SurfaceID(rawValue: 7)))
+                    Issue.record("the daemon restarted a tab whose runtime it lost")
+                } catch {
+                    #expect(store.noteGoneTarget(error))
+                }
+                await store.refresh() // the read the first refusal asked for has landed; nothing moved since
+            }
+            let after = try #require(try await connection.request(Reads())["reads"]?.doubleValue)
+            // Each `refresh()` here reads once. The refusals add one read, or two when the first read moved the
+            // store's point; one read per refusal would add five.
+            let added = after - before - 5
+            #expect(added >= 1 && added <= 2, "five refusals of a listed tab read the tree \(added) more times")
+            #expect(store.workspace(id: Self.first)?.allTabs.count == 1, "the tab the daemon still lists stays")
         }
     }
 
