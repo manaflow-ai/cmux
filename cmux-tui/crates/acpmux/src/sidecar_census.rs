@@ -680,8 +680,7 @@ fn runs(who: &crate::agent_host::tree::Identity, s: &Sidecar) -> bool {
         [first, ..] if runs_program(first) => 1,
         [first, second, ..] if runs_script(first, second) => 2,
         [first, second, ..] if runs_by_script(first, second) => 1,
-        // npm's `npx`, as npm renamed it (`npm_title.rs`).
-        _ => return reexecuted(who, s, program) || npm_title::retitled(who, s),
+        _ => return reexecuted(who, s, program),
     };
     who.argv.get(at..) == Some(s.args.as_slice())
 }
@@ -1309,8 +1308,6 @@ pub(crate) fn unknowns<'a>(
 mod accounting;
 #[cfg(unix)]
 use accounting::unaccounted;
-#[cfg(unix)]
-mod npm_title;
 
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "sidecar_census_tests.rs"]
