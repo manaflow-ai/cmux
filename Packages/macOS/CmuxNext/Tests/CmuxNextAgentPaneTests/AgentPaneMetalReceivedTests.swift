@@ -47,7 +47,8 @@ struct AgentPaneMetalReceivedTests {
         #expect(MacAgentPaneMarks.isOpenTitle(fold.title) && fold.title.hasPrefix("Worked for 0s"))
         let line = try #require(records.items.dropFirst().first)
         #expect(AgentPaneMetalReceived.isReceived(line))
-        #expect(String(decoding: line.text, as: UTF8.self) == "## Planning the layout\n- thought text r1")
+        // Its words wait under it, a stub until the line opens.
+        #expect(records.items[2].id == "u1-body" && records.items[2].title == MacAgentPaneMarks.hidden)
         let block = try #require(Self.laid(line))
         #expect(block.text == "cli Planning the layout")
         #expect(block.controls.contains { $0.action == "toggle" })
@@ -66,6 +67,12 @@ struct AgentPaneMetalReceivedTests {
         #expect(MacAgentPaneMarks.isOpenTitle(records.items[0].title) && AgentPaneMetalReceived.isReceived(records.items[1]))
         _ = records.toggle("u1")
         #expect(MacAgentPaneMarks.isOpenTitle(records.items[1].title))
+        #expect(records.items[2].title == MacAgentPaneMarks.message)
+        // Closing the fold hides the opened words too; opening it shows them again, the line still open.
+        _ = records.toggle("fold-3")
+        #expect(records.items[2].title == MacAgentPaneMarks.hidden)
+        _ = records.toggle("fold-3")
+        #expect(records.items[2].title == MacAgentPaneMarks.message)
         // Kept across a rebuild from the records: the reader's closed fold stays closed.
         let rebuilt = Self.receivedTurn("thought text r1", opened: records.opened.union(["closed:fold-3"]))
         #expect(rebuilt.items[1].title == MacAgentPaneMarks.hidden)

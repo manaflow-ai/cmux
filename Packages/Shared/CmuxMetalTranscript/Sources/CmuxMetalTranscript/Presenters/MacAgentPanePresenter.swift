@@ -134,6 +134,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let first = block.flags.contains(.firstInItem)
         // Normal detail draws no thought rows (chatDetail.ts:45-108).
         if item.kind == .thought, detail == .normal { return Self.empty }
+        // An opened message's words keep their own room under their line (MacAgentPaneMessage).
+        if MacAgentPaneMarks.isMessage(item) { return messageBody(block, item: item, col: column(context.width), context: context) }
         let top = first ? gapAbove(item, context) : 0
         let col = column(context.width)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
@@ -145,6 +147,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         case .toolHeader where item.kind == .diff && detail == .normal && item.title.hasPrefix("Edited "):
             return editCard(item, top: top, col: col, context: context)
         case .toolHeader: return toolRow(item, top: top, col: col, context: context)
+        // An opened message's Details: the envelope on the card's left edge (MacAgentPaneMessage).
+        case .toolLine where MacAgentPaneMarks.isCard(item), .toolMore where MacAgentPaneMarks.isCard(item):
+            return opened(item) ? outputLine(block, item: item, col: Column(left: col.left + 16, right: col.right), context: context)
+                : Self.empty
         case .toolLine, .toolMore: return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine where detail == .normal && MacAgentPaneMarks.title(item).hasPrefix("Edited "):
             return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty
@@ -229,7 +235,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     /// Markdown blocks (cc:1562-2115): a flex column with a 12 px gap; headings, lists, quotes, rules, tables.
-    private func markdown(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+    func markdown(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         item.text.withUnsafeBufferPointer { bytes in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
             var gap: CGFloat = block.flags.contains(.lastInItem) ? 0 : 12
@@ -366,7 +372,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
 
     /// A fenced code line (cc:2119-2340): one card per fence, radius 12, the card fill and a 1 px ring; a labelled
     /// fence has a 45.5 px header (brackets icon, language, Wrap and Copy); 12/20 SF Mono, unwrapped, 21 px in.
-    private func codeLine(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+    func codeLine(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let firstLine = block.flags.contains(.firstInGroup), lastLine = block.flags.contains(.lastInGroup)
         let language = CodeLanguage(rawValue: block.meta) ?? .plain
         let header: CGFloat = firstLine ? (language == .plain ? 13 : 45.5) : 0

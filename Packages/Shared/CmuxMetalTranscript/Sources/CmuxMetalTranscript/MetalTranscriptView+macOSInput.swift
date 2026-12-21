@@ -41,6 +41,9 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         mouseDownPoint = point
         pressedInsideSelection = false
         if event.clickCount == 1, let control = surface.viewport.control(at: point) {
+            // A press on a button collapses the page's selection, as a browser's does: a selection left over the line
+            // a disclosure opens would otherwise cover the rows it shows (verify ea00197c agentmsg-open).
+            surface.selection = nil
             pressedControl = control
             surface.hoveredControl = control
             surface.controlPressed = true

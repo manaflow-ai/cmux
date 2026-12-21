@@ -1,0 +1,85 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import Foundation
+
+/// Another agent's message opened (IncomingMessageCard.tsx, AgentMessageRow.css `.cv-agentmsg__card`, CardCopy.css),
+/// a delivered inbox notice's "Received N messages" row (LaneNoticeBatch.tsx, MessageGroupHead.tsx) and the opened
+/// message's Details (`.cv-received__more`), as the Mac mapping sends them (``MacAgentPaneMarks``).
+/// Measured off the React pane at 1x (verify ea00197c agentmsg-open): the card 12 under its line, 16 in from the row
+/// (the icon column) to the row's end, radius 8, its ring the text at 12% over the card, the words 12 in on every side;
+/// the corner Copy a 14 px glyph centred 17 in from the card's top and end, muted at 45% at rest; Details 12/18 muted,
+/// on the card's left edge, its middle 26 under the card.
+extension MacAgentPanePresenter {
+    /// One block of an opened message's words (a `.text` item titled `message`): the reply's Markdown laid out in the
+    /// card's padding, the card drawn as one slice per block so the message keeps a single card however it breaks.
+    func messageBody(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let first = block.flags.contains(.firstInItem), last = block.flags.contains(.lastInItem)
+        let left = col.left + 16, pad: CGFloat = 12
+        let inner = Column(left: left + pad, right: col.right - pad)
+        let cardTop: CGFloat = first ? 12 : 0
+        let top = cardTop + (first ? pad : 0)
+        let laid = block.kind == .codeLine ? codeLine(block, item: item, top: top, col: inner, context: context)
+            : markdown(block, item: item, top: top, col: inner, context: context)
+        let bottom = laid.height + (last ? pad : 0)
+        let corners: UInt8 = (first ? 3 : 0) | (last ? 12 : 0)
+        let outer = CGRect(x: left, y: cardTop, width: col.right - left, height: bottom - cardTop)
+        let inset = CGRect(x: outer.minX + 1, y: outer.minY + (first ? 1 : 0), width: outer.width - 2,
+                           height: outer.height - (first ? 1 : 0) - (last ? 1 : 0))
+        let slice = [PlacedRect(rect: outer, color: MacColor.messageRing.index, radius: corners == 0 ? 0 : 8, corners: corners),
+                     PlacedRect(rect: inset, color: MacColor.card.index, radius: corners == 0 ? 0 : 7, corners: corners)]
+        var icons = laid.icons, controls = laid.controls
+        if first {
+            // `.cv-card-copy`: floated into the card's corner; the button's 22 px box takes the hover.
+            let copy = CGRect(x: col.right - 17 - 7, y: cardTop + 17 - 7, width: 14, height: 14)
+            icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.messageCopy.index))
+            controls.append(PlacedControl(rect: copy.insetBy(dx: -4, dy: -4), action: "copy-message", label: "Copy", radius: 6,
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+        }
+        return LaidBlock(height: bottom, glyphs: laid.glyphs, rects: slice + laid.rects, icons: icons, lines: laid.lines,
+                         text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: laid.imageFrame,
+                         controls: controls)
+    }
+
+    /// Fields: `received-group`, the count ("Received 2 messages"), the sender's tone (0 to 4; -1: several senders,
+    /// the messages glyph). A tool row: the mark in the icon column, the count in the activity colour, a chevron.
+    func receivedGroup(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let count = fields.count > 1 ? fields[1] : ""
+        let tone = fields.count > 2 ? Int(fields[2]) ?? 0 : 0
+        var builder = DisplayBuilder()
+        builder.append(count, font: row, color: MacColor.activity.index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 24, top: top + 6,
+                                           width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
+        let mid = top + 16, open = MacAgentPaneMarks.isOpen(item)
+        let glyph: CGFloat = 14 * 24 / 19
+        let mark = tone < 0
+            ? PlacedIcon(rect: CGRect(x: col.left, y: top + 8, width: 16, height: 16), name: MacAgentPaneMarks.icon("tool.group"),
+                         color: MacColor.activity.index)
+            : PlacedIcon(rect: CGRect(x: col.left + 8 - glyph / 2, y: mid - glyph / 2, width: glyph, height: glyph),
+                         name: MacAgentPaneMarks.icon("task.ai"), color: MacColor.tone0.index + UInt8(min(4, tone)))
+        let chevron = PlacedIcon(rect: CGRect(x: col.left + 24 + text.maxLineWidth + 6, y: top + 11, width: 10, height: 10),
+                                 name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
+                                 color: MacColor.muted.index)
+        let control = PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: text.maxLineWidth + 48, height: 28),
+                                    action: "toggle", label: count, radius: 6, hover: MacColor.controlHover.index,
+                                    pressed: MacColor.controlPressed.index)
+        return finish(text, height: top + 32, icons: [mark, chevron], controls: [control])
+    }
+
+    /// Fields: `received-details`. "Details" and its chevron on the card's left edge; opened, the message as the agent
+    /// got it (cmux's envelope) follows as the item's output lines.
+    func receivedDetails(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let left = col.left + 16, rowTop = top + 10
+        var builder = DisplayBuilder()
+        builder.append("Details", font: caption, color: MacColor.muted.index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: rowTop + 7, width: 200,
+                                           lineHeight: .fixed(18), wrap: false)
+        let open = MacAgentPaneMarks.isOpen(item)
+        let chevron = PlacedIcon(rect: CGRect(x: left + text.maxLineWidth + 3, y: rowTop + 11, width: 10, height: 10),
+                                 name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
+                                 color: MacColor.muted.index)
+        let control = PlacedControl(rect: CGRect(x: left - 2, y: rowTop + 6, width: text.maxLineWidth + 18, height: 20),
+                                    action: "toggle", label: "Details", radius: 4)
+        return LaidBlock(height: rowTop + 32 + (open ? 6 : 0), glyphs: text.glyphs, rects: [], icons: [chevron], lines: [],
+                         text: "", links: [], linkRanges: [], imageFrame: nil, controls: [control])
+    }
+}

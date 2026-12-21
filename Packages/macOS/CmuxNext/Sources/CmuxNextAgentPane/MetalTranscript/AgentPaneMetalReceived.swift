@@ -3,29 +3,68 @@ import CmuxMetalTranscriptCore
 import Foundation
 
 /// Another agent's message to this chat: a `user_message` whose `_meta.provenance` says acpmux delivered it
-/// (`kind: agent_message`, a non-empty `from`; incomingMessage.ts). The pane never draws it as the person's bubble: it
-/// is one line in its turn's "Worked for" (its first entry), the sender's name then the message's first line
-/// (``MacAgentPanePresenter/receivedLine``), opening to the whole message. A turn that only took the message (its
-/// work is the message and replies) keeps its fold open until the reader closes it (turns.ts `promptOnly`).
+/// (`kind: agent_message`, a non-empty `from`; incomingMessage.ts), or acpmux's inbox notice (`kind: inbox_notice`,
+/// ``AgentPaneMetalInbox``). The pane never draws it as the person's bubble: it is one line in its turn's
+/// "Worked for" (its first entry), the sender's name then the message's first line
+/// (``MacAgentPanePresenter/receivedLine``), opening to the whole message as Markdown in a card with its Copy, then
+/// Details (the prompt as the agent got it) when that differs from the words (IncomingMessageCard.tsx). A turn that
+/// only took the message (its work is the message and replies) keeps its fold open until the reader closes it
+/// (turns.ts `promptOnly`).
 nonisolated enum AgentPaneMetalReceived {
-    /// The line for `msg`, or nil for anything else (a person's prompt).
-    static func item(_ msg: [String: Any], id: String) -> TranscriptItem? {
+    /// The rows a delivered prompt draws, each nested row with the row whose opening shows it (`parents`: a message's
+    /// words and Details under its line, an inbox group's lines under its "Received N messages").
+    struct Rows {
+        var items: [TranscriptItem] = []
+        var parents: [String: String] = [:]
+        /// Whether the turn it opens has no prompt to send again (an inbox notice: TurnFooter `noticeStarted`).
+        var notice = false
+    }
+
+    /// The rows for `msg`, or nil for anything else (a person's prompt). An inbox notice naming no thread is
+    /// bookkeeping: no row.
+    static func rows(_ msg: [String: Any], id: String) -> Rows? {
         let provenance = (msg["_meta"] as? [String: Any])?["provenance"] as? [String: Any]
+        let text = msg["text"] as? String ?? ""
+        if provenance?["kind"] as? String == "inbox_notice" {
+            return AgentPaneMetalInbox.rows(provenance ?? [:], text: text, id: id)
+        }
         guard provenance?["kind"] as? String == "agent_message", let from = provenance?["from"] as? String, !from.isEmpty,
-              let text = msg["text"] as? String else { return nil }
+              msg["text"] is String else { return nil }
         let given = (provenance?["fromName"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
-        let name = given.isEmpty ? from : given
         let body = (renderedBody(text, msgID: provenance?["msgId"] as? String) ?? text)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // The tone is the sender chat's (`acp:<session>`), else its name's (IncomingMessageCard.tsx `agentTone`).
-        let toneKey = from.hasPrefix("acp:") && from.count > 4 ? String(from.dropFirst(4)) : name
-        let fields = ["received", Self.clean(name), Self.clean(preview(body)), "\(tone(toneKey))"]
-        return TranscriptItem(id: id, role: .assistant, kind: .tool,
-                              title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field), string: body)
+        let toneKey = from.hasPrefix("acp:") && from.count > 4 ? String(from.dropFirst(4)) : (given.isEmpty ? from : given)
+        var rows = Rows()
+        message(given.isEmpty ? from : given, body: body, raw: text, tone: tone(toneKey), id: id, into: &rows)
+        return rows
+    }
+
+    /// One message: its line, its words (shown once the line opens) and its Details when the prompt as the agent got
+    /// it is more than the words (IncomingMessageCard.tsx `raw`).
+    static func message(_ name: String, body: String, raw: String, tone: Int, id: String, into rows: inout Rows) {
+        let fields = ["received", clean(name), clean(preview(body)), "\(tone)"]
+        rows.items.append(TranscriptItem(id: id, role: .assistant, kind: .tool,
+                                         title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field),
+                                         text: []))
+        rows.items.append(TranscriptItem(id: id + "-body", role: .assistant, kind: .text, title: MacAgentPaneMarks.message,
+                                         string: body))
+        rows.parents[id + "-body"] = id
+        if raw.trimmingCharacters(in: .whitespacesAndNewlines) != body {
+            rows.items.append(TranscriptItem(id: id + "-details", role: .assistant, kind: .tool,
+                                             title: MacAgentPaneMarks.card + "received-details", string: raw))
+            rows.parents[id + "-details"] = id
+        }
     }
 
     static func isReceived(_ item: TranscriptItem) -> Bool {
-        item.title.hasPrefix(MacAgentPaneMarks.card + "received" + MacAgentPaneMarks.field)
+        let fields = MacAgentPaneMarks.card + "received"
+        return item.title.hasPrefix(fields + MacAgentPaneMarks.field) || item.title.hasPrefix(fields + "-group")
+    }
+
+    /// A row of a delivered message other than its first: a message's words or Details, an inbox group's lines.
+    static func isPart(_ item: TranscriptItem) -> Bool {
+        item.title.hasPrefix(MacAgentPaneMarks.message) || item.title.hasPrefix(MacAgentPaneMarks.card + "received")
     }
 
     /// The message inside acpmux's envelope (incomingMessage.ts `renderedBody`): the header, `Message id: <id>`, an
@@ -73,7 +112,7 @@ nonisolated enum AgentPaneMetalReceived {
     }
 
     /// A field never carries the title's separators.
-    private static func clean(_ text: String) -> String {
+    static func clean(_ text: String) -> String {
         String(text.unicodeScalars.filter { $0.value >= 0x20 }.map(Character.init))
     }
 }

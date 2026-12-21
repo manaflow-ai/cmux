@@ -18,6 +18,8 @@ import CmuxMetalTranscriptCore
 /// | `copy-diff` | Copy diff: the file's patch (`diff --git a/P b/P`, then its `---`, `+++` and hunks) | the same patch from the card's diff |
 /// | `open-changes:<path>` | Open in Changes (`onOpenDiff(row, path)`, the page's own button) | a click on that button of the newest card with the file, opening React's card first when it is closed |
 /// | `retry:user-<seq>` | page action `chat.retryPrompt {rowId}` | the same page action, the press as the gesture |
+/// | `continue`, `retry-footer` | the failed card's Continue, the footer's Retry on a turn with no prompt to resend (acpmux's turn retry) | a click on the page's own button |
+/// | `copy-message` | an opened message's corner Copy (CardCopy: its words) | the message's words on the pasteboard |
 /// | `fork:<seq>` | page action `chat.fork {throughSeq}` | the same page action |
 /// | `compact` | `chat.send {text: "/compact"}` | the same page action |
 /// | `sign-in`, `api-key`, `switch-model`, `dismiss`, `retry-model`, `undo`, `speak`, `more` | page-local handlers (a login terminal, an inline key field, the model picker, the card's ×, the retry model menu, Undo's confirm, Read aloud, the message menu) | a click on the page's own button, so its handler runs (the newest such button: an older turn's card or row the page has not mounted does nothing) |
@@ -58,6 +60,10 @@ struct AgentPaneMetalControls {
             pageAction("chat.retryPrompt", argument.isEmpty ? [:] : ["rowId": argument])
         case "fork":
             pageAction("chat.fork", ["throughSeq": argument])
+        case "continue": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Continue")
+        case "retry-footer": clickPage(".cv-turn-retry .cv-iconbtn", text: "Retry")
+        case "copy-message":
+            if let body = view.surface.document.items.first(where: { $0.id == item }) { copy(String(decoding: body.text, as: UTF8.self)) }
         case "compact":
             pageAction("chat.send", ["text": "/compact"])
         case "sign-in": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Sign in again")

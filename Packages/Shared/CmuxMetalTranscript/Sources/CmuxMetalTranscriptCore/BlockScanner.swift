@@ -277,6 +277,10 @@ enum BlockScanner {
                 closeOpen()
                 blocks.append(Block(item: itemIndex, kind: .heading, meta: UInt16(level), start: Int32(offset),
                                     end: Int32(end)))
+            // A rule never interrupts a paragraph (markdownModel.ts: only a list item, heading, fence, quote or
+            // table does): "text" then "---" is one paragraph of two lines, as the web pane draws it.
+            case .rule where openKind == .paragraph:
+                openEnd = end
             case .rule:
                 closeOpen()
                 blocks.append(Block(item: itemIndex, kind: .rule, start: Int32(offset), end: Int32(end)))

@@ -20,6 +20,9 @@ enum MacColor: UInt8, CaseIterable {
     /// Another agent's name chip (`--cv-chip-bg`, `--cv-chip-ink`) and the five sender tones' ink (agentTones.ts,
     /// subagents.css `--agent-tone-ink`).
     case agentTag, agentTagInk, tone0, tone1, tone2, tone3, tone4
+    /// An opened message's card ring (`.cv-agentmsg__card`: the text at 12% over the card) and its corner Copy at rest
+    /// (`.cv-card-copy`: the muted ink at 45% over the card).
+    case messageRing, messageCopy
 
     var index: ColorIndex { rawValue }
 }
@@ -41,7 +44,7 @@ enum MacAgentPanePalette {
             .editCard: 0x272727, .editCardRing: 0x3D3D3D, .editBox: 0x383838, .editAdd: 0x47B258, .editDelete: 0xE08882,
             .controlHover: 0x2F2F2F, .controlPressed: 0x3A3A3A,
             .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242, .listMark: 0xFF453A,
-            .shellLine: 0x3D3D3D,
+            .shellLine: 0x3D3D3D, .messageRing: 0x414141, .messageCopy: 0x626262,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xE5E6E6, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -52,7 +55,7 @@ enum MacAgentPanePalette {
             .editCard: 0xF4F5F5, .editCardRing: 0xDBDCDC, .editBox: 0xE0E1E1, .editAdd: 0x1B752A, .editDelete: 0xB83129,
             .controlHover: 0xEFF0F0, .controlPressed: 0xE0E1E1,
             .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6, .listMark: 0xFF453A,
-            .shellLine: 0xE0E1E1,
+            .shellLine: 0xE0E1E1, .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // `--cv-chip-bg`: the text at 7% over the page; `--cv-chip-ink`: 53% text, 47% muted. A tone's ink: the

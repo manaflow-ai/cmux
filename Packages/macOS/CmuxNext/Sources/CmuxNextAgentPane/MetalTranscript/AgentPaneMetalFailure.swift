@@ -15,7 +15,32 @@ import Foundation
 /// command, `chatLoginCommand`: ``AgentPaneMetalRecords/logins``), and whether its agent is a built-in one whose
 /// CLI reads an API key (`apiKeySignIn`). In order: Switch model when it leads, Compact, Sign in again, Use an API
 /// key, Retry, then Switch model when it follows; one of them filled.
+///
+/// Where the turn stands decides its Retry (turns.ts `shapeTurn`, errorRecovery.ts, TurnFooter): only the chat's last
+/// turn (`retryable`) offers acpmux's retry on its card, Continue when the turn did work or a notice opened it (an inbox
+/// notice has no prompt to send again), Retry when nothing ran; an older one keeps Retry only while its prompt is the
+/// person's last (`retryTarget`: later turns came from other agents' messages), and a sign-in failure's only beside
+/// Sign in again on the last turn. The footer's Retry follows the same, its model menu only with a prompt to resend.
+/// A later prompt makes the turn an older one: its card and footer are drawn again (``Turn``).
 nonisolated enum AgentPaneMetalFailure {
+    /// A failed turn as its card reads it: the result, the opener's seq (Retry resends it), the result's seq, the
+    /// chat's harness and login, who opened the turn and whether it did work past its opener.
+    struct Turn {
+        enum Opener: Equatable { case person, message, notice }
+        var result: [String: Any]
+        var prompt: Int?
+        var seq: String
+        var harness: String?
+        var canLogin: Bool
+        var opener: Opener
+        var didWork: Bool
+        /// The chat's last turn (`retryable`), and an older one whose prompt is still the person's last (`retryTarget`).
+        var last = true
+        var target = false
+        /// It showed nothing but its prompt: once history, it keeps no footer either (``recover(_:in:)``).
+        var quiet = false
+    }
+
     enum Kind: Equatable { case contextFull, rateLimited, unreachable, auth, other }
     enum Recovery: Equatable { case retry, switchModel, compact, signIn }
 
@@ -29,12 +54,14 @@ nonisolated enum AgentPaneMetalFailure {
     }
 
     /// TurnFailure's buttons for a failed turn the reader can retry: (id, label, filled), in React's order.
-    static func actions(_ kind: Kind, canLogin: Bool, apiKey: Bool) -> [(id: String, label: String, primary: Bool)] {
+    /// `goOn`: the card's way on (errorRecovery.ts `label`), `continue` or `retry`; nil when the turn offers none.
+    static func actions(_ kind: Kind, canLogin: Bool, apiKey: Bool, goOn: String? = "retry")
+        -> [(id: String, label: String, primary: Bool)] {
         let recovery = recovery(kind)
         let offersSwitch = [.rateLimited, .unreachable, .auth].contains(kind)
         let signInFirst = recovery == .signIn && canLogin
         let localKey = recovery == .signIn && apiKey
-        let offersRetry = recovery != .signIn || signInFirst
+        let offersRetry = goOn != nil && (recovery != .signIn || signInFirst)
         let compactFirst = recovery == .compact
         let switchFirst = offersSwitch && kind != .unreachable && !signInFirst && (recovery == .switchModel || !offersRetry)
         var out: [(id: String, label: String, primary: Bool)] = []
@@ -42,16 +69,18 @@ nonisolated enum AgentPaneMetalFailure {
         if compactFirst { out.append(("compact", "Compact", true)) }
         if signInFirst { out.append(("sign-in", "Sign in again", true)) }
         if localKey { out.append(("api-key", "Use an API key", false)) }
-        if offersRetry { out.append(("retry", "Retry", !(switchFirst || compactFirst || signInFirst))) }
+        if offersRetry {
+            out.append((goOn == "continue" ? "continue" : "retry", goOn == "continue" ? "Continue" : "Retry",
+                        !(switchFirst || compactFirst || signInFirst)))
+        }
         if offersSwitch, !switchFirst { out.append(("switch-model", "Switch model", false)) }
         return out
     }
 
-    /// The card and the row under it for a failed `turn_result` (`result`: its `msg`). `prompt` is the failed
-    /// prompt's seq (Retry resends it), `turn` the result's seq (Fork forks through it); `canLogin` whether the
-    /// chat's harness has a login command.
-    static func items(_ result: [String: Any], prompt: Int?, turn: String, harness id: String?, canLogin: Bool = false)
-        -> [TranscriptItem] {
+    /// The card and the row under it for a failed turn as it stands (`turn.last`, `turn.target`): the card's id is
+    /// `failure-<seq>`, the row's `footer-<seq>` (Fork forks through the result's seq).
+    static func items(_ turn: Turn) -> [TranscriptItem] {
+        let result = turn.result, id = turn.harness, canLogin = turn.canLogin
         let harness = harnessName(id)
         let builtIn = id.map { $0.lowercased().hasPrefix("claude") || $0.lowercased().hasPrefix("codex") } ?? false
         let text = result["errorText"] as? String ?? ""
@@ -81,28 +110,34 @@ nonisolated enum AgentPaneMetalFailure {
         }
         // cloudAgentLogin.ts `localApiKeyLogin`: only the built-in `claude` and `codex` (a route signs in its own way).
         let apiKey = ["claude", "codex"].contains(id.map { ($0 as NSString).lastPathComponent } ?? "")
-        let actions = Self.actions(kind, canLogin: canLogin, apiKey: apiKey)
+        // The prompt Retry sends again (`prompt`): the last turn's or the retry target's, never a notice's.
+        let prompt = (turn.last || turn.target) && turn.opener != .notice ? turn.prompt : nil
+        let way = turn.last && (turn.opener == .notice || turn.didWork) ? "continue" : "retry"
+        let goOn = recovery(kind) == .signIn ? (canLogin && turn.last ? way : nil)
+            : turn.last ? way : prompt.map { _ in "retry" }
+        let actions = Self.actions(kind, canLogin: canLogin, apiKey: apiKey, goOn: goOn)
         let retry = prompt.map { "retry:user-\($0)" } ?? "retry"
         let spec = actions.map { action in
             let id = action.id == "retry" ? retry : action.id
             return "\(id)=\(action.label)=\(action.primary ? 1 : 0)"
         }.joined(separator: "\t")
         let mark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
-        let card = TranscriptItem(id: "failure-\(turn)", role: .assistant, kind: .tool,
+        let card = TranscriptItem(id: "failure-\(turn.seq)", role: .assistant, kind: .tool,
                                   title: mark + ["error", sentence, spec, text].joined(separator: field), text: [])
-        // The footer of a failed turn stays shown (conversation.css): Retry, its model menu, Fork.
-        let row = TranscriptItem(id: "footer-\(turn)", role: .assistant, kind: .tool,
-                                 title: mark + (["footer", "\(retry)=action.retry"]
-                                                + (builtIn ? ["retry-model=disclosure.expanded"] : []) // its models' menu
-                                                + ["fork:\(turn)=agent.fork"]).joined(separator: field), text: [])
+        // The footer of a failed turn stays shown (conversation.css): Retry (acpmux's on the last turn, else the prompt
+        // sent again), its model menu (only with a prompt to resend), Fork.
+        let footerRetry = prompt.map { ["retry:user-\($0)=action.retry"] } ?? (turn.last ? ["retry-footer=action.retry"] : [])
+        let row = TranscriptItem(id: "footer-\(turn.seq)", role: .assistant, kind: .tool,
+                                 title: mark + (["footer"] + footerRetry
+                                                + (builtIn && prompt != nil ? ["retry-model=disclosure.expanded"] : [])
+                                                + ["fork:\(turn.seq)=agent.fork"]).joined(separator: field), text: [])
         return [card, row]
     }
 
     /// The chat went on past these failed turns (a turn completed, or the agent answered): their cards are history
     /// (turns.ts `markRecovered`) and go, their "Failed after" rows stay. A turn that showed only its prompt keeps no
     /// footer either; one with work keeps its Fork, shown on hover like any older turn's (TurnRows.tsx `liveFailure`).
-    static func recover(_ failures: [(card: String, footer: String, quiet: Bool)],
-                        in items: inout [TranscriptItem]) -> [AgentPaneMetalRecords.Op] {
+    static func recover(_ failures: [Turn], in items: inout [TranscriptItem]) -> [AgentPaneMetalRecords.Op] {
         var ops: [AgentPaneMetalRecords.Op] = []
         let mark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
         func hide(_ index: Int) {
@@ -110,11 +145,11 @@ nonisolated enum AgentPaneMetalFailure {
                                           text: [])
         }
         for failure in failures {
-            if let index = items.firstIndex(where: { $0.id == failure.card }) {
+            if let index = items.firstIndex(where: { $0.id == "failure-\(failure.seq)" }) {
                 hide(index)
                 ops.append(.replace(index, items[index]))
             }
-            guard let index = items.firstIndex(where: { $0.id == failure.footer }) else { continue }
+            guard let index = items.firstIndex(where: { $0.id == "footer-\(failure.seq)" }) else { continue }
             if failure.quiet {
                 hide(index)
             } else {
@@ -122,6 +157,31 @@ nonisolated enum AgentPaneMetalFailure {
                 items[index].title = mark + (["footer-rest"] + fork).joined(separator: field)
             }
             ops.append(.replace(index, items[index]))
+        }
+        return ops
+    }
+
+    /// A prompt opened a new turn (`opener` its kind): the live failed turns are older now, their cards and footers
+    /// drawn again as they stand (no longer the last; still the retry target only while no person's prompt came). A
+    /// card the reader closed stays closed.
+    static func demote(_ failures: inout [Turn], opener: Turn.Opener,
+                       in items: inout [TranscriptItem]) -> [AgentPaneMetalRecords.Op] {
+        var ops: [AgentPaneMetalRecords.Op] = []
+        for at in failures.indices {
+            var turn = failures[at]
+            let target = turn.opener == .person && opener != .person && (turn.last || turn.target)
+            guard turn.last || turn.target != target else { continue }
+            turn.last = false
+            turn.target = target
+            failures[at] = turn
+            for var drawn in Self.items(turn) {
+                guard let index = items.firstIndex(where: { $0.id == drawn.id }),
+                      items[index].title != MacAgentPaneMarks.hidden else { continue }
+                // Its Details stay open if the reader opened them.
+                if MacAgentPaneMarks.isOpenTitle(items[index].title) { drawn.title += MacAgentPaneMarks.open }
+                items[index] = drawn
+                ops.append(.replace(index, drawn))
+            }
         }
         return ops
     }

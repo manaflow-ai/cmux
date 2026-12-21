@@ -53,6 +53,8 @@ extension MacAgentPanePresenter {
         switch fields.first {
         case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
         case "received": return receivedLine(item, fields: fields, top: top, col: col, context: context)
+        case "received-group": return receivedGroup(item, fields: fields, top: top, col: col, context: context)
+        case "received-details": return receivedDetails(item, top: top, col: col, context: context)
         case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
         case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
         // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under

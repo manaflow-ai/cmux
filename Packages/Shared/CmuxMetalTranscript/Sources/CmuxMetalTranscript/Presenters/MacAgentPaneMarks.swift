@@ -10,6 +10,8 @@ import CmuxMetalTranscriptCore
 ///   `field`-separated;
 /// - a fold row whose title ends in `field` stands alone (its turn has no reply): closed, it draws no rule;
 /// - a prompt's title starting with `date` is the timestamp line over it ("Yesterday 5:04 PM");
+/// - a reply's title starting with `message` is an opened message's words: its Markdown in a card with a corner Copy
+///   (``MacAgentPanePresenter/messageBody``);
 /// - a shell call's title is "Run", the command in backticks, `field`, then the row's words ("Ran tests with cargo"),
 ///   then `field` and its flags (``shellTitle(_:flipped:table:)``).
 ///
@@ -24,6 +26,8 @@ public enum MacAgentPaneMarks {
     public static var wrapped: String { "\u{1A}" }
     /// A prompt whose title starts with `date` has a timestamp line over it (the rest of the title).
     public static var date: String { "\u{1B}" }
+    /// A text item that is an opened message's words (another agent's), drawn in its card.
+    public static var message: String { "\u{19}" }
 
     /// The pack icons the presenter draws.
     public static var packIcons: [String] {
@@ -39,6 +43,7 @@ public enum MacAgentPaneMarks {
     static func isOpen(_ item: TranscriptItem) -> Bool { item.title.hasSuffix(open) }
     static func isHidden(_ item: TranscriptItem) -> Bool { item.title == hidden }
     static func isCard(_ item: TranscriptItem) -> Bool { item.title.hasPrefix(card) }
+    static func isMessage(_ item: TranscriptItem) -> Bool { item.kind == .text && item.title.hasPrefix(message) }
     static func isFold(_ item: TranscriptItem) -> Bool {
         let title = self.title(item)
         return title.hasPrefix("Worked for ") || title.hasPrefix("Failed after ") || title.hasPrefix("Stopped after ")

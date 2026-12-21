@@ -8,7 +8,7 @@ import Foundation
 /// | record (`kind`, `dir`) | item |
 /// | --- | --- |
 /// | `user_message` (mux), `user_message_chunk` | user `.text` (`msg.text`); each of `msg.images` an `.image` (size only) |
-/// | `user_message` with `_meta.provenance.kind: agent_message` | another agent's message: a line in its turn's fold (``AgentPaneMetalReceived``) |
+/// | `user_message` with `_meta.provenance.kind: agent_message` or `inbox_notice` | other agents' messages: lines in its turn's fold, each opening to its words (``AgentPaneMetalReceived``) |
 /// | `agent_message_chunk` | assistant `.text`; a chunk of the same reply segment streams into the newest item |
 /// | `agent_thought_chunk` | assistant `.thought`, streamed the same way |
 /// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; an image it returned is the row's chip (`imageSize`), opening to the picture; a shell call (`kind: execute`) says what it did (``AgentPaneMetalCommandLabel``) and opens to its Shell card |
@@ -21,7 +21,7 @@ import Foundation
 ///
 /// | `turn_result` `status: failed` | the fold reads `Failed after Ns` (no chevron when it hides nothing), then the
 ///   error card (``AgentPaneMetalFailure``: sentence, actions, Details, ×) and the failed turn's footer (Retry, its
-///   model menu, Fork) |
+///   model menu, Fork), as the turn stands: the next prompt draws them again as an older turn's |
 /// | `turn_result` `status: cancelled`/`interrupted` | the fold reads `Stopped after Ns` |
 ///
 /// A fold, a tool row or an edit card the reader opens (`toggle`) opens in place: a closed fold's rows stay in the
@@ -39,11 +39,14 @@ nonisolated struct AgentPaneMetalRecords {
         case rebuild
     }
 
-    private(set) var items: [TranscriptItem] = []
+    var items: [TranscriptItem] = []
     /// Rows the reader opened (folds, tool rows, edit cards), by item id. The feed keeps them across rebuilds.
-    private(set) var opened: Set<String>
+    var opened: Set<String>
     /// Each fold's row index and its work as drawn open (`MacAgentPaneMarks.hidden` stubs stand in while closed).
-    private var folds: [String: (row: Int, work: [TranscriptItem])] = [:]
+    var folds: [String: (row: Int, work: [TranscriptItem])] = [:]
+    /// Rows shown only while the row over them is open (a fold's work, a message's words, a group's lines): each one's
+    /// row over it, the rows under each, and each one as drawn shown (``toggle(_:)``).
+    var parents: [String: String] = [:], children: [String: [String]] = [:], parts: [String: TranscriptItem] = [:]
     /// Tool call id to item index, and the call's fields merged so far.
     private var tools: [String: (index: Int, call: [String: Any])] = [:]
     /// The newest item takes text chunks of this kind and segment.
@@ -52,16 +55,17 @@ nonisolated struct AgentPaneMetalRecords {
     private var turn: (start: Int, at: Double)?
     private var received: Int?
     /// Folds that draw open until the reader closes them (`closed:<fold>` in `opened`): a turn that only took a message.
-    private var opensOpen: Set<String> = []
+    var opensOpen: Set<String> = []
     /// The newest prompt's seq (a failed turn's Retry resends it) and the chat's harness id, when a record names it.
     private var promptSeq: Int?
     var harness: String?
     /// Harnesses with a login command (the catalog's `auth.login` or the health row's `login`, as the page's
     /// `chatLoginCommand` reads them): a refused credential's card leads with Sign in again for these.
     var logins: Set<String> = []
-    /// Failed turns whose card still shows (their card's and footer's ids, and whether the turn showed nothing but its
-    /// prompt): the chat going on past them closes them (``recover()``).
-    private var liveFailures: [(card: String, footer: String, quiet: Bool)] = []
+    /// Failed turns whose card still shows: the chat going on past them closes them (``recover()``), a new prompt makes
+    /// them older (``AgentPaneMetalFailure/demote(_:opener:in:)``). Who opened the running turn.
+    private var liveFailures: [AgentPaneMetalFailure.Turn] = []
+    private var opener = AgentPaneMetalFailure.Turn.Opener.person
     /// For the timestamp lines (``AgentPaneMetalDates``): whether the chat's records start at its creation, whether a
     /// prompt came yet, the running turn's newest reply's time, and the last finished turn's answer's (ms).
     private var fromStart = false, prompted = false
@@ -91,6 +95,9 @@ nonisolated struct AgentPaneMetalRecords {
             streaming = nil
             promptSeq = record["seq"] as? Int
             var ops: [Op] = endFooter().map { [$0] } ?? []
+            let delivered = AgentPaneMetalReceived.rows(msg, id: "u\(seq)")
+            opener = delivered.map { $0.notice ? .notice : .message } ?? .person
+            ops += AgentPaneMetalFailure.demote(&liveFailures, opener: opener, in: &items)
             let date = AgentPaneMetalDates.line(promptAt: record["at"] as? Double, first: !prompted, fromStart: fromStart,
                                                 previousAnswerAt: answerAt).map { at in
                 let words = dayWords ?? AgentPaneMetalDates.dayWords()
@@ -100,9 +107,14 @@ nonisolated struct AgentPaneMetalRecords {
             prompted = true
             answerAt = nil
             // Another agent's message: a line its turn's fold takes as its first entry, never the person's bubble.
-            if let line = AgentPaneMetalReceived.item(msg, id: "u\(seq)") {
+            if let delivered {
                 received = items.count
-                return ops + [add(mark(line))]
+                for (child, parent) in delivered.parents { nest(child, under: parent) }
+                for row in delivered.items {
+                    parts[row.id] = row
+                    ops.append(add(shows(row.id) ? mark(row) : Self.stub(row)))
+                }
+                return ops
             }
             if let text = msg["text"] as? String, !text.isEmpty {
                 ops.append(add(TranscriptItem(id: "u\(seq)", role: .user, kind: .text,
@@ -148,8 +160,9 @@ nonisolated struct AgentPaneMetalRecords {
         guard let running = turn, running.start <= items.count else { return [] }
         turn = nil
         let shownCount = items.count
-        let work = Array(items[running.start...])
-        let reply = work.last.flatMap { $0.role == .assistant && $0.kind == .text ? $0 : nil }
+        // The rows as drawn shown (a closed message's words are stubs in `items`).
+        let work = items[running.start...].map { parts[$0.id] ?? $0 }
+        let reply = work.last.flatMap { $0.role == .assistant && $0.kind == .text && !AgentPaneMetalReceived.isPart($0) ? $0 : nil }
         answerAt = reply == nil ? nil : replyAt
         replyAt = nil
         let folded = reply == nil ? work : Array(work.dropLast())
@@ -180,15 +193,16 @@ nonisolated struct AgentPaneMetalRecords {
                                  status: hides ? .completed : .none, text: [])
         // A turn that only took another agent's message (and replied) keeps its fold open (turns.ts `promptOnly`).
         let promptOnly = work.first.map(AgentPaneMetalReceived.isReceived) == true
-            && folded.dropFirst().allSatisfy { $0.role == .assistant && $0.kind == .text }
+            && folded.dropFirst().allSatisfy { AgentPaneMetalReceived.isPart($0) || ($0.role == .assistant && $0.kind == .text) }
         if promptOnly { opensOpen.insert(rowID) }
         let open = opened.contains(rowID) || (promptOnly && !opened.contains("closed:" + rowID))
         if open { row.title += MacAgentPaneMarks.open }
         items.removeSubrange(running.start...)
         items.append(row)
-        let shown = folded.map(mark)
-        folds[rowID] = (running.start, shown)
-        items += open ? shown : shown.map(Self.stub)
+        for row in folded where parents[row.id] == nil { nest(row.id, under: rowID) }
+        for row in folded { parts[row.id] = row }
+        folds[rowID] = (running.start, folded.map(mark))
+        items += folded.map { shows($0.id) ? mark($0) : Self.stub($0) }
         if let reply { items.append(reply) }
         // The files the turn edited stay out of the fold, under the reply: one `Edited <file>` card each.
         for edit in folded where edit.kind == .diff && edit.status == .completed {
@@ -229,13 +243,13 @@ nonisolated struct AgentPaneMetalRecords {
         }
         if status == "failed" {
             let agent = harness ?? result["agent"] as? String
-            let failure = AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq, harness: agent,
-                                                      canLogin: agent.map(logins.contains) ?? false)
-            items += failure.map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
-            if failure.count == 2 {
-                let quiet = reply == nil && !hides && !folded.contains { $0.kind == .diff && $0.status == .completed }
-                liveFailures.append((failure[0].id, failure[1].id, quiet))
-            }
+            let didWork = work.contains { !AgentPaneMetalReceived.isReceived($0) && !AgentPaneMetalReceived.isPart($0) }
+            var failed = AgentPaneMetalFailure.Turn(result: result, prompt: promptSeq, seq: seq, harness: agent,
+                                                    canLogin: agent.map(logins.contains) ?? false, opener: opener,
+                                                    didWork: didWork)
+            failed.quiet = reply == nil && !hides && !folded.contains { $0.kind == .diff && $0.status == .completed }
+            items += AgentPaneMetalFailure.items(failed).map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
+            liveFailures.append(failed)
         }
         // The chat's last footer carries the room the pane keeps under its last turn (its bottom inset).
         if let last = items.indices.last, items[last].title.hasPrefix(cardMark + "footer" + field) {
@@ -277,7 +291,7 @@ nonisolated struct AgentPaneMetalRecords {
     }
 
     /// `item` with the reader's open mark when they opened it (and a Shell card's flipped Wrap lines).
-    private func mark(_ item: TranscriptItem) -> TranscriptItem {
+    func mark(_ item: TranscriptItem) -> TranscriptItem {
         var marked = item
         if item.kind == .tool { marked.title = shellTitle(item) }
         guard opened.contains(item.id), !MacAgentPaneMarks.isOpenTitle(marked.title) else { return marked }
@@ -286,75 +300,15 @@ nonisolated struct AgentPaneMetalRecords {
     }
 
     /// A row of a closed fold: it keeps its place and draws nothing.
-    private static func stub(_ item: TranscriptItem) -> TranscriptItem {
+    static func stub(_ item: TranscriptItem) -> TranscriptItem {
         TranscriptItem(id: item.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden, text: [])
-    }
-
-    /// The reader pressed a fold, a tool row or an edit card (`toggle`): it opens or closes in place, each changed
-    /// row a replace, so the reader keeps their place.
-    mutating func toggle(_ id: String) -> [Op] {
-        // The error card's ×: the card closes for good (its place kept, as a stub).
-        // A message's code Wrap lines: its fences wrap (the pane keeps it per block; here per message).
-        if id.hasPrefix("wrap:") {
-            let itemID = String(id.dropFirst("wrap:".count))
-            if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
-            guard let index = items.firstIndex(where: { $0.id == itemID }) else { return [] }
-            // A Shell card's Wrap lines flips its output (a flag in the call's title); a message's wraps its code.
-            items[index].title = items[index].kind == .tool ? shellTitle(items[index])
-                : opened.contains(id) ? MacAgentPaneMarks.wrapped : ""
-            return [.replace(index, items[index])]
-        }
-        // An edit card's file row (fold the file to its row) and its Wrap lines: the card's flags (``editTitle``).
-        if id.hasPrefix("file:") || id.hasPrefix("wrapdiff:") { return toggleEdit(id) }
-        if id.hasPrefix("dismissed:") {
-            opened.insert(id)
-            let cardID = String(id.dropFirst("dismissed:".count))
-            guard let index = items.firstIndex(where: { $0.id == cardID }) else { return [] }
-            items[index] = Self.stub(items[index])
-            return [.replace(index, items[index])]
-        }
-        let open = opensOpen.contains(id) ? opened.contains("closed:" + id) : !opened.contains(id)
-        let key = opensOpen.contains(id) ? "closed:" + id : id
-        if opened.contains(key) { opened.remove(key) } else { opened.insert(key) }
-        var ops: [Op] = []
-        if let fold = folds[id] {
-            for (offset, row) in fold.work.enumerated() where fold.row + 1 + offset < items.count {
-                let item = open ? mark(row) : Self.stub(row)
-                items[fold.row + 1 + offset] = item
-                ops.append(.replace(fold.row + 1 + offset, item))
-            }
-            // A reply-less turn's footer sits under its fold closed, under its rows open.
-            let footer = fold.row + 1 + fold.work.count, field = MacAgentPaneMarks.field
-            if footer < items.count, items[footer].id.hasPrefix("reply-footer-") {
-                let (from, to) = open ? ("fold", "pad") : ("pad", "fold")
-                items[footer].title = items[footer].title.replacingOccurrences(of: field + from + field, with: field + to + field)
-                ops.append(.replace(footer, items[footer]))
-            }
-        }
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return ops }
-        var item = items[index]
-        item.title = MacAgentPaneMarks.plainTitle(item.title) + (open ? MacAgentPaneMarks.open : "")
-        items[index] = item
-        ops.insert(.replace(index, item), at: 0)
-        return ops
-    }
-
-    /// The reader pressed an opened card's file row (`file:<card>`) or its Wrap lines (`wrapdiff:<card>`): the card's
-    /// flags change in place, its open mark kept.
-    private mutating func toggleEdit(_ id: String) -> [Op] {
-        if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
-        let cardID = String(id.split(separator: ":", maxSplits: 1).last ?? "")
-        guard let index = items.firstIndex(where: { $0.id == cardID }) else { return [] }
-        let open = MacAgentPaneMarks.isOpenTitle(items[index].title)
-        let fields = MacAgentPaneMarks.plainTitle(items[index].title).split(separator: Character(MacAgentPaneMarks.field),
-                                                                            omittingEmptySubsequences: false).map(String.init)
-        items[index].title = editTitle(fields, id: cardID) + (open ? MacAgentPaneMarks.open : "")
-        return [.replace(index, items[index])]
     }
 
     private mutating func add(_ item: TranscriptItem) -> Op {
         var item = item
-        if item.kind == .text, opened.contains("wrap:" + item.id) { item.title = MacAgentPaneMarks.wrapped }
+        if item.kind == .text, !item.title.hasPrefix(MacAgentPaneMarks.message), opened.contains("wrap:" + item.id) {
+            item.title = MacAgentPaneMarks.wrapped
+        }
         items.append(item)
         return .append(item)
     }
