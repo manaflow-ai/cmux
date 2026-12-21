@@ -347,16 +347,14 @@ impl Mux {
                 let mut changes = vec![change];
                 let mut pins_restored = false;
                 for (stashed_key, reopened_key) in &placements {
-                    changes.extend(super::closed_history::restore_placement(
-                        transaction,
-                        stashed_key,
-                        reopened_key,
-                    )?);
-                    pins_restored |= super::closed_history::restore_room_pins(
-                        transaction,
-                        stashed_key,
-                        reopened_key,
-                    )?;
+                    let (placement_changes, pin_restored) =
+                        super::closed_history::restore_placement_and_pins(
+                            transaction,
+                            stashed_key,
+                            reopened_key,
+                        )?;
+                    changes.extend(placement_changes);
+                    pins_restored |= pin_restored;
                 }
                 if pins_restored {
                     changes.extend(crate::state::personal::all_rooms(transaction)?);

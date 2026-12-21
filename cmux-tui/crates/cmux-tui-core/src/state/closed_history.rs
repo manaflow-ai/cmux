@@ -249,8 +249,10 @@ fn commit_reopen(
     }
     let mut pins_restored = false;
     for (closed_key, reopened_key) in &reopened.placements {
-        changes.extend(restore_placement(transaction, closed_key, reopened_key)?);
-        pins_restored |= restore_room_pins(transaction, closed_key, reopened_key)?;
+        let (placement_changes, pin_restored) =
+            restore_placement_and_pins(transaction, closed_key, reopened_key)?;
+        changes.extend(placement_changes);
+        pins_restored |= pin_restored;
     }
     let group_restored = match &group {
         Some(group) => {
@@ -313,7 +315,7 @@ fn place_kept(connection: &rusqlite::Connection, closed_key: &str) -> anyhow::Re
 /// Give the reopened workspace the closed one's personal row: its group,
 /// its place in the personal sidebar order and its theme
 /// (LAST-TAB-CLOSES-WORKSPACE rule 3). Nothing when that row is gone.
-pub(super) fn restore_placement(
+fn restore_placement(
     transaction: &rusqlite::Transaction<'_>,
     closed_key: &str,
     reopened_key: &str,
@@ -340,10 +342,37 @@ pub(super) fn restore_placement(
     ])
 }
 
+/// Restore both the closed workspace's Room pin (`profile_pins`) and its
+/// personal row (`personal_workspaces`) onto `reopened_key`.
+///
+/// The pin must be rekeyed before [`restore_placement`] builds the
+/// `workspace_placement` snapshot so the emitted `session.events` delta carries
+/// the restored `room_id`. When a pin is restored without a kept personal row,
+/// emit an updated `workspace_placement` upsert for `reopened_key` too.
+pub(super) fn restore_placement_and_pins(
+    transaction: &rusqlite::Transaction<'_>,
+    closed_key: &str,
+    reopened_key: &str,
+) -> anyhow::Result<(Vec<Value>, bool)> {
+    use crate::state::personal_state_store::{placement_id, placement_snapshot};
+    let pin_restored = restore_room_pins(transaction, closed_key, reopened_key)?;
+    let mut changes = restore_placement(transaction, closed_key, reopened_key)?;
+    if pin_restored && changes.is_empty() {
+        let local = crate::state::values::local_registry_id(transaction)?;
+        let placement = placement_snapshot(transaction, &local, reopened_key)?;
+        changes.push(state_upsert(
+            "workspace_placement",
+            &placement_id(&local, reopened_key),
+            placement,
+        ));
+    }
+    Ok((changes, pin_restored))
+}
+
 /// Give the reopened workspace the closed one's Room pin (`profile_pins`)
 /// when its Room stayed open while the workspace was closed or stashed.
 /// A deleted Room's pins are already restored by `room_archive::restore_room`.
-pub(super) fn restore_room_pins(
+fn restore_room_pins(
     transaction: &rusqlite::Transaction<'_>,
     closed_key: &str,
     reopened_key: &str,

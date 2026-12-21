@@ -382,6 +382,18 @@ fn room_pins(mux: &Arc<Mux>, room_id: &str) -> Vec<String> {
         .collect()
 }
 
+fn emitted_placement_room(mux: &Mux, after_revision: u64, workspace_id: &str) -> Option<String> {
+    super::tests::changes_after(mux, after_revision)
+        .into_iter()
+        .rev()
+        .find(|change| {
+            change["resource"] == "workspace_placement"
+                && change["kind"] == "state_upsert"
+                && change["value"]["workspace"]["workspace_id"].as_str() == Some(workspace_id)
+        })
+        .and_then(|change| change["value"]["room_id"].as_str().map(str::to_string))
+}
+
 /// Closing one workspace of a Room that still holds another workspace leaves
 /// the Room alive; reopening that workspace migrates its `profile_pins` row
 /// onto the new `workspace_key` so it returns to its Room instead of falling
@@ -402,6 +414,7 @@ fn a_reopened_workspace_keeps_its_room_pin_when_other_workspaces_stay_in_the_roo
     let closed_key = key_of(&mux, &b);
 
     close(&mux, &b);
+    let rev_before = super::tests::revision(&mux);
     let personal_before = mux.personal_snapshot().unwrap().personal_revision;
     let events = mux.subscribe();
 
@@ -412,6 +425,11 @@ fn a_reopened_workspace_keeps_its_room_pin_when_other_workspaces_stay_in_the_roo
     let mut expected = vec![a.clone(), new_b.clone()];
     expected.sort();
     assert_eq!(pins, expected, "reopened workspace lost its Room pin");
+    assert_eq!(
+        emitted_placement_room(&mux, rev_before, &new_b).as_deref(),
+        Some(room_id.as_str()),
+        "emitted workspace_placement delta must carry the restored room_id"
+    );
     assert!(
         events.try_iter().any(|event| matches!(
             event,
@@ -482,13 +500,19 @@ fn a_stashed_workspace_keeps_its_room_pin_on_restore() {
     mutate(&mux, "room.pin", json!({"room": room_id, "workspace": b}), "pin-b");
 
     let stash = mutate(&mux, "stash.create", json!({"workspaces": [b]}), "stash-b");
+    let rev_before = super::tests::revision(&mux);
     let restored = mutate(&mux, "stash.restore", json!({"stash": stash["stash_id"]}), "restore-b");
     let new_b = restored["workspace_ids"][0].as_str().unwrap().to_string();
 
     let mut pins = room_pins(&mux, &room_id);
     pins.sort();
-    let mut expected = vec![a, new_b];
+    let mut expected = vec![a, new_b.clone()];
     expected.sort();
     assert_eq!(pins, expected, "restored stashed workspace lost its Room pin");
+    assert_eq!(
+        emitted_placement_room(&mux, rev_before, &new_b).as_deref(),
+        Some(room_id.as_str()),
+        "emitted workspace_placement delta on stash.restore must carry the restored room_id"
+    );
     mux.shutdown();
 }
