@@ -2377,7 +2377,6 @@ class RatchetTests(Repo):
         self.assertFalse(refused, "a broken ratchet lets the push through")
         self.assertIn("arch-ratchet.py failed (ValueError: boom)", text)
 
-    @_fork_case("RatchetTests")
     def test_a_thirty_file_push_takes_under_a_second(self):
         for i in range(40):
             self.write(f"{SRC}/CmuxNextDomain/Model{i}.swift",
@@ -2392,7 +2391,6 @@ class RatchetTests(Repo):
         best = min(self.timed(base) for _ in range(3))
         self.assertLess(best, 1.0, f"{best:.2f}s")
 
-    @_fork_case("RatchetTests")
     def test_a_warm_eighty_file_cross_package_move_reads_no_file_twice_and_takes_under_a_second(self):
         # The shape that cost 9-10 s (review 2): moved types with static factories and shared nested names, and
         # hundreds of unrelated files with instance methods of the same names (`func make`, `x.open(`).
