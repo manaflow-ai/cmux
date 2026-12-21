@@ -7,6 +7,7 @@
 #                          [--video] [--sample PHASE:SECONDS[:DELAY]] [--still STATE] [--out DIR] [--timeout S]
 #                          [--env KEY=VALUE]...
 #   --sample fling:20      `sample` (1 ms) of the app on the slot's host for 20 s from the phase's start mark
+#   --sample launch:12     the same from the app's launch: the bench's store write of the fixture and the open's cold mount
 #   --still top            hold a state (top, middle, bottom, collapsed, empty) and take a screenshot
 # Output (default artifacts/list-bench): <fixture>-<appearance>[-<label>].{jsonl,log,png,mp4,sample.txt,host.json}.
 # The app's launch environment goes through the slot's launch.env (what `ios-live relaunch` launches with), written
@@ -118,7 +119,12 @@ if [[ -n "$sample" ]]; then
   IFS=: read -r sphase ssecs sdelay <<<"$sample"
   [[ "$sphase" =~ ^[a-z-]+$ && "$ssecs" =~ ^[0-9]+$ && "${sdelay:-0}" =~ ^[0-9.]+$ ]] || die "--sample PHASE:SECONDS[:DELAY]"
   on_host "rm -f ~/$root/list-bench.sample.txt"
-  detached "$root/list-bench-sample.log" "for i in \$(seq 1 3000); do f=\$($docs); [ -n \"\$f\" ] && grep -q 'LISTBENCH-PHASE $sphase start' \"\$f\" && break; sleep 0.2; done; sleep ${sdelay:-0}; pid=\$(pgrep -n -f 'slots/$slot/sims/.*/CmuxMobileApp.app/CmuxMobileApp'); echo pid \$pid; sample \$pid $ssecs 1 -mayDie -file ~/$root/list-bench.sample.txt" \
+  # `launch`: from the app's launch, no mark waited for (`sample` takes a second or more to attach, and the open's
+  # cold mount comes 1.6 s after the bench starts): the fixture's store write and the open in one sample.
+  # `run`: from the bench's start mark (with `--phases stream,open` the stream finds no list for 5 s, and the sample
+  # holds the open's cold mount alone, without the app's launch).
+  trigger="LISTBENCH-PHASE $sphase start"; [[ "$sphase" != launch ]] || trigger=""; [[ "$sphase" != run ]] || trigger="run start"
+  detached "$root/list-bench-sample.log" "for i in \$(seq 1 3000); do [ -z '$trigger' ] && break; f=\$($docs); [ -n \"\$f\" ] && grep -q '$trigger' \"\$f\" && break; sleep 0.2; done; sleep ${sdelay:-0}; pid=\$(pgrep -n -f 'slots/$slot/sims/.*/CmuxMobileApp.app/CmuxMobileApp'); echo pid \$pid; sample \$pid $ssecs 1 -mayDie -file ~/$root/list-bench.sample.txt" \
     || echo "list-bench-ios: the sampler did not start" >&2
 fi
 
