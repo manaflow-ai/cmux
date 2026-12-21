@@ -1443,6 +1443,10 @@
   }
 }
 
+.sm-welcome .sm-primary-cta {
+  margin-left: auto;
+}
+
 .sm-welcome .sm-welcome-skip {
   min-height: 32px;
   margin-left: auto;

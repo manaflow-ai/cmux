@@ -189,17 +189,14 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
               <ClassicSwitchButton disabled={state.switchingToClassic} call={call} />
             </div>
           )}
-          <Button bare type="button" className="imm-quiet-link sm-welcome-skip" onClick={close}>
-            Skip setup
-          </Button>
           <Button
             bare
             type="button"
             className="imm-primary-full sm-primary-cta"
             disabled={state.switchingToClassic}
-            onClick={() => call("cmux.onboarding.setup.begin")}
+            onClick={close}
           >
-            Set up cmux
+            Continue
           </Button>
         </footer>
       </div>
@@ -432,7 +429,7 @@ export function SetupModalApp({
           call("cmux.onboarding.setup.togglePeek", { peeking: false });
           return;
         }
-        call(state.upgradingClassic ? "cmux.onboarding.setup.begin" : "cmux.onboarding.setup.next");
+        call(state.upgradingClassic ? "cmux.onboarding.setup.close" : "cmux.onboarding.setup.next");
       }
     };
     window.addEventListener("keydown", onKeyDown);

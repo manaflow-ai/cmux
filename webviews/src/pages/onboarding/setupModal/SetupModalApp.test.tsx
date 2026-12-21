@@ -153,17 +153,15 @@ test("Classic welcome separates setup, return and dismiss actions", async () => 
     expect(host.textContent).toContain("Chat with an agent right next to your terminal.");
     expect(host.textContent).not.toContain("New workspaces open in");
     expect(host.textContent).toContain("You can switch back to cmux Classic anytime.");
-    expect(host.querySelector(".sm-primary-cta")?.textContent).toBe("Set up cmux");
+    expect(host.querySelector(".sm-primary-cta")?.textContent).toBe("Continue");
     await click(".sm-primary-cta");
     // Assistive activation has no physical press and still reaches the native confirmation.
     await click(".sm-welcome-return button");
-    await click(".sm-welcome-skip");
     await click('[aria-label="Close setup"]');
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(calls.map(([op]) => op)).toEqual([
-      "cmux.onboarding.setup.begin",
-      "cmux.onboarding.setup.switchToClassic",
       "cmux.onboarding.setup.close",
+      "cmux.onboarding.setup.switchToClassic",
       "cmux.onboarding.setup.close",
       "cmux.onboarding.setup.close",
     ]);
@@ -231,11 +229,11 @@ test("holding Return on Classic waits for release and cancels on focus loss", as
   }
 });
 
-test("Return starts setup without advancing past work style", async () => {
+test("Return dismisses the Classic welcome instead of forcing the setup modal", async () => {
   const { calls, close } = await mount(true);
   try {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    expect(calls).toEqual([["cmux.onboarding.setup.begin", {}]]);
+    expect(calls).toEqual([["cmux.onboarding.setup.close", {}]]);
   } finally {
     await close();
   }
