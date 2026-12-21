@@ -377,7 +377,10 @@ export default componentEntry({
     ],
   },
   variants: {
-    "codex-async-unanswered": variant(asyncAsk, "Codex's async question (cmux#86578), unanswered: four options and a typed answer, while Codex keeps working."),
+    "codex-async-unanswered": variant(
+      asyncAsk,
+      "Codex's async question (cmux#86578), unanswered: four options and a typed answer, while Codex keeps working.",
+    ),
     "codex-async-option-selected": {
       ...variant(asyncAsk, "Codex's async question with Summer highlighted (arrow keys), before it is sent."),
       play: hoverRow(1),
@@ -387,12 +390,18 @@ export default componentEntry({
       "Codex's async question with a typed custom answer, before it is sent.",
       "Late autumn, when it rains",
     ),
-    "codex-async-answered-option": variant(asyncAnswered({ optionIDs: ["Summer"] }), "Codex's async question answered with an option; Codex gets it in its running turn, or as a new turn."),
+    "codex-async-answered-option": variant(
+      asyncAnswered({ optionIDs: ["Summer"] }),
+      "Codex's async question answered with an option; Codex gets it in its running turn, or as a new turn.",
+    ),
     "codex-async-answered-custom": variant(
       asyncAnswered({ optionIDs: [], other: "Late autumn, when it rains" }),
       "Codex's async question answered in the person's own words.",
     ),
-    "codex-async-expired": variant(asyncExpired, "Codex's async question that a new message moved past before an answer: Expired."),
+    "codex-async-expired": variant(
+      asyncExpired,
+      "Codex's async question that a new message moved past before an answer: Expired.",
+    ),
     // cmux#38886 review: the pending card's first estimate in each Interface Font of a shared stack.
     ...Object.fromEntries(
       PAIRED_UI_FONTS.map((font) => [

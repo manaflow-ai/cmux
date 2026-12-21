@@ -30,7 +30,9 @@ test("acpmux's normalized copy marks it async too", () => {
         harness: "codex",
         agent: "Codex",
         delivery: "async",
-        items: [{ id: "q0", prompt: "What's your favorite season?", options: [], multiSelect: false, allowsOther: true }],
+        items: [
+          { id: "q0", prompt: "What's your favorite season?", options: [], multiSelect: false, allowsOther: true },
+        ],
       },
     },
   };
