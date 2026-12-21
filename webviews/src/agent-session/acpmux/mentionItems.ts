@@ -2,8 +2,8 @@ import { intl } from "../../ui/intl";
 // What the composer's @ picker lists (MentionMenu.tsx), as Codex's @ does: the plugins (computer use,
 // browser use), another installed harness to ask, installed extensions' own items
 // (`cmux.composer.mention/1`, composer/extensionMentions.ts; first when the word names their prefix,
-// `@pr`), then folders and files of the chat's folder once the word is specific. No chats (Lucas
-// 2026-11-21): a chat is found in the sidebar and All chats. Files come from the host's search
+// `@pr`), then folders and files of the chat's folder once the word is specific. Open chats are
+// offered by title before the other rows. Files come from the host's search
 // (`file.search`, fileSearchModel.ts) with its ranking and matched letters; folders are matched here
 // as the path picker's fuzzy filter ranks a name (viewer-empty/fuzzy.ts).
 import { fuzzyScore } from "../../viewer-empty/fuzzy";
@@ -18,8 +18,10 @@ import { TOOL_MENTIONS, toolMentionsFor, toolMentionsIn, type ToolMention, type 
 const TOOL_IDS = new Set<string>(TOOL_MENTIONS.map((tool) => tool.id));
 import type { ExtensionMention } from "./composer/extensionMentions";
 import { withoutAnnotationsBlock } from "./annotations/annotationModel";
+import { isAgentHome, listed, projectLabel, sessionTitle, type AcpmuxSessionEntry } from "./sessionList";
 
 export type MentionItem =
+  | { kind: "session"; key: string; sessionId: string; title: string; project?: string; name: Run[] }
   | { kind: "harness"; key: string; harnessId: string; family?: string; name: Run[] }
   /** A built-in tool (toolMentions.ts), named from the pane's table (`toolName`). */
   | { kind: "tool"; key: string; toolId: ToolMentionId; icon: string; name: Run[] }
@@ -31,6 +33,10 @@ export const MENTION_EXTENSION_ITEMS = 6;
 
 /// How many folders the picker lists ahead of the files.
 export const MENTION_FOLDERS = 3;
+/// How many open chats the picker lists ahead of folders and files.
+export const MENTION_SESSIONS = 5;
+/// Only the beginning of a generated first-prompt title is useful for a short @ query.
+export const MENTION_TITLE_CHARS = 100;
 const RECENT_MENTION_PATHS_KEY = "cmux.acpmux.recentMentionPaths";
 const RECENT_MENTION_PATHS_LIMIT = 12;
 
@@ -69,7 +75,8 @@ export function loadRecentMentionPaths(scope: string | undefined): RecentMention
 }
 
 export function rememberMentionPath(scope: string | undefined, item: MentionItem): void {
-  if (!scope || item.kind === "harness" || item.kind === "tool" || item.kind === "extension") return;
+  if (!scope || item.kind === "session" || item.kind === "harness" || item.kind === "tool" || item.kind === "extension")
+    return;
   const picked: RecentMention = { kind: item.kind, path: item.path };
   const next = [
     picked,
@@ -174,6 +181,62 @@ export function canBeGuest(entry: AcpmuxSnapshot["catalog"][number]): boolean {
     !isModelRouterKind(entry.kind) &&
     entry.folder === undefined
   );
+}
+
+function wordStart(text: string, index: number): boolean {
+  if (index === 0) return true;
+  const before = text[index - 1]!;
+  if (!/[\p{L}\p{N}]/u.test(before)) return true;
+  const char = text[index]!;
+  return before !== before.toUpperCase() && char !== char.toLowerCase();
+}
+
+/// A title match must begin a word. This keeps a short `@app` from selecting an unrelated
+/// long first prompt merely because it contains the letters in the middle of a word.
+export function titleMatch(query: string, title: string): { score: number; indexes: number[] } | undefined {
+  const q = folded(query).text;
+  if (!q) return { score: 0, indexes: [] };
+  const head = title.slice(0, MENTION_TITLE_CHARS);
+  const t = folded(head);
+  for (let at = t.text.indexOf(q); at >= 0; at = t.text.indexOf(q, at + 1)) {
+    const index = t.at[at]!;
+    if ((at > 0 && t.at[at - 1] === index) || !wordStart(head, index)) continue;
+    const indexes = new Set<number>();
+    unfold(head, t, at, at + q.length, indexes);
+    return { score: index === 0 ? MENTION_TITLE_CHARS : MENTION_TITLE_CHARS - 1 - index, indexes: ascending(indexes) };
+  }
+  return undefined;
+}
+
+const titleOf = (entry: AcpmuxSessionEntry) =>
+  (entry.displayTitle?.trim() || sessionTitle(entry)).replace(/\s+/g, " ").trim();
+
+function sessionItems(
+  sessions: readonly AcpmuxSessionEntry[],
+  chatId: string | undefined,
+  query: string,
+): MentionItem[] {
+  const ranked: { entry: AcpmuxSessionEntry; title: string; score: number; indexes: number[] }[] = [];
+  for (const entry of sessions) {
+    if (entry.sessionId === chatId || !listed(entry)) continue;
+    const title = titleOf(entry);
+    const match = query ? titleMatch(query, title) : { score: entry.updatedAt ?? 0, indexes: [] };
+    if (!match) continue;
+    const { score, indexes } = match;
+    if (ranked.length === MENTION_SESSIONS && score <= ranked[ranked.length - 1]!.score) continue;
+    let at = ranked.length;
+    while (at > 0 && ranked[at - 1]!.score < score) at--;
+    ranked.splice(at, 0, { entry, title, score, indexes });
+    if (ranked.length > MENTION_SESSIONS) ranked.pop();
+  }
+  return ranked.map(({ entry, title, indexes }) => ({
+    kind: "session",
+    key: `session:${entry.sessionId}`,
+    sessionId: entry.sessionId,
+    title,
+    ...(entry.cwd && !isAgentHome(entry.cwd) ? { project: projectLabel(entry.cwd) } : {}),
+    name: textRuns(title, indexes),
+  }));
 }
 
 function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], query: string): MentionItem[] {
@@ -298,6 +361,8 @@ export function mentionItems({
   query,
   files,
   recent = [],
+  sessions = [],
+  chatId,
   harnesses = [],
   toolName = (tool) => tool.id,
   extension = [],
@@ -306,6 +371,8 @@ export function mentionItems({
   query: string;
   files: readonly FileMatch[];
   recent?: readonly RecentMention[];
+  sessions?: readonly AcpmuxSessionEntry[];
+  chatId?: string;
   harnesses?: readonly AcpmuxSnapshot["catalog"][number][];
   /** A built-in tool's name in the app's language ("Computer use"). */
   toolName?: (tool: ToolMention) => string;
@@ -314,6 +381,7 @@ export function mentionItems({
 }): MentionItem[] {
   const text = query.trim();
   const wantsFiles = mentionWantsFiles(text);
+  const sessionRows = sessionItems(sessions, chatId, text);
   const harnessRows = text ? harnessItems(harnesses, text) : [];
   // The built-in tools show for a bare @ too (CMUX-682: always offered, set up or not).
   const toolRows = toolMentionsFor(text).map((tool): MentionItem => {
@@ -365,11 +433,11 @@ export function mentionItems({
         })),
       ];
   const extensionRows = extensionItems(extension, text);
-  if (extensionFirst) return [...extensionRows, ...toolRows, ...harnessRows, ...paths];
-  if (/[./]/.test(text)) return [...paths, ...toolRows, ...harnessRows, ...extensionRows];
+  if (extensionFirst) return [...extensionRows, ...sessionRows, ...toolRows, ...harnessRows, ...paths];
+  if (/[./]/.test(text)) return [...paths, ...sessionRows, ...toolRows, ...harnessRows, ...extensionRows];
   // The plugins lead, typed word or not, as Codex's @ lists them first (Lucas 2026-11-21): `@c` is
   // Computer Use before a guest harness; files follow, and a word that names no plugin lists only them.
-  return [...toolRows, ...harnessRows, ...extensionRows, ...paths];
+  return [...sessionRows, ...toolRows, ...harnessRows, ...extensionRows, ...paths];
 }
 
 /// The row Return or Tab picks: the one the person moved to (by key, so it stays put when the
@@ -386,17 +454,20 @@ export function mentionSelection(
   const chosen = activeKey === undefined ? -1 : items.findIndex((item) => item.key === activeKey);
   if (chosen >= 0) return chosen;
   if (items.length === 0) return -1;
-  return pending
-    ? Math.max(
-        0,
-        items.findIndex((item) => item.kind !== "extension" || providerAsked),
-      )
-    : 0;
+  if (!pending) return 0;
+  const firstPickable = items.findIndex(
+    (item) => (providerAsked || item.kind !== "extension") && item.kind !== "session",
+  );
+  return firstPickable;
 }
 
 /// What a pick writes in place of the `@word`: a file's or folder's `@path ` (a folder's with its
 /// slash), which the agent CLIs read as a path in the chat's folder; a plugin's or harness's `@name `.
 export function mentionInsert(item: MentionItem): { markdown: string; shown: string } {
+  if (item.kind === "session") {
+    const shown = `cmux session ${JSON.stringify(item.title)} (${item.sessionId}) `;
+    return { markdown: shown.replace(/[\\`*_[\]~<&]/g, "\\$&"), shown };
+  }
   if (item.kind === "harness") return mentionText(item.harnessId);
   if (item.kind === "tool") return mentionText(item.toolId);
   // An extension's item writes its own text (a PR's link and title, a ticket), not an `@` path.

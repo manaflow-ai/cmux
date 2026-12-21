@@ -9,7 +9,7 @@ import { FileSearchLoading } from "./FileSearchLoading";
 import { type MentionState } from "./mentionMenuModel";
 import { TOOL_MENTIONS, type ToolMentionId } from "./toolMentions";
 import { useToolMentionTiles } from "./toolMentionTileStore";
-/// The picker under the prompt, styled as the slash menu: the plugins, then folders and files
+/// The picker under the prompt, styled as the slash menu: open chats, plugins, then folders and files
 /// (mentionItems.ts), each with its icon, its name with the matched letters bold and its line or
 /// folder muted beside it. The prompt keeps focus and its keys (Composer.tsx): arrows move, Return
 /// or Tab picks, Esc closes. `state` is the file search's, undefined in a chat whose folder cannot be
@@ -82,13 +82,21 @@ export function MentionMenu({
                 />
               ) : (
                 <Icon
-                  name={item.kind === "harness" ? "agent.chat" : item.kind === "tool" ? item.icon : item.kind}
+                  name={
+                    item.kind === "session" || item.kind === "harness"
+                      ? "agent.chat"
+                      : item.kind === "tool"
+                        ? item.icon
+                        : item.kind
+                  }
                   size={14}
                 />
               )}
             </span>
             <span className="acpmux-slash-name">{runs(item.name)}</span>
-            {item.kind === "extension" ? (
+            {item.kind === "session" ? (
+              item.project && <span className="acpmux-slash-description">{item.project}</span>
+            ) : item.kind === "extension" ? (
               <span className="acpmux-slash-description">{item.mention.detail ?? item.mention.extension}</span>
             ) : item.kind === "harness" ? (
               <span className="acpmux-slash-description">{t("mention.readOnlyGuest")}</span>
