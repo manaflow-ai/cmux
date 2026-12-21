@@ -10,7 +10,7 @@ private let dragLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces
 /// the UICollectionView list (`WorkspacesListController`) and the Metal one (`WorkspacesMetalController`) share
 /// these, so a drop settles the same in both and `WorkspacesDragSettleTests` runs against each.
 @MainActor
-protocol WorkspacesRowDropHolding: AnyObject {
+protocol WorkspacesRowDropHolding: AnyObject, Sendable {
     var pending: WorkspacesListModel? { get set }
     var pendingAnimated: Bool { get set }
     var lastModel: WorkspacesListModel? { get set }
