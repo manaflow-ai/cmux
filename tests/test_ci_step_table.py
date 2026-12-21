@@ -3363,18 +3363,15 @@ class MacJobTest(unittest.TestCase):
         own_files = {"head-compile-verdicts-macos", "proof-video-frame-timing"}
         own_inputs = {"ci-target-graph", "zsh-head-watch"}
         # The stable Assets.car check (#72876), measure Swift probe typecheck, CmuxVNC Apple integration
-        # tests, CmuxAgentBrands build, Apple-only auth refresh suites, terminal hang phase attribution,
-        # and Relay TLS diagnostic presentation run on a Mac routed by their own files/globs, with no
-        # fast-tier Swift build setup.
+        # tests, CmuxAgentBrands build, Apple-only auth refresh suites, and terminal hang phase attribution
+        # run on a Mac routed by their own files/globs, with no fast-tier Swift build setup.
         own_catalog = {"agent-brands-swift", "auth-refresh-tests", "cmux-vnc", "ios-stable-assets-car",
-                       "measure-swift-typecheck", "relay-tls-diagnostic-presentation",
-                       "terminal-hang-phase-attribution"}
+                       "measure-swift-typecheck", "terminal-hang-phase-attribution"}
         self.assertEqual(sorted(step.name for step in steps),
                          ["agent-brands-swift", "auth-refresh-tests", "ci-target-graph", "cmux-vnc",
                           "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier",
                           "measure-swift-typecheck", "proof-video-frame-timing",
-                          "relay-tls-diagnostic-presentation", "terminal-hang-phase-attribution",
-                          "zsh-head-watch"])
+                          "terminal-hang-phase-attribution", "zsh-head-watch"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -4883,9 +4880,9 @@ class AgentBrandsAuthRefreshAndSchemaGateStepMigrationTest(unittest.TestCase):
         self.assertNotIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"]["rails"].get("if", "")))
 
 
-class IrohV2TerminalHangAndRelayTlsStepMigrationTest(unittest.TestCase):
-    """iroh-v2-backend, terminal-hang-phase-attribution, and relay-tls-diagnostic-presentation
-    run on feat-cmux-next pull requests through ci/steps.d instead of standalone GitHub Actions PR jobs."""
+class IrohV2AndTerminalHangStepMigrationTest(unittest.TestCase):
+    """iroh-v2-backend and terminal-hang-phase-attribution run on feat-cmux-next
+    pull requests through ci/steps.d instead of standalone GitHub Actions PR jobs."""
 
     def test_iroh_v2_backend_routes_at_land_and_ignores_feat_cmux_next_prs(self) -> None:
         table = ci_steps.load()
@@ -4940,28 +4937,6 @@ class IrohV2TerminalHangAndRelayTlsStepMigrationTest(unittest.TestCase):
         on = wf.get("on", wf.get(True))
         self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
         self.assertIn("workflow_dispatch", on)
-
-    def test_relay_tls_diagnostic_presentation_skips_feat_cmux_next_prs_in_relay_tls(self) -> None:
-        table = ci_steps.load()
-        step = table.steps["relay-tls-diagnostic-presentation"]
-        self.assertEqual(step.job, "mac")
-        self.assertFalse(step.pr_scope)
-        self.assertIn("./scripts/select-ci-xcode.sh", step.run)
-        self.assertIn("swift test --package-path Packages/Shared/CMUXMobileCore --filter CmxIrohConnectionCheckReportTests", step.run)
-        for hit in (
-            "tests/relay_tls/system_keychain.py",
-            "Packages/Shared/CMUXMobileCore/Sources/CMUXMobileCore/CmxIrohConnectionCheckReport.swift",
-            "Packages/Shared/CMUXMobileCore/Tests/CMUXMobileCoreTests/CmxIrohConnectionCheckReportTests.swift",
-            ".github/workflows/relay-tls.yml",
-        ):
-            self.assertIn("relay-tls-diagnostic-presentation", ci_steps.route(table, [hit], pr_scope=True).get("mac", []))
-        self.assertNotIn("relay-tls-diagnostic-presentation", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("mac", []))
-
-        wf = _safe_load_yaml((ROOT / ".github/workflows/relay-tls.yml").read_text(encoding="utf-8"))
-        cond = str(wf["jobs"]["diagnostic-presentation"].get("if", ""))
-        self.assertIn("(github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next')", cond)
-        self.assertNotIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"]["system-keychain"].get("if", "")))
-
 
 class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
     """Detector: a workflow whose pull_request jobs all unconditionally skip
