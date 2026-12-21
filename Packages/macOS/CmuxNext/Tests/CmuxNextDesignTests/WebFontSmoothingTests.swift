@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
+import CmuxNextTestSupport
 import CmuxTheme
 import Foundation
 import Testing
@@ -86,17 +87,32 @@ import WebKit
         let expected = theme.fontSmoothing == "subpixel" ? "subpixel-antialiased" : "antialiased"
         #expect(try await web.evaluateJavaScript("!!document.getElementById('cmux-theme')") as? Bool == false)
         _ = try await web.evaluateJavaScript(theme.ensureAndApplyScript(seeThrough: true))
-        #expect(try await web.evaluateJavaScript("window.cmuxSeeThroughPage === true") as? Bool == true)
-        #expect(try await web.evaluateJavaScript("window.cmuxTheme && window.cmuxTheme.bootstrapped === true") as? Bool == true)
-        #expect(try await web.evaluateJavaScript("document.querySelectorAll('#cmux-theme').length") as? Int == 1)
+        let seeThrough = try await web.evaluateJavaScript("window.cmuxSeeThroughPage === true") as? Bool == true
+        let bootstrapped = try await web.evaluateJavaScript("window.cmuxTheme && window.cmuxTheme.bootstrapped === true") as? Bool == true
+        let themeStyleCount = try await web.evaluateJavaScript("document.querySelectorAll('#cmux-theme').length") as? Int ?? -1
+        #expect(seeThrough)
+        #expect(bootstrapped)
+        #expect(themeStyleCount == 1)
         let styleText = try await web.evaluateJavaScript("document.getElementById('cmux-theme').textContent") as? String ?? ""
         #expect(styleText.contains("linear-gradient("))
-        #expect(try await web.evaluateJavaScript("document.documentElement.dataset.cmuxFontSmoothing") as? String == theme.fontSmoothing)
-        #expect(try await smoothing(web, "styled") == expected)
+        let datasetSmoothing = try await web.evaluateJavaScript("document.documentElement.dataset.cmuxFontSmoothing") as? String ?? ""
+        let computedSmoothing = try await smoothing(web, "styled")
+        #expect(datasetSmoothing == theme.fontSmoothing)
+        #expect(computedSmoothing == expected)
 
         // Running again on an already-bootstrapped page does not duplicate #cmux-theme.
         _ = try await web.evaluateJavaScript(theme.ensureAndApplyScript(seeThrough: true))
-        #expect(try await web.evaluateJavaScript("document.querySelectorAll('#cmux-theme').length") as? Int == 1)
+        let idempotentThemeStyleCount = try await web.evaluateJavaScript("document.querySelectorAll('#cmux-theme').length") as? Int ?? -1
+        #expect(idempotentThemeStyleCount == 1)
+
+        if MathProofEmitter.isEnabled {
+            let src = "WebFontSmoothingTests.ensureAndApplySelfHealsMissedBootstrapAndSeeThroughOnChromium"
+            MathProofEmitter.record("web_theme_bootstrapped", op: .eq, actual: bootstrapped, expected: true, source: src)
+            MathProofEmitter.record("web_theme_see_through", op: .eq, actual: seeThrough, expected: true, source: src)
+            MathProofEmitter.record("web_theme_style_tag_count", op: .eq, actual: themeStyleCount, expected: 1, unit: "nodes", source: src)
+            MathProofEmitter.record("web_theme_font_smoothing", op: .eq, actual: computedSmoothing, expected: expected, source: src)
+            MathProofEmitter.record("web_theme_idempotent_style_tag_count", op: .eq, actual: idempotentThemeStyleCount, expected: 1, unit: "nodes", source: src)
+        }
 
         // On a WebKit page already bootstrapped without seeThrough, ensureAndApplyScript(seeThrough: false) leaves it unset.
         let (wkWeb, wkLoader) = try await page(bootstrap: true)
