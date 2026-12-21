@@ -19,10 +19,6 @@ WAVE16_CMUX_GATES = {
     "cmux-tui-channel-heal.yml": ("CMUX_TUI_CHANNEL_HEAL_GHA_OFF", ["heal"]),
     "app-quota-reading.yml": ("APP_QUOTA_READING_GHA_OFF", ["read"]),
     "nightly-next-tick.yml": ("NIGHTLY_NEXT_TICK_GHA_OFF", ["request"]),
-    "storage-maintenance.yml": ("STORAGE_MAINTENANCE_GHA_OFF", [
-        "actions-artifacts", "r2-cache", "r2-binaries",
-        "r2-census-binaries", "r2-census-cef", "r2-census-ci-cache", "pr-media",
-    ]),
     "indexnow.yml": ("INDEXNOW_GHA_OFF", ["notify"]),
     "ui-proof-stale-sweep.yml": ("UI_PROOF_STALE_SWEEP_GHA_OFF", ["sweep"]),
     "ci-health-report.yml": ("CI_HEALTH_REPORT_GHA_OFF", ["report"]),
