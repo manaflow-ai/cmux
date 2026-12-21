@@ -82,7 +82,7 @@ extension WindowManager {
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
                 state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
             }
-            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: keptSelection(of: state))
+            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: state.workspaceID.flatMap { !spacesShown && pinSelections[$0]?.window == window.id || services.workspace(id: $0)?.isAnyHome == true ? $0 : nil }) // also a shown Home: no row of a space (one for all, spaces-overhaul-DESIGN.md rule 5), its store Home pinned to none (home-focus)
             // A window waiting for the workspace it just created in a new
             // or empty room keeps that room (asked only when the room shows nothing).
             if visible.isEmpty, !claims.pending.values.contains(window.id),
@@ -97,16 +97,6 @@ extension WindowManager {
             registry.repairSelection(of: window.id, shown: state.workspaceID, previous: prior, members: visible, preferred: wanted, gesture: gesture, pressed: pressed, claimed: { claims.pending[$0] != nil }, orders:
                 (controller(for: window.id)?.sidebar.model).map { [$0.drawnWorkspaceOrder().map(\.rawValue), $0.allWorkspaces.map(\.id.rawValue)] } ?? []) { select($0, in: state, keepsCreation: true, keepsPage: gone && !wanted.contains($0 ?? ""), via: gesture ? "repair" : "reconcile-repair") }
         }
-    }
-
-    /// The selection a repair keeps though the window's space leaves it out: a workspace sent here whose pin has not
-    /// landed, or the Home the window shows. Home is no row of a space: one Home serves every space
-    /// (spaces-overhaul-DESIGN.md rule 5), and the store's Home is pinned to none, so a window on any space but the
-    /// default one left Home on each daemon delta for its first row (a background create or close; home-focus).
-    private func keptSelection(of state: WindowState) -> String? {
-        guard let shown = state.workspaceID else { return nil }
-        if !spacesShown, pinSelections[shown]?.window == state.id { return shown }
-        return services.workspace(id: shown)?.isAnyHome == true ? shown : nil
     }
 
     /// Makes the first open receiver key, else our frontmost window.
