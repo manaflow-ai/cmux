@@ -168,8 +168,15 @@ final class SidebarMetalList {
     /// The clip scrolled: the Metal list shows the same rows.
     func clipMoved() {
         guard let clip = list?.enclosingScrollView?.contentView else { return }
-        view.engine.setOffset(Double(clip.bounds.minY))
+        view.engine.setOffset(Self.shownOffset(clip.bounds.minY, scale: clip.window?.backingScaleFactor ?? 2))
         view.setNeedsRedraw()
+    }
+
+    /// The scroll offset the list's views show at: AppKit places the list's layer on whole device pixels, so a clip
+    /// between two (71,807.25 pt at 2x) shows its rows half a pixel up, and the Metal rows do the same.
+    static func shownOffset(_ offset: CGFloat, scale: CGFloat) -> Double {
+        guard scale > 0 else { return Double(offset) }
+        return Double((offset * scale).rounded() / scale)
     }
 
     /// The clip's frame changed (a scroller style, the window's size).
