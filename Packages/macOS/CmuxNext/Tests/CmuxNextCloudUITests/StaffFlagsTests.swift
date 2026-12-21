@@ -163,4 +163,42 @@ import Testing
         #expect(!service.isSaving)
         #expect(service.isVisible)
     }
+
+    @Test func rejectsUnsafeOriginsBeforeSendingBearerAndRedactsTokenFromErrors() async {
+        for bad in ["http://example.com", "https://api.cmux.com/prefix", "https://user:pw@api.cmux.com", "https://api.cmux.com?a=1"] {
+            let svc = StaffFlagsService(
+                credentials: { .init(baseURL: URL(string: bad)!, bearer: "secret_tok_999", team: nil) },
+                transport: { _ in Issue.record("unsafe origin must not invoke transport"); return self.response(200, "{}") }
+            )
+            await svc.setOverride(key: "cloud_backend", value: .string("v3"))
+            #expect(!svc.isVisible)
+        }
+        let redacted = StaffFlagsService(
+            credentials: { .init(baseURL: self.baseURL, bearer: "secret_tok_999", team: nil) },
+            transport: { _ in self.response(400, #"{"code":"flags.invalid","message":"bad token secret_tok_999"}"#) }
+        )
+        await redacted.setOverride(key: "cloud_backend", value: .string("v3"))
+        #expect(redacted.errorMessage?.contains("secret_tok_999") == false)
+        #expect(redacted.errorMessage?.contains("[redacted]") == true)
+    }
+
+    @Test func concurrentRefreshDoesNotPreemptInFlightOverride() async {
+        let gate = AsyncStream.makeStream(of: Void.self)
+        let service = StaffFlagsService(
+            credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: nil) },
+            transport: { req in
+                if req.httpMethod == "PATCH" { for await _ in gate.stream { break } }
+                return self.response(200, self.staffPayload)
+            }
+        )
+        let save = Task { await service.setOverride(key: "cloud_backend", value: .string("v3")) }
+        await Task.yield()
+        await service.refresh() // must not preempt in-flight PATCH
+        #expect(service.isSaving)
+        gate.continuation.finish()
+        await save.value
+        #expect(!service.isSaving)
+        #expect(!service.isLoading)
+        #expect(service.isVisible)
+    }
 }

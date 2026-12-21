@@ -165,3 +165,24 @@ async fn fetch_patch_reset_and_error_responses_over_http() {
     let err = fetch_me_flags("http://example.com", "tok_abc", None).await.unwrap_err();
     assert_eq!(err.code, "flags.invalid");
 }
+
+#[tokio::test]
+async fn rejects_bad_origins_and_oversized_responses() {
+    for bad in [
+        "https://api.cmux.com/prefix",
+        "https://user:pass@api.cmux.com",
+        "https://api.cmux.com?x=1",
+        "https://api.cmux.com#frag",
+        "https://api.cmux.com\r\nX-Bad: 1",
+        "https://.",
+        "http://example.com",
+    ] {
+        let err = fetch_me_flags(bad, "tok_abc", None).await.unwrap_err();
+        assert_eq!(err.code, "flags.invalid", "expected invalid for {bad}");
+    }
+    let huge = "x".repeat(257 * 1024);
+    let (origin, _) = mock_server(200, huge).await;
+    let err = fetch_me_flags(&origin, "tok_abc", None).await.unwrap_err();
+    assert_eq!(err.code, "flags.transport");
+    assert!(err.message.contains("too large"));
+}

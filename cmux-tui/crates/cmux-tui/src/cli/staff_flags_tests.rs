@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use cmux_cloud_api::me_flags::{MeFlagDefinition, MeFlagsResponse};
 use serde_json::{Value, json};
 
-use super::{Command, Verb, format_table, parse};
+use super::{Command, Verb, format_table, parse, resolve_token_source};
 
 fn sv(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
@@ -98,4 +98,19 @@ fn formats_staff_and_non_staff_tables_safely() {
     let table = format_table(&non_staff);
     assert!(!table.contains("personal_override"));
     assert!(table.contains("staff-only"));
+}
+
+#[test]
+fn env_pat_token_fails_closed_without_app_fallback() {
+    let err = resolve_token_source(&|k| {
+        (k == "CMUX_CLOUD_ACCESS_TOKEN").then(|| "cmux_pat_secret".into())
+    })
+    .unwrap_err();
+    assert_eq!(err.0, "auth.no_token");
+    assert!(err.1.contains("cmux_pat_"));
+    assert!(
+        resolve_token_source(&|k| (k == "CMUX_CLOUD_ACCESS_TOKEN").then(|| "eyJ_human".into()))
+            .is_ok()
+    );
+    assert!(resolve_token_source(&|_| None).is_ok());
 }

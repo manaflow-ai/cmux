@@ -1,6 +1,6 @@
 //! Server-verified 3-tier feature flags (`/v1/me/flags`): `GET`, `PATCH`, and `DELETE`.
 
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::session::redact;
 
+const MAX_BODY: usize = 256 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeFlagDefinition {
@@ -22,7 +23,6 @@ pub struct MeFlagDefinition {
     #[serde(default)]
     pub staff_overridable: bool,
 }
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeFlagsResponse {
     pub effective: BTreeMap<String, Value>,
@@ -34,7 +34,6 @@ pub struct MeFlagsResponse {
     #[serde(default)]
     pub sources: Option<BTreeMap<String, String>>,
 }
-
 impl MeFlagsResponse {
     pub fn normalized(mut self) -> Self {
         if !self.staff_eligible {
@@ -44,14 +43,12 @@ impl MeFlagsResponse {
         self
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeFlagsError {
     pub status: u16,
     pub code: String,
     pub message: String,
 }
-
 impl MeFlagsError {
     pub fn from_http(status: u16, body: &str, bearer: &str) -> Self {
         let v = serde_json::from_str::<Value>(body).ok();
@@ -71,15 +68,7 @@ impl MeFlagsError {
         self.status == 403 && self.code == "flags.staff_required"
     }
 }
-
-impl fmt::Display for MeFlagsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
 pub type MeFlagsResult = Result<MeFlagsResponse, MeFlagsError>;
-
 pub async fn fetch_me_flags(origin: &str, bearer: &str, team: Option<&str>) -> MeFlagsResult {
     send(Method::GET, origin, bearer, team, None).await
 }
@@ -94,7 +83,6 @@ pub async fn patch_me_flags(
 pub async fn reset_me_flags(origin: &str, bearer: &str, team: Option<&str>) -> MeFlagsResult {
     send(Method::DELETE, origin, bearer, team, None).await
 }
-
 async fn send(
     m: Method,
     origin: &str,
@@ -103,25 +91,33 @@ async fn send(
     body: Option<Value>,
 ) -> MeFlagsResult {
     let base = origin.trim().trim_end_matches('/');
-    let mk = |s, c: &str, msg: String| MeFlagsError { status: s, code: c.into(), message: msg };
-    let u =
-        reqwest::Url::parse(base).map_err(|_| mk(400, "flags.invalid", "invalid origin".into()))?;
-    let local = matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "::1" | "[::1]"));
-    let clean = u.username().is_empty()
+    let mk =
+        |s, c: &str, msg: &str| MeFlagsError { status: s, code: c.into(), message: msg.into() };
+    let u = (!base.bytes().any(|b| b.is_ascii_control()))
+        .then(|| reqwest::Url::parse(base).ok())
+        .flatten()
+        .ok_or_else(|| mk(400, "flags.invalid", "invalid origin"))?;
+    let host = u.host_str().unwrap_or("").trim_end_matches('.');
+    let local = matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]");
+    let ok = !host.is_empty()
+        && matches!(u.path(), "" | "/")
+        && u.username().is_empty()
         && u.password().is_none()
         && u.query().is_none()
-        && u.fragment().is_none();
-    if !clean || (u.scheme() != "https" && !(u.scheme() == "http" && local)) {
-        return Err(mk(400, "flags.invalid", "origin must be https (or loopback http)".into()));
+        && u.fragment().is_none()
+        && (u.scheme() == "https" || (u.scheme() == "http" && local));
+    if !ok {
+        return Err(mk(400, "flags.invalid", "origin must be bare https (or loopback http)"));
     }
-    let te = |e: &dyn fmt::Display| mk(0, "flags.transport", redact(&e.to_string(), "", bearer));
-    let sp = cmux_build_space::headers().map_err(|e| te(&e))?;
-    let b = cmux_egress::client_builder("cmux_cloud_api::me_flags").default_headers(sp);
-    let http = b
+    cmux_egress::allow_named(base);
+    let te = |s: String| mk(0, "flags.transport", &redact(&s, "", bearer));
+    let sp = cmux_build_space::headers().map_err(|e| te(e.to_string()))?;
+    let http = cmux_egress::client_builder("cmux_cloud_api::me_flags")
+        .default_headers(sp)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|e| te(&e))?;
+        .map_err(|e| te(e.to_string()))?;
     let mut req = http
         .request(m, format!("{base}/v1/me/flags"))
         .bearer_auth(bearer)
@@ -132,16 +128,15 @@ async fn send(
     if let Some(p) = body {
         req = req.json(&p);
     }
-    let res = req.send().await.map_err(|e| te(&e))?;
-    let mut res = res;
+    let mut res = req.send().await.map_err(|e| te(e.to_string()))?;
     let status = res.status().as_u16();
-    if res.content_length().is_some_and(|n| n > 256 * 1024) {
-        return Err(te(&"response too large"));
+    if res.content_length().is_some_and(|n| n > MAX_BODY as u64) {
+        return Err(te("response too large".into()));
     }
     let mut bytes = Vec::new();
-    while let Some(c) = res.chunk().await.map_err(|e| te(&e))? {
-        if bytes.len() + c.len() > 256 * 1024 {
-            return Err(te(&"response too large"));
+    while let Some(c) = res.chunk().await.map_err(|e| te(e.to_string()))? {
+        if bytes.len() + c.len() > MAX_BODY {
+            return Err(te("response too large".into()));
         }
         bytes.extend_from_slice(&c);
     }
@@ -151,5 +146,5 @@ async fn send(
     }
     serde_json::from_str::<MeFlagsResponse>(&text)
         .map(MeFlagsResponse::normalized)
-        .map_err(|e| te(&e))
+        .map_err(|e| te(e.to_string()))
 }
