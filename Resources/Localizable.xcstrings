@@ -470047,6 +470047,126 @@
         }
       }
     },
+    "update.popover.nextEditionNotice": {
+      "comment": "Update prompt, only when the classic app (0.x) is offered cmux NEXT (1.0 or later).",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سيؤدي هذا إلى تثبيت cmux NEXT. قد تفتح علامات التبويب الجديدة وكيلًا. لفتح سطر الأوامر، اختر «الطرفيات» في «الإعدادات» ← «عام». قد تتغير الاختصارات والسمات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovim se instalira cmux NEXT. Nove kartice mogu otvoriti agenta. Za komandnu ljusku odaberite Terminali u Postavke → Općenito. Prečice i teme se mogu promijeniti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette installerer cmux NEXT. Nye faner kan åbne en agent. Vælg Terminaler under Indstillinger → Generelt for at åbne en shell. Genveje og temaer kan ændre sig."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Damit wird cmux NEXT installiert. Neue Tabs können einen Agenten öffnen. Für eine Shell wähle „Terminals“ unter „Einstellungen“ → „Allgemein“. Kurzbefehle und Designs können sich ändern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This installs cmux NEXT. New tabs may open an agent. For a shell, choose Terminals in Settings → General. Shortcuts and themes may change."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esto instala cmux NEXT. Las pestañas nuevas pueden abrir un agente. Para abrir un shell, elige Terminales en Ajustes → General. Los atajos y los temas pueden cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette mise à jour installe cmux NEXT. Les nouveaux onglets peuvent ouvrir un agent. Pour ouvrir un shell, choisissez Terminaux dans Réglages → Général. Les raccourcis et les thèmes peuvent changer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo aggiornamento installa cmux NEXT. Le nuove schede possono aprire un agente. Per aprire una shell, scegli Terminali in Impostazioni → Generali. Le scorciatoie e i temi potrebbero cambiare."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアップデートで cmux NEXT がインストールされます。新しいタブでエージェントが開く場合があります。シェルを開くには「設定」→「一般」で「ターミナル」を選択してください。ショートカットやテーマも変わる場合があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 업데이트는 cmux NEXT를 설치합니다. 새 탭에서 에이전트가 열릴 수 있습니다. 셸을 열려면 설정 → 일반에서 터미널을 선택하세요. 단축키와 테마가 변경될 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette installerer cmux NEXT. Nye faner kan åpne en agent. Velg Terminaler under Innstillinger → Generelt for å åpne et skall. Snarveier og temaer kan endres."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta aktualizacja instaluje cmux NEXT. Nowe karty mogą otwierać agenta. Aby otwierać powłokę, wybierz Terminale w Ustawienia → Ogólne. Skróty i motywy mogą się zmienić."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isto instala o cmux NEXT. Novas abas podem abrir um agente. Para abrir um shell, escolha Terminais em Ajustes → Geral. Os atalhos e temas podem mudar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Будет установлен cmux NEXT. В новых вкладках может открываться агент. Чтобы открывать оболочку, выберите «Терминалы» в разделе «Настройки» → «Основные». Сочетания клавиш и темы могут измениться."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การอัปเดตนี้จะติดตั้ง cmux NEXT แท็บใหม่อาจเปิดเอเจนต์ หากต้องการเปิดเชลล์ ให้เลือกเทอร์มินัลในการตั้งค่า → ทั่วไป ปุ่มลัดและธีมอาจเปลี่ยนไป"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu güncelleme cmux NEXT'i yükler. Yeni sekmeler bir aracı açabilir. Kabuk açmak için Ayarlar → Genel bölümünde Terminaller seçeneğini seçin. Kısayollar ve temalar değişebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Буде встановлено cmux NEXT. У нових вкладках може відкриватися агент. Щоб відкривати оболонку, виберіть «Термінали» в розділі «Параметри» → «Загальні». Сполучення клавіш і теми можуть змінитися."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此更新将安装 cmux NEXT。新标签页可能会打开智能体。若要打开 Shell，请在“设置”→“通用”中选择“终端”。快捷键和主题可能会更改。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此更新將安裝 cmux NEXT。新分頁可能會開啟代理程式。若要開啟 Shell，請在「設定」→「一般」中選擇「終端機」。快速鍵和主題可能會變更。"
+          }
+        }
+      }
+    },
     "update.popover.updateAvailable": {
       "extractionState": "manual",
       "localizations": {

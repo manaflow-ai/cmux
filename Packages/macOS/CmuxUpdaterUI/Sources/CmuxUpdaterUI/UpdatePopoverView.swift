@@ -114,6 +114,21 @@ private struct UpdateMetadataView: View {
     }
 }
 
+/// Before classic installs cmux NEXT, say what changes: new tabs, shortcuts and themes.
+private struct NextEditionNoticeView: View {
+    let item: SUAppcastItem
+
+    var body: some View {
+        if let notice = EditionPreference.nextEditionNotice(offered: item.displayVersionString) {
+            Text(notice)
+                .cmuxFont(size: 11)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("UpdateNextEditionNotice")
+        }
+    }
+}
+
 private struct UpdateReleaseNotesLink: View {
     let notes: UpdateState.ReleaseNotes
 
@@ -153,6 +168,7 @@ private struct DetectedBackgroundUpdateView: View {
                         .cmuxFont(size: 13, weight: .semibold)
 
                     UpdateMetadataView(item: item, labelWidth: labelWidth)
+                    NextEditionNoticeView(item: item)
                 }
 
                 HStack(spacing: 8) {
@@ -297,6 +313,7 @@ private struct UpdateAvailableView: View {
                         .cmuxFont(size: 13, weight: .semibold)
 
                     UpdateMetadataView(item: update.appcastItem, labelWidth: labelWidth)
+                    NextEditionNoticeView(item: update.appcastItem)
                 }
 
                 HStack(spacing: 8) {
