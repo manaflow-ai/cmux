@@ -50,7 +50,7 @@ test("the sidebar draws each section's header above its categories", async () =>
   expect(shown).toEqual([
     { header: "Personal", links: ["general", "accounts", "privacy", "devices", "mobile"] },
     { header: "Look and Feel", links: ["appearance", "sidebar", "tabs", "chat"] },
-    { header: "Tools", links: ["terminal", "editor", "browser"] },
+    { header: "Tools", links: ["terminal", "editor", "browser", "extensions"] },
     { header: "AI & Cloud", links: ["agents", "chief", "models", "cloud", "projects", "computerUse"] },
     { header: "System", links: ["notifications", "keyboard", "import", "developer", "updates"] },
   ]);

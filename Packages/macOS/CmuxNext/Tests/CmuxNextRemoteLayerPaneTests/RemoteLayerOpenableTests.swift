@@ -173,11 +173,11 @@ struct RemoteLayerOpenableTests {
             let card = RemoteLayerControlMethodsTests.Card(panes, answer: answer)
             let opens = Opens()
             let router = Self.router(panes, app: try Self.appBundle(sample: false), opens: opens, folder: folder)
-            let result = await router.handle(ControlRequest(id: "1", method: "remoteLayer.open", params: ["helper": "Notes"]))
+            let result = await router.handle(ControlRequest(id: "1", method: "remoteLayer.open", params: ["helper": "Kit"]))
             #expect(card.shown.count == 1)
             if opened {
                 guard case .success = result else { Issue.record("an added folder helper did not open"); return }
-                #expect(opens.sources == [.launch(path: folder.appending(path: "Notes.app/Contents/MacOS/Notes").path, arguments: [])])
+                #expect(opens.sources == [.launch(path: folder.appending(path: "Kit/kit-helper").path, arguments: [])])
             } else {
                 guard case .failure = result else { Issue.record("a declined folder helper opened"); return }
                 #expect(opens.sources.isEmpty)

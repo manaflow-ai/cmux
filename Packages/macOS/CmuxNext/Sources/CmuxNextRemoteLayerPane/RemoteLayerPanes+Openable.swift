@@ -63,7 +63,11 @@ extension RemoteLayerPanes {
 
     private nonisolated static func executable(at url: URL, files: FileManager) -> String? {
         if url.pathExtension == "app" {
-            guard let path = Bundle(url: url)?.executableURL?.path else { return nil }
+            // Read from its Info.plist each time (not Bundle's cache, which keeps a replaced app's old answer).
+            let plist = url.appending(path: "Contents/Info.plist")
+            guard let info = NSDictionary(contentsOf: plist), let name = info["CFBundleExecutable"] as? String,
+                  !name.isEmpty, !name.contains("/") else { return nil }
+            let path = url.appending(path: "Contents/MacOS/\(name)").path
             return files.isExecutableFile(atPath: path) ? path : nil
         }
         var isDirectory: ObjCBool = false
