@@ -129,7 +129,7 @@ class Wrapper(unittest.TestCase):
             (bin_dir / "uname").write_text(f"#!/bin/sh\necho {uname}\n")
             (bin_dir / "uname").chmod(0o755)
         env = {k: v for k, v in os.environ.items() if k not in ("CMUX_BROWSER_TESTS", "GITHUB_ACTIONS")}
-        env.update(PATH=f"{bin_dir}:{os.environ['PATH']}", CMUX_WEB_TEST_FILE_TIMEOUT=file_timeout, CMUX_WEB_TEST_JOBS="4",
+        env.update(PATH=f"{bin_dir}:{os.environ['PATH']}", CMUX_WEB_TEST_FILE_TIMEOUT=file_timeout, CMUX_WEB_TEST_JOBS="4",  # short knob: default 10s (or 2s stub timeout test) against FAKE_BUN, never bounds a real call
                    FAKE_BUN_INSTALL_STATUS=str(install_status), TMPDIR=str(temp), **(extra_env or {}))
         args = ["bash", str(WRAPPER)] + ([base_ref] if base_ref else [])
         done = subprocess.run(args, cwd=repo / "webviews", env=env, capture_output=True, text=True, timeout=60)

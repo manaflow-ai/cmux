@@ -2518,7 +2518,7 @@ class PortableTimeout(unittest.TestCase):
     IMPLS = ("", "perl")  # "": GNU timeout where the host has one (the watchdog where it has none)
 
     def run_timeout(self, impl: str, *args: str) -> tuple[subprocess.CompletedProcess, float]:
-        env = {**os.environ, "CI_TIMEOUT_IMPL": impl}
+        env = {**os.environ, "CI_TIMEOUT_IMPL": impl}  # short knob: impl selector ("" or "perl"), not a duration
         started = time.monotonic()
         result = subprocess.run(["bash", str(TIMEOUT_SCRIPT), *args], env=env, capture_output=True, text=True,
                                 timeout=60)

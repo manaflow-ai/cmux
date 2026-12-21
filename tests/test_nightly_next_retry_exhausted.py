@@ -307,7 +307,7 @@ exit 1""",
                 (root / name).chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="0", SHA=SHA, RUN_ID="7",
                        RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS="",
-                       RETRY_GH_WAIT_SECONDS=str(cap), RESET=reset, MOVE=str(move))
+                       RETRY_GH_WAIT_SECONDS=str(cap), RESET=reset, MOVE=str(move))  # short knob: fake clock advances on sleep; tests retry reserve window arithmetic, never bounds a real call
             result = subprocess.run(["bash", str(RETRY)], env=env, cwd=root, capture_output=True,
                                     text=True, stdin=subprocess.DEVNULL, timeout=20)
             self.assertEqual((root / "probes").read_text(), (root / "dispatches").read_text())

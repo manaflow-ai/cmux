@@ -554,6 +554,7 @@ class PerFileRunner(unittest.TestCase):
         result, _, calls = self.run_runner(
             files,
             extra_env={"CMUX_WEB_TEST_RETRIES": "60", "CMUX_WEB_TEST_FILE_TIMEOUT": "250",
+                       # short knob: tests retry deadline exhaustion (0 = already elapsed) against stubbed bun runner
                        "CMUX_WEB_TEST_RETRY_DEADLINE": "0"},
         )
         output = result.stdout + result.stderr

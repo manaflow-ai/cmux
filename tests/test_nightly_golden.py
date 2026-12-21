@@ -405,6 +405,7 @@ class GoldenRefWithoutCoreCallsTest(unittest.TestCase):
         # The local bare remote stands in for https://github.com/o/r.git.
         self.mod._remote_url = lambda repo: str(remote)
         self.env = {"PATH": f"{bin_dir}:{golden.os.environ.get('PATH', '')}", "GH_TOKEN": "tok",
+                    # short knob: 0 skips rate-limit sleep against stubbed gh (own_sleep also mocks time.sleep)
                     "GH_STUB_LOG": str(self.gh_log), "NIGHTLY_GOLDEN_RATE_WAIT_SECONDS": "0"}
 
     def test_the_ref_moves_while_every_rest_call_is_held_for_nightly(self):
@@ -440,6 +441,7 @@ class InfraFaultTitleTest(unittest.TestCase):
         import io
         out = io.StringIO()
         with mock.patch.object(golden, "run_bounded", side_effect=runs), mock.patch.dict(
+                # short knob: 0 skips rate-limit sleep with run_bounded and time.sleep mocked
                 golden.os.environ, {"NIGHTLY_GOLDEN_RATE_WAIT_SECONDS": "0"}), own_sleep(golden), \
                 mock.patch("sys.stdout", out), mock.patch("sys.stderr"):
             code = fn()

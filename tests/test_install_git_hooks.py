@@ -280,6 +280,7 @@ class InstallGitHooksTests(unittest.TestCase):
         installed.mkdir()
         with (installed / "install.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            # short knob: tests lock contention timeout while this test intentionally holds flock(LOCK_EX) on install.lock
             self.env["CMUX_HOOKS_INSTALL_LOCK_WAIT_SECONDS"] = "0.1"
             result = subprocess.run(["bash", INSTALLER, "--registry-only"], cwd=self.repo, env=self.env,
                                     text=True, capture_output=True, timeout=10)
@@ -2332,6 +2333,7 @@ mkdir -p node_modules/.bin
 
     def test_pre_push_queue_never_refuses_a_push_it_cannot_seat(self):
         # Past the wait budget the hook checks anyway: a stuck holder must not stop every push on the Mac.
+        # short knob: 0 skips the pre-push queue wait so the test exercises immediate fallback past a busy slot
         times, output = self.queued_hooks(2, CMUX_PREPUSH_SLOTS="1", CMUX_PREPUSH_QUEUE_WAIT_SECONDS="0")
         self.assertEqual(len(times), 2)
         self.assertTrue(all("pre-push: passed" in text for text in output), output)
