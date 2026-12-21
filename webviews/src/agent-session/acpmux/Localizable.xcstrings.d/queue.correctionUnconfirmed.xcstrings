@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "queue.correctionUnconfirmed" : {
+      "comment" : "Agent pane notice after reconnect when the harness may have already acted on a correction.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ربما تم تنفيذ تصحيحك. تحقق من النتيجة قبل إرساله مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vaša ispravka je možda izvršena. Provjerite rezultat prije ponovnog slanja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Din rettelse kan være blevet udført. Tjek resultatet, før du sender den igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Korrektur wurde möglicherweise umgesetzt. Prüfe das Ergebnis, bevor du sie erneut sendest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your correction may have run. Check the result before sending it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Es posible que ya se haya aplicado tu corrección. Comprueba el resultado antes de volver a enviarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Votre correction a peut-être été appliquée. Vérifiez le résultat avant de la renvoyer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La correzione potrebbe essere già stata applicata. Controlla il risultato prima di inviarla di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "修正がすでに反映されている可能性があります。再送する前に結果を確認してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ការកែតម្រូវរបស់អ្នកអាចត្រូវបានអនុវត្តរួចហើយ។ សូមពិនិត្យលទ្ធផលមុនពេលផ្ញើម្ដងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "수정 사항이 이미 적용되었을 수 있습니다. 다시 보내기 전에 결과를 확인하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Rettelsen din kan ha blitt utført. Sjekk resultatet før du sender den på nytt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Twoja poprawka mogła już zostać zastosowana. Sprawdź wynik przed ponownym wysłaniem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sua correção pode ter sido aplicada. Confira o resultado antes de enviá-la novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Возможно, ваша правка уже применена. Проверьте результат перед повторной отправкой."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "การแก้ไขของคุณอาจมีผลแล้ว โปรดตรวจสอบผลลัพธ์ก่อนส่งอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Düzeltmeniz uygulanmış olabilir. Tekrar göndermeden önce sonucu kontrol edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Можливо, ваше виправлення вже застосовано. Перевірте результат перед повторним надсиланням."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Có thể nội dung chỉnh sửa của bạn đã được áp dụng. Hãy kiểm tra kết quả trước khi gửi lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "你的更正可能已生效。请先检查结果，再决定是否重新发送。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "你的更正可能已生效。請先檢查結果，再決定是否重新傳送。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

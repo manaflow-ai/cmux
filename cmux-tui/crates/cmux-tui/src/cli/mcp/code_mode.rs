@@ -113,16 +113,10 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
         "name": EXEC,
         "title": "Run a cmux script",
         "description": format!(
-            "Run JavaScript that calls cmux tools and return its result. \
-             This chat runs in cmux (workspace: \"current\" is this chat's cmux workspace; \
-             pane: \"current\" is this chat's pane).{cu_note} \
-             Write an async function body using `await cmux.<tool>({{...}})` and `return` a JSON value. \
-             No file system, network, or timers; `console.log` comes back in `logs`. \
-             cmux's own list tools return `{{items: [...]}}` and mutating tools return `{{value: {{...}}}}`; \
-             folded servers (`acpmux_*`, `cu_*`, `sessions_*`, `subsessions_*`, etc.) return their own shapes. \
-             Discover tools and schemas with `await cmux.docs(\"query\")` (returns `{{tools: [{{name, description, inputSchema}}], more: [names]}}`; exact name matches first). \
-             `app_*` tools invoke app menu actions. \
-             A failed call throws an Error with `error.cmux` (error, state, idempotency_key); a failed script reports calls that already ran. \
+            "Run an async JS body calling `await cmux.<tool>({{...}})` and returning JSON (no fs, net, or timers; `console.log` returns in `logs`).{cu_note} \
+             Discover schemas via `await cmux.docs(\"query\")`. \
+             List tools return `{{items: [...]}}`, mutating tools return `{{value: {{...}}}}`; folded servers (`acpmux_*`, `cu_*`, etc.) return their own shapes. \
+             `app_*` runs app actions; failures throw `error.cmux` (error, state, idempotency_key). \
              Families: {families}."
         ),
         "inputSchema": {
