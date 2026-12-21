@@ -11,8 +11,8 @@ use crate::machine_io::{self, Op, Route, RouteChoice};
 use crate::{
     Auth, CLOUD_BACKEND_REQUEST_HEADER, CLOUD_BACKEND_RESOLVED_HEADER, CLOUD_COHORT_REASON_HEADER,
     CloudBackendDiagnostics, Request, answer_line, answer_line_with_diagnostics,
-    effective_cloud_backend, is_cloud_vm_call, is_production_api_origin, parse_cloud_backend,
-    perform_with_diagnostics,
+    effective_cloud_backend, effective_cloud_backend_with_gate, is_cloud_vm_call,
+    is_production_api_origin, parse_cloud_backend, perform_with_diagnostics,
 };
 
 #[derive(Debug, Clone)]
@@ -274,12 +274,18 @@ fn machine_io_isolates_429_cooldowns_and_headers_across_backends() {
 fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
     for prod in [
         "https://cmux.com",
+        "https://cmux.com.",
+        "https://cmux.com..",
         "https://api.cmux.com",
+        "https://api.cmux.com.",
         "https://vm.cmux.com",
         "https://cloud-api.cmux.dev",
+        "https://cloud-api.cmux.dev.",
         "https://api.cmux.dev",
         "https://vm.cmux.dev",
+        "https://vm.cmux.dev.",
         "https://platform.cmux.dev",
+        "https://platform.cmux.dev.",
         "not-a-url",
     ] {
         assert!(is_production_api_origin(prod), "{prod} must be treated as production");
@@ -297,6 +303,12 @@ fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
         assert!(!is_production_api_origin(dev), "{dev} should allow Debug dev override");
         assert_eq!(effective_cloud_backend(Some("v3"), dev, "machine.io"), Some("v3"));
         assert_eq!(effective_cloud_backend(Some("v3"), dev, "vm.scp_endpoint"), Some("v3"));
+        // Release / Nightly build gate (allow_debug_override = false) fails closed even on dev/staging origins.
+        assert_eq!(effective_cloud_backend_with_gate(Some("v3"), dev, "machine.io", false), None);
+        assert_eq!(
+            effective_cloud_backend_with_gate(Some("v3"), dev, "vm.scp_endpoint", false),
+            None
+        );
         for non_vm in ["owner.handoffs", "owner.account", "artifacts.read", "previews.refresh"] {
             assert!(!is_cloud_vm_call(non_vm));
             assert_eq!(effective_cloud_backend(Some("v3"), dev, non_vm), None);

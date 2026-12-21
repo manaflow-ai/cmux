@@ -138,33 +138,45 @@ pub fn parse_cloud_backend(raw: Option<&str>) -> Option<&'static str> {
     }
 }
 
-/// Whether `api` targets a production cmux origin (or fails to parse).
+/// Whether `api` targets a production cmux origin (including trailing-dot FQDNs) or fails to parse.
 pub fn is_production_api_origin(raw: &str) -> bool {
-    let Some(host) = reqwest::Url::parse(raw.trim())
+    let Some(raw_host) = reqwest::Url::parse(raw.trim())
         .ok()
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
     else {
         return true;
     };
-    host == "cmux.com"
+    let host = raw_host.trim_end_matches('.');
+    host.is_empty()
+        || host == "cmux.com"
         || host.ends_with(".cmux.com")
         || matches!(
-            host.as_str(),
+            host,
             "cloud-api.cmux.dev" | "api.cmux.dev" | "vm.cmux.dev" | "platform.cmux.dev"
         )
 }
 
-/// Whether `call` is a Cloud VM/machine API call eligible for a Debug backend override.
 pub fn is_cloud_vm_call(call: &str) -> bool {
     call.starts_with("machine.") || call.starts_with("vm.")
 }
 
-/// Effective Debug Cloud backend override (`"v1"` or `"v3"`), failing closed for production origins,
-/// non-VM calls, or unrecognized tokens.
-pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Option<&'static str> {
-    (is_cloud_vm_call(call) && !is_production_api_origin(api))
+pub fn allows_debug_cloud_backend_override() -> bool {
+    cfg!(debug_assertions) || matches!(cmux_build_space::process(), Ok(Some(_)))
+}
+
+pub fn effective_cloud_backend_with_gate(
+    raw: Option<&str>,
+    api: &str,
+    call: &str,
+    allow_debug_override: bool,
+) -> Option<&'static str> {
+    (allow_debug_override && is_cloud_vm_call(call) && !is_production_api_origin(api))
         .then(|| parse_cloud_backend(raw))
         .flatten()
+}
+
+pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Option<&'static str> {
+    effective_cloud_backend_with_gate(raw, api, call, allows_debug_cloud_backend_override())
 }
 
 pub(crate) fn diagnostics_from_headers(

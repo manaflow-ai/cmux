@@ -29,9 +29,8 @@ public struct CloudBackendDiagnosticSnapshot: Sendable, Equatable {
     public init(resolvedBackend: CloudBackendSelection, cohortReason: String? = nil,
                 requestedBackend: CloudBackendSelection? = nil, observedAt: Date = Date(),
                 route: String = "", statusCode: Int = 200) {
-        self.resolvedBackend = resolvedBackend; self.cohortReason = cohortReason
-        self.requestedBackend = requestedBackend; self.observedAt = observedAt
-        self.route = route; self.statusCode = statusCode
+        self.resolvedBackend = resolvedBackend; self.cohortReason = cohortReason; self.requestedBackend = requestedBackend
+        self.observedAt = observedAt; self.route = route; self.statusCode = statusCode
     }
 }
 
@@ -55,30 +54,19 @@ public actor CloudBackendDiagnosticState {
                        requestedBackend: CloudBackendSelection? = nil, route: String = "",
                        statusCode: Int = 200, observedAt: Date = Date()) -> CloudBackendDiagnosticSnapshot? {
         guard let resolved = CloudBackendSelection.parse(rawBackend) else { return nil }
-        let trimmedReason = rawReason?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let snapshot = CloudBackendDiagnosticSnapshot(
-            resolvedBackend: resolved, cohortReason: trimmedReason?.isEmpty == false ? trimmedReason : nil,
-            requestedBackend: requestedBackend, observedAt: observedAt, route: route, statusCode: statusCode
-        )
-        latest = snapshot
-        return snapshot
+        let trimmed = rawReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snapshot = CloudBackendDiagnosticSnapshot(resolvedBackend: resolved, cohortReason: trimmed?.isEmpty == false ? trimmed : nil,
+                                                      requestedBackend: requestedBackend, observedAt: observedAt, route: route, statusCode: statusCode)
+        latest = snapshot; return snapshot
     }
 
     public func reset() { latest = nil }
 }
 
 extension CloudConfiguration {
-    /// Preview ingress comes from the selected backend's client-config.
-    public func platformPreviewAPIBaseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
-        runtimeSelection?.platformOrigin
-    }
+    public func platformPreviewAPIBaseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? { runtimeSelection?.platformOrigin }
+    public func artifactsAPIBaseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? { runtimeSelection?.platformOrigin }
 
-    /// Artifact requests use the selected backend's platform origin.
-    public func artifactsAPIBaseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
-        runtimeSelection?.platformOrigin
-    }
-
-    /// Debug-only Cloud VM backend override (`CMUX_CLOUD_BACKEND`). Release and production-auth builds fail closed to `nil`.
     public func cloudBackendOverride(environment: [String: String] = ProcessInfo.processInfo.environment) -> CloudBackendSelection? {
         #if DEBUG
         return Self.resolvedCloudBackendOverride(environment: environment, isDebugBuild: isDebugBuild, isProductionAuth: isProductionAuth)
@@ -87,15 +75,12 @@ extension CloudConfiguration {
         #endif
     }
 
-    /// Pure resolver for `CMUX_CLOUD_BACKEND`; fails closed to `nil` outside Debug non-production builds.
     public static func resolvedCloudBackendOverride(environment: [String: String], isDebugBuild: Bool,
                                                     isProductionAuth: Bool) -> CloudBackendSelection? {
         guard isDebugBuild, !isProductionAuth else { return nil }
         return CloudBackendSelection.parse(environment[CloudBackendSelection.backendEnvVar])
     }
 
-    /// Debug-only Cloud VM client base URL (`CMUX_CLOUD_VM_BRIDGE_BASE_URL`), scoped strictly to Cloud VM calls.
-    /// Release and production-auth builds always fail closed to ``ownerAPIBaseURL(environment:)``.
     public func cloudVMClientBaseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         let fallback = ownerAPIBaseURL(environment: environment)
         #if DEBUG
@@ -106,24 +91,18 @@ extension CloudConfiguration {
         #endif
     }
 
-    /// Pure resolver for `CMUX_CLOUD_VM_BRIDGE_BASE_URL`: bare `https://` or loopback `http://` origin only,
-    /// rejecting path, userinfo, query, fragment, and ASCII control characters; fails closed to `fallback`.
     public static func resolvedCloudVMClientBaseURL(environment: [String: String], isDebugBuild: Bool,
                                                     isProductionAuth: Bool, fallback: URL) -> URL {
-        guard isDebugBuild, !isProductionAuth else { return fallback }
-        guard let rawValue = environment[CloudBackendSelection.vmBridgeBaseURLEnvVar],
-              !rawValue.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
-            return fallback
-        }
+        guard isDebugBuild, !isProductionAuth,
+              let rawValue = environment[CloudBackendSelection.vmBridgeBaseURLEnvVar],
+              !rawValue.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return fallback }
         var raw = rawValue.trimmingCharacters(in: .whitespaces)
         while raw.hasSuffix("/") { raw.removeLast() }
         guard !raw.isEmpty, let url = URL(string: raw),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.user == nil, components.password == nil, components.path.isEmpty,
               components.query == nil, components.fragment == nil,
-              let scheme = components.scheme?.lowercased(), let host = components.host?.lowercased(), !host.isEmpty else {
-            return fallback
-        }
+              let scheme = components.scheme?.lowercased(), let host = components.host?.lowercased(), !host.isEmpty else { return fallback }
         let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
         return (scheme == "https" || (scheme == "http" && isLoopback)) ? url : fallback
     }

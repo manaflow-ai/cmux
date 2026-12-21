@@ -388,12 +388,12 @@ mod calls {
                 Ok(reply)
             }
             Ok(body) => match diagnostics {
-                Some(diagnostics) => Ok(json!({
+                Some(diagnostics) if request.cloud_backend.is_some() => Ok(json!({
                     "__cmux_cloud_api_envelope": true,
                     "value": body,
                     "cloud_backend_diagnostics": diagnostics,
                 })),
-                None => Ok(body),
+                _ => Ok(body),
             },
             Err(failure) => {
                 Err(refusal_with_diagnostics(operation, request, &failure, diagnostics.as_ref()))
