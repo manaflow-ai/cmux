@@ -1,6 +1,8 @@
 // The composer's controls row never cuts a label (Leo 2026-10-14: "Claude Opus …", "Medi…" in the
-// footer). The model and its effort are one button, "Opus 5.5  Medium" (Leo 2026-10-20), with no
-// effort chip and no speed button beside it: Fast mode is a row of that button's menu. A narrower
+// footer). The model button names the model and the effort chip right after it names the level,
+// neither with a chevron (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers; Leo
+// 2026-10-20 had one "Opus 5.5  Medium" button), and no speed button sits beside them: Fast mode is
+// a row of the model's menu. A narrower
 // composer swaps whole units, never letters, and shortens labels before it drops a control
 // (cg-ui-coord 2026-10-15: "collapse faster and keep more visible"). At every width, in either
 // look: +, the model button with its effort, the access glyph, Send (with a draft typed) and the
@@ -102,7 +104,7 @@ await requireBrowserLane("composer-row-steps.test.ts", async () => {
         plus: control(PLUS_PICKER),
         model: control(MODEL_PICKER),
         access: control(".acpmux-access-trigger"),
-        // Gone since Leo 2026-10-20 (one model button, Fast mode in its menu): must stay absent.
+        // The level's own chip after the model (Aziz, 2026-12-15).
         effortChip: control(".acpmux-effort .acpmux-picker-button"),
         bolt: control(".acpmux-fast"),
         mic: control(".acpmux-mic"),
@@ -117,12 +119,15 @@ await requireBrowserLane("composer-row-steps.test.ts", async () => {
    *  does. Since #24938 took the harness label out of it, the row holds only the mode, the model
    *  button (its provider's logo before the name, cmux#38053) and the context ring, so it keeps
    *  every whole label down to a 300 px pane (a 264 px composer); at 280 px the logo's width makes
-   *  the effort take its short name, the fonts deciding it. Below that the row runs out, which
+   *  the effort take its short name, the fonts deciding it. The effort chip after the model (Aziz,
+   *  2026-12-15: match the iPhone composer's model and effort pickers) draws its label 9 px from the
+   *  model's, where the one button drew it 4 px on, so this stage's row steps it near a 408 px pane:
+   *  420 px is the nearest width checked above that. Below that the row runs out, which
    *  test/composer-model-quiet.test.ts measures (204 and 164 px composers shorten whole units);
    *  every width here checks that nothing is cut, ellipsized or overlapping while the row still has
    *  room. */
   const QUIET: Record<number, Expected> = Object.fromEntries(
-    [760, 520, 500, 460, 440, 400, 300].map((width) => [
+    [760, 520, 500, 460, 440, 420, 300].map((width) => [
       width,
       { model: "Opus 5.5", effort: "Medium", access: "Auto", mic: true },
     ]),
@@ -220,13 +225,17 @@ await requireBrowserLane("composer-row-steps.test.ts", async () => {
       }
       for (const name of ["plus", "model", "access", "send"])
         if (!controls[name]) problems.push(`no ${name} in the row`);
-      const effort = controls.model?.detail.join(" ") ?? "";
-      if (effort !== expected.effort)
-        problems.push(`the model button's effort reads "${effort}", not "${expected.effort}"`);
-      const model = controls.model?.labels.filter((label) => !controls.model!.detail.includes(label)).join(" ") ?? "";
+      const effort = controls.effortChip?.labels.join(" ") ?? "";
+      if (effort !== expected.effort) problems.push(`the effort chip reads "${effort}", not "${expected.effort}"`);
+      const model = controls.model?.labels.join(" ") ?? "";
       if (model !== expected.model) problems.push(`the model button reads "${model}", not "${expected.model}"`);
-      // The effort follows the model's name inside the one button, never a control of its own.
-      if (controls.effortChip) problems.push("an effort chip of its own is in the row");
+      // The level is the effort chip's alone: the model button names none.
+      if (controls.model?.detail.length)
+        problems.push(`the model button names a level: ${controls.model.detail.join(" ")}`);
+      if (!controls.effortChip) problems.push("no effort chip in the row");
+      if (controls.effortChip?.chevron) problems.push("the effort chip draws a chevron");
+      if (controls.model && controls.effortChip && controls.effortChip.rect.left < controls.model.rect.left)
+        problems.push("the effort chip is not after the model");
       if (!expected.model && !/Opus 5\.5/.test(controls.model?.title ?? ""))
         problems.push(`the model's mark has no tooltip naming it: "${controls.model?.title}"`);
       const access = controls.access?.labels.join(" ") ?? "";
@@ -245,7 +254,10 @@ await requireBrowserLane("composer-row-steps.test.ts", async () => {
           const [b, rb] = [shown[j]![0], shown[j]![1].rect];
           const x = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
           const y = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
-          if (x > 0.5 && y > 0.5) problems.push(`${a} overlaps ${b} by ${x.toFixed(1)} px`);
+          // The effort chip tucks its leading pill padding under the model's (composerLocation.css, the
+          // neighbouring-chips rule), its label still 9 px from the model's: the pills may share 8 px.
+          const tuck = [a, b].includes("model") && [a, b].includes("effortChip") ? 8 : 0;
+          if (x > 0.5 + tuck && y > 0.5) problems.push(`${a} overlaps ${b} by ${x.toFixed(1)} px`);
         }
       expect(problems).toEqual([]);
     });

@@ -314,3 +314,29 @@ fn the_cli_shows_history_undoes_and_locks() {
     let mut home = Conn::open(&server.socket);
     assert_eq!(get(&mut home, &id)["rev"], unlocked["rev"]);
 }
+
+#[test]
+fn profile_harness_edits_clear_stale_options_and_undo_restores_exact_engine() {
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-engine-change");
+    let mut home = Conn::open(&server.socket);
+    let made = ok(&v2(
+        &mut home,
+        "chief.profile.create",
+        json!({"display_name":"Review","role":"Research","harness":"antigravity","model":"gemini-4-neon","effort":"medium"}),
+        Some("qa-create"),
+    ));
+    let id = made["value"]["id"].as_str().unwrap().to_owned();
+    let mut edit = |key: &str, mut fields: Value| {
+        fields["chief"] = json!(id);
+        ok(&v2(&mut home, "chief.profile.update", fields, Some(key)))["value"]["engine"].clone()
+    };
+    let initial = json!({"harness":"antigravity","model":"gemini-4-neon","effort":"medium"});
+    assert_eq!(edit("qa-same", json!({"harness":"antigravity"})), initial);
+    assert_eq!(edit("qa-switch", json!({"harness":"claude"})), json!({"harness":"claude"}));
+    let explicit = json!({"harness":"pi","model":"shared","effort":"high"});
+    assert_eq!(edit("qa-explicit", explicit.clone()), explicit);
+    let other = json!({"harness":"opencode","model":"shared","effort":"high"});
+    assert_eq!(edit("qa-again", other.clone()), other);
+    let undo = ok(&v2(&mut home, "chief.profile.undo", json!({"chief":id}), Some("qa-undo")));
+    assert_eq!(undo["value"]["engine"], explicit, "{undo}");
+}

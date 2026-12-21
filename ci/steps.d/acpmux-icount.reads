@@ -226,6 +226,8 @@ cmux-tui/crates/cmux-pty/src/**
 cmux-tui/crates/cmux-rd-host/systemd/cmux-screen-host.service
 cmux-tui/crates/cmux-rd-proto/Cargo.toml
 cmux-tui/crates/cmux-rd-proto/src/**
+cmux-tui/crates/cmux-redact/Cargo.toml
+cmux-tui/crates/cmux-redact/src/**
 cmux-tui/crates/cmux-relay/Cargo.toml
 cmux-tui/crates/cmux-relay/src/**
 cmux-tui/crates/cmux-remote-protocol/Cargo.toml

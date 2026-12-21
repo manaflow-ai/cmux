@@ -38,7 +38,8 @@ env:
 jobs:
   shed:
     name: Shed queued runs on superseded heads
-    if: github.repository == 'manaflow-ai/cmux'
+    # Native-timer cutover switch: set repo variable CI_SHED_SUPERSEDED_RUNS_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.CI_SHED_SUPERSEDED_RUNS_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux') }}
     environment:
       name: ci-bot
       deployment: false

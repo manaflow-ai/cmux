@@ -202,7 +202,7 @@ pub struct Answer {
     pub cut: Vec<String>,
     pub cut_why: BTreeMap<String, String>,
     /// The relay position each surface's answered state reached (`relay`: `{surface: {epoch,
-    /// seq}}`): where a relay catch-up ([`super::relay`]) resumes. Empty from a Mac that does not
+    /// seq}}`): where a relay catch-up (`catch_up::relay`) resumes. Empty from a Mac that does not
     /// publish to the relay.
     pub relay_heads: BTreeMap<String, (u64, u64)>,
 }

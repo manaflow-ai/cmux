@@ -3,7 +3,7 @@
 // reply's prose, githubRefsStore.ts's Rust scan) and resolveBare (BareReferenceChip's chat evidence).
 import { beforeEach, expect, test } from "bun:test";
 import { githubReferences } from "../src/githubReferences";
-import { observeText, resetGithubRefs, resolveBare, setChatFolder } from "../src/githubRefsStore";
+import { inRepoRange, observeText, resetGithubRefs, resolveBare, setChatFolder } from "../src/githubRefsStore";
 
 const NONE = "-/-";
 const seen = (...repos: string[]) =>
@@ -65,4 +65,29 @@ test('"like this became cmux instead of cmuxterm-hq": only the chat\'s evidence 
     `#52509 ${pr("cmuxterm-hq", 52509)}`,
     `#52822 ${pr("cmuxterm-hq", 52822)}`,
   ]);
+});
+
+test("bare #1/#2 never inherit an earlier PR's repo across prose or huge magnitude drops", () => {
+  expect(drawn("scratch", "PR cmux#87149: Fix #1 and #2")).toEqual([["cmux#87149", pr("cmux", 87149)]]);
+  expect(drawn("scratch", "cmux#87149 (all 7 helpers: #2 cgroup-freeze, #3 home/exec)")).toEqual([
+    ["cmux#87149", pr("cmux", 87149)],
+  ]);
+  expect(drawn("scratch", "cmux#87149, #1, #2")).toEqual([["cmux#87149", pr("cmux", 87149)]]);
+  // Legitimate sibling lists keep linking.
+  expect(drawn("scratch", "cmux#78652, #78659, and #78660")).toEqual([
+    ["cmux#78652", pr("cmux", 78652)],
+    ["#78659", pr("cmux", 78659)],
+    ["#78660", pr("cmux", 78660)],
+  ]);
+});
+
+test("a brand-new chat in a large repo leaves bare #1/#2 as text once the repo's PR scale is known", () => {
+  observeText("earlier", "Merged manaflow-ai/cmux#87149");
+  expect(inRepoRange("manaflow-ai/cmux", 1)).toBe(false);
+  expect(inRepoRange("manaflow-ai/cmux", 2)).toBe(false);
+  expect(inRepoRange("manaflow-ai/cmux", 87150)).toBe(true);
+  setChatFolder("fresh", "manaflow-ai/cmux");
+  expect(drawn("fresh", "Option #1 and #2; #87150 is ready.")).toEqual([["#87150", pr("cmux", 87150)]]);
+  // Without a GitHub folder, bare #1/#2 stay plain text.
+  expect(drawn("no-folder", "Option #1 and #2")).toEqual([]);
 });

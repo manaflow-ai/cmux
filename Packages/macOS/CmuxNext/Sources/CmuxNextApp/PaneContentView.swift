@@ -29,8 +29,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var windowEntry = WindowEntryHandoff()
     var explicitBackingScale: CGFloat?
     private var tokenObservation: OwnedTask?
-    var onResize: (() -> Void)?
-    var onPaneHeaderHeightChange: (() -> Void)?
+    var onResize: (() -> Void)?, onPaneHeaderHeightChange: (() -> Void)?, projectedContentSize: (() -> CGSize?)?
     private var contentCornerRadius: CGFloat = 0
     var barPosition: TabBarPosition = .top { didSet { if barPosition != oldValue { updateBand(); toolbar?.refresh() } } }
     private var placementObservation: OwnedTask?
@@ -133,7 +132,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         let hostChanged = contentHost.frame != hostFrame
         if hostChanged { contentHost.frame = hostFrame; paintHold.placeKept() } // a kept outgoing view stays where it shows until the swap
         reportHeaderIfChanged() // after the host's frame: its leading edge is the list's width
-        if launchImageView != nil, !held, let shown = launchImageSizes.first, shown != .zero, !launchImageSizes.contains(where: { abs($0.width - contentHost.bounds.width) <= 2 && abs($0.height - contentHost.bounds.height) <= 2 }) {
+        if launchImageView != nil, !held, contentHost.bounds.width >= 1, contentHost.bounds.height >= 1, let shown = launchImageSizes.first, shown != .zero, !launchImageSizes.contains(where: { abs($0.width - contentHost.bounds.width) <= 2 && abs($0.height - contentHost.bounds.height) <= 2 }) {
             // A move cover owns the clear callback that reveals the page on its next frame. A resize drops old-size pixels, but
             // not a grow to the image's own size (±2 pt of pixel rounding): a restored chat's tools joining the tab row (Leo 10-24).
             clearLaunchImage(invokeCallback: launchImageInvokesResizeCallback)
@@ -300,8 +299,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
         contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } // TabSwitchMorph
         content = view // before `beginPaintHold` so synchronous `whenFirstPainted` sees `outgoing !== content` and retires `outgoing`
-        // Lay out a New Tab page synchronously inside the swap transaction so its native omnibar renders on frame 0.
-        if let agent = view as? AgentPaneView, agent.model.newTab != nil, agent.superview === contentHost { agent.needsLayout = true; agent.layoutSubtreeIfNeeded() }
+        // Lay out a New Tab page synchronously inside the swap transaction so its native omnibar renders on frame 0 (never at 0x0).
+        if let agent = view as? AgentPaneView, agent.model.newTab != nil, agent.superview === contentHost, agent.frame.width >= 1, agent.frame.height >= 1 { agent.needsLayout = true; agent.layoutSubtreeIfNeeded() }
         if holds || (kept == nil && !wasBandActive && (hosted as? BrowserChromeView).map({ browserPageStays?($0) == true }) != false && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
         view?.reparentRootedThemeScope()
@@ -403,8 +402,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         stripView.reparentRootedThemeScope(); if window != nil { themeDidChange() }
     }
 
-    /// Its parked workspace shows: content an agent drove off screen meanwhile (`AgentRenderWindows`) comes back.
-    override func viewDidUnhide() { super.viewDidUnhide(); if let content { takeBack(content) } }
+    /// Its parked workspace shows or an adopted spare host unhid after `makeContentView`.
+    override func viewDidUnhide() { super.viewDidUnhide(); if let content { takeBack(content); if content is AgentPaneView { refreshChromiumVisibility() } } }
     /// Its window draws again (`AgentRenderHome`) or its render panel was suspended: the tab an agent drove off screen comes back if this pane still shows it.
     func takeBack(_ view: NSView) { if view === content, !hostsContent, view.window == nil || view.window?.identifier == AgentRenderPanel.windowIdentifier { show(view) } }
 

@@ -1,0 +1,192 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "webtheme-glass-fonts",
+  "title": "WebTheme, Glass Surfaces & Font Smoothing",
+  "why": "Verifies WebTheme token parity, floating/liquid/host glass materials, chat font packs, and text-size scaling across dark and light modes without contrast or overflow regressions.",
+  "backend": "warm-web-daemon",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/ui/glass/**",
+      "webviews/src/glass-host/**",
+      "webviews/src/theme/**",
+      "webviews/src/pages/glass-parity/**",
+      "webviews/src/agent-session/acpmux/chatFonts/**",
+      "webviews/src/ui/surface/**",
+      "webviews/src/ui/liveBackground/**",
+      "webviews/src/ui/Typography*",
+      "webviews/src/ui/TextSizeFollow*",
+      "webviews/src/ui/ThemeBall*",
+      "webviews/src/ui/TokenSheet*",
+      "webviews/src/appearance.ts",
+      "webviews/src/backdrop.ts",
+      "webviews/src/styles.css",
+      "webviews/src/syntax-colors.ts",
+      "webviews/src/syntax-theme.ts"
+    ],
+    "symbols": [
+      "GlassSystem",
+      "LiquidGlass",
+      "HostGlass",
+      "WebTheme",
+      "FontPack",
+      "TextSizeFollow",
+      "appTheme",
+      "seeThroughBlur",
+      "pageGlassBlur",
+      "rimRefraction"
+    ],
+    "intent_keywords": [
+      "webtheme",
+      "font smoothing",
+      "font-smoothing",
+      "liquid glass",
+      "host glass",
+      "glass bootstrap",
+      "chat fonts",
+      "font pack",
+      "theme tokens"
+    ],
+    "routes": [
+      "settings",
+      "agent-chat"
+    ]
+  },
+  "fixture": {
+    "id": "webtheme-glass-fonts",
+    "description": "Deterministic glass material, WebTheme token, and typography scaling surfaces across light and dark modes.",
+    "seed": 12012,
+    "gallery_entry": "ui.glass-system",
+    "host_world": {
+      "workspaces": 1,
+      "sessions": 2,
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "theme": "dark",
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "glass-system-modes",
+      "label": "Glass system material parity",
+      "gallery": "ui.glass-system/glass",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "liquid-glass-lens",
+      "label": "Liquid glass lens refraction",
+      "gallery": "ui.liquid-glass/lens",
+      "theme": "dark",
+      "viewport": {
+        "width": 1200,
+        "height": 800
+      },
+      "telemetry": true
+    },
+    {
+      "name": "host-glass-clear",
+      "label": "Host glass popover surface",
+      "gallery": "ui.host-glass/clear",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "chat-font-pack",
+      "label": "Chat UI font pack typography",
+      "gallery": "agent-pane.font-pack/on",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "text-size-follow",
+      "label": "Dynamic text size follow scaling",
+      "gallery": "ui.text-size-follow/ships",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open Settings glass view",
+      "action": "ui.goto",
+      "args": {
+        "route": "settings"
+      },
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture dark glass and font rendering",
+      "shot": "glass-system-modes",
+      "keyframe": true
+    },
+    {
+      "name": "Switch appearance to light mode",
+      "action": "theme.set",
+      "args": {
+        "mode": "light"
+      },
+      "wait_ms": 300
+    },
+    {
+      "name": "Capture light glass contrast",
+      "shot": "host-glass-clear",
+      "keyframe": true
+    },
+    {
+      "name": "Restore dark mode",
+      "action": "theme.set",
+      "args": {
+        "mode": "dark"
+      },
+      "wait_ms": 250
+    }
+  ],
+  "assertions": [
+    "wcag_contrast_pass",
+    "zero_horizontal_overflow",
+    "zero_clipped_text",
+    "css_var_parity"
+  ],
+  "cleanup": []
+}

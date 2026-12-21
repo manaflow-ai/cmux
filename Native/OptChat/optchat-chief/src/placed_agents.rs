@@ -240,6 +240,9 @@ impl AgentPort for PlacedPort {
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.port(session).end_session(session)
     }
+    fn stop_preserving_history(&self, session: &str) -> Result<(), String> {
+        self.port(session).stop_preserving_history(session)
+    }
     fn find(&self, name: &str) -> Result<Option<String>, String> {
         self.home.find(name)
     }
@@ -415,6 +418,9 @@ mod tests {
         fn end_session(&self, session: &str) -> Result<(), String> {
             self.called("end", session)
         }
+        fn stop_preserving_history(&self, session: &str) -> Result<(), String> {
+            self.called("stop-with-journal", session)
+        }
         fn find(&self, _: &str) -> Result<Option<String>, String> {
             Ok(None)
         }
@@ -455,6 +461,15 @@ mod tests {
             HashSet::from(["s-work".to_owned()]),
         );
         (home, here, port)
+    }
+
+    #[test]
+    fn a_moved_chief_keeps_the_journal_on_the_daemon_that_owns_the_session() {
+        let (home, here, port) = moved();
+        port.stop_preserving_history("s-chief").unwrap();
+        port.stop_preserving_history("s-work").unwrap();
+        assert_eq!(home.calls(), ["stop-with-journal s-chief"]);
+        assert_eq!(here.calls(), ["stop-with-journal s-work"]);
     }
 
     #[test]

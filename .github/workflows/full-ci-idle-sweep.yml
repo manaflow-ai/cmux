@@ -39,7 +39,8 @@ env:
 jobs:
   sweep:
     name: Clear stale full-ci from idle lane pull requests
-    if: github.repository == 'manaflow-ai/cmux'
+    # Native-timer cutover switch: set repo variable FULL_CI_IDLE_SWEEP_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.FULL_CI_IDLE_SWEEP_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux') }}
     # The cmux-bot App key that reads the sweep script from manaflow-ai/cmux-ci.
     environment:
       name: ci-bot

@@ -214,7 +214,8 @@ export const gridScenes: GridScene[] = [
       "calc(var(--grid-base) / 2)",
     ),
     value("mid: mode mark", ".acpmux-access-trigger svg", "cy", point(":scope", "cy")),
-    mid(".acpmux-model-detail:not(.acpmux-fit-label)", ":scope"),
+    // The level's own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers).
+    mid(".acpmux-effort .acpmux-picker-button > span:not(.acpmux-fit-label)", ":scope"),
     value("mid: ring", ".acpmux-context-ring svg", "cy", point(":scope", "cy")),
   ]),
   scene("composer.foot", "agent-pane.composer-row", "grid-running", ".acpmux-composer-foot", [
@@ -237,7 +238,8 @@ export const gridScenes: GridScene[] = [
       "calc(var(--grid-base) / 2)",
     ),
     value("mid: mode mark", ".acpmux-access-trigger svg", "cy", point(":scope", "cy")),
-    mid(".acpmux-model-detail:not(.acpmux-fit-label)", ":scope"),
+    // The level's own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers).
+    mid(".acpmux-effort .acpmux-picker-button > span:not(.acpmux-fit-label)", ":scope"),
     value("mid: ring", ".acpmux-context-ring svg", "cy", point(":scope", "cy")),
   ]),
   stack(

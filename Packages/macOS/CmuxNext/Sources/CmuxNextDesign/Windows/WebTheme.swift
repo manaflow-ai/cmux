@@ -322,7 +322,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// Install it at document start in every cmux-owned web view.
     public static let bootstrapScript = """
     (function () {
-      if (window.cmuxTheme) return;
+      if (window.cmuxTheme && window.cmuxTheme.bootstrapped) return;
       var style = null;
       // appearance.fontSmoothing: antialiased or subpixel wins over every rule of the page (many set
       // antialiased); auto (no rule) leaves the page's own.
@@ -427,7 +427,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         });
       }
       window.cmuxTheme = {
-        current: null,
+        bootstrapped: true, current: null,
         apply: function (payload) {
           // The experiments.* switches (WebTheme.experiments), before the root wait: a page's modules
           // read them as they load. The event only when they changed.

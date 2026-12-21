@@ -375,27 +375,49 @@ def specifiers(text):
             yield g.group(1)
 
 
+def _extract_external_specifiers(rel, text):
+    out = []
+    rel_dir = os.path.dirname(rel)
+    for spec in specifiers(text):
+        if spec.startswith("!"):
+            continue
+        cleaned = VITE_QUERY.sub("", spec.split("#", 1)[0])
+        target = os.path.normpath(os.path.join(rel_dir, cleaned))
+        if target.startswith("..") or target == "webviews" or target.startswith("webviews/"):
+            continue
+        out.append([cleaned, target])
+    return out
+
+
 def imported_inputs(root):
     """Pathspecs outside webviews/ that a bundled webviews source imports, followed
     through the imported files themselves."""
+    DIGESTS.bind(root)
+    abs_root = os.path.abspath(root)
     found = set()
+    spec_seen = set()
     queue = [rel for rel in git_files(root, ["webviews"])
              if rel.endswith(SCANNED_SUFFIXES) and not UNSCANNED.search(rel)]
     seen = set(queue)
     while queue:
-        if queue[-1] not in _PREFETCHED.get(root, ()) and not os.path.isfile(os.path.join(root, queue[-1])):
+        rel = queue[-1]
+        full = os.path.join(abs_root, rel)
+        try:
+            st = os.lstat(full)
+        except OSError:
+            st = None
+        if st is None and rel not in _PREFETCHED.get(root, ()):
             prefetch_blobs(root, queue)  # this wave's skipped files in one fetch, before any is read
-        rel = queue.pop()
-        text = read_source(root, rel)
-        if text is None:
-            continue
-        for spec in specifiers(text):
-            if spec.startswith("!"):
+        queue.pop()
+        if st is not None and stat.S_ISREG(st.st_mode):
+            spec_seen.add(full)
+            ext_specs = DIGESTS.external_specifiers(rel, full, st=st, abs_key=full)
+        else:
+            text = read_source(root, rel)
+            if text is None:
                 continue
-            spec = VITE_QUERY.sub("", spec.split("#", 1)[0])
-            target = os.path.normpath(os.path.join(os.path.dirname(rel), spec))
-            if target.startswith("..") or target == "webviews" or target.startswith("webviews/"):
-                continue
+            ext_specs = _extract_external_specifiers(rel, text)
+        for spec, target in ext_specs:
             if "${" in target:
                 unresolved(f"{rel} imports {spec}, a template the key cannot resolve; "
                            "import a literal path or add the directory to INPUTS")
@@ -415,6 +437,7 @@ def imported_inputs(root):
                     and (path in tracked(root)[0] or os.path.isfile(os.path.join(root, path))):
                 seen.add(path)
                 queue.append(path)
+    DIGESTS.mark_specifiers_walked(spec_seen)
     return sorted(found)
 
 
@@ -702,9 +725,22 @@ class DigestCache:
     RACY_NS = 2_000_000_000
     VERSION = 1
 
+    @staticmethod
+    def _specifiers_code_key():
+        path = globals().get("__file__")
+        if not path:
+            return None
+        try:
+            return _read_digest(path)
+        except OSError:
+            return None
+
     def __init__(self):
         self.path = None
         self.entries = {}
+        self.specifiers = {}
+        self.walked_specifiers = None
+        self.specifiers_key = self._specifiers_code_key()
         self.dirty = False
         where = os.environ.get("CMUX_WEB_BUNDLE_KEY_CACHE", "")
         if where == "0":
@@ -726,14 +762,22 @@ class DigestCache:
                 data = json.load(f)
             if data.get("version") == self.VERSION and data.get("root") == self.root:
                 self.entries = data.get("files", {})
+                loaded_specs = data.get("specifiers")
+                if (self.specifiers_key is not None
+                        and data.get("specifiers_key") == self.specifiers_key
+                        and isinstance(loaded_specs, dict)):
+                    self.specifiers = loaded_specs
 
-    def digest(self, path, st=None):
+    def mark_specifiers_walked(self, seen):
+        self.walked_specifiers = set(seen)
+
+    def digest(self, path, st=None, abs_key=None):
         if self.path is None:
             return _read_digest(path)
         if st is None:
             st = os.stat(path)
         sig = [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
-        key = os.path.abspath(path)
+        key = abs_key if abs_key is not None else os.path.abspath(path)
         hit = self.entries.get(key)
         if hit and hit[0] == sig:
             return hit[1]
@@ -747,16 +791,46 @@ class DigestCache:
             self.dirty = True
         return digest
 
+    def external_specifiers(self, rel, path, st=None, abs_key=None):
+        if self.path is None:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return _extract_external_specifiers(rel, f.read())
+        if st is None:
+            st = os.lstat(path)
+        sig = [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        key = abs_key if abs_key is not None else os.path.abspath(path)
+        hit = self.specifiers.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        with open(path, encoding="utf-8", errors="replace") as f:
+            ext = _extract_external_specifiers(rel, f.read())
+        settled = time.time_ns() - self.RACY_NS
+        if st.st_mtime_ns < settled and st.st_ctime_ns < settled:
+            self.specifiers[key] = [sig, ext]
+            self.dirty = True
+        elif hit:
+            del self.specifiers[key]
+            self.dirty = True
+        return ext
+
     def save(self, seen=None):
         if self.path is None or not self.dirty:
             return
         files = self.entries if seen is None else {k: v for k, v in self.entries.items() if k in seen}
+        if self.walked_specifiers is None:
+            specs = self.specifiers
+        else:
+            specs = {k: v for k, v in self.specifiers.items() if k in self.walked_specifiers}
+        payload = {"version": self.VERSION, "root": self.root, "files": files}
+        if self.specifiers_key is not None:
+            payload["specifiers_key"] = self.specifiers_key
+            payload["specifiers"] = specs
         with contextlib.suppress(OSError):
             os.makedirs(self.dir, exist_ok=True)
             self.prune()
             tmp = f"{self.path}.{os.getpid()}.tmp"
             with open(tmp, "w") as f:
-                json.dump({"version": self.VERSION, "root": self.root, "files": files}, f, separators=(",", ":"))
+                json.dump(payload, f, separators=(",", ":"))
             os.replace(tmp, self.path)
             self.dirty = False
 
@@ -777,8 +851,8 @@ class DigestCache:
 DIGESTS = DigestCache()
 
 
-def file_digest(path, st=None):
-    return DIGESTS.digest(path, st)
+def file_digest(path, st=None, abs_key=None):
+    return DIGESTS.digest(path, st, abs_key=abs_key)
 
 
 def declared_bun_version(root):
@@ -841,10 +915,11 @@ def source_key(root, *, seen_out=None, save=True):
     h = hashlib.sha256()
     h.update(b"web-bundle-toolchain\0" + toolchain_identity(root).encode())
     DIGESTS.bind(root)
+    abs_root = os.path.abspath(root)
     seen = set()
     highlight = pathspec_matcher([HIGHLIGHT_GLOB])
     for rel in git_files(root, routed_inputs(root)):
-        path = os.path.join(root, rel)
+        path = os.path.join(abs_root, rel)
         # A tracked file deleted in the worktree is listed but absent.
         try:
             st = os.lstat(path)
@@ -855,8 +930,8 @@ def source_key(root, *, seen_out=None, save=True):
                 with open(path, "rb") as f:
                     if not possible_tip(f.read()):
                         continue
-            seen.add(os.path.abspath(path))
-            h.update(os.fsencode(rel) + b"\0" + file_digest(path, st).encode() + b"\n")
+            seen.add(path)
+            h.update(os.fsencode(rel) + b"\0" + file_digest(path, st, abs_key=path).encode() + b"\n")
     if seen_out is not None:
         seen_out.update(seen)
     if save:
@@ -875,9 +950,10 @@ def bun_version():
 def output_digest(root, *, seen_out=None, save=True):
     h = hashlib.sha256()
     DIGESTS.bind(root)
+    abs_root = os.path.abspath(root)
     seen = set()
     for top in OUTPUTS:
-        base = os.path.join(root, top)
+        base = os.path.join(abs_root, top)
         if os.path.isfile(base):
             files = [base]
         elif os.path.isdir(base):
@@ -891,9 +967,9 @@ def output_digest(root, *, seen_out=None, save=True):
         if not files:
             h.update(f"empty {top}\n".encode())
         for path in files:
-            rel = os.path.relpath(path, root)
-            seen.add(os.path.abspath(path))
-            h.update(f"{rel}\0{file_digest(path)}\n".encode())
+            rel = os.path.relpath(path, abs_root)
+            seen.add(path)
+            h.update(f"{rel}\0{file_digest(path, abs_key=path)}\n".encode())
     if seen_out is not None:
         seen_out.update(seen)
     if save:
@@ -910,10 +986,13 @@ def main(argv):
         print(source_key(root))
     elif mode == "--inputs":
         print("\n".join(source_inputs(root)))
+        DIGESTS.save()
     elif mode == "--routed":
         print("\n".join(routed_inputs(root)))
+        DIGESTS.save()
     elif mode == "--checked":
         print("\n".join(checked_inputs(root)))
+        DIGESTS.save()
     elif mode == "--outputs":
         print(output_digest(root))
     elif mode == "--stamp":

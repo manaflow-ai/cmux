@@ -82,7 +82,66 @@ struct TerminalIMEInputTests {
         }
     }
 
-    private func checkInput(keyCode: Int, characters: String, expected: String,
+    /// The key encoding a program asks for. Claude Code turns on the kitty keyboard protocol.
+    nonisolated enum KeyMode: String, CaseIterable, Sendable {
+        case legacy, kitty, kittyReportAll
+
+        /// What the program writes to the terminal to choose the mode.
+        var request: String {
+            switch self {
+            case .legacy: ""
+            case .kitty: "\u{1b}[>1u"
+            case .kittyReportAll: "\u{1b}[>9u"
+            }
+        }
+
+        /// Ghostty's encoding of a plain Return press.
+        var enter: String { self == .kittyReportAll ? "\u{1b}[13u" : "\r" }
+    }
+
+    /// Korean 2-Set commits the open syllable on Return, then hands Return back as
+    /// insertNewline:. The terminal used to drop that command, so Return only committed.
+    @Test(arguments: KeyMode.allCases)
+    func returnAfterComposingHangulCommitsAndSendsReturn(_ mode: KeyMode) async throws {
+        try await checkInput(keyCode: kVK_Return, characters: "\r", expected: "한" + mode.enter + "!", mode: mode) { view, enter in
+            let none = NSRange(location: NSNotFound, length: 0)
+            for preedit in ["ㅎ", "하", "한"] {
+                view.setMarkedText(preedit, selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+            }
+            view.handleKeyDown(enter) { _ in
+                view.insertText("한", replacementRange: none)
+                view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            }
+            #expect(!view.hasMarkedText())
+            // The next key must not inherit the handed-back Return.
+            view.handleKeyDown(enter) { _ in view.insertText("!", replacementRange: none) }
+        }
+    }
+
+    @Test(arguments: KeyMode.allCases)
+    func returnWithoutCompositionSendsOneReturn(_ mode: KeyMode) async throws {
+        try await checkInput(keyCode: kVK_Return, characters: "\r", expected: mode.enter, mode: mode) { view, enter in
+            view.handleKeyDown(enter) { _ in view.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+        }
+    }
+
+    /// Japanese (like Chinese, in Apple's input methods, iTerm2 and Ghostty) confirms the
+    /// conversion on Return without handing Return back: a second Return sends it.
+    @Test(arguments: KeyMode.allCases)
+    func japanesePreeditReturnOnlyCommits(_ mode: KeyMode) async throws {
+        try await checkInput(keyCode: kVK_Return, characters: "\r", expected: "日本語" + mode.enter, mode: mode) { view, enter in
+            let none = NSRange(location: NSNotFound, length: 0)
+            for preedit in ["に", "にほんご", "日本語"] {
+                view.setMarkedText(preedit, selectedRange: NSRange(location: (preedit as NSString).length, length: 0),
+                                   replacementRange: none)
+            }
+            view.handleKeyDown(enter) { _ in view.insertText("日本語", replacementRange: none) }
+            #expect(!view.hasMarkedText())
+            view.handleKeyDown(enter) { _ in view.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+        }
+    }
+
+    private func checkInput(keyCode: Int, characters: String, expected: String, mode: KeyMode = .legacy,
                             drive: (TerminalSurfaceView, NSEvent) throws -> Void) async throws {
         _ = NSApplication.shared
         _ = GhosttyRuntime.shared
@@ -90,7 +149,10 @@ struct TerminalIMEInputTests {
         defer { continuation.finish() }
         let view = TerminalSurfaceView(io: GHOSTTY_SURFACE_IO_MANUAL,
                                        input: TerminalInputSink(continuation: continuation), session: nil)
-        try #require(view.surface != nil, "libghostty created no surface")
+        let surface = try #require(view.surface, "libghostty created no surface")
+        if !mode.request.isEmpty {
+            mode.request.withCString { ghostty_surface_process_output(surface, $0, UInt(mode.request.utf8.count)) }
+        }
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view

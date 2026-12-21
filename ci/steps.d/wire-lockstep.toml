@@ -6,6 +6,9 @@
 [step.wire-lockstep]
 job = "linux"
 tier = "push"
+# reuse = false: runs wire-lockstep-check --base HEAD^1 (not hashed by step_key) and cargo builds
+# cmux-wire-lockstep whose workspace/lockfile sources are wider than this step's routing inputs.
+reuse = false
 timeout = 300
 title = "Wire protocols stay in lockstep, old against new"
 about = "every message acpmux, cmux-mobile-link or cmux-remote adds is behind a new capability negotiated in the handshake, so an old peer and a new one still talk in both directions"

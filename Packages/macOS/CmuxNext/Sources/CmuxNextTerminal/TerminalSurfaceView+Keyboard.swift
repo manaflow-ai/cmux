@@ -7,7 +7,8 @@ import GhosttyNextKit
 @MainActor
 struct TerminalKeyInput {
     var commits: [String] = []
-    var requestedDeleteBackward = false
+    /// Command selectors the input method handed back through doCommand(by:).
+    var commands: [Selector] = []
 
     func sendCommit(to view: TerminalSurfaceView, action: ghostty_input_action_e, event: NSEvent, translation: NSEvent) {
         var sentText = false
@@ -15,10 +16,11 @@ struct TerminalKeyInput {
             view.sendCommittedText(text, action: action)
             sentText = true
         }
-        // Korean 2-Set commits the last consonant, then asks for deleteBackward:.
+        // Korean 2-Set commits, then hands the key back (deleteBackward:, insertNewline:).
         // A cancelled preedit or empty insert must leave the preceding character alone.
-        let delete = requestedDeleteBackward && Int(event.keyCode) == kVK_Delete && sentText && !view.hasMarkedText()
-        if delete || GhosttyInput.shouldReplayAfterCommit(event) {
+        let handedBack = sentText && !view.hasMarkedText()
+            && commands.contains { GhosttyInput.isHandedBackAfterCommit($0, by: event) }
+        if handedBack || GhosttyInput.shouldReplayAfterCommit(event) {
             view.sendKey(action, event: event, translationEvent: translation)
         }
     }
@@ -141,7 +143,7 @@ extension TerminalSurfaceView {
     /// Swallows unhandled selectors so AppKit does not beep, and re-sends a
     /// Command/Control chord that `performKeyEquivalent` passed on.
     public override func doCommand(by selector: Selector) {
-        if selector == #selector(deleteBackward(_:)) { keyInput?.requestedDeleteBackward = true }
+        keyInput?.commands.append(selector)
         guard let previous = lastPerformKeyEventTimestamp,
               let current = NSApp.currentEvent,
               previous == current.timestamp else { return }

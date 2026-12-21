@@ -16,6 +16,8 @@ impl Hub {
     /// probe problems, and a profile file's display, capability, auth and
     /// sessions data; plus the profile sources' diagnostics.
     pub async fn harnesses_view(&self) -> Value {
+        #[cfg(unix)]
+        self.retry_chief_model().await;
         // Before the config lock: the table reads it with `try_read`.
         let web_modes = self.web_modes();
         let cfg = self.config.read().await;

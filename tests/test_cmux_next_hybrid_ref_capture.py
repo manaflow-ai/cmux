@@ -40,6 +40,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
 import hybrid_ref_capture as cap  # noqa: E402
@@ -484,7 +491,7 @@ def shortest_minutes(timeout: int | str) -> int:
 class Workflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.workflow = yaml.safe_load(inline_steps(WORKFLOW.read_text()))
+        cls.workflow = _safe_load_yaml(inline_steps(WORKFLOW.read_text()))
         cls.job = cls.workflow["jobs"]["cmux-scheme-compile"]
         cls.steps = {s.get("id"): s for s in cls.job["steps"] if s.get("id")}
         cls.order = [s.get("id") or s.get("name") for s in cls.job["steps"]]

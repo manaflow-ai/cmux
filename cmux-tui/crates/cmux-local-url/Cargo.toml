@@ -11,5 +11,6 @@ description = "Loopback URLs a dev server prints, the TCP connect that confirms 
 workspace = true
 
 [dependencies]
-regex-automata.workspace = true
+# Only `meta::Regex` (ASCII host/port + Unicode word/space/case) is used; skip `aho-corasick`, DFA engines, and unused Unicode tables.
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "nfa-pikevm", "nfa-thompson", "perf-inline", "unicode-case", "unicode-perl", "unicode-word-boundary"] }
 url.workspace = true

@@ -5,7 +5,7 @@
 //! a thread), `stop` ends the turn with no final text, `sleep` ends it and
 //! wakes the Chief later.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

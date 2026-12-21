@@ -122,7 +122,8 @@ struct FirstLaunchClassicUpgradeTests {
             #expect(!store.classicWelcomePending && !store.isSetupModalFinished)
             store.recordClassicUpgrade()
             #expect(!store.classicWelcomePending)
-            #expect(FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: .standard, hasExistingInstall: true, defaults: defaults) == .none)
+            // The welcome is consumed. Only the non-blocking setup tip remains.
+            #expect(FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: .standard, hasExistingInstall: true, defaults: defaults) == .sidebarNotice)
         }
     }
 
