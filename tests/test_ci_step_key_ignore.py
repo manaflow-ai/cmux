@@ -373,5 +373,185 @@ class PrRouterTableMemoTest(unittest.TestCase):
             self.assertIs(pr_router.RoutingTable(steps_toml).load(), sentinel)
             self.assertEqual(load_mock.call_count, 1)
 
+class PrismActionCacheTest(unittest.TestCase):
+    """Plain-HTTPS prism-blobs /ac/<scope>/<digest64> + POST /ac/has integration in ci_steps."""
+
+    def _start_server(self):
+        import http.server
+        import json
+        import threading
+
+        objects: dict[str, bytes] = {}
+        seen: list[tuple[str, str, str, str]] = []
+        rw_token = "team-rw-token"
+        ro_token = "cloud-vm-ro-token"
+        tenant_tokens = {"acme-token": "acme"}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def _auth(self):
+                auth = self.headers.get("Authorization", "")
+                if not auth.startswith("Bearer "):
+                    return None
+                tok = auth[7:]
+                if tok == rw_token:
+                    return ("", False)
+                if tok == ro_token:
+                    return ("", True)
+                if tok in tenant_tokens:
+                    return (f"x/{tenant_tokens[tok]}/", False)
+                return None
+
+            def do_POST(self):
+                ident = self._auth()
+                seen.append(("POST", self.path, self.headers.get("Authorization", ""), self.headers.get("User-Agent", "")))
+                if ident is None:
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                ns, _ro = ident
+                if self.path != "/ac/has":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                n = int(self.headers.get("Content-Length", "0"))
+                lines = self.rfile.read(n).decode("utf-8").splitlines()
+                hits = [l.strip() for l in lines if l.strip() and f"{ns}ac/{l.strip()}" in objects]
+                out = "\n".join(hits).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def do_GET(self):
+                ident = self._auth()
+                seen.append(("GET", self.path, self.headers.get("Authorization", ""), self.headers.get("User-Agent", "")))
+                if ident is None:
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                ns, _ro = ident
+                data = objects.get(f"{ns}{self.path.lstrip('/')}")
+                if data is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_PUT(self):
+                ident = self._auth()
+                seen.append(("PUT", self.path, self.headers.get("Authorization", ""), self.headers.get("User-Agent", "")))
+                if ident is None:
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                ns, ro = ident
+                n = int(self.headers.get("Content-Length", "0"))
+                data = self.rfile.read(n)
+                if ro or ns != "":
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                objects[f"{ns}{self.path.lstrip('/')}"] = data
+                self.send_response(201)
+                self.end_headers()
+
+            def do_DELETE(self):
+                ident = self._auth()
+                seen.append(("DELETE", self.path, self.headers.get("Authorization", ""), self.headers.get("User-Agent", "")))
+                if ident is None:
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                ns, ro = ident
+                if ro or ns != "":
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                objects.pop(f"{ns}{self.path.lstrip('/')}", None)
+                self.send_response(204)
+                self.end_headers()
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        return f"http://127.0.0.1:{srv.server_address[1]}", objects, seen
+
+    def test_scope_format_and_tenant_isolation(self) -> None:
+        self.assertEqual(ci_steps.prism_ac_scope("web-typecheck"), "step.web-typecheck")
+        self.assertEqual(ci_steps.prism_ac_scope("web-typecheck", tenant="acme"), "x.acme.step.web-typecheck")
+        self.assertEqual(ci_steps.prism_ac_scope("web-typecheck", tenant="x/ACME"), "x.acme.step.web-typecheck")
+        long_scope = ci_steps.prism_ac_scope("very-long-step-name-" * 5, tenant="external-tenant")
+        self.assertLessEqual(len(long_scope), 64)
+        self.assertRegex(long_scope, ci_steps.PRISM_AC_SCOPE_RE)
+
+    def test_batch_has_get_put_readonly_403_eviction_and_tenant_isolation(self) -> None:
+        url, objects, seen = self._start_server()
+        k1 = "a" * 64
+        k2 = "b" * 64
+
+        # 1. Trusted writer posts k1 pass and ignores @shadow-* writes.
+        rw = ci_steps.PrismActionCache(url, "team-rw-token", write=True, meta={"run_url": "https://run/1", "runner": "r1"})
+        rw.post(k1, "web-typecheck", "pass", 12.3)
+        rw.post(k1, "web-typecheck@shadow-nodiff", "pass", 12.3)
+        self.assertEqual(rw.stored, 1)
+        self.assertIn(f"ac/step.web-typecheck/{k1}", objects)
+
+        # 2. Cloud VM with PRISM_READ_TOKEN gets standalone PrismActionCache from StepResults.from_env!
+        cloud_store = ci_steps.StepResults.from_env({
+            "CI_PRISM_AC_URL": url,
+            "PRISM_READ_TOKEN": "cloud-vm-ro-token",
+        })
+        self.assertIsInstance(cloud_store, ci_steps.PrismActionCache)
+        self.assertTrue(cloud_store.read_only)
+        self.assertFalse(cloud_store.write)
+
+        # 3. lookup_many uses ONE POST /ac/has and fetches ONLY k1 (zero GET for k2!).
+        seen.clear()
+        found = cloud_store.lookup_many([("web-typecheck", k1, False), ("rust-clippy", k2, False)])
+        self.assertIsNotNone(found["web-typecheck"])
+        self.assertEqual(found["web-typecheck"]["run_url"], "https://run/1")
+        self.assertIsNone(found["rust-clippy"])
+        methods = [m for m, *_ in seen]
+        self.assertEqual(methods, ["POST", "GET"])
+        self.assertTrue(all(ua == ci_steps.USER_AGENT for *_r, ua in seen))
+
+        # 4. Read-only 403 on PUT degrades gracefully (latches read_only=True, no error set).
+        forced_rw_with_ro_token = ci_steps.PrismActionCache(url, "cloud-vm-ro-token", write=True, read_only=False)
+        forced_rw_with_ro_token.post(k2, "rust-clippy", "pass", 5.0)
+        self.assertTrue(forced_rw_with_ro_token.read_only)
+        self.assertEqual(forced_rw_with_ro_token.error, "")
+        self.assertNotIn(f"ac/step.rust-clippy/{k2}", objects)
+
+        # 5. External tenant cannot read Manaflow org entries (both server-side and client-side isolation).
+        ext = ci_steps.StepResults.from_env({
+            "CI_PRISM_AC_URL": url,
+            "CI_PRISM_AC_TOKEN": "acme-token",
+            "CI_PRISM_AC_TENANT": "acme",
+        })
+        self.assertIsInstance(ext, ci_steps.PrismActionCache)
+        self.assertIsNone(ext.lookup(k1, "web-typecheck"))
+        self.assertEqual(ext.has_many([(k1, "web-typecheck")]), set())
+
+        # 6. Dual-tier StepResults falls back to prism_ac when controller is down and evicts via DELETE on audit fail!
+        dual = ci_steps.StepResults("http://127.0.0.1:1", True, {"run_url": "u"}, timeout=0.2, prism_ac=rw)
+        dual.down = True  # Simulate unreachable controller (e.g. off-tailnet or outage).
+        fallback_hits = dual.lookup_many([("web-typecheck", k1, False)])
+        self.assertIsNotNone(fallback_hits["web-typecheck"])
+        dual.write_down = True  # Controller write down; prism_ac still receives fail-closed eviction!
+        dual.post(k1, "web-typecheck", "fail", 3.0, audit=True)
+        self.assertNotIn(f"ac/step.web-typecheck/{k1}", objects)
+        self.assertIsNone(cloud_store.lookup(k1, "web-typecheck"))
+
+
 if __name__ == "__main__":
     unittest.main()

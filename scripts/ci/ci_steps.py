@@ -874,6 +874,19 @@ def _result_key():
     return module
 
 
+def _deadline_http():
+    """scripts/ci/deadline_http.py, beside this file: bounded HTTP transport for prism-blobs /ac/ calls."""
+    import importlib.util
+
+    if "deadline_http" in sys.modules:
+        return sys.modules["deadline_http"]
+    spec = importlib.util.spec_from_file_location("deadline_http", Path(__file__).resolve().parent / "deadline_http.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sys.modules["deadline_http"] = module
+    return module
+
+
 def pipeline_files(files: list[tuple[str, str, str]], job: str, blocks: Mapping[str, str] | None) -> dict[str, str]:
     """The pipeline's own files every key holds (their blob ids; pr-pipeline.yml by its job block with BLOCKS)."""
     oids = {path: oid for path, _mode, oid in files}
@@ -1085,11 +1098,359 @@ def shadow_keys(step: Step, table: Table, files: list[tuple[str, str, str]], tre
     return out
 
 
+PRISM_AC_SCOPE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+PRISM_AC_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+PRISM_AC_MAX_BYTES = 64 * 1024
+PRISM_AC_HAS_BATCH = 1000
+PRISM_AC_TTL_S = 14 * 24 * 3600
+
+
+def prism_ac_scope(step_name: str, tenant: str = "") -> str:
+    """Map STEP_NAME (and optional TENANT prefix) into prism-blobs AC_SCOPE (`^[a-z0-9][a-z0-9._-]{0,63}$`)."""
+    raw = re.sub(r"[^a-z0-9._-]+", "-", (step_name or "").strip().lower()).strip("._-")
+    if not raw:
+        raw = "step"
+    if not raw[0].isalnum():
+        raw = "s-" + raw
+    base = f"step.{raw}"
+    t_clean = (tenant or "").strip().lower()
+    if t_clean.startswith("x/"):
+        t_clean = t_clean[2:]
+    t_clean = re.sub(r"[^a-z0-9_-]+", "-", t_clean).strip("_-")
+    full = f"x.{t_clean}.{base}" if t_clean else base
+    if len(full) <= 64 and PRISM_AC_SCOPE_RE.match(full):
+        return full
+    digest = hashlib.sha256(full.encode("utf-8")).hexdigest()[:8]
+    prefix = full[:55].rstrip("._-")
+    if not prefix or not prefix[0].isalnum():
+        prefix = "s"
+    return f"{prefix}-{digest}"[:64]
+
+
+def _read_token_file(path_str: str) -> str:
+    if not path_str:
+        return ""
+    try:
+        return Path(path_str).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+class PrismActionCache:
+    """Plain-HTTPS (443) Buck2 action-cache client for workers/prism-blobs (`/ac/<scope>/<digest64>` + `POST /ac/has`).
+
+    Designed for Cloud VMs and external tenants without Tailscale, SSH, or controller connectivity:
+    - Uses Bearer auth (`PRISM_TOKEN` for read-write, `PRISM_READ_TOKEN` for read-only, `TENANT_TOKENS` for isolated
+      `x/<tenant>/ac/` namespaces) over `deadline_http.request` (no bare urlopen).
+    - Supports batch `POST /ac/has` pre-filtering so multi-step jobs avoid wasted 404 GETs.
+    - Gracefully ignores HTTP 403 on PUT/DELETE (latching read-only without failing the job).
+    - Evicts stale cached entries via `DELETE /ac/<scope>/<digest64>` on audited failures (fail-closed).
+    """
+
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        *,
+        write: bool = True,
+        read_only: bool = False,
+        tenant: str = "",
+        meta: dict[str, str] | None = None,
+        timeout: float = 4.0,
+        write_headers: dict[str, str] | None = None,
+    ) -> None:
+        self.url = url.rstrip("/")
+        self.token = token
+        self.write = bool(write) and not bool(read_only)
+        self.read_only = bool(read_only) or not bool(write)
+        self.tenant = tenant.strip()
+        self.meta = dict(meta or {})
+        self.timeout = timeout
+        self.write_headers = dict(write_headers or {})
+        self.error = ""
+        self.down = False
+        self.write_down = False
+        self.stored = 0
+        # Standalone PrismActionCache does not pollute R2 /ac/ with @shadow-* keys.
+        self.shadow = False
+        self.nodiff_reuse = os.environ.get("CI_STEP_NODIFF_REUSE", "1").lower() not in ("off", "0", "false")
+        self.clean_reuse = os.environ.get("CI_STEP_CLEAN_REUSE", "1").lower() not in ("off", "0", "false")
+        self._state_lock = threading.Lock()
+
+    @classmethod
+    def from_env(
+        cls,
+        env: Mapping[str, str],
+        *,
+        meta: dict[str, str] | None = None,
+        write_allowed: bool = True,
+    ) -> "PrismActionCache | None":
+        url = (env.get("CI_PRISM_AC_URL") or env.get("CMUX_PRISM_AC_URL") or "").strip()
+        if not url:
+            return None
+        token = ""
+        inferred_ro = False
+        for key_file in ("CI_PRISM_AC_TOKEN_FILE", "CMUX_PRISM_AC_TOKEN_FILE"):
+            tok = _read_token_file((env.get(key_file) or "").strip())
+            if tok:
+                token = tok
+                break
+        if not token:
+            for var, ro in (
+                ("CI_PRISM_AC_TOKEN", False),
+                ("CMUX_PRISM_AC_TOKEN", False),
+                ("PRISM_TOKEN", False),
+                ("PRISM_READ_TOKEN", True),
+            ):
+                val = (env.get(var) or "").strip()
+                if val:
+                    token = val
+                    inferred_ro = ro
+                    break
+        ro_raw = (env.get("CI_PRISM_AC_READ_ONLY") or env.get("CMUX_PRISM_AC_READ_ONLY") or "").strip().lower()
+        if ro_raw in ("1", "true", "on", "yes"):
+            read_only = True
+        elif ro_raw in ("0", "false", "off", "no"):
+            read_only = False
+        else:
+            read_only = inferred_ro
+        if not write_allowed:
+            read_only = True
+        tenant = (env.get("CI_PRISM_AC_TENANT") or env.get("CMUX_PRISM_AC_TENANT") or "").strip()
+        guest_class = (env.get("CI_PRISM_AC_GUEST_CLASS") or env.get("CMUX_PRISM_AC_GUEST_CLASS") or "").strip()
+        w_tok = ""
+        for kf in ("CI_PRISM_AC_WRITE_TOKEN_FILE", "CMUX_PRISM_AC_WRITE_TOKEN_FILE"):
+            w_tok = _read_token_file((env.get(kf) or "").strip())
+            if w_tok:
+                break
+        if not w_tok:
+            w_tok = (env.get("CI_PRISM_AC_WRITE_TOKEN") or env.get("CMUX_PRISM_AC_WRITE_TOKEN") or "").strip()
+        write_headers = (
+            {"X-Prism-Guest-Class": guest_class, "X-Prism-Write-Token": w_tok}
+            if guest_class and w_tok
+            else {}
+        )
+        return cls(
+            url,
+            token,
+            write=not read_only,
+            read_only=read_only,
+            tenant=tenant,
+            meta=meta,
+            write_headers=write_headers,
+        )
+
+    def _failed(self, what: str, err: object) -> None:
+        with self._state_lock:
+            if not self.error:
+                self.error = f"{what} failed: {str(err)[:160]}"
+
+    def _headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        hdrs = {"User-Agent": USER_AGENT}
+        if self.token:
+            hdrs["Authorization"] = f"Bearer {self.token}"
+        if extra:
+            hdrs.update(extra)
+        return hdrs
+
+    def _call_timeout(self, attempt: int) -> float:
+        return self.timeout if attempt == 0 else max(self.timeout * 3, RETRY_TIMEOUT)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+        max_bytes: int | None = None,
+        is_write: bool = False,
+    ) -> tuple[int | None, bytes]:
+        if (is_write and self.write_down) or (not is_write and self.down):
+            return None, b""
+        http = _deadline_http()
+        hdrs = self._headers(extra_headers)
+        url = f"{self.url}{path}"
+        for attempt in range(RETRY_CALLS):
+            if (is_write and self.write_down) or (not is_write and self.down):
+                return None, b""
+            req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+            try:
+                status, data, _resp_headers = http.request(
+                    req,
+                    seconds=self._call_timeout(attempt),
+                    follow_redirects=False,
+                    max_bytes=max_bytes,
+                    raise_errors=False,
+                )
+            except (OSError, ValueError) as err:
+                if isinstance(err, OSError) and attempt + 1 < RETRY_CALLS:
+                    continue
+                self._failed(f"prism-ac {method.lower()}", err)
+                if isinstance(err, OSError):
+                    if is_write:
+                        self.write_down = True
+                    else:
+                        self.down = True
+                return None, b""
+            if status in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
+                continue
+            return status, data
+        return None, b""
+
+    def has_many(self, items: list[tuple[str, str]]) -> set[tuple[str, str]]:
+        """Batch-probe `POST /ac/has` for (key, step) pairs; returns the subset present in R2."""
+        if self.down or not items:
+            return set()
+        line_to_pairs: dict[str, list[tuple[str, str]]] = {}
+        lines: list[str] = []
+        for key, step in items:
+            if "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+                continue
+            scope = prism_ac_scope(step, tenant=self.tenant)
+            line = f"{scope}/{key}"
+            if line not in line_to_pairs:
+                line_to_pairs[line] = []
+                lines.append(line)
+            line_to_pairs[line].append((key, step))
+        if not lines:
+            return set()
+        found: set[tuple[str, str]] = set()
+        for start in range(0, len(lines), PRISM_AC_HAS_BATCH):
+            chunk = lines[start : start + PRISM_AC_HAS_BATCH]
+            body = ("\n".join(chunk) + "\n").encode("utf-8")
+            status, raw = self._request(
+                "POST",
+                "/ac/has",
+                body=body,
+                extra_headers={"Content-Type": "text/plain; charset=utf-8"},
+                max_bytes=256 << 10,
+                is_write=False,
+            )
+            if status != 200:
+                if status is not None and status != 404:
+                    self._failed("prism-ac has", f"HTTP {status}")
+                continue
+            for resp_line in raw.decode("utf-8", errors="replace").splitlines():
+                entry = resp_line.strip()
+                if entry in line_to_pairs:
+                    for pair in line_to_pairs[entry]:
+                        found.add(pair)
+        return found
+
+    def lookup(self, key: str, step: str, audit: bool = False) -> dict | None:
+        if self.down or "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+            return None
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        status, raw = self._request(
+            "GET",
+            f"/ac/{scope}/{key}",
+            extra_headers={"Accept": "application/json"},
+            max_bytes=PRISM_AC_MAX_BYTES,
+            is_write=False,
+        )
+        if status == 404 or status is None:
+            return None
+        if status != 200:
+            self._failed("prism-ac lookup", f"HTTP {status}")
+            return None
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            return None
+        if not isinstance(doc, dict) or doc.get("key") != key or doc.get("step") != step or doc.get("outcome") != "pass":
+            return None
+        recorded_at = doc.get("recorded_at")
+        if recorded_at is not None:
+            try:
+                if time.time() - float(recorded_at) > PRISM_AC_TTL_S:
+                    return None
+            except (TypeError, ValueError):
+                return None
+        return doc
+
+    def lookup_many(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        """Batch-probe `/ac/has` in one round-trip, then fetch only existing verdicts via parallel GET."""
+        results: dict[str, dict | None] = {name: None for name, _key, _audit in items}
+        if self.down or not items:
+            return results
+        present = self.has_many([(key, name) for name, key, _audit in items])
+        to_fetch = [(name, key, is_audit) for name, key, is_audit in items if (key, name) in present]
+        if not to_fetch:
+            return results
+        if len(to_fetch) == 1:
+            name, key, is_audit = to_fetch[0]
+            results[name] = self.lookup(key, name, is_audit)
+            return results
+        with ThreadPoolExecutor(max_workers=min(16, len(to_fetch))) as pool:
+            fetched = list(pool.map(lambda it: self.lookup(it[1], it[0], it[2]), to_fetch))
+        for (name, _key, _audit), hit in zip(to_fetch, fetched):
+            results[name] = hit
+        return results
+
+    def post(self, key: str, step: str, outcome: str, seconds: float, audit: bool = False) -> None:
+        if "@shadow-" in step or not self.write or self.read_only or self.write_down:
+            return
+        if not PRISM_AC_HEX64_RE.match(key):
+            return
+        scope = prism_ac_scope(step, tenant=self.tenant)
+        if outcome == "fail":
+            # Fail-closed eviction on audited mismatch.
+            status, _ = self._request(
+                "DELETE",
+                f"/ac/{scope}/{key}",
+                extra_headers=self.write_headers,
+                is_write=True,
+            )
+            if status == 403:
+                with self._state_lock:
+                    self.read_only = True
+                    self.write = False
+            elif status is not None and status not in (200, 204, 404):
+                self._failed("prism-ac evict", f"HTTP {status}")
+            return
+        if outcome != "pass":
+            return
+        now_ts = time.time()
+        payload = {
+            "v": 1,
+            "key": key,
+            "step": step,
+            "outcome": "pass",
+            "seconds": round(seconds, 1),
+            "recorded_at": now_ts,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts)),
+            **self.meta,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        if not body or len(body) > PRISM_AC_MAX_BYTES:
+            return
+        extra = {"Content-Type": "application/json", **self.write_headers}
+        status, _ = self._request(
+            "PUT",
+            f"/ac/{scope}/{key}",
+            body=body,
+            extra_headers=extra,
+            is_write=True,
+        )
+        if status == 403:
+            # Read-only Cloud VM token or untrusted writer: degrade gracefully without erroring.
+            with self._state_lock:
+                self.read_only = True
+                self.write = False
+            return
+        if status is not None and 200 <= status < 300:
+            with self._state_lock:
+                self.stored += 1
+        elif status is not None:
+            self._failed("prism-ac write", f"HTTP {status}")
+
+
 class StepResults:
     """The fleet controller's step-result store. Every error is a miss and a write that did not happen."""
 
     def __init__(self, url: str, write: bool, meta: dict[str, str], timeout: float = 4.0,
-                 oidc: tuple[str, str] | None = None) -> None:
+                 oidc: tuple[str, str] | None = None, prism_ac: PrismActionCache | None = None) -> None:
         # With oidc (the job's ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN) the store is the controller's public route,
         # which takes a GitHub Actions OIDC token: the Linux runner pool is off the tailnet, so the tailnet route
         # timed out there and nothing was ever stored (2026-11-25).
@@ -1118,6 +1479,7 @@ class StepResults:
         self._oidc_lock = threading.Lock()
         self._oidc_tokens: dict[str, tuple[str, float]] = {}
         self._state_lock = threading.Lock()
+        self.prism_ac = prism_ac
 
     def failed(self, what: str, err: Exception) -> None:
         with self._state_lock:
@@ -1159,22 +1521,21 @@ class StepResults:
             return {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
 
     @classmethod
-    def from_env(cls, env: dict[str, str]) -> "StepResults | None":
+    def from_env(cls, env: dict[str, str]) -> "StepResults | PrismActionCache | None":
         switch = env.get("CI_STEP_RESULTS", "").lower()
         if switch in ("off", "0", "false"):
             return None
         if env.get("GITHUB_ACTIONS") != "true":
-            # Off Actions only when asked: the build fleet's pool runs a pull request's fast tier as a controller
-            # job (cmuxterm-hq fast_verdict.sh), on the tailnet, and names its run and whether it may write.
-            if switch not in ("on", "1", "true"):
-                return None
             meta = {"repo": env.get("CI_STEP_RESULTS_REPO", ""), "sha": env.get("CI_STEP_RESULTS_SHA", ""),
                     "run_url": env.get("CI_STEP_RESULTS_RUN_URL", ""),
                     "runner": env.get("CI_STEP_RESULTS_RUNNER", "") or os.uname().nodename}
             write = env.get("CI_STEP_RESULTS_WRITE", "1").lower() not in ("off", "0", "false")
-            return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta)
-        if env.get("RUNNER_ENVIRONMENT") == "github-hosted":
-            return None  # a GitHub VM is not on the tailnet: every lookup would wait to fail
+            prism_ac = PrismActionCache.from_env(env, meta=meta, write_allowed=write)
+            # Off Actions: Cloud VMs with CI_PRISM_AC_URL / CMUX_PRISM_AC_URL hit prism-blobs /ac/ over plain HTTPS
+            # with zero Tailscale or controller dependency; fleet pool jobs with CI_STEP_RESULTS=on keep the controller.
+            if switch not in ("on", "1", "true"):
+                return prism_ac
+            return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac)
         write = True
         if env.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
             try:
@@ -1189,10 +1550,15 @@ class StepResults:
             run_url += f"/attempts/{env['GITHUB_RUN_ATTEMPT']}"
         meta = {"repo": env.get("GITHUB_REPOSITORY", ""), "sha": env.get("GITHUB_SHA", ""), "run_url": run_url,
                 "runner": env.get("RUNNER_NAME", "")}
+        prism_ac = PrismActionCache.from_env(env, meta=meta, write_allowed=write)
+        if env.get("RUNNER_ENVIRONMENT") == "github-hosted":
+            # A GitHub VM is not on the tailnet, but can still hit public HTTPS prism-blobs /ac/ when configured.
+            return prism_ac
         oidc = (env.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""), env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""))
         if all(oidc):
-            return cls(env.get("CI_STEP_RESULTS_PUBLIC_URL") or PUBLIC_CONTROLLER, write, meta, oidc=oidc)
-        return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta)
+            return cls(env.get("CI_STEP_RESULTS_PUBLIC_URL") or PUBLIC_CONTROLLER, write, meta, oidc=oidc,
+                       prism_ac=prism_ac)
+        return cls(env.get("CI_STEP_RESULTS_URL") or CONTROLLER, write, meta, prism_ac=prism_ac)
 
     def lookup(self, key: str, step: str, audit: bool = False) -> dict | None:
         if self.down:
@@ -1226,7 +1592,26 @@ class StepResults:
                 return None
         return found if isinstance(found, dict) and found.get("key") == key else None
 
+    def lookup_many(self, items: list[tuple[str, str, bool]]) -> dict[str, dict | None]:
+        """Look up candidates in the controller, falling back to prism-blobs /ac/ (batched via POST /ac/has) on misses."""
+        if not items:
+            return {}
+        with ThreadPoolExecutor(max_workers=min(16, len(items))) as pool:
+            found = dict(zip(
+                (name for name, _k, _a in items),
+                pool.map(lambda it: self.lookup(it[1], it[0], it[2]), items),
+            ))
+        if self.prism_ac is not None:
+            missed = [it for it in items if not found.get(it[0])]
+            if missed:
+                for name, hit in self.prism_ac.lookup_many(missed).items():
+                    if hit:
+                        found[name] = hit
+        return found
+
     def post(self, key: str, step: str, outcome: str, seconds: float, audit: bool = False) -> None:
+        if self.prism_ac is not None and "@shadow-" not in step:
+            self.prism_ac.post(key, step, outcome, seconds, audit)
         if not self.write or self.write_down:
             return
         body = json.dumps({"key": key, "step": step, "outcome": outcome, "seconds": round(seconds, 1),
@@ -1648,9 +2033,12 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         )
         for s in candidates
     }
-    with ThreadPoolExecutor(max_workers=min(16, len(candidates))) as pool:
-        found = dict(zip(keys, pool.map(lambda s: store.lookup(keys[s.name], s.name, audited(keys[s.name], env)),
-                                        candidates)))
+    lookup_items = [(s.name, keys[s.name], audited(keys[s.name], env)) for s in candidates]
+    if hasattr(store, "lookup_many"):
+        found = store.lookup_many(lookup_items)
+    else:
+        with ThreadPoolExecutor(max_workers=min(16, len(candidates))) as pool:
+            found = dict(zip(keys, pool.map(lambda it: store.lookup(it[1], it[0], it[2]), lookup_items)))
     if shadow is not None and getattr(store, "shadow", False):
         try:
             shadow.update(shadow_lookups(table, candidates, paths, store, env, root, files, tree, blocks, keys, found,
