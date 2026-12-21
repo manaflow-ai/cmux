@@ -7065,12 +7065,20 @@ name = "cmux-next-ios:FlowSuite"
 paths = ["cmux-next-ios/FlowSuite/**"]
 
 [[unit]]
+name = "cmux-next-ios:LiveActivity"
+paths = ["cmux-next-ios/LiveActivity/**"]
+
+[[unit]]
 name = "cmux-next-ios:NotificationContent"
 paths = ["cmux-next-ios/NotificationContent/**"]
 
 [[unit]]
 name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
+
+[[unit]]
+name = "cmux-next-ios:SurfaceIntents"
+paths = ["cmux-next-ios/SurfaceIntents/**"]
 
 [[unit]]
 name = "cmux-next-ios:Symbols"
