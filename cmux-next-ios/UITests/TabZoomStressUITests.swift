@@ -66,6 +66,11 @@ final class TabZoomStressUITests: XCTestCase {
     private var plusPoint = CGPoint.zero
     /// Where the last transition left the screen: `page` or `overview` (from its log row).
     private var state = "page"
+    /// Seconds from a tap on Tabs (true) or Done (false) to the zoom's first moving frame, as the
+    /// plain T1 and T2 repetitions so far measured them (`midFlight`).
+    private var starts: [Bool: [Double]] = [:]
+    /// The screenshots attached so far (one per name).
+    private var shots: Set<String> = []
 
     struct Result {
         var transition: String
@@ -96,33 +101,52 @@ final class TabZoomStressUITests: XCTestCase {
             measure("T1", "tabs", rep, toOverview: true) { tap(tabsPoint) }
             measure("T2", "done", rep, toOverview: false) { tap(donePoint) }
         }
-        // T4: a pinch in on the page, let go toward the grid (then Done back), and a small one let
-        // go back to the page.
+        // T4: a pinch in on the page, let go toward the grid (then Done back), and a small one held
+        // still and let go back to the page.
         for rep in 0..<Self.reps {
-            measure("T4", "pinch-to-grid", rep, toOverview: true) { pinch(from: 300, to: 90, seconds: 0.22, hold: 0) }
+            measure("T4", "pinch-to-grid", rep, toOverview: true) { pinch(to: 0.35, seconds: 0.45, hold: 0) }
             measure("T2", "done-after-pinch", rep, toOverview: false) { tap(donePoint) }
-            measure("T4", "pinch-back", rep, toOverview: false, phase: "page") { pinch(from: 300, to: 250, seconds: 0.3, hold: 0.25) }
+            measure("T4", "pinch-back", rep, toOverview: false, phase: "page") { pinch(to: 0.85, seconds: 0.45, hold: 0.3) }
         }
-        // T5: Tabs, then Done 120 ms later (the zoom turns back to the page); and Done, then Tabs
-        // 120 ms later (back to the grid).
+        // T5: Tabs, then Done 120 ms into the zoom (it turns back to the page); and Done, then Tabs
+        // 120 ms into the zoom (back to the grid). "Into the zoom": after its first moving frame
+        // (`midFlight`), not after the first tap. Under S the app takes 150-500 ms from a tap to
+        // the zoom's first frame (its action runs 100-300 ms after the lift), so a second tap
+        // 120 ms after the first reached the page before the grid was there to take it, and
+        // never turned the zoom (every rep, 2026-12-20).
         for rep in 0..<Self.reps {
+            let at = midFlight(toOverview: true, 0.12)
             measure("T5", "reverse-to-page", rep, toOverview: true, phase: "page", reversal: true) {
-                taps([(tabsPoint, 0), (donePoint, 0.12)])
+                taps([(tabsPoint, 0), (donePoint, at)])
             }
         }
         for rep in 0..<Self.reps {
+            let at = midFlight(toOverview: false, 0.12)
             measure("T5", "reverse-to-grid", rep, toOverview: false, phase: "overview", reversal: true) {
-                taps([(donePoint, 0), (tabsPoint, 0.12)])
+                taps([(donePoint, 0), (tabsPoint, at)])
             }
         }
-        // T5: Tabs, then a card tapped while the grid still arrives (0.18 s in): it opens when the
-        // page is on its card. Back and forth between the first two cards.
+        // T5: Tabs, then a card tapped while the grid still arrives (180 ms into the zoom): it
+        // opens at once from its card (`TabZoomDriver.openWhileArriving`: the cut-short flight
+        // logs a `handoff` row), else once the page is on its card. Back and forth between the
+        // first two cards.
         let pair = neighbourCards()
         for rep in 0..<Self.reps {
             let target = rep % 2 == 0 ? pair.1 : pair.0
             settle(to: "page")
-            let rows = measureRows("T5", "card-while-arriving", rep, count: 2) { taps([(tabsPoint, 0), (target, 0.18)]) }
-            if let open = rows.first(where: { ($0["toOverview"] as? Bool) == false }) { record("T5", "card-while-arriving", rep, open) }
+            let at = midFlight(toOverview: true, 0.18)
+            let rows = measureRows("T5", "card-while-arriving", rep, count: 2) { taps([(tabsPoint, 0), (target, at)]) }
+            guard var open = rows.first(where: { ($0["toOverview"] as? Bool) == false }) else {
+                XCTFail("T5 card-while-arriving rep \(rep): no row of the card opening (rows: \(rows.map { $0["endPhase"] as? String ?? "?" }))")
+                shot("T5-card-while-arriving-no-open")
+                continue
+            }
+            // Whether the tap reached the arriving grid (a handoff) or the settled one.
+            let handoff = rows.contains { ($0["endPhase"] as? String) == "handoff" }
+            open["handoff"] = handoff
+            open["secondTapAt"] = at
+            if !handoff { print("TABZOOM_BENCH_NOTE T5 card-while-arriving rep \(rep): the card opened from the settled grid (no handoff)") }
+            record("T5", "card-while-arriving", rep, open)
         }
         // Back on the first terminal (the pair's left card), whichever page the last rep left.
         if Self.reps % 2 == 1 {
@@ -160,29 +184,31 @@ final class TabZoomStressUITests: XCTestCase {
         // T6: ✕ and a swipe on cards other than the open one.
         let closes = fixture == .stress ? Self.reps : 6
         for rep in 0..<closes {
-            guard let card = pickCard(nil, avoid: "Terminal 1", requireClose: true), let close = card.close else {
+            guard let card = pickCard(nil, avoid: "Terminal 1", requireClose: true, inactive: true), let close = card.close else {
                 XCTFail("T6 rep \(rep): a card with its ✕")
                 break
             }
             measure("T6", "x", rep, toOverview: true, phase: "grid") { tap(close) }
         }
         for rep in 0..<closes {
-            guard let card = pickCard(nil, avoid: "Terminal 1") else {
+            guard let card = pickCard(nil, avoid: "Terminal 1", inactive: true) else {
                 XCTFail("T6 swipe rep \(rep): a card")
                 break
             }
             measure("T6", "swipe", rep, toOverview: true, phase: "grid") { swipeLeft(card.point) }
         }
         measure("T2", "done", Self.reps, toOverview: false) { tap(donePoint) }
-        // T8: each time a workspace never shown this launch, its first grid.
+        // T8: each time a workspace never shown this launch, its first grid. Opened by its link
+        // (`cmux://workspace/ws_N`, `AppStore.mockLinkIDs`: ws-strip is workspace 1, ws-cold-K is
+        // K + 2) from the page this leaves: under S the Workspaces list re-sorts 3 times a second
+        // under the busy Mac's 44 agents, and the cold rows sat below a dozen swipes of them.
         for rep in 0..<Self.reps {
-            guard openWorkspace("ws-cold-\(rep)") else {
-                XCTFail("T8 rep \(rep): ws-cold-\(rep)")
+            guard openWorkspace("ws-cold-\(rep)", link: rep + 2) else {
+                XCTFail("T8 rep \(rep): ws-cold-\(rep)\n\(app.debugDescription)")
                 break
             }
             measure("T8", "cold-grid", rep, toOverview: true) { tap(tabsPoint) }
-            let back = app.buttons["Workspaces"].firstMatch
-            if back.waitForExistence(timeout: 5) { back.tap() }
+            settle(to: "page")
         }
     }
 
@@ -234,18 +260,24 @@ final class TabZoomStressUITests: XCTestCase {
         return true
     }
 
-    /// Opens a workspace from the Workspaces list and waits for its page's Tabs button.
+    /// Opens a workspace, from the Workspaces list or (`link`: its number, `AppStore.mockLinkIDs`)
+    /// by its cmux link, and waits for its page's Tabs button.
     @MainActor
-    private func openWorkspace(_ id: String) -> Bool {
-        let row = app.buttons["workspace.row.\(id)"].firstMatch
-        let list = app.collectionViews["workspaces.list"].firstMatch
-        var tries = 0
-        while !(row.exists && row.isHittable), tries < 12 {
-            if !row.exists, list.exists { list.swipeUp(velocity: .slow) } else { pause(0.5) }
-            tries += 1
+    private func openWorkspace(_ id: String, link: Int? = nil) -> Bool {
+        if let link {
+            app.open(URL(string: "cmux://workspace/ws_" + String(format: "%032x", link))!)
+            guard app.descendants(matching: .any)["workspace.\(id)"].firstMatch.waitForExistence(timeout: 20) else { return false }
+        } else {
+            let row = app.buttons["workspace.row.\(id)"].firstMatch
+            let list = app.collectionViews["workspaces.list"].firstMatch
+            var tries = 0
+            while !(row.exists && row.isHittable), tries < 12 {
+                if !row.exists, list.exists { list.swipeUp(velocity: .slow) } else { pause(0.5) }
+                tries += 1
+            }
+            guard row.exists else { return false }
+            row.tap()
         }
-        guard row.exists else { return false }
-        row.tap()
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         guard tabs.waitForExistence(timeout: 20) else { return false }
         let f = tabs.frame
@@ -289,6 +321,10 @@ final class TabZoomStressUITests: XCTestCase {
         let got = measureRows(t, variant, rep, count: 1, action)
         guard let row = got.last else {
             XCTFail("\(t) \(variant) rep \(rep): no log row")
+            shot("\(t)-\(variant)-no-row")
+            // No zoom ran (or none settled in time): where the screen is, for the next reset.
+            pause(1.0)
+            state = onGrid() ? "overview" : "page"
             return
         }
         let ended = row["endPhase"] as? String ?? ""
@@ -303,15 +339,26 @@ final class TabZoomStressUITests: XCTestCase {
     }
 
     /// Back to `want` (`page` or `overview`) with Done or Tabs when the last transition ended elsewhere.
+    /// A reset tap that logs no row ran no zoom: the screen was not where `state` said (a
+    /// transition that logged nothing), so it reads where it is from the tree (between measured
+    /// windows) and goes again, instead of tapping Done on a page or Tabs on the grid every rep.
     @MainActor
     private func settle(to want: String) {
-        guard state != want else { return }
-        consumed = rows().count
-        tap(want == "page" ? donePoint : tabsPoint)
-        _ = waitRows(1, timeout: 8)
-        pause(0.5)
-        print("TABZOOM_BENCH_RESET to=\(want) now=\(state)")
+        var tries = 0
+        while state != want, tries < 3 {
+            tries += 1
+            consumed = rows().count
+            tap(want == "page" ? donePoint : tabsPoint)
+            if waitRows(1, timeout: 8).isEmpty { state = onGrid() ? "overview" : "page" }
+            pause(0.5)
+            print("TABZOOM_BENCH_RESET to=\(want) now=\(state) try=\(tries)")
+        }
+        if state != want { XCTFail("reset to \(want): still on \(state)") }
     }
+
+    /// The settled grid is on screen (its Done is in the tree only there). Never inside a measured window.
+    @MainActor
+    private func onGrid() -> Bool { app.buttons["tabs.overview.done"].firstMatch.exists }
 
     @MainActor
     private func measureRows(_ t: String, _ variant: String, _ rep: Int, count: Int, _ action: () -> Void) -> [[String: Any]] {
@@ -327,6 +374,9 @@ final class TabZoomStressUITests: XCTestCase {
     private func record(_ t: String, _ variant: String, _ rep: Int, _ row: [String: Any], reversal: Bool = false) {
         let missed = row["missed"] as? Int ?? -1
         let start = reversal ? (row["retargetMs"] as? Double ?? -1) : (row["inputMs"] as? Double ?? -1)
+        if !reversal, ["T1", "T2"].contains(t), (row["kind"] as? String) == "tap", let toOverview = row["toOverview"] as? Bool, start > 0 {
+            starts[toOverview, default: []].append(start / 1000)
+        }
         let limit = ["T1", "T2", "T4", "T5"].contains(t) ? 34.0 : 67.0
         let result = Result(transition: t, variant: variant, missed: missed, startMs: start, limitMs: limit,
                             over8: row["motionOver8ms"] as? Int ?? 0, longTurns: row["longTurns"] as? Int ?? 0,
@@ -405,12 +455,36 @@ final class TabZoomStressUITests: XCTestCase {
         }
     }
 
+    /// When a second touch goes to land `after` seconds into a zoom started by a tap (toward the
+    /// grid, or the page): `after` past the zoom's first moving frame, which this run's taps
+    /// showed at their median start (a zoom that met the 34 ms bar starts by `after` as written).
+    private func midFlight(toOverview: Bool, _ after: Double) -> Double {
+        let recent = (starts[toOverview] ?? []).suffix(10).sorted()
+        let median = recent.isEmpty ? 0 : recent[recent.count / 2]
+        let at = after + max(0, median - 0.034)
+        print(String(format: "TABZOOM_BENCH_MIDFLIGHT toOverview=%@ medianStart=%.3f at=%.3f", toOverview ? "true" : "false", median, at))
+        return at
+    }
+
+    /// The screen, attached once per `name` (after a measured window, never inside one).
+    @MainActor
+    private func shot(_ name: String) {
+        guard !shots.contains(name) else { return }
+        shots.insert(name)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "tabzoom-\(fixture.rawValue)-\(shape)-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // MARK: - The grid's cards
 
     struct Card {
         var label: String
         var point: CGPoint
         var close: CGPoint?
+        /// The open tab's card (drawn by its page on the grid).
+        var active = false
     }
 
     /// The grid's buttons from one snapshot of the tree.
@@ -427,25 +501,52 @@ final class TabZoomStressUITests: XCTestCase {
     }
 
     /// The cards on screen, each placed from its ✕ (the card's own element is framed loosely).
+    /// A grid card is a "<title>, tab" element and a ✕ labelled "Close" (its title in the hint,
+    /// which a snapshot does not carry): the ✕ takes the title of the card element whose top
+    /// trailing corner is nearest its own. The open tab's card is drawn by its page, whose ✕ is
+    /// "Close <title>". (Reading only "Close <title>" found the open tab's card alone: no chat or
+    /// web card for T3, and T6 swiped the open card, which logs no close.)
     @MainActor
     private func cards() -> [Card] {
         let buttons = gridButtons()
         let width = ((screen.width - 48) / 2).rounded(.down)
-        let closes = buttons.filter { $0.label.hasPrefix("Close ") && $0.frame.width > 10 && $0.frame.width < 60 }
-        return closes.compactMap { c -> Card? in
-            let title = String(c.label.dropFirst("Close ".count))
+        let tabs = buttons.compactMap { b -> (title: String, frame: CGRect)? in
+            guard b.label.hasSuffix(", tab"), b.frame.width > 40 else { return nil }
+            return (String(b.label.dropLast(", tab".count)), b.frame)
+        }
+        let closes = buttons.filter { ($0.label == "Close" || $0.label.hasPrefix("Close ")) && $0.identifier.isEmpty
+            && $0.frame.width > 10 && $0.frame.width < 60 }
+        var out: [Card] = []
+        for c in closes {
             let card = CGRect(x: c.frame.maxX - width, y: c.frame.minY, width: width, height: width * 1.2)
             let point = CGPoint(x: card.midX, y: card.minY + card.height * 0.45)
-            guard point.y > screen.height * 0.16, point.y < screen.height * 0.84 else { return nil }
-            return Card(label: title, point: point, close: CGPoint(x: c.frame.midX, y: c.frame.midY))
+            guard point.y > screen.height * 0.16, point.y < screen.height * 0.84 else { continue }
+            let active = c.label != "Close"
+            let title: String
+            if active {
+                title = String(c.label.dropFirst("Close ".count))
+            } else {
+                func gap(_ f: CGRect) -> CGFloat { hypot(f.maxX - c.frame.maxX, f.minY - c.frame.minY) }
+                guard let t = tabs.min(by: { gap($0.frame) < gap($1.frame) }), gap(t.frame) < width / 2 else { continue }
+                title = t.title
+            }
+            if let i = out.firstIndex(where: { $0.label == title }) {
+                out[i].active = out[i].active || active
+                continue
+            }
+            out.append(Card(label: title, point: point, close: CGPoint(x: c.frame.midX, y: c.frame.midY), active: active))
         }
+        print("TABZOOM_BENCH_CARDS " + out.map { "\($0.label)\($0.active ? "*" : "")@\(Int($0.point.x)),\(Int($0.point.y))" }.joined(separator: " "))
+        return out
     }
 
-    /// A card on screen whose title starts with `prefix` (any when nil), not titled `avoid`.
+    /// A card on screen whose title starts with `prefix` (any when nil), not titled `avoid`, and
+    /// (`inactive`) not the open tab's.
     @MainActor
-    private func pickCard(_ prefix: String?, avoid: String?, requireClose: Bool = false) -> Card? {
+    private func pickCard(_ prefix: String?, avoid: String?, requireClose: Bool = false, inactive: Bool = false) -> Card? {
         let all = cards().filter { card in
-            (prefix.map { card.label.hasPrefix($0) } ?? true) && card.label != avoid && (!requireClose || card.close != nil)
+            (prefix.map { card.label.hasPrefix($0 + " ") } ?? true) && card.label != avoid && (!requireClose || card.close != nil)
+                && !(inactive && card.active)
         }
         return all.min { abs($0.point.y - screen.height * 0.45) < abs($1.point.y - screen.height * 0.45) }
     }
@@ -487,24 +588,17 @@ final class TabZoomStressUITests: XCTestCase {
         _ = kit.synthesize(record)
     }
 
-    /// Two fingers 45° apart closing from `from` to `to` points apart over `seconds`, held still
-    /// `hold` seconds, then lifted.
+    /// Two fingers far apart on the page (where `BrowserPinchZoomUITests` puts them) closing to
+    /// `scale` of their distance over `seconds`, held still `hold` seconds, then lifted, as
+    /// `TwoFingers` sends it: they rest 50 ms before they move, 12 steps. The pinch this replaced
+    /// (fingers 300 pt apart, closing in 0.22 s, from a record's 0.25 s lead) never drove the
+    /// zoom: no T4 repetition logged a row (2026-12-20).
     @MainActor
-    private func pinch(from: CGFloat, to: CGFloat, seconds: Double, hold: Double) {
-        guard let kit = AzizFlings.Kit(), let record = kit.record() else { return }
-        let center = CGPoint(x: screen.midX, y: screen.midY)
-        for sign in [-1.0, 1.0] {
-            func at(_ d: CGFloat) -> CGPoint { CGPoint(x: center.x + sign * d / 2 * 0.7071, y: center.y + sign * d / 2 * 0.7071) }
-            guard let path = kit.path(at: at(from), offset: AzizFlings.lead) else { return }
-            let steps = 24
-            for step in 1...steps {
-                let f = CGFloat(step) / CGFloat(steps)
-                kit.move(path, to: at(from + (to - from) * f), at: AzizFlings.lead + seconds * Double(f))
-            }
-            kit.lift(path, at: AzizFlings.lead + seconds + hold)
-            kit.add(path, to: record)
-        }
-        _ = kit.synthesize(record)
+    private func pinch(to scale: CGFloat, seconds: Double, hold: Double) {
+        let mid = CGPoint(x: screen.midX, y: screen.minY + screen.height * 0.48)
+        let sent = TwoFingers.pinch(CGPoint(x: screen.width * 0.16, y: mid.y - 160), CGPoint(x: screen.width * 0.84, y: mid.y + 160),
+                                    to: scale, duration: seconds, hold: hold)
+        if !sent { print("TABZOOM_BENCH_NOTE the pinch was not sent") }
     }
 
     /// A left fling on a card (swipe to close).
