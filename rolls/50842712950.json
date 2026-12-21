@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50842712950",
+  "recorded_at": "2026-12-21T16:19:19Z",
+  "reason": "cmux-tui a6da60269a09 changes the image's cmux-tui (pinned 511ef35b4c47)",
+  "dry_run": false,
+  "cmux_tui": "a6da60269a0974ad5cc15551853878bc7fe455f8",
+  "fixes": [
+    {
+      "sha": "f34c8bdfe1c52387c7f421852a0cbf3bff80163a",
+      "mergedAt": "2026-12-21T15:32:03Z",
+      "subject": "feat(acpmux): add Linux AF_VSOCK guest listener and --cloud-v3-guest mode (#87637)"
+    },
+    {
+      "sha": "78c07253b219941381e5555de448654b0999fbbe",
+      "mergedAt": "2026-12-21T15:03:32Z",
+      "subject": "ci: refresh api-registry.json and trim cmux-next-ios/CLAUDE.md under budget (#87634)"
+    },
+    {
+      "sha": "36520c7df85187d74d3a5815a82aa9c4f3e1614f",
+      "mergedAt": "2026-12-21T14:45:23Z",
+      "subject": "perf(cmux-next): convert static SwiftPM plugins to .buildCommand, add warm prebuild stamps, and declare remote-layer-sample Xcode phase deps (#87578)"
+    },
+    {
+      "sha": "bf200383e54d295ffdf1187c9009e7d0a5cb8d32",
+      "mergedAt": "2026-12-21T14:38:36Z",
+      "subject": "perf(acpmux): split control-plane event bus from token firehose and de-contend Router::send (Wave 131D) (#87577)"
+    },
+    {
+      "sha": "0ee065006b7e3b19e890c2c068ea6f2083a40491",
+      "mergedAt": "2026-12-21T06:36:58-08:00",
+      "subject": "perf(rust): consolidate 126 integration test binaries into 74 across 6 crates (#87584)"
+    },
+    {
+      "sha": "0aa436d0ae88b8c70417d1f4fcbb96218fc25b6a",
+      "mergedAt": "2026-12-21T06:33:15-08:00",
+      "subject": "build(cache): unify external Rust dep profiles across standalone workspaces and align Release scheme compile with swift-size-opt (#87533)"
+    },
+    {
+      "sha": "eb292aa5dc8dacd21e3001fb1e280bdce2e90f09",
+      "mergedAt": "2026-12-21T06:25:42-08:00",
+      "subject": "perf(ci): adopt fast-test profile, conditional lld, and parallel sim-sweep chunks (Wave 128C) (#87603)"
+    },
+    {
+      "sha": "0c7e2a3b9404ce269d96249ac67f0e374593c7ed",
+      "mergedAt": "2026-12-21T14:01:55Z",
+      "subject": "acpmux: pause idle sessions with an npx MCP server; stop ends what it daemonized (#87555)"
+    },
+    {
+      "sha": "44e3035a6cf8ff7de2ae01ff6d0216d1239e0c7a",
+      "mergedAt": "2026-12-21T13:56:32Z",
+      "subject": "perf(acpmux): eliminate Linux idle wakeup storm (~1,320+/min -> ~7/min) (#87580)"
+    },
+    {
+      "sha": "190eff9a74b3f7972a46d664387ebe4fa4fa970f",
+      "mergedAt": "2026-12-21T13:41:06Z",
+      "subject": "fix(acpmux): refresh stale hub health on live peers instead of marking unreachable (#87575)"
+    },
+    {
+      "sha": "588505205def817c401dc77d0f8a1f651b4e4653",
+      "mergedAt": "2026-12-21T02:10:49-08:00",
+      "subject": "feat(cloud): add Debug-only Cloud v3 dev hook for cmux-next (#87556)"
+    },
+    {
+      "sha": "e64f3ce0a3b44a5be44a3f28fa633d50d0bc1b6a",
+      "mergedAt": "2026-12-21T08:58:19Z",
+      "subject": "fix(ci): clear bench-coverage-map and acpmux test-shard base reds on feat-cmux-next (#87547)"
+    },
+    {
+      "sha": "7e7ff19289939c15ed46e7d2643f6d22ce97f31a",
+      "mergedAt": "2026-12-21T07:39:07Z",
+      "subject": "build(rust): unify external dependency debuginfo and dev codegen-units in cmux-tui/Cargo.toml for cross-channel kache/sccache reuse (#87532)"
+    },
+    {
+      "sha": "203d11894cd932dfe679a72c2de60b2f5fd34f9e",
+      "mergedAt": "2026-12-20T23:29:35-08:00",
+      "subject": "test(acpmux): update agent_tools integration test for default-off forum and slow-foreground settings (#87530)"
+    },
+    {
+      "sha": "8e51bb3f33719b4a87e35959378d41954253e646",
+      "mergedAt": "2026-12-21T06:54:31Z",
+      "subject": "perf(rust): decouple remaining core library crates from per-commit build stamps (#87520)"
+    },
+    {
+      "sha": "876354c471c3f996a63aee4e315ac916a4f71215",
+      "mergedAt": "2026-12-20T21:28:02-08:00",
+      "subject": "refactor(acpmux,ci): gate Claude bundled skills on agents.guidance.claude and prefetch hot-verify tree inputs (#87499)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-21T16:19:19Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
