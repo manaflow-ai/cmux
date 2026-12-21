@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_slice14_step_migration.py"
+lane = "linux-guard"
