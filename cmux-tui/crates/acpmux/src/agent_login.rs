@@ -129,10 +129,6 @@ umask 077
 dir=$(dirname "$0")
 printf '%s\n' "$@" > "$dir/.auto-url.$$" && mv -f "$dir/.auto-url.$$" "$dir/auto-url"
 "#;
-/// No-op `open`/`xdg-open` shim for CLIs (like `agy acp --login`) that launch the browser via
-/// PATH even when `BROWSER=true` and `NO_OPEN_BROWSER=1` are set; cmux opens the printed URL once.
-#[cfg(unix)]
-const NO_BROWSER_SHIM: &str = "#!/bin/sh\nexit 0\n";
 /// `gh auth login`'s arguments: github.com only, https (no SSH key step), the device flow.
 pub const GITHUB_LOGIN_ARGS: [&str; 7] =
     ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
@@ -926,26 +922,6 @@ impl Folder {
         Ok(path)
     }
 
-    /// A private `bin` directory containing no-op `open` and `xdg-open` shims so CLIs that invoke
-    /// the OS URL opener from `PATH` do not open a second browser tab beside cmux's own sign-in tab.
-    #[cfg(unix)]
-    fn no_browser_bin(&self) -> std::io::Result<PathBuf> {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let dir = self.0.join("no-browser-bin");
-        crate::home_fs::create_dir(&dir, 0o700)?;
-        for name in ["open", "xdg-open"] {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o700)
-                .open(dir.join(name))?;
-            file.write_all(NO_BROWSER_SHIM.as_bytes())?;
-            file.sync_all()?;
-        }
-        Ok(dir)
-    }
-
     /// The automatic link the shim saved, once it is a whole allowed one.
     fn auto_url(&self) -> Option<(String, u16)> {
         use std::io::Read;
@@ -1355,32 +1331,8 @@ pub async fn start_in_flow(
     };
     let mut cmd = cli.command(&args, &folder.0);
     if agent == Agent::Antigravity {
-        #[cfg(unix)]
-        {
-            // `agy acp --login` ignores BROWSER/NO_OPEN_BROWSER and calls `open` / `xdg-open` on
-            // PATH while also printing the OAuth URL; intercept the opener so cmux opens one tab.
-            let bin = folder.no_browser_bin().map_err(|e| {
-                LoginError::new(reason::FAILED, format!("make the sign-in's browser shim: {e}"))
-            })?;
-            let existing = cmd
-                .as_std()
-                .get_envs()
-                .rev()
-                .find_map(|(k, v)| (k == "PATH").then(|| v.map(std::ffi::OsStr::to_os_string)))
-                .flatten()
-                .or_else(|| std::env::var_os("PATH"));
-            let mut paths = vec![bin];
-            if let Some(existing) = existing {
-                paths.extend(std::env::split_paths(&existing));
-            }
-            if let Ok(joined) = std::env::join_paths(paths) {
-                cmd.env("PATH", joined);
-            }
-        }
+        antigravity::suppress_browser_open(&folder.0, &mut cmd)?;
         if home.is_some() {
-            // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
-            // added account signs in from a private home, so its token lands in its own store
-            // (antigravity_home.rs) and the default login's is never replaced.
             let env = antigravity_home::account_env(&store).map_err(|e| {
                 LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
             })?;
