@@ -76,13 +76,13 @@ enum TransitionProbe {
         print("TABZOOM_FRAMES \(line)")
         guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let url = dir.appendingPathComponent("tabs-zoom-frames.jsonl")
-        let row = Data((line + "\n").utf8)
+        let bytes = Data((line + "\n").utf8)
         if let handle = try? FileHandle(forWritingTo: url) {
             _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: row)
+            try? handle.write(contentsOf: bytes)
             try? handle.close()
         } else {
-            try? row.write(to: url)
+            try? bytes.write(to: url)
         }
     }
 }
