@@ -87,6 +87,18 @@ struct SidebarMetalDragParityTests {
         /// The rows as the list lays them out now.
         var rows: [String] { list.displayed.rows.map { SidebarMetalRow.id($0.key) } }
 
+        /// The list's rows the Metal list holds (`SidebarMetalWindow`: those near the visible ones); every row with no
+        /// Metal list.
+        var heldRows: [String] {
+            guard let metal = list.metal else { return rows }
+            return list.displayed.rows[metal.held.rows].map { SidebarMetalRow.id($0.key) }
+        }
+
+        /// Whether the rows the Metal list holds reach past the visible ones (`SidebarMetalWindow.covers`).
+        var heldCoversClip: Bool {
+            list.metal?.held.covers(scroll.contentView.bounds, count: list.displayed.rows.count) ?? true
+        }
+
         /// The Metal list's rows once it took the list's state (nil: no Metal list).
         func metalRows() -> [String]? {
             guard let metal = list.metal else { return nil }
@@ -134,7 +146,8 @@ struct SidebarMetalDragParityTests {
             #expect((run.list.metal != nil) == metal, "\(name): the Metal list is \(metal ? "missing" : "attached")")
             try body(run)
             if metal {
-                #expect(run.metalRows() == run.rows, "\(name): the Metal rows are not the list's rows")
+                #expect(run.metalRows() == run.heldRows, "\(name): the Metal rows are not the list's rows near the visible ones")
+                #expect(run.heldCoversClip, "\(name): the visible rows are not among the Metal list's rows")
                 #expect(run.list.rowViews.count < run.rows.count, "\(name): the Metal list realized every row")
             }
             results.append((run.drops, run.rows))

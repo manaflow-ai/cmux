@@ -74,6 +74,7 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.pictures"] = Double(own.pictures)
         counters["metal.spinners"] = Double(own.spinners)
         counters["metal.dropped"] = Double(own.dropped)
+        counters["metal.windowMoves"] = Double(own.windowMoves)
         let engine = metal.view.engine.counters
         counters["metal.engine.rowsLaidOut"] = Double(engine.rowsLaidOut - engineSeen.rowsLaidOut)
         counters["metal.engine.syncLayouts"] = Double(engine.syncLayouts - engineSeen.syncLayouts)

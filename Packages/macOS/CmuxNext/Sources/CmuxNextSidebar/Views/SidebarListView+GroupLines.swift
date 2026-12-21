@@ -51,6 +51,12 @@ extension SidebarListViewComponents {
     func groupLines(_ layout: SidebarLayout, current: Bool = false) -> [SidebarGroupLine] {
         let window = lineWindow()
         lineCover = window
+        return groupLines(layout, around: window, current: current)
+    }
+
+    /// The lines of the groups the rows `window` reaches sit in (every row's with no window), `lineCover` left as it is:
+    /// the Metal list's held rows (`SidebarMetalWindow`), which the list's own line views do not follow.
+    func groupLines(_ layout: SidebarLayout, around window: NSRect?, current: Bool = false) -> [SidebarGroupLine] {
         let (rows, edge) = lineRows(layout, around: window)
         // `current` is where the lines are now: the slot's reach is only in the layout the lines move to.
         let enrolling = current ? nil : enrollment(layout)

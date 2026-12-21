@@ -31,6 +31,8 @@ final class SidebarMetalList {
 
     struct Counters {
         var flushes = 0, rowsDrawn = 0, linesDrawn = 0, rects = 0, texts = 0, pictures = 0, spinners = 0, dropped = 0
+        /// Times a scroll moved the held rows (`SidebarMetalWindow`).
+        var windowMoves = 0
     }
 
     /// A new `displayed` (an apply, a drag's look, a fold, a patch) waits for the end of this run loop turn: the code
@@ -49,6 +51,9 @@ final class SidebarMetalList {
     /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
     private(set) var realizesRows = false
     private var hasRows = false
+    /// The layout rows the last snapshot holds (`SidebarMetalWindow`).
+    private(set) var held = SidebarMetalWindow(rows: 0..<0, top: 0, bottom: 0)
+    private var movingWindow = false
     /// The rows that draw sections as blocks (the top band, Pinned): their tiles take presses and drags themselves
     /// (`SidebarRegionView`), so they keep their views.
     private var blockKeys: [SidebarRowKey] = []
@@ -167,7 +172,17 @@ final class SidebarMetalList {
 
     /// The clip scrolled: the Metal list shows the same rows.
     func clipMoved() {
-        guard let clip = list?.enclosingScrollView?.contentView else { return }
+        guard let list, let clip = list.enclosingScrollView?.contentView else { return }
+        // The visible rows near an edge of the held ones: hold the rows around them now, before this frame draws, so
+        // no frame shows a row the Metal list does not hold. The new window covers the clip, so this runs once.
+        if !layoutDirty, !movingWindow, !held.covers(clip.bounds, count: list.displayed.rows.count) {
+            movingWindow = true
+            defer { movingWindow = false }
+            counters.windowMoves += 1
+            layoutDirty = true
+            flush()
+            return
+        }
         view.engine.setOffset(Self.shownOffset(clip.bounds.minY, scale: clip.window?.backingScaleFactor ?? 2))
         view.setNeedsRedraw()
     }
@@ -221,10 +236,15 @@ final class SidebarMetalList {
             let animated = (pendingAnimated ?? true) && hasRows
             pendingAnimated = nil
             engine.motion = SidebarMetalMotion.motion(in: list.window)
-            let snapshot = SidebarMetalSnapshot.make(list)
-            hasRows = !list.displayed.rows.isEmpty
-            blockKeys = list.displayed.rows.compactMap { if case .block = $0.key { $0.key } else { nil } }
-            engine.contentInsetTop = Double(list.displayed.rows.first?.y ?? 0)
+            let layout = list.displayed
+            held = SidebarMetalWindow.around(list.enclosingScrollView?.contentView.bounds, in: layout)
+            let snapshot = SidebarMetalSnapshot.make(list, window: held)
+            hasRows = !layout.rows.isEmpty
+            blockKeys = layout.rows.compactMap { if case .block = $0.key { $0.key } else { nil } }
+            // The rows above the held ones stand in the top inset, the rows below in the bottom one: the held rows are
+            // at the layout's y and the scroll range is the list's.
+            engine.contentInsetTop = Double(held.top)
+            engine.contentInsetBottom = Double(max(0, layout.totalHeight - held.bottom))
             view.apply(snapshot, animated: animated)
         }
         let hidden = list.suppressed.union(list.shownDrag?.hiddenKeys ?? [])
