@@ -177,13 +177,11 @@ blob skills/cmux-browser/templates/authenticated-session.sh
 blob skills/cmux-browser/templates/capture-workflow.sh
 blob skills/cmux-browser/templates/form-automation.sh
 blob skills/cmux-computer-use/SKILL.md
-blob skills/cmux-live/SKILL.md
 blob skills/cmux-customization/SKILL.md
 blob skills/cmux-customization/references/examples.md
 blob skills/cmux-customization/references/local-app-views.md
 blob skills/cmux-customization/references/viewer-types.md
 blob skills/cmux/SKILL.md
-blob skills/cmux-ui-preview/SKILL.md
 blob skills/cmux-native-pane/SKILL.md
 # cmux customize docs and prompts embed the extension recipes and the copy-paste prompts.
 tree skills/cmux-extension-author

@@ -23,7 +23,13 @@
       "webviews/src/agent-session/acpmux/conversation/**",
       "webviews/src/chief-web/ChiefTranscriptView*",
       "webviews/src/chief-web/transcript*",
-      "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/**"
+      "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/**",
+      "webviews/src/agent-session/acpmux/virtualTranscript*",
+      "webviews/src/agent-session/acpmux/list/**",
+      "webviews/src/agent-session/acpmux/transcript/**",
+      "webviews/src/agent-session/acpmux/nativeTranscript/**",
+      "webviews/src/ui/useChatVirtualizer*",
+      "webviews/src/scrollers.ts"
     ],
     "symbols": [
       "VirtualTranscript",

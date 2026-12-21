@@ -17,6 +17,8 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
     /// `media.pictureInPicture.enabled`: off, the card offers no Picture in Picture and its button does nothing.
     /// The App sets it; reading it while observing tracks the setting.
     @ObservationIgnored public var allowsPictureInPicture: () -> Bool = { true }
+    /// Jumps to the window, workspace, pane, and browser tab playing the shown media.
+    @ObservationIgnored public var onRevealTab: ((BrowserTabID) -> Void)?
     /// Bumped when `follow` changes the tabs, so readers look again.
     private var generation = 0
     /// The tab the card showed last; it keeps the card while it plays.
@@ -50,12 +52,15 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
             title: media.title, artist: media.artist, artwork: artworkData(media.artworkURL, tab: shown.tab), isPlaying: media.isPlaying,
             position: media.position, duration: media.duration, rate: media.rate, positionDate: media.positionDate,
             canPrevious: media.actions.contains(.previoustrack), canNext: media.actions.contains(.nexttrack),
-            site: Self.site(browserTab(shown.tab)?.state.url), canPictureInPicture: media.isVideo && allowsPictureInPicture(),
+            site: Self.site(browserTab(shown.tab)?.state.url),
+            canPictureInPicture: media.canPictureInPicture && allowsPictureInPicture(),
             isPictureInPicture: media.isPictureInPicture,
+            canReveal: onRevealTab != nil,
             labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause,
                                              previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next,
                                              pictureInPicture: BrowserMediaStrings.pictureInPicture,
-                                             exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture))
+                                             exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture,
+                                             reveal: BrowserMediaStrings.goToTab))
     }
 
     /// The page's site as macOS Now Playing names it: its host without `www.`.
@@ -68,14 +73,21 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
     public var shownTab: BrowserTabID? { nowPlaying == nil ? nil : shown?.tab }
 
     public func perform(_ command: SidebarNowPlayingCommand) {
-        guard let shown, let tab = browserTab(shown.tab) else { return }
-        if command == .pictureInPicture, !allowsPictureInPicture() { return }
-        let media: BrowserMediaCommand = switch command {
-        case .playPause: .playPause
-        case .previous: .previousTrack
-        case .next: .nextTrack
-        case .seek(let seconds): .seek(seconds)
-        case .pictureInPicture: .pictureInPicture
+        guard let shown else { return }
+        if command == .reveal {
+            onRevealTab?(shown.tab)
+            return
+        }
+        guard let tab = browserTab(shown.tab) else { return }
+        if command == .pictureInPicture, !(shown.media.canPictureInPicture && allowsPictureInPicture()) { return }
+        let media: BrowserMediaCommand
+        switch command {
+        case .playPause: media = .playPause
+        case .previous: media = .previousTrack
+        case .next: media = .nextTrack
+        case .seek(let seconds): media = .seek(seconds)
+        case .pictureInPicture: media = .pictureInPicture
+        case .reveal: return
         }
         Task { [weak self] in
             // A press still in flight when the setting turns off does nothing.

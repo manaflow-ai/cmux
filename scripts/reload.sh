@@ -2382,7 +2382,8 @@ import sys
 lock_dir = sys.argv[1]
 concurrency = int(sys.argv[2])
 wait_seconds = int(sys.argv[3])
-command = sys.argv[4:]
+lib_dir = sys.argv[4]
+command = sys.argv[5:]
 
 try:
     os.makedirs(lock_dir, mode=0o700, exist_ok=True)
@@ -2535,11 +2536,15 @@ if fd is None:
             except OSError:
                 pass
 
+sys.path.insert(0, lib_dir)
+import xcodebuild_env
+clean_env = xcodebuild_env.scrub_xcodebuild_env(os.environ)
+
 try:
-    os.execvp(command[0], command)
+    os.execvpe(command[0], command, clean_env)
 except OSError as exc:
     raise SystemExit(f"error: exec: {exc}")
-' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
+' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "$SCRIPT_DIR/lib" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
 sleep 0.2
 if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2

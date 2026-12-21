@@ -3,7 +3,7 @@
 //! would start after it sat idle until the idle reap (about 100 MB at
 //! launch, before anyone wrote to the Chief).
 
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::acpmux::Family;

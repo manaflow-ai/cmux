@@ -1,0 +1,47 @@
+# cmux-next-size-budget.yml's web-host job (advisory): builds the web client static site and reports its gzip first-load size.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/cmux-next-size-budget.yml so the
+# step-table linux job runs it directly without spawning a separate web-host job.
+[step.web-host-first-load]
+job = "linux"
+# reads_diff = false: pure-tree web-host static bundle build and first-load gzip report; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = false
+pr_scope = false
+timeout = 300
+title = "cmux-next web host first load (advisory)"
+about = "build-web-host.sh + first-load-size.mjs --report (advisory; cmux-next-size-budget.yml web-host)"
+inputs = [
+  "ci/steps.d/web-host-first-load.toml",
+  "webviews/**",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/Localizable.xcstrings",
+  "cmux-tui/crates/cmux-github-refs/**",
+  "cmux-tui/rust-toolchain.toml",
+  "scripts/cmux-next/build-web-host.sh",
+  "scripts/cmux-next/build-agent-pane-web.sh",
+  "scripts/lib/bun-options.sh",
+  "scripts/check-webviews-bun-version.sh",
+  ".github/workflows/cmux-next-size-budget.yml",
+]
+ignore = [
+  "**/*.md",
+  "webviews/bench/**",
+  "webviews/shots/**",
+  "webviews/test/**",
+  "webviews/src/**/*.test.*",
+  "webviews/src/**/*.spec.*",
+]
+run = '''
+set -euo pipefail
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS/bin"
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/web-host-first-load.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+(cd webviews && flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile >/dev/null)
+./scripts/cmux-next/build-web-host.sh --out "$tmp/web-host"
+(cd webviews && bun scripts/web-host/first-load-size.mjs "$tmp/web-host" --report)
+'''

@@ -6,7 +6,7 @@
 //! that opens each in the subagent's workspace or a new one; `show.afterReport`
 //! turns it off.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

@@ -14,7 +14,7 @@
 //!   memory tools as `chief zoom` / `chief date` commands.
 //! - Usage lines for both answer shapes; the harness switch.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

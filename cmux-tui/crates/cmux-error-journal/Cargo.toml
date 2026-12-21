@@ -11,7 +11,7 @@ description = "The cmux NEXT app's error journal rules: redaction, templates, fi
 workspace = true
 
 [dependencies]
-regex.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 serde.workspace = true
 serde_json.workspace = true
 unicode-general-category = "1.1"

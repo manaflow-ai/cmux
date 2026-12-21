@@ -11,7 +11,6 @@ import {
   type SendKey,
   steersBeforeSummary,
   commandReturnSteers,
-  hasStreamingReply,
 } from "./followUpMode";
 
 type Situation = { working: boolean; agentSteers: boolean; queueing: boolean };
@@ -134,18 +133,18 @@ test("resolveDeferredSteer drops steer intent for non-steering harnesses and Cla
   expect(resolveDeferredSteer(true, "/compact", antigravity)).toBe(true);
 });
 
-test("queuedAhead holds Return FIFO behind an existing queued prompt while keeping ⌘Return steer in queue mode", () => {
+test("queuedAhead holds Return FIFO behind an existing queued prompt while keeping ⌘Return steer in both modes", () => {
   const runningQueued: FollowUpFacts = {
     returnSteers: true,
     steersAlways: false,
     steersUnseen: false,
     queuedAhead: true,
   };
-  // Default steer mode: plain Return and ⌘Return both queue FIFO behind the existing queued follow-up.
+  // Default steer mode: plain Return queues FIFO behind the existing queued follow-up, and ⌘Return steers ahead.
   expect(returnQueues("steer", runningQueued)).toBe(true);
-  expect(commandReturnSteers("steer", runningQueued)).toBe(false);
+  expect(commandReturnSteers("steer", runningQueued)).toBe(true);
   expect(followUpSteers("return", "steer", runningQueued)).toBe(false);
-  expect(followUpSteers("commandReturn", "steer", runningQueued)).toBe(false);
+  expect(followUpSteers("commandReturn", "steer", runningQueued)).toBe(true);
   // Queue mode: plain Return queues FIFO, and ⌘Return stays an explicit steer escape hatch.
   expect(returnQueues("queue", runningQueued)).toBe(true);
   expect(commandReturnSteers("queue", runningQueued)).toBe(true);
@@ -166,93 +165,11 @@ test("queuedAhead holds Return FIFO behind an existing queued prompt while keepi
   expect(followUpSteers("return", "steer", handover)).toBe(false);
 });
 
-test("hasStreamingReply detects active main-turn streaming text and ignores idle/background/empty rows", () => {
-  expect(hasStreamingReply([])).toBe(false);
-  expect(hasStreamingReply([{ kind: "assistant", streaming: false, text: "Finished." }])).toBe(false);
-  expect(hasStreamingReply([{ kind: "assistant", streaming: true, text: "   " }])).toBe(false);
-  expect(hasStreamingReply([{ kind: "assistant", streaming: true, inBackground: "sub", text: "Subagent reply" }])).toBe(
-    false,
-  );
-  expect(
-    hasStreamingReply([
-      { kind: "user", text: "Check freeze" },
-      { kind: "assistant", streaming: true, text: "Froze immediately on exit with **0 µs guest CPU over" },
-    ]),
-  ).toBe(true);
-});
-
-test("hasStreamingReply stops at turn/step boundaries and treats textComplete as settled", () => {
-  const stale = { kind: "assistant", streaming: true, text: "Earlier reply left streaming" };
-  // Stale streaming row behind turnSummary, non-waiting user, main-turn activity, or newer settled assistant.
-  expect(hasStreamingReply([stale, { kind: "turnSummary" }])).toBe(false);
-  expect(hasStreamingReply([stale, { kind: "user", text: "Next prompt" }])).toBe(false);
-  expect(hasStreamingReply([stale, { kind: "user", steer: "landed", text: "Landed steer" }])).toBe(false);
-  expect(hasStreamingReply([stale, { kind: "activity" }])).toBe(false);
-  expect(hasStreamingReply([stale, { kind: "assistant", streaming: false, text: "Settled reply" }])).toBe(false);
-  // Codex marks completed replies textComplete: true while keeping streaming: true until turn end.
-  expect(hasStreamingReply([{ kind: "assistant", streaming: true, textComplete: true, text: "Final answer." }])).toBe(
-    false,
-  );
-  expect(
-    hasStreamingReply([stale, { kind: "assistant", streaming: true, textComplete: true, text: "Complete." }]),
-  ).toBe(false);
-  // Waiting steers and background rows below an actively streaming reply do not hide it.
-  expect(
-    hasStreamingReply([
-      { kind: "assistant", streaming: true, text: "Still streaming..." },
-      { kind: "user", steer: "waiting", text: "Waiting steer" },
-    ]),
-  ).toBe(true);
-  expect(
-    hasStreamingReply([
-      { kind: "assistant", streaming: true, text: "Still streaming..." },
-      { kind: "activity", inBackground: "sub-1" },
-      { kind: "assistant", streaming: false, inBackground: "sub-1", text: "Subagent done" },
-      { kind: "turnSummary", inBackground: "sub-1" },
-    ]),
-  ).toBe(true);
-  expect(
-    hasStreamingReply([
-      { kind: "assistant", streaming: true, text: "Still streaming..." },
-      { kind: "assistant", streaming: true, text: "   " },
-      { kind: "user", steer: "waiting", text: "Queued steer" },
-      { kind: "activity", inBackground: "sub-1" },
-    ]),
-  ).toBe(true);
-});
-
-test("streamingReply holds Return for after the turn so streaming text is never interrupted", () => {
-  const streaming: FollowUpFacts = {
-    returnSteers: true,
-    steersAlways: false,
-    steersUnseen: false,
-    streamingReply: true,
-  };
-  expect(returnQueues("steer", streaming)).toBe(true);
-  expect(followUpSteers("return", "steer", streaming)).toBe(false);
-  expect(followUpSteers("commandReturn", "steer", streaming)).toBe(false);
-  expect(returnQueues("queue", streaming)).toBe(true);
-  expect(followUpSteers("return", "queue", streaming)).toBe(false);
-  expect(followUpSteers("commandReturn", "queue", streaming)).toBe(true);
-  // Queueing off still steers on every key.
-  const off: FollowUpFacts = { ...streaming, steersAlways: true };
-  expect(returnQueues("steer", off)).toBe(false);
-  expect(followUpSteers("return", "steer", off)).toBe(true);
-  // Annotation send with empty composer draft while streaming still queues.
-  const emptyDraftStreaming: FollowUpFacts = {
-    returnSteers: false,
-    steersAlways: false,
-    steersUnseen: false,
-    streamingReply: true,
-  };
-  expect(followUpSteers("return", "steer", emptyDraftStreaming)).toBe(false);
-});
-
-test("menuSteer steers into a running turn (same as ⌘Return in queue mode) and respects non-steering agents", () => {
+test("menuSteer steers into a running turn (same as ⌘Return when Return queues) and respects non-steering agents", () => {
   const running: FollowUpFacts = { returnSteers: true, steersAlways: false, steersUnseen: false };
   expect(followUpSteers("menuSteer", "queue", running)).toBe(true);
   expect(followUpSteers("menuSteer", "queue", { ...running, queuedAhead: true })).toBe(true);
-  expect(followUpSteers("menuSteer", "queue", { ...running, streamingReply: true })).toBe(true);
+  expect(followUpSteers("menuSteer", "steer", { ...running, queuedAhead: true })).toBe(true);
   const noSteer: FollowUpFacts = { returnSteers: false, steersAlways: false, steersUnseen: false };
   expect(followUpSteers("menuSteer", "queue", noSteer)).toBe(false);
 });

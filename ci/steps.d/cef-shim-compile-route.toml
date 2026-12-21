@@ -3,6 +3,8 @@
 [step.cef-shim-compile-route]
 job = "linux"
 timeout = 300
+# reads_diff = false: runs test_ci_cef_shim_compile_route.py on the tree, never the diff.
+reads_diff = false
 title = "CEF shim compile gate routes and fails red"
 about = "a CEFShim-only change starts the Mac shim compile, and its step fails on a build-cef-shim.sh compile error"
 inputs = [

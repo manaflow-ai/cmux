@@ -106,6 +106,19 @@ pub async fn mint_session(
     machine: &Machine,
     ttl: Option<u64>,
 ) -> Result<Session, MintRefusal> {
+    mint_session_with_diagnostics(client, scope, credential, machine, ttl, None)
+        .await
+        .map(|(session, _)| session)
+}
+
+pub(crate) async fn mint_session_with_diagnostics(
+    client: &reqwest::Client,
+    scope: &Scope,
+    credential: &str,
+    machine: &Machine,
+    ttl: Option<u64>,
+    cloud_backend: Option<&str>,
+) -> Result<(Session, Option<crate::CloudBackendDiagnostics>), MintRefusal> {
     let refused =
         |status: u16, code: &'static str, message: String| MintRefusal { status, code, message };
     let url = scope
@@ -119,11 +132,17 @@ pub async fn mint_session(
     if let Some(team) = scope.team() {
         request = request.header(TEAM_HEADER, team);
     }
+    if let Some(backend) =
+        crate::effective_cloud_backend(cloud_backend, scope.origin(), "machine.io")
+    {
+        request = request.header(crate::CLOUD_BACKEND_REQUEST_HEADER, backend);
+    }
     let response = request
         .send()
         .await
         .map_err(|e| refused(0, "", format!("the cmux API did not answer: {}", e.without_url())))?;
     let status = response.status();
+    let diagnostics = crate::diagnostics_from_headers(response.headers(), status.as_u16());
     /// A session grant is a few hundred bytes; more is not one.
     const MINT_ANSWER_BYTES: usize = 1024 * 1024;
     let body = crate::http::bounded_json(response, MINT_ANSWER_BYTES).await.ok_or_else(|| {
@@ -147,8 +166,9 @@ pub async fn mint_session(
         .map_err(|_| {
         refused(0, "", "the cmux API's answer is not a client session".to_owned())
     })?;
-    checked_session(session, machine.id(), credential, scope.origin())
-        .map_err(|message| refused(0, "", message))
+    let checked = checked_session(session, machine.id(), credential, scope.origin())
+        .map_err(|message| refused(0, "", message))?;
+    Ok((checked, diagnostics))
 }
 
 /// The session when it is for `machine`, every field this command prints is plain (no secret can
