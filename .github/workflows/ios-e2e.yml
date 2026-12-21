@@ -8,15 +8,35 @@ name: iOS E2E
 # the per-run relay. Topology, ACLs, secrets, and the promotion plan live in
 # docs/ci/ios-e2e.md.
 #
-# No workflow-level path filter on purpose: the route job decides skips so the
-# ios-e2e-status aggregate always reports a deterministic conclusion.
-# Pull requests into feat-cmux-next run it (Leo, 2026-11-14: "ios e2e yes on
-# feat next"); a docs-only diff skips the Mac job in `route`. It stays
-# dispatchable on any branch the `ios-e2e` environment allows.
+# Scoped to iOS, mobile host/pairing, relay workers, web, and E2E scripts so
+# unrelated webviews, macOS UI, docs, and CI-only PRs do not spawn skipped
+# iOS E2E runs. ios-e2e-status is not a required status check on feat-cmux-next.
+# It stays dispatchable on any branch the `ios-e2e` environment allows.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches: [feat-cmux-next]
+    paths:
+      - "ios/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "Packages/macOS/CmuxPhonePush/**"
+      - "Packages/macOS/CmuxRemote/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/**"
+      - "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/**"
+      - "vendor/stack-auth-swift-sdk-prerelease/**"
+      - "workers/iroh-v2/**"
+      - "workers/presence/**"
+      - "web/**"
+      - "scripts/e2e/**"
+      - "scripts/reload.sh"
+      - "scripts/mobile-dev-launch.sh"
+      - "scripts/lib/mobile-attach.sh"
+      - "scripts/select-ci-xcode.sh"
+      - "scripts/ci/xcode-pins.txt"
+      - ".xcode-version"
+      - ".github/workflows/ios-e2e.yml"
+      - "!**/*.md"
   workflow_dispatch:
     inputs:
       backend_only:
