@@ -1,4 +1,5 @@
 @testable import CmuxNextApp
+import CmuxNextDaemon
 @testable import CmuxNextTerminal
 import Testing
 
