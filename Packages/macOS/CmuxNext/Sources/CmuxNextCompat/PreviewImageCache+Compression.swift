@@ -1,3 +1,4 @@
+#if canImport(CoreGraphics) && canImport(ImageIO) && canImport(UniformTypeIdentifiers)
 public import CoreGraphics
 public import Foundation
 import ImageIO
@@ -51,3 +52,4 @@ extension PreviewImageCache {
         return stride(from: 3, to: side * side * 4, by: 4).allSatisfy { pixels[$0] == 255 }
     }
 }
+#endif

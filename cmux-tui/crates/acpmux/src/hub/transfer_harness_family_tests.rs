@@ -129,11 +129,9 @@ fn numbered_antigravity_profiles_map_one_to_one_onto_antigravity() {
             received_harness(&target, name, Some("antigravity"), Some(&family), Some(&agent))
                 .unwrap();
         assert_eq!(explicit.as_deref(), Some("antigravity"), "{name} --as antigravity");
-        // Preflight manifest has harnessFamily but no harnessAgent: still maps cleanly.
         let preflight =
             received_harness(&target, name, Some("antigravity"), Some(&family), None).unwrap();
         assert_eq!(preflight.as_deref(), Some("antigravity"), "{name} preflight --as antigravity");
-        // Cross-agent --as must still be refused.
         assert!(
             received_harness(&target, name, Some("codex"), Some(&family), Some(&agent)).is_err(),
             "{name} must not map onto codex"

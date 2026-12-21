@@ -49,11 +49,9 @@ fn vm_boundary_admits_antigravity_on_linux_and_still_checks_executable_hygiene()
         .unwrap()
     };
 
-    // Without vmBoundary: refused with remote.mode_not_asking.
     let err = session_profile_for_meta_checked(&cfg, &meta_of(false)).unwrap_err();
     assert_eq!(err.data.as_ref().and_then(|d| d.get("reason")), Some(&json!("remote.mode_not_asking")));
 
-    // With vmBoundary on Linux: admitted. On non-Linux (macOS): still refused.
     let res = session_profile_for_meta_checked(&cfg, &meta_of(true));
     if cfg!(target_os = "linux") {
         assert!(res.is_ok(), "Linux vmBoundary must admit antigravity: {res:?}");
@@ -61,12 +59,10 @@ fn vm_boundary_admits_antigravity_on_linux_and_still_checks_executable_hygiene()
         assert!(res.is_err(), "macOS must still refuse antigravity remote profile");
     }
 
-    // With vmHost: false on Linux: refused again.
     cfg.vm_host = Some(false);
     let err = session_profile_for_meta_checked(&cfg, &meta_of(true)).unwrap_err();
     assert_eq!(err.data.as_ref().and_then(|d| d.get("reason")), Some(&json!("remote.mode_not_asking")));
 
-    // Executable hygiene STILL refuses a program inside the chat folder even with vmBoundary.
     cfg.vm_host = None;
     let mut bad = cfg.harnesses["antigravity"].clone();
     let inside_cwd = work_dir.join("agy");

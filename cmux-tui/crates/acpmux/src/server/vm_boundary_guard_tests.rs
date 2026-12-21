@@ -78,7 +78,6 @@ async fn web_starts_asking_allows_vm_host_peer_antigravity_and_refuses_web_or_no
         assert!(res.is_err(), "macOS must still refuse non-asking antigravity");
     }
 
-    // Negative: Web caller MUST still be refused even if vm_boundary flag is passed.
     let mut web_params = json!({"cwd": work, "_meta": {"acpmux": {"harness": "antigravity"}}});
     let err = web_starts_asking(
         &hub,
@@ -96,7 +95,6 @@ async fn web_starts_asking_allows_vm_host_peer_antigravity_and_refuses_web_or_no
         Some(&json!("remote.mode_not_asking"))
     );
 
-    // Negative: Peer without vmBoundary (owner=false) MUST still be refused.
     let mut plain_params = json!({"cwd": work, "_meta": {"acpmux": {"harness": "antigravity"}}});
     let err = web_starts_asking(
         &hub,
@@ -114,7 +112,6 @@ async fn web_starts_asking_allows_vm_host_peer_antigravity_and_refuses_web_or_no
         Some(&json!("remote.mode_not_asking"))
     );
 
-    // Negative: vmHost: false on Linux MUST still refuse.
     let off_hub = agy_hub(&agy, Some(false));
     let mut off_params = json!({"cwd": work, "_meta": {"acpmux": {"harness": "antigravity"}}});
     let err = web_starts_asking(
@@ -151,7 +148,6 @@ async fn settle_web_session_mode_keeps_antigravity_only_for_linux_vm_boundary_pe
         assert!(res.is_err(), "macOS must refuse settling non-asking antigravity");
     }
 
-    // Negative: Web caller (peer=false) MUST be refused.
     let s_web = agy_session(&hub, &work, true);
     let err = settle_web_session_mode(&hub, &s_web, false, false).await.unwrap_err();
     assert_eq!(
@@ -159,7 +155,6 @@ async fn settle_web_session_mode_keeps_antigravity_only_for_linux_vm_boundary_pe
         Some(&json!("remote.mode_not_asking"))
     );
 
-    // Negative: cloud_mobile MUST be refused even with peer=true.
     let s_mob = agy_session(&hub, &work, true);
     let err = settle_web_session_mode(&hub, &s_mob, true, true).await.unwrap_err();
     assert_eq!(
@@ -167,7 +162,6 @@ async fn settle_web_session_mode_keeps_antigravity_only_for_linux_vm_boundary_pe
         Some(&json!("remote.mode_not_asking"))
     );
 
-    // Negative: session without vmBoundary MUST be refused.
     let s_plain = agy_session(&hub, &work, false);
     let err = settle_web_session_mode(&hub, &s_plain, true, false).await.unwrap_err();
     assert_eq!(
@@ -175,7 +169,6 @@ async fn settle_web_session_mode_keeps_antigravity_only_for_linux_vm_boundary_pe
         Some(&json!("remote.mode_not_asking"))
     );
 
-    // Negative: vmHost: false MUST be refused.
     let off_hub = agy_hub(&agy, Some(false));
     let s_off = agy_session(&off_hub, &work, true);
     let err = settle_web_session_mode(&off_hub, &s_off, true, false).await.unwrap_err();
@@ -213,7 +206,6 @@ async fn set_mode_at_vm_boundary_allows_owner_peer_and_refuses_web_or_non_owner(
         assert!(res.is_err());
     }
 
-    // Negative: Web caller refused.
     let mut web_params = json!({"sessionId": s_vm.id, "modeId": "agent"});
     assert!(
         web_starts_asking(
@@ -229,7 +221,6 @@ async fn set_mode_at_vm_boundary_allows_owner_peer_and_refuses_web_or_non_owner(
         .is_err()
     );
 
-    // Negative: non-owner Peer refused.
     let mut non_owner = json!({"sessionId": s_vm.id, "modeId": "agent"});
     assert!(
         web_starts_asking(
@@ -245,7 +236,6 @@ async fn set_mode_at_vm_boundary_allows_owner_peer_and_refuses_web_or_non_owner(
         .is_err()
     );
 
-    // Negative: non-vmBoundary session refused even for owner peer.
     let mut plain_params = json!({"sessionId": s_plain.id, "modeId": "agent"});
     assert!(
         web_starts_asking(

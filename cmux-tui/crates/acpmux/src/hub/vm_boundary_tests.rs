@@ -1,7 +1,4 @@
-use super::{
-    asked, config_takes_vm_boundary, forwards, owner, remote_profile_requires_asking_mode,
-    vm_boundary_peer_approves,
-};
+use super::{asked, config_takes_vm_boundary, forwards, owner, remote_profile_requires_asking_mode, vm_boundary_peer_approves};
 use crate::hub::Control;
 use crate::server::ConnAuth;
 use serde_json::json;
@@ -109,23 +106,10 @@ fn full_access_policy_cannot_be_forged_by_web_or_device_requests() {
 fn remote_profile_asking_mode_relaxed_only_at_linux_vm_boundary() {
     let mut cfg = crate::config::Config::default();
     assert_eq!(config_takes_vm_boundary(&cfg), cfg!(target_os = "linux"));
-    assert!(
-        !remote_profile_requires_asking_mode(false, false, &cfg),
-        "local chats never need remote asking-mode admission"
-    );
-    assert!(
-        remote_profile_requires_asking_mode(true, false, &cfg),
-        "non-vmBoundary remote chats always require an asking mode"
-    );
-    assert_eq!(
-        remote_profile_requires_asking_mode(true, true, &cfg),
-        !cfg!(target_os = "linux"),
-        "only Linux accepting vmBoundary relaxes the asking-mode table check"
-    );
+    assert!(!remote_profile_requires_asking_mode(false, false, &cfg));
+    assert!(remote_profile_requires_asking_mode(true, false, &cfg));
+    assert_eq!(remote_profile_requires_asking_mode(true, true, &cfg), !cfg!(target_os = "linux"));
     cfg.vm_host = Some(false);
     assert!(!config_takes_vm_boundary(&cfg));
-    assert!(
-        remote_profile_requires_asking_mode(true, true, &cfg),
-        "vmHost: false refuses the VM boundary even on Linux"
-    );
+    assert!(remote_profile_requires_asking_mode(true, true, &cfg));
 }

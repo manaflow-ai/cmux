@@ -46,7 +46,7 @@ fn host_add_forwards_vm_boundary_flag() {
     assert_eq!(params["wait"], false);
 
     use clap::Parser;
-    let cli = crate::cli::Cli::try_parse_from([
+    let cli = super::Cli::try_parse_from([
         "acpmux",
         "machine",
         "add",
@@ -56,7 +56,7 @@ fn host_add_forwards_vm_boundary_flag() {
     ])
     .unwrap();
     match cli.command {
-        Some(crate::cli::Command::Host(crate::cli::PeerCmd::Add {
+        Some(super::Command::Host(super::PeerCmd::Add {
             name,
             url,
             vm_boundary,
@@ -66,7 +66,7 @@ fn host_add_forwards_vm_boundary_flag() {
             assert_eq!(url.as_deref(), Some("ssh://home-vm"));
             assert!(vm_boundary);
         }
-        other => panic!("unexpected parsed command: {other:?}"),
+        _ => panic!("unexpected parsed command"),
     }
 }
 

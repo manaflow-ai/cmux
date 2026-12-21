@@ -135,7 +135,6 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         "files": [{"path": "session.json", "size": 10}],
     });
 
-    // Dedicated Linux VM boundary peer guard admits antigravity-6 -> antigravity.
     let vm_guard = Guard {
         control: Control::Peer,
         roots: vec![work.clone()],
@@ -149,7 +148,6 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         assert!(admitted.is_err(), "macOS must refuse non-asking antigravity receive");
     }
 
-    // Negative: plain peer guard (vmBoundary: false) MUST still refuse antigravity.
     let plain_peer = Guard {
         control: Control::Peer,
         roots: vec![work.clone()],
@@ -162,7 +160,6 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         Some(&json!("remote.mode_not_asking"))
     );
 
-    // Negative: Web guard MUST still refuse antigravity.
     let web_guard = Guard {
         control: Control::Web,
         roots: vec![work.clone()],
@@ -175,7 +172,6 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         Some(&json!("remote.mode_not_asking"))
     );
 
-    // Negative: vmHost: false MUST refuse even with vmBoundary: true.
     let disabled_hub = hub_with_harnesses(&dir, Some(false));
     let err =
         disabled_hub.receive_admission(&manifest, Some(&vm_guard), None, false).await.unwrap_err();
@@ -201,7 +197,6 @@ async fn vm_boundary_guard_session_grants_vm_host_approve_all_unless_explicit_po
         vm_boundary: true,
     };
 
-    // Unset policy on source -> approve-all (vmHost) on Linux VM boundary, ask on macOS.
     let bundle_none = dir.join("bundle-none");
     std::fs::create_dir_all(&bundle_none).unwrap();
     std::fs::write(
@@ -229,7 +224,6 @@ async fn vm_boundary_guard_session_grants_vm_host_approve_all_unless_explicit_po
         assert!(!meta.vm_boundary);
     }
 
-    // Explicit narrow policy (ask) on source is preserved even at a VM boundary.
     let bundle_ask = dir.join("bundle-ask");
     std::fs::create_dir_all(&bundle_ask).unwrap();
     std::fs::write(
@@ -252,6 +246,34 @@ async fn vm_boundary_guard_session_grants_vm_host_approve_all_unless_explicit_po
     let (meta_ask, _) =
         hub.guard_session(&bundle_ask, &guard, None, &json!({}), None).await.unwrap();
     assert_eq!(meta_ask.permission_policy.as_deref(), Some("ask"));
+
+    // Round-trip replacement: antigravity-6 <-> antigravity replaces the moved-away copy,
+    // while cross-agent (antigravity <-> codex) is refused.
+    let cfg = hub.config.read().await;
+    let mk_meta = |harness: &str, fam: &str| -> SessionMeta {
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": "roundtrip-1",
+            "name": "roundtrip",
+            "harness": harness,
+            "family": fam,
+            "cwd": work,
+            "status": "closed",
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap()
+    };
+    assert!(super::replaces_moved_session(
+        &cfg,
+        &mk_meta("antigravity-6", "antigravity-6"),
+        &mk_meta("antigravity", "antigravity"),
+    ));
+    assert!(!super::replaces_moved_session(
+        &cfg,
+        &mk_meta("antigravity-6", "antigravity-6"),
+        &mk_meta("codex", "codex"),
+    ));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

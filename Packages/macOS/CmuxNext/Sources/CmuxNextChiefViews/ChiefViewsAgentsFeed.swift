@@ -54,9 +54,13 @@ final class ChiefViewsAgentsFeed {
     private var listedLanes = false
     private var listedWorkspaces = false
 
-    init(lanes: AgentLaneStore, workspaces: @escaping @MainActor () -> [(WorkspaceModel, ChiefViewsHost.Machine)]) {
+    private let tabTitle: @MainActor (TabModel, String) -> String
+
+    init(lanes: AgentLaneStore, workspaces: @escaping @MainActor () -> [(WorkspaceModel, ChiefViewsHost.Machine)],
+         tabTitle: @escaping @MainActor (TabModel, String) -> String = ChiefViewsAgent.defaultTabTitle) {
         self.lanes = lanes
         self.workspaces = workspaces
+        self.tabTitle = tabTitle
     }
 
     /// Starts following the agents (once). `changed` gets every row after each change; the first rows are not sent
@@ -116,7 +120,7 @@ final class ChiefViewsAgentsFeed {
     /// already has a row.
     private func agents(in workspace: WorkspaceModel) -> WorkspaceAgents {
         guard let machine = machines[ObjectIdentifier(workspace)] else { return WorkspaceAgents(rows: []) }
-        return WorkspaceAgents(rows: ChiefViewsAgent.terminals(in: workspace, machine: machine))
+        return WorkspaceAgents(rows: ChiefViewsAgent.terminals(in: workspace, machine: machine, tabTitle: tabTitle))
     }
 
     private func workspacesChanged(_ update: ObservedItemsFeed<WorkspaceModel, WorkspaceAgents>.Update) {

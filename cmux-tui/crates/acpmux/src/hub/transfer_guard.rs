@@ -412,11 +412,9 @@ impl Hub {
         // A guarded chat lands as a remote one (`guard_session`), and its agent starts only
         // under the remote start rule (`spawn.rs`, `resolve::admit_remote_profile`) unless it
         // lands at a dedicated Linux VM boundary (`Guard::vm_boundary` on a `peer` guard while
-        // `takes_vm_boundary()` holds). A chat that rule refuses here would land and refuse every
-        // prompt sent to it. Refused here instead, before the source freezes it, so the chat
-        // stays where its prompts run. A same-person hub move (`owner`) keeps the source's
-        // origin instead; one that was remote there is checked at finish, where its session
-        // file says so.
+        // `takes_vm_boundary()` holds). Refused here instead, before the source freezes it, so
+        // the chat stays where its prompts run. A same-person hub move (`owner`) keeps the
+        // source's origin instead; one that was remote there is checked at finish.
         let vm_boundary_peer =
             guard.control == Control::Peer && guard.vm_boundary && self.takes_vm_boundary().await;
         if !guard.owner && !vm_boundary_peer {

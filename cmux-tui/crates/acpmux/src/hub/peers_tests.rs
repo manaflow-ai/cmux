@@ -804,7 +804,6 @@ async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission
     assert!(hub.config.read().await.peers["home-vm"].vm_boundary);
     assert!(hub.peer_by_name("home-vm").unwrap().vm_boundary());
 
-    // Re-add same URL without vmBoundary keeps it on.
     hub.add_peer_from(&json!({
         "name": "home-vm",
         "url": "ws://127.0.0.1:9/home-vm",
@@ -814,7 +813,6 @@ async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission
     .unwrap();
     assert!(hub.config.read().await.peers["home-vm"].vm_boundary);
 
-    // Explicit vmBoundary: false turns it off.
     hub.add_peer_from(&json!({
         "name": "home-vm",
         "url": "ws://127.0.0.1:9/home-vm",

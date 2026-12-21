@@ -5304,6 +5304,25 @@
       "title" : "Free AI Model Without Sign-In",
       "type" : "boolean"
     },
+    "helpers.allowedSources" : {
+      "default" : "any",
+      "description" : "Choose which signed helpers may start in cmux panes.",
+      "enum" : [
+        "any",
+        "developerID"
+      ],
+      "title" : "Helpers: Allowed Sources",
+      "type" : "string"
+    },
+    "HelpersAllowedSources" : {
+      "description" : "Force which code-signing sources may run as helpers. developerID requires a Developer ID signature and sealed code.",
+      "enum" : [
+        "any",
+        "developerID"
+      ],
+      "title" : "HelpersAllowedSources",
+      "type" : "string"
+    },
     "history.closed.maxAgeDays" : {
       "default" : 0,
       "description" : "Each machine deletes closed items that are older. 0 keeps them however old they are.",

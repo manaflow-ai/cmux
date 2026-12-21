@@ -1,5 +1,6 @@
 import AppKit
 public import CmuxNextControl
+import CmuxNextSettings
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -10,6 +11,11 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
     public var signer: RemoteLayerHelperSigner?
     /// Why it cannot be shown at all (unsigned, a script, nothing there); nil when it can.
     public var problem: String?
+    /// A valid signature can still fail the source policy. Keep its metadata for helper check.
+    var sourceRefusal: [String: Any]? {
+        guard signer != nil, let problem else { return nil }
+        return ["error": problem, "code": RemoteLayerHelperBlock.notAllowedSource.code]
+    }
     public var verdict: RemoteLayerHelperVerdict?
     /// cmux's own code (this app, a DEV build's sample), by its signature (``RemoteLayerOwnCode``).
     public var own = false
@@ -21,7 +27,7 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
 
     /// What the person's Add of it would let it use of cmux: what it asks for, when its code is sealed. Code that is
     /// not sealed gets none, so its card promises none.
-    public var grantable: ControlHelperAccess? { sealed == true ? statedAccess : nil }
+    public var grantable: ControlHelperAccess? { problem == nil && sealed == true ? statedAccess : nil }
 
     /// What the person let it use, when they added it.
     public var grantedAccess: ControlHelperAccess? {
@@ -61,7 +67,8 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
             reply["path"] = signer.path
         }
         if let problem { reply["problem"] = problem }
-        if let signer, !isAdded {
+        if let refusal = sourceRefusal { reply["code"] = refusal["code"] }
+        else if let signer, !isAdded {
             reply["next"] = changed ? "cmux asks the person to show the new build" : "cmux helper add \(Self.quoted(signer.path)) asks the person to add it"
         } else if asksEachStart {
             reply["next"] = "cmux asks the person to show it each time it starts, since macOS does not check the code it loads; "
@@ -120,6 +127,7 @@ extension RemoteLayerPanes {
         if wanted == entry.access { return ["helper": RemoteLayerHelperApprovals.json(entry), "changed": false] }
         if let level = wanted, entry.access.map({ level > $0 }) ?? true {
             let check = await self.check(path: entry.path)
+            if let refusal = check.sourceRefusal { return refusal }
             guard case .added(let current)? = check.verdict, current.id == entry.id, let signer = check.signer else {
                 return ["error": "\(entry.path) is not the build you added; open it and choose Use This Build first", "code": "not_added"]
             }
@@ -185,9 +193,8 @@ extension RemoteLayerPanes {
         guard RemoteLayerHelperLauncher.executable(for: path) != nil else {
             return RemoteLayerHelperCheck(problem: RemoteLayerHelperLauncher.Failure.notExecutable(path).description)
         }
-        let read = RemoteLayerCode.file(path)
-        if case .success(let code) = read, ownCode.owns(code, launched: true) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed, statedAccess: code.statedAccess) }
-        return Self.check(read, approvals: approvals)
+        let sources = await sourcePolicy.current()
+        return check(RemoteLayerCode.file(path), launched: true, sources: sources)
     }
 
     /// What cmux would do with the helper listening at `socket`: it connects, reads the listener's code, and hangs up
@@ -197,20 +204,23 @@ extension RemoteLayerPanes {
         let fd: Int32
         do { fd = try RemoteLayerHelperLauncher.connect(socket: socket) } catch { return RemoteLayerHelperCheck(problem: "\(error)") }
         defer { Darwin.close(fd) }
-        let read = RemoteLayerHelperLauncher.listenerCode(fd)
-        // cmux's own code listening, by its signature (another cmux, ``RemoteLayerEmbeddedApp``), is shown as the
-        // launcher's attach shows it: without adding, so `remoteLayer.open` asks nothing. Without the hardened runtime
-        // a running cmux is code like any other, as there.
-        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed) }
-        return Self.check(read, approvals: approvals)
+        let sources = await sourcePolicy.current()
+        return check(RemoteLayerHelperLauncher.listenerCode(fd), launched: false, sources: sources)
     }
 
-    private nonisolated static func check(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>,
-                                          approvals: RemoteLayerHelperApprovals) -> RemoteLayerHelperCheck {
+    private nonisolated func check(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>, launched: Bool,
+                                   sources: RemoteLayerHelperAllowedSources) -> RemoteLayerHelperCheck {
         switch read {
-        case .success(let code): RemoteLayerHelperCheck(signer: code.signer, verdict: approvals.verdict(for: code), sealed: code.sealed,
-                                                        statedAccess: code.statedAccess)
-        case .failure(let problem): RemoteLayerHelperCheck(problem: problem.description)
+        case .success(let code):
+            guard code.allowed(by: sources) else {
+                let failure = RemoteLayerHelperLauncher.Failure.notAllowedSource(code.signer.path)
+                return RemoteLayerHelperCheck(signer: code.signer, problem: failure.description, sealed: code.sealed,
+                                              statedAccess: code.statedAccess)
+            }
+            let own = ownCode.owns(code, launched: launched)
+            return RemoteLayerHelperCheck(signer: code.signer, verdict: own ? nil : approvals.verdict(for: code), own: own,
+                                          sealed: code.sealed, statedAccess: code.statedAccess)
+        case .failure(let problem): return RemoteLayerHelperCheck(problem: problem.description)
         }
     }
 
