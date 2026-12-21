@@ -27,11 +27,13 @@ import Foundation
 public struct AgentTrio: Equatable, Sendable {
     /// Shown before the daemon's `newChatTrio` arrives.
     public static let placeholder = ["claude", "codex", "gemini"]
-    /// The center-to-center distance between two tiles, as a share of a tile's side. 0.86: a tile
-    /// behind shows 80% of its width past the front tile and its ring, so it reads as the same
-    /// square as the front one, not a sliver (at 0.78 it showed 72%, and Codex's knot touched both
-    /// of its edges).
-    public static let step: CGFloat = 0.86
+    /// The center-to-center distance between two tiles, as a share of a tile's side. 0.92: a tile
+    /// behind shows 86% of its width past the front tile and its ring, so its logo sits in the
+    /// middle of the whole tile, the same size as the front one's, clear of the front tile (at 0.78
+    /// it showed 72% and Codex's knot touched both of its edges; at 0.86 a logo in the middle ran
+    /// against the front tile, and one centered in the part that showed had uneven margins, Aziz
+    /// 2026-12-21: "i dislike how the margins around the icon in the square differ").
+    public static let step: CGFloat = 0.92
     /// How far a side tile sits below the middle one, as a share of a tile's side.
     public static let drop: CGFloat = 0.13
     /// A side tile's turn outward, in degrees.
@@ -40,9 +42,9 @@ public struct AgentTrio: Equatable, Sendable {
     public static let corner: CGFloat = 0.24
     /// The logo's side inside its tile, as a share of the tile's.
     public static let markShare: CGFloat = 0.6
-    /// The least room, as a share of a tile's side, between a logo and either edge of the part of
-    /// its tile that shows. A tile behind draws its logo smaller only if it would leave less.
-    public static let breathing: CGFloat = 0.1
+    /// The least room, as a share of a tile's side, between a tile behind's logo and the front
+    /// tile's ring. A tile behind draws its logo smaller only if it would leave less.
+    public static let clearance: CGFloat = 0.06
     /// The ring cut out of the tiles behind the middle one, as a share of a tile's side (at least 0.75 pt).
     public static let ring: CGFloat = 0.055
     /// A mark whose ink reads smaller than its box (Gemini's thin four-point star) is drawn this much
@@ -169,7 +171,6 @@ public struct AgentTrio: Equatable, Sendable {
         defer { context.endTransparencyLayer() }
         let ring = Self.ringWidth(size: size)
         let tiles = logos(size: size)
-        let front = tiles.last?.center.x ?? 0
         let border = Self.border(dark: dark), line = Self.borderWidth(size: size)
         for (index, logo) in tiles.enumerated() {
             context.saveGState()
@@ -189,8 +190,7 @@ public struct AgentTrio: Equatable, Sendable {
             context.addPath(square)
             context.setFillColor(tile.fill)
             context.fillPath()
-            let toward: CGFloat = isFront ? 0 : (logo.center.x < front ? -1 : 1)
-            let mark = Self.markRect(agent: logo.agent, size: size, toward: toward)
+            let mark = Self.markRect(agent: logo.agent, size: size, behind: !isFront)
             context.saveGState()
             // Whatever a brand draws stays inside the one square every tile shares.
             context.addPath(square)
@@ -243,17 +243,17 @@ public struct AgentTrio: Equatable, Sendable {
         max(0.5, size / 30)
     }
 
-    /// A tile's logo, in the tile's own upright frame (its center at the origin). The front tile's
-    /// is centered. A tile behind (`toward` -1 on the left, 1 on the right) centers its logo in the
-    /// part that shows past the front tile, so a wide mark (Amp's wordmark) is not cut, and draws it
-    /// smaller only if it would leave less than ``breathing`` on either side.
-    static func markRect(agent: String, size: CGFloat, toward: CGFloat) -> CGRect {
-        let want = size * markShare * optical(agent)
-        guard toward != 0 else { return CGRect(x: -want / 2, y: -want / 2, width: want, height: want) }
-        let shown = size * shown(size: size)
-        let side = max(0, min(want, shown - 2 * size * breathing))
-        let center = toward * (size - shown) / 2
-        return CGRect(x: center - side / 2, y: -side / 2, width: side, height: side)
+    /// A tile's logo, in the tile's own upright frame (its center at the origin): every tile's is
+    /// centered, so its margins are the same on all four sides, in front or behind, left or right.
+    /// A tile behind draws its logo smaller only if it would come nearer the front tile's ring than
+    /// ``clearance`` (Gemini's enlarged star, ``opticalScale``).
+    static func markRect(agent: String, size: CGFloat, behind: Bool) -> CGRect {
+        var side = size * markShare * optical(agent)
+        if behind {
+            let hidden = size * (1 - shown(size: size))
+            side = max(0, min(side, size - 2 * (hidden + size * clearance)))
+        }
+        return CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
     }
 
     /// A tile's rounded square, centered on the origin, `half` its half side.
