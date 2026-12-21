@@ -264,6 +264,12 @@ impl Hub {
         // adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
             || super::steer_end::steers_unadvertised(meta.agent_info.as_ref());
+        // Older builds saved the external adapter's flag as permission to send a second prompt.
+        if super::steer_end::steer_wire(meta.agent_info.as_ref())
+            == super::steer_end::SteerWire::Queue
+        {
+            meta.steering = false;
+        }
         // A chat saved before synthetic full access existed (e.g. an older or hibernated
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
@@ -442,6 +448,7 @@ impl Hub {
             accepted_seq: tokio::sync::watch::channel(0).0,
             append_errors: 0.into(),
             last_progress: 0.into(),
+            last_progress_at: 0.into(),
             heard: 0.into(),
             prompt_heard: 0.into(),
             goal_watch: StdMutex::new(Default::default()),

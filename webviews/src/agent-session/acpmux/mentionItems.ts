@@ -1,3 +1,4 @@
+import { intl } from "../../ui/intl";
 // What the composer's @ picker lists (MentionMenu.tsx), as Codex's @ does: the plugins (computer use,
 // browser use), another installed harness to ask, installed extensions' own items
 // (`cmux.composer.mention/1`, composer/extensionMentions.ts; first when the word names their prefix,
@@ -113,7 +114,34 @@ const ascending = (indexes: Set<number>) => [...indexes].sort((a, b) => a - b);
 /// its characters in order (greedy, the way the host's file search marks a path). An emoji covers
 /// both of its string units, so a row bolds it whole and the letters after it stay where they are.
 /// Undefined when it does not match; an empty query matches with none.
+function isAsciiString(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) >= 128) return false;
+  }
+  return true;
+}
+
 export function fuzzyIndices(query: string, text: string): number[] | undefined {
+  if (!query) return [];
+  if (isAsciiString(query) && isAsciiString(text)) {
+    const q = query.toLowerCase();
+    const t = text.toLowerCase();
+    const at = t.indexOf(q);
+    if (at >= 0) {
+      const out: number[] = [];
+      for (let i = 0; i < q.length; i += 1) out.push(at + i);
+      return out;
+    }
+    const out: number[] = [];
+    let from = 0;
+    for (let i = 0; i < q.length; i += 1) {
+      const index = t.indexOf(q[i]!, from);
+      if (index < 0) return undefined;
+      out.push(index);
+      from = index + 1;
+    }
+    return out;
+  }
   const q = folded(query).text;
   if (!q) return [];
   const t = folded(text);
@@ -149,19 +177,22 @@ export function canBeGuest(entry: AcpmuxSnapshot["catalog"][number]): boolean {
 }
 
 function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], query: string): MentionItem[] {
+  const lower = query.toLowerCase();
   const ranked: { entry: AcpmuxSnapshot["catalog"][number]; score: number; indexes: number[]; label: string }[] = [];
   for (const entry of catalog) {
-    if (!canBeGuest(entry) || TOOL_IDS.has(entry.id.toLowerCase())) continue;
+    const idLower = entry.id.toLowerCase();
+    if (!canBeGuest(entry) || TOOL_IDS.has(idLower)) continue;
     const label = entry.name?.trim() || entry.id;
     // A harness answers only to its own name's start: "@ini" is a file, never Gemini.
-    const lower = query.toLowerCase();
-    const named = label.toLowerCase().startsWith(lower);
-    if (query && !named && !entry.id.toLowerCase().startsWith(lower)) continue;
+    const named = query ? label.toLowerCase().startsWith(lower) : true;
+    const idStarts = query ? idLower.startsWith(lower) : false;
+    if (query && !named && !idStarts) continue;
     const indexes = query && named ? Array.from({ length: query.length }, (_, index) => index) : [];
-    const score = query ? (entry.id.toLowerCase().startsWith(lower) ? 2 : 1) : 0;
+    const score = query ? (idStarts ? 2 : 1) : 0;
     ranked.push({ entry, score, indexes, label });
   }
-  ranked.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
+  const collator = intl.Collator();
+  ranked.sort((a, b) => b.score - a.score || collator.compare(a.entry.id, b.entry.id));
   return ranked.slice(0, 8).map(({ entry, indexes, label }) => ({
     kind: "harness",
     key: `harness:${entry.id}`,
@@ -196,14 +227,21 @@ export function guestMention(
 
 /// `text` as runs marked matched or not, without splitting it at a slash as a path is.
 function textRuns(text: string, indexes: readonly number[] = []): Run[] {
+  if (!text) return [];
+  if (indexes.length === 0) return [{ text, matched: false }];
   const hit = new Set(indexes);
   const out: Run[] = [];
-  for (let index = 0; index < text.length; index++) {
+  let runStart = 0;
+  let runMatched = hit.has(0);
+  for (let index = 1; index < text.length; index += 1) {
     const matched = hit.has(index);
-    const last = out[out.length - 1];
-    if (last && last.matched === matched) last.text += text[index];
-    else out.push({ text: text[index]!, matched });
+    if (matched !== runMatched) {
+      out.push({ text: text.slice(runStart, index), matched: runMatched });
+      runStart = index;
+      runMatched = matched;
+    }
   }
+  out.push({ text: text.slice(runStart), matched: runMatched });
   return out;
 }
 
@@ -212,14 +250,17 @@ function folderItems(files: readonly FileMatch[], query: string): MentionItem[] 
   if (!query) return [];
   const seen = new Set<string>();
   const ranked: { path: string; score: number; order: number }[] = [];
-  for (const file of files) {
-    const parts = file.path.split("/").slice(0, -1);
-    for (let depth = 1; depth <= parts.length; depth++) {
-      const path = parts.slice(0, depth).join("/");
+  for (let i = 0; i < files.length; i += 1) {
+    const filePath = files[i]!.path;
+    let prev = -1;
+    for (let slash = filePath.indexOf("/"); slash >= 0; slash = filePath.indexOf("/", slash + 1)) {
+      const path = filePath.slice(0, slash);
+      const segment = filePath.slice(prev + 1, slash);
+      prev = slash;
       if (seen.has(path)) continue;
       seen.add(path);
-      const score = fuzzyScore(query, parts[depth - 1]!);
-      if (score != null) ranked.push({ path, score, order: ranked.length });
+      const score = fuzzyScore(query, segment);
+      if (score !== null) ranked.push({ path, score, order: ranked.length });
     }
   }
   ranked.sort((a, b) => b.score - a.score || a.order - b.order);

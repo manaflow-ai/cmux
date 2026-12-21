@@ -1,0 +1,110 @@
+// Shared zoom/pan math and SVG preparation for the diagram lightbox in agent chat (DiagramViewer)
+// and the Markdown page (DiagramLightbox).
+
+export const DIAGRAM_MIN_SCALE = 1;
+export const DIAGRAM_MAX_SCALE = 8;
+/** Zoom multiplier per toolbar button click or +/- keypress. */
+export const DIAGRAM_STEP = 1.5;
+/** Scale jumped to by double-clicking a fitted diagram. */
+export const DIAGRAM_DOUBLE_CLICK_SCALE = 2;
+
+export type DiagramView = { scale: number; x: number; y: number };
+export const DIAGRAM_FIT: DiagramView = { scale: 1, x: 0, y: 0 };
+
+/**
+ * `view` zoomed to `scale` about `point` (relative to the stage center), keeping the content under
+ * `point` stationary. Returning to `DIAGRAM_MIN_SCALE` re-centers the diagram.
+ */
+export function zoomDiagramAbout(view: DiagramView, scale: number, point: { x: number; y: number }): DiagramView {
+  const next = Math.min(DIAGRAM_MAX_SCALE, Math.max(DIAGRAM_MIN_SCALE, scale));
+  if (next === DIAGRAM_MIN_SCALE) return DIAGRAM_FIT;
+  const ratio = next / view.scale;
+  return {
+    scale: next,
+    x: point.x - (point.x - view.x) * ratio,
+    y: point.y - (point.y - view.y) * ratio,
+  };
+}
+
+/** Parses positive width and height from an SVG viewBox string (`minX minY width height`). */
+export function parseViewBoxSize(viewBox: string | null): { width: number; height: number } | null {
+  if (!viewBox) return null;
+  const parts = viewBox
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
+  const width = parts[2]!;
+  const height = parts[3]!;
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function rewriteUrlReferences(value: string, idMap: ReadonlyMap<string, string>): string {
+  return value.replace(/url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g, (match, quote: string, id: string) => {
+    const renamed = idMap.get(id);
+    return renamed ? `url(${quote}#${renamed}${quote})` : match;
+  });
+}
+
+function rewriteStyleIds(css: string, idMap: ReadonlyMap<string, string>): string {
+  let updated = rewriteUrlReferences(css, idMap);
+  // Mermaid 11 scopes its <style> rules with `#<svg-id> ...`. Update those selectors to match the
+  // renamed ids so styles continue to apply inside the lightbox clone.
+  for (const [oldId, newId] of idMap) {
+    if (!updated.includes(`#${oldId}`)) continue;
+    updated = updated.replace(new RegExp(`#${escapeRegExp(oldId)}(?![\\w-])`, "g"), `#${newId}`);
+  }
+  return updated;
+}
+
+/**
+ * Clones a rendered diagram SVG for display inside a zoom lightbox:
+ * - Prefixes every `id` and rewrites `url(#...)`, `href="#..."`, `xlink:href="#..."`, and `<style>`
+ *   selectors so markers, clipPaths, and styles never collide with the original SVG in the document.
+ * - Normalizes intrinsic `width`/`height` from `viewBox` and clears cramped inline sizing styles so
+ *   the diagram expands cleanly inside the lightbox stage while keeping crisp vector aspect ratio.
+ */
+export function prepareDiagramSvg(source: SVGSVGElement, prefix: string): SVGSVGElement {
+  const clone = source.cloneNode(true) as SVGSVGElement;
+  const elements = [clone, ...Array.from(clone.querySelectorAll("*"))];
+  const idMap = new Map<string, string>();
+  for (const element of elements) {
+    const id = element.getAttribute("id");
+    if (!id) continue;
+    const renamed = `${prefix}${id}`;
+    idMap.set(id, renamed);
+    element.setAttribute("id", renamed);
+  }
+  if (idMap.size > 0) {
+    for (const element of elements) {
+      for (const attribute of Array.from(element.attributes)) {
+        const name = attribute.name.toLowerCase();
+        const value = attribute.value;
+        if ((name === "href" || name === "xlink:href") && value.startsWith("#")) {
+          const renamed = idMap.get(value.slice(1));
+          if (renamed) element.setAttribute(attribute.name, `#${renamed}`);
+        } else if (value.includes("url(")) {
+          const rewritten = rewriteUrlReferences(value, idMap);
+          if (rewritten !== value) element.setAttribute(attribute.name, rewritten);
+        }
+      }
+      if (element.localName.toLowerCase() === "style" && element.textContent) {
+        element.textContent = rewriteStyleIds(element.textContent, idMap);
+      }
+    }
+  }
+  const viewBox = parseViewBoxSize(clone.getAttribute("viewBox"));
+  if (viewBox) {
+    clone.setAttribute("width", String(viewBox.width));
+    clone.setAttribute("height", String(viewBox.height));
+    clone.style.aspectRatio = `${viewBox.width} / ${viewBox.height}`;
+  }
+  clone.style.removeProperty("max-width");
+  clone.style.removeProperty("width");
+  clone.style.removeProperty("height");
+  return clone;
+}

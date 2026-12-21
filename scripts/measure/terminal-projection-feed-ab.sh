@@ -42,9 +42,9 @@ if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   remote=origin
   git remote get-url origin >/dev/null 2>&1 || remote=https://github.com/manaflow-ai/cmux.git
   if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
-    git fetch -q --depth 1 "$remote" "$base"
+    git fetch --no-recurse-submodules -q --depth 1 "$remote" "$base"
   else
-    git fetch -q "$remote" "$base"
+    git fetch --no-recurse-submodules -q "$remote" "$base"
   fi
 fi
 base="$(git rev-parse "$base^{commit}" 2>/dev/null || git rev-parse FETCH_HEAD)"

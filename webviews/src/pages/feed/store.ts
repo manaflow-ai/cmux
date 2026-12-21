@@ -263,7 +263,13 @@ export class FeedStore {
     const route = parseRoute(hash, this.options.attributes);
     const before = this.snapshot.route;
     const item = routeItem(hash);
-    if (JSON.stringify(route) === JSON.stringify(before)) {
+    if (
+      route.view === before.view &&
+      route.surface === before.surface &&
+      route.style === before.style &&
+      route.limit === before.limit &&
+      route.density === before.density
+    ) {
       if (item) this.reveal(item);
       return;
     }

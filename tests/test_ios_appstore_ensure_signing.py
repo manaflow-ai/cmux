@@ -160,7 +160,7 @@ class EnsureSigningTests(unittest.TestCase):
         self.fake = FakeAsc()
         handler = type("BoundHandler", (Handler,), {"fake": self.fake})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.env = {
             "CMUX_ASC_API_BASE_URL": f"http://127.0.0.1:{self.server.server_address[1]}",

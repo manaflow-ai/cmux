@@ -12,6 +12,8 @@ on:
         description: How many published bundles to replay, newest last
         default: "100"
   pull_request:
+    # feat-cmux-next PRs run through ci/steps.d/cmux-cas-replay.toml (land_gate); other bases still run here.
+    branches-ignore: [feat-cmux-next]
     paths:
       - "cmux-tui/crates/cmux-cas/**"
       - "scripts/cmux-next/cas-replay-web.py"

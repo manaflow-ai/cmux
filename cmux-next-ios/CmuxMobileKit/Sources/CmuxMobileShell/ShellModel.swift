@@ -287,6 +287,12 @@ final class ShellModel {
         self.settings = settings
         self.sidebar = sidebar
         terminalTabs.accountUserIDProvider = { [weak auth] in auth?.user?.id }
+        // Browser cards' pictures are kept on disk per account.
+        StreamedBrowserDirectory.shared.cards.accountID = { [weak auth] in auth?.user?.id }
+        // Card previews only from a Mac whose `version` says it stops a preview's host itself.
+        StreamedBrowserDirectory.shared.cards.macTakesPreviews = { [store] macID in
+            macID.flatMap { store.macCapabilities[$0] }?.contains(BrowserCardPictures.previewCapability) ?? false
+        }
         // Mock content only in DEBUG mock mode (mock auth); a live account
         // never falls back to it.
         // The review demo (a DEBUG test forces it on the mock account too) has its own content.
@@ -644,6 +650,9 @@ final class ShellModel {
             terminalTabs.sessionProvider = { [weak live] tab, macID in
                 live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID)
             }
+            terminalTabs.previewSessionProvider = { [weak live] tab, macID in
+                live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID, preview: true)
+            }
             terminalTabs.showConnectedDevices = { [weak self] session, macID in
                 self?.connectedDevices = ConnectedDevicesItem(live: session.sizing, macID: macID, surface: session.surface)
             }
@@ -686,7 +695,7 @@ final class ShellModel {
             // Browser tabs opened on this iPhone follow the Macs' tab lists.
             StreamedBrowserDirectory.shared.tabsRetained = { NativeBrowserTabs.shared.retain(tabs: $0) }
             StreamedBrowserDirectory.shared.tabRenamed = { NativeBrowserTabs.shared.rename(tab: $0, to: $1) }
-            // New browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
+            // Browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
             // and an HTML file on the Mac reads over its link to show here.
             StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }
             NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
@@ -730,6 +739,7 @@ final class ShellModel {
             terminalTabs.reconnect = nil
             AgentSessionDirectory.shared.reconnect = nil
             terminalTabs.sessionProvider = nil
+            terminalTabs.previewSessionProvider = nil
             terminalTabs.showConnectedDevices = nil
             terminalTabs.hasLiveSession = nil
             terminalTabs.macLinkUp = nil

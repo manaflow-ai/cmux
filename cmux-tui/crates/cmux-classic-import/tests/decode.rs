@@ -599,6 +599,98 @@ fn classic_hook_only_resume_requires_a_live_local_terminal_and_explicit_opt_in()
     }
 }
 
+/// Classic 0.65 resumes a Claude that sat at its prompt at quit even when it
+/// saved the terminal as `wasAgentRunning: false` (`NormallyEndedClaudeResumePolicy`:
+/// no active prompt turn, an agent-hook binding for the same session with
+/// auto-resume on). The import used to leave every such Claude typed and
+/// waiting, so a Classic -> 2.0 update in place broke the Claude tabs that a
+/// Classic relaunch would have brought back.
+#[test]
+fn classic_claude_idle_at_its_prompt_resumes_like_classic_even_saved_as_not_running() {
+    let binding = json!({"source": "agent-hook", "kind": "claude", "checkpointId": "saved-id",
+        "cwd": "/repo", "autoResume": true, "launchFlavor": {"kind": "local"}});
+    let agent = json!({"kind": "claude", "sessionId": "saved-id", "hadActivePromptTurn": false,
+        "workingDirectory": "/repo"});
+    let idle = json!({"agent": agent, "resumeBinding": binding, "wasAgentRunning": false});
+    let mut panels = vec![terminal("idle", idle.clone())];
+    // No turn marker: only a saved stop proves the turn had ended, as in classic.
+    let mut unmarked = idle.clone();
+    unmarked["agent"].as_object_mut().unwrap().remove("hadActivePromptTurn");
+    panels.push(terminal("unmarked", unmarked));
+    // Each of these waits for Return, as classic does.
+    let mut waiting = Vec::new();
+    for (path, value) in [
+        ("/agent/hadActivePromptTurn", json!(true)),
+        ("/resumeBinding/autoResume", json!(false)),
+        ("/resumeBinding/autoResume", Value::Null),
+        ("/resumeBinding/source", json!("cli")),
+        ("/resumeBinding/checkpointId", json!("other-id")),
+        ("/resumeBinding/launchFlavor", json!({"kind": "ssh"})),
+        ("/isRemoteTerminal", json!(true)),
+    ] {
+        let mut held = idle.clone();
+        match held.pointer_mut(path) {
+            Some(slot) => *slot = value,
+            None => held[path.trim_start_matches('/')] = value,
+        }
+        waiting.push(held);
+    }
+    // Another harness keeps the process-liveness rule.
+    let mut codex = idle;
+    codex["agent"]["kind"] = json!("codex");
+    codex["resumeBinding"]["kind"] = json!("codex");
+    waiting.push(codex);
+    for (index, held) in waiting.into_iter().enumerate() {
+        panels.push(terminal(&format!("waits-{index}"), held));
+    }
+    let snapshot = decode_one(json!({"panels": panels}));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 10);
+    for (index, tab) in tabs.iter().enumerate() {
+        let agent = tab.agent.as_ref().unwrap();
+        assert_eq!(agent.session_id, "saved-id", "tab {index}");
+        assert_eq!(agent.auto_resume, index < 2, "tab {index}");
+    }
+}
+
+/// Claude files a conversation under the folder it started in; `claude
+/// --resume <id>` from any other folder finds nothing. Classic's hook binding
+/// keeps that folder (`AgentResumeWorkingDirectory` pins it from the
+/// transcript), while the agent's own folder follows Claude's later `cd`s.
+#[test]
+fn classic_claude_resumes_in_the_folder_its_conversation_is_filed_under() {
+    let binding = json!({"source": "agent-hook", "kind": "claude", "checkpointId": "saved-id",
+        "cwd": "/repo", "autoResume": true, "launchFlavor": {"kind": "local"}});
+    let drifted = json!({"kind": "claude", "sessionId": "saved-id", "hadActivePromptTurn": false,
+        "workingDirectory": "/repo/worktrees/feature", "launchCommand": {"workingDirectory": "/repo"}});
+    let mut other = binding.clone();
+    other["checkpointId"] = json!("other-id");
+    let codex = json!({"kind": "codex", "sessionId": "saved-id", "workingDirectory": "/repo/sub"});
+    let mut codex_binding = binding.clone();
+    codex_binding["kind"] = json!("codex");
+    let snapshot = decode_one(json!({"panels": [
+        terminal("claude", json!({"workingDirectory": "/repo/worktrees/feature",
+            "agent": drifted, "resumeBinding": binding, "wasAgentRunning": true})),
+        terminal("unbound", json!({"agent": {"kind": "claude", "sessionId": "saved-id",
+            "workingDirectory": "/repo/worktrees/feature"}, "resumeBinding": other})),
+        terminal("codex", json!({"agent": codex, "resumeBinding": codex_binding,
+            "wasAgentRunning": true})),
+        terminal("launched", json!({"agent": {"kind": "claude", "sessionId": "saved-id",
+            "workingDirectory": "/repo/worktrees/feature",
+            "launchCommand": {"workingDirectory": "/repo"}}})),
+    ]}));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    let folders: Vec<_> =
+        tabs.iter().map(|tab| tab.agent.as_ref().unwrap().working_directory.as_deref()).collect();
+    // A binding for another conversation says nothing about this one's folder;
+    // Codex records its folder in the session and reopens where it worked;
+    // with no binding, Claude's launch folder beats where it moved to.
+    assert_eq!(
+        folders,
+        [Some("/repo"), Some("/repo/worktrees/feature"), Some("/repo/sub"), Some("/repo")]
+    );
+}
+
 #[test]
 fn classic_missing_agent_directory_uses_launch_folder_before_the_shell_folder() {
     let snapshot = decode_one(json!({"panels": [terminal("a", json!({
@@ -608,4 +700,33 @@ fn classic_missing_agent_directory_uses_launch_folder_before_the_shell_folder() 
     }))]}));
     let tab = snapshot.windows[0].workspaces[0].layout.tabs()[0];
     assert_eq!(tab.agent.as_ref().unwrap().working_directory.as_deref(), Some("/project"));
+}
+
+/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude conversation that ended normally resumes on its own after
+/// an update when its local hook binding names it with automatic resume on, as classic restored it.
+#[test]
+fn a_normally_ended_claude_session_resumes_on_its_own_as_in_classic() {
+    let binding = |auto: bool, flavor: &str| json!({"source": "agent-hook", "kind": "claude", "checkpointId": "c-1", "autoResume": auto, "launchFlavor": {"kind": flavor}});
+    let ended = json!({"kind": "claude", "sessionId": "c-1", "hadActivePromptTurn": false});
+    let unmarked = json!({"kind": "claude", "sessionId": "c-1"});
+    let mid_turn = json!({"kind": "claude", "sessionId": "c-1", "hadActivePromptTurn": true});
+    let codex = json!({"kind": "codex", "sessionId": "c-1", "hadActivePromptTurn": false});
+    let codex_binding =
+        json!({"source": "agent-hook", "kind": "codex", "checkpointId": "c-1", "autoResume": true});
+    let snapshot = decode_one(json!({"panels": [
+        terminal("ended", json!({"agent": ended, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("unmarked", json!({"agent": unmarked, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("no-consent", json!({"agent": ended, "resumeBinding": binding(false, "local"), "wasAgentRunning": false})),
+        terminal("ssh", json!({"agent": ended, "resumeBinding": binding(true, "ssh"), "wasAgentRunning": false})),
+        terminal("mid-turn", json!({"agent": mid_turn, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("remote", json!({"agent": ended, "resumeBinding": binding(true, "local"), "wasAgentRunning": false, "isRemoteTerminal": true})),
+        terminal("codex", json!({"agent": codex, "resumeBinding": codex_binding, "wasAgentRunning": false})),
+    ]}));
+    let resumes: Vec<bool> = snapshot.windows[0].workspaces[0]
+        .layout
+        .tabs()
+        .iter()
+        .map(|tab| tab.agent.as_ref().unwrap().auto_resume)
+        .collect();
+    assert_eq!(resumes, [true, true, false, false, false, false, false]);
 }

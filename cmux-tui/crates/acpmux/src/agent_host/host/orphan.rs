@@ -4,7 +4,15 @@
 //! its end and the census's answer come back as `Event::Orphan` through `orphan_look`.
 
 use super::*;
-use std::collections::HashSet;
+use crate::antigravity_transcript::{ChildState, TranscriptTail};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Cap on remembered Antigravity subagents (`conv_id -> (toolCallId, log_path, tail)`) so a
+/// follow-up `send_message` can re-activate a previously settled child without unbounded growth.
+const MAX_AGY_KNOWN: usize = 256;
+/// Cap on pending Antigravity `manage_subagents` inputs awaiting their completion update.
+const MAX_AGY_PENDING_MANAGE: usize = 64;
 
 /// The harness group's time between SIGTERM and SIGKILL when a host ends on its own
 /// ([`OrphanExit`]), as at the daemon's shutdown (`hub/shutdown.rs` `SHUTDOWN_GRACE`).
@@ -53,6 +61,8 @@ struct Pending {
     unlogged: usize,
     /// Claude Code runs a subagent or a background shell, or a carry holds its output.
     translator: bool,
+    /// Live in-process non-Claude subagents tracked from ACP updates and Antigravity tool calls.
+    subagents: usize,
     /// Connections that have not said hello yet: a next daemon's, perhaps.
     connections: usize,
 }
@@ -108,6 +118,15 @@ pub(super) fn hello_waits(exit_in: bool, given_up: bool, reaped_and_held_back: b
     !exit_in && !given_up && !reaped_and_held_back
 }
 
+/// One active Antigravity (`agy acp`) subagent tracked in `Orphan` so an orphaned host does not
+/// kill its harness while an in-process child conversation is still running.
+#[derive(Debug, Clone)]
+struct AgySubagent {
+    conv_id: Option<String>,
+    log_path: Option<PathBuf>,
+    tail: TranscriptTail,
+}
+
 /// A host's own end ([`OrphanExit`]), and what it tracks for it.
 #[derive(Default)]
 pub(super) struct Orphan {
@@ -132,6 +151,19 @@ pub(super) struct Orphan {
     linger_until: Option<std::time::Instant>,
     /// Requests the controller sent the harness with no answer yet, by id (its JSON text).
     open: HashSet<String>,
+    /// Open `session/load`, `session/resume`, or `session/fork` request ids: `session/update`
+    /// notifications arriving while any of these is open are replayed history, not live subagents.
+    replaying: HashSet<String>,
+    /// Live non-Claude native ACP subagents (`subagent_spawned` / `subagent_progress` until a
+    /// terminal `subagent_state_update`), by `subagentSessionId`.
+    active_subagents: HashSet<String>,
+    /// Live Antigravity (`agy acp`) subagents (`invoke_subagent`), keyed by spawning `toolCallId`.
+    agy_subagents: HashMap<String, AgySubagent>,
+    /// Previously seen Antigravity subagents (`conv_id -> (toolCallId, log_path, tail)`) so a
+    /// follow-up `send_message` targeting `conv_id` re-activates them without re-reading old lines.
+    agy_known: HashMap<String, (String, Option<PathBuf>, TranscriptTail)>,
+    /// Pending `manage_subagents` tool inputs (`toolCallId -> input`) for follow-up completions.
+    agy_pending_manage: HashMap<String, Value>,
     /// Fenced lines queued for the harness whose receipt is not logged yet.
     pub(super) unwritten: usize,
     /// The ACP `mcpServers` the controller last opened a session with: the census counts them as
@@ -154,7 +186,11 @@ impl Orphan {
     /// MCP servers names them.
     pub(super) fn note_request(&mut self, message: &Message) {
         let Message::Request { id, method, params } = message else { return };
-        self.open.insert(id.to_string());
+        let key = id.to_string();
+        self.open.insert(key.clone());
+        if matches!(method.as_str(), "session/load" | "session/resume" | "session/fork") {
+            self.replaying.insert(key);
+        }
         if matches!(
             method.as_str(),
             "session/new" | "session/load" | "session/resume" | "session/fork"
@@ -164,15 +200,296 @@ impl Orphan {
         }
     }
 
-    /// An entry for the controller: an answer from the harness settles its request.
-    pub(super) fn note_entry(&mut self, entry: &Entry) {
-        if let Entry::In { msg } = entry
-            && msg.get("method").is_none()
+    /// An entry for the controller: an answer from the harness settles its request, and for
+    /// non-Claude harnesses (`track_subagents == true`) ACP subagent notifications and Antigravity
+    /// subagent tool calls update the live in-process subagent set.
+    pub(super) fn note_entry(&mut self, entry: &Entry, track_subagents: bool) {
+        // In-process children cannot outlive the harness. Even a missing transcript or
+        // lost final state must not strand this host waiting for a controller after exit.
+        if matches!(entry, Entry::Exit { .. }) {
+            self.active_subagents.clear();
+            self.agy_subagents.clear();
+            return;
+        }
+        let Entry::In { msg } = entry else { return };
+        if msg.get("method").is_none()
             && let Some(id) = msg.get("id")
         {
-            self.open.remove(&id.to_string());
+            let key = id.to_string();
+            self.open.remove(&key);
+            self.replaying.remove(&key);
+            if self.open.is_empty() {
+                // Foreground `invoke_subagent` calls without a child `conversationId` end with
+                // the parent turn (`subagents_antigravity.rs`).
+                self.agy_subagents.retain(|_, sub| sub.conv_id.is_some());
+            }
+            return;
+        }
+        if !track_subagents || !self.replaying.is_empty() {
+            return;
+        }
+        if msg.get("method").and_then(Value::as_str) != Some("session/update") {
+            return;
+        }
+        let Some(update) = msg.pointer("/params/update") else { return };
+        match update.get("sessionUpdate").and_then(Value::as_str) {
+            Some("subagent_spawned" | "subagent_progress") => {
+                if let Some(id) = update
+                    .get("subagentSessionId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.active_subagents.insert(id.to_owned());
+                }
+            }
+            Some("subagent_state_update") => {
+                if let Some(id) = update
+                    .get("subagentSessionId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    let state = update.get("state").and_then(Value::as_str).unwrap_or("completed");
+                    if matches!(state, "completed" | "failed" | "cancelled" | "canceled") {
+                        self.active_subagents.remove(id);
+                    } else if matches!(state, "running" | "in_progress" | "pending") {
+                        self.active_subagents.insert(id.to_owned());
+                    }
+                }
+            }
+            Some("tool_call" | "tool_call_update") => self.note_agy_tool(update),
+            _ => {}
         }
     }
+
+    /// Number of tracked live non-Claude in-process subagents.
+    pub(super) fn active_subagent_count(&self) -> usize {
+        self.active_subagents.len() + self.agy_subagents.len()
+    }
+
+    fn note_agy_tool(&mut self, update: &Value) {
+        let name = update.get("name").and_then(Value::as_str);
+        let call = update.get("toolCallId").and_then(Value::as_str);
+        match name {
+            Some("invoke_subagent") => self.note_agy_invoke(update),
+            Some("send_message") => self.note_agy_send_message(update),
+            Some("manage_subagents") => self.note_agy_manage(update),
+            Some(_) => {}
+            None => {
+                let Some(call) = call else { return };
+                if self.agy_pending_manage.contains_key(call) {
+                    self.note_agy_manage(update);
+                } else if self.agy_subagents.contains_key(call) {
+                    self.note_agy_invoke(update);
+                }
+            }
+        }
+    }
+
+    fn note_agy_invoke(&mut self, update: &Value) {
+        let Some(call) = update.get("toolCallId").and_then(Value::as_str) else { return };
+        let status = update.get("status").and_then(Value::as_str);
+        if matches!(status, Some("failed" | "cancelled")) {
+            self.agy_subagents.remove(call);
+            return;
+        }
+        let conv_id = crate::subagents::antigravity::extract_conversation_id(update);
+        let log_path = crate::subagents::antigravity::extract_log_path(update);
+        let entry = self.agy_subagents.entry(call.to_owned()).or_insert_with(|| AgySubagent {
+            conv_id: None,
+            log_path: None,
+            tail: TranscriptTail::default(),
+        });
+        if let Some(cid) = conv_id {
+            entry.conv_id = Some(cid);
+        }
+        if let Some(path) = log_path {
+            entry.log_path = Some(path);
+        }
+        if let Some(cid) = entry.conv_id.clone() {
+            if self.agy_known.len() >= MAX_AGY_KNOWN && !self.agy_known.contains_key(&cid) {
+                self.agy_known.clear();
+            }
+            self.agy_known
+                .insert(cid, (call.to_owned(), entry.log_path.clone(), entry.tail.clone()));
+        } else if status == Some("completed") {
+            // No conversationId means the foreground invocation already finished.
+            self.agy_subagents.remove(call);
+        }
+    }
+
+    fn note_agy_send_message(&mut self, update: &Value) {
+        if update.get("status").and_then(Value::as_str) == Some("failed") {
+            return;
+        }
+        let input = agy_tool_input(update);
+        let Some(recipient) = agy_text(input, "Recipient").or_else(|| agy_text(input, "recipient"))
+        else {
+            return;
+        };
+        let recipient = recipient.trim();
+        if let Some((_, active)) = self
+            .agy_subagents
+            .iter_mut()
+            .find(|(call, s)| call.as_str() == recipient || s.conv_id.as_deref() == Some(recipient))
+        {
+            active.tail.mark_running();
+            return;
+        }
+        if let Some((cid, (call_id, log_path, tail))) = self
+            .agy_known
+            .get_key_value(recipient)
+            .or_else(|| self.agy_known.iter().find(|(_, (call, _, _))| call == recipient))
+        {
+            let mut tail = tail.clone();
+            tail.mark_running();
+            self.agy_subagents.insert(
+                call_id.clone(),
+                AgySubagent { conv_id: Some(cid.clone()), log_path: log_path.clone(), tail },
+            );
+        }
+    }
+
+    fn note_agy_manage(&mut self, update: &Value) {
+        let call = update.get("toolCallId").and_then(Value::as_str);
+        let status = update.get("status").and_then(Value::as_str);
+        let input = agy_tool_input(update);
+        if matches!(status, Some("in_progress" | "pending")) {
+            if let (Some(call), Some(input)) = (call, input) {
+                if self.agy_pending_manage.len() >= MAX_AGY_PENDING_MANAGE
+                    && !self.agy_pending_manage.contains_key(call)
+                {
+                    self.agy_pending_manage.clear();
+                }
+                self.agy_pending_manage.insert(call.to_owned(), input.clone());
+            }
+            return;
+        }
+        if status == Some("failed") {
+            if let Some(call) = call {
+                self.agy_pending_manage.remove(call);
+            }
+            return;
+        }
+        if status != Some("completed") {
+            return;
+        }
+        let saved = call.and_then(|c| self.agy_pending_manage.remove(c));
+        let input = input.or(saved.as_ref());
+        let Some(action) = agy_text(input, "Action").or_else(|| agy_text(input, "action")) else {
+            return;
+        };
+        match action {
+            "kill" => {
+                let Some(ids) = input
+                    .and_then(|v| v.get("ConversationIds").or_else(|| v.get("conversationIds")))
+                    .and_then(Value::as_array)
+                else {
+                    return;
+                };
+                let targets: HashSet<&str> =
+                    ids.iter().filter_map(Value::as_str).map(str::trim).collect();
+                self.agy_subagents.retain(|call_id, sub| {
+                    !targets.contains(call_id.as_str())
+                        && !sub.conv_id.as_deref().is_some_and(|cid| targets.contains(cid))
+                });
+            }
+            "kill_all" => {
+                self.agy_subagents.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_agy_probes(&mut self, results: Vec<(String, AgySubagent, bool)>) {
+        for (call, sub, finished) in results {
+            if finished {
+                self.agy_subagents.remove(&call);
+                if let Some(cid) = sub.conv_id
+                    && let Some(known) = self.agy_known.get_mut(&cid)
+                {
+                    known.2 = sub.tail;
+                }
+            } else if let Some(entry) = self.agy_subagents.get_mut(&call) {
+                entry.tail = sub.tail;
+            }
+        }
+    }
+
+    /// Synchronously polls active Antigravity subagents' `transcript.jsonl` files against
+    /// `brain_dirs` and settles any that have completed, failed, or been cancelled on disk.
+    #[cfg(test)]
+    pub(super) fn reconcile_agy_with_dirs(&mut self, brain_dirs: &[PathBuf]) {
+        self.apply_agy_probes(poll_agy_probes(&self.agy_subagents, brain_dirs));
+    }
+}
+
+fn agy_tool_input(update: &Value) -> Option<&Value> {
+    update.get("rawInput").filter(|v| v.is_object()).or_else(|| update.get("args"))
+}
+
+fn agy_text<'a>(v: Option<&'a Value>, key: &str) -> Option<&'a str> {
+    v.and_then(|v| v.get(key)).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+fn agy_brain_dirs(env: &[(String, String)]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_home = |home: &Path| {
+        for rel in [".gemini/antigravity-cli/brain", ".gemini/antigravity/brain"] {
+            let dir = home.join(rel);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    };
+    if let Some((_, home)) = env.iter().find(|(k, _)| k == "HOME")
+        && !home.is_empty()
+    {
+        push_home(Path::new(home));
+    }
+    if let Some(home) = dirs::home_dir() {
+        push_home(&home);
+    }
+    dirs
+}
+
+fn open_agy_transcript(
+    log_path: Option<&Path>,
+    conv_id: Option<&str>,
+    brain_dirs: &[PathBuf],
+) -> Option<std::fs::File> {
+    if let Some(path) = log_path
+        && let Ok(file) = std::fs::File::open(path)
+    {
+        return Some(file);
+    }
+    let cid = conv_id.filter(|id| crate::subagents::antigravity::is_plain_id(id))?;
+    for dir in brain_dirs {
+        let path = dir.join(cid).join(".system_generated/logs/transcript.jsonl");
+        if let Ok(file) = std::fs::File::open(&path) {
+            return Some(file);
+        }
+    }
+    None
+}
+
+fn poll_agy_probes(
+    probes: &HashMap<String, AgySubagent>,
+    brain_dirs: &[PathBuf],
+) -> Vec<(String, AgySubagent, bool)> {
+    probes
+        .iter()
+        .filter_map(|(call, sub)| {
+            let mut file =
+                open_agy_transcript(sub.log_path.as_deref(), sub.conv_id.as_deref(), brain_dirs)?;
+            let mut sub = sub.clone();
+            sub.tail.poll_file(&mut file, None).ok()?;
+            // A bounded read can end on an earlier turn's DONE while a newer turn is
+            // still unread, even if it is just a partially written next line.
+            let finished = !matches!(sub.tail.snapshot().state, ChildState::Running)
+                && sub.tail.caught_up(&file);
+            Some((call.clone(), sub, finished))
+        })
+        .collect()
 }
 
 impl State {
@@ -208,6 +525,19 @@ impl State {
         hello_waits(self.exit_h.is_some(), given_up, reaped && self.output_held_back())
     }
 
+    /// Reconciles active Antigravity subagents against their `transcript.jsonl` files off the
+    /// event loop so settled children do not keep an orphaned host alive forever.
+    async fn reconcile_agy_subagents(&mut self) {
+        let probes = self.orphan.agy_subagents.clone();
+        if probes.is_empty() {
+            return;
+        }
+        let brain_dirs = agy_brain_dirs(&self.spec.env);
+        let results =
+            blocking_or_inline(TREE_READ_WAIT, move || poll_agy_probes(&probes, &brain_dirs)).await;
+        self.orphan.apply_agy_probes(results);
+    }
+
     /// What this host still holds for a next daemon ([`Pending`]).
     async fn pending(&self) -> Pending {
         let translator = !self.held.is_empty()
@@ -220,6 +550,7 @@ impl State {
             unwritten: self.orphan.unwritten,
             unlogged: self.entries.iter().filter(|e| e.needed).count(),
             translator,
+            subagents: self.orphan.active_subagent_count(),
             connections: 0,
         }
     }
@@ -310,6 +641,7 @@ impl State {
         // Checked again on the census's answer, and on its round of the event queue: an entry or
         // a connection that came meanwhile keeps the host (a connection that has not said hello
         // yet may be a next daemon's). From here to the group's SIGTERM no other event is handled.
+        self.reconcile_agy_subagents().await;
         let mut pending = self.pending().await;
         pending.connections = self.pending_conns.len();
         pending.unlogged = pending

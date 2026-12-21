@@ -134,14 +134,32 @@ const languageByFileName: Record<string, string> = {
 };
 
 /// File name patterns (lowercased basename) checked after the exact names.
-const languageByFileNamePattern: Array<[RegExp, string]> = [
-  [/^\.env\..+$/, "dotenv"],
-  [/^(docker|container)file\..+$/, "docker"],
-  [/^makefile\..+$/, "make"],
-  [/^tsconfig\..+\.json$/, "jsonc"],
-  [/^\.(babel|eslint|prettier)rc\.json$/, "jsonc"],
-  [/^\.(bash|zsh)rc\..+$/, "shellscript"],
-];
+const ENV_FILE_PATTERN = /^\.env\..+$/;
+const DOCKERFILE_PATTERN = /^(docker|container)file\..+$/;
+const MAKEFILE_PATTERN = /^makefile\..+$/;
+const TSCONFIG_PATTERN = /^tsconfig\..+\.json$/;
+const RC_JSON_PATTERN = /^\.(babel|eslint|prettier)rc\.json$/;
+const SHELL_RC_PATTERN = /^\.(bash|zsh)rc\..+$/;
+
+function matchFileNamePattern(lowerName: string): string | undefined {
+  if (lowerName.length === 0) return undefined;
+  switch (lowerName.charCodeAt(0)) {
+    case 46: // .
+      if (ENV_FILE_PATTERN.test(lowerName)) return "dotenv";
+      if (RC_JSON_PATTERN.test(lowerName)) return "jsonc";
+      if (SHELL_RC_PATTERN.test(lowerName)) return "shellscript";
+      return undefined;
+    case 99: // c
+    case 100: // d
+      return DOCKERFILE_PATTERN.test(lowerName) ? "docker" : undefined;
+    case 109: // m
+      return MAKEFILE_PATTERN.test(lowerName) ? "make" : undefined;
+    case 116: // t
+      return TSCONFIG_PATTERN.test(lowerName) ? "jsonc" : undefined;
+    default:
+      return undefined;
+  }
+}
 
 /// Extensions where cmux disagrees with, or fills a gap in, Pierre's map.
 const cmuxLanguageByExtension: Record<string, string> = {
@@ -232,8 +250,14 @@ const languageByInterpreter: Record<string, string> = {
   zsh: "shellscript",
 };
 
+const SHEBANG_RE = /^#!\s*(\S+)(.*)$/;
+const TRAILING_VERSION_RE = /[\d.]+$/;
+
 export function basenameOf(path: string): string {
-  return path.split(/[\\/]/).at(-1)?.trim() ?? "";
+  const slash = path.lastIndexOf("/");
+  const backslash = path.lastIndexOf("\\");
+  const sep = slash > backslash ? slash : backslash;
+  return (sep >= 0 ? path.slice(sep + 1) : path).trim();
 }
 
 /// Every dotted suffix of a basename, longest first: `a.spec.ts` -> `spec.ts`, `ts`;
@@ -249,14 +273,15 @@ export function extensionCandidates(basename: string): string[] {
 
 /// The language a `#!` line names, or undefined.
 export function shebangLanguage(firstLine: string | undefined): string | undefined {
-  const match = firstLine?.match(/^#!\s*(\S+)(.*)$/);
+  if (!firstLine || firstLine.charCodeAt(0) !== 35 || firstLine.charCodeAt(1) !== 33) return undefined;
+  const match = SHEBANG_RE.exec(firstLine);
   if (match == null) return undefined;
-  let program = basenameOf(match[1]);
+  let program = basenameOf(match[1]!);
   if (program === "env") {
-    const args = match[2].trim().split(/\s+/);
+    const args = match[2]!.trim().split(/\s+/);
     program = args.find((arg) => arg.length > 0 && !arg.startsWith("-") && !arg.includes("=")) ?? "";
   }
-  const name = program.toLowerCase().replace(/[\d.]+$/, "");
+  const name = program.toLowerCase().replace(TRAILING_VERSION_RE, "");
   return languageByInterpreter[name];
 }
 
@@ -272,9 +297,19 @@ export function createLanguageDetector(config: LanguageDetectorConfig) {
     }
   }
   const overrideByFileName = lowerKeys(config.overrides?.filenames);
-  const overrideByExtension = new Map(
-    Object.entries(config.overrides?.extensions ?? {}).map(([key, value]) => [normalizeExtension(key), value]),
-  );
+  const overrideByExtension = new Map<string, string>();
+  if (config.overrides?.extensions) {
+    for (const [key, value] of Object.entries(config.overrides.extensions)) {
+      overrideByExtension.set(normalizeExtension(key), value);
+    }
+  }
+
+  const hasAliases = aliasToId.size > 0;
+  const hasOverrideFileNames = overrideByFileName.size > 0;
+  const hasOverrideExtensions = overrideByExtension.size > 0;
+  const hasCustomFileNames = customByFileName.size > 0;
+  const hasCustomExtensions = customByExtension.size > 0;
+  const { extensionMap, isLoadable } = config;
 
   /// The loadable canonical id for an id or alias, `text` for an explicit plain-text choice,
   /// undefined when nothing by that name can load.
@@ -287,16 +322,37 @@ export function createLanguageDetector(config: LanguageDetectorConfig) {
       return PLAIN_TEXT_LANGUAGE;
     }
     // A user grammar's id and aliases win over a bundled language of the same name.
-    for (const candidate of [aliasToId.get(lowered), trimmed, lowered]) {
-      if (candidate != null && config.isLoadable(candidate)) return candidate;
+    if (hasAliases) {
+      const aliased = aliasToId.get(lowered);
+      if (aliased != null && isLoadable(aliased)) return aliased;
+    }
+    if (isLoadable(trimmed)) return trimmed;
+    if (lowered !== trimmed && isLoadable(lowered)) return lowered;
+    return undefined;
+  };
+
+  const byExtensionMap = (name: string, table: ReadonlyMap<string, string>): string | undefined => {
+    const len = name.length;
+    for (let index = name.indexOf("."); index >= 0; index = name.indexOf(".", index + 1)) {
+      if (index + 1 >= len) break;
+      const mapped = table.get(name.slice(index + 1));
+      if (mapped !== undefined) {
+        const language = canonical(mapped);
+        if (language != null) return language;
+      }
     }
     return undefined;
   };
 
-  const byExtension = (candidates: string[], table: (key: string) => string | undefined) => {
-    for (const candidate of candidates) {
-      const language = canonical(table(candidate));
-      if (language != null) return language;
+  const byExtensionRecord = (name: string, table: Readonly<Record<string, string>>): string | undefined => {
+    const len = name.length;
+    for (let index = name.indexOf("."); index >= 0; index = name.indexOf(".", index + 1)) {
+      if (index + 1 >= len) break;
+      const mapped = table[name.slice(index + 1)];
+      if (mapped !== undefined) {
+        const language = canonical(mapped);
+        if (language != null) return language;
+      }
     }
     return undefined;
   };
@@ -304,28 +360,51 @@ export function createLanguageDetector(config: LanguageDetectorConfig) {
   return function detect({ path, parsedLanguage, firstLine }: LanguageDetectionInput): string {
     const basename = basenameOf(path);
     const lowerName = basename.toLowerCase();
-    const extensions = extensionCandidates(lowerName);
-    const exactCaseExtensions = extensionCandidates(basename);
 
-    const userChoice =
-      canonical(overrideByFileName.get(lowerName)) ??
-      byExtension(extensions, (key) => overrideByExtension.get(key)) ??
-      canonical(customByFileName.get(lowerName)) ??
-      byExtension(extensions, (key) => customByExtension.get(key));
-    if (userChoice != null) return userChoice;
+    if (hasOverrideFileNames) {
+      const choice = canonical(overrideByFileName.get(lowerName));
+      if (choice != null) return choice;
+    }
+    if (hasOverrideExtensions) {
+      const choice = byExtensionMap(lowerName, overrideByExtension);
+      if (choice != null) return choice;
+    }
+    if (hasCustomFileNames) {
+      const choice = canonical(customByFileName.get(lowerName));
+      if (choice != null) return choice;
+    }
+    if (hasCustomExtensions) {
+      const choice = byExtensionMap(lowerName, customByExtension);
+      if (choice != null) return choice;
+    }
 
-    const parsed = canonical(parsedLanguage);
-    if (parsed != null && parsed !== PLAIN_TEXT_LANGUAGE) return parsed;
+    if (parsedLanguage !== undefined) {
+      const parsed = canonical(parsedLanguage);
+      if (parsed != null && parsed !== PLAIN_TEXT_LANGUAGE) return parsed;
+    }
 
-    const known =
-      canonical(languageByFileName[lowerName]) ??
-      canonical(languageByFileNamePattern.find(([pattern]) => pattern.test(lowerName))?.[1]) ??
-      byExtension(extensions, (key) => cmuxLanguageByExtension[key]) ??
-      byExtension(exactCaseExtensions, (key) => config.extensionMap[key]) ??
-      byExtension(extensions, (key) => config.extensionMap[key]) ??
-      canonical(config.extensionMap[basename]) ??
-      canonical(shebangLanguage(firstLine));
-    return known ?? PLAIN_TEXT_LANGUAGE;
+    const byName = canonical(languageByFileName[lowerName]);
+    if (byName != null) return byName;
+
+    const byPattern = canonical(matchFileNamePattern(lowerName));
+    if (byPattern != null) return byPattern;
+
+    const byCmuxExt = byExtensionRecord(lowerName, cmuxLanguageByExtension);
+    if (byCmuxExt != null) return byCmuxExt;
+
+    const byExactExt = byExtensionRecord(basename, extensionMap);
+    if (byExactExt != null) return byExactExt;
+
+    if (lowerName !== basename) {
+      const byLowerExt = byExtensionRecord(lowerName, extensionMap);
+      if (byLowerExt != null) return byLowerExt;
+    }
+
+    const byBase = canonical(extensionMap[basename]);
+    if (byBase != null) return byBase;
+
+    const byShebang = canonical(shebangLanguage(firstLine));
+    return byShebang ?? PLAIN_TEXT_LANGUAGE;
   };
 }
 

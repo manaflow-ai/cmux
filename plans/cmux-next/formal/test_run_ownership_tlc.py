@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Check ownership runner result classification with synthetic TLC processes."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -53,35 +56,60 @@ exit 12
 '''
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
 class OwnershipRunnerTest(unittest.TestCase):
-    def run_case(self, args, model="", rc=0, output=""):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._shared_dir = Path(tempfile.mkdtemp(prefix="tlc-ownership-shared-"))
+        cls.addClassCleanup(shutil.rmtree, cls._shared_dir, True)
+        cls._scripts = cls._shared_dir / "formal"
+        cls._scripts.mkdir()
+        shutil.copyfile(RUNNER, cls._scripts / RUNNER.name)
+        (cls._scripts / "OwnershipConvergence.tla").write_text(MODEL, encoding="utf-8")
+        (cls._scripts / "OwnershipConvergence.cfg").touch()
+        cls._bin_dir = cls._shared_dir / "bin"
+        cls._bin_dir.mkdir()
+        cls._jar = cls._shared_dir / "fixture.jar"
+        cls._jar.touch()
+        for name, script in {"java": JAVA, "shasum": "#!/bin/sh\ncat >/dev/null\nexit 0\n",
+                             "curl": "#!/bin/sh\nexit 99\n"}.items():
+            stub = cls._bin_dir / name
+            stub.write_text(script, encoding="utf-8")
+            stub.chmod(0o755)
+
+    def _exec_case(self, args, model="", rc=0, output=""):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            scripts = root / "formal"
-            scripts.mkdir()
-            shutil.copyfile(RUNNER, scripts / RUNNER.name)
-            (scripts / "OwnershipConvergence.tla").write_text(MODEL, encoding="utf-8")
-            (scripts / "OwnershipConvergence.cfg").touch()
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            jar = root / "fixture.jar"
-            jar.touch()
-            for name, script in {"java": JAVA, "shasum": "#!/bin/sh\nexit 0\n",
-                                 "curl": "#!/bin/sh\nexit 99\n"}.items():
-                stub = bin_dir / name
-                stub.write_text(script, encoding="utf-8")
-                stub.chmod(0o755)
             temp = root / "tmp"
             temp.mkdir()
             calls = root / "calls"
-            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-                       TLA2TOOLS_JAR=str(jar), TMPDIR=str(temp), TLC_CALLS=str(calls),
+            env = dict(os.environ, PATH=str(self._bin_dir) + os.pathsep + os.environ["PATH"],
+                       TLA2TOOLS_JAR=str(self._jar), TMPDIR=str(temp), TLC_CALLS=str(calls),
                        TLC_OVERRIDE_MODEL=model, TLC_OVERRIDE_RC=str(rc),
                        TLC_OVERRIDE_OUTPUT=output)
-            result = subprocess.run(["bash", str(scripts / RUNNER.name), *args],
+            result = subprocess.run(["bash", str(self._scripts / RUNNER.name), *args],
                                     env=env, capture_output=True, text=True, timeout=10)
-            self.assertEqual(list(temp.iterdir()), [], "temporary model directory leaked")
-            return result, calls.read_text().splitlines()
+            leaked = list(temp.iterdir())
+            recorded = calls.read_text().splitlines() if calls.exists() else []
+            return result, recorded, leaked
+
+    def run_case(self, args, model="", rc=0, output=""):
+        result, calls, leaked = self._exec_case(args, model, rc, output)
+        self.assertEqual(leaked, [], "temporary model directory leaked")
+        return result, calls
+
+    def _run_cases_parallel(self, specs):
+        workers = min(len(specs), max(1, _usable_cpus()))
+        if workers < 2:
+            return [self._exec_case(*spec) for spec in specs]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(lambda spec: self._exec_case(*spec), specs))
 
     def test_all_seven_expected_counterexamples(self):
         result, calls = self.run_case(["--mutants"])
@@ -91,38 +119,46 @@ class OwnershipRunnerTest(unittest.TestCase):
             self.assertIn(f"{model}: caught {prop} (TLC exit 12)", result.stdout)
 
     def test_each_mutant_needs_its_own_invariant(self):
-        for model in PROPERTIES:
+        models = list(PROPERTIES)
+        specs = [(["--mutants"], model, 12, "Error: Invariant TypeOK is violated.") for model in models]
+        for model, (result, calls, leaked) in zip(models, self._run_cases_parallel(specs)):
             with self.subTest(model=model):
-                result, calls = self.run_case(["--mutants"], model, 12,
-                                              "Error: Invariant TypeOK is violated.")
+                self.assertEqual(leaked, [], "temporary model directory leaked")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(calls, ["OwnershipConvergence", *PROPERTIES])
                 self.assertIn(f"{model}: expected {PROPERTIES[model]}", result.stderr)
 
     def test_wrong_exit_even_with_expected_diagnostic(self):
-        for rc in (0, 11, 13, 75, 76, 150, 151, 137, 143, 255):
+        rcs = (0, 11, 13, 75, 76, 150, 151, 137, 143, 255)
+        specs = [(["--mutants"], "NoLedger", rc, "Error: Invariant NoDoubleApply is violated.") for rc in rcs]
+        for rc, (result, _, leaked) in zip(rcs, self._run_cases_parallel(specs)):
             with self.subTest(rc=rc):
-                result, _ = self.run_case(["--mutants"], "NoLedger", rc,
-                                          "Error: Invariant NoDoubleApply is violated.")
+                self.assertEqual(leaked, [], "temporary model directory leaked")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"got exit {rc}", result.stderr)
 
     def test_missing_or_evaluation_diagnostic(self):
-        for output in ("", "Error: Evaluating invariant NoDoubleApply failed.",
-                       "Error: Invariant NoDoubleApply is violated in a different diagnostic."):
+        outputs = ("", "Error: Evaluating invariant NoDoubleApply failed.",
+                   "Error: Invariant NoDoubleApply is violated in a different diagnostic.")
+        specs = [(["--mutants"], "NoLedger", 12, output) for output in outputs]
+        for output, (result, calls, leaked) in zip(outputs, self._run_cases_parallel(specs)):
             with self.subTest(output=output):
-                result, calls = self.run_case(["--mutants"], "NoLedger", 12, output)
+                self.assertEqual(leaked, [], "temporary model directory leaked")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(calls, ["OwnershipConvergence", *PROPERTIES])
 
     def test_positive_model_failure_prevents_mutation_run(self):
-        result, calls = self.run_case(["--mutants"], "OwnershipConvergence", 150,
-                                      "Error: parsing failed")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(calls, ["OwnershipConvergence"])
-        result, calls = self.run_case([])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, ["OwnershipConvergence"])
+        specs = [
+            (["--mutants"], "OwnershipConvergence", 150, "Error: parsing failed"),
+            ([], "", 0, ""),
+        ]
+        (r_fail, c_fail, l_fail), (r_ok, c_ok, l_ok) = self._run_cases_parallel(specs)
+        self.assertEqual(l_fail, [], "temporary model directory leaked")
+        self.assertEqual(l_ok, [], "temporary model directory leaked")
+        self.assertNotEqual(r_fail.returncode, 0)
+        self.assertEqual(c_fail, ["OwnershipConvergence"])
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+        self.assertEqual(c_ok, ["OwnershipConvergence"])
 
 
 if __name__ == "__main__":

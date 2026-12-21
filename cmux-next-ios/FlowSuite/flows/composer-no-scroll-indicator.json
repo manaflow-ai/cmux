@@ -1,0 +1,27 @@
+{
+  "id": "composer-no-scroll-indicator",
+  "title": "No composer shows a scroll indicator: Chief's and New Message's field, the message edit field, the agent chat's and the terminal's composers, empty, focused, and with a long draft scrolling at the tallest field, light and dark",
+  "source": [
+    "regression:composer-no-scroll-indicator"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefComposerNoScrollIndicatorTests",
+    "CmuxMobileAgentChatTests/ChatComposerNoScrollIndicatorTests",
+    "CmuxMobileTerminalTests/TerminalComposerNoScrollIndicatorTests"
+  ],
+  "ui": [
+    "ComposerNoScrollIndicatorUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerScrollingTextView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/MessageEditOverlay.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerReturnTextView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposerField.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerTextView.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefComposerNoScrollIndicatorTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/ChatComposerNoScrollIndicatorTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalComposerNoScrollIndicatorTests.swift",
+    "cmux-next-ios/UITests/ComposerNoScrollIndicatorUITests.swift"
+  ]
+}

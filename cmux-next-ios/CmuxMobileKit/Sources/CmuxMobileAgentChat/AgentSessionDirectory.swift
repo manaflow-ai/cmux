@@ -67,6 +67,10 @@ public final class AgentSessionDirectory {
 
     public init() {}
 
+    /// The signed-in account's id (live data sets it): what this phone keeps on disk for a chat
+    /// outside its store is kept under it (its grid card's picture). Nil: no account.
+    @ObservationIgnored public var accountID: (@MainActor () -> String?)?
+
     /// A tab's store key: tab ids (`s<surface>`) repeat across Macs, so a
     /// tab of a known Mac is keyed with it.
     public static func key(id: String, macID: String) -> String {

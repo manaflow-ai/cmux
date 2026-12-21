@@ -459,6 +459,21 @@ impl Hub {
         cut: Cut,
         in_flight: Option<(&str, &str)>,
     ) -> Option<String> {
+        // Chief follows the original receipt and closes its own reply
+        // ledger on an unknown outcome. A daemon continuation would send
+        // the same request again under a new id, even after a tool ran.
+        // Leave transfers, summary slots and ordinary chats unchanged.
+        if cut == Cut::Restart
+            && session.read_meta(|meta| {
+                let tags = crate::hub::live_tags(meta);
+                tags.get(crate::hub::admission::CHIEF_TAG)
+                    .and_then(Value::as_str)
+                    .is_some_and(|home| !home.trim().is_empty())
+                    && tags.get("cmux.chief.role").and_then(Value::as_str) == Some("turn")
+            })
+        {
+            return None;
+        }
         // One continuation per configured wait, as a transport cut gets: `[]` configures none,
         // which turns it off. A contended config lock reads as the default waits, never as off.
         let configured = self.config.try_read().map(|c| c.auto_resume_delays_ms.clone());

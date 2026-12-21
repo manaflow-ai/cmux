@@ -31,7 +31,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 depth=()  # --depth only in an already-shallow checkout, so a full clone stays full
 [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
 base_file() {
-  if git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet ${depth[@]+"${depth[@]}"} origin "$base" 2>/dev/null; then
+  if git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} origin "$base" 2>/dev/null; then
     git show "$base:$1"
   else
     curl -fsSL "https://raw.githubusercontent.com/manaflow-ai/cmux/$base/$1"

@@ -4953,8 +4953,20 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-voice"]
 [[unit]]
 name = "rust:cmux-wallpaper"
 paths = ["cmux-tui/crates/cmux-wallpaper/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-app-manifest", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
-dependents = ["acpmux", "cmux-app-ffi", "cmux-app-manifest"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest"]
+dependents = ["cmux-app-ffi", "cmux-app-manifest"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-manifest"
+paths = ["cmux-tui/crates/cmux-wallpaper-manifest/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-manifest", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest -p cmux-wallpaper"]
+dependents = ["cmux-app-manifest", "cmux-wallpaper"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-signature"
+paths = ["cmux-tui/crates/cmux-wallpaper-signature/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-signature", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-wallpaper"]
+dependents = ["acpmux", "cmux-wallpaper"]
 
 [[unit]]
 name = "rust:cmux-web-pieces"
@@ -6278,6 +6290,10 @@ name = "skills:cmux-markdown"
 paths = ["skills/cmux-markdown/**"]
 
 [[unit]]
+name = "skills:cmux-native-pane"
+paths = ["skills/cmux-native-pane/**"]
+
+[[unit]]
 name = "skills:cmux-next-feature"
 paths = ["skills/cmux-next-feature/**"]
 
@@ -7037,6 +7053,10 @@ name = "cmux-next-ios:App"
 paths = ["cmux-next-ios/App/**"]
 
 [[unit]]
+name = "cmux-next-ios:AppIcons"
+paths = ["cmux-next-ios/AppIcons/**"]
+
+[[unit]]
 name = "cmux-next-ios:AppStoreReview"
 paths = ["cmux-next-ios/AppStoreReview/**"]
 
@@ -7051,6 +7071,10 @@ paths = ["cmux-next-ios/NotificationContent/**"]
 [[unit]]
 name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
+
+[[unit]]
+name = "cmux-next-ios:Symbols"
+paths = ["cmux-next-ios/Symbols/**"]
 
 [[unit]]
 name = "cmux-next-ios:UITests"

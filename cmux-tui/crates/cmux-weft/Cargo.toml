@@ -10,29 +10,62 @@ description = "Weft: cmux's own WireGuard mesh (userspace client, policy and wir
 [lints]
 workspace = true
 
+[features]
+default = ["full"]
+# Ed25519 keys, request signing, replay verifier, and relay tickets (no WireGuard/HTTP/Tokio).
+crypto = [
+    "dep:getrandom",
+    "dep:hex",
+    "dep:ring",
+    "dep:sha2",
+    "dep:x25519-dalek",
+    "dep:zeroize",
+]
+# Full userspace WireGuard mesh client (`client`), admin HTTP client (`admin`), and `weft` binary.
+full = [
+    "crypto",
+    "dep:anyhow",
+    "dep:cmux-egress",
+    "dep:cmux-wg",
+    "dep:futures-util",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+]
+
 [[bin]]
 name = "weft"
 path = "src/bin/weft.rs"
+required-features = ["full"]
 
 [dependencies]
-cmux-egress.workspace = true
-anyhow.workspace = true
+cmux-egress = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
 base64.workspace = true
-cmux-wg = { path = "../cmux-wg" }
-futures-util.workspace = true
-getrandom.workspace = true
-hex.workspace = true
-reqwest.workspace = true
-ring.workspace = true
-rustls.workspace = true
+cmux-wg = { path = "../cmux-wg", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+getrandom = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-tokio.workspace = true
-tokio-tungstenite.workspace = true
-x25519-dalek.workspace = true
-zeroize.workspace = true
+sha2 = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"], optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+x25519-dalek = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 cmux-egress = { workspace = true, features = ["capture"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+[[test]]
+name = "parsers_fuzz"
+required-features = ["crypto"]
+
+[[test]]
+name = "signing"
+required-features = ["crypto"]

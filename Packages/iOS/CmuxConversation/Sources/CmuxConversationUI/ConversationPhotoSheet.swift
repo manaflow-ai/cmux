@@ -19,9 +19,14 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
     var onSelection: (([String]) -> Void)?
     /// The sheet closed from its own drag.
     var onDismiss: (() -> Void)?
+    /// The full picker's confirm (its checkmark): the drawer closes, what was picked stays on the composer.
+    var onConfirm: (() -> Void)?
     private let grid = ConversationPhotoGridView()
     /// The full picker, shown at the large detent.
     private var picker: PHPickerViewController?
+    /// The selection the full picker holds as far as the drawer knows: what it was opened with, then
+    /// each change it handed over. A delegate call that hands it over unchanged is the confirm.
+    private var pickerSelection: [String] = []
     /// The grabber's strip over the picker: the picker draws in another
     /// process and keeps the sheet's drag from starting on its top edge.
     private let grabberStrip = UIView()
@@ -78,6 +83,7 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
     func deselect(assetID: String) {
         guard selection.contains(assetID) else { return }
         grid.setSelection(selection.filter { $0 != assetID })
+        pickerSelection = selection
         picker?.deselectAssets(withIdentifiers: [assetID])
     }
 
@@ -85,6 +91,7 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
     func clearSelection() {
         picker?.deselectAssets(withIdentifiers: selection)
         grid.clearSelection()
+        pickerSelection = []
     }
 
     // MARK: Detents
@@ -108,6 +115,7 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
         configuration.preselectedAssetIdentifiers = selection
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
+        pickerSelection = selection
         addChild(picker)
         picker.view.frame = view.bounds
         picker.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -135,6 +143,14 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         guard picker === self.picker else { return }
         let ids = results.compactMap(\.assetIdentifier)
+        // `.continuousAndOrdered` hands each change over as it is made and never closes the picker
+        // itself; its checkmark hands the same selection over once more. That is the person
+        // confirming, so the drawer closes (T103: the checkmark did nothing, only a drag closed it).
+        guard ids != pickerSelection else {
+            onConfirm?()
+            return
+        }
+        pickerSelection = ids
         grid.setSelection(ids)
         onSelection?(ids)
     }

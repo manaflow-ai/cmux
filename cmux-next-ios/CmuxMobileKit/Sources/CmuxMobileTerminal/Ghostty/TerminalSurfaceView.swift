@@ -451,20 +451,60 @@ final class TerminalSurfaceView: UIView {
     /// twice: on demand only (a Copy).
     func screenRows() -> TerminalScreenRows? {
         guard let surface else { return nil }
-        func read(rectangle: Bool) -> String? {
-            let selection = ghostty_selection_s(
-                top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
-                rectangle: rectangle
-            )
-            var text = ghostty_text_s()
-            guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
-            defer { ghostty_surface_free_text(surface, &text) }
-            guard let pointer = text.text, text.text_len > 0 else { return "" }
-            return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
-        }
-        guard let rectangle = read(rectangle: true), let logical = read(rectangle: false) else { return nil }
+        guard let rectangle = Self.screenText(surface, rectangle: true),
+              let logical = Self.screenText(surface, rectangle: false) else { return nil }
         return TerminalScreenRows(rectangle: rectangle, logical: logical, columns: grid.columns)
+    }
+
+    /// Every row's text alone (no soft wraps: one whole-screen read, not two, and no alignment),
+    /// for a search near the end of the screen that cannot wait for `readScreenRows`.
+    func screenRowTexts() -> TerminalScreenRows? {
+        guard let surface else { return nil }
+        return Self.screenText(surface, rectangle: true).map { TerminalScreenRows(rectangle: $0, columns: grid.columns) }
+    }
+
+    /// The whole screen as text, in one read under the surface lock (any thread).
+    private nonisolated static func screenText(_ surface: ghostty_surface_t, rectangle: Bool) -> String? {
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: rectangle
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let pointer = text.text, text.text_len > 0 else { return "" }
+        return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
+    }
+
+    /// Every row's text (`TerminalScreenRows` without its soft wraps), read on the output queue
+    /// behind every batch fed so far, never on the main thread: the read walks every row held
+    /// and splits the text into rows, so it takes as long as the history is. Read on the main
+    /// thread after a replay, it held the page still for longer with every older-rows fetch.
+    /// `completion` runs on the main thread; false (and no completion) without a surface.
+    func readScreenRows(completion: @escaping @MainActor (TerminalScreenRows?) -> Void) -> Bool {
+        guard let surface else { return false }
+        let ref = SurfaceRef(surface)
+        let done = RowsCallback(body: completion)
+        // The grid's width as of the batches fed so far: the read runs behind them.
+        let columns = grid.columns
+        outputQueue.async {
+            #if DEBUG
+            let began = CACurrentMediaTime()
+            #endif
+            let rows = TerminalSurfaceView.screenText(ref.surface, rectangle: true).map { TerminalScreenRows(rectangle: $0, columns: columns) }
+            #if DEBUG
+            let ended = CACurrentMediaTime()
+            #endif
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                #if DEBUG
+                TerminalScrollProbe.shared?.worked("read-rows", start: began, end: ended, cpuMs: (ended - began) * 1000,
+                                                   at: rows?.count ?? 0, thread: "output queue")
+                #endif
+                done.body(rows)
+            } }
+        }
+        return true
     }
 
     /// The grid's padding inside the surface (points): where cell (0, 0) starts.
@@ -546,6 +586,14 @@ final class TerminalSurfaceView: UIView {
         return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
     }
 
+    /// Rows `y` and `y + 1` of Ghostty's viewport as it stands now (0 = its top row), whatever
+    /// numbers they have, in one read: for telling rows apart across a prune
+    /// (`TerminalViewController.verifiedPrune`).
+    func viewportPairText(_ y: Int) -> String? {
+        guard y >= 0, y + 1 < grid.rows else { return nil }
+        return readRows(tag: GHOSTTY_POINT_VIEWPORT, from: y, through: y + 1)
+    }
+
     /// The grid the terminal itself has now (`ghostty_surface_grid`): the grid its bytes are
     /// parsed at. ``grid`` is the size the surface was last given, which can differ from it.
     var terminalGrid: (columns: Int, rows: Int) {
@@ -609,6 +657,9 @@ final class TerminalSurfaceView: UIView {
         let done = completion.map(MainCallback.init)
         let predictor = prediction?.engine
         outputQueue.async {
+            #if DEBUG
+            let feedBegan = CACurrentMediaTime()
+            #endif
             let bytes = transform?(data) ?? data
             // What the remote sent (not the row shift), before Ghostty parses it.
             let predictionChanged = predictor?.output(bytes: data, nowUs: TerminalSurfacePrediction.now()) ?? false
@@ -616,7 +667,16 @@ final class TerminalSurfaceView: UIView {
                 guard let base = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
                 ghostty_surface_process_output(ref.surface, base, UInt(raw.count))
             }
+            #if DEBUG
+            let feedEnded = CACurrentMediaTime()
+            let fedBytes = bytes.count
+            #endif
             DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in
+                #if DEBUG
+                // The parse is the output queue's work, not the main thread's: the probe's table says so.
+                TerminalScrollProbe.shared?.worked("parse", start: feedBegan, end: feedEnded, cpuMs: (feedEnded - feedBegan) * 1000,
+                                                   at: fedBytes, thread: "output queue")
+                #endif
                 // Ghostty also renders on its own after parsing, but later:
                 // without this request a keystroke echo waited ~3x longer.
                 self?.setNeedsTerminalDraw()
@@ -716,7 +776,9 @@ final class TerminalSurfaceView: UIView {
         return (cgImage, frame)
     }
 
-    private static let snapshotContext = CIContext(options: [.cacheIntermediates: false])
+    /// The stills' one context (`TerminalPresentedCopy.context`): made and warmed off the main
+    /// thread when a terminal page first appears, not by the first still.
+    private static var snapshotContext: CIContext { TerminalPresentedCopy.context }
 
     /// The rows of the presented frame that `clip` (this view's points)
     /// shows, copied out of Ghostty's IOSurface on the main thread (a memcpy
@@ -1029,6 +1091,11 @@ private struct MainCallback: @unchecked Sendable {
     @MainActor func run() { body() }
 }
 
+/// The rows read on the output queue, carried back to the main thread.
+private struct RowsCallback: @unchecked Sendable {
+    let body: @MainActor (TerminalScreenRows?) -> Void
+}
+
 struct SurfaceRef: @unchecked Sendable {
     let surface: ghostty_surface_t
     init(_ surface: ghostty_surface_t) { self.surface = surface }
@@ -1065,7 +1132,33 @@ struct TerminalPresentedCopy: @unchecked Sendable {
     /// Where those pixels go, in the surface view's points.
     let frame: CGRect
 
-    private nonisolated(unsafe) static let context = CIContext(options: [.cacheIntermediates: false])
+    fileprivate nonisolated(unsafe) static let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// Makes the context and its pipeline once, off the main thread, when a terminal page first
+    /// appears. The first still of a launch is taken in the tap that opens the tab grid
+    /// (`TerminalModel.captureSnapshot`), and making the context there was 11 of its 25 ms on an
+    /// iPhone at 120 Hz (2026-12-15): frames of the zoom's start.
+    static func warm() { _ = warmed }
+
+    private static let warmed: Void = {
+        Task.detached(priority: .utility) { _ = warmUp() }
+    }()
+
+    /// Draws a few pixels of a surface in the frames' format through the context; false when no
+    /// image came out.
+    @discardableResult
+    static func warmUp() -> Bool {
+        let properties: [String: Any] = [
+            kIOSurfaceWidth as String: 8,
+            kIOSurfaceHeight as String: 8,
+            kIOSurfaceBytesPerElement as String: 4,
+            kIOSurfacePixelFormat as String: UInt32(0x42475241), // 'BGRA', Ghostty's frames
+        ]
+        guard let surface = IOSurfaceCreate(properties as CFDictionary) else { return false }
+        let image = CIImage(ioSurface: unsafeBitCast(surface, to: IOSurface.self))
+        guard !image.extent.isEmpty else { return false }
+        return context.createCGImage(image, from: image.extent) != nil
+    }
 
     /// The image, on any thread (Core Image's context is thread safe).
     func makeImage() -> CGImage? {

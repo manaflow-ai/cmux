@@ -125,6 +125,53 @@ struct TerminalIMEInputTests {
         }
     }
 
+    /// Korean 2-Set checks the client's caret and the text under its marked range while a syllable
+    /// is open. The view used to answer (0,0) and no text, or a terminal selection's range and text
+    /// when one was on screen, so the IME saw a document that did not hold its syllable, committed
+    /// 녀 and began a new one with the final ㅇ: 안녕 arrived as 안녀ㅇ. While composing, the marked
+    /// text owns both answers (classic cmux #3574); with no composition the selection answers again
+    /// (dictation, Quick Look).
+    @Test(arguments: [false, true])
+    func markedTextOwnsCaretAndSubstringWhileComposing(withTerminalSelection: Bool) throws {
+        _ = NSApplication.shared
+        _ = GhosttyRuntime.shared
+        let (_, continuation) = AsyncStream<TerminalOutgoing>.makeStream()
+        defer { continuation.finish() }
+        let view = TerminalSurfaceView(io: GHOSTTY_SURFACE_IO_MANUAL,
+                                       input: TerminalInputSink(continuation: continuation), session: nil)
+        let surface = try #require(view.surface, "libghostty created no surface")
+        var selection: TerminalSelection?
+        if withTerminalSelection {
+            let output = "selected terminal text"
+            output.withCString { ghostty_surface_process_output(surface, $0, UInt(output.utf8.count)) }
+            view.performBindingAction("select_all")
+            selection = try #require(TerminalSelection.read(surface), "select_all left no terminal selection")
+        }
+
+        view.setMarkedText("녀", selectedRange: NSRange(location: 1, length: 0),
+                           replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(view.markedRange() == NSRange(location: 0, length: 1))
+        #expect(view.selectedRange() == NSRange(location: 1, length: 0),
+                "the caret must be the input method's, after the marked syllable")
+        var actual = NSRange(location: NSNotFound, length: 0)
+        #expect(view.attributedSubstring(forProposedRange: view.markedRange(), actualRange: &actual)?.string == "녀",
+                "the marked range must read back the syllable being composed")
+        #expect(actual == NSRange(location: 0, length: 1))
+        #expect(view.accessibilitySelectedTextRange() == view.selectedRange())
+
+        view.setMarkedText("녕", selectedRange: NSRange(location: 1, length: 0),
+                           replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(view.selectedRange() == NSRange(location: 1, length: 0))
+        #expect(view.attributedSubstring(forProposedRange: NSRange(location: 0, length: 5), actualRange: nil)?.string == "녕",
+                "a query past the syllable is clamped to it")
+
+        view.unmarkText()
+        #expect(view.selectedRange() == (selection?.range ?? NSRange()), "with no composition the terminal selection answers again")
+        if let selection {
+            #expect(view.attributedSubstring(forProposedRange: selection.range, actualRange: nil)?.string == selection.text)
+        }
+    }
+
     @Test func composingReturnIsFilteredUntilTheFollowingPlainReturn() {
         #expect(GhosttyInput.isComposingControl("\r", composing: true))
         #expect(!GhosttyInput.isComposingControl("\r", composing: false))

@@ -373,6 +373,7 @@ class CloudChatProofTests(unittest.TestCase):
                     return log
                 return launch(command, **kwargs)
 
+            proof_output = io.StringIO()
             with patch.object(sys, "argv", argv), patch("subprocess.run", side_effect=run), \
                     patch.dict(os.environ, token_env), \
                     patch.object(claude_login_cache, "probe", return_value=("ok", "HTTP 200")), \
@@ -383,9 +384,10 @@ class CloudChatProofTests(unittest.TestCase):
                     patch.object(proof_model_stub, "start_check_stub", return_value=(Mock(), "http://127.0.0.1:12345", "")), \
                     patch("time.monotonic", side_effect=lambda: clock), \
                     patch("time.sleep", side_effect=sleep), patch("os.kill", side_effect=kill), \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    contextlib.redirect_stdout(proof_output):
                 with self.assertRaises(SystemExit) as stopped:
                     runpy.run_path(str(SCRIPT), run_name="__main__")
+            self.proof_output = proof_output.getvalue()
             self.kill_signals = signals
             if owners:
                 # An owner that survives its own process's SIGKILL fails the proof before any launch.
@@ -536,6 +538,27 @@ class CloudChatProofTests(unittest.TestCase):
                 self.assertEqual(code == 0, passed, evidence)
                 step = next(s for s in evidence["steps"] if s["step"] == "cloud browser event proof")
                 self.assertEqual(step["browser_proof"]["page_read_observed"], passed)
+
+    def test_browser_failure_logs_panes_and_event_target(self):
+        def events(url):
+            return [{
+                "t": "tool",
+                "id": "browser-1",
+                "status": "failed",
+                "input": {
+                    "command": f"agent-browser open {url}",
+                    "paneId": "pane-stale",
+                    "target": {"paneId": "pane-stale"},
+                },
+            }]
+
+        code, evidence, _ = self.run_proof(
+            browser_events=events,
+            reply="CLOUD_BROWSER_PROOF_OK title=Example Domain",
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("browser pane ids: pane-stale", self.proof_output)
+        self.assertIn("event targets: pane-stale", self.proof_output)
 
     def assert_no_cloud_work(self, calls):
         self.assertFalse(any(words[:2] == ["vm", "token"] for words in calls))
