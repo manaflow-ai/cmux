@@ -128,6 +128,8 @@ import {
   type Standup,
   type ArchivedRun,
   type ArchivedState,
+  type HelperAppsRun,
+  type HelperAppsState,
   type ConnectionsRun,
   type ConnectionsState,
   type TailnetVMReply,
@@ -1478,6 +1480,20 @@ export class SettingsStore {
   /** Opens, restores or deletes one archived row; the refusal's text, else null. */
   async runArchived(run: ArchivedRun): Promise<string | null> {
     const reply = await this.request("cmux.settings.archived.run", run);
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return reply.value?.error ?? null;
+  }
+
+  /** Settings > Extensions > Helper Apps: the helpers a person can open; null when the host has no list or
+   * the read failed. */
+  async helperApps(): Promise<HelperAppsState | null> {
+    const reply = await this.request("cmux.settings.helpers.list", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** Opens a helper in a pane, or removes an added one; the refusal's text, else null. */
+  async runHelperApp(run: HelperAppsRun): Promise<string | null> {
+    const reply = await this.request("cmux.settings.helpers.run", run);
     if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
     return reply.value?.error ?? null;
   }
