@@ -677,15 +677,25 @@ export const COMMAND_RULES: readonly CommandRule[] = [
 /// The rules by program, and those that read every program, in order.
 type RuleIndex = { byProgram: Map<string, CommandRule[]>; any: CommandRule[] };
 
+function addProgramRule(byProgram: Map<string, CommandRule[]>, program: string, rule: CommandRule): void {
+  const list = byProgram.get(program);
+  if (list) list.push(rule);
+  else byProgram.set(program, [rule]);
+}
+
 function indexRules(rules: readonly CommandRule[]): RuleIndex {
   const index: RuleIndex = { byProgram: new Map(), any: [] };
-  for (const rule of rules) {
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i]!;
     if (rule.program === undefined) {
       index.any.push(rule);
       continue;
     }
-    for (const program of typeof rule.program === "string" ? [rule.program] : rule.program)
-      index.byProgram.set(program, [...(index.byProgram.get(program) ?? []), rule]);
+    if (typeof rule.program === "string") {
+      addProgramRule(index.byProgram, rule.program, rule);
+    } else {
+      for (let j = 0; j < rule.program.length; j += 1) addProgramRule(index.byProgram, rule.program[j]!, rule);
+    }
   }
   return index;
 }
@@ -701,10 +711,17 @@ const indexOf = (rules: readonly CommandRule[]) => {
 /// The first rule of `index` that reads `words`. Rules for this program and rules for every program
 /// keep their listed order between them.
 function firstRead(index: RuleIndex, words: readonly string[]): { rule: CommandRule; read: RuleRead } | undefined {
-  const candidates = index.any.length
-    ? [...(index.byProgram.get(programOf(words)) ?? []), ...index.any]
-    : (index.byProgram.get(programOf(words)) ?? []);
-  for (const rule of candidates) {
+  const byProgram = index.byProgram.get(programOf(words));
+  if (byProgram) {
+    for (let i = 0; i < byProgram.length; i += 1) {
+      const rule = byProgram[i]!;
+      const read = rule.read(words);
+      if (read) return { rule, read };
+    }
+  }
+  const any = index.any;
+  for (let i = 0; i < any.length; i += 1) {
+    const rule = any[i]!;
     const read = rule.read(words);
     if (read) return { rule, read };
   }
@@ -715,20 +732,32 @@ function firstRead(index: RuleIndex, words: readonly string[]): { rule: CommandR
 const WORD_MAX = 32;
 const clip = (word: string) => (word.length > WORD_MAX ? `${word.slice(0, WORD_MAX - 1)}…` : word);
 
+function lastPathSegment(word: string): string {
+  let end = word.length;
+  while (end > 0 && word.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return word;
+  const slash = word.lastIndexOf("/", end - 1);
+  return slash >= 0 ? word.slice(slash + 1, end) : end === word.length ? word : word.slice(0, end);
+}
+
 /// A command no rule knows: its program and its main argument (`npm run lint`, `python3 script.py`,
 /// `make`), a path shortened to its last part.
 export function fallbackLabel(words: readonly string[]): string | undefined {
   const program = programOf(words);
   if (!program) return undefined;
-  const parts = [program];
-  for (const word of words.slice(1)) {
-    if (word.startsWith("-") || ASSIGNMENT.test(word) || parts.length >= 3) break;
-    parts.push(word.includes("/") ? (word.split("/").filter(Boolean).pop() ?? word) : word);
+  let out = clip(program);
+  let count = 1;
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (count >= 3 || word.charCodeAt(0) === 45 || ASSIGNMENT.test(word)) break;
+    const part = word.indexOf("/") >= 0 ? lastPathSegment(word) : word;
+    out += " " + clip(part);
+    count += 1;
     // A subcommand runner names what it runs next (`npm run lint`, `bun run dev`); anything else
     // stops at its main argument.
-    if (!["run", "exec", "x"].includes(word)) break;
+    if (word !== "run" && word !== "exec" && word !== "x") break;
   }
-  return parts.map(clip).join(" ");
+  return out;
 }
 
 /// What a rule makes of a command's program, if one knows it: the configured rules (`configured`,

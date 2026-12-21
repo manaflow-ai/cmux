@@ -880,7 +880,7 @@ class NightlyGateTest(unittest.TestCase):
         # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
         sh = "scripts/cmux-next/generate-third-party-notices.sh"
         start, why, (jobs, only) = self.landing([sh])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", *self.reading_parts([sh]),
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-parse", "bash32-scripts", *self.reading_parts([sh]),
                  "shell-guards-reading-changes", "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
@@ -931,7 +931,7 @@ class NightlyGateTest(unittest.TestCase):
         # A pull request is charged only the type errors its merge adds (the merge parent's are the base's); a push
         # keeps the plain check so the base tier's own verdict stays red (cmux#39287, run 46210538087).
         self.assertIn('"${GITHUB_EVENT_NAME:-}" == pull_request', types.run)
-        self.assertIn("fast_gate_webviews_checks.py --no-install --repo .. --base", types.run)
+        self.assertIn("fast_gate_webviews_checks.py --repo .. --base", types.run)
         self.assertIn("--only typecheck", types.run)
         self.assertIn("scripts/ci/fast_gate_webviews_checks.py", types.inputs)
         # The real-push fixture suite exhausted 360 s alongside the routed checks (run 46167738798).
@@ -3252,10 +3252,10 @@ class PipelineTest(unittest.TestCase):
         # on the linux job's PATH, and the runner image is not assumed to hold either.
         table = ci_steps.load()
         self.assertEqual(sorted(table.tools), ["bun", "go", "node", "rust", "valgrind", "zig", "zlib"])
-        wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-sdk", "web-complexity",
+        wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-schema-gate", "cmux-vm-sdk", "iroh-v2-backend", "web-complexity",
                      "web-typecheck", "webviews-typecheck", "web-lint-hook-tests", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
                      "web-tests-4", "vm-image-pins", "web-production-build", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
-        wants_node = {"ci-artifact-worker", "fleet-artifact-cdn-test", "page-strings", "web-complexity",
+        wants_node = {"ci-artifact-worker", "cloudflare-relay", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
                       "webviews-typecheck", "web-lint-hook-tests", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
         self.assertEqual(table.steps["remote-daemon-packaging"].needs, ("go",))
         self.assertEqual(table.steps["web-tests-affected"].needs, ())
@@ -3362,12 +3362,16 @@ class MacJobTest(unittest.TestCase):
                       "swift-isolation-typecheck"}
         own_files = {"head-compile-verdicts-macos", "proof-video-frame-timing"}
         own_inputs = {"ci-target-graph", "zsh-head-watch"}
-        # The stable Assets.car check (#72876), measure Swift probe typecheck, and CmuxVNC Apple integration
-        # tests run on a Mac routed by their own files/globs, with no fast-tier Swift build setup.
-        own_catalog = {"cmux-vnc", "ios-stable-assets-car", "measure-swift-typecheck"}
+        # The stable Assets.car check (#72876), measure Swift probe typecheck, CmuxVNC Apple integration
+        # tests, CmuxAgentBrands build, Apple-only auth refresh suites, and terminal hang phase attribution
+        # run on a Mac routed by their own files/globs, with no fast-tier Swift build setup.
+        own_catalog = {"agent-brands-swift", "auth-refresh-tests", "cmux-vnc", "ios-stable-assets-car",
+                       "measure-swift-typecheck", "terminal-hang-phase-attribution"}
         self.assertEqual(sorted(step.name for step in steps),
-                         ["ci-target-graph", "cmux-vnc", "head-compile-verdicts-macos", "ios-stable-assets-car",
-                          "mac-fast-tier", "measure-swift-typecheck", "proof-video-frame-timing", "zsh-head-watch"])
+                         ["agent-brands-swift", "auth-refresh-tests", "ci-target-graph", "cmux-vnc",
+                          "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier",
+                          "measure-swift-typecheck", "proof-video-frame-timing",
+                          "terminal-hang-phase-attribution", "zsh-head-watch"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -4809,6 +4813,197 @@ class CasReplayAndRequiredChecksDriftStepMigrationTest(unittest.TestCase):
                 self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
 
 
+class AgentBrandsAuthRefreshAndSchemaGateStepMigrationTest(unittest.TestCase):
+    """agent-brands-swift, auth-refresh-tests, and cmux-vm-schema-gate run on feat-cmux-next
+    pull requests through ci/steps.d instead of standalone GitHub Actions PR jobs."""
+
+    def test_agent_brands_swift_and_auth_refresh_migrate_off_feat_cmux_next_pr_triggers(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            (
+                "agent-brands-swift",
+                "agent-brands.yml",
+                ("Packages/Shared/CmuxAgentBrands/Sources/CmuxAgentBrands/Brand.swift", "design/agent-icons/manifest.json"),
+                "swift build --package-path Packages/Shared/CmuxAgentBrands",
+            ),
+            (
+                "auth-refresh-tests",
+                "auth-refresh-tests.yml",
+                (
+                    "Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/Auth.swift",
+                    "Packages/macOS/CmuxPhonePush/Sources/CmuxPhonePush/Push.swift",
+                    "vendor/stack-auth-swift-sdk-prerelease/Package.swift",
+                ),
+                "swift test --package-path Packages/Shared/CmuxAuthRuntime",
+            ),
+        )
+        for step_name, wf_name, hits, expected_cmd in cases:
+            with self.subTest(step=step_name):
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "mac")
+                self.assertFalse(step.pr_scope)
+                self.assertIn("./scripts/select-ci-xcode.sh", step.run)
+                self.assertIn(expected_cmd, step.run)
+                for hit in hits:
+                    self.assertIn(step_name, ci_steps.route(table, [hit], pr_scope=True).get("mac", []))
+                self.assertNotIn(step_name, ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("mac", []))
+                wf = _safe_load_yaml((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                on = wf.get("on", wf.get(True))
+                self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+                self.assertIn("workflow_dispatch", on)
+
+    def test_cmux_vm_schema_gate_routes_at_land_and_skips_feat_cmux_next_prs_in_release_rails(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["cmux-vm-schema-gate"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertTrue(step.alone)
+        self.assertEqual(step.needs, ("bun", "node"))
+        self.assertIn('flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile', step.run)
+        self.assertIn("bun run typecheck", step.run)
+        self.assertIn("bun run test:pg", step.run)
+        for hit in (
+            "workers/cmux-vm/migrations/0001_init.sql",
+            "workers/cmux-vm/src/db/schema-requirements.ts",
+            "workers/cmux-vm/test/node/schema.test.ts",
+        ):
+            self.assertIn("cmux-vm-schema-gate", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("cmux-vm-schema-gate", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("cmux-vm-schema-gate", ci_steps.route(table, ["workers/cmux-vm/openapi.json"], pr_scope=True).get("linux", []))
+        self.assertNotIn("cmux-vm-schema-gate", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/release-rails.yml").read_text(encoding="utf-8"))
+        cond = str(wf["jobs"]["cmux-vm-schema-gate"].get("if", ""))
+        self.assertIn("(github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next')", cond)
+        self.assertNotIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"]["rails"].get("if", "")))
+
+
+class IrohV2AndTerminalHangStepMigrationTest(unittest.TestCase):
+    """iroh-v2-backend and terminal-hang-phase-attribution run on feat-cmux-next
+    pull requests through ci/steps.d instead of standalone GitHub Actions PR jobs."""
+
+    def test_iroh_v2_backend_routes_at_land_and_ignores_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["iroh-v2-backend"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertTrue(step.alone)
+        self.assertEqual(step.needs, ("bun", "node"))
+        self.assertIn('flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile', step.run)
+        self.assertIn("bun run check", step.run)
+        self.assertIn("bun run test:runtime", step.run)
+        self.assertIn("bunx wrangler deploy --env staging --dry-run", step.run)
+        self.assertIn("bunx wrangler deploy --env production --dry-run", step.run)
+        for hit in (
+            "workers/iroh-v2/src/index.ts",
+            "workers/iroh-v2/package.json",
+            ".node-version-22",
+            ".github/workflows/iroh-v2.yml",
+        ):
+            self.assertIn("iroh-v2-backend", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("iroh-v2-backend", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("iroh-v2-backend", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/iroh-v2.yml").read_text(encoding="utf-8"))
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+        self.assertEqual(on["push"].get("branches"), ["main"])
+        self.assertIn("workflow_dispatch", on)
+
+    def test_terminal_hang_phase_attribution_migrates_off_feat_cmux_next_pr_triggers(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["terminal-hang-phase-attribution"]
+        self.assertEqual(step.job, "mac")
+        self.assertFalse(step.pr_scope)
+        self.assertIn("./scripts/select-ci-xcode.sh", step.run)
+        self.assertIn("swift test --package-path Packages/Shared/CMUXMobileCore --filter TerminalWorkIntervalTests", step.run)
+        self.assertIn("swiftpm_prefetch_binary_artifacts.py --package-path Packages/Shared/CmuxSentryTelemetry", step.run)
+        self.assertIn("swift test --package-path Packages/Shared/CmuxSentryTelemetry --force-resolved-versions", step.run)
+        self.assertIn("trap cleanup EXIT", step.run)
+        for hit in (
+            "Packages/Shared/CMUXMobileCore/Sources/CMUXMobileCore/TerminalWorkInterval.swift",
+            "Packages/Shared/CmuxSentryTelemetry/Sources/CmuxSentryTelemetry/TerminalWorkSentryContext.swift",
+            "cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+            "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
+        ):
+            self.assertIn("terminal-hang-phase-attribution", ci_steps.route(table, [hit], pr_scope=True).get("mac", []))
+        self.assertNotIn("terminal-hang-phase-attribution", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("mac", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/terminal-hang-diagnostics.yml").read_text(encoding="utf-8"))
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+        self.assertIn("workflow_dispatch", on)
+
+
+class CloudflareRelayAndBash32ParseStepMigrationTest(unittest.TestCase):
+    """cloudflare-relay and bash32-parse run on feat-cmux-next pull requests
+    through ci/steps.d instead of standalone GitHub Actions PR jobs."""
+
+    def test_cloudflare_relay_routes_at_land_and_ignores_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["cloudflare-relay"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertTrue(step.alone)
+        self.assertEqual(step.needs, ("node", "rust"))
+        self.assertIn("validate_wrangler_config.py", step.run)
+        self.assertIn("cargo test --locked", step.run)
+        self.assertIn("cargo clippy --locked --all-targets -- -D warnings", step.run)
+        self.assertIn("npm audit --audit-level=high", step.run)
+        self.assertIn("wrangler deploy --dry-run", step.run)
+        self.assertIn("check-edge-hashes.sh", step.run)
+        self.assertIn("relay_do_behavior.mjs", step.run)
+        for hit in (
+            "cmux-tui/relays/cloudflare-do/src/lib.rs",
+            "cmux-tui/crates/cmux-remote-protocol/src/lib.rs",
+            ".node-version-22",
+            "scripts/ci/check-edge-hashes.sh",
+            ".github/workflows/cloudflare-relay.yml",
+        ):
+            self.assertIn("cloudflare-relay", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("cloudflare-relay", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("cloudflare-relay", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/cloudflare-relay.yml").read_text(encoding="utf-8"))
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+        self.assertIn("feat-cmux-next", on["push"].get("branches", []))
+        self.assertIn("workflow_dispatch", on)
+
+    def test_bash32_parse_routes_at_land_and_skips_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        step = table.steps["bash32-parse"]
+        self.assertEqual(step.job, "linux")
+        self.assertEqual(step.tier, "push")
+        self.assertTrue(step.land_gate)
+        self.assertFalse(step.pr_scope)
+        self.assertFalse(step.alone)
+        self.assertEqual(step.needs, ())
+        self.assertIn("./scripts/ci/build-bash32.sh", step.run)
+        self.assertIn("./scripts/ci/check-bash32-parse.sh --every", step.run)
+        self.assertIn("tests/test_bash32_parse_guard.sh", step.run)
+        for hit in (
+            "scripts/ci/check-bash32-parse.sh",
+            "scripts/ci/build-bash32.sh",
+            "tests/test_bash32_parse_guard.sh",
+            "scripts/cmux-next/generate-third-party-notices.sh",
+            ".github/workflows/signing-keychain-macos.yml",
+        ):
+            self.assertIn("bash32-parse", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("bash32-parse", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("bash32-parse", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        wf = _safe_load_yaml((ROOT / ".github/workflows/signing-keychain-macos.yml").read_text(encoding="utf-8"))
+        cond = str(wf["jobs"]["bash32-syntax"].get("if") or "")
+        self.assertIn("github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next'", cond)
+
+
 class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
     """Detector: a workflow whose pull_request jobs all unconditionally skip
     feat-cmux-next must also exclude feat-cmux-next in on.pull_request (branches or branches-ignore)
@@ -4846,6 +5041,20 @@ class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
             "these workflows unconditionally skip every job on feat-cmux-next PRs; add "
             "branches-ignore: [feat-cmux-next] to on.pull_request so GitHub starts no no-op run",
         )
+
+
+class ReactAppsCheckBundleStepTest(unittest.TestCase):
+    """Webview test shards download prebuilt head bundles and never bundle the macOS app's native
+    cmux-cloud-v2-bridge binary; skip the redundant bridge compile and bound the bundle step."""
+
+    def test_react_apps_check_skips_cloud_v2_bridge_and_bounds_bundle_step(self) -> None:
+        wf = _safe_load_yaml((ROOT / ".github/workflows/ci-web.yml").read_text(encoding="utf-8"))
+        steps = wf["jobs"]["react-apps-check-shard"]["steps"]
+        step = next(s for s in steps if s.get("name") == "Build the web bundles")
+        self.assertEqual(step.get("timeout-minutes"), 10)
+        self.assertEqual(str((step.get("env") or {}).get("CMUX_SKIP_CLOUD_V2_BRIDGE")), "1")
+        script = (ROOT / "scripts/cmux-next/build-web-bundles.sh").read_text(encoding="utf-8")
+        self.assertIn('[ "${CMUX_SKIP_CLOUD_V2_BRIDGE:-0}" != 1 ]', script)
 
 
 if __name__ == "__main__":

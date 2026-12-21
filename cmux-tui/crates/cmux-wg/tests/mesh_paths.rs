@@ -1,7 +1,7 @@
 //! A mesh peer reachable at several addresses: the path selector picks one,
 //! and a cut path fails over to another without ending the stream.
 
-mod mesh_support;
+use crate::mesh_support;
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;

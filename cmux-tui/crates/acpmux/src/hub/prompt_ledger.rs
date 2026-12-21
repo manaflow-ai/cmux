@@ -78,6 +78,7 @@ pub(crate) const PROMPT_STATE_KINDS: &[&str] = &[
     "turn_started",
     "turn_result",
     "prompt_refused",
+    "steer_withdrawn",
     "queue_declined",
     "queue_removed",
     "dequeued",
@@ -114,6 +115,15 @@ pub(crate) fn keep_prompt(prompt_id: &str) -> impl FnMut(&crate::store::KindHead
     }
 }
 
+/// A resend response can be a transient receipt or a summary that
+/// omits the original RPC error. Read its outcome from the journal.
+pub(super) fn incomplete_snapshot(value: &Value) -> bool {
+    let Some(meta) = value.pointer("/_meta/acpmux") else { return false };
+    meta.get("awaitingSteer").and_then(Value::as_bool) == Some(true)
+        || (meta.get("duplicate").and_then(Value::as_bool) == Some(true)
+            && meta.get("status").and_then(Value::as_str) == Some("failed"))
+}
+
 impl Hub {
     /// Read an accepted prompt without submitting another turn. An adopted active turn
     /// may have no in-memory ledger entry: its persisted completion wakes this wait.
@@ -123,7 +133,7 @@ impl Hub {
         prompt_id: &str,
     ) -> Result<Value, RpcError> {
         // Subscribe before reading either source so completion cannot fall in a lookup gap.
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         self.wait_adopted(session).await;
         self.session_log(session).await;
         loop {
@@ -135,12 +145,17 @@ impl Hub {
                 .find(|(id, _)| id == prompt_id)
                 .map(|(_, outcome)| outcome.subscribe());
             if let Some(mut pending) = pending {
-                return pending
+                let result = pending
                     .wait_for(Option::is_some)
                     .await
                     .map_err(|_| RpcError::internal("the first run of this prompt was dropped"))?
                     .clone()
-                    .ok_or_else(|| RpcError::internal("prompt outcome is missing"))?;
+                    .ok_or_else(|| RpcError::internal("prompt outcome is missing"))??;
+                // The duplicate caller can publish a snapshot to existing
+                // subscribers even after evicting it from the ledger.
+                if !incomplete_snapshot(&result) {
+                    return Ok(result);
+                }
             }
             let (result, settled) =
                 self.logged_prompt_state(session, prompt_id, true).ok_or_else(|| {
@@ -175,7 +190,9 @@ impl Hub {
                     result.pointer("/_meta/acpmux/turnId").and_then(Value::as_str) == Some(id)
                 })
             });
-            if !active {
+            let awaiting =
+                result.pointer("/_meta/acpmux/awaitingSteer") == Some(&Value::Bool(true));
+            if !active && !awaiting {
                 // Completion may have overtaken the first log read before its status settled.
                 if self
                     .logged_prompt_state(session, prompt_id, true)
@@ -198,15 +215,23 @@ impl Hub {
                 match events.recv().await {
                     Ok(event)
                         if event.session_id == session.id
-                            && matches!(
-                                event.record.kind.as_str(),
-                                "turn_result"
-                                    | "queue_removed"
-                                    | "queued"
-                                    | "dequeued"
-                                    | "prompt_refused"
-                                    | "status"
-                            ) =>
+                            && (awaiting
+                                && matches!(
+                                    event.record.kind.as_str(),
+                                    "steer_read"
+                                        | "steer_withdrawn"
+                                        | "response"
+                                        | "response.replay"
+                                )
+                                || matches!(
+                                    event.record.kind.as_str(),
+                                    "turn_result"
+                                        | "queue_removed"
+                                        | "queued"
+                                        | "dequeued"
+                                        | "prompt_refused"
+                                        | "status"
+                                )) =>
                     {
                         break;
                     }
@@ -479,6 +504,9 @@ impl Hub {
         let mut turn_id: Option<String> = None;
         let mut stopped_turns = HashSet::new();
         let mut started = false;
+        let mut steered = false;
+        let mut private_seq = None;
+        let mut refused_steer = None;
         let mut ended: Option<Value> = None;
         // The owner declined it (`queue_approve.rs`): its resend is told so, after a restart too.
         let mut declined = false;
@@ -505,9 +533,34 @@ impl Hub {
                 if rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)
                     && !started
                     && ended.is_none()
+                    && refused_steer.is_none()
                 {
                     turn_id = Some(id.to_owned());
                 }
+            }
+            // A refused steer can be admitted directly as the next
+            // turn, without a queued record. The parent result is not
+            // the outcome of this incarnation. A crash before its
+            // turn_started must leave it eligible for reconstruction.
+            if matches!(rec.kind.as_str(), "user_message" | "queued")
+                && field("promptId") == Some(prompt_id)
+            {
+                private_seq = (rec.kind == "user_message"
+                    && rec.msg.get("steer") == Some(&Value::Bool(true))
+                    && rec.msg.get("hiddenContext").is_some())
+                .then_some(rec.seq);
+            }
+            if (steered || rec.msg.get("steer") == Some(&Value::Bool(true)))
+                && matches!(rec.kind.as_str(), "user_message" | "queued")
+                && field("promptId") == Some(prompt_id)
+                && field("turnId").is_some()
+                && field("turnId") != turn_id.as_deref()
+            {
+                started = false;
+                ended = None;
+                steered = false;
+                declined = false;
+                digest = None;
             }
             match (rec.kind.as_str(), &turn_id) {
                 // Put back after the turn it joined failed (`digest.rs` `requeue_joined`): it
@@ -529,13 +582,16 @@ impl Hub {
                         && ended.is_none()
                         && rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) =>
                 {
+                    // This incarnation now owns the ID, even if it crashes before turn_started.
+                    refused_steer = None;
                     // An earlier message may be an orphan from a crash before admission.
                     // Follow this ID's later resend to the turn that actually ran it.
                     turn_id = rec.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
                     // A steer is accepted into an already-running parent turn and
                     // therefore has no turn_started of its own. Its user_message is
                     // the durable execution record for duplicate suppression.
-                    started |= rec.msg.get("steer") == Some(&Value::Bool(true));
+                    steered = rec.msg.get("steer") == Some(&Value::Bool(true));
+                    started |= steered;
                 }
                 // A new incarnation under its client-chosen id, once the last one ran or left the
                 // queue (a daemon whose ledger forgot it took the id as new): its records are this
@@ -577,20 +633,77 @@ impl Hub {
                 {
                     ended = Some(rec.msg);
                 }
-                ("prompt_refused", _)
-                    if outcome
-                        && rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) =>
+                // A queued fallback stopped between dequeue and start records a
+                // refusal with reason "stopped". No model ran this prompt.
+                ("steer_withdrawn" | "prompt_refused", Some(id))
+                    if field("promptId") == Some(prompt_id)
+                        && field("turnId") == Some(id.as_str())
+                        && (rec.kind == "steer_withdrawn"
+                            || rec.msg.pointer("/data/reason").and_then(Value::as_str)
+                                == Some("stopped")) =>
                 {
-                    turn_id = rec
-                        .msg
-                        .get("turnId")
-                        .and_then(Value::as_str)
+                    // Preserve the terminal decision separately. No later
+                    // result (or retry) of the parent owns this correction.
+                    let withdrawn = json!({"stopReason":"cancelled","status":"withdrawn"});
+                    refused_steer = Some((id.clone(), withdrawn));
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    private_seq = None;
+                    turn_id = None;
+                    ended = None;
+                }
+                // A refused steer with omitted context can run only
+                // when its sender supplies the whole prompt again. Do
+                // not clear its parent or any other steer on that turn.
+                ("prompt_refused", Some(id))
+                    if field("promptId") == Some(prompt_id)
+                        && field("steerTurnId").or_else(|| field("turnId"))
+                            == Some(id.as_str())
+                        && rec.msg.get(super::open_delivery::RERUN_ON_RESEND)
+                            == Some(&Value::Bool(true)) =>
+                {
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    if outcome {
+                        refused_steer = Some((id.clone(), rec.msg));
+                    }
+                    turn_id = None;
+                    ended = None;
+                }
+                // Send now's queue wrapper has a different turn ID from
+                // the running turn. Its final stopped error reports the
+                // same withdrawal. A fresh submission above resets this.
+                ("prompt_refused", None)
+                    if field("promptId") == Some(prompt_id)
+                        && rec.msg.pointer("/data/reason").and_then(Value::as_str)
+                            == Some("stopped")
+                        && refused_steer
+                            .as_ref()
+                            .is_some_and(|(_, prior)| prior["status"] == "withdrawn") => {}
+                // A hidden parent can be eligible for a complete resend.
+                // That must not reopen a correction with no receipt.
+                ("prompt_refused", _)
+                    if (outcome || field("errorCode") == Some("correction_unconfirmed"))
+                        && field("promptId") == Some(prompt_id) =>
+                {
+                    // Remember the failure independently of the parent. Keep scanning:
+                    // a later admission can reuse the id after the ledger ages out.
+                    let old = field("turnId")
+                        .or_else(|| field("steerTurnId"))
                         .map(str::to_owned)
                         .or(turn_id.take());
                     let mut failure = rec.msg;
                     failure.set("status", json!("failed"));
-                    ended = Some(failure);
-                    return false;
+                    refused_steer = old.map(|id| (id, failure));
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    ended = None;
                 }
                 ("turn_stop_requested", Some(id))
                     if rec.msg.get("turnId").and_then(Value::as_str) == Some(id) =>
@@ -599,7 +712,11 @@ impl Hub {
                     // Its message is no longer an eligible orphan: cancellation consumed
                     // the prompt even though the harness never received it. Keep scanning
                     // so an eventual result can provide the final outcome.
-                    ended = Some(json!({"stopReason": "cancelled", "status": "cancelled"}));
+                    // Stop during result delivery can arrive after a
+                    // durable completion. Keep the actual result then.
+                    ended.get_or_insert_with(
+                        || json!({"stopReason": "cancelled", "status": "cancelled"}),
+                    );
                 }
                 ("queue_declined" | "queue_removed", Some(id))
                     if rec.msg.get("turnId").and_then(Value::as_str) == Some(id) =>
@@ -681,6 +798,12 @@ impl Hub {
             let mut keep = keep_prompt(prompt_id);
             let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut visit);
         }
+        if turn_id.is_none()
+            && let Some((id, failure)) = refused_steer
+        {
+            turn_id = Some(id);
+            ended = Some(failure);
+        }
         let Some(turn_id) = turn_id else {
             return if outcome { self.last_turn_outcome(session, prompt_id) } else { None };
         };
@@ -692,6 +815,18 @@ impl Hub {
         // prompt that has not run and must remain eligible for recovery/resend.
         if !started && ended.is_none() && !outcome {
             return None;
+        }
+        if steered
+            && let Some(seq) = private_seq
+            && self.waiting_for_steer(session, prompt_id, seq)
+        {
+            return Some((
+                Ok(json!({"stopReason":null,"_meta":{"acpmux":{
+                    "promptId":prompt_id,"turnId":turn_id,"status":"interrupted",
+                    "duplicate":true,"awaitingSteer":true
+                }}})),
+                None,
+            ));
         }
         let status = ended
             .as_ref()

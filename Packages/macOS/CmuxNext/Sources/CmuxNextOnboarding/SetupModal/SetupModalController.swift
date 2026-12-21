@@ -55,6 +55,9 @@ public final class SetupModalController {
     ) {
         self.state = SetupModalState(model: model, mobileQRURL: mobileQRURL)
         self.state.onRequestClose = { [weak self] completed in
+            // A response from the page also confirms it appeared, even when
+            // WebKit has not delivered the first-frame notification yet.
+            self?.recordFirstPaint()
             self?.dismiss(completed: completed)
         }
         self.state.onPeekChange = { [weak self] _ in
@@ -368,7 +371,7 @@ public final class SetupModalPresenter {
         modal.state.onSwitchToClassic = onSwitchToClassic
         modal.onClose = { [weak self] _ in
             let didPresent = self?.controller?.didPresent == true
-            if didPresent { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
+            if didPresent, !upgradingClassic { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
             onClose?(didPresent)
             self?.controller = nil
             cookieSyncGate?.setHeldForImmersive(false)

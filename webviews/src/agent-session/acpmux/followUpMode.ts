@@ -4,10 +4,9 @@
 // ends and ⌘Return steers it in, so the other key always does the other thing.
 //
 // When the person already has an unpaused follow-up queued behind the running turn (`queuedAhead`),
-// or while the assistant is actively streaming reply text (`streamingReply`), plain Return, Send,
-// and annotation sends queue behind the turn so they never shoot above an existing queued prompt
-// or interrupt/split streaming LLM text; clicking Steer on the row or pressing ⌘Return in "queue"
-// mode still steers explicitly.
+// plain Return and Send queue FIFO behind it so they never shoot above an existing queued prompt,
+// while ⌘Return (and Send's menu Steer now) still steers ahead into the running turn so the other
+// key always does the other thing.
 //
 // An agent that cannot steer queues on every key either way, and queueing off (queueing.ts) steers
 // on every key either way. The composer only picks the steer flag of the send; acpmux then steers a
@@ -28,43 +27,18 @@ export type FollowUpFacts = {
   /// No turn shows yet, but the agent steers: a steer starts a turn when none runs.
   steersUnseen: boolean;
   /// The person already has an unpaused follow-up queued behind the running turn (`ownQueue`),
-  /// so plain Return/Send queues FIFO behind it instead of steering ahead of it.
+  /// so plain Return/Send queues FIFO behind it while ⌘Return still steers ahead.
   queuedAhead?: boolean;
-  /// The assistant is actively streaming reply text in the running turn, so plain Return/Send
-  /// and annotation sends queue for after the turn instead of interrupting streaming text.
-  streamingReply?: boolean;
 };
-
-type StreamingReplyRow = {
-  kind: string;
-  streaming?: boolean;
-  inBackground?: unknown;
-  text?: string;
-};
-
-/// Whether the running turn has a main-turn assistant reply actively streaming visible text.
-export function hasStreamingReply(rows: readonly StreamingReplyRow[]): boolean {
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const row = rows[i]!;
-    if (row.kind === "assistant" && row.streaming === true && row.inBackground === undefined) {
-      if (row.text?.trim()) return true;
-    }
-  }
-  return false;
-}
 
 /// Whether Return (and Send, which does what Return does) holds the message for after the turn.
 export function returnQueues(mode: FollowUpMode, facts: FollowUpFacts): boolean {
-  return (
-    (mode === "queue" || facts.queuedAhead === true || facts.streamingReply === true) &&
-    facts.returnSteers &&
-    !facts.steersAlways
-  );
+  return (mode === "queue" || facts.queuedAhead === true) && facts.returnSteers && !facts.steersAlways;
 }
 
 /// Whether ⌘Return steers the message into the running turn.
 export function commandReturnSteers(mode: FollowUpMode, facts: FollowUpFacts): boolean {
-  return facts.steersAlways || (mode === "queue" && facts.returnSteers);
+  return facts.steersAlways || ((mode === "queue" || facts.queuedAhead === true) && facts.returnSteers);
 }
 
 /// Whether a Return sent before the chat's summary has arrived (e.g. a rapid follow-up while a new
@@ -96,17 +70,16 @@ export function resolveDeferredSteer(
 /// - `return`: Return, and Send (the button does what Return does);
 /// - `commandReturn`: ⌘Return, the other choice;
 /// - `menuQueue`: Send's menu's Queue for later, offered only while Return steers (sendMenuModel.ts);
+/// - `menuSteer`: Send's menu's Steer now, offered only while Return queues and ⌘Return steers (sendMenuModel.ts);
 /// - `quickOpen`: the Quick Composer's ⌘Return, which sends and opens the chat's window.
-export type SendKey = "return" | "commandReturn" | "menuQueue" | "quickOpen";
+export type SendKey = "return" | "commandReturn" | "menuQueue" | "menuSteer" | "quickOpen";
 
 /// The steer flag each gesture sends with. acpmux steers a prompt marked steer into the running
 /// turn (or starts one when none runs) and queues any other behind it.
 export function followUpSteers(key: SendKey, mode: FollowUpMode, facts: FollowUpFacts): boolean {
   switch (key) {
     case "return": {
-      const queues =
-        returnQueues(mode, facts) ||
-        ((facts.queuedAhead === true || facts.streamingReply === true) && !facts.steersAlways);
+      const queues = returnQueues(mode, facts) || (facts.queuedAhead === true && !facts.steersAlways);
       return !queues && (facts.steersAlways || facts.returnSteers || facts.steersUnseen);
     }
     case "commandReturn":
@@ -114,6 +87,9 @@ export function followUpSteers(key: SendKey, mode: FollowUpMode, facts: FollowUp
     case "menuQueue":
       // Queue for later queues, unless queueing is off: then nothing new waits.
       return facts.steersAlways;
+    case "menuSteer":
+      // Steer now steers into the running turn (same as ⌘Return in queue mode).
+      return facts.steersAlways || facts.returnSteers || facts.steersUnseen;
     case "quickOpen":
       // The window opens on the chat: what is sent steers only where Return could not hold it.
       return facts.steersAlways || facts.steersUnseen;

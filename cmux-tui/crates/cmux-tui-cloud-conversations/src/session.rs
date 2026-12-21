@@ -25,7 +25,7 @@ pub struct SessionParams {
     /// token, no expiry, plans/cmux-next/dm-group-chat-DESIGN.md 4.5).
     #[serde(default)]
     pub auth: Option<String>,
-    /// Moved into a zeroizing buffer by [`CloudSession::new`]. Required for
+    /// Moved into a zeroizing buffer by `CloudSession::new`. Required for
     /// a bearer lease; absent (or empty) for a tailscale lease.
     #[serde(default)]
     pub access_token: String,

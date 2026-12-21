@@ -1,5 +1,6 @@
 // Pure helpers of the Passwords page: search, sort and grouping by site. No state, no I/O.
 import { foldFind } from "../../find/fold";
+import { intl } from "../../ui/intl";
 import type { PasswordException, SavedPasskey, SavedPassword } from "./types";
 
 export type SortMode = "site" | "recent" | "mostUsed";
@@ -15,7 +16,8 @@ export interface SiteGroup {
  * string is safe.
  */
 function fold(text: string): string {
-  return foldFind(text).replace(/i\u0307/g, "i");
+  const folded = foldFind(text);
+  return folded.includes("\u0307") ? folded.replace(/i\u0307/g, "i") : folded;
 }
 
 /** Folded tokens of a query; every token must match. */
@@ -23,28 +25,95 @@ export function tokens(text: string): string[] {
   return fold(text).split(/\s+/).filter(Boolean);
 }
 
-function matches(fields: string[], query: string[]): boolean {
-  if (query.length === 0) return true;
-  const haystack = fold(fields.join(" "));
-  return query.every((token) => haystack.includes(token));
+function haystackMatches(haystack: string, query: readonly string[]): boolean {
+  for (let i = 0; i < query.length; i += 1) {
+    if (!haystack.includes(query[i]!)) return false;
+  }
+  return true;
+}
+
+const passwordHaystackCache = new WeakMap<
+  SavedPassword,
+  { site: string; username: string; url: string; text: string }
+>();
+const passkeyHaystackCache = new WeakMap<
+  SavedPasskey,
+  { rpId: string; userName: string; userDisplayName: string; text: string }
+>();
+const exceptionHaystackCache = new WeakMap<PasswordException, { site: string; text: string }>();
+
+function passwordHaystack(row: SavedPassword): string {
+  const cached = passwordHaystackCache.get(row);
+  if (cached && cached.site === row.site && cached.username === row.username && cached.url === row.url) {
+    return cached.text;
+  }
+  const text = fold(`${row.site} ${row.username} ${row.url}`);
+  passwordHaystackCache.set(row, { site: row.site, username: row.username, url: row.url, text });
+  return text;
+}
+
+function passkeyHaystack(row: SavedPasskey): string {
+  const cached = passkeyHaystackCache.get(row);
+  if (
+    cached &&
+    cached.rpId === row.rp_id &&
+    cached.userName === row.user_name &&
+    cached.userDisplayName === row.user_display_name
+  ) {
+    return cached.text;
+  }
+  const text = fold(`${row.rp_id} ${row.user_name} ${row.user_display_name}`);
+  passkeyHaystackCache.set(row, {
+    rpId: row.rp_id,
+    userName: row.user_name,
+    userDisplayName: row.user_display_name,
+    text,
+  });
+  return text;
+}
+
+function exceptionHaystack(row: PasswordException): string {
+  const cached = exceptionHaystackCache.get(row);
+  if (cached && cached.site === row.site) return cached.text;
+  const text = fold(row.site);
+  exceptionHaystackCache.set(row, { site: row.site, text });
+  return text;
 }
 
 export function filterPasswords(rows: SavedPassword[], text: string): SavedPassword[] {
   const query = tokens(text);
-  return rows.filter((row) => matches([row.site, row.username, row.url], query));
+  if (query.length === 0) return [...rows];
+  const out: SavedPassword[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (haystackMatches(passwordHaystack(row), query)) out.push(row);
+  }
+  return out;
 }
 
 export function filterPasskeys(rows: SavedPasskey[], text: string): SavedPasskey[] {
   const query = tokens(text);
-  return rows.filter((row) => matches([row.rp_id, row.user_name, row.user_display_name], query));
+  if (query.length === 0) return [...rows];
+  const out: SavedPasskey[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (haystackMatches(passkeyHaystack(row), query)) out.push(row);
+  }
+  return out;
 }
 
 export function filterExceptions(rows: PasswordException[], text: string): PasswordException[] {
   const query = tokens(text);
-  return rows.filter((row) => matches([row.site], query));
+  if (query.length === 0) return [...rows];
+  const out: PasswordException[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (haystackMatches(exceptionHaystack(row), query)) out.push(row);
+  }
+  return out;
 }
 
-const bySite = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
+const siteCollator = () => intl.Collator(undefined, { sensitivity: "base" });
 
 /**
  * Sign-ins grouped by site. `site` orders groups by name and rows by username; `recent` and
@@ -52,30 +121,44 @@ const bySite = (a: string, b: string) => a.localeCompare(b, undefined, { sensiti
  */
 export function groupBySite(rows: SavedPassword[], sort: SortMode): SiteGroup[] {
   const groups = new Map<string, SavedPassword[]>();
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
     const list = groups.get(row.site);
     if (list) list.push(row);
     else groups.set(row.site, [row]);
   }
+  const bySite = siteCollator();
+  const out: SiteGroup[] = [];
+  if (sort === "site") {
+    const byId = intl.Collator();
+    for (const [site, list] of groups) {
+      if (list.length > 1) list.sort((a, b) => bySite.compare(a.username, b.username) || byId.compare(a.id, b.id));
+      out.push({ site, rows: list });
+    }
+    out.sort((a, b) => bySite.compare(a.site, b.site));
+    return out;
+  }
   const score = (row: SavedPassword) => (sort === "recent" ? (row.last_used ?? -1) : row.times_used);
-  const out = [...groups].map(([site, list]) => ({
-    site,
-    rows:
-      sort === "site"
-        ? [...list].sort((a, b) => bySite(a.username, b.username) || a.id.localeCompare(b.id))
-        : [...list].sort((a, b) => score(b) - score(a) || bySite(a.username, b.username)),
-  }));
-  const best = (group: SiteGroup) => (group.rows[0] ? score(group.rows[0]) : -1);
-  if (sort === "site") return [...out].sort((a, b) => bySite(a.site, b.site));
-  return [...out].sort((a, b) => best(b) - best(a) || bySite(a.site, b.site));
+  for (const [site, list] of groups) {
+    if (list.length > 1) list.sort((a, b) => score(b) - score(a) || bySite.compare(a.username, b.username));
+    out.push({ site, rows: list });
+  }
+  out.sort((a, b) => {
+    const bestA = a.rows[0] ? score(a.rows[0]) : -1;
+    const bestB = b.rows[0] ? score(b.rows[0]) : -1;
+    return bestB - bestA || bySite.compare(a.site, b.site);
+  });
+  return out;
 }
 
 export function sortPasskeys(rows: SavedPasskey[]): SavedPasskey[] {
-  return [...rows].sort((a, b) => bySite(a.rp_id, b.rp_id) || bySite(a.user_name, b.user_name));
+  const bySite = siteCollator();
+  return [...rows].sort((a, b) => bySite.compare(a.rp_id, b.rp_id) || bySite.compare(a.user_name, b.user_name));
 }
 
 export function sortExceptions(rows: PasswordException[]): PasswordException[] {
-  return [...rows].sort((a, b) => bySite(a.site, b.site));
+  const bySite = siteCollator();
+  return [...rows].sort((a, b) => bySite.compare(a.site, b.site));
 }
 
 /** The first letter of a site for its badge ("github.com" -> "G"). */
@@ -90,16 +173,34 @@ export function siteInitial(site: string): string {
  */
 export function keepUnchanged<T extends { id: string }>(previous: readonly T[], next: readonly T[]): T[] {
   if (!previous.length) return [...next];
-  const held = new Map(previous.map((row) => [row.id, row]));
-  return next.map((row) => {
+  const held = new Map<string, T>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const row = previous[i]!;
+    held.set(row.id, row);
+  }
+  const out: T[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const row = next[i]!;
     const old = held.get(row.id);
-    return old && sameRow(old, row) ? old : row;
-  });
+    out.push(old && sameRow(old, row) ? old : row);
+  }
+  return out;
 }
 
 function sameRow<T extends object>(a: T, b: T): boolean {
-  const keys = Object.keys(a) as (keyof T)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key) || left[key] !== right[key]) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /** One windowed item of the saved logins: a site's header, or one of its logins. */

@@ -3,6 +3,8 @@
 # so the step-table linux job and land gates run them directly with content-addressed step caching.
 [step.shell-integration]
 job = "linux"
+# reads_diff = false: pure-tree shell integration tests over Resources/shell-integration/**; never reads git diff or HEAD^1.
+reads_diff = false
 land_gate = true
 pr_scope = false
 timeout = 300
@@ -15,6 +17,7 @@ inputs = [
   ".github/workflows/cmux-next-shell-integration.yml",
   "scripts/ci/apt-retry.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 if ! command -v zsh >/dev/null 2>&1 || ! command -v fish >/dev/null 2>&1; then

@@ -1,5 +1,5 @@
 //! Owner turn actions run through the same serialized brain loop as Stop.
-mod common;
+use crate::common;
 
 use common::*;
 use optchat_chief::brain::Input;

@@ -4,6 +4,8 @@
 # run it directly with content-addressed step caching while push runs keep warming the R2 cache.
 [step.session-move-tests]
 job = "linux"
+# reads_diff = false: pure-tree cargo test -p acpmux --test transfer_cli; inputs_from closes the full acpmux crate graph.
+reads_diff = false
 tier = "push"
 land_gate = true
 pr_scope = false
@@ -12,6 +14,8 @@ timeout = 900
 title = "Session move tests (transfer_cli)"
 about = "cargo test --locked -p acpmux --test transfer_cli --no-fail-fast with cgroup-bounded jobs and threads"
 needs = ["rust"]
+# ci/steps.d/acpmux-icount.reads (`inputs_from`): every path cargo test -p acpmux reads (scripts/ci/cargo_step_reads.py --write).
+inputs_from = "ci/steps.d/acpmux-icount.reads"
 inputs = [
   "ci/steps.d/session-move-tests.toml",
   "cmux-tui/crates/acpmux/src/**/*transfer*",
@@ -31,7 +35,10 @@ inputs = [
   ".github/workflows/session-move-tests.yml",
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"
@@ -44,6 +51,8 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$root/scripts/ci/cargo-mem-jobs.sh" ]]; 
 fi
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+export CARGO_INCREMENTAL=0
+bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true
 if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
   threads="$(env -u CARGO_BUILD_JOBS bash "$root/scripts/ci/cargo-mem-jobs.sh" --mib-per-job 512 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
   if [[ -n "$threads" ]]; then

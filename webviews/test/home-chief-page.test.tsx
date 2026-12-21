@@ -7,7 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChiefEditorService, ChiefSave } from "../src/pages/home-channels/chiefEditing";
+import { type ChiefEditorService, type ChiefSave, engineChange } from "../src/pages/home-channels/chiefEditing";
 import type { HomeSheets, SheetsSnapshot } from "../src/pages/home-channels/sheets";
 import type {
   HomeChief,
@@ -275,10 +275,21 @@ test("New Chief draws as a page on Home's right side, never a dialog", async () 
   }
 });
 
+test("a switch keeps explicit model and effort even if both providers share their names", () => {
+  const engine = { harness: "pi", model: "shared-model", effort: "high" };
+  const before = { ...CHIEF, engine };
+  const next = { ...engine, harness: "opencode" };
+  expect(engineChange(before, next)).toEqual(next);
+  expect(engineChange(before, engine)).toEqual({});
+});
+
 test("the Backend picker sends harness, model and effort, after the harness's check passed", async () => {
   const container = installDom();
   const { service, calls, checks } = fakeService();
-  await mount(container, service, CHIEF);
+  await mount(container, service, {
+    ...CHIEF,
+    engine: { harness: "claude", model: "claude-opus-5-5", effort: "high" },
+  });
   const picker = byLabel<HTMLSelectElement>(container, t("chief.backend.title"));
   expect(picker.value).toBe("claude");
   expect([...picker.options].map((option) => option.textContent)).toEqual([

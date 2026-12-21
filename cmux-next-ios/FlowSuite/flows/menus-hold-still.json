@@ -1,12 +1,13 @@
 {
   "id": "menus-hold-still",
-  "title": "Menus hold still while the Mac's agents work: the compose panel's Open Recent keeps its folders' order while open, and the workspace grid's More, Panes, Screens and tab group menus, the agent chat's bar menus and model pill, the tab grid's New and More, the Feed and Agent Chats filters are not rebuilt by activity, status or streamed tokens they do not show (MenuSnapshot)",
+  "title": "Menus hold still while the Mac's agents work: the compose panel's Open Recent and the inline task composer's menus keeps its folders' order while open, and the workspace grid's More, Panes, Screens and tab group menus, the agent chat's bar menus and model pill, the tab grid's New and More, the Feed and Agent Chats filters are not rebuilt by activity, status or streamed tokens they do not show (MenuSnapshot)",
   "source": [
     "regression:menus-hold-still",
     "aziz:2026-12-18"
   ],
   "kit": [
     "CmuxMobileWorkspacesTests/ComposeMenuStableTests",
+    "CmuxMobileWorkspacesTests/InlineComposerMenusStillTests",
     "CmuxMobileWorkspacesTests/WorkspacePagesMenusStillTests",
     "CmuxMobileWorkspacesTests/TabsGridMenusStillTests",
     "CmuxMobileWorkspacesTests/AgentChatsFilterMenuStillTests",
@@ -33,6 +34,8 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/MockAgentsWorkingTicker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineTaskComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineComposerMenus.swift",
     "cmux-next-ios/UITests/ComposeOpenRecentStillUITests.swift"
   ]
 }

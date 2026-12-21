@@ -118,27 +118,51 @@ function readMember(row: AcpmuxRow): Member | undefined {
   let lines = 0;
   for (const stretch of runStretches(row, groups)) lines += stretch.fold ? 1 : stretch.groups.length;
   // A group of sends counts each of its messages (toolGroups.ts `sendGroup`).
-  const sent = groups.reduce(
-    (sum, group) => sum + (group.type === "sendGroup" ? group.entries.length : isSend(group) ? 1 : 0),
-    0,
-  );
-  const sentItems = new Set(
-    groups.flatMap((group) =>
-      group.type === "sendGroup" ? group.items : isSend(group) && "item" in group ? [group.item] : [],
-    ),
-  );
-  const work = items.filter((item) => item.tool && !sentItems.has(item));
+  let sent = 0;
+  let sentItems: Set<AcpmuxActivity> | undefined;
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i]!;
+    if (group.type === "sendGroup") {
+      sent += group.entries.length;
+      sentItems ??= new Set();
+      for (let j = 0; j < group.items.length; j += 1) sentItems.add(group.items[j]!);
+    } else if (isSend(group)) {
+      sent += 1;
+      if ("item" in group) {
+        sentItems ??= new Set();
+        sentItems.add(group.item);
+      }
+    }
+  }
+  const work: AcpmuxActivity[] = [];
+  const order: string[] = [];
+  let failed = 0;
+  let running = false;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const isSentItem = sentItems !== undefined && sentItems.has(item);
+    const tool = item.tool;
+    if (tool) {
+      if (!isSentItem) work.push(item);
+      if (countsFailed(tool)) failed += 1;
+      if (!running && isRunning(tool)) running = true;
+    }
+    if (isSentItem) {
+      order.push("sent");
+    } else if (tool) {
+      const cats = toolRunCategories([item]);
+      for (let c = 0; c < cats.length; c += 1) order.push(cats[c]!);
+    }
+  }
   return {
     lines,
     sent,
     received: 0,
     work,
-    failed: items.filter((item) => item.tool && countsFailed(item.tool)).length,
-    running: items.some((item) => item.tool && isRunning(item.tool)),
+    failed,
+    running,
     // Its calls' kinds in the order they ran: a message sent, or the work's category.
-    order: items.flatMap((item) =>
-      sentItems.has(item) ? ["sent"] : item.tool ? (toolRunCategories([item]) as string[]) : [],
-    ),
+    order,
   };
 }
 
@@ -168,64 +192,96 @@ function receivedIds(row: AcpmuxRow): readonly string[] {
 }
 
 function foldedRun(members: readonly AcpmuxRow[]): FoldedRun {
-  const parts = members.map((row) => member(row)!);
-  const lines = parts.reduce((sum, part) => sum + part.lines, 0);
-  const sent = parts.reduce((sum, part) => sum + part.sent, 0);
-  // Each message counts once: an inbox notice and the lines that then delivered its messages name
-  // the same ones ("Received 4 messages" for two).
-  const messages = new Set<string>();
+  const count = members.length;
+  const parts: Member[] = [];
+  let lines = 0;
+  let sent = 0;
   let received = 0;
-  members.forEach((row, at) => {
+  let messages: Set<string> | undefined;
+  let onlyReceived = true;
+  let actCount = 0;
+  let firstActBg: string | undefined;
+  let sameBg = true;
+  let sawCompAfterAct = false;
+  let hasCompBetweenActs = false;
+
+  for (let i = 0; i < count; i += 1) {
+    const row = members[i]!;
+    const part = member(row)!;
+    parts.push(part);
+    lines += part.lines;
+    sent += part.sent;
+    if (sent > 0) onlyReceived = false;
+    else if (onlyReceived && part.lines !== 0 && !joinsReceivedRow(row)) onlyReceived = false;
+
     const ids = receivedIds(row);
-    if (!ids.length) received += parts[at]!.received;
-    for (const id of ids) {
-      if (messages.has(id)) continue;
-      messages.add(id);
-      received += 1;
+    if (ids.length === 0) {
+      received += part.received;
+    } else {
+      messages ??= new Set();
+      for (let j = 0; j < ids.length; j += 1) {
+        const id = ids[j]!;
+        if (!messages.has(id)) {
+          messages.add(id);
+          received += 1;
+        }
+      }
     }
-  });
-  // A run of received lines that all join the turn's "Received N messages" row is not a message
-  // run: they draw in that row (laneNoticeBatches.ts `projectInboxRows`). One with a lane report,
-  // a task's result or a person's message among them still folds here. A member that draws no line
-  // (a run whose every call is hidden, mcpPresentation.ts `hidesEveryCall`) is no work between
-  // them: two received lines and a hidden ToolSearch drew "Received 2 messages" twice, once here
-  // and once in that row (Leo, 2026-11-17: "we sometimes have weird ui like this").
-  const onlyReceived = sent === 0 && members.every((row, at) => joinsReceivedRow(row) || parts[at]!.lines === 0);
-  // Two runs a compaction alone splits are one stretch of work too, message or not (spec "Compaction
-  // folds with the work"; Leo, 2026-11-12, ask-bc2af01f6e: "how come these aren't folded?"): only a
-  // compaction between two runs of the same turn, never one at a run's edge or between two turns.
-  const runs = members.filter((row) => row.kind === "activity");
-  const compacted =
-    runs.length > 1 &&
-    runs.every((row) => row.inBackground === runs[0]!.inBackground) &&
-    members.some(
-      (row, at) =>
-        row.kind === "compaction" &&
-        members.slice(0, at).some((m) => m.kind === "activity") &&
-        members.slice(at + 1).some((m) => m.kind === "activity"),
-    );
+
+    if (row.kind === "activity") {
+      if (actCount === 0) firstActBg = row.inBackground;
+      else if (row.inBackground !== firstActBg) sameBg = false;
+      actCount += 1;
+      if (sawCompAfterAct) hasCompBetweenActs = true;
+    } else if (row.kind === "compaction" && actCount > 0) {
+      sawCompAfterAct = true;
+    }
+  }
+
+  const compacted = actCount > 1 && sameBg && hasCompBetweenActs;
   if (lines < 2 || (sent + received === 0 && !compacted) || onlyReceived) return null;
+
+  const work: AcpmuxActivity[] = [];
+  const order: string[] = [];
+  const orderSeen = new Set<string>();
+  const rows: string[] = [];
+  let failed = 0;
+  let running = false;
+  let version = count;
+
+  for (let i = 0; i < count; i += 1) {
+    const row = members[i]!;
+    const part = parts[i]!;
+    for (let j = 0; j < part.work.length; j += 1) work.push(part.work[j]!);
+    failed += part.failed;
+    if (part.running) running = true;
+    for (let j = 0; j < part.order.length; j += 1) {
+      const kind = part.order[j]!;
+      if (!orderSeen.has(kind)) {
+        orderSeen.add(kind);
+        order.push(kind);
+      }
+    }
+    rows.push(row.id);
+    if (row.id.endsWith(":fold")) rows.push(row.id.slice(0, -5));
+    if (row.joined) {
+      for (let j = 0; j < row.joined.length; j += 1) rows.push(row.joined[j]!);
+    }
+    version = (version * 31 + row.version) % 1_000_003;
+  }
+
   return {
     run: {
       sent,
       received,
-      work: parts.flatMap((part) => part.work),
-      failed: parts.reduce((sum, part) => sum + part.failed, 0),
-      running: parts.some((part) => part.running),
-      // Each phrase's kind in the order it first came, for the line's order (`messageRunSummary`).
-      order: [...new Set(parts.flatMap((part) => part.order))],
-      // A folded copy of an edit run is drawn under its source row's id and a suffix (turns.ts FOLDED).
-      rows: members.flatMap((row) => [
-        row.id,
-        ...(row.id.endsWith(":fold") ? [row.id.slice(0, -5)] : []),
-        ...(row.joined ?? []),
-      ]),
-      // The received messages' ids, so the turn's "Received N messages" row never names one this
-      // closed line already counts (laneNoticeBatches.ts `collect`).
-      messages: [...messages],
+      work,
+      failed,
+      running,
+      order,
+      rows,
+      messages: messages ? [...messages] : [],
     },
-    // Moves with every member's version: the memoized line and the height cache compare versions only.
-    version: members.reduce((sum, row) => (sum * 31 + row.version) % 1_000_003, members.length),
+    version,
   };
 }
 

@@ -7,7 +7,7 @@
 //! A failed turn ends its session, and the next one starts fresh with the
 //! whole view again.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

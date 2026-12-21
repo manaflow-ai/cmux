@@ -211,6 +211,9 @@ impl Hub {
                 && let Message::Notification { method, params: Some(p) } = msg
                 && method == crate::rpc::method::SESSION_UPDATE
             {
+                if let Some(h) = host_seq {
+                    super::hosts::ToolGap::observe(&tap_session, p, h);
+                }
                 tap_hub.note_tool_update(&tap_session, &p["update"]);
                 if !tap_session.loading.load(Ordering::SeqCst) {
                     tap_hub.note_verify(&tap_session, &p["update"]);
@@ -459,6 +462,26 @@ impl Hub {
                         .append_logged(&tap_session, "out", "claude.stdin", line, host_seq)
                         .1;
                 }
+                (Direction::Out, Message::Notification { method, params })
+                    if crate::hub::stop_cause::is_session_cancel(method) =>
+                {
+                    // This marker exists only in the hosted tap, in the same
+                    // stream as the response. Never attribute it to the next
+                    // prompt when replaying an interrupted connection.
+                    if host_seq.is_some()
+                        && let Some(turn) = params
+                            .as_ref()
+                            .and_then(|p| p.pointer("/_meta/acpmux/yieldedTurn"))
+                            .and_then(Value::as_str)
+                    {
+                        super::stop_cause::note_interrupt(
+                            &tap_session,
+                            turn,
+                            super::stop_cause::StopCause::TextYield,
+                        );
+                    }
+                    ("out", method.clone())
+                }
                 (Direction::Out, Message::Notification { method, .. }) => ("out", method.clone()),
                 (Direction::Out, Message::Response { .. }) => ("out", "response".to_owned()),
             };
@@ -628,6 +651,7 @@ impl Hub {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove(id)
+                        .is_some()
                 });
                 let Some((_, kept)) = closes else {
                     tap_hub.touch(&tap_session);
@@ -789,10 +813,10 @@ fn note_live_tool(session: &Session, update: Option<&Value>) {
             open.remove(id);
         }
         (Some("tool_call"), _) | (Some("tool_call_update"), Some(_)) => {
-            if open.len() >= MAX_UNCLOSED_TOOLS && !open.contains(id) {
+            if open.len() >= MAX_UNCLOSED_TOOLS && !open.contains_key(id) {
                 open.clear();
             }
-            open.insert(id.to_owned());
+            open.insert(id.to_owned(), session.seq.load(Ordering::SeqCst));
         }
         _ => {}
     }

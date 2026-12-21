@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "cmux app manifest v2 validator: the one validator for the CLI, the app supervisor and the registry"
+autotests = false
 
 [lints]
 workspace = true
@@ -41,3 +42,15 @@ wallpaper-programs = ["dep:cmux-wallpaper"]
 # A dev-dependency's features reach only test builds, never a shipped binary.
 cmux-app-manifest = { path = ".", features = ["wallpaper-programs"] }
 cmux-wallpaper = { path = "../cmux-wallpaper", features = ["compile"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "memory"
+path = "tests/memory.rs"
+
+[[test]]
+name = "wallpaper_memory"
+path = "tests/wallpaper_memory.rs"

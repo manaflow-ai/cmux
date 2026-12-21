@@ -8,11 +8,17 @@ diffs, `#[cfg(test)]` Rust blocks, and reasoned `#[allow(...)]` attributes green
 
 from __future__ import annotations
 
+import functools
 import json
+import multiprocessing
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,11 +35,15 @@ def git(repo: Path, *args: str) -> str:
         capture_output=True,
         text=True,
         check=True,
+        timeout=60,
     )
     return proc.stdout.strip()
 
 
-def make_repo(tmp: Path) -> tuple[Path, str]:
+_TEMPLATE_REPO: tuple[Path, str] | None = None
+
+
+def _build_template_repo(tmp: Path) -> tuple[Path, str]:
     repo = tmp / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "feat-cmux-next")
@@ -44,7 +54,17 @@ def make_repo(tmp: Path) -> tuple[Path, str]:
     git(repo, "add", "README.md")
     git(repo, "commit", "-q", "-m", "base")
     base_sha = git(repo, "rev-parse", "HEAD")
+    shutil.rmtree(repo / ".git" / "hooks", ignore_errors=True)
     return repo, base_sha
+
+
+def make_repo(tmp: Path) -> tuple[Path, str]:
+    if _TEMPLATE_REPO is not None:
+        tpl_repo, base_sha = _TEMPLATE_REPO
+        repo = tmp / "repo"
+        shutil.copytree(tpl_repo, repo)
+        return repo, base_sha
+    return _build_template_repo(tmp)
 
 
 def write_and_commit(repo: Path, files: dict[str, str], msg: str = "change") -> str:
@@ -61,7 +81,103 @@ def checks_by_id(report: dict) -> dict[str, dict]:
     return {c["id"]: c for c in report["checks"]}
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        outcome = self._case_results[fn.__name__]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_CLS = None
+
+
+def _run_fork_case(name: str):
+    assert _FORK_CLS is not None
+    inst = _FORK_CLS(methodName=name)
+    inst._running_in_pool = True
+    try:
+        try:
+            inst.setUp()
+            try:
+                getattr(inst, name)()
+            finally:
+                inst.tearDown()
+        finally:
+            inst.doCleanups()
+        return name, None
+    except unittest.SkipTest as exc:
+        return name, ("skip", str(exc))
+    except BaseException:
+        return name, ("fail", traceback.format_exc())
+
+
+def _run_cases_in_fork_pool(cls, case_names, max_workers: int):
+    global _FORK_CLS
+    prev = _FORK_CLS
+    _FORK_CLS = cls
+    try:
+        workers = min(_usable_cpus(), len(case_names), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    items = pool.map(_run_fork_case, case_names)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(items)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(name) for name in case_names)
+    finally:
+        _FORK_CLS = prev
+
+
 class PreflightTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        global _TEMPLATE_REPO
+        cls._template_tmp = Path(tempfile.mkdtemp(prefix="cmux-preflight-template-"))
+        cls.addClassCleanup(shutil.rmtree, cls._template_tmp, True)
+        prev_tpl = _TEMPLATE_REPO
+        _TEMPLATE_REPO = _build_template_repo(cls._template_tmp)
+        cls.addClassCleanup(cls._restore_template, prev_tpl)
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_fork_case", False)
+        )
+        cls._case_results = _run_cases_in_fork_pool(cls, case_names, max_workers=8)
+
+    @staticmethod
+    def _restore_template(prev) -> None:
+        global _TEMPLATE_REPO
+        _TEMPLATE_REPO = prev
+
+    @_fork_case
     def test_scanners_share_one_diff_and_refresh_it_between_runs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -77,6 +193,7 @@ class PreflightTests(unittest.TestCase):
             finding = checks_by_id(report)["rust:panic-ratchet"]["findings"][0]
             self.assertEqual((finding["file"], finding["line"]), (path, 1))
 
+    @_fork_case
     def test_batch_matches_individual_diffs_and_falls_back_on_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, _ = make_repo(Path(td))
@@ -93,6 +210,7 @@ class PreflightTests(unittest.TestCase):
                 fallback = preflight.batch_added_lines(repo, base, files)
             self.assertEqual([fallback(repo, base, p) for p in files], expected)
 
+    @_fork_case
     def test_catches_design_tokens_duration_in_test_file_84287(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -116,6 +234,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(finding["file"], "webviews/src/components/Panel.test.tsx")
             self.assertEqual(finding["line"], 4)
 
+    @_fork_case
     def test_catches_refresh_exports_in_tsx_84301(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -133,6 +252,7 @@ class PreflightTests(unittest.TestCase):
             lines = [f["line"] for f in by_id["webviews:refresh-exports"]["findings"]]
             self.assertEqual(lines, [1, 2])
 
+    @_fork_case
     def test_catches_fixed_waits_and_surface_bypass_84191(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -153,6 +273,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(by_id["webviews:surface-bypass"]["findings"][0]["line"], 3)
             self.assertEqual(by_id["webviews:fixed-waits"]["findings"][0]["line"], 3)
 
+    @_fork_case
     def test_catches_rust_panic_ratchet_and_skips_cfg_test_84293(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -189,6 +310,7 @@ class PreflightTests(unittest.TestCase):
                 (4, "panic-allow-reason"),
             ])
 
+    @_fork_case
     def test_catches_stale_acpmux_protocol_ir_84109(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -209,6 +331,7 @@ class PreflightTests(unittest.TestCase):
             self.assertTrue(report2["ok"])
             self.assertEqual(checks_by_id(report2)["acpmux:protocol-ir"]["status"], "PASS")
 
+    @_fork_case
     def test_catches_pr_title_trap_words_84247_84232(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -237,6 +360,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(by2["pr:title-lint"]["status"], "WARN")
             self.assertEqual([f["rule"] for f in by2["pr:title-lint"]["findings"]], ["title-risk-trap"])
 
+    @_fork_case
     def test_catches_swift_urlsession_shared_egress(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -299,6 +423,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(by_id[cid]["status"], "FAIL", cid)
             self.assertEqual(by_id["pr:title-lint"]["status"], "WARN")
 
+    @_fork_case
     def test_clean_change_passes_and_scopes_checks(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo, base = make_repo(Path(td))
@@ -319,6 +444,121 @@ class PreflightTests(unittest.TestCase):
             # Webviews and Swift checks were NOT planned for a Rust-only diff.
             self.assertNotIn("webviews:design-tokens", by_id)
             self.assertNotIn("swift:egress-quick", by_id)
+
+
+    @_fork_case
+    def test_subprocess_webviews_checks_receive_changed_files_env_and_clean_up_temp_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, base = make_repo(Path(td))
+            write_and_commit(
+                repo,
+                {
+                    "webviews/scripts/check-design-tokens.ts": "// stub\n",
+                    "webviews/scripts/check-refresh-exports.mjs": "// stub\n",
+                    "webviews/scripts/check-surface-bypass.ts": "// stub\n",
+                    "webviews/scripts/check-fixed-waits.ts": "// stub\n",
+                    "webviews/src/ToRename.tsx": "export function Old() { return <div />; }\n",
+                },
+                msg="add stubs and base component",
+            )
+            base_with_stubs = git(repo, "rev-parse", "HEAD")
+            # Rename ToRename.tsx -> Renamed.tsx (to verify --no-renames captures old path as D)
+            # and modify a clean file.
+            git(repo, "mv", "webviews/src/ToRename.tsx", "webviews/src/Renamed.tsx")
+            (repo / "webviews/src/Clean.tsx").write_text("export function Clean() { return <div />; }\n", encoding="utf-8")
+            git(repo, "add", "webviews/src/Clean.tsx")
+            git(repo, "commit", "-q", "-m", "rename and add clean")
+
+            seen_env: dict[str, tuple[str, list[str]]] = {}
+
+            def fake_run_subprocess(cid, argv, cwd, hint, timeout, env=None):
+                list_path = (env or {}).get("CMUX_WEB_LINT_CHANGED_FILES")
+                self.assertIsNotNone(list_path, f"{cid} missing CMUX_WEB_LINT_CHANGED_FILES")
+                assert list_path is not None
+                lines = Path(list_path).read_text(encoding="utf-8").splitlines()
+                seen_env[cid] = (list_path, lines)
+                return preflight.CheckResult(id=cid, status="PASS", elapsed_ms=1, summary="ok")
+
+            with (
+                mock.patch.object(preflight.shutil, "which", return_value="/usr/bin/fake"),
+                mock.patch.object(preflight, "run_subprocess_check", side_effect=fake_run_subprocess),
+            ):
+                report = preflight.run_preflight(repo, base=base_with_stubs, run_subprocesses=True)
+
+            self.assertTrue(report["ok"], report)
+            expected_cids = (
+                "webviews:check:design-tokens",
+                "webviews:check:refresh-exports",
+                "webviews:check:surface-bypass",
+                "webviews:check:fixed-waits",
+            )
+            for cid in expected_cids:
+                self.assertIn(cid, seen_env, f"expected {cid} to run")
+                list_path, lines = seen_env[cid]
+                self.assertIn("webviews/src/Clean.tsx", lines)
+                self.assertIn("webviews/src/Renamed.tsx", lines)
+                # --no-renames ensures the old path of a rename is also included as a deleted path.
+                self.assertIn("webviews/src/ToRename.tsx", lines)
+                # Temp file is unlinked in finally after the check finishes.
+                self.assertFalse(Path(list_path).exists(), f"leaked temp file {list_path}")
+
+    @_fork_case
+    def test_subprocess_webviews_temp_file_cleaned_up_on_write_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo, base = make_repo(Path(td))
+            write_and_commit(
+                repo,
+                {
+                    "webviews/scripts/check-refresh-exports.mjs": "// stub\n",
+                },
+                msg="add stub",
+            )
+            base_with_stub = git(repo, "rev-parse", "HEAD")
+            write_and_commit(repo, {"webviews/src/Clean.tsx": "export function Clean() { return <div />; }\n"})
+
+            created_paths: list[str] = []
+            real_ntf = preflight.tempfile.NamedTemporaryFile
+
+            class FailingWriteProxy:
+                def __init__(self, real):
+                    self._real = real
+                    self.name = real.name
+                    created_paths.append(real.name)
+
+                def __enter__(self):
+                    self._real.__enter__()
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return self._real.__exit__(exc_type, exc, tb)
+
+                def write(self, _data):
+                    raise OSError("simulated disk full")
+
+            with (
+                mock.patch.object(preflight.shutil, "which", return_value="/usr/bin/node"),
+                mock.patch.object(
+                    preflight.tempfile,
+                    "NamedTemporaryFile",
+                    side_effect=lambda *a, **kw: FailingWriteProxy(real_ntf(*a, **kw)),
+                ),
+            ):
+                tasks = preflight.plan_checks(
+                    repo,
+                    base_with_stub,
+                    ["webviews/src/Clean.tsx"],
+                    None,
+                    None,
+                    None,
+                    run_subprocesses=True,
+                    timeout=5.0,
+                )
+                refresh_task = next(fn for cid, fn in tasks if cid == "webviews:check:refresh-exports")
+                with self.assertRaises(OSError):
+                    refresh_task()
+
+            self.assertEqual(len(created_paths), 1)
+            self.assertFalse(Path(created_paths[0]).exists(), "temp file leaked on write error")
 
 
 if __name__ == "__main__":

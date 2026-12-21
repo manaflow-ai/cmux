@@ -57,6 +57,8 @@ name: Cloudflare relay
 #   cmux-next-cloud-journey (production) and their CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD.
 on:
   pull_request:
+    # feat-cmux-next PRs run cloudflare-relay via ci/steps.d/cloudflare-relay.toml in the step-table linux job.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - cmux-tui/relays/cloudflare-do/**

@@ -1,8 +1,6 @@
-//! chief.engine.get names the models and efforts the Chief can take: the
-//! Home Chief Settings panel listed three hard-coded model ids whatever acpmux
-//! offered (cx-miuo, ownership audit V-2). The models are acpmux's for the
-//! engine's harness (`_acpmux/models`), the efforts the brain checks a set
-//! against. chief.engine.set also takes the compactor's harness and model
+//! Home used to list three fixed model IDs (cx-miuo, ownership audit V-2).
+//! chief.engine.get lists acpmux's models and the efforts the Chief accepts.
+//! chief.engine.set also takes the compactor's harness and model
 //! (cosmic-gray 2026-10-14: a subrouter-only machine needs the compactor
 //! off `claude`), and refuses a harness acpmux does not have.
 //!
@@ -15,6 +13,8 @@
 //! loop held the whole time. The turns run on a harness of this machine's
 //! acpmux, so the answer and the probe ask that acpmux alone.
 
+#[path = "engine_offer/change_harness.rs"]
+mod change_harness;
 mod common;
 
 use std::io::{BufRead, BufReader, Write};
