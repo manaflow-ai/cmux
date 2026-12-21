@@ -753,7 +753,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         navigation = id
         machine.apply(.started(id, url: url))
         if let browserID {
-            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { loadOrdered(browserID, url: url.absoluteString, navigation: id) }
+            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { CEFTabNavigationOrder.load(self, browser: browserID, url: url.absoluteString, navigation: id) }
         } else {
             pendingURL = url
             // Creation already read the URL: `attach` loads this one.
@@ -788,14 +788,14 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         }
         switch reloadPlan {
         case .reloadEntry:
-            reloadOrdered(browserID, bypassingCache: bypassingCache)
+            CEFTabNavigationOrder.reload(self, browser: browserID, bypassingCache: bypassingCache)
         case .load(let url):
             // The sad tab clears now, not when the new renderer's first
             // callback arrives.
             let id = makeNavigationID()
             navigation = id
             machine.apply(.started(id, url: url))
-            loadOrdered(browserID, url: url.absoluteString, navigation: id)
+            CEFTabNavigationOrder.load(self, browser: browserID, url: url.absoluteString, navigation: id)
         }
     }
 
