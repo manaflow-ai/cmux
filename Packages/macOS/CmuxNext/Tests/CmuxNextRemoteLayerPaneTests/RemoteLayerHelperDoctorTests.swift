@@ -95,8 +95,9 @@ struct RemoteLayerHelperDoctorTests {
         }
     }
 
-    private func doctor(_ helper: Helper, panes: RemoteLayerPanes) -> RemoteLayerHelperDoctor {
-        var doctor = RemoteLayerHelperDoctor(panes: panes)
+    private func doctor(_ helper: Helper, panes: RemoteLayerPanes,
+                        appBundle: URL = URL(filePath: "/nonexistent.app")) -> RemoteLayerHelperDoctor {
+        var doctor = RemoteLayerHelperDoctor(panes: panes, appBundle: appBundle)
         doctor.launcher = helper
         // Our stand-in reports the test process's own pid. Never signal it.
         doctor.terminate = { ending in
@@ -325,6 +326,46 @@ struct RemoteLayerHelperDoctorTests {
         let checks = try #require(report["checks"] as? [[String: Any]])
         #expect(checks.first?["name"] as? String == "signature")
         #expect(checks.first?["hint"] as? String != nil)
+    }
+
+    /// A DEV-style app bundle (ad hoc, no hardened runtime) carrying a sample signed as `identifier`, and cmux's own
+    /// code as ``RemoteLayerOwnCode/of(_:)`` reads it for an app signed by `team`.
+    private static func appWithSample(identifier: String, team: String?) throws -> (app: URL, own: RemoteLayerOwnCode) {
+        let app = FileManager.default.temporaryDirectory.appending(path: "DoctorApp-\(UUID().uuidString).app")
+        let sample = RemoteLayerPanes.sample(in: app)
+        try FileManager.default.createDirectory(at: sample.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: RemoteLayerHelperApprovalTests.signed, toPath: sample.path)
+        try ReproApp.run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", identifier, sample.path])
+        var signer = try RemoteLayerCode.file(sample.path).get().signer
+        signer.identifier = "dev.cmux.test.app"
+        signer.teamID = team
+        let helpers = RemoteLayerOwnCode.sampleHelpers(at: sample.path, app: signer)
+        return (app, RemoteLayerOwnCode(app: [], helpers: helpers, home: RemoteLayerOwnCode.resolved(app.path)))
+    }
+
+    @Test func theBundledSampleByItsIdIsCmuxsOwnCode() async throws {
+        let (app, own) = try Self.appWithSample(identifier: RemoteLayerOwnCode.sampleIdentifier, team: nil)
+        let panes = RemoteLayerPanes(ownCode: own)
+        let helper = Helper("")
+        let report = await doctor(helper, panes: panes, appBundle: app).run(RemoteLayerPanes.sampleID)
+        #expect(report.path == RemoteLayerPanes.sample(in: app).path)
+        #expect(report.passed, "\(report.checks)")
+        #expect(report.checks.first { $0.name == "added" }?.detail.contains("sample cmux carries") == true)
+        #expect(report.checks.first { $0.name == "seal" }?.detail == "cmux's own code, started from this app's bundle")
+        #expect(await panes.approvals.all().isEmpty)
+    }
+
+    /// The signer pin: a file at the sample's path is the sample only when signed as it, by the app's own team.
+    @Test(arguments: [("com.example.impostor", nil), (RemoteLayerOwnCode.sampleIdentifier, "TEAMA12345")] as [(String, String?)])
+    func aFileAtTheSamplePathSignedByAnyoneElseIsNotOwnCode(_ identifier: String, _ team: String?) async throws {
+        let (app, own) = try Self.appWithSample(identifier: identifier, team: team)
+        let helper = Helper("")
+        let report = await doctor(helper, panes: RemoteLayerPanes(ownCode: own), appBundle: app).run(RemoteLayerPanes.sampleID)
+        expectFailure(report, "added")
+        #expect(report.checks.first { $0.name == "added" }?.detail.contains("not signed as cmux-remote-layer-sample") == true)
+        expectFailure(report, "seal")
+        expectFailure(report, "launch")
+        #expect(helper.received.withLock { $0.isEmpty })
     }
 
     private static func bundle(access: String) throws -> String {

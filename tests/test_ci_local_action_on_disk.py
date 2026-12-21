@@ -145,7 +145,7 @@ def missing_local_actions(workflows: dict[str, dict]) -> list[str]:
 
 
 def _workflows() -> dict[str, dict]:
-    return {p.name: yaml.load(p.read_text(), Loader=yaml.BaseLoader)
+    return {p.name: yaml.load(p.read_text(), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
             for p in sorted((ROOT / ".github/workflows").glob("*.y*ml"))}
 
 

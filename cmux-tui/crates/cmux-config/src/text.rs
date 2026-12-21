@@ -46,7 +46,7 @@ pub(crate) fn is_control(c: char) -> bool {
 }
 
 /// Swift `Character.isHexDigit`: ASCII and fullwidth hex digits.
-#[cfg(feature = "full")]
+#[cfg(feature = "schema")]
 pub(crate) fn is_hex_digit(c: char) -> bool {
     c.is_ascii_hexdigit()
         || matches!(c, '\u{FF10}'..='\u{FF19}' | '\u{FF21}'..='\u{FF26}' | '\u{FF41}'..='\u{FF46}')

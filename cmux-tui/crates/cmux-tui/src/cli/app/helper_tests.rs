@@ -51,6 +51,18 @@ fn each_verb_sends_its_method_and_params() {
             None,
         ),
         (
+            &["helper", "open-named", "cmux.sample"],
+            "remoteLayer.open",
+            json!({ "helper": "cmux.sample", "focus": false }),
+            None,
+        ),
+        (
+            &["helper", "open-named", "--helper", "Clock", "--pane", "pane_1", "--focus"],
+            "remoteLayer.open",
+            json!({ "helper": "Clock", "pane": "pane_1", "focus": true }),
+            None,
+        ),
+        (
             &["helper", "add", "--path", "/Applications/Helper.app"],
             "remoteLayer.helpers.add",
             json!({ "path": "/Applications/Helper.app" }),

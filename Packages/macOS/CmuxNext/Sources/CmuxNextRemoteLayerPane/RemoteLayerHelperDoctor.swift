@@ -43,6 +43,10 @@ nonisolated struct RemoteLayerHelperDoctorReport: Sendable {
 /// Runs the pane protocol off the UI thread, without opening a tab, asking for approval or sending user input.
 nonisolated struct RemoteLayerHelperDoctor: Sendable {
     let approvals: RemoteLayerHelperApprovals
+    /// cmux's own code (this app and the sample it carries), which needs no adding.
+    let ownCode: RemoteLayerOwnCode
+    /// The app bundle whose sample ``RemoteLayerPanes/sampleID`` names.
+    let appBundle: URL
     var launcher: any RemoteLayerHelperLaunching
     var terminate: @Sendable (RemoteLayerHelperEnding) -> Void = { $0.killUnlessEnded() }
     var sample: @Sendable (pid_t) -> ProcessUsage? = { ProcessUsage.sample($0) }
@@ -54,8 +58,10 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
     /// How long a helper that went quiet gets to report an exit, so a crash reads as a crash and not a silence.
     var exitGrace: Duration = .milliseconds(250)
 
-    init(panes: RemoteLayerPanes) {
+    init(panes: RemoteLayerPanes, appBundle: URL = Bundle.main.bundleURL) {
         approvals = panes.approvals
+        ownCode = panes.ownCode
+        self.appBundle = appBundle
         var launcher = RemoteLayerHelperLauncher(running: panes.helpers, approvals: panes.approvals, ownCode: panes.ownCode)
         launcher.diagnosing = true
         self.launcher = launcher
@@ -63,8 +69,9 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
 
     @concurrent
     func run(_ query: String) async -> RemoteLayerHelperDoctorReport {
-        let path = RemoteLayerHelperApprovals.find(query, in: await approvals.all())?.path
-            ?? (query as NSString).expandingTildeInPath
+        let sample = RemoteLayerPanes.sample(in: appBundle).path
+        let path = query == RemoteLayerPanes.sampleID ? sample
+            : RemoteLayerHelperApprovals.find(query, in: await approvals.all())?.path ?? (query as NSString).expandingTildeInPath
         var report = RemoteLayerHelperDoctorReport(path: path)
         guard path.hasPrefix("/"), !path.utf8.contains(0) else {
             report.record("signature", false, "unknown helper name or invalid path",
@@ -79,10 +86,18 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
             return report
         case .success(let code):
             report.record("signature", true, Self.signedAs(code.signer), fix: "")
-            let added = Self.addedRow(approvals.verdict(for: code), signer: code.signer)
+            // The sample is cmux's own only when signed as the sample by this app's team and started from this app's
+            // bundle (``RemoteLayerOwnCode``); any other file, at its path or not, is checked against the person's list.
+            let own = ownCode.owns(code, launched: true)
+            let atSample = RemoteLayerOwnCode.resolved(path) == RemoteLayerOwnCode.resolved(sample)
+            let added = own ? Self.ownRow(sample: atSample)
+                : atSample ? Self.foreignSampleRow(code.signer) : Self.addedRow(approvals.verdict(for: code), signer: code.signer)
             report.record("added", added.passed, added.detail, fix: added.fix)
-            let sealed = code.sealed && code.filesAreIntact()
-            report.record("seal", sealed, sealed ? "hardened and intact" : "unsealed or modified code",
+            // Own code without the hardened runtime (a DEV build's sample) runs only as cmux starts it from its bundle.
+            let hardened = code.sealed && code.filesAreIntact()
+            let sealed = hardened || own
+            report.record("seal", sealed, hardened ? "hardened and intact" : own ? "cmux's own code, started from this app's bundle"
+                : "unsealed or modified code",
                           fix: "Sign with the hardened runtime and library validation, then verify nested code.")
             let access = code.statedAccess?.rawValue ?? "none"
             report.record("stated_access", !code.invalidAccessDeclaration,
@@ -144,6 +159,19 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
     static func signedAs(_ signer: RemoteLayerHelperSigner) -> String {
         let team = signer.teamID.map { "Team ID \($0)" } ?? "ad hoc (no Team ID)"
         return "signed as \(signer.identifier), \(team)"
+    }
+
+    /// The added row for cmux's own code, which the person's list never needs.
+    static func ownRow(sample: Bool) -> (passed: Bool, detail: String, fix: String) {
+        (true, sample ? "the sample cmux carries, signed as \(RemoteLayerOwnCode.sampleIdentifier) by this app's team"
+            : "cmux's own code", "")
+    }
+
+    /// The added row for a file at the sample's path that is not the sample cmux ships: cmux treats it as any other code.
+    static func foreignSampleRow(_ signer: RemoteLayerHelperSigner) -> (passed: Bool, detail: String, fix: String) {
+        (false, "at the sample's path but not signed as \(RemoteLayerOwnCode.sampleIdentifier) by this app's team; "
+            + "cmux treats it as any other helper",
+         "Reinstall cmux to restore its sample, or run cmux helper add \(signer.path) to trust this file.")
     }
 
     /// Whether this code is the helper the person added: a re-signed or rebuilt helper is refused at launch.

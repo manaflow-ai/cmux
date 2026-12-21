@@ -7,7 +7,7 @@ import type { Defer } from "../../src/after-response.ts";
 import { setCloudCreatorRule } from "../../src/domain/principal.ts";
 import type { ApiVersionTable } from "../../src/api-version.ts";
 import { Effect, Layer, Option, Redacted } from "effect";
-import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTVerifyGetKey } from "jose";
 import { makeWebHandler } from "../../src/app.ts";
 import { CiTrust, GITHUB_ACTIONS_ISSUER, makeCiTrust, parseCiTrust } from "../../src/auth/ci-trust.ts";
 import { generateApiKey, hashApiKey, makeStackSessionVerifier, makeStackTeamMembership, SessionVerifier, TeamMembership } from "../../src/auth/credentials.ts";
@@ -108,6 +108,26 @@ export interface AuditRow {
 }
 
 type SigningKey = Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
+type LocalJwkSet = ReturnType<typeof createLocalJWKSet>;
+type CachedKeyPair = { readonly privateKey: SigningKey; readonly getKey: LocalJwkSet };
+
+// Test-only signing keys are read-only once generated. Caching them per worker avoids hundreds of redundant
+// ES256/RS256 key generations across suites (and avoids 2048-bit RSA keygen entirely for suites without CI trust).
+let cachedSessionKey: Promise<CachedKeyPair> | undefined;
+const defaultSessionKey = (): Promise<CachedKeyPair> =>
+  (cachedSessionKey ??= (async () => {
+    const { publicKey, privateKey } = await generateKeyPair("ES256");
+    const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "ES256" };
+    return { privateKey, getKey: createLocalJWKSet({ keys: [jwk] }) };
+  })());
+
+let cachedGithubKey: Promise<CachedKeyPair> | undefined;
+const defaultGithubKey = (): Promise<CachedKeyPair> =>
+  (cachedGithubKey ??= (async () => {
+    const github = await generateKeyPair("RS256");
+    const jwk = { ...(await exportJWK(github.publicKey)), kid: "github-test-key", alg: "RS256" };
+    return { privateKey: github.privateKey, getKey: createLocalJWKSet({ keys: [jwk] }) };
+  })());
 
 interface StoredKey extends ApiKeyRecord {
   readonly hash: string;
@@ -178,11 +198,9 @@ export async function makeHarness(options: HarnessOptions = {}) {
   const membershipCache = makeMemoryMembershipCache();
   const webhookDeliveries = makeMemoryWebhookDeliveryStore();
 
-  const { publicKey, privateKey } = await generateKeyPair("ES256");
-  const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "ES256" };
-  const getKey = createLocalJWKSet({ keys: [jwk] });
-  const github = await generateKeyPair("RS256");
-  const githubKey = createLocalJWKSet({ keys: [{ ...(await exportJWK(github.publicKey)), kid: "github-test-key", alg: "RS256" }] });
+  const { privateKey, getKey } = await defaultSessionKey();
+  const githubKey: JWTVerifyGetKey = async (protectedHeader, token) =>
+    (await defaultGithubKey()).getKey(protectedHeader, token);
 
   const ownership = Layer.succeed(OwnershipStore, {
     findCreation: (tenantId, key) => Effect.sync(() => {
@@ -685,7 +703,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
         .setAudience(options.audience ?? "https://vm.test")
         .setExpirationTime(options.expiresIn ?? "5m");
       jwt.setIssuedAt(options.issuedAt ?? Math.floor(Date.now() / 1000));
-      return jwt.sign(options.key ?? github.privateKey);
+      return jwt.sign(options.key ?? (await defaultGithubKey()).privateKey);
     },
     request(path: string, headers: Record<string, string> = {}, init: { readonly method?: string; readonly body?: unknown } = {}): Promise<Response> {
       const body = init.body === undefined ? null : JSON.stringify(init.body);

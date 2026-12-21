@@ -5,11 +5,13 @@
 available runtime and ran iOS 27.0 instead of the 23F77 the fleet declares. Run: python3 -I THIS.
 """
 import json
+import multiprocessing
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import threading
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -59,19 +61,108 @@ WORKFLOWS = ROOT / ".github/workflows"
 NEWEST_PICK = re.compile(r"simctl list[^\n]*runtimes[\s\S]{0,600}?(\bmax\(|\.sort\(|sorted\(|\[-1\])")
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class IOSSimRuntimeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is IOSSimRuntimeTest:
+            _ensure_fork_pool()
+
+    @_fork_case("IOSSimRuntimeTest")
     def test_declared_runtime_wins_over_a_newer_one(self):
         p = run(BLACKSMITH, "23F77")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split(), ["com.apple.CoreSimulator.SimRuntime.iOS-26-5",
                                             "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"])
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_declared_list_takes_the_newest_declared(self):
         listing = {"runtimes": [runtime("26.3", "23D8133"), runtime("26.5", "23F77"), runtime("27.0", "24A434")]}
         p = run(listing, "23D8133, 23F77")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split()[0], "com.apple.CoreSimulator.SimRuntime.iOS-26-5")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_missing_declared_runtime_fails_clearly(self):
         listing = {"runtimes": [runtime("26.5", "23F77", available=False), runtime("27.0", "24A434")]}
         p = run(listing, "23F77")
@@ -80,45 +171,53 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertIn("declared iOS simulator runtime 23F77", p.stderr)
         self.assertIn("iOS 27.0 (24A434)", p.stderr)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_bad_declaration_is_refused(self):
         p = run(BLACKSMITH, "iOS-26-5")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("wants simulator runtime builds", p.stderr)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_unset_keeps_the_newest_outside_the_fleet(self):
         for declared in (None, ""):
             p = run(BLACKSMITH, declared)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(p.stdout.split()[0], "com.apple.CoreSimulator.SimRuntime.iOS-27-0")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_falls_back_to_another_iphone(self):
         p = run({"runtimes": [runtime("26.5", "23F77", phones=("iPad Pro", "iPhone Air"))]}, "23F77")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split()[1], "com.apple.CoreSimulator.SimDeviceType.iPhone-Air")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_appstore_class_takes_the_69_inch_iphone(self):
         phones = ("iPhone 17 Pro", "iPhone 16 Pro Max", "iPhone 17 Pro Max")
         p = run({"runtimes": [runtime("26.5", "23F77", phones=phones)]}, "23F77", APPSTORE)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split()[1], "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_appstore_class_never_falls_back_to_another_size(self):
         p = run({"runtimes": [runtime("26.5", "23F77")]}, "23F77", APPSTORE)
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(p.stdout, "")
         self.assertIn("iPhone 17 Pro Max", p.stderr)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_unknown_argument_is_refused(self):
         p = run(BLACKSMITH, "23F77", ("--phone-class", "6.7"))
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(p.stdout, "")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_step_script_shoots_app_store_screens_on_the_69_inch_iphone(self):
         text = SCRIPT.read_text()
         self.assertIn("--phone-class appstore-6.9", text)
         self.assertIn("status_bar \"$udid\" override --time 9:41", text)
         self.assertIn("1320x2868", text)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_default_device_is_unchanged_without_device(self):
         p = run(FLEET, "23F77")
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -127,6 +226,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
         p = run(FLEET, "23F77", ["--with-name"])
         self.assertEqual(p.stdout.split(" ", 2)[2].strip(), "iPhone 17 Pro")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_device_by_name_by_commas_and_by_identifier(self):
         for want, ident, name in (
             ("iPhone 16e", "iPhone-16e", "iPhone 16e"),
@@ -141,6 +241,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
             self.assertEqual(dt, "com.apple.CoreSimulator.SimDeviceType." + ident, want)
             self.assertEqual(got, name, want)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_unknown_device_fails_with_the_iphone_types_and_no_fallback(self):
         p = run(FLEET, "23F77", ["--device", "iPhone 99 Ultra"])
         self.assertNotEqual(p.returncode, 0)
@@ -150,6 +251,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
                       "iPhone 17 Pro Max, iPhone SE (3rd generation)", p.stderr)
         self.assertNotIn("iPad Pro", p.stderr.split("available iPhone types:")[1])
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_an_ipad_is_not_an_iphone(self):
         p = run(FLEET, "23F77", ["--device", "iPad Pro 11-inch (M5)"])
         self.assertNotEqual(p.returncode, 0)
@@ -158,6 +260,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
 
     # 2026-11-27: a swipe-back proof on App Review's 13-inch iPad (cmux#56847) exited 3 here, while
     # ios-review-gate.yml's iPad leg runs on exactly that device (app_review_pick_simulator.py).
+    @_fork_case("IOSSimRuntimeTest")
     def test_ipad_13_takes_app_reviews_13_inch_ipad_in_its_order(self):
         ipads = {"runtimes": [runtime("26.5", "23F77", phones=SIZES + ("iPad Air 13-inch (M3)", "iPad Pro 13-inch (M4)"))]}
         p = run(ipads, "23F77", ["--device", "ipad-13", "--with-name"])
@@ -171,6 +274,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
 
     # 2026-12-05: App Review rejected 1.0.0 on an iPad Air 11-inch (M3) (2026-12-03), and the review
     # gate's iPad leg walks ReviewerWalkUITests there; a fleet proof names it as ipad-air-11.
+    @_fork_case("IOSSimRuntimeTest")
     def test_ipad_air_11_takes_the_ipad_of_the_december_rejection(self):
         ipads = {"runtimes": [runtime("26.5", "23F77", phones=SIZES + ("iPad Air 11-inch (M3)", "iPad Pro 13-inch (M4)"))]}
         for want in ("ipad-air-11", "iPad Air 11-inch (M3)", "iPad-Air-11-inch-M3", "iPad,Air,11-inch,(M3)"):
@@ -182,12 +286,14 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no iPad Air 11-inch (M3); available iPad types: iPad Pro 11-inch (M5), iPad mini (A17 Pro)", p.stderr)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_the_sim_step_uses_project_device_families_on_every_app_review_ipad(self):
         # The shared CI script must let the app target declare its device families. An override
         # here would make review iPads exercise a different binary from the shipping target.
         script = SCRIPT.read_text()
         self.assertNotRegex(script, r"\bTARGETED_DEVICE_FAMILY\s*=")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_ipad_13_without_one_fails_with_the_ipads_it_has(self):
         p = run(FLEET, "23F77", ["--device", "ipad-13"])
         self.assertNotEqual(p.returncode, 0)
@@ -195,6 +301,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertIn("none of iPad Pro 13-inch (M5), iPad Pro 13-inch (M4), iPad Air 13-inch (M3)", p.stderr)
         self.assertIn("available iPad types: iPad Pro 11-inch (M5), iPad mini (A17 Pro)", p.stderr)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_app_review_ipads_match_the_app_review_gates_ipad_list(self):
         sys.path.insert(0, str(HELPER.parent))
         try:
@@ -204,6 +311,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
         gate = (ROOT / "cmux-next-ios/scripts/app_review_pick_simulator.py").read_text()
         self.assertIn('"ipad": ' + json.dumps(list(ios_sim_runtime.IPAD_REVIEW)), gate)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_review_devices_run_the_native_app_and_extensions(self):
         project = (ROOT / "cmux-next-ios/project.yml").read_text()
         families = re.findall(r'^        TARGETED_DEVICE_FAMILY: "([^"]+)"', project, re.MULTILINE)
@@ -213,10 +321,12 @@ class IOSSimRuntimeTest(unittest.TestCase):
         commands = "\n".join(line for line in workflow.splitlines() if not line.lstrip().startswith("#"))
         self.assertNotRegex(commands, r"\bTARGETED_DEVICE_FAMILY\s*=")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_step_script_does_not_override_the_app_device_family(self):
         # The app project owns TARGETED_DEVICE_FAMILY. The simulator step only selects a device.
         self.assertNotRegex(SCRIPT.read_text(), r"\bTARGETED_DEVICE_FAMILY\s*=")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_an_ipad_mini_stands_in_for_an_unfolded_foldable(self):
         for want in ("iPad mini (A17 Pro)", "iPad-mini-A17-Pro"):
             p = run(FLEET, "23F77", ["--device", want, "--with-name"])
@@ -225,21 +335,25 @@ class IOSSimRuntimeTest(unittest.TestCase):
 
     # 2026-11-17: owned minis carry iOS 27.0 (24A434) beside the 26.5 pin, and Xcode 26.6 runs it, so the
     # workflows' "newest runtime" moved runs to iOS 27. --prefer-pin keeps them on the pin where it exists.
+    @_fork_case("IOSSimRuntimeTest")
     def test_prefer_pin_keeps_the_pin_beside_a_newer_runtime(self):
         p = run(BLACKSMITH, None, ("--prefer-pin",))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split()[0], "com.apple.CoreSimulator.SimRuntime.iOS-26-5")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_prefer_pin_falls_back_to_the_newest_without_the_pin(self):
         listing = {"runtimes": [runtime("26.3", "23D8133"), runtime("27.0", "24A434")]}
         p = run(listing, None, ("--prefer-pin", "--runtime-only"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.strip(), "com.apple.CoreSimulator.SimRuntime.iOS-27-0")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_prefer_env_overrides_the_pin_file(self):
         p = run(BLACKSMITH, None, ("--prefer-pin", "--runtime-only"), prefer="24A434")
         self.assertEqual(p.stdout.strip(), "com.apple.CoreSimulator.SimRuntime.iOS-27-0")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_strict_declaration_wins_over_prefer(self):
         # The fleet controller's CMUX_CI_IOS_SIM_RUNTIME (the ios27 label sets 24A434) is unchanged by --prefer-pin.
         p = run(BLACKSMITH, "24A434", ("--prefer-pin", "--runtime-only"))
@@ -248,6 +362,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("declared iOS simulator runtime 23F77", p.stderr)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_prefer_pin_keeps_device_and_with_name(self):
         listing = {"runtimes": FLEET["runtimes"] + [runtime("27.0", "24A434", phones=SIZES)]}
         p = run(listing, None, ("--prefer-pin", "--device", "iPhone 16e", "--with-name"))
@@ -257,6 +372,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
 
     # 2026-12-01: a host had iOS 27.2's iPhone19,4 runtime (only iPhone Duo) beside the standard 27.2
     # one; device=iPhone,17,Pro took the newest and failed (or, unnamed, ran on the Duo).
+    @_fork_case("IOSSimRuntimeTest")
     def test_device_takes_the_newest_runtime_that_has_it(self):
         duo = runtime("27.2", "24B91016s", phones=("iPhone Duo",))
         duo["identifier"] += "-iPhone19-4"
@@ -275,19 +391,23 @@ class IOSSimRuntimeTest(unittest.TestCase):
         p = run(listing, "24B91016s 23F77", ("--device", "iPhone,17,Pro"))
         self.assertEqual(p.stdout.split()[0], "com.apple.CoreSimulator.SimRuntime.iOS-26-5")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_runtime_only_prints_one_identifier(self):
         p = run(BLACKSMITH, "23F77", ("--runtime-only",))
         self.assertEqual(p.stdout.split(), ["com.apple.CoreSimulator.SimRuntime.iOS-26-5"])
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_pin_file_names_valid_builds(self):
         text = (ROOT / "scripts/ci/ios-sim-runtime-pin.txt").read_text()
         builds = [line.split("#", 1)[0].strip() for line in text.splitlines()]
         self.assertEqual([b for b in builds if b], ["23F77"])
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_unknown_option_is_refused(self):
         p = run(BLACKSMITH, None, ("--newest",))
         self.assertNotEqual(p.returncode, 0)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_no_workflow_picks_the_newest_runtime_itself(self):
         # The class detector: a workflow that sorts or max()es `simctl list runtimes` output picks iOS 27 on a
         # host that has it beside the pin. Pick through scripts/ci/ios_sim_runtime.py --prefer-pin instead.
@@ -295,6 +415,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
                      if NEWEST_PICK.search(path.read_text())]
         self.assertEqual(offenders, [])
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_fallback_skips_the_two_display_phone(self):
         # The iOS 27.2 runtime lists iPhone Duo last; its screenshots refuse without --display (run 46172092415).
         phones = ("iPhone 18 Pro", "iPhone 18", "iPhone Duo")
@@ -302,11 +423,13 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split()[1], "com.apple.CoreSimulator.SimDeviceType.iPhone-18")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_two_display_phone_is_the_fallback_only_when_alone(self):
         p = run({"runtimes": [runtime("27.2", "24C5", phones=("iPad Pro", "iPhone Duo"))]}, "24C5")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.split()[1], "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_step_script_names_the_primary_display_for_screens_and_recordings(self):
         text = SCRIPT.read_text()
         self.assertIn("(primary)", text)
@@ -322,12 +445,16 @@ class IOSSimRuntimeTest(unittest.TestCase):
                 else:
                     self.assertTrue("sim_display" in line or "--display" in line or "$probe" in line, line)
 
+    @_fork_case("IOSSimRuntimeTest")
     def test_step_script_selects_through_the_helper(self):
         text = SCRIPT.read_text()
         self.assertIn("python3 -I scripts/ci/ios_sim_runtime.py", text)
         # Chosen before the build, so a host without the runtime fails in seconds.
         self.assertLess(text.index("scripts/ci/ios_sim_runtime.py"), text.index("# --- Build ---"))
         self.assertNotIn('rts.sort(', text)
+
+
+_FORK_CLASSES.update({"IOSSimRuntimeTest": IOSSimRuntimeTest})
 
 
 if __name__ == "__main__":

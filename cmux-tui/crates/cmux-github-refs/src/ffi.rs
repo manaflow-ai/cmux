@@ -189,6 +189,19 @@ pub extern "C" fn gr_resolve(chat: u32, number: f64, upto: u32) -> u32 {
     with(|store| store.resolve_in(chat, number, upto).map_or(0, |repo| repo + 1))
 }
 
+/// Whether a bare `#N` is plausible for `repo` given the largest PR/issue number observed for it
+/// across chats (Store::in_repo_range_name): 1 if plausible, 0 if far below the repo's PR scale.
+///
+/// # Safety
+/// A UTF-8 string the page wrote.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gr_in_range(ptr: *const u8, len: usize, number: f64) -> u32 {
+    let number = if (1.0..1e10).contains(&number) { number as u64 } else { return 0 };
+    // SAFETY: the page wrote it.
+    let repo = unsafe { utf8(ptr, len) };
+    with(|store| u32::from(store.in_repo_range_name(repo, number)))
+}
+
 /// The app-wide store to save, when it changed since the last call; else 0 bytes.
 #[unsafe(no_mangle)]
 pub extern "C" fn gr_export() -> usize {

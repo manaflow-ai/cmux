@@ -27,18 +27,29 @@ const CODE_SPAN = /`([^`\n]+)`/g;
 export function replyFolders(source: string): readonly string[] {
   if (!source.includes("/")) return NONE;
   const found: { at: number; path: string }[] = [];
-  for (const match of source.matchAll(MARKDOWN_LINK)) {
-    const path = linkPath(match[1]!);
-    if (path && isPathShape(path)) found.push({ at: match.index!, path });
+  if (source.includes("](")) {
+    MARKDOWN_LINK.lastIndex = 0;
+    for (let match = MARKDOWN_LINK.exec(source); match; match = MARKDOWN_LINK.exec(source)) {
+      const path = linkPath(match[1]!);
+      if (path && isPathShape(path)) found.push({ at: match.index, path });
+    }
   }
-  for (const match of source.matchAll(CODE_SPAN)) {
-    const path = codePath(match[1]!);
-    if (path) found.push({ at: match.index!, path });
+  if (source.includes("`")) {
+    CODE_SPAN.lastIndex = 0;
+    for (let match = CODE_SPAN.exec(source); match; match = CODE_SPAN.exec(source)) {
+      const raw = match[1]!;
+      if (!raw.includes("/")) continue;
+      const path = codePath(raw);
+      if (path) found.push({ at: match.index, path });
+    }
   }
   for (const link of textLinks(source))
     if (link.kind === "path" && link.path && isPathShape(link.path)) found.push({ at: link.start, path: link.path });
+  if (found.length === 0) return NONE;
+  if (found.length > 1) found.sort((a, b) => a.at - b.at);
   const folders: string[] = [];
-  for (const { path } of found.sort((a, b) => a.at - b.at)) {
+  for (let i = 0; i < found.length; i += 1) {
+    const path = found[i]!.path;
     const folder = path.endsWith("/") ? path : path.slice(0, path.lastIndexOf("/") + 1);
     if (folder && !folders.includes(folder)) folders.push(folder);
     if (folders.length === MAX_REPLY_FOLDERS) break;
@@ -59,10 +70,11 @@ const MAY_HAVE_EXT = /\.[A-Za-z]/;
 export function bareFileNames(text: string): { start: number; end: number; name: string }[] {
   if (!MAY_HAVE_EXT.test(text)) return [];
   const out: { start: number; end: number; name: string }[] = [];
-  for (const match of text.matchAll(BARE_NAME)) {
+  BARE_NAME.lastIndex = 0;
+  for (let match = BARE_NAME.exec(text); match; match = BARE_NAME.exec(text)) {
     out.push({
-      start: match.index!,
-      end: match.index! + match[0].length,
+      start: match.index,
+      end: match.index + match[0].length,
       name: match[0],
     });
   }

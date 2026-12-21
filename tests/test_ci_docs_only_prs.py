@@ -83,8 +83,6 @@ SCOPED: dict[str, str] = {
     "backend.yml": "backend/** and libs/**",
     "chat-open-perf-report.yml": "webviews/src/agent-session/**",
     "cloud-chief-machine.yml": "Native/OptChat/optchat-chief/**",
-    "pool-build-path.yml": "cmux-tui/crates/** (the app FFI compile; a crate's Markdown may be include_str!'d, so the "
-                           "whole tree starts it, as for the other Rust crate gates)",
     "shotdiff.yml": "cmux-tui/crates/cmux-shotdiff/** (its own README and fixtures, the gate's self-check)",
     "cloud-journey-pr.yml": "cmux-tui/crates/cmux-cloud-client/**",
     "billing.yml": "docs/billing/** by name, the billing spec beside its package",

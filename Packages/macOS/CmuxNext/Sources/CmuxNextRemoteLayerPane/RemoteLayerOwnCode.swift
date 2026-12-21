@@ -2,7 +2,7 @@ import CmuxNextCompat
 public import Foundation
 
 /// cmux's own code, which needs no adding (PROTOCOL.md, "Which helpers cmux shows"): this app (another cmux as this
-/// one's helper, ``RemoteLayerEmbeddedApp``) and the sample a DEV build carries. Known by its code signature, by the rule
+/// one's helper, ``RemoteLayerEmbeddedApp``) and the sample every build carries. Known by its code signature, by the rule
 /// the person's list keeps (``RemoteLayerAddedHelper``): the same identifier and the same team from Apple's certificate,
 /// or for code signed on this Mac, the same identifier and one of its builds, each confirmed against the code itself. A
 /// file swapped in at the sample's path is any other code: shown only once the person adds it.
@@ -27,7 +27,7 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
     nonisolated struct Signers: Sendable {
         /// This app's: code that is cmux itself.
         var app: [RemoteLayerHelperSigner]
-        /// The helpers it carries (a DEV build's sample).
+        /// The helpers it carries (the sample).
         var helpers: [RemoteLayerHelperSigner]
         /// Where this app runs from: its bundle, as the kernel names this process's file. Own code with the hardened
         /// runtime runs from inside it. Nil: from nowhere, so none does.
@@ -64,9 +64,23 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         return RemoteLayerOwnCode {
             let me = try? RemoteLayerCode.process(getpid()).get()
             let app = me.map { [$0.withFileBuilds().signer] } ?? []
-            let helpers = (try? RemoteLayerCode.file(sample).get()).map { [$0.signer] } ?? []
-            return Signers(app: app, helpers: helpers, home: me?.signer.path)
+            return Signers(app: app, helpers: sampleHelpers(at: sample, app: me?.signer), home: me?.signer.path)
         }
+    }
+
+    /// The sample at `path`, read off its file, when it is signed as the sample cmux ships (``sampleSigner(_:app:)``);
+    /// nothing otherwise.
+    static func sampleHelpers(at path: String, app: RemoteLayerHelperSigner?) -> [RemoteLayerHelperSigner] {
+        [(try? RemoteLayerCode.file(path).get())?.signer].compactMap { $0 }.filter { sampleSigner($0, app: app) }
+    }
+
+    /// The identifier release signing gives the sample helper (scripts/sign-cmux-bundle-helpers.sh).
+    static let sampleIdentifier = "cmux-remote-layer-sample"
+
+    /// Whether `signer`, read off the file at the sample's path, is the sample cmux ships: its identifier, and the app's
+    /// own team. Every build carries the sample now, so a file at that path signed by anyone else is never cmux's own.
+    static func sampleSigner(_ signer: RemoteLayerHelperSigner, app: RemoteLayerHelperSigner?) -> Bool {
+        signer.identifier == sampleIdentifier && signer.teamID == app?.teamID
     }
 
     /// Whether `code` is cmux's own: this app or a helper it carries, run from this app's bundle and whole. `launched`:

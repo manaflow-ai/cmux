@@ -16,8 +16,20 @@ use super::{AppCommand, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, caller_ab
 
 /// The verbs this file parses; any other `helper` word takes the generic `<noun> <verb>` route.
 pub(super) const VERBS: &[&str] = &[
-    "open", "add", "list", "remove", "reload", "access", "check", "doctor", "state", "tree",
-    "shot", "restart", "quit",
+    "open",
+    "open-named",
+    "add",
+    "list",
+    "remove",
+    "reload",
+    "access",
+    "check",
+    "doctor",
+    "state",
+    "tree",
+    "shot",
+    "restart",
+    "quit",
 ];
 
 /// What an added helper may do with cmux itself, lowest first.
@@ -26,6 +38,7 @@ const LEVELS: &[&str] = &["none", "see", "control"];
 pub(in crate::cli) const USAGE: &str = "\
 usage: cmux helper open <path> [--pane <pane>] [--focus | --no-focus] [--args <arg>]... [-- <arg>...]
        cmux helper open --socket <path> [--pane <pane>] [--focus | --no-focus]
+       cmux helper open-named <helper> [--pane <pane>] [--focus | --no-focus]
        cmux helper add <path>
        cmux helper list
        cmux helper remove <helper>
@@ -42,7 +55,9 @@ Helper apps are executables and .app bundles built with the cmux pane SDK,
 shown in a tab of a pane. Opening or adding one that is not added yet shows
 cmux's approval card, and the command waits for the answer (up to 3 minutes).
 <helper> is an added helper's id, name or path (`cmux helper list`); <tab> is a
-helper tab's key, as `helper open` and `helper state` print it. `open` leaves
+helper tab's key, as `helper open` and `helper state` print it. `open-named`
+opens the sample helper cmux carries (`cmux.sample`) or an added helper by its
+id, name or path, as Settings > Extensions > Helper Apps does. `open` leaves
 your focus alone unless --focus. `remove` asks nothing; the helper's tabs stop
 showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your
@@ -72,6 +87,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     let mut params = Map::new();
     let (method, timeout) = match verb {
         "open" => return open(tail),
+        "open-named" => return open_named(tail),
         "add" => {
             let (word, options) = split(tail, &["path"], &[])?;
             let path = value(word, &options, "path", verb)?.ok_or_else(|| usage(verb))?;
@@ -188,6 +204,26 @@ fn open(tail: &[String]) -> Result<AppCommand, UsageError> {
     }
     // Only a caller that asks moves the person's focus (the catalog's focus rule: opening a
     // helper is not a focus action); the app's own default is to focus the new tab.
+    let focus = match (options.flag("focus"), options.flag("no-focus")) {
+        (true, true) => return Err(UsageError::new(FOCUS_BOTH)),
+        (focus, _) => focus,
+    };
+    params.insert("focus".into(), json!(focus));
+    Ok(call("remoteLayer.open", params, None))
+}
+
+/// `helper open-named`: the sample helper (`cmux.sample`) or an added one by its id, name or
+/// path, the pane, and whether the new tab takes the focus. The app starts it through the same
+/// admission as its path, so it waits as `open` does.
+fn open_named(tail: &[String]) -> Result<AppCommand, UsageError> {
+    let verb = "open-named";
+    let (word, options) = split(tail, &["helper", "pane"], &["focus", "no-focus"])?;
+    let helper = value(word, &options, "helper", verb)?.ok_or_else(|| usage(verb))?;
+    let mut params = Map::new();
+    params.insert("helper".into(), json!(named(helper)));
+    if let Some(pane) = options.value("pane").filter(|pane| !pane.is_empty()) {
+        params.insert("pane".into(), json!(pane));
+    }
     let focus = match (options.flag("focus"), options.flag("no-focus")) {
         (true, true) => return Err(UsageError::new(FOCUS_BOTH)),
         (focus, _) => focus,

@@ -542,6 +542,31 @@ pub(crate) fn is_antigravity_child_tool_call(update: &Value, session_id: Option<
     is_uuid(prefix) && session_id != Some(prefix)
 }
 
+/// Whether `rec` is an Antigravity child-scoped bare tool update (`tool_call` / `tool_call_update`
+/// with `<child_uuid>:<call_id>` tagged onto `_meta.acpmux.subagent` without any lifecycle change
+/// in `_meta.acpmux.subagents`): the parent transcript ignores it and the child's own drawer pulls
+/// its full transcript from `_acpmux/subagent_transcript`, so omitting it from parent `transcript`
+/// pages keeps byte-bounded pages from filling with invisible child tool traffic.
+pub(crate) fn is_ignored_child_tool_record(rec: &crate::store::EventRecord) -> bool {
+    if rec.dir != "in"
+        || !matches!(rec.kind.as_str(), "tool_call" | "tool_call_update")
+        || rec.msg.get("method").and_then(Value::as_str) != Some(crate::rpc::method::SESSION_UPDATE)
+    {
+        return false;
+    }
+    let Some(params) = rec.msg.get("params") else { return false };
+    let Some(mux) = params.pointer("/_meta/acpmux") else { return false };
+    if mux.get("subagent").and_then(Value::as_str).is_none() {
+        return false;
+    }
+    if mux.get("subagents").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+        return false;
+    }
+    let Some(update) = params.get("update") else { return false };
+    let sid = params.get("sessionId").and_then(Value::as_str);
+    is_antigravity_child_tool_call(update, sid)
+}
+
 /// Standard 36-byte UUID (`8-4-4-4-12` hex digits), the format of Antigravity conversation ids.
 fn is_uuid(id: &str) -> bool {
     let bytes = id.as_bytes();
