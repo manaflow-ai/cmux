@@ -261,7 +261,7 @@ struct SidebarMetalLayerCompiler {
         case is StatusIndicatorView: "status"
         case is UnreadBadgeView: "unread"
         case is RowBadgeView: "rowBadge"
-        case is SidebarRowCloseButton: "close"
+        case let button as SidebarIconButton where button.accessibilityIdentifier().hasSuffix(".close"): "close"
         case is OverflowButton: "more"
         case is MarqueeLabel: .text("title")
         default: nil

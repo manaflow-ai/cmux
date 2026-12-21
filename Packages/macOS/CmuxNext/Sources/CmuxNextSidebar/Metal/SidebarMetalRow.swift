@@ -1,4 +1,5 @@
 import CmuxMetalListCore
+import CmuxNextDesign
 import CoreGraphics
 
 /// One row of the sidebar as the Metal list holds it: where today's row view would stand and how much of the list it
