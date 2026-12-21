@@ -4,7 +4,7 @@ import CmuxMetalListCore
 
 /// One visible row as VoiceOver sees it: an outline row with its label, value, selection, disclosure, level and
 /// the presenter's named actions. Rebuilt after each frame (cheap: only visible rows).
-final class ListRowElement: NSAccessibilityElement {
+final class ListRowElement: NSAccessibilityElement, NSAccessibilityElementProtocol {
     var rowID = ""
     var info = ListRowAccessibility(label: "")
     var selected = false
