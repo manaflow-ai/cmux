@@ -119,6 +119,11 @@ test fails it prints a per-point map of the differing pixels and the best-fit sh
 
 ## Known limits
 
+- Text matches CoreGraphics exactly when a line starts on a pixel (the golden row at 2x and 3x: mean channel
+  difference 0.018 and 0.013, max 12 and 20 of 255, no pixel more than 32 apart; every whole-pixel origin in the
+  sweep). A line starting between pixels can put a glyph one quantization step off CoreGraphics' choice: measured
+  on the fleet (macOS 26.7 and 27.2), 42 of 128 sub-pixel origins at 2x (worst mean 0.24, max 109) and 19 of 128 at
+  3x (worst mean 0.30, max 197). Presenters place text on whole points, which are whole pixels.
 - One line per text run: rows that wrap lay out their lines themselves (sidebar rows do not wrap).
 - Images and symbols share one 2048 px colour atlas (images at most 256 px a side); when an atlas fills it starts
   over and the frame is built again. The host images behind it are a least-recently-drawn cache under
