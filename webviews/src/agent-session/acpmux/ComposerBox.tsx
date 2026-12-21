@@ -43,6 +43,11 @@ import { watchFocusVisible } from "./focusVisibleMark";
 import { composerControlsAnchor } from "./composerControlsAnchor.experiment";
 import { ComposerCopyStatusLine } from "./composer/ComposerCopyStatus";
 import { useComposerCopyStatus } from "./composer/useComposerCopyStatus";
+import { composerMotionArm, isHeroDockArm, isPillMorphArm } from "./composer/composerMotion.experiment";
+import { consumeHeroComposerRect, playHeroToDockGlide } from "./composer/composerHeroBridge";
+import { useComposerPillMorph } from "./composer/useComposerPillMorph";
+import { ComposerExpandButton } from "./composer/ComposerExpandButton";
+import "./composer/composerMotion.css";
 
 /// What keeps its own press inside the composer card (`focusFromCard`): the text, controls, the menus
 /// and dialogs the card opens, and attachments.
@@ -220,8 +225,11 @@ export function ComposerBox({
   // The composer refresh (Settings > Advanced > Experiments, composerV2.ts): its arm and whether the draft has
   // words, as attributes composerV2.css reads; both absent while it is off.
   const composerV2 = useComposerV2();
+  const motionArm = composerMotionArm();
+  const pillMorphEnabled = isPillMorphArm(motionArm);
+  const heroDockEnabled = isHeroDockArm(motionArm);
   const value = field.value;
-  const hasText = composerV2 !== undefined && /\S/.test(value);
+  const hasText = (composerV2 !== undefined || motionArm !== "off") && /\S/.test(value);
   // The footer look and the row's place can change while this component stays mounted: the fit key
   // has both, so the live row is measured again before the new form paints.
   const bar = useRef<HTMLDivElement>(null);
@@ -356,6 +364,18 @@ export function ComposerBox({
   );
   // The box the `/` and `@` lists in `top` float above, drawn outside its glass (backdropLayer.tsx).
   const [boxElement, setBoxElement] = useState<HTMLDivElement | null>(null);
+  const pillMorph = useComposerPillMorph({
+    enabled: pillMorphEnabled,
+    box: boxElement,
+    value,
+    forceCard: Boolean(topBanner || fieldOverlay || attachments.length > 0 || (pending?.length ?? 0) > 0),
+  });
+  useLayoutEffect(() => {
+    if (!heroDockEnabled || !boxElement) return;
+    const from = consumeHeroComposerRect();
+    if (!from) return;
+    return playHeroToDockGlide(boxElement, from);
+  }, [heroDockEnabled, boxElement]);
   const attachBox = useCallback(
     (node: HTMLDivElement | null) => {
       setBoxElement(node);
@@ -502,6 +522,9 @@ export function ComposerBox({
         data-attach-size={experimentArm(attachStripSize)}
         data-composer-v2={composerV2}
         data-has-text={hasText ? "true" : undefined}
+        data-composer-motion={motionArm !== "off" ? motionArm : undefined}
+        data-composer-multiline={pillMorphEnabled ? (pillMorph.multiline ? "true" : "false") : undefined}
+        data-composer-expanded={pillMorph.expanded ? "true" : undefined}
         data-unsigned-strip={topBanner ? "" : undefined}
         // Where +, the mic and Send stand as the prompt grows (composerControlsAnchor.experiment.ts).
         data-controls-anchor={experimentArm(composerControlsAnchor)}
@@ -509,6 +532,13 @@ export function ComposerBox({
       >
         {topBanner}
         <ComposerListAnchor box={boxElement}>{top}</ComposerListAnchor>
+        {pillMorphEnabled && (
+          <ComposerExpandButton
+            expanded={pillMorph.expanded}
+            visible={pillMorph.multiline}
+            onToggle={pillMorph.toggleExpanded}
+          />
+        )}
         <AttachmentStrip
           attachments={attachmentView === "inline" ? attachments.filter((chip) => !placed.has(chip.id)) : attachments}
           {...(pending

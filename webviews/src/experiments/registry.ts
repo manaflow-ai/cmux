@@ -133,6 +133,7 @@ import { followMotion } from "../agent-session/acpmux/conversation/followMotion.
 import { timeHoverWording } from "../agent-session/acpmux/conversation/timeHoverWording.experiment";
 import { timeHoverDate } from "../agent-session/acpmux/conversation/timeHoverDate.experiment";
 import { fieldGrowthMotion } from "../agent-session/acpmux/composer/fieldGrowth.experiment";
+import { composerMotionPolish } from "../agent-session/acpmux/composer/composerMotion.experiment";
 import { composerDockMotion } from "../agent-session/acpmux/composer/dockMotion.experiment";
 import { teamAudit } from "../agent-session/acpmux/teamAudit/teamAudit.experiment";
 import { teamDirectory } from "../agent-session/acpmux/teamDirectory/teamDirectory.experiment";
@@ -291,6 +292,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
   stopPresence,
   sendMenuLook,
   fieldGrowthMotion,
+  composerMotionPolish,
   composerDockMotion,
   teamAudit,
   teamDirectory,
