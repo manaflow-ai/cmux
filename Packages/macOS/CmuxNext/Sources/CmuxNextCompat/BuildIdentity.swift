@@ -49,6 +49,21 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
         ("com.cmuxterm.app.debug", .dev), ("com.cmuxterm.app.rc", .rc), ("com.cmuxterm.app", .release),
     ]
 
+    /// Classic's shipping channels, stable first: the saves the classic import restores (cmux-classic-import
+    /// `source::CHANNELS`); a classic debug build's save is never restored.
+    public static let classicShippingChannels: [String] = {
+        let order: [Kind] = [.release, .nightly, .rc, .staging]
+        return order.compactMap { kind in kinds.first { $0.1 == kind }?.0 }
+    }()
+
+    /// Whether `bundleID` names a classic cmux channel (stable, nightly, rc, staging, debug, or a dotted suffix of
+    /// a non-stable channel), matching `cmux-classic-import/src/decode.rs`.
+    public static func isClassicSessionBundleID(_ bundleID: String) -> Bool {
+        Self.kinds.contains { prefix, kind in
+            bundleID == prefix || (kind != .release && bundleID.hasPrefix("\(prefix)."))
+        }
+    }
+
     public let bundleID: String?
     /// The sanitized tag (`[a-z0-9-]`): the one the bundle ships, else the
     /// bundle id's suffix.

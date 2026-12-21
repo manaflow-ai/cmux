@@ -411,6 +411,30 @@ import Testing
         #expect(store.workspaces.first { $0.id == "c" }?.sidebarIndex == 2)
     }
 
+    /// Rows with no Mac place (mock data, a Mac that sends none): Move Up swaps the two rows and
+    /// keeps every other row where it was. It used to place only the two, and the list sorts placed
+    /// rows ahead of unplaced ones, so the first row dropped below them.
+    @Test func moveAmongUnplacedRowsKeepsTheOthersInPlace() async {
+        let (store, creator, recorder) = setup()
+        store.workspaces = store.workspaces.map { var ws = $0; ws.sidebarIndex = nil; return ws }
+        let order = store.workspaces
+        creator.move(order[2], by: -1, among: order)
+        func place(_ id: String) -> Int? { store.workspaces.first { $0.id == id }?.sidebarIndex }
+        #expect([place("a"), place("c"), place("b")] == [0, 1, 2])
+        // A second move from the new order never gives two rows one place.
+        let now = order.sorted { (place($0.id) ?? .max) < (place($1.id) ?? .max) }
+        creator.move(now[1], by: -1, among: now)
+        #expect([place("c"), place("a"), place("b")] == [0, 1, 2])
+        await creator.settle()
+        #expect(recorder.calls.count == 2)
+        // A refusal puts every row's place back.
+        recorder.fail = "busy"
+        let last = order.sorted { (place($0.id) ?? .max) < (place($1.id) ?? .max) }
+        creator.move(last[2], by: -1, among: last)
+        await creator.settle()
+        #expect([place("c"), place("a"), place("b")] == [0, 1, 2])
+    }
+
     @Test func iconAndClearName() async {
         let (store, creator, recorder) = setup()
         creator.setIcon(store.workspaces[0], "hammer")
@@ -468,13 +492,41 @@ import Testing
         #expect(recorder.calls == ["color a nil", "color c nil"])
     }
 
-    @Test func aPinnedWorkspaceDoesNotMove() async {
+    /// A pinned workspace moves among its Mac's pinned tiles (T45, Aziz: "Everything should be
+    /// allowed by default."): Up / Down, to Top / Bottom and Above… / Below… each go next to a
+    /// tile, shown at once in the Pinned order and put back when the Mac refuses.
+    @Test func aPinnedWorkspaceMovesAmongThePinnedTiles() async {
         let (store, creator, recorder) = setup()
-        store.updateWorkspace("b") { $0.isPinned = true }
-        let order = store.workspaces
-        creator.move(order[1], by: -1, among: order)
+        for (id, pin) in [("a", 0), ("b", 1), ("c", 2)] { store.updateWorkspace(id) { ($0.isPinned, $0.pinIndex) = (true, pin) } }
+        func pins() -> [String] { creator.container(of: store.workspaces[0]).map(\.id) }
+        #expect(pins() == ["a", "b", "c"])
+        creator.move(store.workspaces[1], by: -1, among: creator.container(of: store.workspaces[1]))
+        #expect(pins() == ["b", "a", "c"])
         await creator.settle()
-        #expect(recorder.calls.isEmpty)
+        #expect(recorder.calls == ["place b before a"])
+        creator.move(store.workspaces[1], to: .bottom)
+        #expect(pins() == ["a", "c", "b"])
+        await creator.settle()
+        creator.move(store.workspaces[0], .below, store.workspaces[2])
+        #expect(pins() == ["c", "a", "b"])
+        await creator.settle()
+        #expect(recorder.calls == ["place b before a", "place b after c", "place a after c"])
+        // Pinned tiles never mix with the unpinned rows' places.
+        #expect(store.workspaces.map(\.sidebarIndex) == [0, 1, 2])
+        recorder.fail = "busy"
+        creator.move(store.workspaces[2], to: .bottom)
+        await creator.settle()
+        #expect(pins() == ["c", "a", "b"])
+    }
+
+    /// New Workspace Above / Below a pinned row: offered, and the new workspace is pinned there.
+    @Test func aNewWorkspaceBesideAPinnedRowIsPinnedThere() async {
+        let (store, creator, recorder) = setup()
+        store.updateWorkspace("b") { ($0.isPinned, $0.pinIndex) = (true, 0) }
+        let pinned = store.workspaces[1]
+        #expect(creator.newWorkspacePlacements(beside: pinned) == [.above("b"), .below("b"), .top, .bottom])
+        await creator.place(store.workspaces[2], .below("b"))
+        #expect(recorder.calls == ["pin c true", "place c after b"])
     }
 
     @Test func bulkCloseClosesEach() async {

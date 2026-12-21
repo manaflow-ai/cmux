@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -18,11 +19,18 @@ struct PanesScreen: View {
     @State private var paneName = ""
 
     var body: some View {
-        content
+        // The page and its menus from a snapshot of the panes (`PanesModel`): the workspace they
+        // are read from changes with every Mac publish (agents at work, their tabs' status), and
+        // a page that read it re-ran each time, rebuilding its menus (and the bar's, re-hosted
+        // with it) while one was open (Aziz, 2026-12-18: menus he has to "chase").
+        let source = source
+        MenuSnapshotHost(read: { PanesModel(source) }) { model, _ in
+            content(model)
+                .toolbar { toolbar(model) }
+        }
             .navigationTitle("Panes")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
-            .toolbar { toolbar }
+            .navigationBarOwned(.visible)
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { toast }
             .alert("Rename Pane", isPresented: Binding(
@@ -62,8 +70,8 @@ struct PanesScreen: View {
             .accessibilityIdentifier("panes.screen")
     }
 
-    @ViewBuilder private var content: some View {
-        if let layout = source.layout, !layout.panes.isEmpty {
+    @ViewBuilder private func content(_ model: PanesModel) -> some View {
+        if let layout = model.layout, !layout.panes.isEmpty {
             List {
                 if let screen = layout.activeScreen, let root = screen.root, screen.panes.count > 1 {
                     Section {
@@ -72,33 +80,33 @@ struct PanesScreen: View {
                             .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
                     }
                 }
-                if source.canEditPanes, let screen = layout.activeScreen, !screen.resizableSplits.isEmpty {
-                    resizeSection(screen)
+                if model.canEdit, let screen = layout.activeScreen, !screen.resizableSplits.isEmpty {
+                    resizeSection(screen, model)
                 }
                 ForEach(layout.screens) { screen in
                     ForEach(screen.panes) { pane in
                         Section {
-                            let tabs = source.tabs(of: pane)
+                            let tabs = model.tabs(of: pane)
                             if tabs.isEmpty {
-                                Text("No tabs the iPhone shows").foregroundStyle(theme.colors.label2.color)
+                                Text("No tabs the \(CmuxMobileDevice.name) shows").foregroundStyle(theme.colors.label2.color)
                             }
-                            ForEach(tabs) { tab in row(tab, in: pane, layout: layout) }
+                            ForEach(tabs) { tab in row(tab, in: pane, model: model) }
                         } header: {
-                            header(pane, screen: screen, layout: layout)
+                            header(pane, screen: screen, model: model)
                         }
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-        } else if source.awaitsMacList {
+        } else if model.awaitsMacList {
             // The Mac's list is on its way: loading, never "No Panes Yet".
-            CmuxSpinner(label: Text("Loading panes from \(source.macName)…"))
+            CmuxSpinner(label: Text("Loading panes from \(model.macName)…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("panes.loading")
         } else {
             ContentUnavailableView("No Panes Yet", systemImage: "rectangle.split.2x1",
-                                   description: Text("\(source.macName) hasn't listed this workspace's panes."))
+                                   description: Text("\(model.macName) hasn't listed this workspace's panes."))
         }
     }
 
@@ -106,7 +114,7 @@ struct PanesScreen: View {
 
     /// Resize Pane: one stepper per divider of the shown screen. Each step moves the divider 5%
     /// on the Mac (`set-split-ratio`); the value shown is what the Mac listed.
-    private func resizeSection(_ screen: WorkspaceLayout.Screen) -> some View {
+    private func resizeSection(_ screen: WorkspaceLayout.Screen, _ model: PanesModel) -> some View {
         Section {
             ForEach(screen.resizableSplits) { split in
                 // A step past 10% or 90% is off: the button shows disabled, not a tap that does nothing.
@@ -114,7 +122,7 @@ struct PanesScreen: View {
                 let less: (() -> Void)? = split.stepped(-1) == nil ? nil : { Task { await source.resize(split, -1) } }
                 Stepper(onIncrement: more, onDecrement: less) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(source.resizeTitle(split)).lineLimit(1)
+                        Text(WorkspaceTabsSource.resizeTitle(split, in: model.layout)).lineLimit(1)
                         Text(split.axis == .horizontal ? "Left side \(split.percent)%" : "Top side \(split.percent)%")
                             .font(theme.type.meta)
                             .foregroundStyle(theme.colors.label2.color)
@@ -126,29 +134,30 @@ struct PanesScreen: View {
         } header: {
             Text("Resize Pane").textCase(nil)
         } footer: {
-            Text("Each step moves the divider on \(source.macName) by 5%.")
+            Text("Each step moves the divider on \(model.macName) by 5%.")
         }
     }
 
     // MARK: Pane header and its menu
 
-    private func header(_ pane: WorkspaceLayout.Pane, screen: WorkspaceLayout.Screen, layout: WorkspaceLayout) -> some View {
-        HStack(spacing: 6) {
-            Text(layout.screens.count > 1 && !screen.name.isEmpty ? "\(screen.name) · \(source.title(of: pane))" : source.title(of: pane))
+    private func header(_ pane: WorkspaceLayout.Pane, screen: WorkspaceLayout.Screen, model: PanesModel) -> some View {
+        let title = model.title(of: pane)
+        return HStack(spacing: 6) {
+            Text(model.screenCount > 1 && !screen.name.isEmpty ? "\(screen.name) · \(title)" : title)
                 .textCase(nil)
             if pane.isZoomed { badge("Zoomed") }
             if pane.isFocused { badge("Focused") }
             Spacer()
-            if source.canEditPanes {
+            if model.canEdit {
                 Menu {
-                    paneMenu(pane, screen: screen, layout: layout)
+                    paneMenu(pane, screen: screen, model: model)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.body)
                         .frame(minWidth: 44, minHeight: 32)
                         .contentShape(.rect)
                 }
-                .accessibilityLabel("\(source.title(of: pane)) Actions")
+                .accessibilityLabel("\(title) Actions")
                 .accessibilityIdentifier("panes.menu.\(pane.id)")
             }
         }
@@ -164,7 +173,11 @@ struct PanesScreen: View {
             .background(theme.colors.label.color.opacity(0.08), in: .capsule)
     }
 
-    @ViewBuilder private func paneMenu(_ pane: WorkspaceLayout.Pane, screen: WorkspaceLayout.Screen, layout: WorkspaceLayout) -> some View {
+    @ViewBuilder private func paneMenu(_ pane: WorkspaceLayout.Pane, screen: WorkspaceLayout.Screen, model: PanesModel) -> some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("panes.pane")
+        #endif
+        let layout = model.layout ?? WorkspaceLayout(screens: [])
         Section {
             ForEach(PaneSplit.allCases, id: \.self) { direction in
                 Button(direction.title, systemImage: direction.systemImage) { Task { await source.split(pane, direction) } }
@@ -186,7 +199,7 @@ struct PanesScreen: View {
                 source.renamingPane = pane
             }
         }
-        if layout.panes.count > 1, !source.tabs(of: pane).isEmpty {
+        if layout.panes.count > 1, !model.tabs(of: pane).isEmpty {
             Section {
                 Button("Move Pane to New Workspace", systemImage: "macwindow.badge.plus") { Task { await source.movePaneToNewWorkspace(pane) } }
             }
@@ -200,13 +213,13 @@ struct PanesScreen: View {
 
     // MARK: Tab rows and their menu
 
-    private func row(_ tab: WorkspaceTab, in pane: WorkspaceLayout.Pane, layout: WorkspaceLayout) -> some View {
+    private func row(_ tab: WorkspaceTab, in pane: WorkspaceLayout.Pane, model: PanesModel) -> some View {
         Button {
             source.activate(tab.id)
             dismiss()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: Self.symbol(tab.kind))
+                Image(symbol: (tab.kind == .agent || tab.kind == .terminal ? WorkspaceTab.agentMark(tab.harness) : nil) ?? Self.symbol(tab.kind))
                     .frame(width: 24)
                     .foregroundStyle(theme.colors.label2.color)
                 VStack(alignment: .leading, spacing: 2) {
@@ -225,15 +238,18 @@ struct PanesScreen: View {
         .buttonStyle(.cmuxPressFill)
         .accessibilityIdentifier("panes.tab.\(tab.id)")
         .accessibilityHint("Opens the tab")
-        .contextMenu { tabMenu(tab, in: pane, layout: layout) }
+        .contextMenu { tabMenu(tab, in: pane, model: model) }
     }
 
-    @ViewBuilder private func tabMenu(_ tab: WorkspaceTab, in pane: WorkspaceLayout.Pane, layout: WorkspaceLayout) -> some View {
+    @ViewBuilder private func tabMenu(_ tab: WorkspaceTab, in pane: WorkspaceLayout.Pane, model: PanesModel) -> some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("panes.tab")
+        #endif
         Button("Open Tab", systemImage: "arrow.up.forward.square") {
             source.activate(tab.id)
             dismiss()
         }
-        if source.canEditPanes {
+        if model.canEdit, let layout = model.layout {
             Section {
                 // The daemon splits a tab out only of a pane that keeps another tab (one the iPhone doesn't list counts too).
                 if pane.tabCount > 1 {
@@ -253,7 +269,7 @@ struct PanesScreen: View {
                 if !others.isEmpty {
                     Menu("Move Tab to Pane", systemImage: "arrow.right.square") {
                         ForEach(others) { other in
-                            Button(source.title(of: other)) { Task { await source.moveTab(tab, to: other) } }
+                            Button(model.title(of: other)) { Task { await source.moveTab(tab, to: other) } }
                         }
                     }
                 }
@@ -280,8 +296,8 @@ struct PanesScreen: View {
 
     // MARK: Toolbar
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        if source.canEditPanes, let layout = source.layout, let screen = layout.activeScreen,
+    @ToolbarContentBuilder private func toolbar(_ model: PanesModel) -> some ToolbarContent {
+        if model.canEdit, let layout = model.layout, let screen = layout.activeScreen,
            let pane = screen.panes.first(where: \.isFocused) ?? screen.panes.first {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -297,7 +313,7 @@ struct PanesScreen: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Section(source.title(of: pane)) {
+                    Section(model.title(of: pane)) {
                         ForEach(PaneSplit.allCases, id: \.self) { direction in
                             Button(direction.title, systemImage: direction.systemImage) { Task { await source.split(pane, direction) } }
                         }
@@ -326,7 +342,7 @@ struct PanesScreen: View {
                 }
             } else if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
+                    ToastSymbolImage(source.toastSymbol)
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .onTapGesture { source.clearNotice() }
@@ -336,7 +352,7 @@ struct PanesScreen: View {
         .foregroundStyle(theme.colors.label.color)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+        .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("panes.toast")
         .padding(.horizontal, 20)
@@ -413,6 +429,39 @@ struct PaneLayoutDiagram: View {
                 .minimumScaleFactor(0.6)
                 .padding(4)
             }
+    }
+}
+/// What the Panes page shows (`PanesScreen`): the workspace's layout and its tabs' names, without
+/// what agents at work change (a tab's agent status, what it waits for), so a publish of their work
+/// passes it by and the page's menus are not rebuilt while one is open.
+struct PanesModel: Equatable {
+    var layout: WorkspaceLayout?
+    var tabs: [WorkspaceTab]
+    var canEdit: Bool
+    var awaitsMacList: Bool
+    var macName: String
+
+    @MainActor init(_ source: WorkspaceTabsSource) {
+        layout = source.layout
+        tabs = (source.workspace?.tabs ?? []).map { tab in
+            var tab = tab
+            tab.agentStatus = nil
+            tab.waitingFor = nil
+            return tab
+        }
+        canEdit = source.canEditPanes
+        awaitsMacList = source.awaitsMacList
+        macName = source.macName
+    }
+
+    var screenCount: Int { layout?.screens.count ?? 0 }
+
+    /// The pane's name, else "Pane 2" (`WorkspaceTabsSource.title(of:)`).
+    func title(of pane: WorkspaceLayout.Pane) -> String { layout?.title(of: pane) ?? "Pane" }
+
+    /// The tabs of `pane`, in its order (`WorkspaceTabsSource.tabs(of:)`).
+    func tabs(of pane: WorkspaceLayout.Pane) -> [WorkspaceTab] {
+        pane.tabIDs.compactMap { id in tabs.first { $0.id == id } }
     }
 }
 #endif

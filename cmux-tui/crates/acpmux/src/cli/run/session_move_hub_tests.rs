@@ -101,6 +101,26 @@ fn a_hub_move_names_its_folder_as_the_target_can_make_it() {
         folder_value(&tree, home, false).unwrap(),
         json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x", "subdir": "sub"})
     );
+    let shared = Folder::Worktree {
+        repo: "o/n".into(),
+        url: "https://github.com/o/n.git".into(),
+        branch: "main".into(),
+        subdir: "sub".into(),
+        dirty: false,
+        snapshot: true,
+    };
+    assert!(folder_value(&shared, home, false).unwrap_err().to_string().contains("shared default"));
+    let detached = Folder::Worktree {
+        repo: "o/n".into(),
+        url: "https://github.com/o/n.git".into(),
+        branch: String::new(),
+        subdir: "sub".into(),
+        dirty: false,
+        snapshot: true,
+    };
+    assert!(
+        folder_value(&detached, home, false).unwrap_err().to_string().contains("detached HEAD")
+    );
 }
 
 #[test]
@@ -179,7 +199,7 @@ async fn the_freeze_rereads_only_a_checkouts_branch_and_changes() {
     assert_eq!(after.top, top);
 }
 
-/// A fake daemon on `socket`: it answers `initialize`, then every other request with `answer`,
+/// A fake daemon on `socket` (a unix socket; the daemon client is unix-only here): it answers `initialize`, then every other request with `answer`,
 /// or closes the connection when that is `None` (a daemon restarting under the move).
 #[cfg(unix)] // a unix socket daemon; Windows dials a named pipe
 fn fake_daemon(socket: &Path, answer: fn(&str) -> Option<Value>) -> tokio::task::JoinHandle<()> {

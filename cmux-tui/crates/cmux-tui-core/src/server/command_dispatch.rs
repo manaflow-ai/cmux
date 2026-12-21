@@ -1,8 +1,6 @@
 //! The `Command` router: one arm per command, each calling its family's handler
 //! (`cmd_*` modules). Moved out of server.rs unchanged (cx-6so.3).
-
 use super::*;
-
 pub(super) fn handle_command_with_cancellation(
     mux: &Arc<Mux>,
     client: u64,
@@ -10,9 +8,7 @@ pub(super) fn handle_command_with_cancellation(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> anyhow::Result<Value> {
-    // A move out of an incognito workspace can make another incognito
-    // workspace; its app owns it (incognito_orphans). Every move command
-    // takes part, so none commits outside the serialized moves.
+    // A move out of an incognito workspace can make another incognito workspace; its app owns it (`incognito_orphans`). Every move command takes part so none commits outside serialized moves.
     let moves = matches!(
         cmd,
         Command::MoveTabToNewWorkspace { .. }
@@ -21,23 +17,22 @@ pub(super) fn handle_command_with_cancellation(
             | Command::MoveScreenGroup { .. }
             | Command::MoveTabToWorkspace { .. }
             | Command::MoveTab { .. }
-            | Command::MoveTabToSplit { .. }
+            | Command::MoveTabToSplit(_)
             | Command::MoveTabGroup { .. }
             | Command::MoveTabGroupToSplit { .. }
             | Command::MoveTabGroupToColumn { .. }
             | Command::MoveTerminal { .. }
     );
     let claim = if moves { incognito_orphans::begin_move(mux, false) } else { None };
-    // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the
-    // public ids; a released SDK rejects the unknown fields.
+    // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the public ids; a released SDK rejects the unknown fields.
     let public_ids = cmd.names_a_terminal_view()
         && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
+    let _create_scope = crate::mux::terminal_respawn::lazy::lazy_create_scope(mux, false);
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
     if public_ids && let Ok(reply) = &mut result {
         *reply = cmd_terminals::with_public_ids(mux, std::mem::take(reply));
     }
-    // A remote device's lists leave incognito workspaces out (#31210).
     if !pruned && let Ok(reply) = &mut result {
         incognito_remote::prune_reply(mux, client, reply);
     }
@@ -48,7 +43,6 @@ pub(super) fn handle_command_with_cancellation(
     }
     result
 }
-
 fn dispatch_command(
     mux: &Arc<Mux>,
     client: u64,
@@ -60,6 +54,9 @@ fn dispatch_command(
     let actor = origin_gate::connection_actor(mux, client);
     if let Some(remote) = remote_relay::intercept(mux, client, &cmd, writer) {
         return remote;
+    }
+    if let Some(result) = cmd_server::api_command(&cmd) {
+        return result;
     }
     match cmd {
         Command::SubscribeActivity => cmd_subscribe::subscribe_activity(mux, client, writer),
@@ -157,6 +154,7 @@ fn dispatch_command(
             keep_layout,
             restart,
             if_idle,
+            hand_listener_to,
         } => cmd_server::shutdown_daemon(
             mux,
             client,
@@ -167,8 +165,13 @@ fn dispatch_command(
             keep_layout,
             restart,
             if_idle,
+            hand_listener_to,
         ),
         Command::Ping => cmd_server::ping(),
+        Command::DescribeApi => anyhow::bail!("API command dispatch fell through"),
+        Command::ApiDescribe { .. } => anyhow::bail!("API command dispatch fell through"),
+        Command::ApiList => anyhow::bail!("API command dispatch fell through"),
+        Command::ApiLlms => anyhow::bail!("API command dispatch fell through"),
         Command::SetClientInfo {
             name,
             kind,
@@ -266,19 +269,34 @@ fn dispatch_command(
         Command::ReloadConfig => cmd_server::reload_config(mux),
         Command::SetWindowTitle { title } => cmd_server::set_window_title(mux, title),
         Command::ClearWindowTitle => cmd_server::clear_window_title(mux),
-        Command::ListWorkspaces { known, limit, after, since } => match since {
-            Some(since) => {
-                cmd_workspaces::list_workspaces_delta(mux, client, writer.lines_written(), &since)
-            }
-            None => cmd_workspaces::list_workspaces(
-                mux,
-                client,
-                writer.lines_written(),
-                known.as_ref(),
-                limit,
-                after,
-            ),
-        },
+        Command::ListWorkspaces { known, limit, after, since, snapshot, have } => {
+            let capped = limit.is_none() && writer.whole_list_capped();
+            let reply = match cmd_workspaces::CatchUp::of(&since, &have, limit) {
+                Some(asked) => cmd_workspaces::list_workspaces_catch_up(
+                    mux,
+                    client,
+                    writer.lines_written(),
+                    asked,
+                    limit.is_some(),
+                    writer.row_shape(),
+                    &writer.list_snapshots,
+                ),
+                None => cmd_workspaces::list_workspaces(
+                    mux,
+                    client,
+                    writer.lines_written(),
+                    known.as_ref(),
+                    limit,
+                    after,
+                    writer.row_shape(),
+                    snapshot
+                        .as_ref()
+                        .filter(|snapshot| snapshot.asks())
+                        .map(|snapshot| (snapshot, &writer.list_snapshots)),
+                ),
+            };
+            if capped { reply.map(cmd_workspaces::cap_whole_list_reply) } else { reply }
+        }
         Command::GetFrontendProjection { frontend, scope, subject_key } => {
             cmd_frontend::get_frontend_projection(mux, frontend, scope, subject_key)
         }
@@ -387,10 +405,11 @@ fn dispatch_command(
         Command::MintTerminalRendererByTerminal { terminal, ttl_ms } => {
             cmd_terminals::mint_terminal_renderer_by_terminal(mux, client, terminal, ttl_ms)
         }
-        Command::ResolveTerminal { terminal_id } => {
-            cmd_terminals::resolve_terminal(mux, terminal_id)
+        Command::ResolveTerminal { terminal_id, tab } => {
+            cmd_terminals::resolve_terminal(mux, terminal_id, tab)
         }
-        Command::CloseTerminal { terminal_id, terminal_incarnation, mutation } => {
+        Command::CloseTerminal { terminal_id, tab, terminal_incarnation, mutation } => {
+            let terminal_id = cmd_terminals::terminal_named(mux, terminal_id, tab)?;
             cmd_terminals::close_terminal(mux, client, terminal_id, terminal_incarnation, mutation)
         }
         Command::SetTerminalIdlePolicy { surface, terminal_id, idle_close_seconds } => {
@@ -554,20 +573,19 @@ fn dispatch_command(
         Command::SetRatio { pane, dir, ratio } => {
             cmd_panes::set_ratio(mux, actor, pane, dir, ratio)
         }
-        Command::SetSplitRatio { split, ratio, transaction } => {
-            input_qos::note_drag(writer, transaction.is_some() && input_qos::from_app(&actor));
-            cmd_panes::set_split_ratio(mux, client, actor, split, ratio, transaction)
+        cmd @ (Command::SetSplitRatio { .. }
+        | Command::SetViewportPaneWidth { .. }
+        | Command::SetLayoutSizes { .. }
+        | Command::MoveTabToSplit(_)
+        | Command::MoveTabGroupToSplit { .. }
+        | Command::CloseTabGroup { .. }
+        | Command::CloseSurface { .. }
+        | Command::CloseTabs { .. }
+        | Command::ClosePane { .. }) => {
+            command_dispatch_layout::dispatch(mux, client, actor, writer, cmd)
         }
         Command::SetDividerVisible { split, visible, transaction } => {
             cmd_panes::set_divider_visible(mux, actor, split, visible, transaction)
-        }
-        Command::SetViewportPaneWidth { pane, width, transaction } => {
-            input_qos::note_drag(writer, transaction.is_some() && input_qos::from_app(&actor));
-            cmd_panes::set_viewport_pane_width(mux, client, actor, pane, width, transaction)
-        }
-        Command::SetLayoutSizes { values, transaction } => {
-            input_qos::note_drag(writer, input_qos::from_app(&actor));
-            cmd_panes::set_layout_sizes(mux, client, actor, values, transaction)
         }
         Command::SetColumnDock { pane, dock, edge, mode, role, permanent, pinned, transaction } => {
             cmd_panes::set_column_dock(
@@ -609,25 +627,6 @@ fn dispatch_command(
         Command::MoveTabToWorkspace { surface, workspace, transaction } => {
             cmd_tabs::move_tab_to_workspace(mux, actor, surface, workspace, transaction)
         }
-        Command::MoveTabToSplit {
-            surface,
-            pane,
-            edge,
-            ratio,
-            respawn,
-            keep_focus,
-            transaction,
-        } => cmd_tabs::move_tab_to_split(
-            mux,
-            client,
-            surface,
-            pane,
-            edge,
-            ratio,
-            respawn,
-            keep_focus,
-            transaction,
-        ),
         Command::MoveTabToColumn(params) => cmd_tabs::move_tab_to_column(mux, client, params),
         Command::NewRow(params) => cmd_panes::new_row(mux, client, params),
         Command::SetRowHeights(params) => cmd_panes::set_row_heights(mux, client, params),
@@ -666,9 +665,6 @@ fn dispatch_command(
         Command::MoveTabGroup { group, pane, index, transaction } => {
             cmd_tabs::move_tab_group(mux, actor, group, pane, index, transaction)
         }
-        Command::MoveTabGroupToSplit { group, pane, edge, ratio, transaction } => {
-            cmd_tabs::move_tab_group_to_split(mux, actor, group, pane, edge, ratio, transaction)
-        }
         Command::MoveTabGroupToColumn { group, pane, screen, after_column, width, transaction } => {
             cmd_tabs::move_tab_group_to_column(
                 mux,
@@ -692,9 +688,6 @@ fn dispatch_command(
             )
         }
         Command::UngroupTabGroup { group } => cmd_tabs::ungroup_tab_group(mux, actor, group),
-        Command::CloseTabGroup { group, end_terminals } => {
-            cmd_tabs::close_tab_group(mux, actor, group, end_terminals)
-        }
         Command::ListSavedTabGroups => cmd_tabs::list_saved_tab_groups(mux),
         Command::SaveTabGroup { group } => cmd_tabs::save_tab_group(mux, actor, group),
         Command::UnsaveTabGroup { group } => cmd_tabs::unsave_tab_group(mux, actor, group),
@@ -740,7 +733,10 @@ fn dispatch_command(
             keep_awake,
             mutation,
         ),
-        Command::ListPersonal => cmd_profiles::list_personal(mux),
+        Command::SetWorkspaceLabel { workspace, key, label } => {
+            cmd_workspaces::set_workspace_label(mux, client, workspace, key, label)
+        }
+        Command::ListPersonal(params) => cmd_profiles::list_personal(mux, params.known.as_ref()),
         Command::CreateBrowserProfile(params) => browser_profiles::create(mux, params),
         Command::UpdateBrowserProfile(params) => browser_profiles::update(mux, params),
         Command::MoveBrowserProfile(params) => browser_profiles::move_to(mux, params),
@@ -976,21 +972,6 @@ fn dispatch_command(
             palette,
             complete,
         ),
-        Command::CloseSurface { surface } => cmd_tabs::close_surface(mux, actor, surface),
-        Command::CloseTabs { surfaces, end_terminals, transaction, reason, mutation } => {
-            cmd_tabs::close_tabs(
-                mux,
-                client,
-                surfaces,
-                end_terminals,
-                transaction,
-                reason,
-                mutation,
-            )
-        }
-        Command::ClosePane { pane, end_terminals } => {
-            cmd_panes::close_pane(mux, actor, pane, end_terminals)
-        }
         Command::CloseScreen { screen, end_terminals } => {
             cmd_screens::close_screen(mux, actor, screen, end_terminals)
         }
@@ -1094,8 +1075,7 @@ fn dispatch_command(
             resume_max_bytes,
             snapshot,
         } => {
-            // A sized attach is a size report: it starts (or renews) the
-            // lease before the size applies.
+            // A sized attach is a size report: it starts (or renews) the lease before the size applies.
             if let Some(surface) = surface_id.filter(|_| cols.is_some() && rows.is_some()) {
                 size_lease::renew_size_lease(mux, client, surface);
             }

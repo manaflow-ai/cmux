@@ -121,12 +121,35 @@ await requireBrowserLane("agent-pane-transcript-view.test.ts", async () => {
 
   async function pick(page: Page, view: string): Promise<void> {
     await page.getByRole("button", { name: "Chat actions" }).click();
-    await page.getByRole("menuitem", { name: "Transcript view" }).click();
+    await page.getByRole("menuitem", { name: "Transcript View" }).click();
     await page.getByRole("menuitemradio", { name: view }).click();
     await page.getByRole("menu").first().waitFor({ state: "detached" });
   }
 
   describe("transcript view", () => {
+    for (const [label, childRole, child] of [
+      ["Copy", "menuitem", "Copy link"],
+      ["Transcript view", "menuitemradio", "Normal"],
+    ] as const)
+      test(`hovering ${label} and its submenu keeps the More menu open`, async () => {
+        const page = await browser!.newPage({ viewport: { width: 900, height: 900 } });
+        try {
+          await page.goto(pageUrl());
+          await page.getByText(ANSWER).waitFor();
+          await page.getByRole("button", { name: "Chat actions" }).click();
+          const parent = page.getByRole("menu").first();
+          await parent.waitFor();
+          await parent.getByRole("menuitem", { name: label, exact: true }).hover();
+          await page.getByRole("menu").nth(1).waitFor();
+          await page.getByRole(childRole, { name: child, exact: true }).hover();
+          expect(await page.getByRole("menu").count()).toBe(2);
+          expect(await parent.isVisible()).toBe(true);
+          expect(await page.getByRole("menu").nth(1).isVisible()).toBe(true);
+        } finally {
+          await page.close();
+        }
+      });
+
     test("letters typed into the chat menu are its typeahead: they never rename, fork, archive nor change the view", async () => {
       const page = await browser!.newPage({ viewport: { width: 900, height: 900 } });
       await page.goto(pageUrl());
@@ -187,7 +210,7 @@ await requireBrowserLane("agent-pane-transcript-view.test.ts", async () => {
       // Text & Width is no row of its own any more: it ends the Transcript view submenu.
       expect(topRows.some((row) => row.trim().startsWith("Text & Width"))).toBe(false);
 
-      await menu.getByRole("menuitem", { name: "Transcript view" }).click();
+      await menu.getByRole("menuitem", { name: "Transcript View" }).click();
       const radios = page.getByRole("menuitemradio");
       await radios.first().waitFor();
       // Each view by its accessible name (the picked one's check is drawn inside its row).
@@ -241,7 +264,7 @@ await requireBrowserLane("agent-pane-transcript-view.test.ts", async () => {
       const wrapOf = () => page.locator(".cv-shell__body").first().getAttribute("data-wrap");
       const before = await wrapOf();
       await page.getByRole("button", { name: "Chat actions" }).click();
-      await page.getByRole("menuitem", { name: "Transcript view" }).click();
+      await page.getByRole("menuitem", { name: "Transcript View" }).click();
       const toggle = page.getByRole("menuitemcheckbox", { name: "Wrap lines" });
       expect(await toggle.getAttribute("aria-checked")).toBe(before);
       await toggle.click();

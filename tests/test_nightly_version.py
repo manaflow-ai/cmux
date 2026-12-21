@@ -56,12 +56,13 @@ def test_next_track_starts_at_1_0_0():
 
 def test_next_base_comes_from_the_cmux_tui_workspace():
     # cmux-tui/Cargo.toml [workspace.package] is the one cmux-next version;
-    # nightly.yml passes `next-base` to `marketing`. The shipped line is 1.0.0.
+    # nightly.yml passes `next-base` to `marketing`. The shipped line is 2.0.0.
     result = run("next-base")
     assert result.returncode == 0, result.stderr
     base = result.stdout.strip()
-    assert base == "1.0.0", base
-    assert marketing("nightly-next", next_base=base).startswith("1.0.0-nightly.")
+    assert base == "2.0.0", base
+    assert marketing("nightly-next", next_base=base).startswith("2.0.0-nightly.")
+    assert marketing("rc", project=base, next_base=base).startswith("2.0.0-rc.")
 
 
 def test_next_base_refuses_a_workspace_without_a_version():
@@ -216,11 +217,14 @@ def feed_server(body, drops, truncate=False):
             self.end_headers()
             self.wfile.write(data)
 
+        def address_string(self):
+            return self.client_address[0]
+
         def log_message(self, *args):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/appcast.xml", state
 
 

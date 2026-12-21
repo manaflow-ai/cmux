@@ -58,10 +58,12 @@ import UIKit
         // one of them (e31 on an iPhone 17 Pro), whichever it is.
         let before = Self.topRow(table)
         try #require(before.flatMap { Int($0.dropFirst()) }.map { $0 < 40 } == true, "the reader is not at the asks: \(before ?? "none") at the top")
-        let deadline = Date().addingTimeInterval(10)
-        while store.olderOnDisk == 200 || store.isLoadingOlder, Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(16))
+        var deadline = AwakeDeadline(.seconds(10))
+        while store.olderOnDisk == 200 || store.isLoadingOlder, deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(16)) // test: frames for the list to ask for the page; if it does not, the test reads it
         }
+        // A read the list started ends before the test's own: a second read while one is on its way does nothing.
+        try await waitUntil("the list's page read to end") { !store.isLoadingOlder }
         if store.olderOnDisk == 200 { await store.loadOlderPage() }
         // One page or both: this list gives its rows exact heights, so the rows near its end show
         // in one layout pass and more than one of them can ask for a page before the first is read.
@@ -121,9 +123,9 @@ import UIKit
         let below = (40..<45).reversed().map { Self.item($0) }
         items = above + items + below
         update()
-        // The held apply runs on the next pass of the run loop.
-        let deadline = Date().addingTimeInterval(2)
-        while list.hasPendingWork, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
+        // The held apply runs on the next pass of the run loop, and counts the rows above the reader.
+        try await waitUntil("the held apply") { control.newAbove != 0 }
+        try await Task.sleep(for: .seconds(2)) // test: a window for the held rows to show, which must not come while the finger is down; load only shortens it
         #expect(control.newAbove == 3, "while held the pill counts \(control.newAbove), not the 3 rows above the reader")
         #expect(table.numberOfRows(inSection: 1) == 60, "the rows did not wait for rest")
 

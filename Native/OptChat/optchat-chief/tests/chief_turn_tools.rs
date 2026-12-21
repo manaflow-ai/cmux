@@ -5,7 +5,7 @@
 //! a thread), `stop` ends the turn with no final text, `sleep` ends it and
 //! wakes the Chief later.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -726,6 +726,61 @@ fn turn_tools_send_refuses_the_first_long_reply_of_a_turn_then_posts_the_next() 
     h.settle_posts();
 }
 
+/// Issue 73987: "Starting a Claude chat ... now." posted, then the send with the
+/// workspace link came back refused for length, and the Chief stopped: the
+/// person never got the link. A refused send that no later send of the turn
+/// replaced posts as is when the turn ends.
+#[test]
+fn turn_tools_a_refused_long_send_posts_when_the_turn_stops_without_resending() {
+    let mut h = Harness::new(endless_first_turn());
+    running(&mut h, "send claude on the projection memory issue");
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.send(send("Starting a Claude chat on it now."))
+    })
+    .expect("first line");
+    let link = format!(
+        "Claude is on it in [Projection memory](cmux://workspace/ws_f43aab3e7d20adf60e7162aa0beeb21d). {} end.",
+        "word ".repeat(60)
+    );
+    let sp = spawner(&h);
+    let first = link.clone();
+    let refused = run(&mut h, move || sp.send(send(&first))).expect_err("refused for length");
+    assert!(refused.contains("nothing was posted"), "{refused}");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    h.agents.hold(false);
+    h.settle_posts();
+    let posted = wait_send(&mut h, "ws_f43aab3e7d20adf60e7162aa0beeb21d");
+    assert!(
+        posted
+            .iter()
+            .any(|s| texts(&s.1).contains("cmux://workspace/ws_f43aab3e7d20adf60e7162aa0beeb21d")),
+        "the link posted: {posted:?}"
+    );
+}
+
+/// A refused send the Chief cut and sent again posts once: the turn's end adds nothing.
+#[test]
+fn turn_tools_a_refused_send_that_was_resent_does_not_post_twice() {
+    let mut h = Harness::new(endless_first_turn());
+    running(&mut h, "status?");
+    let sp = spawner(&h);
+    let long = format!("{} end.", "word ".repeat(80));
+    run(&mut h, move || sp.send(send(&long))).expect_err("refused");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.send(send("Short answer."))).expect("posts");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(
+        sends(&h).iter().all(|s| !texts(&s.1).contains("word word")),
+        "the refused text never posts: {:?}",
+        sends(&h)
+    );
+}
+
 /// Leo, 2026-11-02: the 45-word refusal cost a resend each time Chief already
 /// knew its answer was long (a status list he asked for). `long: true` says so
 /// up front: the first send posts as is, and `send` without it is still gated.
@@ -1001,7 +1056,10 @@ fn turn_tools_a_wake_the_mac_slept_through_says_the_mac_was_asleep() {
     let last =
         serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
     assert!(last.contains("[wake] verify the restart test"), "{last}");
-    assert!(last.contains("3 min late: this Mac was asleep from "), "{last}");
+    assert!(
+        last.contains("3 min late: this Mac was asleep from "),
+        "{last}"
+    );
     assert!(!last.contains("not running"), "{last}");
 }
 
@@ -1058,10 +1116,74 @@ fn turn_tools_the_brain_loop_fires_a_due_wake_from_its_own_timer() {
     // The loop takes its inputs on its own thread; a shutdown ends it.
     let looping = std::thread::spawn(move || brain.run(rx));
     agents.wait_prompts(1);
-    let prompt = serde_json::to_string(agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    let prompt =
+        serde_json::to_string(agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
     assert!(prompt.contains("[wake] the timer fired"), "{prompt}");
     tx.send(Input::Shutdown { signal: 15 }).unwrap();
     let fatal = looping.join().unwrap();
     assert!(fatal.contains("signal 15"), "{fatal}");
     drop((dir, chat, owner));
+}
+
+#[test]
+fn a_person_interrupts_a_scheduled_wake_without_steering_the_automation() {
+    let mut h = Harness::new(endless_first_turn());
+    h.agents.inner.lock().unwrap().steering = true;
+    let files = Arc::new(
+        optchat_chief::memory_files::MemoryFiles::open_in(&h.dir.path().join("optchat")).unwrap(),
+    );
+    h.brain.set_memory_files(files.clone());
+    h.agents.hold(true);
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("check scheduled task".into()),
+            until: None,
+        })
+    })
+    .unwrap();
+    h.brain.fire_wakes_at(h.brain.pending_wakes()[0].at_ms);
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    h.say("user_local", "look at my change now");
+    h.say("user_local", "only review it");
+    while h.agents.inner.lock().unwrap().cancels.is_empty() {
+        assert!(h.agents.inner.lock().unwrap().steers.is_empty());
+        h.poll_step();
+    }
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(
+        inner.steers.is_empty(),
+        "a wake must not consume human input"
+    );
+    assert_eq!(inner.prompts.len(), 2);
+    let second = serde_json::to_string(&inner.prompts[1]).unwrap();
+    assert!(second.contains("look at my change now") && second.contains("only review it"));
+    drop(inner);
+    for line in ["look at my change now", "only review it"] {
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(k, t)| k == "user" && t.contains(line))
+                .count(),
+            1
+        );
+    }
+    assert!(
+        h.owner
+            .lock()
+            .unwrap()
+            .sends()
+            .iter()
+            .all(|(_, t)| !t.contains("turn failed"))
+    );
+    let runs = files.wake_runs(5).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, "cancelled");
+    assert_eq!(runs[0].reason, "superseded");
 }

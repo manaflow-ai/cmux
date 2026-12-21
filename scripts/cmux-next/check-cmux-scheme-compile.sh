@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile the cmux app scheme (cmux.xcodeproj: the app host and every local
 # package it links, CmuxControlSocket among them) for arm64, without signing,
-# CEF or the zig CLI. The default remains the Debug cmux DEV build used by
+# CEF (but for the published DEV app, CMUX_NEXT_DEV_PRODUCT=1) or the zig CLI. The default remains the Debug cmux DEV build used by
 # dogfood; CMUX_NEXT_CONFIGURATION and the product overrides are used by the
 # separate Release cmux NEXT DEV channel.
 #
@@ -57,6 +57,10 @@ case "$configuration" in
   Debug|Release) ;;
   *) echo "check-cmux-scheme-compile: unsupported configuration '$configuration'" >&2; exit 2 ;;
 esac
+# The compile check builds without the Chromium engine. The published DEV app (CMUX_NEXT_DEV_PRODUCT=1,
+# compile-dev-release.sh, which fetched the pinned engine into CMUX_CEF_CACHE_DIR) embeds it, as NIGHTLY does.
+skip_cef=1
+[[ "${CMUX_NEXT_DEV_PRODUCT:-0}" == 1 ]] && skip_cef=0
 case "$compilation_cache" in 0|1) ;; *) echo "check-cmux-scheme-compile: CMUX_NEXT_COMPILATION_CACHE must be 0 or 1, not '$compilation_cache'" >&2; exit 2 ;; esac
 case "$swift_compilation_mode" in ""|wholemodule|singlefile) ;; *) echo "check-cmux-scheme-compile: unsupported CMUX_NEXT_SWIFT_COMPILATION_MODE '$swift_compilation_mode'" >&2; exit 2 ;; esac
 # shellcheck source=lib/build-scratch.sh
@@ -159,13 +163,20 @@ build() {
   # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
   [[ -n "$swift_import_flags" ]] && xcode_args+=("OTHER_SWIFT_FLAGS=\$(inherited) $swift_import_flags")
   [[ -n "$swift_compilation_mode" ]] && xcode_args+=("SWIFT_COMPILATION_MODE=$swift_compilation_mode")
+  if [[ "$configuration" == Release && -f "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh" ]]; then
+    # Match reload.sh --release, check-release-compile.sh, nightly-golden-compile.sh,
+    # app-build-release.sh, and release.yml so Release scheme compiles share Xcode CAS keys.
+    # shellcheck source=lib/swift-size-opt.sh
+    source "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh"
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
+  fi
   # The Linux whole-app build's REF capture (hybrid_ref_capture.py) reads the frontend lines from the log.
   [[ "${CMUX_NEXT_EMIT_FRONTEND_COMMAND_LINES:-}" == 1 ]] && xcode_args+=(EMIT_FRONTEND_COMMAND_LINES=YES)
   if (( use_cache )); then
-    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings)
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings "$derived_data" "$repo_root")
   fi
   [[ -z "$result_bundle" ]] || xcode_args+=(-resultBundlePath "$result_bundle")
-  CMUX_NEXT_SKIP_CEF=1 CMUX_SKIP_ZIG_BUILD=1 \
+  CMUX_NEXT_SKIP_CEF="$skip_cef" CMUX_SKIP_ZIG_BUILD=1 \
     "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
     xcodebuild "${xcode_args[@]}" \
     -showBuildTimingSummary build 2>&1 | tee "$log"
@@ -209,6 +220,7 @@ if (( kept_path && ! use_cache )); then
   # Every pin resolved from the kept packages: the build fetches nothing either.
   [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" "$use_cache" || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && use_cache )) && cmux_next_cas_failed "$log"; then
@@ -254,7 +266,7 @@ if [[ -n "${CMUX_BUILD_METRICS_OUTPUT:-}" ]]; then
   # Xcode's phase summary and cache remarks. Metrics are advisory: a parser or
   # upload problem must never change the compile verdict.
   cp -f "$log" "$derived_data/cmux-next-build.log" 2>/dev/null || true
-  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS")
+  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS" --build-log "$log")
   metrics_args+=(--compile-outcome "$([[ "$status" == 0 ]] && echo success || echo failure)")
   [[ -n "${CMUX_BUILD_METRICS_SUMMARY:-}" ]] && metrics_args+=(--summary "$CMUX_BUILD_METRICS_SUMMARY")
   python3 "$repo_root/scripts/ci/build_metrics.py" "$derived_data" "${metrics_args[@]}" \

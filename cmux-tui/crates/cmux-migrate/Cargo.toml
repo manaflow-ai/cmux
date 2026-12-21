@@ -10,13 +10,20 @@ description = "Moving to AutoCloud from anywhere: each source (this Mac, a devco
 [lints]
 workspace = true
 
+[features]
+# Default enables the T3 Code SQLite reader (`sources::t3code`). Callers that only need
+# plan/apply/ledger/machine_toml/preview/report and the non-SQLite source readers can opt
+# out of `sqlite` to avoid compiling `libsqlite3-sys` (C) and `rusqlite`.
+default = ["sqlite"]
+sqlite = ["dep:rusqlite"]
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml.workspace = true
 cmux-git.workspace = true
 # T3 Code's statev2.sqlite, opened read-only (sources::t3code).
-rusqlite.workspace = true
+rusqlite = { workspace = true, optional = true }
 # .gitpod.yml; the version cmux-host already builds.
 yaml-rust = "0.4.5"
 

@@ -31,6 +31,17 @@ from test_classic_cloud_routes import clean, in_scope  # noqa: E402
 from test_outbound_hosts import SCAN  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_allowlist(path: Path):
+    """tests/allowlist_json.py's load (it refuses a key given twice). Imported here, not when this module loads:
+    other tooling imports this module for its constants, through sparse checkouts and trigger lists that do not
+    name allowlist_json.py."""
+    import allowlist_json
+
+    return allowlist_json.load(path)
+
+
 SEEDED = ROOT / "tests" / "egress_seeded.json"
 GATE = "cmux-tui/crates/cmux-egress/"
 # cmux-mobile-link's `egress::http_client_builder(site)` wraps the gate's builder with the system proxy.
@@ -60,8 +71,14 @@ def call_args(text: str, open_paren: int) -> str:
     return text[open_paren + 1:]
 
 
+_CALL_NEEDLES = ("cmux_egress::", "::egress::")
+_CALL_NEEDLES_B = (b"cmux_egress::", b"::egress::")
+
+
 def sites_in(text: str, rel: str) -> list[str]:
     """The site names one file's gate calls pass (test modules and comments left out)."""
+    if not any(n in text for n in _CALL_NEEDLES):
+        return []
     code = clean(text, Path(rel).suffix)
     out = []
     for m in CALL.finditer(code):
@@ -73,7 +90,8 @@ def sites_in(text: str, rel: str) -> list[str]:
 
 def scan(root: Path = ROOT) -> dict[str, list[str]]:
     """{site: [files]} for every gate site in NEXT's Rust source."""
-    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SCAN["include"]], capture_output=True)
+    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SCAN["include"]],
+                       capture_output=True, timeout=60)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.decode(errors="replace"))
     found: dict[str, list[str]] = {}
@@ -83,7 +101,10 @@ def scan(root: Path = ROOT) -> dict[str, list[str]]:
         path = root / rel
         if path.is_symlink() or not path.is_file():
             continue
-        for site in sites_in(path.read_text(encoding="utf-8", errors="replace"), rel):
+        raw = path.read_bytes()
+        if not any(n in raw for n in _CALL_NEEDLES_B):
+            continue
+        for site in sites_in(raw.decode("utf-8", errors="replace"), rel):
             found.setdefault(site, [])
             if rel not in found[site]:
                 found[site].append(rel)
@@ -91,7 +112,8 @@ def scan(root: Path = ROOT) -> dict[str, list[str]]:
 
 
 def load(path: Path = SEEDED) -> dict:
-    return json.loads(path.read_text())
+    """The file, refusing a key given twice in any object (tests/allowlist_json.py)."""
+    return load_allowlist(path)
 
 
 def test_exists(ref: str, root: Path = ROOT) -> str | None:
@@ -176,6 +198,17 @@ class Matcher(unittest.TestCase):
         self.assertTrue(any(b.startswith("gone:") for b in bad))
         data = {"todo_max": 0, "sites": {"a": {"todo": True}}}
         self.assertTrue(any("todo_max" in b for b in problems({"a": ["x.rs"]}, data)))
+
+    def test_a_site_listed_twice_is_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            twice = Path(tmp) / "seeded.json"
+            twice.write_text('{"sites": {"a": {"none": "first"}, "a": {"none": "second"}}}')
+            with self.assertRaisesRegex(ValueError, r"seeded\.json: the key 'a' is listed twice"):
+                load(twice)
+            once = Path(tmp) / "once.json"
+            once.write_text('{"sites": {"a": {"none": "x"}, "b": {"none": "y"}}}')
+            self.assertEqual(sorted(load(once)["sites"]), ["a", "b"])
 
     def test_the_named_fn_itself_must_ask_capture(self):
         import tempfile

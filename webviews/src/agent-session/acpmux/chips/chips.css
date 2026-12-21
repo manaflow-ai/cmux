@@ -251,6 +251,9 @@
   display: block;
   max-width: 100%;
 }
+.cv-media__external-controls {
+  margin-top: var(--ds-space-fixed-2);
+}
 .cv-media__poster {
   appearance: none;
   position: absolute;
@@ -414,26 +417,78 @@
   height: auto;
   aspect-ratio: var(--cv-media-w) / var(--cv-media-h);
 }
-/* Web media before it loads (RemoteMedia): its site and Load, like a web image's placeholder. */
-.cv-media.is-remote {
+/* Web media waiting for a click (RemoteMedia: another site, a load the host declined) or failed: one
+   line like a web image's placeholder, its play glyph, name, site and Load, never an empty 16:9 card
+   (Lawrence, 2026-12-04: "can we handle videos better"). */
+.cv-media.is-remote:not([data-reserve]) {
   flex-direction: row;
+  /* In a narrow message (a person's sent bubble) the site and Load go to a second line instead of
+     squeezing the name and the site to a few letters (reply-video-row-fit-browser.test.ts). */
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  justify-content: flex-start;
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  min-width: 0;
   min-height: 0;
-  padding: 6px 10px;
+  padding: 4px 4px 4px 10px;
   border-radius: 8px;
+  background: none;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cv-fg) 14%, transparent);
+  vertical-align: middle;
 }
-.cv-media__host {
+/* Under a paragraph (Markdown.tsx Thumbs) the line is as wide as its words, not the column. */
+.cv-thumbs__item > .cv-media.is-remote:not([data-reserve]) {
+  align-self: flex-start;
   max-width: 100%;
+}
+.cv-media.is-remote:not([data-reserve]) > .cv-chip__icon {
+  flex: none;
+  color: var(--cv-text-muted);
+}
+.cv-media__label {
+  min-width: 0;
   overflow: hidden;
+  color: var(--cv-text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* In the reserved box the site is a caption over Load, never wider than the box. */
-.cv-media.is-video[data-reserve] .cv-media__host {
+/* A name or site longer than its line is cut with an ellipsis, so the row never runs past its message. */
+.cv-media__host {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--cv-text-muted);
   font-size: var(--text-detail);
-  opacity: 0.7;
+  letter-spacing: var(--text-detail--letter-spacing);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-media.is-remote:not([data-reserve]) > .cv-image-placeholder__load {
+  flex: none;
+  margin-left: var(--ds-space-fixed-1);
+}
+/* A web video the host fetches by itself, while it comes: the player's box with its play button where
+   the poster's will be and its site in the corner. Nothing in it is a control yet. */
+.cv-media.is-video.is-remote[data-reserve] {
+  justify-content: center;
+  align-items: center;
+}
+.cv-media.is-video.is-remote[data-reserve] > .cv-media__play {
+  opacity: 0.6;
+}
+.cv-media.is-video.is-remote[data-reserve] > .cv-media__host {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  max-width: calc(100% - 16px);
+}
+/* The shared breathe (pages/shared/desktop.css), as a working row's mark, only while it loads (one
+   still off screen waits, and is not busy); still under Reduce Motion and the static look. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-status-indicators="static"]) .cv-media.is-video.is-remote[data-reserve][aria-busy="true"] > .cv-media__play {
+    animation: cmux-breathe var(--cmux-breath-period, 2.4s) ease-in-out 400ms infinite;
+  }
 }
 
 /* A reply's image thumbnail (ReplyImage.tsx `thumb`): glass of one fixed shape
@@ -712,4 +767,157 @@ button.cv-thumb:focus-visible {
 .cv-thumbs__compare:focus-visible {
   outline: 2px solid var(--agent-accent-soft);
   outline-offset: 1px;
+}
+
+/* Inline file-type language icons (FileKindIcon.tsx / FileLangGlyph.tsx, fileKindIcon.experiment.ts):
+   14px / 1em baseline-aligned vector glyphs with zero pill box across 3 selectable variants:
+   - lang-brand: recognizable brand hues (Antigravity-style)
+   - lang-muted: desaturated, luminance-matched tint for calm dense paragraphs on dark & glass
+   - lang-mono: crisp monochrome silhouettes with zero color noise */
+.cv-chip > .cv-file-lang {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.18em;
+}
+.cv-file-lang--rust {
+  --cv-lang-color: #ea6436; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--swift {
+  --cv-lang-color: #f35c42; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--typescript {
+  --cv-lang-color: #4b96e8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--javascript {
+  --cv-lang-color: #ecc94b; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--python {
+  --cv-lang-color: #4b91cf; /* colour-allow: fixed language brand hue, which is no theme role */
+  --cv-lang-secondary: #f0c446; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--go {
+  --cv-lang-color: #29c5e8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--markdown {
+  --cv-lang-color: #94a3b8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--html {
+  --cv-lang-color: #ef633c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--css {
+  --cv-lang-color: #4ea1ff; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--data {
+  --cv-lang-color: #b78bfa; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--shell {
+  --cv-lang-color: #4ade80; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--sql {
+  --cv-lang-color: #e278e8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--image {
+  --cv-lang-color: #f472b6; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--video {
+  --cv-lang-color: #818cf8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--log {
+  --cv-lang-color: #a8a29e; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+.cv-file-lang--text,
+.cv-file-lang--code,
+.cv-file-lang--doc {
+  --cv-lang-color: #94a3b8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+
+/* Light theme contrast tuning so yellows, cyans, and greens stay razor-sharp on light paper. */
+:root[data-theme="light"] .cv-file-lang--rust {
+  --cv-lang-color: #d94f21; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--swift {
+  --cv-lang-color: #e24329; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--typescript {
+  --cv-lang-color: #2b6cb8; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--javascript {
+  --cv-lang-color: #b8860b; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--python {
+  --cv-lang-color: #306998; /* colour-allow: fixed language brand hue, which is no theme role */
+  --cv-lang-secondary: #c99410; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--go {
+  --cv-lang-color: #008cb4; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--markdown {
+  --cv-lang-color: #4e5d6c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--html {
+  --cv-lang-color: #d6431c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--css {
+  --cv-lang-color: #2563eb; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--data {
+  --cv-lang-color: #7c4dff; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--shell {
+  --cv-lang-color: #168a44; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--sql {
+  --cv-lang-color: #a832b5; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--image {
+  --cv-lang-color: #c8377c; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--video {
+  --cv-lang-color: #4f46e5; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--log {
+  --cv-lang-color: #6b6560; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+:root[data-theme="light"] .cv-file-lang--text,
+:root[data-theme="light"] .cv-file-lang--code,
+:root[data-theme="light"] .cv-file-lang--doc {
+  --cv-lang-color: #5c6876; /* colour-allow: fixed language brand hue, which is no theme role */
+}
+
+/* Variant A — Crisp Brand Color (Antigravity-style). */
+.cv-chip > .cv-file-lang.cv-file-lang--lang-brand,
+.cv-file-lang.cv-file-lang--lang-brand {
+  color: var(--cv-lang-color, var(--agent-link));
+  --cv-lang-color-2: var(--cv-lang-secondary, var(--cv-lang-color, var(--agent-link)));
+}
+
+/* Variant B — Harmonized Muted Tint (desaturated, luminance-matched for calm readability). */
+.cv-chip > .cv-file-lang.cv-file-lang--lang-muted,
+.cv-file-lang.cv-file-lang--lang-muted {
+  color: color-mix(in srgb, var(--cv-lang-color, var(--agent-link)) 52%, var(--cv-text-dim, var(--cv-text)));
+  --cv-lang-color-2: color-mix(
+    in srgb,
+    var(--cv-lang-secondary, var(--cv-lang-color, var(--agent-link))) 52%,
+    var(--cv-text-dim, var(--cv-text))
+  );
+}
+:root[data-theme="light"] .cv-chip > .cv-file-lang.cv-file-lang--lang-muted,
+:root[data-theme="light"] .cv-file-lang.cv-file-lang--lang-muted {
+  color: color-mix(in srgb, var(--cv-lang-color, var(--agent-link)) 58%, var(--cv-text-dim, var(--cv-text)));
+  --cv-lang-color-2: color-mix(
+    in srgb,
+    var(--cv-lang-secondary, var(--cv-lang-color, var(--agent-link))) 58%,
+    var(--cv-text-dim, var(--cv-text))
+  );
+}
+
+/* Variant C — Crisp Monochrome Glyphs (language-specific silhouettes, zero color noise). */
+.cv-chip > .cv-file-lang.cv-file-lang--lang-mono,
+.cv-file-lang.cv-file-lang--lang-mono {
+  color: color-mix(in srgb, var(--cv-text) 62%, var(--agent-link));
+  --cv-lang-color-2: color-mix(in srgb, var(--cv-text) 62%, var(--agent-link));
+}
+
+.cv-chip.is-elsewhere .cv-file-lang {
+  opacity: 0.78;
 }

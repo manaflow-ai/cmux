@@ -2,8 +2,7 @@
 // very sad... it's not cute. It's not happy."): one small static illustration, one plain line and
 // one useful button. The art is decorative (alt="", the line says it all) and has a fixed box from
 // its width and height attributes, so the line and the button never move when the image loads.
-// Without `art` (the pet turned off, or a surface that already draws the mascot beside it) it is
-// the line and the button alone, in the same place. It opens in one frame: no fade, no loop.
+// Without `art` it is the line and the button alone, in the same place. It opens in one frame: no fade, no loop.
 import { Button } from "../Button";
 import { cx } from "../cx";
 import "../controls.css";

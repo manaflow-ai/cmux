@@ -18,7 +18,7 @@ import {
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
-import { skeletonField } from "./skeleton";
+import { dropSkeleton, followLivePrompt, skeletonField } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
 import { LIVE_THINKING } from "../conversation/turns";
 
@@ -177,6 +177,7 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   if (root) root.style.removeProperty("opacity");
   if (!host) return false;
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
+  if (root) carryCopyScroll(host, root);
   host.remove();
   handOverSkeleton(doc);
   const value = shown();
@@ -193,31 +194,211 @@ const SKELETON_WAIT_MS = 10_000;
 /// The copy's prompt fields whose handover waits on the live prompt (`handOverSkeleton`).
 const handingOver = new WeakSet<HTMLElement>();
 
-/// Moves what the person typed in the copy's prompt field into the live prompt, as typing (the host's
-/// `insertText`, as its queued keys go in), with the caret there when the field had it. The field stays
-/// over the live prompt until that editor is up, so nothing typed meanwhile is lost. A second call while
-/// one waits on the same field does nothing, so both the copy's removal and the live composer's hole
-/// (#50067's `fitLiveComposer`, after it cuts the hole) may call it.
+type SkeletonSelection = {
+  start: number;
+  end: number;
+  direction: "forward" | "backward" | "none";
+};
+
+type MarkdownFieldWriter = {
+  writeText(
+    value: string,
+    selectionStart: number,
+    selectionEnd: number,
+    selectionDirection?: "forward" | "backward" | "none",
+  ): void;
+};
+
+type MarkdownFieldHost = HTMLElement & {
+  acpmuxMarkdownField?: MarkdownFieldWriter;
+};
+
+const BLOCK_TAGS = new Set(["DIV", "P", "LI", "BLOCKQUOTE", "PRE", "H1", "H2", "H3", "H4", "H5", "H6"]);
+
+function isTrailingPlaceholderBr(node: Node): boolean {
+  if (node.nodeType !== 1 || (node as Element).tagName !== "BR") return false;
+  if (node.nextSibling !== null) return false;
+  const parent = node.parentNode;
+  if (!parent || parent.nodeType !== 1) return false;
+  const prev = node.previousSibling;
+  return prev !== null && !(prev.nodeType === 1 && (prev as Element).tagName === "BR");
+}
+
+function walkFieldText(root: HTMLElement, stop?: { node: Node; offset: number }): { text: string; reached: boolean } {
+  let text = "";
+  let reached = false;
+  let needBlockBreak = false;
+
+  const visit = (node: Node): void => {
+    if (reached) return;
+    if (stop && node === stop.node) {
+      if (node.nodeType === 3) {
+        const data = (node as Text).data;
+        if (needBlockBreak && stop.offset > 0) {
+          text += "\n";
+          needBlockBreak = false;
+        }
+        text += data.slice(0, Math.max(0, Math.min(stop.offset, data.length)));
+        reached = true;
+        return;
+      }
+      const children = node.childNodes;
+      const limit = Math.max(0, Math.min(stop.offset, children.length));
+      for (let i = 0; i < limit; i += 1) visit(children[i]!);
+      reached = true;
+      return;
+    }
+    if (node.nodeType === 3) {
+      const data = (node as Text).data;
+      if (data.length > 0 && needBlockBreak) {
+        text += "\n";
+        needBlockBreak = false;
+      }
+      text += data;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = (node as Element).tagName;
+    if (tag === "BR") {
+      if (!isTrailingPlaceholderBr(node)) {
+        if (needBlockBreak) {
+          text += "\n";
+          needBlockBreak = false;
+        }
+        text += "\n";
+      }
+      return;
+    }
+    const isBlock = node !== root && BLOCK_TAGS.has(tag);
+    if (isBlock && text.length > 0 && !text.endsWith("\n")) {
+      needBlockBreak = true;
+    }
+    for (let child = node.firstChild; child && !reached; child = child.nextSibling) {
+      visit(child);
+    }
+    if (isBlock && text.length > 0 && !text.endsWith("\n")) {
+      needBlockBreak = true;
+    }
+  };
+
+  visit(root);
+  return { text, reached };
+}
+
+function offsetInField(_doc: Document, root: HTMLElement, node: Node, offset: number): number | null {
+  if (!root.contains(node)) return null;
+  const walked = walkFieldText(root, { node, offset });
+  return walked.reached ? walked.text.length : null;
+}
+
+function readSkeletonText(field: HTMLElement): string {
+  if (typeof field.innerText === "string") return field.innerText;
+  return walkFieldText(field).text;
+}
+
+function captureSkeletonSelection(doc: Document, field: HTMLElement): SkeletonSelection | null {
+  const sel = doc.getSelection();
+  if (!sel || sel.rangeCount === 0 || !sel.anchorNode || !sel.focusNode) return null;
+  const anchor = offsetInField(doc, field, sel.anchorNode, sel.anchorOffset);
+  const focus = offsetInField(doc, field, sel.focusNode, sel.focusOffset);
+  if (anchor === null || focus === null) return null;
+  if (anchor <= focus) {
+    return { start: anchor, end: focus, direction: anchor === focus ? "none" : "forward" };
+  }
+  return { start: focus, end: anchor, direction: "backward" };
+}
+
+function textPositionAt(root: HTMLElement, target: number): { node: Node; offset: number } {
+  const showText = root.ownerDocument.defaultView?.NodeFilter?.SHOW_TEXT ?? 4;
+  const walker = root.ownerDocument.createTreeWalker(root, showText);
+  let remaining = Math.max(0, target);
+  let lastText: Text | null = null;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    lastText = node;
+    const len = node.data.length;
+    if (remaining <= len) return { node, offset: remaining };
+    remaining -= len;
+  }
+  if (lastText) return { node: lastText, offset: lastText.data.length };
+  return { node: root, offset: root.childNodes.length };
+}
+
+function restoreDomSelection(doc: Document, live: HTMLElement, selection: SkeletonSelection): void {
+  const sel = doc.getSelection();
+  if (!sel) return;
+  const start = textPositionAt(live, selection.start);
+  const end = textPositionAt(live, selection.end);
+  if (selection.direction === "backward" && typeof sel.setBaseAndExtent === "function") {
+    sel.setBaseAndExtent(end.node, end.offset, start.node, start.offset);
+    return;
+  }
+  const range = doc.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/// Moves what the person typed in the copy's prompt field into the live prompt, preserving IME
+/// composition, caret position, and selection direction. The field stays over the live prompt until
+/// that editor is up (and until any active IME composition ends), so nothing typed meanwhile is lost.
+/// A second call while one waits on the same field does nothing, so both the copy's removal and the
+/// live composer's hole (#50067's `fitLiveComposer`, after it cuts the hole) may call it.
 export function handOverSkeleton(doc: Document = document): void {
   const field = skeletonField(doc);
   const view = doc.defaultView;
   if (!field || !view || handingOver.has(field)) return;
   handingOver.add(field);
+  // The copy is gone (or the live composer shows through its hole): the field, and its caret, wait on the
+  // live prompt where it lays out, never where the copy's prompt was (skeleton.ts `followShownPrompt`).
+  followLivePrompt(field);
   let timer: number | undefined;
+  let waitingComposition = false;
+
+  const onCompositionEnd = () => {
+    waitingComposition = false;
+    field.removeEventListener("compositionend", onCompositionEnd);
+    // Wait one microtask so the browser commits composed text into `field` before we read it.
+    queueMicrotask(finish);
+  };
+
   const finish = () => {
+    // IME Gate: never unmount the skeleton field mid-composition.
+    if (field.dataset.cmuxComposing === "1") {
+      if (!waitingComposition) {
+        waitingComposition = true;
+        view.removeEventListener(COMPOSER_READY_EVENT, finish);
+        view.clearTimeout(timer);
+        field.addEventListener("compositionend", onCompositionEnd, { once: true });
+      }
+      return;
+    }
     view.removeEventListener(COMPOSER_READY_EVENT, finish);
+    field.removeEventListener("compositionend", onCompositionEnd);
     view.clearTimeout(timer);
     // The live placeholder shows again with the field gone; the live editor's own draft hides it.
     doc.documentElement.removeAttribute(SNAPSHOT_TYPED_ATTRIBUTE);
-    const text = field.innerText ?? field.textContent ?? "";
+    const text = readSkeletonText(field);
     const focused = doc.activeElement === field;
+    const selection = captureSkeletonSelection(doc, field);
     const live = doc.querySelector<HTMLElement>(LIVE_PROMPT);
-    field.remove();
+    dropSkeleton(field);
     if (!live || !(focused || text.length > 0)) return;
     // The person's own typing goes on in the live prompt: theirs, so a `system` move's typing guard
     // (which sees them typing in the field) does not refuse it.
     focusRoute(live, "person", "the copy's prompt field hands over to the live prompt", { preventScroll: true });
-    if (text.length > 0) doc.execCommand("insertText", false, text);
+    if (text.length > 0) {
+      const start = selection ? Math.min(selection.start, text.length) : text.length;
+      const end = selection ? Math.min(selection.end, text.length) : text.length;
+      const direction = selection?.direction ?? "none";
+      const mdField = live.closest<MarkdownFieldHost>(".acpmux-md-field")?.acpmuxMarkdownField;
+      if (mdField) {
+        mdField.writeText(text, start, end, direction);
+      } else {
+        doc.execCommand("insertText", false, text);
+        if (selection) restoreDomSelection(doc, live, { start, end, direction });
+      }
+    }
   };
   if (doc.querySelector(LIVE_PROMPT)) {
     finish();
@@ -269,36 +450,66 @@ export function liveStepsBack(doc: Document = document): boolean {
   const copy = doc.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
   const root = doc.getElementById("root");
   if (!copy || !root) return false;
-  const live = bandAboveRows(root);
+  // When hidden tabs temporarily release mounted row DOM (`useHiddenRelease`), 0 rows is expected
+  // rather than a short live transcript stepping back behind the saved copy.
+  if (root.querySelector("[data-rows-released]")) return false;
   const drawn = bandAboveRows(copy);
-  return live !== undefined && drawn !== undefined && live > drawn + BAND_SLACK_PX;
+  if (drawn === undefined) return false;
+  const live = bandAboveRows(root);
+  if (live === undefined) {
+    // A mounted transcript scroller whose height is still 0 has not laid out yet (unlike an error
+    // or New Tab screen, which renders no transcript scroller): hold the cached copy so the pane
+    // never blanks between copy removal and the live transcript's first layout.
+    const scroller =
+      root.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ?? root.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+    return scroller !== null && scroller.clientHeight === 0;
+  }
+  return live > drawn + BAND_SLACK_PX;
 }
 
 /// Ends a takeover waiting for the live rows to fill the view (``swapChatSnapshot``).
 let stopCoverWait: (() => void) | undefined;
 
-/// Reads `step` again at the frame after the live page next changes, once: a page drawn from what it
-/// kept waits so for acpmux's answer (``swapChatSnapshot``), whose rows land as markup.
-function waitForFinal(doc: Document, root: HTMLElement, step: () => void): void {
+/// Reads `step` again at the frame after the live page next changes (or resizes, or after `capMs`
+/// when bounded), once: avoids polling `liveMatchesCopy` layout reads on idle animation frames
+/// while still swapping on the exact frame a mutation settles or when the cap expires.
+function waitForSwapChange(doc: Document, root: HTMLElement, step: () => void, capMs?: number): void {
   const view = doc.defaultView ?? window;
   stopCoverWait?.();
   let frame: number | undefined;
+  let timer: number | undefined;
+  const run = () => {
+    stopCoverWait?.();
+    stopCoverWait = undefined;
+    step();
+  };
   const again = () => {
     if (frame !== undefined) return;
     frame = view.requestAnimationFrame(() => {
       frame = undefined;
-      stopCoverWait?.();
-      stopCoverWait = undefined;
-      step();
+      run();
     });
   };
   const observer = new view.MutationObserver(again);
   observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
-  answerLanded = again;
+  view.addEventListener("resize", again);
+  if (capMs === undefined) {
+    answerLanded = again;
+  } else {
+    timer = view.setTimeout(
+      () => {
+        timer = undefined;
+        run();
+      },
+      Math.max(0, capMs),
+    );
+  }
   stopCoverWait = () => {
     observer.disconnect();
+    view.removeEventListener("resize", again);
     if (answerLanded === again) answerLanded = undefined;
     if (frame !== undefined) view.cancelAnimationFrame(frame);
+    if (timer !== undefined) view.clearTimeout(timer);
   };
 }
 
@@ -350,11 +561,13 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     const matched = !host.shadowRoot || !root || liveMatchesCopy(host.shadowRoot, root);
     if (!matched && capFrom === undefined && final()) capFrom = now;
     if (!matched && capFrom === undefined && root) {
-      waitForFinal(doc, root, step);
+      waitForSwapChange(doc, root, step);
       return;
     }
-    if (!matched && now - (capFrom ?? start) < SWAP_MATCH_MS) {
-      view.requestAnimationFrame(step);
+    const remaining = SWAP_MATCH_MS - (now - (capFrom ?? start));
+    if (!matched && remaining > 0) {
+      if (root) waitForSwapChange(doc, root, step, remaining);
+      else view.requestAnimationFrame(step);
       return;
     }
     const held = { ms: waited, matched };
@@ -395,6 +608,71 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
 /// after the handshake. At 10 s the copy went while acpmux was still starting, and the pane went
 /// blank until the chat came (Leo, 2026-11-09: "flickered in and out").
 const SNAPSHOT_HOLD_MS = 40_000;
+
+/// True when the live page under the cached copy is already rendered, aligned within a pixel, and
+/// has not stepped back: a keydown can bridge straight to interactive without being swallowed.
+function canBridgeLiveDirectly(doc: Document): boolean {
+  if (typeof window === "undefined" || !liveSide().drawn) return false;
+  const host = doc.querySelector(SNAPSHOT_HOST_TAG);
+  const root = doc.getElementById("root");
+  if (!host?.shadowRoot || !root) return false;
+  return liveMatchesCopy(host.shadowRoot, root) && !liveStepsBack(doc);
+}
+
+/// Copy hosts the reader wheeled while live stepped back; their reading position is carried to live on swap.
+const wheeledCopyHosts = new WeakSet<Element>();
+
+/// Transfers a wheel-scrolled reading position from the cached copy to the live transcript before
+/// the copy leaves, anchoring by topmost visible `data-row-id` when present and falling back to
+/// distance from the bottom so the reader never jumps back on takeover.
+function carryCopyScroll(host: Element, root: HTMLElement): void {
+  if (!wheeledCopyHosts.has(host) || !host.shadowRoot) return;
+  wheeledCopyHosts.delete(host);
+  const copyScroller =
+    host.shadowRoot.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ??
+    host.shadowRoot.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+  const liveScroller =
+    root.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ?? root.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+  if (!copyScroller || !liveScroller) return;
+  const copyView = copyScroller.getBoundingClientRect();
+  const liveView = liveScroller.getBoundingClientRect();
+  if (copyView.height > 0 && liveView.height > 0) {
+    let anchor: { id: string; offset: number; top: number } | undefined;
+    for (const row of Array.from(copyScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`))) {
+      const id = row.dataset.rowId;
+      if (!id) continue;
+      const box = row.getBoundingClientRect();
+      if (
+        box.height > 0 &&
+        box.bottom > copyView.top &&
+        box.top < copyView.bottom &&
+        (!anchor || box.top < anchor.top)
+      ) {
+        anchor = { id, offset: box.top - copyView.top, top: box.top };
+      }
+    }
+    if (anchor) {
+      const liveRow = Array.from(liveScroller.querySelectorAll<HTMLElement>(`${ROW_SELECTOR}[data-row-id]`)).find(
+        (row) => row.dataset.rowId === anchor.id,
+      );
+      const liveBox = liveRow?.getBoundingClientRect();
+      if (liveBox && liveBox.height > 0) {
+        const next = liveScroller.scrollTop + (liveBox.top - liveView.top - anchor.offset);
+        const max = Math.max(0, liveScroller.scrollHeight - liveScroller.clientHeight);
+        liveScroller.scrollTop = max > 0 ? Math.max(0, Math.min(max, next)) : Math.max(0, next);
+        return;
+      }
+    }
+  }
+  const copyMax = Math.max(0, copyScroller.scrollHeight - copyScroller.clientHeight);
+  const liveMax = Math.max(0, liveScroller.scrollHeight - liveScroller.clientHeight);
+  if (copyMax > 0 && liveMax > 0) {
+    const fromBottom = Math.max(0, copyMax - copyScroller.scrollTop);
+    liveScroller.scrollTop = Math.max(0, Math.min(liveMax, liveMax - fromBottom));
+  } else {
+    liveScroller.scrollTop = Math.max(0, copyScroller.scrollTop);
+  }
+}
 
 /// Ends the drawn copy's input watch (``reportChatSnapshot``) while one runs.
 let stopCopyInput: (() => void) | undefined;
@@ -475,6 +753,26 @@ export function reportChatSnapshot(
       // A press or key in the copy's prompt field (skeleton.ts) is the person typing: it keeps the copy.
       const field = skeletonField(document);
       if (event && field && event.target instanceof Node && field.contains(event.target)) return;
+      // A wheel while the live transcript has not laid out yet scrolls the cached copy directly
+      // instead of removing it into a blank pane; once live is ready it bridges straight over.
+      if (event && event.type === "wheel" && showsChatSnapshot() && liveStepsBack(document)) {
+        const wheel = event as WheelEvent;
+        const host = document.querySelector(SNAPSHOT_HOST_TAG);
+        const copyScroller =
+          host?.shadowRoot?.querySelector<HTMLElement>(SHOWN_SCROLLER_SELECTOR) ??
+          host?.shadowRoot?.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+        if (host && copyScroller) {
+          copyScroller.scrollTop += wheel.deltaY;
+          wheeledCopyHosts.add(host);
+        }
+        return;
+      }
+      // When the live page underneath is already rendered and aligned with the cached copy, bridge
+      // straight to interactive on keydown without swallowing the person's first keystroke.
+      if (event && event.type === "keydown" && canBridgeLiveDirectly(document)) {
+        removeChatSnapshot();
+        return stop();
+      }
       // Only a press on the copy is consumed: once it is gone, input reaches the page as usual.
       if (event && event.type !== "wheel" && showsChatSnapshot()) {
         event.preventDefault();

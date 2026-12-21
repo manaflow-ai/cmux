@@ -108,6 +108,73 @@ fn a_reconnect_ends_only_the_terminals_this_daemon_abandoned() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// https://github.com/manaflow-ai/cmux/issues/86067: a restarted daemon re-attaching to a
+/// terminal the holder lists gets its ring from the oldest byte. Through the real link,
+/// everything up to where the holder listed it ends reads as replay (its queries are never
+/// answered again); only what the holder sends past that end is live.
+#[test]
+fn a_reattach_reads_the_listed_ring_as_replay_and_later_output_as_live() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.subsec_nanos());
+    let dir = std::env::temp_dir().join(format!("chr-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("h.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let id = [0xc1; 16];
+    let ring: &[u8] = b"$ nvim\r\n\x1b[c\x1b[>q\x1b[14t";
+    let end = ring.len() as u64;
+    let stand_in = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut reader = wire::Reader::default();
+        let hello = next_frame(&stream, &mut reader, "HELLO");
+        assert_eq!(hello.kind, Kind::Hello as u16);
+        let fd = stream.as_raw_fd();
+        let payload = Out::default().u16(wire::VERSION).u32(1).0;
+        wire::send_all(fd, &wire::encode(Kind::Welcome, 0, &payload), &[]).unwrap();
+        // Listed with its ring from offset 0 to `end`; the master is a stand-in.
+        let (master, write_end) = io::pipe().unwrap();
+        let entry = Out::default().i32(0).u64(0).u64(end).u8(0).bytes(&id).0;
+        let frame = wire::encode_with_fds(Kind::Listed, 0, 1, &entry, 1);
+        wire::send_all(fd, &frame, &[master.as_raw_fd()]).unwrap();
+        let attach = next_frame(&stream, &mut reader, "ATTACH");
+        assert_eq!((attach.kind, attach.chan), (Kind::Attach as u16, 1));
+        // The ring, then output the shell wrote after the listing.
+        let replayed: Vec<u8> =
+            Out::default().u64(0).0.into_iter().chain(ring.iter().copied()).collect();
+        wire::send_all(fd, &wire::encode(Kind::Data, 1, &replayed), &[]).unwrap();
+        let live: Vec<u8> = Out::default().u64(end).0.into_iter().chain(*b"\x1b[5n").collect();
+        wire::send_all(fd, &wire::encode(Kind::Data, 1, &live), &[]).unwrap();
+        (stream, write_end)
+    });
+
+    let service = Arc::new(HolderService::new(socket, [0x45; 32]));
+    let link = service.link().expect("the link to the stand-in");
+    let terminal = service.reattach(&id).unwrap().expect("the holder lists the terminal");
+    let mut buf = [0u8; 64];
+    let mut replay = Vec::new();
+    while replay.len() < ring.len() {
+        let n = terminal.sink.read_for_test(&mut buf);
+        assert!(n > 0 && terminal.sink.in_flight_replay(), "the listed ring reads as replay");
+        replay.extend_from_slice(&buf[..n]);
+        terminal.sink.confirm_parsed();
+    }
+    assert_eq!(replay, ring);
+    let n = terminal.sink.read_for_test(&mut buf);
+    assert_eq!(&buf[..n], b"\x1b[5n");
+    assert!(!terminal.sink.in_flight_replay(), "past the listed end is live");
+
+    let (stream, write_end) = stand_in.join().expect("the stand-in sent the ring");
+    service.superseded.store(true, Ordering::Release);
+    terminal.sink.detach();
+    drop(link);
+    drop(service);
+    drop(stream);
+    drop(write_end);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A holder that takes every link and drops it at once (it answers the
 /// HELLO, then closes) must not be relinked in a tight loop. Before,
 /// each lost link started a new `holder-restart` thread that connected
@@ -181,4 +248,25 @@ fn a_dead_or_zombie_shell_is_gone_and_a_running_one_is_not() {
     assert!(shell_gone(pid), "a reaped shell is gone");
     assert!(!shell_gone(i32::try_from(std::process::id()).expect("pid")));
     assert!(!shell_gone(0));
+}
+
+/// A holder outlives every daemon that links it: after a restart or an
+/// update its parent is launchd and the daemon that started it is gone.
+/// Its `--owner` mark must not name that daemon's pid, or `ps` shows a live
+/// holder that keeps every terminal of the session as an orphan of a dead
+/// process, and ending it ends every terminal it keeps. The mark names the
+/// app and tag, which a restart keeps:
+/// the same for each daemon of the app, so a holder started by one daemon
+/// carries the mark the next daemon would give it.
+#[test]
+fn a_holders_owner_mark_names_the_app_and_never_a_daemon_pid() {
+    let [flag, holder] = launch::owner_args();
+    assert_eq!(flag, "--owner");
+    assert!(!holder.contains('@'), "the holder's mark names no daemon pid: {holder:?}");
+    let (app, tag) = holder.split_once(':').expect("<bundle>:<tag>");
+    assert!(!app.is_empty() && !tag.is_empty(), "{holder:?}");
+    // The terminal hosts keep `<bundle>:<tag>@<daemon pid>`: the holder's mark
+    // is the same app and tag, so `--owner <bundle>:` finds both.
+    let [_, host] = crate::terminal_host_runtime::host_owner_args();
+    assert_eq!(host, format!("{holder}@{}", std::process::id()));
 }

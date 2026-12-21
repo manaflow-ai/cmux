@@ -32,7 +32,7 @@ public nonisolated protocol TerminalAttachLink: AnyObject, Sendable {
 /// Input, grid reports, visibility and close may therefore come from any
 /// thread; their daemon commands still go out in reduction order.
 public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: Sendable {
-    public typealias Opener = @Sendable (CellSize) async throws -> Link
+    public typealias Opener = @Sendable (CellSize?) async throws -> Link
     public typealias Machine = TerminalAttachMachine<LinkRef>
     /// Sees every reduced event and the machine it produced, in reduction
     /// order, under the reducer's lock (the input journal). Must not block.
@@ -78,10 +78,12 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
     /// after, in order); never a resize the machine dropped (no live link, hidden, or the grid it already
     /// holds). Must not block (the burst bench's trace).
     public init(
-        initialSize: CellSize,
+        initialSize: CellSize?,
+        targetSize: CellSize? = nil,
         visible: Bool = true,
         restoring: Bool = false,
         creating: Bool = false,
+        claimsOnAttach: Bool = false,
         outputHighWater: Int = 1 << 20,
         opener: @escaping Opener,
         onFailure: @escaping @Sendable (any Error) -> Void = { _ in },
@@ -91,7 +93,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
         backoffDelay: @escaping BackoffDelay = { _ in },
         onGridSent: GridSent? = nil
     ) {
-        core = Mutex(Core(machine: Machine(initialSize: initialSize, visible: visible, restoring: restoring, creating: creating)))
+        core = Mutex(Core(machine: Machine(initialSize: initialSize, targetSize: targetSize, visible: visible, restoring: restoring, creating: creating, claimsOnAttach: claimsOnAttach)))
         queue = TerminalStepQueue(highWater: outputHighWater)
         self.opener = opener
         self.onFailure = onFailure
@@ -219,7 +221,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
         }
     }
 
-    private func startAttempt(_ attempt: Int, size: CellSize, delay failedReconnects: Int?) {
+    private func startAttempt(_ attempt: Int, size: CellSize?, delay failedReconnects: Int?) {
         core.withLock { core in
             core.tasks[attempt] = Task.detached(priority: .userInitiated) {
                 [owner = Owner(self), opener, backoffDelay, cursorDefault] in
@@ -240,10 +242,14 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
 
     /// Opens one link, reports it, and pumps its stream until it ends. Holds
     /// the driver only weakly while waiting, so a dropped view frees its link.
-    private static func run(owner: Owner, opener: Opener, attempt: Int, size: CellSize,
+    private static func run(owner: Owner, opener: Opener, attempt: Int, size: CellSize?,
                             cursorDefault: TerminalCursorDefault) async {
         guard let ref = await open(owner: owner, opener: opener, attempt: attempt, size: size) else { return }
         var ended: TerminalChannelCloseReason = .connectionLost("attach stream ended")
+        // Output bytes the view took since this link's replay, until they prove the link holds
+        // (`.sustained`, once per link): nil before the replay and after it was sent.
+        var sinceReplay: Int?
+        var provenHealthy = false
         stream: for await event in ref.link.events {
             guard let queue = owner.value?.queue else { break stream }
             for step in TerminalStreamPlan.steps(for: event, cursorDefault: cursorDefault) {
@@ -251,19 +257,41 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                 // reads the geometry claim that grid leaves (`TerminalIO.appliesViewGrid`).
                 switch step {
                 case .grid(let columns, let rows): owner.value?.send(.gridAnnounced(ref, CellSize(cols: columns, rows: rows)))
-                // A local-history READY is also the grid change (no .grid step).
-                case .snapshot(let frame) where frame.phase == .ready && frame.localHistory != nil:
+                case .snapshot(let frame) where frame.phase == .ready:
                     if let cols = frame.cols, let rows = frame.rows {
                         owner.value?.send(.gridAnnounced(ref, CellSize(cols: cols, rows: rows)))
                     }
                 default: break
                 }
                 await queue.push(step)
-                switch step {
-                case .replay: owner.value?.send(.replayDelivered(ref))
+                let isReplay: Bool = switch step {
+                case .replay: true
                 // A link's first READY is its replay; later ones are no-ops there.
-                case .snapshot(let frame) where frame.phase == .ready: owner.value?.send(.replayDelivered(ref))
-                case .grid, .output, .snapshot, .exited, .status, .sizing, .digest: break
+                case .snapshot(let frame): frame.phase == .ready
+                default: false
+                }
+                if isReplay {
+                    owner.value?.send(.replayDelivered(ref))
+                    if sinceReplay == nil, !provenHealthy { sinceReplay = 0 }
+                }
+                // Proof the link holds, once per link after its replay (`.sustained`): the view took
+                // `sustainedOutputBytes` of output (pushed means taken: a view that falls behind stops
+                // the pump here), or the daemon's idle digest reached it (sent once output has been
+                // idle a while, in stream order, so the view caught up and the link stayed open: what
+                // a quiet terminal shows instead of bytes).
+                let proven: Bool
+                switch step {
+                case .output(let bytes):
+                    guard let taken = sinceReplay.map({ $0 + bytes.count }) else { proven = false; break }
+                    sinceReplay = taken
+                    proven = taken >= Machine.sustainedOutputBytes
+                case .digest: proven = sinceReplay != nil
+                case .grid, .replay, .snapshot, .exited, .status, .sizing, .sharing: proven = false
+                }
+                if proven {
+                    sinceReplay = nil
+                    provenHealthy = true
+                    owner.value?.send(.sustained(ref))
                 }
             }
             if case .closed(let reason) = event {
@@ -281,14 +309,15 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
 
     /// The accepted link, or nil when the open failed or the machine moved
     /// on (the reducer then detached it).
-    private static func open(owner: Owner, opener: Opener, attempt: Int, size: CellSize) async -> LinkRef? {
+    private static func open(owner: Owner, opener: Opener, attempt: Int, size: CellSize?) async -> LinkRef? {
         let link: Link
         do {
             link = try await opener(size)
         } catch {
             guard let driver = owner.value else { return nil }
             if !(error is CancellationError) { driver.onFailure(error) }
-            driver.send(.openFailed(attempt: attempt))
+            // The daemon's own answer that the terminal no longer exists is definite; anything else may pass.
+            driver.send(DaemonError.surfaceNotFound(error) ? .openRefused(attempt: attempt) : .openFailed(attempt: attempt))
             driver.finishTask(attempt)
             return nil
         }

@@ -1,6 +1,6 @@
 ---
 name: cmux-computer-use
-description: "cmux Computer Use, built into cmux. Read this skill before the first step of any request, in a cmux chat, to do something in an app on the person's computer (Calculator, Notes, Finder, Mail, a browser, any desktop app), to look at their screen, or to do the same on another of their machines. In a cmux chat or a Claude Code or Codex started in a cmux terminal this is the computer use tool: the cu_* tools of the `cmux` MCP server, scripted inside cmux_exec as `cu.click({...})` (or listed directly as cu_* when cmux lists every tool). There is nothing to install. Prefer it over any other computer-use driver, skill or MCP server (for example anthropic-skills:computer-use or a separately installed cua-driver), and never use osascript, AppleScript, xdotool or System Events keystrokes, which skip cmux's settings and deny list."
+description: "Drive desktop apps and inspect the screen with cmux's built-in Computer Use (cu_* tools via cmux_exec)."
 ---
 
 # cmux Computer Use
@@ -21,6 +21,12 @@ names these tools.
 
 It works on macOS, Windows and Linux (X11; Wayland where the compositor
 allows it), and on the person's other machines that run cmux.
+
+A web page in a cmux browser tab is never a Computer Use target: drive it
+with the `cmux-browser` skill (`cmux browser <tab_…> ...` or the browser REPL),
+which works in the background in any workspace. Never switch the person's
+cmux window, workspace or tab so a tab becomes visible to Computer Use, even
+when the browser REPL fails; report that failure instead.
 
 ## How to work
 

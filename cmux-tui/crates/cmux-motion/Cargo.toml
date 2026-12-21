@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "cmux-next motion tokens: SwiftUI-style springs, timed fades, animation speed and Reduce Motion. No UI toolkit dependency."
+autotests = false
 
 [lints]
 workspace = true
@@ -33,3 +34,7 @@ libc = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

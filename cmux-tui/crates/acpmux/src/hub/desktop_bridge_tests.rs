@@ -125,7 +125,12 @@ fn claude_fixture(tag: &str, entrypoint: &str) -> PathBuf {
 }
 
 fn homes_of(claude: &std::path::Path, codex: &std::path::Path) -> HarnessHomes {
-    HarnessHomes { claude: claude.to_path_buf(), codex: codex.to_path_buf() }
+    HarnessHomes {
+        claude: claude.to_path_buf(),
+        codex: codex.to_path_buf(),
+        antigravity: codex.join("no-antigravity"),
+        antigravity_desktop: codex.join("no-antigravity-desktop"),
+    }
 }
 
 fn both_apps() -> Vec<String> {
@@ -234,4 +239,162 @@ fn every_listed_app_names_itself_and_its_folder() {
             ("Codex", PathBuf::from("/h/.codex/thread-writer-locks")),
         ]
     );
+}
+
+/// A writer lock can arrive before the app's database transaction. Neither committing that
+/// transaction nor retrying changes the lock folder; a pending scan must survive that gap.
+#[cfg(unix)]
+#[test]
+fn held_codex_threads_wait_for_rows_then_stop_retrying_under_repeated_partial_writes() {
+    use crate::codex_desktop::tests::{hold, home, state_db};
+    const ID: &str = "01a1bf30-e092-7232-aca1-16444234c40f";
+    let dir = home();
+    let lock = hold(dir.path(), ID);
+    let homes = homes_of(&dir.path().join("no-claude"), dir.path());
+    let folder = CodexDesktop.folder(&homes);
+    let modified = std::fs::metadata(&folder).unwrap().modified().unwrap();
+    let (rows, pending) = CodexDesktop.scan(&homes, &both_apps(), false);
+    assert!(rows.is_empty() && pending, "held before any database exists");
+    state_db(dir.path(), &[]);
+    let db = rusqlite::Connection::open(dir.path().join("state_5.sqlite")).unwrap();
+    for _ in 0..32 {
+        for _ in 0..3 {
+            let (rows, pending) = CodexDesktop.scan(&homes, &both_apps(), false);
+            assert!(rows.is_empty() && pending, "held before its row is committed");
+        }
+        db.execute(
+            "INSERT INTO threads VALUES (?1, '/work', 'title', 0, '0.164.0', NULL, 'codex_desktop')",
+            [ID],
+        )
+        .unwrap();
+        let (rows, pending) = CodexDesktop.scan(&homes, &both_apps(), false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].agent_session_id, ID);
+        assert!(!pending, "a complete record stops the retry timer");
+        assert_eq!(std::fs::metadata(&folder).unwrap().modified().unwrap(), modified);
+        db.execute("DELETE FROM threads", []).unwrap();
+    }
+    // Once the app lets go of its lock, the leftover file must not keep retrying. A child that
+    // another test of this process forks meanwhile holds a copy of every descriptor until it
+    // execs: the lock must be let go of whoever has a copy.
+    // SAFETY: the child only sleeps and exits, both async-signal-safe.
+    let child = unsafe { libc::fork() };
+    assert!(child >= 0, "fork");
+    if child == 0 {
+        unsafe {
+            libc::sleep(30);
+            libc::_exit(0);
+        }
+    }
+    drop(lock);
+    let (rows, pending) = CodexDesktop.scan(&homes, &both_apps(), false);
+    // SAFETY: the child this test forked.
+    unsafe {
+        libc::kill(child, libc::SIGKILL);
+        libc::waitpid(child, std::ptr::null_mut(), 0);
+    }
+    assert!(rows.is_empty() && !pending);
+}
+
+#[cfg(unix)]
+#[test]
+fn complete_but_excluded_codex_rows_do_not_keep_discovery_polling() {
+    use crate::codex_desktop::tests::{hold, home, state_db};
+    const EXEC: &str = "01a1bf30-e092-7232-aca1-16444234c40f";
+    const ARCHIVED: &str = "01a1bf2f-23da-7010-9b8c-6c20c052be11";
+    let dir = home();
+    state_db(
+        dir.path(),
+        &[(EXEC, "codex_exec", "/work", false), (ARCHIVED, "codex_desktop", "/work", true)],
+    );
+    let _exec = hold(dir.path(), EXEC);
+    let _archived = hold(dir.path(), ARCHIVED);
+    let homes = homes_of(&dir.path().join("no-claude"), dir.path());
+    let (rows, pending) = CodexDesktop.scan(&homes, &both_apps(), false);
+    assert!(rows.is_empty() && !pending);
+}
+
+#[test]
+fn a_torn_live_claude_record_retries_until_complete_without_a_directory_change() {
+    let claude = claude_fixture("torn-row", "claude-desktop");
+    let homes = homes_of(&claude, &claude.join("no-codex"));
+    let path = claude.join(format!("sessions/{}.json", std::process::id()));
+    let complete = std::fs::read(&path).unwrap();
+    let modified = std::fs::metadata(claude.join("sessions")).unwrap().modified().unwrap();
+    for _ in 0..32 {
+        std::fs::write(&path, b"{").unwrap();
+        let (rows, pending) = ClaudeDesktop.scan(&homes, &both_apps(), true);
+        assert!(rows.is_empty() && pending);
+        std::fs::write(&path, &complete).unwrap();
+        let (rows, pending) = ClaudeDesktop.scan(&homes, &both_apps(), true);
+        assert_eq!(rows.len(), 1);
+        assert!(!pending);
+        assert_eq!(
+            std::fs::metadata(claude.join("sessions")).unwrap().modified().unwrap(),
+            modified
+        );
+    }
+    // A syntactically valid but unproven identity is excluded, not a perpetual pending read.
+    let mut stale: serde_json::Value = serde_json::from_slice(&complete).unwrap();
+    stale["startedAt"] = json!(1_000);
+    std::fs::write(&path, stale.to_string()).unwrap();
+    let (rows, pending) = ClaudeDesktop.scan(&homes, &both_apps(), true);
+    assert!(rows.is_empty() && !pending);
+    let _ = std::fs::remove_dir_all(&claude);
+}
+
+#[tokio::test]
+async fn incomplete_scans_remain_retryable_and_complete_scans_become_idle() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct Incomplete {
+        pending: AtomicBool,
+        scans: AtomicUsize,
+    }
+    impl DesktopApp for Incomplete {
+        fn name(&self) -> &'static str {
+            "incomplete fixture"
+        }
+        fn folder(&self, homes: &HarnessHomes) -> PathBuf {
+            homes.claude.clone()
+        }
+        fn scan(&self, _: &HarnessHomes, _: &[String], _: bool) -> (Vec<Row>, bool) {
+            self.scans.fetch_add(1, Ordering::SeqCst);
+            (Vec::new(), self.pending.load(Ordering::SeqCst))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let homes = homes_of(dir.path(), dir.path());
+    let cfg = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["false"]}},
+        "defaultHarness": "fake", "store": {"mode": "memory"}
+    }))
+    .unwrap();
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let app = Box::leak(Box::new(Incomplete {
+        pending: AtomicBool::new(true),
+        scans: AtomicUsize::new(0),
+    }));
+    let mut seen = None;
+    for _ in 0..3 {
+        assert!(hub.scan_desktop_app(app, &homes, &mut seen).await);
+        assert!(seen.is_none(), "a pending empty scan must not cache the unchanged folder");
+    }
+    app.pending.store(false, Ordering::SeqCst);
+    assert!(!hub.scan_desktop_app(app, &homes, &mut seen).await);
+    assert!(seen.is_some());
+    assert!(!hub.scan_desktop_app(app, &homes, &mut seen).await);
+    assert_eq!(app.scans.load(Ordering::SeqCst), 4, "complete scans stay cached until an event");
+
+    // An event may be queued while another provider's retry wakes the loop. Draining it must
+    // still refresh this complete provider even though its directory mtime has not changed.
+    let (signal, mut wake) = super::super::harness_watch::wake_slot();
+    let mut caches = [seen; APP_COUNT];
+    assert!(super::super::harness_watch::wake(&signal));
+    take_desktop_wakes(&mut wake, &mut caches);
+    assert!(!hub.scan_desktop_app(app, &homes, &mut caches[0]).await);
+    assert_eq!(app.scans.load(Ordering::SeqCst), 5, "a queued event refreshes the cached provider");
+    take_desktop_wakes(&mut wake, &mut caches);
+    assert!(!hub.scan_desktop_app(app, &homes, &mut caches[0]).await);
+    assert_eq!(app.scans.load(Ordering::SeqCst), 5, "an empty wake slot leaves it idle");
 }

@@ -52,6 +52,8 @@ struct Shared {
     on_put: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Overrides the next successful `PUT`'s URL base (used to exercise bad room responses).
     url_base_once: Mutex<Option<String>>,
+    /// The room predates team shares and ignores the requested team.
+    omit_team_ack: AtomicBool,
     /// Holds every `DELETE` response until the test releases it.
     delete_gate: Mutex<Option<DeleteGate>>,
     /// Signals a test watcher as each `DELETE` enters the fake room.
@@ -221,7 +223,7 @@ fn serve(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>, base: &str) {
             let _ = sender.send(());
         }
     }
-    let (status, reply) = match method.as_str() {
+    let (status, mut reply) = match method.as_str() {
         "PUT" => match shared.puts.lock().unwrap().pop_front() {
             None if shared.on_put.lock().unwrap().is_some() => {
                 shared.on_put.lock().unwrap().take().unwrap()();
@@ -250,6 +252,15 @@ fn serve(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>, base: &str) {
         },
         _ => (shared.deletes.lock().unwrap().pop_front().unwrap_or(200), json!({})),
     };
+    // The real room echoes a requested team id. This lets daemon tests exercise the
+    // compatibility check that rejects an older room silently dropping team access.
+    if method == "PUT"
+        && !shared.omit_team_ack.load(Ordering::SeqCst)
+        && let Some(team) = body.get("team_id").cloned()
+        && let Some(object) = reply.as_object_mut()
+    {
+        object.insert("team_id".into(), team);
+    }
     let _ = seen.send(Seen::Request { method, path, bearer, body });
     if is_delete {
         if let Some(gate) = shared.delete_gate.lock().unwrap().clone() {
@@ -919,6 +930,7 @@ fn restart_resumes_roomless_pending_deletes_at_expiry_and_frees_capacity() {
                 requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
+                team_id: None,
             }));
             Ok(((), true))
         })
@@ -967,13 +979,7 @@ fn restart_resumes_roomless_pending_deletes_at_expiry_and_frees_capacity() {
                 Some(&directory),
                 SESSION.into(),
                 1,
-                ShareTerms {
-                    ttl_secs: 3600,
-                    uses: 1,
-                    create_id: None,
-                    role: None,
-                    signed_in_role: None
-                },
+                ShareTerms { ttl_secs: 3600, uses: 1, ..ShareTerms::default() },
                 false
             )
             .is_ok()
@@ -1052,7 +1058,7 @@ fn retry_exhaustion_keeps_owner_cleanup_when_revocation_cannot_be_written() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1093,7 +1099,7 @@ fn revoking_before_the_put_answer_persists_cleanup_across_restart() {
             Some(&directory),
             SESSION.into(),
             1,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1130,7 +1136,7 @@ fn a_revoked_inflight_provision_is_not_evicted_before_its_late_host_token() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1142,13 +1148,7 @@ fn a_revoked_inflight_provision_is_not_evicted_before_its_late_host_token() {
                 None,
                 SESSION.into(),
                 surface,
-                ShareTerms {
-                    ttl_secs: 60,
-                    uses: 1,
-                    create_id: None,
-                    role: None,
-                    signed_in_role: None,
-                },
+                ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
                 false,
             )
             .unwrap();
@@ -1158,7 +1158,7 @@ fn a_revoked_inflight_provision_is_not_evicted_before_its_late_host_token() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             false
         ),
         Err("share.limit")
@@ -1179,7 +1179,7 @@ fn a_late_host_token_for_an_inflight_tokenless_delete_still_reaches_the_room() {
             None,
             SESSION.into(),
             surface,
-            ShareTerms { ttl_secs: 60, uses: 1, create_id: None, role: None, signed_in_role: None },
+            ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
             true,
         )
         .unwrap();
@@ -1318,6 +1318,7 @@ fn a_restart_reopens_the_host_socket_of_an_active_bridged_share() {
                 requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
+                team_id: None,
             });
             Ok(((), true))
         })
@@ -1360,6 +1361,7 @@ fn a_kick_of_an_ended_share_holds_no_capacity_and_goes_with_its_delete() {
                 requests: Vec::new(),
                 role: None,
                 signed_in_role: None,
+                team_id: None,
             }));
             Ok(((), false))
         })
@@ -1370,13 +1372,7 @@ fn a_kick_of_an_ended_share_holds_no_capacity_and_goes_with_its_delete() {
                 None,
                 SESSION.into(),
                 surface,
-                ShareTerms {
-                    ttl_secs: 60,
-                    uses: 1,
-                    create_id: None,
-                    role: None,
-                    signed_in_role: None
-                },
+                ShareTerms { ttl_secs: 60, uses: 1, ..ShareTerms::default() },
                 false
             )
             .is_ok()
@@ -2552,3 +2548,6 @@ fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
         |s| matches!(s, Seen::Frame { frame, .. } if frame["t"] == "fork_refused"),
     );
 }
+
+#[path = "agent_session_share_room_team_tests.rs"]
+mod team;

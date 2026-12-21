@@ -37,6 +37,37 @@ impl HostLauncher {
     }
 }
 
+/// A root-owned file whose presence starts every new agent host with no_new_privs (agents without sudo; off
+/// unless an administrator creates it). The host, its harness and every tool under it then gain no
+/// privilege through a setuid binary, so a lane cannot `sudo` even where its user is a sudoer. It is read at each
+/// start: turning it on needs no daemon restart and leaves running sessions as they are. A file not owned by root is
+/// ignored, and a lane cannot write /etc.
+pub(crate) const AGENTS_NO_NEW_PRIVS_FLAG: &str = "/etc/acpmux/agents-no-new-privs";
+
+/// Whether `flag` turns no_new_privs on: a regular file owned by root (Linux only).
+pub(crate) fn agents_no_new_privs(flag: &std::path::Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(flag).is_ok_and(|m| m.is_file() && m.uid() == 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = flag;
+        false
+    }
+}
+
+/// prctl(PR_SET_NO_NEW_PRIVS): async-signal-safe, for a `pre_exec`.
+#[cfg(target_os = "linux")]
+pub(crate) fn set_no_new_privs() -> std::io::Result<()> {
+    // SAFETY: prctl with integer arguments touches no Rust state.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Start a host for `spec` and return its record once the harness runs.
 ///
 /// The start has no time budget (P-AUSTIN B10). It ends on a signal from the
@@ -109,6 +140,7 @@ pub async fn spawn_with_fds(
         .context("dup the inherited descriptors")?;
     let inherit: Vec<std::os::fd::RawFd> =
         high.iter().map(std::os::fd::AsRawFd::as_raw_fd).collect();
+    let no_new_privs = agents_no_new_privs(std::path::Path::new(AGENTS_NO_NEW_PRIVS_FLAG));
     // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state. The host
     // leads its own session so it outlives the controller and its group.
     unsafe {
@@ -122,6 +154,12 @@ pub async fn spawn_with_fds(
                     return Err(std::io::Error::last_os_error());
                 }
             }
+            #[cfg(target_os = "linux")]
+            if no_new_privs {
+                set_no_new_privs()?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = no_new_privs;
             Ok(())
         });
     }
@@ -262,6 +300,7 @@ pub enum Connect {
 /// Translator state reported by [`Link::query`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueryReply {
+    pub interrupted: Option<bool>,
     pub claude_session_id: Option<String>,
     pub modes: Option<Value>,
     pub config_options: Option<Value>,
@@ -277,6 +316,7 @@ type Queries = Arc<std::sync::Mutex<std::collections::HashMap<u64, oneshot::Send
 /// receipt: its lines wait here for its end, or for their request's answer (review 83).
 type Receipts = std::sync::Mutex<std::collections::HashMap<u64, (String, crate::agent::Fence)>>;
 
+// test-hook-allow: holds no hook; the daemon's runtime fences of sent lines, keyed by receipt, which no test replaces
 static RECEIPTS: std::sync::LazyLock<Receipts> = std::sync::LazyLock::new(Default::default);
 
 /// This daemon's next receipt: random high bits, so a receipt a previous daemon left in a
@@ -440,6 +480,9 @@ pub fn settle_receipts_of(nonce: &str) {
 type Outgoing = (ControllerFrame, Option<oneshot::Sender<()>>, Option<crate::agent::Fence>);
 
 pub struct Link {
+    /// Negotiated on this connection. A legacy agent may not
+    /// acknowledge a stdin write until the prompt itself ends.
+    pub write_receipts: bool,
     tx: mpsc::Sender<Outgoing>,
     queries: Queries,
     next_query: std::sync::atomic::AtomicU64,
@@ -757,10 +800,17 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
                         // does not: its host may still write a line to a descendant that kept
                         // the harness's stdin; its host's own end does (review 87).
                         if let Entry::Tap { dir: TapDir::Out, msg } = &e
-                            && msg["method"] == WRITTEN_METHOD
-                            && let Some(r) = msg["params"]["receipt"].as_u64()
+                            && msg.get("method").and_then(serde_json::Value::as_str)
+                                == Some(WRITTEN_METHOD)
+                            && let Some(params) = msg.get("params")
+                            && let Some(r) =
+                                params.get("receipt").and_then(serde_json::Value::as_u64)
                         {
-                            settle_receipt(r, msg["params"]["written"] == true);
+                            settle_receipt(
+                                r,
+                                params.get("written").and_then(serde_json::Value::as_bool)
+                                    == Some(true),
+                            );
                         }
                         if entries_tx.send((h, e)).await.is_err() {
                             break;
@@ -775,13 +825,18 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
                     Ok(Some(HostFrame::TerminateAck)) => {}
                     Ok(Some(HostFrame::QueryReply {
                         id,
+                        interrupted,
                         claude_session_id,
                         modes,
                         config_options,
                     })) => {
                         if let Some(reply) = queries.lock_or_recover().remove(&id) {
-                            let _ =
-                                reply.send(QueryReply { claude_session_id, modes, config_options });
+                            let _ = reply.send(QueryReply {
+                                interrupted,
+                                claude_session_id,
+                                modes,
+                                config_options,
+                            });
                         }
                     }
                     Ok(Some(_)) | Ok(None) | Err(_) => break,
@@ -796,6 +851,7 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
         .map_err(|_| anyhow!("agent host connection closed"))?;
     Ok(Connect::Ready(
         Box::new(Link {
+            write_receipts: receipted,
             tx,
             queries,
             next_query: std::sync::atomic::AtomicU64::new(1),
@@ -816,6 +872,8 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
 async fn connect_inner(_record: HostRecord, _resume_after: u64) -> Result<Connect> {
     Err(crate::platform::unsupported("agent hosts"))
 }
+
+mod query;
 
 impl Link {
     async fn send(&self, frame: ControllerFrame) -> Result<()> {
@@ -878,56 +936,6 @@ impl Link {
             rx.await.map_err(|_| anyhow!("agent host closed before it acknowledged detach"))?;
         }
         Ok(())
-    }
-
-    /// The translator's state inside the host, or [`HostTimeout`] after
-    /// [`QUERY_BUDGET`].
-    pub async fn query(&self) -> Result<QueryReply> {
-        self.query_within(QUERY_BUDGET).await
-    }
-
-    /// [`Link::query`] with the deadline given by the caller.
-    pub async fn query_within(&self, budget: std::time::Duration) -> Result<QueryReply> {
-        let id = self.next_query.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (tx, rx) = oneshot::channel();
-        self.queries.lock_or_recover().insert(id, tx);
-        self.send(ControllerFrame::Query { id }).await?;
-        match within("query", budget, rx).await {
-            Ok(reply) => reply.map_err(|_| anyhow!("agent host closed before it answered")),
-            Err(timeout) => {
-                self.queries.lock_or_recover().remove(&id);
-                Err(timeout.into())
-            }
-        }
-    }
-
-    /// A query with no deadline: the receiver gets the host's answer, or an error once this link's
-    /// reader ends (it drops every query still open). For a caller that stops waiting at its own
-    /// budget but still takes the answer when it comes (`ChildAgent::host_kind`).
-    pub async fn query_answer(&self) -> Result<oneshot::Receiver<QueryReply>> {
-        let id = self.next_query.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (tx, rx) = oneshot::channel();
-        self.queries.lock_or_recover().insert(id, tx);
-        // A reader that already ended cleared the map before this insert and drops no more.
-        if self.is_closed() {
-            self.queries.lock_or_recover().remove(&id);
-            return Err(anyhow!("agent host connection closed"));
-        }
-        if let Err(e) = self.send(ControllerFrame::Query { id }).await {
-            self.queries.lock_or_recover().remove(&id);
-            return Err(e);
-        }
-        Ok(rx)
-    }
-
-    /// The last entry the host numbered before it answers a query sent now. The host handles this
-    /// link's frames in order, the `Resume` sent at connect before this query, and sends its own in
-    /// order: every entry it numbered before it handled that `Resume` (its hello's `last_h`, and
-    /// any it numbered after the hello) reached this link before the answer. Once a reader logged
-    /// through it, all the host kept as this link resumed is in the log (review 3 of #26057).
-    pub async fn replay_end_within(&self, budget: std::time::Duration) -> Result<u64> {
-        self.query_within(budget).await?;
-        Ok(self.highest.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     pub fn is_closed(&self) -> bool {

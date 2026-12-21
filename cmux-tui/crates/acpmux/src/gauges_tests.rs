@@ -223,10 +223,15 @@ fn a_late_wake_on_an_overloaded_host_keeps_the_canary_backed_off() {
 }
 
 #[test]
-fn host_overload_reads_the_load_average_against_the_cores() {
-    assert!(!overloaded(Some(3.9), 4));
-    assert!(overloaded(Some(4.0), 4));
-    assert!(!overloaded(None, 4), "an unreadable load is no overload");
+fn host_overload_reads_cpu_percent_not_a_load_average() {
+    assert!(!overloaded(Some(89.9)));
+    assert!(overloaded(Some(90.0)));
+    assert!(!overloaded(None), "an unread CPU is no overload");
+    assert_eq!(cpu_stretch(Some(50.0), 8.0), 1.0);
+    assert_eq!(cpu_stretch(Some(95.0), 8.0), 4.5);
+    assert_eq!(cpu_stretch(Some(100.0), 8.0), 8.0);
+    assert_eq!(cpu_stretch(None, 8.0), 1.0);
+    assert_eq!(cpu_stretch(Some(f64::NAN), 8.0), 1.0);
 }
 
 /// macOS wakes a tokio sleep late with no work at all: on a 12-worker runtime, a 10 ms sleep came
@@ -296,6 +301,11 @@ fn idle_canary(
     block: Option<Duration>,
     run: Duration,
 ) -> (Vec<u64>, Vec<u64>, Value) {
+    // The watch's rest is one per process (a daemon has one runtime): another test's runtime that
+    // unparks a worker under this hook wakes this one's resting watch, and a quiet runtime then
+    // reads 9 looks (spec inventory run 47021425691). One idle canary runs at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let ring: &'static WorkerLag = Box::leak(Box::default());
     // As the daemon's runtime (`cli/entry.rs`): a worker that unparks tells the canary's watch.
     let runtime = tokio::runtime::Builder::new_multi_thread()

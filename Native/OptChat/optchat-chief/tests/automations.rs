@@ -4,7 +4,7 @@
 //! (a CI event is the Cloud Chief's webhook job); the owner lists,
 //! pauses, resumes and deletes them (Home's Chief settings).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -268,7 +268,7 @@ fn report_script() -> Script {
             json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
             update(
                 "agent_message_chunk",
-                json!({"content": {"type": "text", "text": "Fixed the flaky test and pushed."}}),
+                json!({"content": {"type": "text", "text": "Fixed the flaky test and pushed: landed 1a2b3c4d..5e6f7a8b on main, tests green."}}),
             ),
             json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
         ]

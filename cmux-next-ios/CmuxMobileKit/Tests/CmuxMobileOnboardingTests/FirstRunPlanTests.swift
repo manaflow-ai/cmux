@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CoreGraphics
 import Testing
 @testable import CmuxMobileOnboarding
 
@@ -40,11 +41,59 @@ import Testing
     }
 
     @Test func aCapturedPageHasThePagesBeforeItOnTheStack() {
-        let all = SetupFlow.order.filter { $0 != .createTeam }
+        let all = SetupFlow.captureSteps(sellsPlans: true, permissions: false)
+        #expect(all == [.intro, .team, .pairMac, .notifications, .plan])
         #expect(SetupFlow.path(to: .intro, in: all) == [])
         #expect(SetupFlow.path(to: .plan, in: all) == [.team, .pairMac, .notifications, .plan])
         #expect(SetupFlow.path(to: .pairMac, in: [.intro, .pairMac]) == [.pairMac])
         #expect(SetupFlow.path(to: .team, in: [.intro, .pairMac]) == [])
+        // The permissions page (T14 prototype) only with its switch on, after Connect your Mac.
+        let withPermissions = SetupFlow.captureSteps(sellsPlans: false, permissions: true)
+        #expect(withPermissions == [.intro, .team, .pairMac, .permissions, .notifications])
+        #expect(SetupFlow.path(to: .permissions, in: withPermissions) == [.team, .pairMac, .permissions])
+    }
+
+    /// The permissions page (T14 prototype, `devswitch.onboarding.permissions`): off, setup is as it was; on, the
+    /// page follows Connect your Mac and takes the notifications page's place, except Minimal, which asks only
+    /// for folders and leaves setup's notifications page after it.
+    @Test func thePermissionsSwitchOffLeavesSetupAsItWas() {
+        for (teams, ready, asks, sells) in [(0, false, true, false), (1, false, false, true), (2, true, true, true), (1, true, false, false)] {
+            #expect(SetupFlow.plan(teamCount: teams, macReady: ready, asksNotifications: asks, sellsPlans: sells, permissions: nil)
+                == SetupFlow.plan(teamCount: teams, macReady: ready, asksNotifications: asks, sellsPlans: sells))
+        }
+    }
+
+    @Test func thePermissionsPageFollowsConnectYourMacInPlaceOfNotifications() {
+        for variant in [PermissionsOnboardingVariant.checklist, .cards, .recommended] {
+            #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, permissions: variant)
+                == [.intro, .team, .pairMac, .permissions])
+            #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: true, sellsPlans: true, permissions: variant)
+                == [.intro, .permissions, .plan])
+            #expect(SetupFlow.plan(teamCount: 1, macReady: false, asksNotifications: false, permissions: variant)
+                == [.intro, .pairMac, .permissions])
+        }
+        #expect(SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, permissions: .minimal)
+            == [.intro, .team, .pairMac, .permissions, .notifications])
+        #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, permissions: .minimal).isEmpty)
+    }
+
+    /// Never on its own: an account with nothing else to ask still sees no setup.
+    @Test func thePermissionsPageAloneIsNoSetup() {
+        for variant in PermissionsOnboardingVariant.allCases {
+            #expect(SetupFlow.plan(teamCount: 1, macReady: true, asksNotifications: false, permissions: variant).isEmpty)
+        }
+    }
+
+    /// The progress bar counts every planned page; Create your team stands where the space
+    /// choice it was pushed from does.
+    @Test func theProgressBarCountsThePlannedPages() {
+        let plan = SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true)
+        #expect(SetupFlow.progress(of: .intro, in: plan).map { [$0.index, $0.count] } == [0, 4])
+        #expect(SetupFlow.progress(of: .team, in: plan).map { [$0.index, $0.count] } == [1, 4])
+        #expect(SetupFlow.progress(of: .createTeam, in: plan).map { [$0.index, $0.count] } == [1, 4])
+        #expect(SetupFlow.progress(of: .notifications, in: plan).map { [$0.index, $0.count] } == [3, 4])
+        // A page the plan dropped after the team list loaded counts nowhere.
+        #expect(SetupFlow.progress(of: .pairMac, in: [.intro, .team]) == nil)
     }
 
     @Test func everyStepNameRoundTrips() {
@@ -125,7 +174,30 @@ import Testing
     /// One line shows under each screenshot; VoiceOver hears the page's name before it.
     @Test func voiceOverHearsThePageNameWithItsLine() {
         let terminal = IntroTourPage.all[0]
-        #expect(terminal.spoken == "Your terminals. Type, scroll back, stop a process.")
+        #expect(terminal.spoken == "Your terminals. Ghostty terminals on your phone, with smooth scrolling.")
+    }
+
+    /// The terminal and agent pages' lines (Aziz 2026-12-17).
+    @Test func terminalAndAgentPagesSayWhatTheyShow() {
+        #expect(String(localized: IntroTourPage.all[0].detail) == "Ghostty terminals on your phone, with smooth scrolling.")
+        #expect(String(localized: IntroTourPage.all[1].detail) == "Agent chats, diff views and session artifacts in one place.")
+    }
+
+    /// Every page has its own line (Aziz 2026-12-17).
+    @Test func chiefAndBrowserPagesSayWhatTheyShow() {
+        #expect(String(localized: IntroTourPage.all[2].detail) == "Orchestrate your cmux experience with Chief.")
+        #expect(String(localized: IntroTourPage.all[3].detail) == "Stream your browser sessions.")
+    }
+
+    /// A caption wraps balanced: 100 pt of text in an 80 pt column takes two rows, so it wraps at
+    /// 50 pt, two even rows, not 80 and 20. One row stays at its own width; a tiny column is kept.
+    @Test func balancedLinesWrapAtTheNarrowestWidthWithTheSameRows() {
+        let rows: (CGFloat) -> CGFloat = { width in (100 / width).rounded(.up) * 20 }
+        let two = BalancedLines.balancedWidth(full: 80, height: rows)
+        #expect(two >= 50 && two <= 51)
+        let one = BalancedLines.balancedWidth(full: 300, height: rows)
+        #expect(one >= 100 && one <= 101)
+        #expect(BalancedLines.balancedWidth(full: 1, height: rows) == 1)
     }
 }
 #endif

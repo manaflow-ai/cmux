@@ -10,7 +10,7 @@ version of bun on PATH. A changed input, an edited or deleted output or
 another bun therefore makes it differ. `--verify-stamp` prints the first two
 fields only: the Xcode verify phase runs with a PATH that may lack bun.
 
-`--inputs` prints the pathspecs the source key hashes, one per line. `--routed` prints the
+`--inputs` prints the checkout pathspecs, one per line. `--routed` prints the
 pathspecs a change to which runs the web CI checks (routed_inputs below); `--checked` adds the paths a webviews
 file reads by name (checked_inputs).
 
@@ -21,11 +21,14 @@ manifest for the same sources.
 
 Usage: web-bundle-key.py ROOT [--stamp | --verify-stamp | --source | --outputs | --inputs | --routed | --checked]
 """
+import contextlib
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
+import time
 import sys
 
 # What the builders read, besides the files outside webviews/ that a webviews
@@ -40,6 +43,7 @@ import sys
 # sparse checkout given these inputs had no file for it, 2026-11-22); the acpmux protocol IR is what
 # webviews' postinstall and gen-strings.mjs generate the pane's protocol types from (#50853);
 # .node-version is the Node the builds run on (toolchain_identity keys its value too; listing it routes a pin-only bump).
+HIGHLIGHT_GLOB = ":(glob)release-notes/next/highlights/*.md"
 INPUTS = [
     "webviews",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
@@ -47,7 +51,7 @@ INPUTS = [
     "schemas/design-scale/design-scale.json",
     "schemas/type-scale/type-scale.json",
     "schemas/motion-scale/motion-scale.json",
-    ":(glob)release-notes/next/highlights/*.md",
+    HIGHLIGHT_GLOB,
     "Resources/markdown-viewer/marked.min.js",
     "scripts/build-webviews-app.sh",
     "scripts/check-webviews-bun-version.sh",
@@ -61,8 +65,7 @@ INPUTS = [
     ".node-version",
     ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
 ]
-# The key hashes every CmuxNext catalog (a superset is safe for a cache key); the web CI routing
-# narrows it to the catalogs gen-strings.mjs names (gen_strings_catalogs below).
+# Check out every CmuxNext catalog. Hash and route only the catalogs gen-strings.mjs reads.
 CATALOG_GLOB = ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings"
 GEN_STRINGS = "webviews/scripts/pages/gen-strings.mjs"
 # A catalog is a file or a one-file-per-key directory (`<Table>.xcstrings.d`, scripts/cmux-next/string_catalogs.py);
@@ -120,9 +123,16 @@ def unresolved(message):
 _TRACKED = {}
 
 
-def parents(rel):
-    parts = rel.split("/")[:-1]
-    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+def tracked_directories(files):
+    """The ancestor directories of index paths, visiting each unique parent once."""
+    dirs = set()
+    for rel in files:
+        parent = rel.rpartition("/")[0]
+        # A seen directory already contributed every ancestor.
+        while parent and parent not in dirs:
+            dirs.add(parent)
+            parent = parent.rpartition("/")[0]
+    return dirs
 
 
 def tracked(root):
@@ -133,7 +143,7 @@ def tracked(root):
     if root not in _TRACKED:
         listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached"], capture_output=True)
         files = {os.fsdecode(p) for p in listed.stdout.split(b"\0") if p} if listed.returncode == 0 else set()
-        _TRACKED[root] = (files, {d for f in files for d in parents(f)})
+        _TRACKED[root] = (files, tracked_directories(files))
     return _TRACKED[root]
 
 
@@ -156,10 +166,132 @@ def read_source(root, rel):
     except OSError:
         pass
     if rel in tracked(root)[0]:
-        blob = subprocess.run(["git", "-C", root, "cat-file", "blob", f":{rel}"], capture_output=True)
-        if blob.returncode == 0:
-            return blob.stdout.decode("utf-8", errors="replace")
+        blob = index_blob(root, rel)
+        if blob is not None:
+            return blob.decode("utf-8", errors="replace")
     return None
+
+
+_BATCH = {}
+_PREFETCHED = {}
+_STAGED = {}
+# Which named objects this clone lacks, never fetching (scripts/ci/git_tree.py's MISSING_ARGS).
+MISSING_ARGS = ("rev-list", "--objects", "--no-walk", "--filter=tree:1", "--ignore-missing", "--missing=print",
+                "--stdin")
+PREFETCH_SECONDS = 300
+
+
+def prefetch_blobs(root, rels):
+    """Fetch, in one request, the blobs of RELS (paths ROOT's index tracks) that a sparse blob-less checkout left off
+    disk and never fetched. Without it each `cat-file --batch` read of such a file was its own lazy fetch where git
+    ignores GIT_NO_LAZY_FETCH (before 2.44: the lane-host runners' 2.43), one round trip, one promisor pack and one
+    auto-gc each, and hot-verify's plan of cmux#80169 read webviews/ that way past its 600 s bound (2026-12-11).
+
+    Only the files imported_inputs reads, one wave of its walk at a time: the first version fetched every scanned
+    source of the whole index (16,104 blobs, web/, backend/, workers/ and webviews' tests included, where the walk
+    reads 4,438), 129 s of fetch and index-pack on a Mac, and cmux#77485's plan still ran past 600 s on the lane-host
+    runners twice (jobs 150315309803, 150388552444). Best effort: a failure leaves the lazy reads as they were."""
+    done = _PREFETCHED.setdefault(root, set())
+    rels = {rel for rel in rels if rel not in done}
+    done.update(rels)
+    if not rels:
+        return
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        # The promisor remote: extensions.partialClone (a `clone --filter`), else a remote.NAME.promisor (an
+        # `init` and `fetch --filter`, as the workflows' checkouts are made, sets only that).
+        remote = subprocess.run(["git", "-C", root, "config", "--get", "extensions.partialClone"],
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+        if not remote:
+            listed = subprocess.run(["git", "-C", root, "config", "--bool", "--get-regexp", r"^remote\..*\.promisor$"],
+                                    capture_output=True, text=True, timeout=30).stdout.splitlines()
+            remote = next((key[len("remote."):-len(".promisor")] for key, _, value in
+                           (line.partition(" ") for line in listed) if value == "true"), "")
+        if not remote:
+            return
+        oids = missing_regular_blob_oids(root, rels)
+        if not oids:
+            return
+        probe = subprocess.run(["git", "-C", root, *MISSING_ARGS], input="".join(f"{o}\n" for o in sorted(oids)),
+                               capture_output=True, text=True, env=env, timeout=60)
+        if probe.returncode:
+            return
+        present = {line.split()[0] for line in probe.stdout.splitlines() if line and not line.startswith("?")}
+        missing = sorted(oids - present)
+        if not missing:
+            return
+        subprocess.run(["git", "-C", root, "-c", "fetch.negotiationAlgorithm=noop", "-c", "maintenance.auto=false",
+                        "-c", "gc.auto=0", "fetch", remote, "--no-tags", "--no-write-fetch-head",
+                        "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
+                       input="".join(f"{o}\n" for o in missing), capture_output=True, text=True, env=env,
+                       timeout=PREFETCH_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return
+
+
+def missing_regular_blob_oids(root, rels):
+    """Select the wave's missing regular files without scanning the whole index."""
+    staged = staged_blobs(root)
+    oids = set()
+    for rel in rels:
+        entry = staged.get(rel)
+        if entry is None:
+            continue
+        mode, oid = entry
+        if mode in ("100644", "100755") and not os.path.isfile(os.path.join(root, rel)):
+            oids.add(oid)
+    return oids
+
+
+def staged_blobs(root):
+    """{path: (mode, blob id)} of ROOT's index, read once per ROOT."""
+    if root not in _STAGED:
+        out = {}
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            listed = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z"], capture_output=True, timeout=60)
+            for entry in listed.stdout.split(b"\0"):
+                meta, _, path = entry.partition(b"\t")
+                fields = meta.split()
+                if len(fields) == 3:
+                    out[os.fsdecode(path)] = (fields[0].decode(), fields[1].decode())
+        _STAGED[root] = out
+    return _STAGED[root]
+
+
+def index_blob(root, rel):
+    """REL's blob in ROOT's index, through one `git cat-file --batch` per ROOT, or None. One process for every read:
+    a `git cat-file blob :PATH` each opened the repository again (its ~1,000 promisor packs listed per process), and a
+    sparse blob-less checkout read webviews/ that way, file by file, for 40+ min (2026-12-06). 300 files: 11.3 s one
+    process each, 0.1 s through one --batch. A dead or confused reader falls back to the old one-shot read for that
+    file."""
+    proc = _BATCH.get(root)
+    if proc is None or proc.poll() is not None:
+        try:
+            proc = subprocess.Popen(["git", "-C", root, "cat-file", "--batch"], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            proc = None
+        _BATCH[root] = proc
+    if proc is not None and "\n" not in rel:
+        try:
+            proc.stdin.write(f":{rel}\n".encode())
+            proc.stdin.flush()
+            header = proc.stdout.readline().split()
+            if len(header) == 2 and header[1] == b"missing":
+                return None
+            if len(header) == 3:
+                body = proc.stdout.read(int(header[2]) + 1)
+                if len(body) == int(header[2]) + 1:
+                    return body[:-1] if header[1] == b"blob" else None
+        except (OSError, ValueError):
+            pass
+        _BATCH[root] = None  # out of step: never read another answer from it
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    blob = subprocess.run(["git", "-C", root, "cat-file", "blob", f":{rel}"], capture_output=True)
+    return blob.stdout if blob.returncode == 0 else None
 
 
 def git_files(root, pathspecs):
@@ -243,25 +375,49 @@ def specifiers(text):
             yield g.group(1)
 
 
+def _extract_external_specifiers(rel, text):
+    out = []
+    rel_dir = os.path.dirname(rel)
+    for spec in specifiers(text):
+        if spec.startswith("!"):
+            continue
+        cleaned = VITE_QUERY.sub("", spec.split("#", 1)[0])
+        target = os.path.normpath(os.path.join(rel_dir, cleaned))
+        if target.startswith("..") or target == "webviews" or target.startswith("webviews/"):
+            continue
+        out.append([cleaned, target])
+    return out
+
+
 def imported_inputs(root):
     """Pathspecs outside webviews/ that a bundled webviews source imports, followed
     through the imported files themselves."""
+    DIGESTS.bind(root)
+    abs_root = os.path.abspath(root)
     found = set()
+    spec_seen = set()
     queue = [rel for rel in git_files(root, ["webviews"])
              if rel.endswith(SCANNED_SUFFIXES) and not UNSCANNED.search(rel)]
     seen = set(queue)
     while queue:
-        rel = queue.pop()
-        text = read_source(root, rel)
-        if text is None:
-            continue
-        for spec in specifiers(text):
-            if spec.startswith("!"):
+        rel = queue[-1]
+        full = os.path.join(abs_root, rel)
+        try:
+            st = os.lstat(full)
+        except OSError:
+            st = None
+        if st is None and rel not in _PREFETCHED.get(root, ()):
+            prefetch_blobs(root, queue)  # this wave's skipped files in one fetch, before any is read
+        queue.pop()
+        if st is not None and stat.S_ISREG(st.st_mode):
+            spec_seen.add(full)
+            ext_specs = DIGESTS.external_specifiers(rel, full, st=st, abs_key=full)
+        else:
+            text = read_source(root, rel)
+            if text is None:
                 continue
-            spec = VITE_QUERY.sub("", spec.split("#", 1)[0])
-            target = os.path.normpath(os.path.join(os.path.dirname(rel), spec))
-            if target.startswith("..") or target == "webviews" or target.startswith("webviews/"):
-                continue
+            ext_specs = _extract_external_specifiers(rel, text)
+        for spec, target in ext_specs:
             if "${" in target:
                 unresolved(f"{rel} imports {spec}, a template the key cannot resolve; "
                            "import a literal path or add the directory to INPUTS")
@@ -281,11 +437,90 @@ def imported_inputs(root):
                     and (path in tracked(root)[0] or os.path.isfile(os.path.join(root, path))):
                 seen.add(path)
                 queue.append(path)
+    DIGESTS.mark_specifiers_walked(spec_seen)
     return sorted(found)
 
 
+# The generators the bundle build runs: the webviews scripts webviews/package.json's postinstall and build and
+# build-web-bundles.sh start, and the modules they import. One that reads outside webviews/ declares what in a
+# `// web-bundle-inputs: PATHSPEC ...` line (`none` for none), and those pathspecs join the source key, so the publish
+# job's sparse checkout carries them (it adds every --inputs path) and a change to one moves the key. cmux#79065's
+# gen-github-refs-wasm.mjs built cmux-tui crate cmux-github-refs in postinstall without it in the key: the sparse
+# checkout left the crate out and every publish run from 2026-12-10 06:47Z failed with ENOENT. undeclared_generators
+# finds a generator that climbs out of webviews/ with no such line (tests/test_web_bundle_generator_inputs.py).
+BUILD_RUNNERS = ("webviews/package.json", "scripts/cmux-next/build-web-bundles.sh")
+RUNNER_SCRIPTS = ("postinstall", "build")
+GENERATOR_RUN = re.compile(r"(?:^|[\s;&|(])(?:bun|node)\s+(scripts/[\w./-]+\.(?:mjs|js|ts))\b", re.M)
+DECLARED_INPUTS = re.compile(r"^\s*//\s*web-bundle-inputs:[ \t]*(.*)$", re.M)
+PARENT_LITERAL = re.compile(r"""["'`]((?:\.\./)*\.\.)/?["'`]""")
+
+
+def build_generators(root):
+    """{module: its text} for every webviews module the bundle build runs (BUILD_RUNNERS), with the modules it
+    imports (relative specifiers inside webviews/), as the index or the disk holds them."""
+    queue = []
+    for runner in BUILD_RUNNERS:
+        text = read_source(root, runner) or ""
+        if runner.endswith(".json"):
+            try:
+                scripts = json.loads(text).get("scripts") or {}
+            except ValueError:
+                scripts = {}
+            text = "\n".join(str(scripts.get(name) or "") for name in RUNNER_SCRIPTS)
+        queue += ["webviews/" + m.group(1) for m in GENERATOR_RUN.finditer(text)]
+    found = {}
+    while queue:
+        rel = queue.pop()
+        if rel in found:
+            continue
+        text = read_source(root, rel)
+        if text is None:
+            continue
+        found[rel] = text
+        for spec in specifiers(text):
+            target = os.path.normpath(os.path.join(os.path.dirname(rel), spec.split("?", 1)[0]))
+            if target.startswith("webviews/"):
+                path = resolve(root, target)
+                if path and path.endswith(SCANNED_SUFFIXES) and path not in found:
+                    queue.append(path)
+    return found
+
+
+def declared_inputs(text):
+    """The pathspecs a generator's `web-bundle-inputs:` lines name, or None when it has no such line."""
+    lines = DECLARED_INPUTS.findall(text)
+    if not lines:
+        return None
+    return [p for line in lines for p in line.split() if p != "none"]
+
+
+def generator_inputs(root):
+    """The pathspecs the bundle build's generators declare they read outside webviews/ (build_generators)."""
+    found = []
+    for text in build_generators(root).values():
+        for p in declared_inputs(text) or []:
+            if p not in found:
+                found.append(p)
+    return found
+
+
+def climbs_out(rel, text):
+    """Whether REL's TEXT names enough `..` segments to reach above webviews/ (counted over all its `..` literals:
+    `join(here, "..")` then `join(webviews, "..", "cmux-tui")` climbs one past the folder it started in)."""
+    depth = rel.count("/") - 1  # folders below webviews/
+    return sum(m.group(1).count("..") for m in PARENT_LITERAL.finditer(text)) > depth
+
+
+def undeclared_generators(root):
+    """The generators the bundle build runs that climb out of webviews/ (climbs_out) and declare nothing they read
+    there, so the source key and the publish job's sparse checkout may lack an input."""
+    return sorted(rel for rel, text in build_generators(root).items()
+                  if declared_inputs(text) is None and climbs_out(rel, text))
+
+
 def source_inputs(root):
-    return INPUTS + imported_inputs(root)
+    inputs = INPUTS + [p for p in generator_inputs(root) if p not in INPUTS]
+    return inputs + [p for p in imported_inputs(root) if p not in inputs]
 
 
 def gen_strings_catalogs(root):
@@ -304,7 +539,11 @@ def gen_strings_catalogs_in(text):
     """gen_strings_catalogs over gen-strings.mjs's TEXT (hot-apply.py reads it from a commit, not a checkout)."""
     consts = dict(GEN_STRINGS_CONST.findall(text))
     found = set()
-    for m in GEN_STRINGS_FILE.finditer(text):
+    # A single dynamic catalog alongside literal entries must keep the full glob.
+    entries = list(GEN_STRINGS_FILE.finditer(text))
+    if len(entries) != len(re.findall(r"\bfile\s*:", text)):
+        return None
+    for m in entries:
         path = re.sub(r"\$\{(\w+)\}", lambda g: consts.get(g.group(1), g.group(0)), m.group(1))
         if "${" in path:
             return None
@@ -315,7 +554,7 @@ def gen_strings_catalogs_in(text):
 
 def routed_inputs(root):
     """Pathspecs whose change runs the web CI checks (scripts/ci/detect_ci_change_areas.py's web
-    area and scripts/ci/web_subareas.py's react-apps subarea): the source key's inputs, with the
+    area and scripts/ci/web_subareas.py's react-apps subarea): the checkout inputs, with the
     catalog glob narrowed to the catalogs gen-strings.mjs reads, so a string edit in a Swift
     catalog no web page shows does not wake the web checks. Unresolvable catalogs keep the glob."""
     inputs = source_inputs(root)
@@ -373,11 +612,67 @@ def read_inputs(root):
     return out
 
 
+def possible_tip(data):
+    # gen-feature-tips.mjs lowercases the trimmed key before comparing it to "tip".
+    # Keep any occurrence, even in prose, so malformed tips still reach validation.
+    return b"tip" in data.lower()
+
+
+def tip_inputs(root, base, head):
+    """Keep both sides of deletions and renames. Missing history keeps the broad route."""
+    if not base or not head:
+        return None
+    directory = "release-notes/next/highlights"
+    blobs = {}
+    for rev in (base, head):
+        tree = subprocess.run(
+            ["git", "ls-tree", "-z", "--end-of-options", rev, "--", directory + "/"],
+            cwd=root, capture_output=True,
+        )
+        if tree.returncode or not tree.stdout:
+            return None
+        for entry in tree.stdout.rstrip(b"\0").split(b"\0"):
+            info, path = entry.split(b"\t", 1)
+            if not path.endswith(b".md"):
+                continue
+            mode, kind, oid = info.split()
+            if kind != b"blob" or not mode.startswith(b"100"):
+                return None
+            blobs.setdefault(oid, set()).add(os.fsdecode(path))
+    result = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=root, capture_output=True,
+        input=b"".join(oid + b"\n" for oid in blobs),
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+    )
+    if result.returncode:
+        return None
+    tips = set()
+    pos = 0
+    for oid, paths in blobs.items():
+        end = result.stdout.find(b"\n", pos)
+        header = result.stdout[pos:end].split()
+        if len(header) != 3 or header[:2] != [oid, b"blob"]:
+            return None
+        pos = end + 1 + int(header[2])
+        if result.stdout[pos:pos + 1] != b"\n":
+            return None
+        if possible_tip(result.stdout[end + 1:pos]):
+            tips.update(paths)
+        pos += 1
+    return sorted(tips)
+
+
 def checked_inputs(root):
     """Pathspecs whose change runs the web checks that test webviews (the web area, react-apps-check): routed_inputs
     and the paths a webviews file reads by name (read_inputs). Not compile_preflight's bundle check: a test-only read
     rebuilds no bundle."""
-    return routed_inputs(root) + sorted(read_inputs(root))
+    inputs = routed_inputs(root)
+    base = os.environ.get("CMUX_WEB_DIFF_BASE")
+    if base and HIGHLIGHT_GLOB in inputs:
+        tips = tip_inputs(root, base, "HEAD")
+        if tips is not None:
+            inputs = [p for p in inputs if p != HIGHLIGHT_GLOB] + tips
+    return inputs + sorted(read_inputs(root))
 
 
 def _glob_regex(pattern):
@@ -410,12 +705,154 @@ def pathspec_matcher(pathspecs):
     return lambda path: path in exact or path.startswith(prefixes) or any(g.match(path) for g in globs)
 
 
-def file_digest(path):
+def _read_digest(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+class DigestCache:
+    """File digests remembered by stat, as git's index remembers them: (device, inode, size, mtime, ctime) unchanged
+    means the bytes are unchanged, so the file is not read again. Every write moves ctime, which nothing can set
+    back. A file changed within RACY_NS of its stat is not remembered (git's racy-clean rule: a write in the same
+    timestamp tick would look unchanged). The key is the same with or without the cache; CMUX_WEB_BUNDLE_KEY_CACHE=0
+    turns it off, CMUX_WEB_BUNDLE_KEY_CACHE=DIR moves it. 2026-12-13: the dev loop's startup reload spent 3.5 s here
+    (the Xcode "Verify web bundles" phase re-hashes ~22,000 files reload.sh had hashed moments before);
+    file_digest's reads were 2.6 s of a 4.4 s --verify-stamp."""
+
+    RACY_NS = 2_000_000_000
+    VERSION = 1
+
+    @staticmethod
+    def _specifiers_code_key():
+        path = globals().get("__file__")
+        if not path:
+            return None
+        try:
+            return _read_digest(path)
+        except OSError:
+            return None
+
+    def __init__(self):
+        self.path = None
+        self.entries = {}
+        self.specifiers = {}
+        self.walked_specifiers = None
+        self.specifiers_key = self._specifiers_code_key()
+        self.dirty = False
+        where = os.environ.get("CMUX_WEB_BUNDLE_KEY_CACHE", "")
+        if where == "0":
+            return
+        if not where:
+            base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), "Library", "Caches")
+            where = os.path.join(base, "cmux-next-web-bundle-key")
+        self.dir = where
+        self.root = None
+
+    def bind(self, root):
+        if not getattr(self, "dir", None) or self.root is not None:
+            return
+        self.root = os.path.realpath(root)
+        name = hashlib.sha256(os.fsencode(self.root)).hexdigest()[:24]
+        self.path = os.path.join(self.dir, f"{name}.json")
+        with contextlib.suppress(OSError, ValueError):
+            with open(self.path) as f:
+                data = json.load(f)
+            if data.get("version") == self.VERSION and data.get("root") == self.root:
+                self.entries = data.get("files", {})
+                loaded_specs = data.get("specifiers")
+                if (self.specifiers_key is not None
+                        and data.get("specifiers_key") == self.specifiers_key
+                        and isinstance(loaded_specs, dict)):
+                    self.specifiers = loaded_specs
+
+    def mark_specifiers_walked(self, seen):
+        self.walked_specifiers = set(seen)
+
+    def digest(self, path, st=None, abs_key=None):
+        if self.path is None:
+            return _read_digest(path)
+        if st is None:
+            st = os.stat(path)
+        sig = [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        key = abs_key if abs_key is not None else os.path.abspath(path)
+        hit = self.entries.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        digest = _read_digest(path)
+        settled = time.time_ns() - self.RACY_NS
+        if st.st_mtime_ns < settled and st.st_ctime_ns < settled:
+            self.entries[key] = [sig, digest]
+            self.dirty = True
+        elif hit:
+            del self.entries[key]
+            self.dirty = True
+        return digest
+
+    def external_specifiers(self, rel, path, st=None, abs_key=None):
+        if self.path is None:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return _extract_external_specifiers(rel, f.read())
+        if st is None:
+            st = os.lstat(path)
+        sig = [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        key = abs_key if abs_key is not None else os.path.abspath(path)
+        hit = self.specifiers.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        with open(path, encoding="utf-8", errors="replace") as f:
+            ext = _extract_external_specifiers(rel, f.read())
+        settled = time.time_ns() - self.RACY_NS
+        if st.st_mtime_ns < settled and st.st_ctime_ns < settled:
+            self.specifiers[key] = [sig, ext]
+            self.dirty = True
+        elif hit:
+            del self.specifiers[key]
+            self.dirty = True
+        return ext
+
+    def save(self, seen=None):
+        if self.path is None or not self.dirty:
+            return
+        files = self.entries if seen is None else {k: v for k, v in self.entries.items() if k in seen}
+        if self.walked_specifiers is None:
+            specs = self.specifiers
+        else:
+            specs = {k: v for k, v in self.specifiers.items() if k in self.walked_specifiers}
+        payload = {"version": self.VERSION, "root": self.root, "files": files}
+        if self.specifiers_key is not None:
+            payload["specifiers_key"] = self.specifiers_key
+            payload["specifiers"] = specs
+        with contextlib.suppress(OSError):
+            os.makedirs(self.dir, exist_ok=True)
+            self.prune()
+            tmp = f"{self.path}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
+                json.dump(payload, f, separators=(",", ":"))
+            os.replace(tmp, self.path)
+            self.dirty = False
+
+
+    PRUNE_AGE_S = 14 * 86400
+
+    def prune(self):
+        """Drop other checkouts' caches (one file each, ~6 MB) untouched for PRUNE_AGE_S: a removed checkout's file
+        goes by itself."""
+        cutoff = time.time() - self.PRUNE_AGE_S
+        with contextlib.suppress(OSError):
+            for entry in os.scandir(self.dir):
+                with contextlib.suppress(OSError):
+                    if entry.name.endswith((".json", ".tmp")) and entry.stat().st_mtime < cutoff:
+                        os.unlink(entry.path)
+
+
+DIGESTS = DigestCache()
+
+
+def file_digest(path, st=None, abs_key=None):
+    return DIGESTS.digest(path, st, abs_key=abs_key)
 
 
 def declared_bun_version(root):
@@ -474,14 +911,32 @@ def manifest_matches_toolchain(manifest, bun, node):
     )
 
 
-def source_key(root):
+def source_key(root, *, seen_out=None, save=True):
     h = hashlib.sha256()
     h.update(b"web-bundle-toolchain\0" + toolchain_identity(root).encode())
-    for rel in git_files(root, source_inputs(root)):
-        path = os.path.join(root, rel)
+    DIGESTS.bind(root)
+    abs_root = os.path.abspath(root)
+    seen = set()
+    highlight = pathspec_matcher([HIGHLIGHT_GLOB])
+    for rel in git_files(root, routed_inputs(root)):
+        path = os.path.join(abs_root, rel)
         # A tracked file deleted in the worktree is listed but absent.
-        if os.path.isfile(path) and not os.path.islink(path):
-            h.update(os.fsencode(rel) + b"\0" + file_digest(path).encode() + b"\n")
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            if highlight(rel):
+                with open(path, "rb") as f:
+                    if not possible_tip(f.read()):
+                        continue
+            seen.add(path)
+            h.update(os.fsencode(rel) + b"\0" + file_digest(path, st, abs_key=path).encode() + b"\n")
+    if seen_out is not None:
+        seen_out.update(seen)
+    if save:
+        # Standalone --source preserves any cached output digests instead of pruning them.
+        DIGESTS.save()
     return h.hexdigest()
 
 
@@ -492,10 +947,13 @@ def bun_version():
         return "none"
 
 
-def output_digest(root):
+def output_digest(root, *, seen_out=None, save=True):
     h = hashlib.sha256()
+    DIGESTS.bind(root)
+    abs_root = os.path.abspath(root)
+    seen = set()
     for top in OUTPUTS:
-        base = os.path.join(root, top)
+        base = os.path.join(abs_root, top)
         if os.path.isfile(base):
             files = [base]
         elif os.path.isdir(base):
@@ -509,8 +967,13 @@ def output_digest(root):
         if not files:
             h.update(f"empty {top}\n".encode())
         for path in files:
-            rel = os.path.relpath(path, root)
-            h.update(f"{rel}\0{file_digest(path)}\n".encode())
+            rel = os.path.relpath(path, abs_root)
+            seen.add(path)
+            h.update(f"{rel}\0{file_digest(path, abs_key=path)}\n".encode())
+    if seen_out is not None:
+        seen_out.update(seen)
+    if save:
+        DIGESTS.save()
     return h.hexdigest()
 
 
@@ -523,16 +986,27 @@ def main(argv):
         print(source_key(root))
     elif mode == "--inputs":
         print("\n".join(source_inputs(root)))
+        DIGESTS.save()
     elif mode == "--routed":
         print("\n".join(routed_inputs(root)))
+        DIGESTS.save()
     elif mode == "--checked":
         print("\n".join(checked_inputs(root)))
+        DIGESTS.save()
     elif mode == "--outputs":
         print(output_digest(root))
     elif mode == "--stamp":
-        print(f"{source_key(root)} {output_digest(root)} bun-{bun_version()}")
+        seen = set()
+        src = source_key(root, seen_out=seen, save=False)
+        out = output_digest(root, seen_out=seen, save=False)
+        DIGESTS.save(seen)
+        print(f"{src} {out} bun-{bun_version()}")
     elif mode == "--verify-stamp":
-        print(f"{source_key(root)} {output_digest(root)}")
+        seen = set()
+        src = source_key(root, seen_out=seen, save=False)
+        out = output_digest(root, seen_out=seen, save=False)
+        DIGESTS.save(seen)
+        print(f"{src} {out}")
     else:
         print(f"unknown mode {mode}", file=sys.stderr)
         return 2

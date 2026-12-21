@@ -77,10 +77,13 @@ const drawn = (agentFamily: string, open: ReadonlySet<string> = new Set(), rows 
 const ids = (rows: readonly AcpmuxRow[]) => rows.map((row) => row.id);
 
 test("the table is the one place a family's fold is named", () => {
-  expect(Object.keys(TURN_FOLD_STYLES).sort()).toEqual(["claude", "codex", "gemini", "muse"]);
+  expect(Object.keys(TURN_FOLD_STYLES).sort()).toEqual(["agy", "antigravity", "claude", "codex", "gemini", "muse"]);
   // Variants share their agent's row, and an unknown family folds as Codex does.
   expect(turnFoldStyle("claude-sr2")).toBe(TURN_FOLD_STYLES.claude!);
   expect(turnFoldStyle("muse-code")).toBe(TURN_FOLD_STYLES.muse!);
+  expect(turnFoldStyle("antigravity")).toBe(TURN_FOLD_STYLES.antigravity!);
+  expect(turnFoldStyle("antigravity-pro")).toBe(TURN_FOLD_STYLES.antigravity!);
+  expect(turnFoldStyle("agy")).toBe(TURN_FOLD_STYLES.agy!);
   expect(turnFoldStyle("opencode")).toBe(TURN_FOLD_STYLES.codex!);
   expect(turnFoldStyle(undefined)).toBe(TURN_FOLD_STYLES.codex!);
   // Claude folds a whole turn unless the in-place arm is on; no other family has that arm.
@@ -223,9 +226,19 @@ test("New since you looked goes above a Worked for with no reply after it, at th
   expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
 });
 
-test("New since you looked rides the Worked for above a reply the person read", () => {
-  const shown = ids(drawn("codex", new Set(), [prompt, work("w1", 1_000, 1), say("a", 50_000, "Done."), end, since]));
-  expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
+// A person back after reading a whole turn: the line went above that turn's Worked for, one turn early
+// (cmux-next, 2026-12-06; 4f74ed0459f0). A reply in sight is read: the line stays under it.
+test("New since you looked stays under a reply the person read", () => {
+  for (const folds of [new Set<string>(), opened]) {
+    const rows = [prompt, work("w1", 1_000, 1), say("a", 50_000, "Done."), end, since];
+    const shown = ids(drawn("codex", folds, rows));
+    expect(shown.indexOf(SINCE_DIVIDER)).toBeGreaterThan(shown.indexOf("a"));
+    expect(shown.indexOf(`${WORKED}-p`)).toBeLessThan(shown.indexOf("a"));
+    // Left mid-turn, under a reply with more after it: the line still rides the Worked for (#66130).
+    const mid = [prompt, work("w1", 1_000, 1), say("n1", 10_000, NOTE), since, say("a", 50_000, "Done."), end];
+    const midShown = ids(drawn("codex", folds, mid));
+    expect(midShown.indexOf(SINCE_DIVIDER)).toBe(midShown.indexOf(`${WORKED}-p`) - 1);
+  }
 });
 
 // Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my steered messages instead

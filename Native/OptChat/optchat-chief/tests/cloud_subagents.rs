@@ -2,7 +2,7 @@
 //! peer set, a subagent's session is created on that acpmux peer (a cloud
 //! VM), and the live cap counts local subagents only.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -2033,7 +2033,7 @@ fn a_subagent_waiting_on_a_fleet_job_pauses_and_wakes_on_its_result() {
     let mut h = Harness::new(Box::new(|turn, blocks| {
         let text = serde_json::to_string(blocks).unwrap();
         let say = if text.contains("finished: done") {
-            "The build passed; landed.".to_owned()
+            "The build passed; landed 1a2b3c4d..5e6f7a8b.".to_owned()
         } else if text.contains("Build the app") {
             format!("Submitted the build.\nfleet-wait: {JOB}")
         } else {

@@ -15,20 +15,19 @@ extension AgentPaneView {
     package func clearPictureWhenShown(limit: Duration, _ clear: @escaping @MainActor () -> Void) -> () -> Bool {
         let shown = PictureShown()
         loadingView.whenRevealed { [weak self] in
-            guard let self else { return clear() }
-            whenPageDrawsInPlace(limit: limit, clear)
+            PictureShown.handleReveal(self, limit: limit, clear)
         }
         whenPageShown(limit: limit) {
             shown.value = true
             clear()
         }
-        return { [weak self] in self.map { $0.model.hasPainted && shown.value } ?? true }
+        return { [weak self] in self.map { ($0.model.hasPainted || ($0.model.newTab != nil && $0.model.hasBootPainted)) && shown.value } ?? true }
     }
 
     /// Runs `body` once, when the page has painted (``AgentPaneModel/whenPainted(_:)``) and the window shows it in
     /// place (``whenPageDrawsInPlace(limit:_:)``), or `limit` after the paint at the latest.
     package func whenPageShown(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
-        model.whenPainted { [weak self] in
+        (model.newTab != nil ? model.whenBootShowsOrPainted : model.whenPainted) { [weak self] in
             guard let self else { return body() }
             whenPageDrawsInPlace(limit: limit, body)
         }
@@ -101,4 +100,32 @@ private final class PageShownWait {
 @MainActor
 private final class PictureShown {
     var value = false
+
+    /// Only clear from a loading-cover reveal once the page painted or the cover explicitly left;
+    /// an unmounted cover before `beginLoadingState` must wait for `whenPageShown` so `limit` cannot
+    /// drop the cached picture while the page is still unpainted.
+    static func handleReveal(_ view: AgentPaneView?, limit: Duration, _ clear: @escaping @MainActor () -> Void) {
+        guard let view else { return clear() }
+        let painted = view.model.hasPainted || (view.model.newTab != nil && view.model.hasBootPainted)
+        guard painted || view.loadingView.leftFading != nil else { return }
+        view.whenPageDrawsInPlace(limit: limit, clear)
+    }
+}
+
+/// Policy and size matching for launch images standing in for agent panes while they restore or defer.
+public struct AgentPaneLaunchImagePolicy {
+    public init() {}
+    /// Bounded fallback for a launch image standing in for a deferred or restoring agent pane whose
+    /// live view has not attached yet: outlasts daemon/session restart so the cached view never
+    /// vanishes at the 3 s post-paint limit, while still clearing if no view ever materializes.
+    public static let deferredLimit: Duration = .seconds(30)
+
+    /// Acceptable host sizes for a launch image: the host size when installed, the image size,
+    /// and (when present) the target `paneSize` of a sub-rect capture under a native row so growing
+    /// the host to `paneSize` when the chat joins the tab row keeps the cached picture intact.
+    public static func acceptedSizes(host: CGSize, image: CGSize, pane: CGSize?) -> [CGSize] {
+        var sizes = [host, image]
+        if let pane, pane != .zero { sizes.append(pane) }
+        return sizes
+    }
 }

@@ -187,7 +187,7 @@ import Testing
         #expect(ends.calls == [Ends.Call(session: "s10", reason: "failed")])
     }
 
-    /// conn-quiet (Leo, 2026-11-14: "shut the f*** up"): a dropped stream reattaches over its
+    /// conn-quiet (Leo, 2026-11-14: "be quiet"): a dropped stream reattaches over its
     /// last frame with no card, no failed flash and no layout jump until the notice bound.
     @Test func aDroppedStreamSaysNothingUnderTheNoticeBoundAndKeepsItsLayout() throws {
         let (service, _) = makeService()
@@ -212,7 +212,7 @@ import Testing
     /// (`drop_to_reattach_ms p50/p95`). Builds at base too, where every drop waited 1 s.
     @Test func dropToReattachIsUnder250MillisecondsAtP95() async throws {
         var samples: [Double] = []
-        // One drop per viewer: each is the first drop of a stream (a stream that came up and
+        // One drop per viewer: each is the first drop of a stream (a stream that held and
         // dropped starts its backoff over; the tests' streams never come up on their own).
         for _ in 0 ..< 8 {
             let (service, _) = makeService()
@@ -256,6 +256,63 @@ import Testing
         viewer.streamDropped("s11")
         _ = await reattach.wait()
         #expect(ContinuousClock.now - droppedAgainAt >= .seconds(1))
+        viewer.close(reason: .viewerDisconnected)
+    }
+
+    /// A stream that connects and drops at once, again and again, backs off: coming up is no
+    /// proof the stream holds (before, `.connected` started the backoff over, so every drop
+    /// asked the hub again at once, forever).
+    @Test func aStreamThatConnectsAndDropsAtOnceBacksOff() async throws {
+        let (service, _) = makeService()
+        let viewer = try #require(service.connect(to: mac(), scope: .full))
+        viewer.requestAnswered(.success(HubSession(id: "s12", state: .approved, scope: .full)), scope: .full)
+        service.route(.sessionTicket(ticket("s12", scope: .full)))
+        let reattach = Reattachments()
+        viewer.reattachSession = { _, id in
+            await reattach.record(id)
+            return self.ticket(id, scope: .full)
+        }
+        viewer.streamCameUp()
+        let droppedAt = ContinuousClock.now
+        viewer.streamDropped("s12")
+        _ = await reattach.wait()
+        // The first drop of a stream goes at once.
+        #expect(ContinuousClock.now - droppedAt < .milliseconds(500))
+        for _ in 0 ..< 200 where viewer.phase != .streaming(sessionID: "s12", scope: .full) { await Task.yield() }
+        // It comes up again and drops at once: the next try waits the backoff's next step.
+        viewer.streamCameUp()
+        let droppedAgainAt = ContinuousClock.now
+        viewer.streamDropped("s12")
+        _ = await reattach.wait()
+        #expect(ContinuousClock.now - droppedAgainAt >= .seconds(1))
+        viewer.close(reason: .viewerDisconnected)
+    }
+
+    /// A stream that held past `streamHeldAfter` proved the link works: its drop goes at once,
+    /// even after earlier quick drops.
+    @Test func aStreamThatHeldStartsTheBackoffOver() async throws {
+        let (service, _) = makeService()
+        let viewer = try #require(service.connect(to: mac(), scope: .full))
+        viewer.requestAnswered(.success(HubSession(id: "s13", state: .approved, scope: .full)), scope: .full)
+        service.route(.sessionTicket(ticket("s13", scope: .full)))
+        let reattach = Reattachments()
+        viewer.reattachSession = { _, id in
+            await reattach.record(id)
+            return self.ticket(id, scope: .full)
+        }
+        let start = ContinuousClock.now
+        viewer.now = { start }
+        viewer.streamCameUp()
+        viewer.streamDropped("s13")
+        _ = await reattach.wait()
+        for _ in 0 ..< 200 where viewer.phase != .streaming(sessionID: "s13", scope: .full) { await Task.yield() }
+        // Up again; it holds past the bound before it drops.
+        viewer.streamCameUp()
+        viewer.now = { start + ScreenSharingViewer.streamHeldAfter }
+        let droppedAt = ContinuousClock.now
+        viewer.streamDropped("s13")
+        _ = await reattach.wait()
+        #expect(ContinuousClock.now - droppedAt < .milliseconds(500))
         viewer.close(reason: .viewerDisconnected)
     }
 

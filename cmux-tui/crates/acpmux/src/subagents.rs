@@ -5,8 +5,9 @@
 //! `subagent_state_update`, and the child's updates under its own session
 //! id), Codex's legacy `spawnAgent` collaboration calls, Codex's legacy
 //! subagent activity items, OpenCode's `task` tool calls
-//! (`subagents_opencode.rs`), and Antigravity's `invoke_subagent` tool calls
-//! (`subagents_antigravity.rs`). The hub forwards every update under its own
+//! (`subagents_opencode.rs`), Antigravity's `invoke_subagent` / `run_workflow` tool calls
+//! (`subagents_antigravity.rs`, `subagents_antigravity_workflow.rs`), and Gemini CLI's subagent
+//! delegation tool calls (`subagents_gemini.rs`). The hub forwards every update under its own
 //! session id, so the child's id would be lost; this module writes one model
 //! into each update's `_meta.acpmux` instead:
 //!
@@ -60,6 +61,21 @@ pub use listed::{ListedSubagent, SubagentListing};
 /// chat's answer.
 pub fn is_subagents(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/subagent").is_some()
+}
+
+/// Whether `session_id` names a subagent of the chat `chat`: `<chat>/<child>`, the session a Claude
+/// subagent's lines stream under (`claude_stdio/subagent_route.rs`, ACP draft #1992), as the pane reads
+/// it (webviews `subagentFold.ts` `ownerOf`). Such an update is never the chat's own, also before the
+/// child's spawn reaches the tree: a background subagent's tool calls arrive under the chat a while
+/// before its `subagent_spawned` (Leo's chat, 2026-12-04: 25 of one child's updates came first), and
+/// read as the chat's own they cut its reply mid-sentence (`hub/stream.rs` `cuts_reply`; Leo: "wtf
+/// happened to the chat rendering?").
+pub fn is_child_session(chat: &str, session_id: &str) -> bool {
+    !chat.is_empty()
+        && session_id
+            .strip_prefix(chat)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|child| !child.is_empty())
 }
 
 /// The subagents seen in one session, each mapped to its parent subagent
@@ -122,6 +138,16 @@ pub struct SubagentTree {
     /// lists what a whole read does. None for a live update (`set_clock`).
     #[serde(skip)]
     logged_at: Option<u64>,
+    /// The chat's acpmux session id (`set_chat`): an update under `<chat>/<child>` is that child's
+    /// whether or not its spawn was seen yet (`is_child_session`).
+    #[serde(skip)]
+    chat: Option<String>,
+    #[serde(default)]
+    antigravity: antigravity::State,
+    /// Tool call ids started by Gemini CLI's subagent tools (`subagents_gemini.rs`), so follow-up
+    /// `tool_call_update` frames that omit `name` or `rawInput` still update the subagent.
+    #[serde(default)]
+    gemini_calls: HashSet<String>,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -214,47 +240,6 @@ impl SubagentTree {
             || self.previews.values().any(|p| p.agent_id.as_deref() == Some(to))
     }
 
-    /// The name a `SendMessage` to `to` reads by: the subagent whose agent id (what Claude Code
-    /// names it by), session id or name `to` is, as its list names it (its name, else its task).
-    /// None when no subagent of this session is `to`, or nothing names it.
-    pub fn recipient(&self, to: &str) -> Option<String> {
-        let to = to.trim();
-        if to.is_empty() {
-            return None;
-        }
-        let child = if self.parents.contains_key(to) {
-            Some(to)
-        } else {
-            self.previews
-                .iter()
-                .find(|(_, p)| p.agent_id.as_deref() == Some(to))
-                .map(|(id, _)| id.as_str())
-        }?;
-        self.names
-            .get(child)
-            .cloned()
-            .or_else(|| {
-                self.previews.get(child).and_then(|p| p.task.as_deref()).map(truncate_label)
-            })
-            .filter(|name| !name.trim().is_empty() && name != to)
-    }
-
-    /// The recipient a Claude Code `SendMessage` call of the chat's own agent names, for its
-    /// `_meta.acpmux.recipient` (``recipient``). The row that draws it ("Sent to <name>") reads
-    /// this, and so names the subagent even when the chat's page holds no row of its Agent call:
-    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some bullshit
-    /// line about like... cmux... did something", paraphrased).
-    fn send_recipient(&self, update: &Value) -> Option<String> {
-        if !matches!(
-            update.get("sessionUpdate").and_then(Value::as_str),
-            Some("tool_call" | "tool_call_update")
-        ) || update.pointer("/_meta/claude/tool").and_then(Value::as_str) != Some("SendMessage")
-        {
-            return None;
-        }
-        self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?)
-    }
-
     /// Whether `session_id` is one this session knows: one of its subagents, or a root thread.
     pub fn knows(&self, session_id: &str) -> bool {
         self.parents.contains_key(session_id) || self.is_root(session_id)
@@ -271,6 +256,12 @@ impl SubagentTree {
     /// it); that is not a spawn, and recording it made the chat its own
     /// subagent: every later update of the chat read as that subagent's, and
     /// every later spawn nested under it.
+    pub fn set_chat(&mut self, chat: &str) {
+        if self.chat.as_deref() != Some(chat) {
+            self.chat = Some(chat.to_owned());
+        }
+    }
+
     pub fn set_own(&mut self, own: Option<&str>) {
         if self.own.as_deref() != own {
             self.own = own.map(str::to_owned);
@@ -294,11 +285,7 @@ impl SubagentTree {
     /// ``annotate``; a replayed update (`live` false: a `session/load` replays history) never
     /// changes which background subagents run, since the replay may hold a start without its end.
     pub fn annotate_live(&mut self, params: &mut Value, live: bool) -> Option<String> {
-        let owner = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .filter(|sid| self.owns(sid))
-            .map(str::to_owned);
+        let owner = self.update_owner(params);
         if let (Some(child), Some(update)) = (owner.as_deref(), params.get("update")) {
             let preview = self.previews.entry(child.to_owned()).or_default();
             match update.get("sessionUpdate").and_then(Value::as_str) {
@@ -456,6 +443,7 @@ impl SubagentTree {
             }
         }
         self.root_threads.extend(log.root_threads);
+        self.antigravity.adopt(log.antigravity);
         self.adopt_expiry(log.expiry, &known);
         self.adopt_recent(log.recent);
         self.adopt_listed(log.listed, &known);
@@ -674,12 +662,9 @@ impl SubagentTree {
                 let state = s(update, "state").unwrap_or_else(|| "completed".into());
                 let Some(mut event) = self.spawn(&id, owner) else { return vec![] };
                 event.insert("state".into(), json!(state));
-                // Why it ended, when the harness says (`paused`: a Claude workflow
-                // whose run a resume can pick up again by its `runId`).
                 if let Some(reason) = s(update, "reason") {
                     event.insert("reason".into(), json!(reason));
                 }
-                // A failed Claude agent's error, and the agent id SendMessage resumes it by.
                 for key in ["agentId", "error", "model", "effort", "lastMessage"] {
                     if let Some(v) = s(update, key) {
                         event.insert(
@@ -688,11 +673,18 @@ impl SubagentTree {
                         );
                     }
                 }
+                if state == "completed"
+                    && let Some(r) = s(update, "result")
+                        .filter(|r| !r.is_empty() && r.chars().count() <= RESULT_CHARS)
+                {
+                    event.insert("result".into(), json!(r));
+                }
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));
                 }
-                // An end acpmux wrote after the fact (`expiry.rs`): when it really ended and
-                // started, and that it was recovered, so a client draws it where it ended.
+                if let Some(msgs) = update.get("parentMessages").filter(|v| v.is_array()) {
+                    event.insert("parentMessages".into(), msgs.clone());
+                }
                 for key in ["endedAt", "startedAt"] {
                     if let Some(at) = update.get(key).and_then(Value::as_u64) {
                         event.insert(key.into(), json!(at));
@@ -700,6 +692,10 @@ impl SubagentTree {
                 }
                 if update.get("recovered") == Some(&Value::Bool(true)) {
                     event.insert("recovered".into(), json!(true));
+                }
+                // A resumed agent runs in the background again (`claude_stdio`'s `running_again`).
+                if update.get("background") == Some(&Value::Bool(true)) {
+                    event.insert("background".into(), json!(true));
                 }
                 self.remember_label(&id, &event);
                 self.label(&id, &mut event);
@@ -731,6 +727,7 @@ impl SubagentTree {
                     "lastMessage",
                     "last_message",
                     "agentId",
+                    "parentMessages",
                 ] {
                     if let Some(v) = update.get(key).filter(|v| !v.is_null()) {
                         let key = if key == "reasoningEffort" {
@@ -757,6 +754,8 @@ impl SubagentTree {
             }
             Some("tool_call" | "tool_call_update") => match self
                 .antigravity_subagent(update, owner)
+                .or_else(|| self.antigravity_workflow(update, owner))
+                .or_else(|| self.gemini_subagent(update, owner))
                 .or_else(|| self.opencode_task(update, owner))
             {
                 Some(events) => events,
@@ -1075,6 +1074,7 @@ impl SubagentTree {
         self.root_threads.insert(id.to_owned());
         self.previews.remove(id);
         self.parents.remove(id);
+        self.gemini_calls.remove(id);
         let root_children = self.pending.remove(id).unwrap_or_default();
         for child in root_children {
             self.forget_pending(&child);
@@ -1158,19 +1158,21 @@ fn truncate_last_message(text: &str) -> String {
     }
 }
 
-#[path = "subagent_expiry.rs"]
-pub mod expiry;
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "subagents_codex_tests.rs"]
-mod codex_tests;
-
+#[path = "subagents_antigravity.rs"]
+pub(crate) mod antigravity;
+#[path = "subagents_antigravity_workflow.rs"]
+mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "subagents_background_tests.rs"]
 mod background_tests;
-
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subagents_codex_tests.rs"]
+mod codex_tests;
+#[path = "subagent_expiry.rs"]
+pub mod expiry;
+#[path = "subagents_gemini.rs"]
+mod gemini;
 #[path = "subagents_opencode.rs"]
 mod opencode;
-
-#[path = "subagents_antigravity.rs"]
-mod antigravity;
+#[path = "subagents_recipients.rs"]
+mod recipients;

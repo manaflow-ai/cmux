@@ -171,7 +171,7 @@ impl CpuClass {
 
     /// The class of a session whose harness has `kind` and `argv` in its profile and gets the
     /// environment `harness_env` (the command's complete one: the profile's values resolved, the daemon's own
-    /// `ACPMUX_*` removed), with the daemon's env and config read now (at each spawn, as the
+    /// `ACPMUX_*` removed), with the daemon's env and config.json's `session` read now (at each spawn, as the
     /// session scope's limits are).
     #[cfg(target_os = "macos")]
     pub fn for_session<'a>(
@@ -180,7 +180,10 @@ impl CpuClass {
         harness_env: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Self {
         let profile = harness_env.into_iter().find(|(k, _)| *k == ENV).map(|(_, v)| v);
-        let config = crate::config::Config::load().ok().and_then(|c| c.session.cpu_class);
+        // config.json's `session` alone: a whole load costs a chat's start 0.4-0.7 s
+        // (`config/file_section.rs`).
+        let read = crate::config::Config::section::<crate::config::SessionResourceConfig>;
+        let config = read("session").and_then(|session| session.cpu_class);
         Self::resolve(profile, std::env::var(ENV).ok(), config, default_for(kind, argv))
     }
 
@@ -308,78 +311,8 @@ pub fn person_turn(pid: u32, on: bool) -> bool {
     imp::set_background(pid, !on)
 }
 
-/// What a harness was doing when its start missed its deadline or failed, read from the kernel
-/// with no process listing (`proc_pidinfo` or `/proc/<pid>/stat` for the one pid).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HarnessState {
-    pub pid: u32,
-    /// Its scheduler base priority: 4 at background class, 20 under the agent hosts' utility
-    /// clamp (`qos.rs`), 31 at the default.
-    pub priority: i32,
-    /// At background class (`PRIO_DARWIN_BG`, whatever set it): priority 4 or lower.
-    pub background: bool,
-    /// Seconds since it started.
-    pub ran_secs: u64,
-    /// CPU time it used, user and system, in milliseconds.
-    pub cpu_ms: u64,
-    pub threads: i32,
-    /// Its threads on a CPU or ready for one when read: 0 while every thread waits (on the disk,
-    /// memory, a lock or input).
-    pub threads_running: i32,
-    /// Its processes: the harness and those it started (a launcher's agent, its MCP servers).
-    /// CPU time, threads and page-ins are the sums over them.
-    pub processes: i32,
-    /// Pages it read in from disk or swap: the work a harness does while memory is short and
-    /// every thread waits on a page.
-    pub pageins: u64,
-    /// Its own program name (`sr2`, `claude`), so an error says which process it read.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub name: String,
-    /// The earliest-started process it still has, if any: for a launcher (`sr2 claude`) usually
-    /// its agent. An error names it, so a start that stalled before the launcher started its agent
-    /// reads apart from one whose agent is slow (#36028: the stall was in `claude`, after `sr2`
-    /// started it).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_child: Option<ChildSeen>,
-}
-
-/// The first process a harness started, as a start's deadline error names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChildSeen {
-    pub pid: u32,
-    pub name: String,
-    pub cpu_ms: u64,
-    pub pageins: u64,
-}
-
-/// The CPU time a harness must use in a [`WORK_WINDOW`] to count as working: an idle launcher's
-/// runtime spends some on its own. An `sr2` waiting on a stopped `claude` used 0.6 ms per 10 s
-/// (2026-11-05, #36028), so "any change" kept a harness that did nothing counted as working and its
-/// start never ended. A harness short of memory still reads pages in, and one short of CPU has a
-/// thread ready, so neither needs this budget to count as working.
-pub const WORK_CPU_MS: u64 = 5;
-
-/// The span [`WORK_CPU_MS`] is measured over. A reader that reads more often keeps its older read
-/// until this much time has passed (`HarnessState::worked_since`), so the bar is a rate, the same
-/// at any tick.
-pub const WORK_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
-
-impl HarnessState {
-    /// Whether it did any work in the `between` since `earlier`: a thread on a CPU, a page read
-    /// in, a process started or ended, or [`WORK_CPU_MS`] of CPU time per [`WORK_WINDOW`] (never
-    /// less than one window's worth, so a read sooner than a window asks for the whole budget). A
-    /// loaded host or short memory slows that down; only a harness that waits on input or a lock
-    /// does none of it.
-    pub fn worked_since(&self, earlier: &HarnessState, between: std::time::Duration) -> bool {
-        let windows = between.max(WORK_WINDOW).as_millis() as f64 / WORK_WINDOW.as_millis() as f64;
-        self.threads_running > 0
-            || self.cpu_ms.abs_diff(earlier.cpu_ms) as f64 >= WORK_CPU_MS as f64 * windows
-            || self.pageins != earlier.pageins
-            || self.processes != earlier.processes
-    }
-}
+mod work;
+pub use work::{ChildSeen, HarnessSeen, HarnessState, WORK_CPU_MS, WORK_WINDOW};
 
 /// The state of the running process `pid` (macOS, Linux; elsewhere None). None once it ended or when the
 /// kernel refuses (another user's process).
@@ -402,86 +335,25 @@ pub fn own_tree(root: u32) -> Vec<u32> {
     imp::own_tree(root)
 }
 
+/// Direct children of one held process. Unlike scheduling a best-effort
+/// sample, an interrupt needs to distinguish an empty list from a failed
+/// or truncated read.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn held_children(parent: u32) -> Option<Vec<u32>> {
+    imp::held_children(parent)
+}
+
+/// The host launched the harness in its own group. A member can outlive
+/// its parent. Only query the group still led by this held process.
+#[cfg(target_os = "macos")]
+pub(crate) fn held_group(root: u32) -> Option<Vec<u32>> {
+    imp::held_group(root)
+}
+
 /// A Linux process's `/proc/<pid>/stat` fields after the command name (field 3 first).
 #[cfg(target_os = "linux")]
 pub fn stat_fields(pid: u32) -> Option<Vec<String>> {
     imp::stat(pid)
-}
-
-/// What a start's deadline error can say about its harness.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HarnessSeen {
-    /// The start had not spawned it yet.
-    NotStarted,
-    /// It ended.
-    Ended,
-    /// It runs, and its state cannot be read (the platform lacks accounting, or the kernel refused).
-    Unread,
-    Running(HarnessState),
-}
-
-impl HarnessSeen {
-    /// Running at background class.
-    pub fn background(&self) -> Option<&HarnessState> {
-        match self {
-            Self::Running(state) if state.background => Some(state),
-            _ => None,
-        }
-    }
-
-    /// The clause a start's deadline error ends with (`agent_start`, the pool's start): what its
-    /// harness was doing. Empty when that is not known.
-    pub fn detail(&self) -> String {
-        match self {
-            Self::NotStarted => "; its agent process had not started".to_owned(),
-            Self::Ended => "; its agent process is not running".to_owned(),
-            Self::Unread => String::new(),
-            Self::Running(state) => format!("; {state}"),
-        }
-    }
-}
-
-impl HarnessState {
-    /// The class's name for people: "background" or "normal".
-    pub fn class(&self) -> &'static str {
-        if self.background { "background" } else { "normal" }
-    }
-}
-
-impl std::fmt::Display for HarnessState {
-    /// One clause for an error a person reads (no vendor names).
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let named = if self.name.is_empty() { String::new() } else { format!(", {}", self.name) };
-        write!(
-            f,
-            "its agent process (pid {}{named}, {} process{} in all) is alive at {} CPU class (priority {}), ran {} s, used {:.1} s of CPU, {} of {} threads running, {} page-ins",
-            self.pid,
-            self.processes,
-            if self.processes == 1 { "" } else { "es" },
-            self.class(),
-            self.priority,
-            self.ran_secs,
-            self.cpu_ms as f64 / 1000.0,
-            self.threads_running,
-            self.threads,
-            self.pageins,
-        )?;
-        // Only when it was read: an empty name means the platform names no process.
-        if self.name.is_empty() {
-            return Ok(());
-        }
-        match &self.first_child {
-            Some(child) => write!(
-                f,
-                "; the first process it started is {} (pid {}), which used {:.1} s of CPU and {} page-ins",
-                child.name,
-                child.pid,
-                child.cpu_ms as f64 / 1000.0,
-                child.pageins,
-            ),
-            None => write!(f, "; it has started no process"),
-        }
-    }
 }
 
 /// Every process of the harness `pid`'s process group (it leads one: `agent_host/host.rs`,
@@ -582,6 +454,52 @@ mod imp {
     /// servers are a handful; the bound keeps a harness that forks a build from costing more.
     const TREE_MAX: usize = 64;
 
+    // libproc exposes the same kernel query for the held harness's direct
+    // children and its own group. Only those two filters are used. The raw
+    // byte count lets strict readers distinguish an error from zero results.
+    fn list_held(id: u32, group: bool, out: &mut [libc::pid_t]) -> Option<usize> {
+        const PROC_PGRP_ONLY: u32 = 2;
+        const PROC_PPID_ONLY: u32 = 6;
+        let pid = libc::pid_t::try_from(id).ok().filter(|p| *p > 1)?;
+        // SAFETY: getpgid reads the group of the single held process.
+        if group && unsafe { libc::getpgid(pid) } != pid {
+            return None;
+        }
+        let filter = if group { PROC_PGRP_ONLY } else { PROC_PPID_ONLY };
+        let bytes = libc::c_int::try_from(std::mem::size_of_val(out)).ok()?;
+        // SAFETY: the kernel fills at most bytes of the pid slice. The
+        // errno pointer belongs to this thread, with no intervening await.
+        let (n, error) = unsafe {
+            let errno = libc::__error();
+            let saved = *errno;
+            *errno = 0;
+            let n = libc::proc_listpids(filter, id, out.as_mut_ptr().cast(), bytes);
+            let error = *errno;
+            *errno = saved;
+            (n, error)
+        };
+        let n = usize::try_from(n).ok()?;
+        let width = std::mem::size_of::<libc::pid_t>();
+        (error == 0 && n.is_multiple_of(width) && n / width <= out.len()).then_some(n / width)
+    }
+
+    fn complete_list(id: u32, group: bool) -> Option<Vec<u32>> {
+        let mut ids = [0 as libc::pid_t; TREE_MAX + 1];
+        let n = list_held(id, group, &mut ids)?;
+        if n == ids.len() {
+            return None;
+        }
+        ids.get(..n)?.iter().map(|&pid| u32::try_from(pid).ok()).collect()
+    }
+
+    pub(super) fn held_children(parent: u32) -> Option<Vec<u32>> {
+        complete_list(parent, false)
+    }
+
+    pub(super) fn held_group(root: u32) -> Option<Vec<u32>> {
+        complete_list(root, true)
+    }
+
     /// The processes `root` started, and theirs, at most [`TREE_MAX`] in all with `root`, each
     /// with the process that started it (`root`'s own is 0). Only the descendants of a harness
     /// acpmux spawned and holds: no other process is listed.
@@ -597,10 +515,10 @@ mod imp {
         let mut kids = vec![0 as libc::c_int; max];
         while next < all.len() && all.len() < max {
             let parent = all[next].0;
-            let bytes = libc::c_int::try_from(std::mem::size_of_val(kids.as_slice())).unwrap_or(0);
-            // SAFETY: the buffer holds `bytes` bytes of pids, which the kernel fills.
-            let n = unsafe { libc::proc_listchildpids(parent, kids.as_mut_ptr().cast(), bytes) };
-            let n = usize::try_from(n).unwrap_or(0).min(max);
+            let n = u32::try_from(parent)
+                .ok()
+                .and_then(|id| list_held(id, false, &mut kids))
+                .unwrap_or(0);
             for kid in kids[..n].iter().copied() {
                 if all.len() == max {
                     break;
@@ -793,14 +711,35 @@ mod imp {
 
     /// The processes `pid` started, from each of its threads' `children` file (no process
     /// listing). Empty where the kernel lacks `CONFIG_PROC_CHILDREN`.
+    fn child_lists(pid: u32) -> std::io::Result<impl Iterator<Item = std::io::Result<String>>> {
+        let tasks = std::fs::read_dir(format!("/proc/{pid}/task"))?;
+        Ok(tasks.map(|task| std::fs::read_to_string(task?.path().join("children"))))
+    }
+
     fn children(pid: u32) -> Vec<u32> {
-        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
         let mut kids = Vec::new();
-        for task in tasks.flatten() {
-            let Ok(text) = std::fs::read_to_string(task.path().join("children")) else { continue };
+        for text in child_lists(pid).into_iter().flatten().flatten() {
             kids.extend(text.split_whitespace().filter_map(|k| k.parse::<u32>().ok()));
         }
         kids
+    }
+
+    pub(super) fn held_children(pid: u32) -> Option<Vec<u32>> {
+        let mut kids = Vec::new();
+        let mut saw_task = false;
+        for (i, text) in child_lists(pid).ok()?.enumerate() {
+            if i >= super::CLASS_TREE_MAX {
+                return None;
+            }
+            saw_task = true;
+            for word in text.ok()?.split_whitespace() {
+                if kids.len() == 64 {
+                    return None;
+                }
+                kids.push(word.parse::<u32>().ok()?);
+            }
+        }
+        saw_task.then_some(kids)
     }
 
     /// `pid` and every process under it, `(pid, parent)`, at most 256 (a harness never has

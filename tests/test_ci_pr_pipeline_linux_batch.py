@@ -10,6 +10,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,8 +24,16 @@ POST_MERGE = ROOT / ".github/workflows/cmux-next-post-merge.yml"
 MANIFEST = ROOT / ".github/post-merge-batch.json"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=8)
+def _load_yaml(path: Path) -> dict:
+    return yaml.load(path.read_text(), Loader=_YAML_SAFE_LOADER)
+
+
 def job_of(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())["jobs"]["linux"]
+    return _load_yaml(path)["jobs"]["linux"]
 
 
 def table(steps: dict) -> ci_steps.Table:
@@ -53,6 +63,11 @@ class PrPipelineLinuxBatch(unittest.TestCase):
                 w["env"]["CI_ALONE_TURN"] = "${{ github.run_number }}"
                 w["run"] = ('[ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s)'
                             ' + CI_ALONE_BUDGET_MINUTES * 60 ))\n') + w["run"]
+            if w.get("id") == "tooling-tests-base-red":
+                # The batch runs on owned cmux-linux (it holds secrets), so its base-red read keeps the App token
+                # first; the pull request's job may run on an overflow VM, which holds none, and reads the run token.
+                w["env"] = {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
+                            "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"}
             if w.get("name") == "Upload the fixit-compile patch":
                 # Six legs upload under six names (an artifact name is one per run).
                 w["with"]["name"] = "fixit-compile-${{ github.job }}-${{ strategy.job-index }}-${{ github.run_attempt }}"
@@ -125,10 +140,19 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
         self.assertEqual(suite["workflow"], BATCH.name)
         self.assertEqual(suite["paths"], [])
-        jobs = yaml.safe_load(POST_MERGE.read_text())["jobs"]
+        jobs = _load_yaml(POST_MERGE)["jobs"]
         self.assertEqual(jobs["pr-pipeline-linux"]["uses"], f"./.github/workflows/{BATCH.name}")
         self.assertEqual(jobs["pr-pipeline-linux"]["permissions"], job_of(PIPELINE)["permissions"])
         self.assertIn("pr-pipeline-linux", jobs["judge"]["needs"])
+
+    def test_the_batch_lays_the_ci_stable_overlay_on_every_event(self) -> None:
+        # The post-merge batch is a workflow_call, never a pull_request: a lay gated on the pull request event left
+        # the base run testing the checkout's own scripts/ci and tests/, which pull requests never see (RFD 0284).
+        for path in (PIPELINE, BATCH):
+            lays = [s for s in job_of(path)["steps"] if s.get("uses") == "./.github/actions/ci-infra-lay"]
+            self.assertEqual([s["with"]["path"] for s in lays], ["scripts/ci", "tests"], path.name)
+            for step in lays:
+                self.assertNotIn("if", step, f"{path.name}: {step['name']}")
 
     def test_pr_scope_routes_by_named_inputs_only(self) -> None:
         t = table({
@@ -146,6 +170,18 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertEqual(ci_steps.route(t, ["ci/steps.toml"]), {"linux": ["named", "dir", "one-dir", "kept"]})
         # An unknown diff still routes every step.
         self.assertEqual(ci_steps.route(t, None, pr_scope=True), {"linux": ["named", "dir", "one-dir", "kept"]})
+
+    def test_the_unix_only_scan_runs_on_a_pull_request_that_changes_a_windows_checked_crate(self) -> None:
+        # unix-only-on-windows exists to name a unix-only use on the pull request, because the Windows cargo
+        # check runs only after merge. Its inputs are whole-crate globs (`cmux-tui/crates/acpmux/**`), which
+        # --pr-scope used to leave to the post-merge batch, so #82116 landed `std::os::unix` in an acpmux test
+        # and the Windows check went red on feat-cmux-next (job 151167768835).
+        t = ci_steps.load()
+        for path in ("cmux-tui/crates/acpmux/src/store/write_if_changed.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/lib.rs", "cmux-tui/crates/cmux-host/src/main.rs"):
+            with self.subTest(path=path):
+                routed = ci_steps.route(t, [path], pr_scope=True, tier="pr")
+                self.assertIn("unix-only-on-windows", routed.get("linux", []))
 
     def test_pr_scope_does_not_change_a_steps_result_key(self) -> None:
         a = table({"s": {"inputs": ["web/**"]}})

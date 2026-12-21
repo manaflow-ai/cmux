@@ -5,6 +5,7 @@
 // ids (`app settings <section>`, `#/settings/rooms`): each category lists them as `aliases`.
 import { rowsByKey, schema, type LocalizedText, type SchemaRow } from "./schema";
 import { PHASE1_LAYOUT } from "./phase1Overhaul";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /** The non-schema parts this page knows how to draw (Swift `SettingsPageLayout.Card`). */
 export const CATEGORY_CARDS = [
@@ -28,7 +29,6 @@ export const CATEGORY_CARDS = [
   "backdrops",
   "mobile",
   "devices",
-  "chiefPet",
   "density",
   "textSize",
   "replayIntro",
@@ -36,15 +36,16 @@ export const CATEGORY_CARDS = [
   "channels",
   "appUpdate",
   "webUpdates",
-  "voiceInput",
   "notices",
   "server",
   "cloudCompute",
   "billing",
   "cloudModels",
   "cloudEnvironments",
+  "environmentVault",
   "worktreeSetup",
   "extensions",
+  "helperApps",
   "contextMenus",
   "sharedLinks",
   "archivedWorkspaces",
@@ -65,7 +66,9 @@ export const CATEGORY_CARDS = [
 /** A non-schema part a category draws (host lists, the theme studio, file actions). */
 export type CategoryCard = (typeof CATEGORY_CARDS)[number];
 
-export const isCard = (card: string): card is CategoryCard => (CATEGORY_CARDS as readonly string[]).includes(card);
+const CATEGORY_CARD_SET: ReadonlySet<string> = new Set(CATEGORY_CARDS);
+
+export const isCard = (card: string): card is CategoryCard => CATEGORY_CARD_SET.has(card);
 
 export type CategoryGroup = { key: string; title: LocalizedText; rows: SchemaRow[] };
 
@@ -107,6 +110,17 @@ function build(): { categories: Category[]; homes: Map<string, { category: strin
 const built = build();
 
 export const categories: readonly Category[] = built.categories;
+const CATEGORY_BY_ID: ReadonlyMap<string, Category> = new Map(categories.map((category) => [category.id, category]));
+const ROWS_BY_CATEGORY: ReadonlyMap<string, readonly SchemaRow[]> = new Map(
+  categories.map((category) => {
+    const rows: SchemaRow[] = [];
+    for (let i = 0; i < category.groups.length; i += 1) {
+      const groupRows = category.groups[i]!.rows;
+      for (let j = 0; j < groupRows.length; j += 1) rows.push(groupRows[j]!);
+    }
+    return [category.id, rows];
+  }),
+);
 
 /** A titled run of categories in the sidebar; the lead run (General, Updates) is untitled. A
  * `collapsed` run (More, the last) is drawn closed until opened or until one of its categories shows. */
@@ -116,52 +130,81 @@ export type SidebarSection = { id: string; title: LocalizedText | null; collapse
 export const sidebarSections: readonly SidebarSection[] = schema.page.sidebar_sections;
 
 /** The sections this build shows, each with its shown categories; a section left empty is dropped. */
-export function shownSidebarSections(devBuild: boolean): Array<{ section: SidebarSection; categories: Category[] }> {
-  const shownList = shownCategories(devBuild);
-  const shown = new Map(shownList.map((category) => [category.id, category]));
+export function shownSidebarSections(
+  devBuild: boolean,
+  anyRelease = false,
+): Array<{ section: SidebarSection; categories: Category[] }> {
+  const shownList = shownCategories(devBuild, anyRelease);
+  const shown = new Map<string, Category>();
+  for (let i = 0; i < shownList.length; i += 1) {
+    const cat = shownList[i]!;
+    shown.set(cat.id, cat);
+  }
   const order = PHASE1_LAYOUT.sidebarOrder;
   if (order && order.length > 0) {
     const placed = new Set<string>();
     const result: Array<{ section: SidebarSection; categories: Category[] }> = [];
-    for (const group of order) {
-      const members = group.categories.flatMap((rawId) => {
+    for (let g = 0; g < order.length; g += 1) {
+      const group = order[g]!;
+      const members: Category[] = [];
+      const memberIds: string[] = [];
+      for (let i = 0; i < group.categories.length; i += 1) {
+        const rawId = group.categories[i]!;
         const id = rawId === "mcp" ? "mcpServers" : rawId;
         const cat = shown.get(id);
-        if (!cat || placed.has(id)) return [];
+        if (!cat || placed.has(id)) continue;
         placed.add(id);
-        return [cat];
-      });
+        members.push(cat);
+        memberIds.push(cat.id);
+      }
       if (members.length === 0) continue;
       result.push({
         section: {
           id: group.id,
           title: { text: group.label, key: null },
-          categories: members.map((c) => c.id),
+          categories: memberIds,
         },
         categories: members,
       });
     }
     return result;
   }
-  return sidebarSections.flatMap((section) => {
-    const members = section.categories.flatMap((id) => shown.get(id) ?? []);
-    return members.length === 0 ? [] : [{ section, categories: members }];
-  });
+  const result: Array<{ section: SidebarSection; categories: Category[] }> = [];
+  for (let s = 0; s < sidebarSections.length; s += 1) {
+    const section = sidebarSections[s]!;
+    const members: Category[] = [];
+    for (let i = 0; i < section.categories.length; i += 1) {
+      const cat = shown.get(section.categories[i]!);
+      if (cat) members.push(cat);
+    }
+    if (members.length > 0) result.push({ section, categories: members });
+  }
+  return result;
 }
 
 /** Categories hidden from the Settings UI (Phase 1 overhaul, Lucas 2026-11-30). */
 const HIDDEN_CATEGORIES: ReadonlySet<string> = new Set(["customize", "mcpServers"]);
+/** cmux Cloud's categories (Cloud, and Projects: its Environments), and Keys (cmux issue
+ *  https://github.com/manaflow-ai/cmux/issues/83832; releaseCards.ts), hidden while cmux Cloud's release flag is off. */
+const CLOUD_CATEGORIES: ReadonlySet<string> = new Set(["cloud", "projects", "keys"]);
+
+/** Whether category `id` is hidden now: always for HIDDEN_CATEGORIES, cmux Cloud's while its release flag is off
+ *  (unless `anyRelease`: what the page shows with every release flag on, for caches built once). */
+export function categoryHidden(id: string, anyRelease = false): boolean {
+  return HIDDEN_CATEGORIES.has(id) || (!anyRelease && CLOUD_CATEGORIES.has(id) && !releaseFlagOn("cloudRelease"));
+}
 
 /** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
-export function shownCategories(devBuild: boolean): readonly Category[] {
-  return categories.filter((category) => !HIDDEN_CATEGORIES.has(category.id) && (devBuild || !category.devOnly));
+export function shownCategories(devBuild: boolean, anyRelease = false): readonly Category[] {
+  return categories.filter((category) => !categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly));
 }
 
 /** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings
- * --section development`, a focused key) opens the default category. */
+ * --section development`, a focused key) opens the default category instead of an empty page. */
 export function shownSection(section: string, devBuild: boolean): string {
   const category = categoryById(section);
-  return HIDDEN_CATEGORIES.has(category.id) || (category.devOnly && !devBuild) ? defaultCategory : section;
+  if (categoryHidden(category.id)) return defaultCategory;
+  return category.devOnly && !devBuild ? defaultCategory : section;
 }
 
 /** Where each row lives: its category and group. */
@@ -175,7 +218,7 @@ const aliases: ReadonlyMap<string, string> = new Map([
 ]);
 
 export function isCategory(id: string | undefined): id is string {
-  return id !== undefined && categories.some((category) => category.id === id);
+  return id !== undefined && CATEGORY_BY_ID.has(id);
 }
 
 /** The category a route names: a category id, a schema section id (old links), else General. */
@@ -200,12 +243,13 @@ export function routeCard(
 }
 
 export function categoryById(id: string): Category {
-  return categories.find((category) => category.id === id) ?? categories[0]!;
+  return CATEGORY_BY_ID.get(id) ?? categories[0]!;
 }
 
 /** The rows of a category, in display order. */
 export function categoryRows(id: string): SchemaRow[] {
-  return categoryById(id).groups.flatMap((group) => group.rows);
+  const rows = ROWS_BY_CATEGORY.get(id) ?? ROWS_BY_CATEGORY.get(categories[0]!.id)!;
+  return rows.slice();
 }
 
 /** The category `section` opens, checked against where `key`'s row actually lives.

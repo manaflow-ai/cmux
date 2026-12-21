@@ -63,7 +63,7 @@ const GATE_WAIT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     /// No tailscale call, no tailnet path, no tailnet listener. The default: turning the
-    /// carrier on by default waits for Leo's word (rc-polish: no default flips).
+    /// carrier on by default is its own PR (rc-polish: no default flips).
     #[default]
     Off,
     /// Only a path tailscale reports as direct: it only adds a candidate that must win the
@@ -516,7 +516,12 @@ pub async fn serve_peers(
                 )
                 .await
                 {
-                    tracing::warn!("tailnet listener ended: {error:#}");
+                    // A listener that ended without a stop (one that can no longer receive,
+                    // `server/ws_listener_health.rs`) is bound again, address checks and all.
+                    tracing::warn!("tailnet listener ended: {error:#}; binding it again");
+                    tokio::time::sleep(wait).await;
+                    wait = next_bind_wait(wait);
+                    continue;
                 }
                 return;
             }

@@ -1,4 +1,4 @@
-// Another agent's message to this chat (incomingMessage.ts): one quiet disclosure line among the tool rows, never the person's bubble and never a card cut short (Leo, 2026-10-29: "why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT
+// Another agent's message to this chat (incomingMessage.ts): one quiet disclosure line among the tool rows, never the person's bubble and never a card cut short (Leo, 2026-10-29: "why did you guys ellipsis everything with no way to expand what
 // WAS SAID TO SEE" ... "LEARN FROM CLAUDE CODE").
 // The line is the shared DisclosureRow (subagents/DisclosureRow.tsx): sender's harness mark (small bot if none), sender's name, first line muted (messagePreview), chevron. A sub-session family's sender reads with its relation: "Parent · coordinator". A sender on another machine adds that machine, muted ("review-lane · studio-mac").
 // Opened, a panel holds the WHOLE message as Markdown (no sender name again; Leo, 2026-10-29), with PR, issue and file references linked, the original prompt (cmux's or Claude Code's envelope) behind Details, its images, and the reply editor. Opening/closing holds the line on its pixel (useAnchoredCollapse.ts, foldAnchor.ts). Open state lasts while the page does (incomingOpened.ts), so the virtualized transcript and the row estimator keep it; Find opens a message holding its match without the hold.
@@ -27,6 +27,7 @@ import { useMachineChats, useSenderChat, useSenderIdentity, useSenderPlace } fro
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { copyTextResult } from "./clipboard";
 import { AgentIdentity } from "../subagents/AgentIdentity";
+import { SubagentNavContext, SubagentPaneContext } from "../subagents/subagentGroupModel";
 import { agentTone } from "../subagents/agentTones";
 import { useAgentAvatar } from "../agentAvatar";
 import { useChiefFace } from "../chiefFace";
@@ -76,8 +77,10 @@ export function SenderMark({ message }: { message: IncomingMessage }) {
   const chief = useChiefFace(message.chief);
   // cmux's own notice (agentNotice.ts `system`) is no chat: a chat named `cmux` never stands in.
   const sender = useSenderChat(
-    message.chief || message.program || message.notice?.system ? "" : (message.lookup ?? message.name),
-    message.sessionId,
+    message.chief || message.program || message.notice?.system || message.lineOrigin === "subagent"
+      ? ""
+      : (message.lookup ?? message.name),
+    message.lineOrigin === "subagent" ? undefined : message.sessionId,
   );
   const avatar = useAgentAvatar(sender.sessionId);
   const named = senderHarness(sender.harness, message.harness);
@@ -201,8 +204,10 @@ export function SenderChip({
   // A Chief's message names the Chief with its avatar (chiefFace.ts); its turn session is no listed chat and nothing to open. A program acpmux saw send it (incomingMessage.ts `senderProgram`) is a fleet tool, never a lane sharing its name.
   const chief = useChiefFace(message.chief);
   const sender = useSenderChat(
-    message.chief || message.program || message.notice?.system ? "" : (message.lookup ?? message.name),
-    message.sessionId,
+    message.chief || message.program || message.notice?.system || message.lineOrigin === "subagent"
+      ? ""
+      : (message.lookup ?? message.name),
+    message.lineOrigin === "subagent" ? undefined : message.sessionId,
   );
   const recorded = useSenderSessionName(message, false);
   const name =
@@ -213,7 +218,9 @@ export function SenderChip({
         senderLabel((!message.app && sender.displayName) || recorded, sender.host));
   // Read only (a guest): the sender's chat is not the reader's to open.
   const readOnly = useTranscriptReadOnly();
-  const listed = message.chief || readOnly ? undefined : sender.sessionId;
+  const subagentNav = useContext(SubagentPaneContext) ?? useContext(SubagentNavContext);
+  const subagentId = message.lineOrigin === "subagent" && !readOnly && subagentNav ? message.sessionId : undefined;
+  const listed = message.chief || message.lineOrigin === "subagent" || readOnly ? undefined : sender.sessionId;
   const notice = laneNotice(message);
   const inboxNames =
     notice?.kind === "inbox"
@@ -230,6 +237,7 @@ export function SenderChip({
     !toolNotice &&
     !message.app &&
     !message.program &&
+    message.lineOrigin !== "subagent" &&
     !inboxNames &&
     (message.lookup ?? message.name).trim() !== "" &&
     sessionRefsResolve();
@@ -281,7 +289,15 @@ export function SenderChip({
           {icon}
         </span>
       )}
-      {sessionId ? (
+      {subagentId ? (
+        <AgentTag
+          name={from}
+          className="cv-received__from cv-received__from--open"
+          about={about}
+          ariaLabel={open}
+          onClick={() => subagentNav!(subagentId)}
+        />
+      ) : sessionId ? (
         <AgentTag
           name={from}
           className="cv-received__from cv-received__from--open"
@@ -534,7 +550,13 @@ export function IncomingMessageLine({
   };
   // Card, corner, images and files. In the `card` look (`clamped`), cut at whole lines past eight with Show more (ClampedText.tsx).
   const markdown = text ? (
-    <Markdown githubRepository={repository} commits="quiet" thumbnails={host === undefined} messageAt={messageAt}>
+    <Markdown
+      githubRepository={repository}
+      allowBareFallback={Boolean(githubRepository)}
+      commits="quiet"
+      thumbnails={host === undefined}
+      messageAt={messageAt}
+    >
       {body}
     </Markdown>
   ) : agentNotice ? null : (

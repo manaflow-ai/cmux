@@ -43,6 +43,7 @@ mod forum;
 mod git;
 mod hang_reports;
 mod help_link;
+mod helper;
 mod hibernation;
 mod history;
 mod home;
@@ -93,6 +94,10 @@ mod workspace;
 mod workspace_bulk_archive;
 mod workspace_group;
 mod workspace_verb;
+
+// The former Usage & Billing action was removed after Leo's 2026-12-07 direction: "the bottom left
+// menu the usage should be directing to the more encompassing model usage/cloud billing maybe." Leo
+// reversed that direction on 2026-12-17: "a lot is no longer an ask!" Keep the action absent.
 
 use crate::model::Action;
 
@@ -189,4 +194,5 @@ pub static GROUPS: &[&[Action]] = &[
     computer_use_approval::ACTIONS,
     hang_reports::ACTIONS,
     palette_history::ACTIONS,
+    helper::ACTIONS,
 ];

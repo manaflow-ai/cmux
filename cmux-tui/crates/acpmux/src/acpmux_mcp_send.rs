@@ -55,7 +55,7 @@ pub(super) fn tool() -> Value {
                 "to": {"type": "string", "description": "Session name, id, or host/name (as ls lists them)."},
                 "text": {"type": "string", "description": "The message, self-contained."},
                 "steer": {"type": "boolean", "description": "true (default): into a running turn at its next tool step; false: after it."},
-                "class": {"type": "string", "enum": ["block", "question", "result", "fyi", "blocker", "action"], "description": "block/blocker: you are stuck until it acts; question: you wait on its answer (both wake it). result/action (default): wakes it only if you started it or gave it work. fyi: wakes no one."},
+                "class": {"type": "string", "enum": ["block", "question", "result", "fyi", "blocker", "action"], "description": "block/blocker means you are stuck. question asks for an answer. Both wake an idle chat now. For an unrelated idle chat, result/action (default) waits for the next turn or a 15-minute deadline, fyi for up to 60 minutes. The chat's starter or delegator sends a prompt directly."},
                 "pr": {"type": "integer", "description": "The PR it is about; the receiver's inbox threads by it."},
                 "thread": {"type": "string", "description": "A topic or an inbox_read threadId (default: the PR its first line names, else all yours)."},
                 "file": {"type": "string", "description": "Instead of text: a file with it, any size."},
@@ -458,6 +458,24 @@ fn read_message_file_once(path: &str) -> Result<(String, Option<Arc<MessageFile>
     Ok((text, None))
 }
 
+/// Preparation has no send receipt yet. Report the phase that used the remaining budget,
+/// without starting any new asynchronous work after the deadline.
+async fn prepare_before<T, F>(
+    deadline: tokio::time::Instant,
+    phase: &str,
+    work: F,
+) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>>,
+{
+    if tokio::time::Instant::now() >= deadline {
+        return Err(format!("send budget expired before {phase}"));
+    }
+    tokio::time::timeout_at(deadline, work)
+        .await
+        .map_err(|_| format!("send budget expired during {phase}"))?
+}
+
 /// `send` with one session (the first shape): its result fields, text and errors are the ones
 /// this tool always gave; only `file` and `supersede` are new.
 async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Value {
@@ -473,7 +491,8 @@ async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Va
         Ok(item) => item,
         Err(e) => return error_result(e),
     };
-    let (text, file) = match body(&mut item).await {
+    let (text, file) = match prepare_before(call_end, "message preparation", body(&mut item)).await
+    {
         Ok(body) => body,
         Err(e) => return error_result(e),
     };
@@ -506,8 +525,8 @@ async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Va
             };
         }
     };
-    let left = call_end.saturating_duration_since(tokio::time::Instant::now());
-    let row = settle(&daemon, &target, &prompt, queued, STATUS_WAIT.min(left)).await;
+    let deadline = (tokio::time::Instant::now() + STATUS_WAIT).min(call_end);
+    let row = settle(&daemon, &target, &prompt, queued, deadline, true).await;
     let field = |k: &str| row.get(k).cloned().unwrap_or(Value::Null);
     let text_of = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
     let delivery = text_of("deliveryId");
@@ -549,18 +568,26 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
             }
         };
         let (to, tag) = (item.to.clone().unwrap_or_default(), item.tag.clone());
-        let (text, file) = match body(&mut item).await {
-            Ok(body) => body,
-            Err(e) => {
-                rows.insert((index, 0), failed(&to, tag.as_deref(), e));
-                continue;
-            }
-        };
+        let (text, file) =
+            match prepare_before(call_end, "message preparation", body(&mut item)).await {
+                Ok(body) => body,
+                Err(e) => {
+                    rows.insert((index, 0), failed(&to, tag.as_deref(), e));
+                    continue;
+                }
+            };
         let recipients = match &tag {
             None => crate::cli::orchestrate::expand_session_key(&to)
                 .map(|key| vec![(key, to.clone())])
                 .map_err(|e| format!("{e:#}")),
-            Some(tag) => tag_recipients(daemon, &mut sessions, tag).await,
+            Some(tag) => {
+                prepare_before(
+                    call_end,
+                    "tag expansion",
+                    tag_recipients(daemon, &mut sessions, tag),
+                )
+                .await
+            }
         };
         match recipients {
             Ok(list) => targets.extend(list.into_iter().map(|(key, name)| Target {
@@ -577,9 +604,9 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
             }
         }
     }
-    let chains = same_session(&aliases(daemon, &targets).await);
+    let chains = same_session(&aliases(daemon, &targets, call_end).await);
     let now = tokio::time::Instant::now();
-    let deadline = now.checked_add(STATUS_WAIT).unwrap_or(now);
+    let deadline = now.checked_add(STATUS_WAIT).unwrap_or(now).min(call_end);
     let targets: Arc<[Target]> = targets.into();
     let sub = sub.cloned().map(Arc::new);
     // Materialize owned, Send futures before buffering: a lazy iterator borrowing the
@@ -596,7 +623,8 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
                 in_order(&targets, chain, deadline, move |target, wait, after| async move {
                     match queue(daemon, target, sub, after.as_deref(), call_end).await {
                         Ok((daemon, prompt, queued)) => {
-                            settle(&daemon, target, &prompt, queued, wait).await
+                            settle(&daemon, target, &prompt, queued, deadline, !wait.is_zero())
+                                .await
                         }
                         Err(e) => match relay(target, &e, sub, call_end).await {
                             Some(row) => row,
@@ -659,18 +687,26 @@ pub(super) fn same_session(aliases: &[Vec<String>]) -> Vec<Vec<usize>> {
     chains.into_values().collect()
 }
 
+fn resolve_deadline(call_end: tokio::time::Instant) -> tokio::time::Instant {
+    (tokio::time::Instant::now() + RESOLVE_WAIT).min(call_end)
+}
+
 /// Every name each target may go by, so a session named two ways (its name, its id,
 /// `host/name`, a tag's `peer/id`) is one chain: its key and name, and for a named target its
 /// session id, resolved (each distinct name once, in bounded windows within [`RESOLVE_WAIT`]) to the
 /// form a tag's target has (`peer/id` on a peer, as [`crate::session_identity::routed_id`] gives).
 /// A name that resolves to nothing cannot be told apart from any session it might be: all such
 /// names are one chain, and one on a peer (`host/...`) also joins every target on that host.
-pub(super) async fn aliases(daemon: &Arc<Client>, targets: &[Target]) -> Vec<Vec<String>> {
+pub(super) async fn aliases(
+    daemon: &Arc<Client>,
+    targets: &[Target],
+    call_end: tokio::time::Instant,
+) -> Vec<Vec<String>> {
     let mut names: Vec<String> =
         targets.iter().filter(|t| t.tag.is_none()).map(|t| t.key.clone()).collect();
     names.sort_unstable();
     names.dedup();
-    let deadline = tokio::time::Instant::now() + RESOLVE_WAIT;
+    let deadline = resolve_deadline(call_end);
     let lookups: Vec<_> = names
         .into_iter()
         .map(|name| {
@@ -681,7 +717,7 @@ pub(super) async fn aliases(daemon: &Arc<Client>, targets: &[Target]) -> Vec<Vec
                 }
                 let id = tokio::time::timeout_at(
                     deadline,
-                    crate::cli::resolve::control_route(&daemon, &name),
+                    crate::resolve::control_route(&daemon, &name),
                 )
                 .await
                 .ok()
@@ -777,9 +813,14 @@ where
             fields.insert("after".into(), json!(delivery));
         }
         let status = row.get("status").and_then(Value::as_str).unwrap_or_default();
-        before = (!matches!(status, "delivered" | "failed" | "held"))
-            .then(|| row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned())
-            .filter(|id| !id.is_empty());
+        // A refused middle send does not settle the earlier delivery it was waiting behind.
+        if !matches!(status, "failed" | "held") {
+            before = (status != "delivered")
+                .then(|| {
+                    row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned()
+                })
+                .filter(|id| !id.is_empty());
+        }
         rows.push((seat, row));
     }
     rows
@@ -836,16 +877,16 @@ pub(super) async fn relay(
         let why = "no session here or on a peer, and the send relay carries no attachments";
         return Some(target.row(false, "failed", Some(format!("{why}: {e:#}"))));
     }
-    let relay = crate::cli::send_relay::configured()?;
+    let relay = crate::send_relay::configured()?;
     // The session's name when its environment has one, else its id (an MCP server's environment
     // carries ACPMUX_SESSION_ID alone), so the relay always names the sender.
-    let from = crate::cli::send_relay::sender(None, crate::tool_env::var).or_else(|| {
+    let from = crate::send_relay::sender(None, crate::tool_env::var).or_else(|| {
         crate::tool_env::var(SESSION_ENV).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
     });
     // The subagent that made the call (`subagent_call.rs`), named to the relay as a label.
     // parse_item already validated the explicit class; aliases use the canonical wire value.
     let class = target.item.class.as_deref().and_then(crate::prompt_class::PromptClass::parse);
-    let from = crate::cli::send_relay::RelayMetadata::new(from, sub, class);
+    let from = crate::send_relay::RelayMetadata::new(from, sub, class);
     let (session, text) = (target.key.clone(), target.text.clone());
     if call_end <= tokio::time::Instant::now() {
         let why = format!(
@@ -856,7 +897,7 @@ pub(super) async fn relay(
     }
     let deadline = relay_deadline(call_end);
     let done = tokio::task::spawn_blocking(move || {
-        let done = crate::cli::send_relay::relay_with_deadline(
+        let done = crate::send_relay::relay_with_deadline(
             &relay,
             &session,
             &text,
@@ -865,7 +906,7 @@ pub(super) async fn relay(
             Some(deadline),
         );
         if let Ok(done) = &done {
-            crate::cli::send_relay::audit_sent(&session, &text, &from, done);
+            crate::send_relay::audit_sent(&session, &text, &from, done);
         }
         done
     })
@@ -899,6 +940,9 @@ async fn queue(
     after: Option<&str>,
     call_end: tokio::time::Instant,
 ) -> Result<(Arc<Client>, PromptId, Value)> {
+    if tokio::time::Instant::now() >= call_end {
+        anyhow::bail!("send budget expired before queueing");
+    }
     let mut prompt = PromptId::new(None);
     prompt.subagent = sub.cloned();
     // Outside an acpmux session, where this server's MCP client or harness says it came from
@@ -938,41 +982,64 @@ async fn queue(
     // daemon until `call_end` (Leo, 2026-11-27: "ok well we should be able to just hold those
     // messages"). The outbox runs an id once, so the message lands exactly once.
     let deadline = call_end.min(tokio::time::Instant::now() + RESTART_WAIT);
-    let (daemon, queued) =
-        crate::cli::output::through_restart(daemon, deadline, |daemon, resend| {
-            let mut prompt = prompt.clone();
-            prompt.resend |= resend;
-            let mut request = prompt.params(&target.key, &target.text, target.item.steer, None);
-            if let Some(after) = after
-                && let Some(mux) =
-                    request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
-            {
-                mux.insert(crate::hub::outbox::AFTER_KEY.into(), json!(after));
-            }
-            async move { daemon.request(method::MUX_SEND_QUEUE, json!({"request": request})).await }
-        })
-        .await?;
+    let (daemon, queued) = crate::output::through_restart(daemon, deadline, |daemon, resend| {
+        let mut prompt = prompt.clone();
+        prompt.resend |= resend;
+        let mut request = prompt.params(&target.key, &target.text, target.item.steer, None);
+        if let Some(after) = after
+            && let Some(mux) = request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+        {
+            mux.insert(crate::hub::outbox::AFTER_KEY.into(), json!(after));
+        }
+        async move { daemon.request(method::MUX_SEND_QUEUE, json!({"request": request})).await }
+    })
+    .await?;
     Ok((daemon, prompt, queued))
 }
 
-/// Wait up to `wait` for a queued message's delivery to settle; its row.
+/// Read optional delivery progress within the shared absolute deadline. The queue receipt
+/// is already valid: a slow or unavailable status lookup cannot erase it.
+async fn status_before<F, Fut>(
+    queued: Value,
+    deadline: tokio::time::Instant,
+    wait_for_delivery: bool,
+    read: F,
+) -> Value
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let now = tokio::time::Instant::now();
+    if now >= deadline {
+        return queued;
+    }
+    let wait = if wait_for_delivery { deadline - now } else { Duration::ZERO };
+    let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    let delivery = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default();
+    let ask = json!({"deliveryId": delivery, "waitMs": wait_ms});
+    tokio::time::timeout_at(deadline, read(ask)).await.ok().and_then(Result::ok).unwrap_or(queued)
+}
+
+/// Read a queued message's delivery progress within the shared deadline; its row.
 async fn settle(
     daemon: &Arc<Client>,
     target: &Target,
     prompt: &PromptId,
     queued: Value,
-    wait: Duration,
+    deadline: tokio::time::Instant,
+    wait_for_delivery: bool,
 ) -> Value {
     let delivery = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-    let ask = json!({"deliveryId": delivery, "waitMs": wait_ms});
     // The mesh relay's note of a class it carried in the text or a supersede key it dropped
     // (`server/mesh_send.rs`).
     let notes: Vec<(&str, Value)> = ["classInline", "supersedeDropped", "note"]
         .into_iter()
         .filter_map(|key| queued.get(key).map(|v| (key, v.clone())))
         .collect();
-    let status = daemon.request(method::MUX_SEND_STATUS, ask).await.unwrap_or(queued);
+    let status = status_before(queued, deadline, wait_for_delivery, |ask| {
+        daemon.request(method::MUX_SEND_STATUS, ask)
+    })
+    .await;
     let state = status.get("status").and_then(Value::as_str).unwrap_or("queued").to_owned();
     let accepted = status.get("accepted").cloned().unwrap_or(Value::Null);
     let session_id = accepted.get("sessionId").cloned().unwrap_or_else(|| json!(target.key));
@@ -1037,8 +1104,13 @@ fn sent_line(row: &Value) -> String {
         }
         return format!("Not sent to {to}: {}", s("error"));
     }
+    let accepted = row.get("accepted").unwrap_or(&Value::Null);
     let how = match s("delivery") {
         "next_step" => "steered into its running turn: it reads it at its next tool step",
+        "queued" if accepted.get(crate::rpc::HELD_IN_INBOX) == Some(&json!(true)) => {
+            "held in its inbox (receiver idle, not woken)"
+        }
+        "queued" if accepted.get("inbox") == Some(&json!(true)) => "accepted into its inbox",
         "queued" => "queued behind its running turn: it reads it when that turn ends",
         "started" => "it started a turn with it",
         "relayed" => {

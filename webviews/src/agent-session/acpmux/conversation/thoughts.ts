@@ -27,7 +27,7 @@ export function thoughtDuration(item: AcpmuxActivity): number | undefined {
 export function isQuietThought(item: AcpmuxActivity): boolean {
   const text = item.text.trim();
   if (!text) return true;
-  if (text.length >= QUIET_THOUGHT_CHARS) return false;
+  if (text.length >= QUIET_THOUGHT_CHARS || hasThoughtHeading(text)) return false;
   const ms = thoughtDuration(item);
   return ms === undefined || ms < QUIET_THOUGHT_MS;
 }
@@ -100,8 +100,9 @@ function thoughtShaper(hide: boolean): (rows: AcpmuxRow[], live?: boolean) => Ac
   /// with reasoning in its text as its thoughts and its words (``inlineThoughtRows``).
   function quietRow(row: AcpmuxRow): readonly AcpmuxRow[] {
     const pieces = inlineThoughtRows(row);
-    if (!pieces) return quietPiece(row, row.live === true);
-    if (row.live === true) return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
+    if (!pieces) return quietPiece(row, row.live === true || row.turnEndKept === true);
+    if (row.live === true || row.turnEndKept === true)
+      return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
     return pieces.flatMap((piece) => quietPiece(piece, false));
   }
 
@@ -163,6 +164,31 @@ export const withoutQuietThoughts = thoughtShaper(false);
 /// for the live line's "Thinking" and its heard clock; it goes once the turn moves past it.
 export const withoutThoughts = thoughtShaper(true);
 
+/// One copy per row object, so a kept row keeps its identity from pass to pass.
+const turnEndKeptCopies = new WeakMap<AcpmuxRow, AcpmuxRow>();
+
+/// `rows` with the rows in `keep` marked `turnEndKept`: an ended turn's rows draw as its live turn
+/// drew them (its thought, its footer's slot) until they are off screen (turnEndKeep.ts), so the end
+/// takes nothing out from under the reader. The kept rows are the last turns', near the end: the
+/// walk goes back from it.
+export function withTurnEndKept(rows: AcpmuxRow[], keep: ReadonlySet<string> | undefined): AcpmuxRow[] {
+  if (!keep || keep.size === 0) return rows;
+  let out: AcpmuxRow[] | undefined;
+  let left = keep.size;
+  for (let index = rows.length - 1; index >= 0 && left > 0; index -= 1) {
+    const row = rows[index]!;
+    if (!keep.has(row.id)) continue;
+    left -= 1;
+    let copy = turnEndKeptCopies.get(row);
+    if (!copy) {
+      copy = { ...row, turnEndKept: true };
+      turnEndKeptCopies.set(row, copy);
+    }
+    (out ??= rows.slice())[index] = copy;
+  }
+  return out ?? rows;
+}
+
 /// The rows a chat draws by whether its level shows thoughts (chatDetail.ts `detailParts`).
 export const shapeThoughts = (rows: AcpmuxRow[], live: boolean, thoughts: boolean): AcpmuxRow[] =>
   (thoughts ? withoutQuietThoughts : withoutThoughts)(rows, live);
@@ -200,26 +226,107 @@ export type ThoughtPart = { title: string } | { text: string };
 /// A whole-line heading: Codex's reasoning summaries open each part with `**Heading**`, some models
 /// with `# Heading`.
 const HEADING = /^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*([^*]+?)\*\*)\s*$/;
+/// An inline bold lead-in on one line (Gemini's `**Analyzing the bug:** Let me check...` or
+/// `**Step 1**: ...`): splits into a heading title plus body text with no raw `**` markers.
+const INLINE_HEADING = /^\s*\*\*([^*]+?)(?::\*\*\s+|\*\*\s*[:—–-]\s+)(.+)$/;
+
+const TRIM_CHUNK_RE = /^\n+|\s+$/g;
+
+function isHeadingCandidateLine(text: string, start: number, end: number): boolean {
+  let p = start;
+  while (p < end) {
+    const c = text.charCodeAt(p);
+    if (c === 32 || c === 9 || c === 13 || c === 11 || c === 12) {
+      p += 1;
+      continue;
+    }
+    if (c === 35) return true; // #
+    if (c === 42) return p + 1 < end && text.charCodeAt(p + 1) === 42; // **
+    return c >= 128; // Unicode whitespace could precede # or **
+  }
+  return false;
+}
+
+/// Whether `text` contains a structured heading line (`**Heading**`, `# Heading`, or an inline bold
+/// lead-in such as `**Heading:** body`).
+export function hasThoughtHeading(text: string): boolean {
+  if (!text.includes("#") && !text.includes("**")) return false;
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (isHeadingCandidateLine(text, start, end)) {
+      const line = text.slice(start, end);
+      const heading = HEADING.exec(line);
+      if ((heading?.[1] ?? heading?.[2])?.trim()) return true;
+      const inline = INLINE_HEADING.exec(line);
+      if (inline?.[1]?.trim()) return true;
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return false;
+}
 
 /// A thought's text in parts: each heading line a title of its own, drawn without its marks (never
 /// `**Heading**` in the text, never glued after "Thought"), and the text around it.
 export function thoughtParts(text: string): ThoughtPart[] {
+  if (!text.includes("#") && !text.includes("**")) {
+    const chunk = text.replace(TRIM_CHUNK_RE, "");
+    return chunk ? [{ text: chunk }] : [];
+  }
   const parts: ThoughtPart[] = [];
-  let lines: string[] = [];
+  let leadBody: string | undefined;
+  let chunkStart = -1;
+  let chunkEnd = -1;
   const flush = () => {
-    const chunk = lines.join("\n").replace(/^\n+|\s+$/g, "");
-    if (chunk) parts.push({ text: chunk });
-    lines = [];
-  };
-  for (const line of text.split("\n")) {
-    const heading = HEADING.exec(line);
-    const title = (heading?.[1] ?? heading?.[2])?.trim();
-    if (!title) {
-      lines.push(line);
-      continue;
+    let raw: string;
+    if (leadBody !== undefined) {
+      raw = chunkStart >= 0 ? `${leadBody}\n${text.slice(chunkStart, chunkEnd)}` : leadBody;
+      leadBody = undefined;
+    } else if (chunkStart >= 0) {
+      raw = text.slice(chunkStart, chunkEnd);
+    } else {
+      return;
     }
-    flush();
-    parts.push({ title });
+    chunkStart = -1;
+    chunkEnd = -1;
+    const chunk = raw.replace(TRIM_CHUNK_RE, "");
+    if (chunk) parts.push({ text: chunk });
+  };
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (isHeadingCandidateLine(text, start, end)) {
+      const line = text.slice(start, end);
+      const heading = HEADING.exec(line);
+      const title = (heading?.[1] ?? heading?.[2])?.trim();
+      if (title) {
+        flush();
+        parts.push({ title });
+        if (nl < 0) break;
+        start = nl + 1;
+        continue;
+      }
+      const inline = INLINE_HEADING.exec(line);
+      const inlineTitle = inline?.[1]?.trim();
+      if (inlineTitle) {
+        flush();
+        parts.push({ title: inlineTitle });
+        const body = inline?.[2]?.trim();
+        if (body) leadBody = body;
+        if (nl < 0) break;
+        start = nl + 1;
+        continue;
+      }
+    }
+    if (chunkStart < 0) chunkStart = start;
+    chunkEnd = end;
+    if (nl < 0) break;
+    start = nl + 1;
   }
   flush();
   return parts;

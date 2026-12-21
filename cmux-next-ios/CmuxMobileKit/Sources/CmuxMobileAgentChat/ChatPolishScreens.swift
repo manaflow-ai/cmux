@@ -3,6 +3,7 @@ import enum CmuxMobileModel.UserFacingError
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileMarkdown
+import CmuxMobileSupport
 import CmuxSpinner
 import Observation
 import SwiftUI
@@ -68,7 +69,7 @@ struct SessionInfoScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: copied)
         .task { await reload() }
-        .refreshable { await reload() }
+        .cmuxRefreshable { await reload() }
         .chatDemoReceiver(store: store, surface: surface)
     }
 
@@ -78,7 +79,7 @@ struct SessionInfoScreen: View {
         Section("Environment") {
             switch details {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             case .loaded(let details):
@@ -164,7 +165,7 @@ struct SessionInfoScreen: View {
             } else if case .failed(let message) = permissions {
                 Text(message)
             } else {
-                Text("Allow for This Chat is given on the Mac. Revoke it here and the agent asks again before each change.")
+                Text("Revoke Allow for This Chat and the agent asks again before each change.")
             }
         }
         .tint(.primary)
@@ -283,15 +284,20 @@ struct EventInspectorList: View {
 
     /// How the pill's jump to the newest row moves.
     static func jumpAnimation(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : .default }
+    /// More's Copy as JSON Lines landed (the screen's haptic), kept for the list's life.
+    @State private var copiedAction = MenuActions<Void>()
     #if DEBUG
-    /// Body evaluations (tests: one per keystroke's landing, none for the keystroke itself).
-    static var bodies = 0
+    /// Body evaluations by journal (tests: one per keystroke's landing, none for the keystroke
+    /// itself), so another test's inspector on screen at the same time does not count.
+    static var bodies: [ObjectIdentifier: Int] = [:]
     #endif
 
     var body: some View {
         #if DEBUG
-        let _ = Self.bodies += 1
+        let _ = Self.bodies[ObjectIdentifier(journal), default: 0] += 1
         #endif
+        let copiedBinding = $copied
+        let _ = (copiedAction.run = { _ in copiedBinding.wrappedValue = true })
         // Kept as records arrive (one redraw per frame; a record costs one match, a
         // drop costs itself), not filtered and reversed over every record per redraw.
         let rows = memo.rows(journal)
@@ -352,26 +358,10 @@ struct EventInspectorList: View {
                 jumpTo = nil
                 withAnimation(Self.jumpAnimation(reduceMotion: reduceMotion)) { proxy.scrollTo(id, anchor: .top) }
             }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("Copy as JSON Lines", systemImage: "doc.on.doc") {
-                            // Raw tool output: kept on this iPhone (no Universal Clipboard) and
-                            // gone from the pasteboard after ten minutes.
-                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: journal.jsonLines(Array(memo.rows(journal)))]],
-                                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
-                            copied = true
-                        }
-                        // While a new filter runs the rows are the last filter's: copy waits for it.
-                        .modifier(DisabledWhileFiltering(memo: memo, empty: rows.isEmpty))
-                        Button("Clear", systemImage: "trash", role: .destructive) { journal.clear() }
-                            .disabled(total == 0)
-                    } label: {
-                        Label("More", systemImage: "ellipsis")
-                    }
-                    .accessibilityIdentifier("chat.inspector.more")
-                }
-            }
+            // More from a snapshot of what it shows (`EventInspectorMoreBar`): this list runs again
+            // with each record the Mac sends, and SwiftUI re-hosts a bar's items on each run of
+            // the view that declares them.
+            .background { EventInspectorMoreBar(memo: memo, journal: journal, copied: copiedAction) }
         }
     }
 }
@@ -397,12 +387,54 @@ private struct EventInspectorCount: View {
 }
 
 /// Copy as JSON Lines waits while a filter runs (its rows are the last query's until it lands).
-private struct DisabledWhileFiltering: ViewModifier {
-    let memo: EventInspectorRows
-    let empty: Bool
+/// What the inspector's More shows: whether Copy and Clear may run.
+struct EventInspectorMoreModel: Equatable {
+    var canCopy: Bool
+    var canClear: Bool
+}
 
-    func body(content: Content) -> some View {
-        content.disabled(empty || memo.isFiltering)
+/// The inspector's More (Copy as JSON Lines, Clear), from a `MenuSnapshot` of whether each may run:
+/// records arrive several times a second while an agent works, and a More declared in the list
+/// that draws them was built again with each one, open or not.
+struct EventInspectorMoreBar: View {
+    let memo: EventInspectorRows
+    let journal: AgentEventJournal
+    /// Copy landed (the screen's haptic).
+    let copied: MenuActions<Void>
+
+    var body: some View {
+        let memo = memo
+        let journal = journal
+        let copied = copied
+        MenuSnapshotHost(read: {
+            // While a new filter runs the rows are the last filter's: copy waits for it.
+            EventInspectorMoreModel(canCopy: !memo.rows(journal).isEmpty && !memo.isFiltering, canClear: journal.count > 0)
+        }) { menu, _ in
+            Color.clear
+                .accessibilityHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            #if DEBUG
+                            let _ = MenuBuildProbe.built("inspector.more")
+                            #endif
+                            Button("Copy as JSON Lines", systemImage: "doc.on.doc") {
+                                // Raw tool output: kept on this iPhone (no Universal Clipboard) and
+                                // gone from the pasteboard after ten minutes.
+                                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: journal.jsonLines(Array(memo.rows(journal)))]],
+                                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
+                                copied()
+                            }
+                            .disabled(!menu.canCopy)
+                            Button("Clear", systemImage: "trash", role: .destructive) { journal.clear() }
+                                .disabled(!menu.canClear)
+                        } label: {
+                            Label("More", systemImage: "ellipsis")
+                        }
+                        .accessibilityIdentifier("chat.inspector.more")
+                    }
+                }
+        }
     }
 }
 
@@ -713,7 +745,7 @@ struct ChatReplayControls: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 24))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

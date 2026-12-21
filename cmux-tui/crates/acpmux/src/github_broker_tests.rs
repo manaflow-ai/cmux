@@ -8,9 +8,12 @@ fn req(action: GithubAction) -> GithubActionParams {
         branch: None,
         base: None,
         issue: None,
+        head: None,
         title: None,
         body: None,
         permissions: None,
+        private: None,
+        leak_words: None,
         deadline_ms: None,
     }
 }
@@ -28,6 +31,32 @@ fn each_action_takes_exactly_its_own_fields() {
     let mut r = req(GithubAction::Read);
     r.body = Some("x".into());
     assert!(validate(&r).is_err());
+
+    let mut r = req(GithubAction::PrCreate);
+    r.branch = Some("agent/x".into());
+    r.title = Some("title".into());
+    r.private = Some(true);
+    r.leak_words = Some(vec!["private-host".into()]);
+    assert!(validate(&r).is_ok());
+    r.issue = Some(1);
+    assert!(validate(&r).is_err(), "a PR create has no issue");
+}
+
+#[test]
+fn land_requires_one_exact_head_and_fixed_merge_args() {
+    let mut land = req(GithubAction::Land);
+    assert!(validate(&land).is_err(), "a land needs its PR number and head");
+    land.issue = Some(42);
+    assert!(validate(&land).is_err(), "a land needs its exact head");
+    land.head = Some("not-a-sha".into());
+    assert!(validate(&land).is_err(), "a land rejects a non-SHA head");
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    land.head = Some(head.into());
+    assert!(validate(&land).is_ok());
+    assert_eq!(
+        gh_args(&land),
+        ["pr", "merge", "42", "--squash", &format!("--match-head-commit={head}"), "--repo=o/r"]
+    );
 }
 
 #[test]
@@ -72,6 +101,49 @@ fn every_action_is_one_fixed_gh_command() {
     view.issue = Some(3);
     assert_eq!(gh_args(&view)[..3], ["pr", "view", "3"]);
     assert_eq!(gh_args(&view).last().unwrap(), "--repo=o/r");
+
+    let mut create = req(GithubAction::PrCreate);
+    create.branch = Some("agent/x".into());
+    create.base = Some("feat-cmux-next".into());
+    create.title = Some("--repo=evil/x".into());
+    create.body = Some("body".into());
+    assert_eq!(
+        gh_args(&create),
+        [
+            "pr",
+            "create",
+            "--head=agent/x",
+            "--title=--repo=evil/x",
+            "--body=body",
+            "--base=feat-cmux-next",
+            "--repo=o/r"
+        ]
+    );
+}
+
+#[test]
+fn write_leak_metadata_is_bounded_and_write_only() {
+    let mut issue = req(GithubAction::Issue);
+    issue.title = Some("title".into());
+    issue.private = Some(true);
+    issue.leak_words = Some(vec!["private-host".into()]);
+    assert!(validate(&issue).is_ok());
+
+    issue.leak_words = Some(Vec::new());
+    assert!(validate(&issue).is_err(), "an explicitly empty leak list is not useful");
+    issue.leak_words = Some(vec!["x".repeat(257)]);
+    assert!(validate(&issue).is_err());
+    issue.leak_words = Some(vec!["x\0host".into()]);
+    assert!(validate(&issue).is_err());
+    issue.leak_words = Some((0..65).map(|n| format!("private-{n:02}")).collect());
+    assert!(validate(&issue).is_err());
+
+    let mut read = req(GithubAction::Read);
+    read.private = Some(true);
+    assert!(validate(&read).is_err());
+    read.private = None;
+    read.leak_words = Some(vec!["private-host".into()]);
+    assert!(validate(&read).is_err());
 }
 
 #[test]
@@ -229,6 +301,8 @@ fn reads_never_fill_the_slots_a_push_needs() {
     assert_eq!(slots.available_permits(), OWNER_SLOTS);
     assert!(is_read(&json!({"action": "merge"})));
     assert!(!is_read(&json!({"action": "draft_pr"})));
+    assert!(!is_read(&json!({"action": "pr_create"})));
+    assert!(!is_read(&json!({"action": "land"})));
 }
 
 #[test]

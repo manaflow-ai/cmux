@@ -7,7 +7,7 @@
 //! each message no Chief tool call wrote, and a message posted as the Chief
 //! that the Chief did not write is logged as a note for its next turn.
 
-mod common;
+use crate::common;
 
 use std::sync::mpsc::channel;
 

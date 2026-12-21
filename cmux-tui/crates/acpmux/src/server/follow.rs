@@ -79,7 +79,7 @@ impl Follows {
         self.map.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn any(&self) -> bool {
+    pub(super) fn any(&self) -> bool {
         self.any.load(Ordering::Relaxed)
     }
 
@@ -89,12 +89,16 @@ impl Follows {
     }
 
     /// A request for chat `id` went to the peer it moved to: its stream is the peer's from here.
-    pub(super) fn forwarded(&self, id: &str) {
+    /// `cursor` seeds the last seq the client already knows from that peer (`row.lastSeq`), so a
+    /// move back to this daemon before any live remote event still catches up past it.
+    pub(super) fn forwarded(&self, id: &str, cursor: u64) {
         let mut map = self.map();
         let f = map.entry(id.to_owned()).or_default();
         // Not while a move's records are held: its commit decides (`step`).
         if f.held.is_none() {
             f.remote = true;
+            f.ended = false;
+            f.cursor = f.cursor.max(cursor);
         }
         drop(map);
         self.any.store(true, Ordering::Relaxed);
@@ -137,12 +141,16 @@ impl Follows {
     }
 
     fn step(&self, hub: &Hub, conn: &Conn, ev: &HubEvent) -> Step {
-        let (id, rec) = (&ev.session_id, &ev.record);
+        // Read before this book's lock: `view::subscribe_local` takes them the other way round.
+        let local_sub = conn.sub_opts(&ev.session_id).is_some_and(|opts| !opts.remote);
+        self.step_with(hub, local_sub, ev)
+    }
+
+    fn step_with(&self, hub: &Hub, local_sub: bool, ev: &HubEvent) -> Step {
+        let (id, rec) = (ev.session_id.as_str(), &ev.record);
         let local = ev.remote.is_none();
         let kind = if rec.dir == "mux" { rec.kind.as_str() } else { "" };
-        // Read before this book's lock: `view::subscribe_local` takes them the other way round.
-        let begins =
-            local && kind == "transfer_out" && conn.sub_opts(id).is_some_and(|opts| !opts.remote);
+        let begins = local && kind == "transfer_out" && local_sub;
         if !self.any() && !begins {
             return Step::Send;
         }
@@ -150,7 +158,7 @@ impl Follows {
         let Some(f) = map.get_mut(id) else {
             if begins {
                 map.insert(
-                    id.clone(),
+                    id.to_owned(),
                     Follow { held: Some(vec![ev.clone()]), ..Follow::default() },
                 );
                 self.any.store(true, Ordering::Relaxed);
@@ -191,9 +199,20 @@ impl Follows {
                     }
                 }
                 "transferred" => {
-                    f.held = None;
-                    f.ended = true;
-                    if returned(hub, id) { Step::Local(false) } else { Step::Drop }
+                    let held = f.held.take().unwrap_or_default();
+                    let after = held.first().map_or(rec.seq, |e| e.record.seq).saturating_sub(1);
+                    if returned(hub, id) {
+                        f.ended = true;
+                        Step::Local(false)
+                    } else if let Some(peer) = next_peer(hub, id, &rec.msg) {
+                        f.remote = true;
+                        f.ended = false;
+                        f.cursor = after;
+                        Step::Follow(peer, after)
+                    } else {
+                        f.ended = true;
+                        Step::Drop
+                    }
                 }
                 _ => {
                     if let Some(held) = f.held.as_mut() {
@@ -221,6 +240,18 @@ fn returned(hub: &Hub, id: &str) -> bool {
     hub.resolve(id).is_ok_and(|s| s.moving().is_none() && s.read_meta(|m| m.moved_to.is_none()))
 }
 
+/// The next ready peer named by a peer's `transferred` record (`msg.to.host`), when a chat moves
+/// onward from peer B to peer C while this daemon's client is still attached to it.
+fn next_peer(hub: &Hub, id: &str, msg: &Value) -> Option<Arc<crate::peer::Peer>> {
+    let to = msg.get("to").filter(|v| v.is_object())?;
+    let host = to.get("host").and_then(Value::as_str).filter(|h| !h.is_empty())?;
+    let there = to.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(id);
+    if there != id {
+        return None;
+    }
+    hub.peer_by_name(host).filter(|p| p.ready())
+}
+
 /// One hub event for `conn`, as the fan-out sends it (`fanout::send_event`), with a chat that
 /// moves followed (module doc).
 pub(super) async fn event(hub: &Arc<Hub>, conn: &Arc<Conn>, ev: HubEvent) {
@@ -240,7 +271,9 @@ pub(super) async fn event(hub: &Arc<Hub>, conn: &Arc<Conn>, ev: HubEvent) {
             send(ev);
         }
         Step::Follow(peer, after) => {
-            tell_moved(hub, conn, &ev, after);
+            if ev.remote.is_none() {
+                tell_moved(hub, conn, &ev, after);
+            }
             follow(hub, conn, &ev.session_id, &peer, after).await;
         }
         Step::Local(own) => {
@@ -333,7 +366,7 @@ async fn follow(
                 hub,
                 conn,
                 HubEvent {
-                    session_id: id.to_owned(),
+                    session_id: id.into(),
                     record: Arc::new(record),
                     remote: Some(RemoteRef {
                         peer: peer.name.clone(),
@@ -368,3 +401,7 @@ async fn hand_back(hub: &Arc<Hub>, conn: &Arc<Conn>, id: &str) {
         _ => conn.follows.forget(id),
     }
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "follow_tests.rs"]
+mod tests;

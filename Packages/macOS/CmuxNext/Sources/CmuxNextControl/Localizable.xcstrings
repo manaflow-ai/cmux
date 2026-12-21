@@ -1317,127 +1317,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No browser in workspace %@ or its sidebar group; open one (`cmux browser page new-tab URL`) or name one from `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "No browser in workspace %@; open your own there (`cmux browser right navigate URL`) or name one from `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يوجد متصفح في مساحة العمل %@ أو مجموعتها في الشريط الجانبي؛ افتح واحدًا (`cmux browser page new-tab URL`) أو سمِّ علامة تبويب من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "لا يوجد متصفح في مساحة العمل %@؛ افتح متصفحك الخاص هناك (`cmux browser right navigate URL`) أو سمِّ علامة تبويب من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nema preglednika u radnom prostoru %@ ni u njegovoj grupi na bočnoj traci; otvorite jedan (`cmux browser page new-tab URL`) ili navedite jednu karticu iz `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Nema preglednika u radnom prostoru %@; otvorite svoj tamo (`cmux browser right navigate URL`) ili navedite jednu karticu iz `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen browser i arbejdsområdet %@ eller dets gruppe i sidepanelet; åbn en (`cmux browser page new-tab URL`) eller angiv en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Ingen browser i arbejdsområdet %@; åbn din egen der (`cmux browser right navigate URL`) eller angiv en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kein Browser im Arbeitsbereich %@ oder seiner Gruppe in der Seitenleiste; öffne einen (`cmux browser page new-tab URL`) oder nenne einen Tab aus `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Kein Browser im Arbeitsbereich %@; öffne dort deinen eigenen (`cmux browser right navigate URL`) oder nenne einen Tab aus `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay navegador en el espacio de trabajo %@ ni en su grupo de la barra lateral; abre uno (`cmux browser page new-tab URL`) o nombra una pestaña de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "No hay navegador en el espacio de trabajo %@; abre el tuyo allí (`cmux browser right navigate URL`) o nombra una pestaña de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun navigateur dans l’espace de travail %@ ni dans son groupe de la barre latérale ; ouvrez-en un (`cmux browser page new-tab URL`) ou nommez un onglet de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Aucun navigateur dans l’espace de travail %@ ; ouvrez le vôtre là (`cmux browser right navigate URL`) ou nommez un onglet de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nessun browser nell’area di lavoro %@ o nel suo gruppo della barra laterale; aprine uno (`cmux browser page new-tab URL`) o indica una scheda di `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Nessun browser nell’area di lavoro %@; aprine uno tuo lì (`cmux browser right navigate URL`) o indica una scheda di `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ワークスペース %@ とそのサイドバーのグループにブラウザがありません。1 つ開く (`cmux browser page new-tab URL`) か、`cmux browser page tabs --all` のタブを 1 つ指定してください (`cmux browser tab_… <verb>`)"
+            "value": "ワークスペース %@ にブラウザがありません。そこに自分のブラウザを開く (`cmux browser right navigate URL`) か、`cmux browser page tabs --all` のタブを 1 つ指定してください (`cmux browser tab_… <verb>`)"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ឬក្រុមរបស់វានៅរបារចំហៀងទេ; បើកមួយ (`cmux browser page new-tab URL`) ឬដាក់ឈ្មោះផ្ទាំងមួយពី `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ទេ; បើកកម្មវិធីរុករកផ្ទាល់ខ្លួនរបស់អ្នកនៅទីនោះ (`cmux browser right navigate URL`) ឬដាក់ឈ្មោះផ្ទាំងមួយពី `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "워크스페이스 %@ 또는 그 사이드바 그룹에 브라우저가 없습니다. 하나를 열거나 (`cmux browser page new-tab URL`) `cmux browser page tabs --all`의 탭 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
+            "value": "워크스페이스 %@에 브라우저가 없습니다. 그곳에 자신의 브라우저를 열거나 (`cmux browser right navigate URL`) `cmux browser page tabs --all`의 탭 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen nettleser i arbeidsområdet %@ eller gruppen i sidefeltet; åpne en (`cmux browser page new-tab URL`) eller angi en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Ingen nettleser i arbeidsområdet %@; åpne din egen der (`cmux browser right navigate URL`) eller angi en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brak przeglądarki w obszarze roboczym %@ ani w jego grupie na pasku bocznym; otwórz jedną (`cmux browser page new-tab URL`) albo wskaż kartę z `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Brak przeglądarki w obszarze roboczym %@; otwórz tam własną (`cmux browser right navigate URL`) albo wskaż kartę z `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nenhum navegador no espaço de trabalho %@ ou no grupo dele na barra lateral; abra um (`cmux browser page new-tab URL`) ou indique uma aba de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Nenhum navegador no espaço de trabalho %@; abra o seu lá (`cmux browser right navigate URL`) ou indique uma aba de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В рабочем пространстве %@ и его группе на боковой панели нет браузера; откройте новый (`cmux browser page new-tab URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "В рабочем пространстве %@ нет браузера; откройте там свой (`cmux browser right navigate URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ หรือกลุ่มของมันในแถบด้านข้าง เปิดหนึ่งแท็บ (`cmux browser page new-tab URL`) หรือระบุหนึ่งแท็บจาก `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ เปิดเบราว์เซอร์ของคุณเองที่นั่น (`cmux browser right navigate URL`) หรือระบุหนึ่งแท็บจาก `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ çalışma alanında veya kenar çubuğu grubunda tarayıcı yok; bir tane açın (`cmux browser page new-tab URL`) ya da `cmux browser page tabs --all` listesinden bir sekme belirtin (`cmux browser tab_… <verb>`)"
+            "value": "%@ çalışma alanında tarayıcı yok; orada kendi tarayıcınızı açın (`cmux browser right navigate URL`) ya da `cmux browser page tabs --all` listesinden bir sekme belirtin (`cmux browser tab_… <verb>`)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У робочому просторі %@ і його групі на бічній панелі немає браузера; відкрийте новий (`cmux browser page new-tab URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "У робочому просторі %@ немає браузера; відкрийте там свій (`cmux browser right navigate URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không có trình duyệt trong không gian làm việc %@ hoặc nhóm của nó trên thanh bên; mở một tab (`cmux browser page new-tab URL`) hoặc chỉ định một tab từ `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Không có trình duyệt trong không gian làm việc %@; mở trình duyệt của riêng bạn ở đó (`cmux browser right navigate URL`) hoặc chỉ định một tab từ `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区 %@ 及其侧边栏分组中没有浏览器；打开一个（`cmux browser page new-tab URL`），或从 `cmux browser page tabs --all` 中指定一个标签页（`cmux browser tab_… <verb>`）"
+            "value": "工作区 %@ 中没有浏览器；在那里打开你自己的浏览器（`cmux browser right navigate URL`），或从 `cmux browser page tabs --all` 中指定一个标签页（`cmux browser tab_… <verb>`）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作區 %@ 及其側邊欄群組中沒有瀏覽器；開啟一個（`cmux browser page new-tab URL`），或從 `cmux browser page tabs --all` 中指定一個分頁（`cmux browser tab_… <verb>`）"
+            "value": "工作區 %@ 中沒有瀏覽器；在那裡開啟你自己的瀏覽器（`cmux browser right navigate URL`），或從 `cmux browser page tabs --all` 中指定一個分頁（`cmux browser tab_… <verb>`）"
           }
         }
       }
@@ -13113,6 +13113,666 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "顯示的分頁屬於使用者：只能讀取，或用 `cmux browser right navigate <url>` 開啟你自己的分頁"
+          }
+        }
+      }
+    },
+    "control.error.agentSignedOutAction": {
+      "comment": "An agent's action was refused because it would open a tab in the person's signed-in browser profile while the setting browser.agents.openSignedOut is on. %@ is the action id. Keep the setting key and the command literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on: %@ would use your signed-in profile; open an Agents tab with `cmux browser open <url>`"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل: سيستخدم %@ ملفك الشخصي المسجّل الدخول؛ افتح علامة تبويب Agents باستخدام `cmux browser open <url>`"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen: %@ bi koristio vaš prijavljeni profil; otvorite Agents karticu pomoću `cmux browser open <url>`"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til: %@ ville bruge din loggede-ind profil; åbn en Agents-fane med `cmux browser open <url>`"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an: %@ würde dein angemeldetes Profil nutzen; öffne einen Agents-Tab mit `cmux browser open <url>`"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado: %@ usaría tu perfil con sesión iniciada; abre una pestaña de Agents con `cmux browser open <url>`"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé : %@ utiliserait votre profil connecté ; ouvrez un onglet Agents avec `cmux browser open <url>`"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo: %@ userebbe il tuo profilo con accesso effettuato; apri una scheda Agents con `cmux browser open <url>`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンです: %@ はサインイン済みのプロファイルを使います。`cmux browser open <url>` で Agents のタブを開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក៖ %@ នឹងប្រើប្រវត្តិរូបដែលអ្នកបានចូល; បើកផ្ទាំង Agents ដោយ `cmux browser open <url>`"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있습니다: %@은(는) 로그인된 프로필을 사용합니다. `cmux browser open <url>`로 Agents 탭을 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på: %@ ville brukt den innloggede profilen din; åpne en Agents-fane med `cmux browser open <url>`"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone: %@ użyłoby Twojego zalogowanego profilu; otwórz kartę Agents poleceniem `cmux browser open <url>`"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado: %@ usaria seu perfil conectado; abra uma aba do Agents com `cmux browser open <url>`"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено: %@ использовал бы ваш профиль со входом; откройте вкладку Agents командой `cmux browser open <url>`"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่: %@ จะใช้โปรไฟล์ที่คุณลงชื่อเข้าใช้ไว้ เปิดแท็บ Agents ด้วย `cmux browser open <url>`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık: %@ oturum açılmış profilinizi kullanırdı; `cmux browser open <url>` ile bir Agents sekmesi açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено: %@ використав би ваш профіль із входом; відкрийте вкладку Agents командою `cmux browser open <url>`"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật: %@ sẽ dùng hồ sơ đã đăng nhập của bạn; mở một thẻ Agents bằng `cmux browser open <url>`"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启：%@ 会使用你已登录的配置文件；请用 `cmux browser open <url>` 打开 Agents 标签页"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟：%@ 會使用你已登入的設定檔；請用 `cmux browser open <url>` 開啟 Agents 分頁"
+          }
+        }
+      }
+    },
+    "control.error.agentSignedOutBrowserOff": {
+      "comment": "Control error: an agent's link was refused because the cmux browser is off while browser.agents.openSignedOut is on. Keep the setting key in English.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on and the cmux browser is off: an agent's link opens only in the cmux browser's Agents profile; nothing was opened"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل ومتصفح cmux متوقف: يُفتح رابط الوكيل في ملف Agents الشخصي في متصفح cmux فقط؛ لم يُفتح شيء"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen, a cmux preglednik je isključen: link agenta otvara se samo u profilu Agents cmux preglednika; ništa nije otvoreno"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til, og cmux-browseren er slået fra: en agents link åbner kun i cmux-browserens Agents-profil; intet blev åbnet"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an und der cmux-Browser ist aus: Der Link eines Agenten öffnet sich nur im Profil „Agents“ des cmux-Browsers; nichts wurde geöffnet"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado y el navegador de cmux está desactivado: el enlace de un agente solo se abre en el perfil Agents del navegador de cmux; no se abrió nada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé et le navigateur cmux est désactivé : le lien d'un agent s'ouvre uniquement dans le profil Agents du navigateur cmux ; rien n'a été ouvert"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo e il browser cmux è disattivato: il link di un agente si apre solo nel profilo Agents del browser cmux; non è stato aperto nulla"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンで、cmux ブラウザがオフです: エージェントのリンクは cmux ブラウザの Agents プロファイルでのみ開きます。何も開かれませんでした"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក ហើយកម្មវិធីរុករក cmux ត្រូវបានបិទ៖ តំណរបស់ភ្នាក់ងារបើកតែក្នុងប្រវត្តិរូប Agents នៃកម្មវិធីរុករក cmux ប៉ុណ្ណោះ; គ្មានអ្វីត្រូវបានបើកទេ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있고 cmux 브라우저가 꺼져 있습니다: 에이전트의 링크는 cmux 브라우저의 Agents 프로필에서만 열립니다. 아무것도 열리지 않았습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på og cmux-nettleseren er av: en agents lenke åpnes bare i cmux-nettleserens Agents-profil; ingenting ble åpnet"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone, a przeglądarka cmux jest wyłączona: link agenta otwiera się tylko w profilu Agents przeglądarki cmux; nic nie otwarto"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado e o navegador do cmux está desativado: o link de um agente abre apenas no perfil Agents do navegador do cmux; nada foi aberto"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено, а браузер cmux выключен: ссылка агента открывается только в профиле Agents браузера cmux; ничего не открыто"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่และเบราว์เซอร์ cmux ปิดอยู่: ลิงก์ของเอเจนต์เปิดได้เฉพาะในโปรไฟล์ Agents ของเบราว์เซอร์ cmux ไม่มีสิ่งใดถูกเปิด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık ve cmux tarayıcısı kapalı: bir ajanın bağlantısı yalnızca cmux tarayıcısının Agents profilinde açılır; hiçbir şey açılmadı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено, а браузер cmux вимкнено: посилання агента відкривається лише в профілі Agents браузера cmux; нічого не відкрито"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật và trình duyệt cmux đang tắt: liên kết của tác tử chỉ mở trong hồ sơ Agents của trình duyệt cmux; không có gì được mở"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启，但 cmux 浏览器已关闭：代理的链接只能在 cmux 浏览器的 Agents 配置文件中打开；未打开任何内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟，但 cmux 瀏覽器已關閉：代理的連結只能在 cmux 瀏覽器的 Agents 設定檔中開啟；未開啟任何內容"
+          }
+        }
+      }
+    },
+    "control.error.agentSignedOutProfile": {
+      "comment": "An agent asked to open its browser tab in a named profile while the setting browser.agents.openSignedOut is on; only the Agents profile is allowed. Keep the setting key and the word profile (a parameter name) literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on: an agent's tab opens only in the Agents profile; omit profile"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل: تُفتح علامة تبويب الوكيل في ملف Agents الشخصي فقط؛ احذف profile"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen: kartica agenta otvara se samo u profilu Agents; izostavite profile"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til: en agents fane åbner kun i Agents-profilen; udelad profile"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an: Der Tab eines Agenten öffnet sich nur im Profil „Agents“; lass profile weg"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado: la pestaña de un agente solo se abre en el perfil Agents; omite profile"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé : l'onglet d'un agent s'ouvre uniquement dans le profil Agents ; omettez profile"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo: la scheda di un agente si apre solo nel profilo Agents; ometti profile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンです: エージェントのタブは Agents プロファイルでのみ開きます。profile を省略してください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក៖ ផ្ទាំងរបស់ភ្នាក់ងារបើកតែក្នុងប្រវត្តិរូប Agents ប៉ុណ្ណោះ; កុំបញ្ជាក់ profile"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있습니다: 에이전트의 탭은 Agents 프로필에서만 열립니다. profile을 생략하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på: en agents fane åpnes bare i Agents-profilen; utelat profile"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone: karta agenta otwiera się tylko w profilu Agents; pomiń profile"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado: a aba de um agente abre apenas no perfil Agents; omita profile"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено: вкладка агента открывается только в профиле Agents; не указывайте profile"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่: แท็บของเอเจนต์เปิดได้เฉพาะในโปรไฟล์ Agents ให้ละ profile"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık: bir ajanın sekmesi yalnızca Agents profilinde açılır; profile belirtmeyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено: вкладка агента відкривається лише в профілі Agents; не вказуйте profile"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật: thẻ của tác tử chỉ mở trong hồ sơ Agents; bỏ profile"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启：代理的标签页只能在 Agents 配置文件中打开；请省略 profile"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟：代理的分頁只能在 Agents 設定檔中開啟；請省略 profile"
+          }
+        }
+      }
+    },
+    "control.error.agentSignedOutTab": {
+      "comment": "An agent's browser command was refused because the tab is in the person's signed-in browser profile while the setting browser.agents.openSignedOut is on. %@ is the tab id. Keep the setting key and the command literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on: tab %@ is in your signed-in profile; open an Agents tab with `cmux browser open <url>`"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل: علامة التبويب %@ في ملفك الشخصي المسجّل الدخول؛ افتح علامة تبويب Agents باستخدام `cmux browser open <url>`"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut je uključen: kartica %@ je u vašem prijavljenom profilu; otvorite Agents karticu pomoću `cmux browser open <url>`"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er slået til: fanen %@ er i din loggede-ind profil; åbn en Agents-fane med `cmux browser open <url>`"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an: Tab %@ gehört zu deinem angemeldeten Profil; öffne einen Agents-Tab mit `cmux browser open <url>`"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado: la pestaña %@ está en tu perfil con sesión iniciada; abre una pestaña de Agents con `cmux browser open <url>`"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé : l'onglet %@ est dans votre profil connecté ; ouvrez un onglet Agents avec `cmux browser open <url>`"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut è attivo: la scheda %@ è nel tuo profilo con accesso effettuato; apri una scheda Agents con `cmux browser open <url>`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンです: タブ %@ はサインイン済みのプロファイルにあります。`cmux browser open <url>` で Agents のタブを開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut ត្រូវបានបើក៖ ផ្ទាំង %@ ស្ថិតក្នុងប្រវត្តិរូបដែលអ្នកបានចូល; បើកផ្ទាំង Agents ដោយ `cmux browser open <url>`"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있습니다: 탭 %@은(는) 로그인된 프로필에 있습니다. `cmux browser open <url>`로 Agents 탭을 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut er på: fanen %@ er i den innloggede profilen din; åpne en Agents-fane med `cmux browser open <url>`"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut jest włączone: karta %@ jest w Twoim zalogowanym profilu; otwórz kartę Agents poleceniem `cmux browser open <url>`"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut está ativado: a aba %@ está no seu perfil conectado; abra uma aba do Agents com `cmux browser open <url>`"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut включено: вкладка %@ находится в вашем профиле со входом; откройте вкладку Agents командой `cmux browser open <url>`"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut เปิดอยู่: แท็บ %@ อยู่ในโปรไฟล์ที่คุณลงชื่อเข้าใช้ไว้ เปิดแท็บ Agents ด้วย `cmux browser open <url>`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut açık: %@ sekmesi oturum açılmış profilinizde; `cmux browser open <url>` ile bir Agents sekmesi açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut увімкнено: вкладка %@ у вашому профілі із входом; відкрийте вкладку Agents командою `cmux browser open <url>`"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browser.agents.openSignedOut đang bật: thẻ %@ nằm trong hồ sơ đã đăng nhập của bạn; mở một thẻ Agents bằng `cmux browser open <url>`"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启：标签页 %@ 位于你已登录的配置文件中；请用 `cmux browser open <url>` 打开 Agents 标签页"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟：分頁 %@ 位於你已登入的設定檔中；請用 `cmux browser open <url>` 開啟 Agents 分頁"
+          }
+        }
+      }
+    },
+    "control.error.rightNoTab": {
+      "comment": "cmux browser right: an agent ran a verb other than navigate with no tab of its own to run it on; no blank tab opens. Keep the command literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tab of yours to run this on: open one with `cmux browser right navigate <url>`"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا توجد علامة تبويب خاصة بك لتشغيل هذا عليها: افتح واحدة باستخدام `cmux browser right navigate <url>`"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nemaš svoju karticu na kojoj bi ovo pokrenuo: otvori je sa `cmux browser right navigate <url>`"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har ingen egen fane at køre dette på: åbn en med `cmux browser right navigate <url>`"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kein eigener Tab, auf dem das laufen kann: Öffne einen mit `cmux browser right navigate <url>`"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No tienes una pestaña propia donde ejecutar esto: abre una con `cmux browser right navigate <url>`"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aucun onglet à vous sur lequel exécuter ceci : ouvrez-en un avec `cmux browser right navigate <url>`"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna scheda tua su cui eseguirlo: aprine una con `cmux browser right navigate <url>`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "これを実行する自分のタブがありません: `cmux browser right navigate <url>` で開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្មានផ្ទាំងរបស់អ្នកសម្រាប់ដំណើរការនេះទេ៖ បើកមួយដោយ `cmux browser right navigate <url>`"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 작업을 실행할 내 탭이 없습니다: `cmux browser right navigate <url>`로 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du har ingen egen fane å kjøre dette på: åpne en med `cmux browser right navigate <url>`"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Brak własnej karty, na której można to uruchomić: otwórz ją przez `cmux browser right navigate <url>`"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma aba sua para executar isto: abra uma com `cmux browser right navigate <url>`"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Нет вашей вкладки для этого: откройте её командой `cmux browser right navigate <url>`"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่มีแท็บของคุณให้เรียกใช้คำสั่งนี้: เปิดแท็บด้วย `cmux browser right navigate <url>`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bunu çalıştıracak kendi sekmen yok: `cmux browser right navigate <url>` ile bir tane aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Немає вашої вкладки для цього: відкрийте її командою `cmux browser right navigate <url>`"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không có thẻ nào của bạn để chạy lệnh này: mở một thẻ bằng `cmux browser right navigate <url>`"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有你自己的标签页可运行此命令：用 `cmux browser right navigate <url>` 打开一个"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "沒有你自己的分頁可執行此命令：用 `cmux browser right navigate <url>` 開啟一個"
           }
         }
       }

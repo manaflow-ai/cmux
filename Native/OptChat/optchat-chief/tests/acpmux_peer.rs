@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-mod real_python;
+use crate::real_python;
 
 /// A newline JSON-RPC server on `socket` that answers `initialize` and
 /// `_acpmux/sessions` and appends every byte it reads to `received`.

@@ -2,7 +2,7 @@
 // host's iPhone card (host lists `iphone`), which follows the host live; Accounts no longer has it.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
-import type { IPhoneHostState } from "./ops";
+import type { IPhoneHostState, IPhoneStandbyState, PhoneAccessState } from "./ops";
 import { installDom } from "./testDom";
 
 const restore = installDom();
@@ -276,5 +276,124 @@ test("signed out, the status row offers Sign In, which runs the app's Sign In", 
   await act(async () => page.provider.setHost({ ...page.provider.host, iphone: { ...state, sign_in: null } }));
   await settle();
   expect(card(page.container)!.querySelector('[data-action="sign-in"]')).toBeNull();
+  page.unmount();
+});
+
+const standbyOff: IPhoneStandbyState = {
+  title: "Starting cmux From Your Phone",
+  line: null,
+  state: null,
+  sleep_title: "When This Mac Sleeps",
+  sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
+};
+
+test("the standby line shows only while it applies, and the sleep line says a phone cannot wake the Mac", async () => {
+  const page = await renderPage({ path: "/settings/mobile" });
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state }));
+  await settle();
+  let element = card(page.container)!;
+  // An older app sends neither line.
+  expect(element.querySelector("[data-mobile-standby]")).toBeNull();
+  expect(element.querySelector("[data-mobile-sleep]")).toBeNull();
+  // Off by default: the sleep line, but no standby line.
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: { ...state, standby: standbyOff } }));
+  await settle();
+  element = card(page.container)!;
+  expect(element.querySelector("[data-mobile-standby]")).toBeNull();
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("When This Mac Sleeps");
+  const on =
+    "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.";
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone: { ...state, standby: { ...standbyOff, line: on, state: "on" } },
+    }),
+  );
+  await settle();
+  element = card(page.container)!;
+  const row = element.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(row.dataset.mobileStandby).toBe("on");
+  expect(row.textContent).toContain("Starting cmux From Your Phone");
+  expect(row.textContent).toContain("Last started from “Aziz's iPhone”.");
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("your phone can't wake it");
+  const waiting = "Waiting for you to allow cmux in System Settings > General > Login Items.";
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone: { ...state, standby: { ...standbyOff, line: waiting, state: "needs_approval" } },
+    }),
+  );
+  await settle();
+  const waitingRow = card(page.container)!.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(waitingRow.dataset.mobileStandby).toBe("needs_approval");
+  page.unmount();
+});
+
+const access: PhoneAccessState = {
+  title: "Allow Everything Your iPhone Needs",
+  help: "macOS asks on this Mac the first time.",
+  rows: [
+    {
+      kind: "desktop_folder",
+      title: "Desktop Folder",
+      detail: "Your iPhone can browse, preview and upload to this folder only after cmux may access it.",
+      status: "granted",
+      status_text: "Allowed",
+      action: null,
+      action_title: null,
+    },
+    {
+      kind: "documents_folder",
+      title: "Documents Folder",
+      detail: "Your iPhone can browse, preview and upload to this folder only after cmux may access it.",
+      status: "not_determined",
+      status_text: "Not Asked Yet",
+      action: "ask",
+      action_title: "Allow",
+    },
+    {
+      kind: "network_volumes",
+      title: "Network Volumes",
+      detail: "Your iPhone can browse, preview and upload to these drives only after cmux may access them.",
+      status: "unknown",
+      status_text: "Check in System Settings",
+      action: "open_settings",
+      action_title: "Open System Settings",
+    },
+  ],
+};
+
+test("the iPhone's grants sit in the Mobile card, and Allow sends cmux.settings.phone_access.grant", async () => {
+  const page = await renderPage({ path: "/settings/mobile" });
+  await act(async () =>
+    page.provider.setHost({ ...page.provider.host, iphone: state, phone_access: access }),
+  );
+  await settle();
+  const element = card(page.container)!;
+  expect(element.textContent).toContain("Allow Everything Your iPhone Needs");
+  const rows = [...element.querySelectorAll<HTMLElement>("[data-phone-access-kind]")];
+  const kinds = rows.map((row) => row.dataset.phoneAccessKind);
+  expect(kinds).toEqual(["desktop_folder", "documents_folder", "network_volumes"]);
+  // A granted row has no button; an unreadable one sends the person to System Settings.
+  expect(element.querySelector('[data-phone-access-grant="desktop_folder"]')).toBeNull();
+  const settings = element.querySelector<HTMLElement>('[data-phone-access-grant="network_volumes"]')!;
+  expect(settings.dataset.grantAction).toBe("open_settings");
+  const allow = element.querySelector<HTMLButtonElement>('[data-phone-access-grant="documents_folder"]')!;
+  await act(async () => allow.click());
+  await settle();
+  const sent = page.provider.log.filter((entry) => entry.op === "cmux.settings.phone_access.grant");
+  expect(sent.map((entry) => (entry.params as { kind: string }).kind)).toEqual(["documents_folder"]);
+  const after = card(page.container)!;
+  expect(after.querySelector('[data-phone-access-grant="documents_folder"]')).toBeNull();
+  const documents = after.querySelector<HTMLElement>('[data-phone-access-kind="documents_folder"]')!;
+  expect(documents.dataset.status).toBe("granted");
+  page.unmount();
+});
+
+test("no grant list from the host draws no grant rows", async () => {
+  const page = await renderPage({ path: "/settings/mobile" });
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state, phone_access: null }));
+  await settle();
+  expect(card(page.container)!.querySelector("[data-phone-access]")).toBeNull();
   page.unmount();
 });

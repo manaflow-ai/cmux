@@ -1,8 +1,12 @@
 //! `cmux browser right <verb> …`: page commands for the browser in the column
-//! right of the Home chat, the one every Chief, local or cloud, shows and
-//! drives pages in (plans/cmux-next/chief-browser-use-DESIGN.md). The app
-//! picks the tab (`browser.page.right`: the agent's own tab there, else the
-//! shown browser tab, else a new one there, never in the dock or with focus,
+//! right of the caller's chat. An agent's is right of its own chat, in its own
+//! workspace (https://github.com/manaflow-ai/cmux/issues/74419); a Chief's is
+//! right of the Home chat, where every Chief, local or cloud, shows and drives
+//! pages (plans/cmux-next/chief-browser-use-DESIGN.md). The CLI names its
+//! caller (`app/page.rs` `takes_caller`). The app picks the tab
+//! (`browser.page.right`: the agent's own tab there, else the shown browser
+//! tab, else a new one there (a split right of the chat when it has no
+//! column), never in the dock, another workspace or with focus,
 //! and never a tab another agent holds); the verb then runs on that tab like
 //! `cmux browser <tab_…> <verb>`. The CLI names the verb, because only reads
 //! may run on the person's shown tab; `--take` (only when the person handed
@@ -55,8 +59,15 @@ pub(super) fn parse(args: &[String]) -> Result<AppCommand, UsageError> {
     if take {
         params.insert("take".into(), json!(true));
     }
-    if let AppCommand::Call { method: "browser.page.navigate", params: inner, .. } = &then
-        && let Some(url) = inner.get("url")
+    // A navigation's or a new tab's URL: with no tab of its own the agent gets one at that URL, never a
+    // blank one (the app answers `no_tab` for a verb with no URL and no tab to run on).
+    if let AppCommand::Call {
+        method: "browser.page.navigate" | "browser.page.new_tab",
+        params: inner,
+        ..
+    } = &then
+        && let Some(url) =
+            inner.get("url").filter(|url| url.as_str().is_some_and(|url| !url.is_empty()))
     {
         params.insert("url".into(), url.clone());
     }
@@ -95,7 +106,12 @@ pub(super) fn run(
     let navigated = resolved.get("navigated") == Some(&Value::Bool(true));
     let mut then = then;
     match &mut then {
-        AppCommand::Call { method: "browser.page.navigate", .. } if navigated => {
+        AppCommand::Call { method: "browser.page.navigate" | "browser.page.new_tab", .. }
+            if navigated =>
+        {
+            // The new tab loads the URL: the answer waits for that load, as a navigation's does.
+            let mut resolved = resolved;
+            super::navigate_load::settle(global, stream, Some(&tab), &mut resolved);
             return Ran::Done(super::super::wire::print_local_success(&resolved, global.output));
         }
         AppCommand::Call { params, .. }

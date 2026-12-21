@@ -30,6 +30,7 @@ const TURN_LIVE = [
   "turnTokens",
   "turnTokenSplit",
   "turnStartedAtMs",
+  "turnModelHeardAtMs",
   "turnsEnded",
   "subagentViews",
   "subagentProgress",
@@ -66,19 +67,43 @@ const OTHER_CHAT_LIVE: ReadonlySet<string> = new Set<keyof AcpmuxSessionEntry>([
   "pullRequestUrls",
 ]);
 
+// PrefixFilter retains its items and indexes when an update changes only rows it drops.
+// Keep the final projection as well, so a streamed reply does not copy or compare the prompt
+// history on every snapshot. The leading rows are independent inputs to the projection.
+const projectedComposerRows = new WeakMap<
+  readonly AcpmuxRow[],
+  {
+    from: readonly number[];
+    first: AcpmuxRow;
+    started: number;
+    firstStarted: AcpmuxRow | undefined;
+    rows: AcpmuxRow[];
+  }
+>();
+
 /// The rows the composer reads (Composer.tsx, ComposerPickers.tsx): the first row and the first past the
 /// chat's start (so "no rows" and "started" read the same), every prompt the person sent, every queued
 /// row, and every failed turn's summary (queuePause.ts). In order, as `rows` has them.
 export function composerRows(rows: readonly AcpmuxRow[]): AcpmuxRow[] {
-  const kept: AcpmuxRow[] = [];
-  if (!rows.length) return kept;
+  if (!rows.length) return [];
   // The first row past the chat's start: a few rows in at most.
   let started = 0;
   while (started < rows.length && rows[started]!.kind === "sessionStart") started += 1;
-  kept.push(rows[0]!);
+  const first = rows[0]!;
+  const firstStarted = rows[started];
   // The prompts, queued rows and failed summaries come from a pass that reads only the rows a
   // snapshot changed (prefixFlatMap.ts): a chat of 7,000 turns no longer reads every row per event.
   const { items, from } = composerReads.read(rows);
+  const previous = projectedComposerRows.get(items);
+  if (
+    previous &&
+    previous.from === from &&
+    previous.first === first &&
+    previous.started === started &&
+    previous.firstStarted === firstStarted
+  )
+    return previous.rows;
+  const kept = [first];
   let head = started > 0 && started < rows.length;
   for (let at = 0; at < items.length; at++) {
     const index = from[at]!;
@@ -89,6 +114,7 @@ export function composerRows(rows: readonly AcpmuxRow[]): AcpmuxRow[] {
     if (index !== 0 && index !== started) kept.push(items[at]!);
   }
   if (head) kept.push(rows[started]!);
+  projectedComposerRows.set(items, { from, first, started, firstStarted, rows: kept });
   return kept;
 }
 
@@ -101,7 +127,7 @@ const composerReads = new PrefixFilter<AcpmuxRow>(
 /// a turn runs (the client keeps every row and list it did not change), so the value is read only when
 /// a member is new. A reconnect is one: the client reads the chat again and builds every row, the
 /// summary, the commands and the peers anew with the same contents, and each drew the composer again
-/// (Leo, 2026-11-22: "idk if the waiting for agent service bullshit has anything to do with it").
+/// (Leo, 2026-11-22: "idk if the waiting for agent service nonsense has anything to do with it").
 function sameMember(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]))

@@ -18,19 +18,22 @@ public nonisolated enum ImportCardAction: String, Codable, Sendable, CaseIterabl
     case open
     /// Done: put a finished card away.
     case hide
+    /// Another cmux install's Replace Differing…: imports and also takes its values where this
+    /// build has another one. Always asks the person natively first, whoever pressed it.
+    case replace
 }
 
 extension ImportCardAction {
-    /// Start, Resume and Try Again read another app's data, so only the person runs them.
-    public var startsWork: Bool { self == .start || self == .resume || self == .retry }
+    /// Start, Resume, Try Again and Replace read another app's data, so only the person runs them.
+    public var startsWork: Bool { self == .start || self == .resume || self == .retry || self == .replace }
 }
 
 extension ImportSourceKind {
     /// Starting it reads another app's data into cmux (a browser's history, bookmarks and cookies;
-    /// iTerm2's colors written as a theme), so a start that is not the person's own click in this
-    /// app (a page's button) asks the person natively first. The others only open something of
-    /// cmux's, or ask on their own (Classic's preview).
-    nonisolated public var startReadsAnotherApp: Bool { self == .browser || self == .iterm2 }
+    /// iTerm2's colors written as a theme; another cmux install's settings and setup), so a start
+    /// that is not the person's own click in this app (a page's button) asks the person natively
+    /// first. The others only open something of cmux's, or ask on their own (Classic's preview).
+    nonisolated public var startReadsAnotherApp: Bool { self == .browser || self == .iterm2 || self == .cmuxInstall }
 }
 
 /// One card as Settings › Import draws it: every text is already in the person's language.

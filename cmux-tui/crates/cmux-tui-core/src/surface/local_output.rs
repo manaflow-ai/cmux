@@ -89,6 +89,10 @@ impl LocalOutput {
         let mut buf = vec![0u8; LOCAL_READ_BYTES];
         let n = read(&mut buf)?;
         let read = buf.get(..n).unwrap_or(&buf);
+        #[cfg(unix)]
+        let is_replay = self.parsed_sink.as_ref().is_some_and(|sink| sink.in_flight_replay());
+        #[cfg(not(unix))]
+        let is_replay = false;
         let output = self.kitty_media.rewrite_borrowed(read, &mut self.kitty_scratch);
         if output.is_empty() {
             return Ok(n);
@@ -110,14 +114,43 @@ impl LocalOutput {
             let cursor_activity =
                 term.cursor_activity().expect("valid local terminals expose cursor activity");
             // One walk of the chunk reads its metadata and rewrites its titles.
+            #[cfg(unix)]
+            if let Some(handed) =
+                self.parsed_sink.as_ref().and_then(|sink| sink.take_handed_shell_state())
+            {
+                // Before this chunk: a mark in it is the shell's own, newer state.
+                pty.terminal_metadata
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .restore_handed_shell_state(handed);
+            }
             let (rewritten, notifications) =
                 pty.observe_terminal_output_rewriting_titles(self.shell_marks.titles_mut(), output);
-            terminal_notifications = notifications;
+            terminal_notifications = if is_replay { Vec::new() } else { notifications };
+            let responses_before = is_replay.then(|| {
+                self.pending_responses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .len()
+            });
+            let bells_before = is_replay.then(|| self.pending_bells.count());
             let normalized = crate::prompt_mode_reset::write_rewritten_output(
                 &mut term,
                 rewritten,
                 &mut self.shell_marks,
             );
+            // Historical replay (a reopen seed, a holder prologue, or ring
+            // output produced before reattach) must not inject stale query
+            // replies (e.g. DA1 `\x1b[?62;22c`) or bells into the live PTY.
+            if let Some(before) = responses_before {
+                self.pending_responses
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .truncate(before);
+            }
+            if let Some(before) = bells_before {
+                self.pending_bells.restore(before);
+            }
             #[cfg(unix)]
             if let Some(sink) = self.parsed_sink.as_ref() {
                 sink.confirm_parsed();

@@ -4,6 +4,7 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextPages
+import CmuxNextRemoteLayerPane
 import CmuxNextRemoteView
 import CmuxNextScreenshots
 import CmuxNextTabs
@@ -57,6 +58,7 @@ struct AppWindowImage {
             pages += 1; if image == nil { failed += 1 }
             layers += WindowImageLayer.chromiumPage(image, rect, holes: page.chromiumWindowHoles + WindowOverlayHost.inWindowOverlayRects(of: window), clip: page.chromiumWindowClip, devTools: await page.chromiumDevTools()) // a chat leaves its pane's tabs uncovered
         }
+        if !skip { let remote = await RemoteLayerPaneView.pictureLayers(in: window); layers += remote.layers; pages += remote.pages; failed += remote.failed }
         return (layers, pages, failed)
     }
 
@@ -157,7 +159,7 @@ extension ScreenshotMask {
     /// The native page tabs (``InternalPageView`` whose content is not a ``PageWebView``) a
     /// capture shows, by ``InternalPageID``: the same checked pages as ``shownAppPages``, and Mac Screen, whose cards
     /// (Couldn't connect, Try Again) show while the other Mac's picture is masked (``covers(_:)``: Leo 2026-11-21, "our
-    /// screen shared scren look slike ass"; masked whole, a failed share was flat gray). Every other native page (Phone
+    /// screen shared scren look slike bad"; masked whole, a failed share was flat gray). Every other native page (Phone
     /// frames, Passwords, History, Stashed, Inbox, Mobile Pairing's code, the Chief's pages, a new page) is masked whole.
     static let shownNativePages: Set<String> = [
         "keybindings", "changelog", "diff", "files", "files-pane", "find-pane", "markdown", "editor", "debug-settings", "mac-screen",

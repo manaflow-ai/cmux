@@ -22,22 +22,10 @@ use crate::services::{MessageStream, ServicesError};
 /// `transport`.
 pub const SESSION_UNAVAILABLE_CODE: &str = "session-unavailable";
 
-/// RFD 0164 A6 (no dead view), on by default: sends terminal snapshots on the
-/// control lane so a snapshot taken when the link returns is not queued behind
-/// the bulk lane's replay of the output missed during the drop. Set to `0`,
-/// `off`, or `false` to opt out. [`WorkspaceClient::set_snapshot_resume`]
-/// overrides it per client.
-pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
-
-pub(crate) fn snapshot_resume_enabled(value: Option<&str>) -> bool {
-    !value.is_some_and(|raw| {
-        matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")
-    })
-}
-
-pub(crate) fn snapshot_resume_from_env() -> bool {
-    snapshot_resume_enabled(std::env::var(SNAPSHOT_RESUME_ENV).ok().as_deref())
-}
+pub use crate::mux_resume_order::SNAPSHOT_RESUME_ENV;
+#[cfg(test)]
+use crate::mux_resume_order::snapshot_resume_enabled;
+use crate::mux_resume_order::snapshot_resume_from_env;
 
 type PendingResponse = Result<RpcResponse, RpcError>;
 type RequestRegistry = Arc<Mutex<WorkspaceRequestRegistry>>;
@@ -605,9 +593,15 @@ impl ProcessEventStream {
             };
             let event: RpcEvent = serde_json::from_slice(&encoded)
                 .map_err(|error| RpcError::new("protocol", error.to_string()))?;
-            if !covered_by_snapshot(&event, self.skip_through.load(Ordering::Relaxed)) {
-                return Ok(Some(event));
+            // A newer daemon can send an event this client does not know yet.
+            // Keep the stream cursor moving and wait for the next event. An
+            // unknown event carries no state this client can apply, so
+            // treating it as a protocol failure would force an unnecessary
+            // snapshot reload on every older client.
+            if should_skip_process_event(&event, self.skip_through.load(Ordering::Relaxed)) {
+                continue;
             }
+            return Ok(Some(event));
         }
     }
 
@@ -793,6 +787,10 @@ fn covered_by_snapshot(event: &RpcEvent, skip_through: u64) -> bool {
         && event.sequence <= skip_through
 }
 
+fn should_skip_process_event(event: &RpcEvent, skip_through: u64) -> bool {
+    matches!(event.event, ProcessEvent::Unknown) || covered_by_snapshot(event, skip_through)
+}
+
 fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTrafficClass {
     match request {
         WorkspaceRequest::SnapshotProcessTerminal { .. } if snapshot_resume => {
@@ -813,6 +811,9 @@ fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTr
         | WorkspaceRequest::ListProcesses
         | WorkspaceRequest::SnapshotProcessTerminal { .. } => RpcTrafficClass::Bulk,
         WorkspaceRequest::Capabilities
+        | WorkspaceRequest::ApiList {}
+        | WorkspaceRequest::ApiDescribe { .. }
+        | WorkspaceRequest::ApiLlms {}
         | WorkspaceRequest::OpenWorkspace { .. }
         | WorkspaceRequest::ListWorkspaces
         | WorkspaceRequest::Stat { .. }
@@ -932,7 +933,8 @@ fn attach_process_handle(
 
 #[cfg(test)]
 mod snapshot_resume_flag_tests {
-    use super::snapshot_resume_enabled;
+    use super::{should_skip_process_event, snapshot_resume_enabled};
+    use cmux_remote_protocol::{ProcessEvent, RpcEvent};
 
     #[test]
     fn snapshot_resume_is_on_by_default_and_off_values_disable_it() {
@@ -943,5 +945,11 @@ mod snapshot_resume_flag_tests {
         for off in ["0", "off", "false", "FALSE", " 0 "] {
             assert!(!snapshot_resume_enabled(Some(off)), "{off}");
         }
+    }
+
+    #[test]
+    fn unknown_process_events_are_skipped_without_snapshot_replay() {
+        let event = RpcEvent { sequence: 12, event: ProcessEvent::Unknown };
+        assert!(should_skip_process_event(&event, 0));
     }
 }

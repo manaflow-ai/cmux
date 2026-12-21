@@ -43,10 +43,14 @@ _MODIFIERS = r"(?:(?:public|open|package|internal|fileprivate|private|final|noni
 OVERRIDE = re.compile(
     r"\boverride\s+" + _MODIFIERS + r"func\s+(" + "|".join(NIL_FROM_APPKIT) + r")\s*\(\s*_\s+\w+\s*:\s*([\w.]+)\s*([?!]?)"
 )
+_NIL_NAMES_B = tuple(name.encode("ascii") for name in NIL_FROM_APPKIT)
 ALLOW = re.compile(r"//\s*crash-allow:\s*\S")
 
 
 def hits_in_source(text: str, rel: str) -> list[str]:
+    # Blanking comments and strings cannot introduce a method name.
+    if not any(name in text for name in NIL_FROM_APPKIT):
+        return []
     code = traps.strip_comments_and_strings(text)
     lines = text.split("\n")
     hits = []
@@ -69,8 +73,17 @@ def check_root(root: Path, files: list[str], changed_range: str = "") -> list[st
         listed = [(path, rel) for path, rel in listed if rel in changed]
     findings = []
     for path, rel in listed:
-        if path.is_file():
-            findings += hits_in_source(path.read_text(encoding="utf-8", errors="replace"), rel)
+        try:
+            with open(path, "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
+            continue
+        if not any(name_b in raw_b for name_b in _NIL_NAMES_B):
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        findings += hits_in_source(text, rel)
     return findings
 
 

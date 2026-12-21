@@ -15,12 +15,17 @@ extension SidebarViewComponents {
         var selected: SidebarItem?
         /// `SidebarModel.onScreen` while `sidebar.multiView` is on: a change repaints the rows' fills only.
         var onScreen: Set<WorkspaceID>
-        var profiles: [SidebarProfile]
+        /// Revisions of model collections (`SidebarModel`), compared as `UInt64` instead of deep-comparing documents
+        /// and item dictionaries on every workspace switch and agent state tick.
+        var profilesRevision: UInt64
         var activeProfile: ProfileKey?
         var filter: String
-        var layout: SidebarLayoutDocument
-        var itemInfo: [LayoutItemID: SidebarItemInfo]
-        var transientTopItems: [SidebarTransientItem]
+        var layoutRevision: UInt64
+        /// Each band's items and groups in document order (`SidebarDocProjection.bandOrder`): a group moved among a
+        /// band's items changes neither `layout` nor the rows, and the blocks are cut by it (`SidebarBandRuns`).
+        var bandOrder: [String: [String]]
+        var itemInfoRevision: UInt64
+        var transientTopItemsRevision: UInt64
         var collapsedSections: Set<LayoutSectionID>
         var look: SectionsLookVariant
         var drawsLines: Bool
@@ -68,8 +73,10 @@ extension SidebarViewComponents {
         var leadingColumn: SidebarLeadingColumnLook
         /// What a pinned row with its own icon leads with (`sidebar.pinnedRowLeading`): every row lays out again.
         var pinnedRowLeading: SidebarPinnedRowLeading
+        /// How a working + unread row or collapsed group draws (`sidebar.busyUnreadMark`).
+        var busyUnreadMark: SidebarBusyUnreadMark
         /// The Sidebar Row Tuner's overrides (`SidebarRowTuning`): a change lays every row out again, live.
-        var rowTuning: [String]
+        var rowTuning: SidebarRowTuning.Signature
         /// A waiting row's badge or glow (`notifications.attention.mark`) and whether the glow breathes (loops on):
         /// a change draws every row again (WorkspaceRowView+NeedsYouGlow).
         var needsYouMark: AttentionMarkLook
@@ -78,20 +85,19 @@ extension SidebarViewComponents {
         /// (``CornerFlush/sidebarRowFlows``): every row lays out again and reports to the window's chrome.
         var tabShape: TabShape
         var rowFlows: Bool
-        /// Every token the titlebar row's width reads past the view's own inputs (the reserve, the accessory, the
-        /// Priority bell, which refresh it themselves): the button, the +'s trailing inset (the trailing column at
-        /// the app and sidebar density), the toolbar band's button (the reserve's source), the traffic lights'
-        /// inset and the gaps. A change refreshes
-        /// `SidebarModel.titlebarControlsWidth`, so the minimum width never keeps an old density's.
-        var titlebarRow: [CGFloat]
-        /// The space switcher's own tokens (the slot, the dot and the small icon; Debug Settings changes them). No other
-        /// state has them, and the switcher no longer follows every layout, so a change marks the bands (`bandsDirty`).
-        var switcherTokens: [CGFloat]
-        /// What places the window top's line with no view moving or resizing: its variant (Debug Settings
-        /// `chrome.topRowLine`), the titlebar style, the tab bars' edge and what the card's reach reads (#38054). Every window has a sidebar, so it lays
-        /// its window out again on a change, with or without a top-row tab strip; moves reach the strips through
-        /// `TabStripView.updateWindowControlsAvoidance`.
-        var topRow: [String]
+        struct TitlebarRowTokens: Hashable, Sendable {
+            var button, plusInset, bandSide, trafficInset, space1, space2, space3: CGFloat
+        }
+        struct SwitcherTokens: Hashable, Sendable {
+            var slot, diameter, smallIcon, spacing: CGFloat
+        }
+        struct TopRowTokens: Hashable, Sendable {
+            var line: TopRowLineLook, titlebar: TitlebarStyle, tabBar: TabBarPosition
+            var gutter, panePadding, tabStripHeight, tabHeight: CGFloat, floatingPanes: Bool
+        }
+        var titlebarRow: TitlebarRowTokens
+        var switcherTokens: SwitcherTokens
+        var topRow: TopRowTokens
         /// The theme's header picture (`appearance.sidebarHeader.*`): shown or removed, and the list moves.
         var header: BackdropSelection?
         init(_ model: SidebarModel, _ design: DesignSettings) {
@@ -99,12 +105,14 @@ extension SidebarViewComponents {
             selection = model.selection
             selected = model.selectedItem
             onScreen = SidebarTunables.multiViewOn ? model.onScreen : []
-            profiles = model.profiles
+            _ = (model.profiles.count, model.layout.revision, model.itemInfo.count, model.profileAvatar?.name, model.transientTopItems.count)
+            profilesRevision = model.modelCaches.profilesRevision
             activeProfile = model.activeProfileID
             filter = model.filterText
-            layout = model.layout
-            itemInfo = model.resolvedItemInfo
-            transientTopItems = model.transientTopItems
+            layoutRevision = model.modelCaches.layoutRevision
+            bandOrder = model.bandOrders
+            itemInfoRevision = model.modelCaches.itemInfoRevision
+            transientTopItemsRevision = model.modelCaches.transientTopItemsRevision
             collapsedSections = model.collapsedLayoutSections
             look = SidebarSectionTunables.currentLook
             drawsLines = Borders.drawsLines
@@ -118,9 +126,8 @@ extension SidebarViewComponents {
             treeStates = SidebarSessionTree.shared.statesRevision
             treeParents = SidebarSessionTree.shared.parentsRevision
             pullRequests = SidebarSessionTree.shared.pullRequestsRevision
-            let drawnTree = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)
             treeHasParents = !(SidebarSessionTree.shared.state?.parents.isEmpty ?? true)
-            treeKeeps = drawnTree?.keeps ?? []
+            treeKeeps = SidebarSessionTree.shared.keptStarted(model.keptStartedRows)
             history = SidebarChatHistory.shared.state
             workspacesAsTabs = SidebarTunables.workspacesAsTabsOn
             groupsByStatus = SidebarTunables.groupByStatus.value
@@ -132,19 +139,20 @@ extension SidebarViewComponents {
             noColorBlocks = SidebarNoColorGroupLook.tunable.value != .plain
             leadingColumn = SidebarLeadingColumnLook.tunable.value
             pinnedRowLeading = SidebarPinnedRowLeading.tunable.value
+            busyUnreadMark = SidebarBusyUnreadMark.tunable.value
             rowTuning = SidebarRowTuning.signature
             needsYouMark = design.attention.mark
             animatesLoops = Motion.indicators.animatesLoops
             tabShape = design.tabShape
             rowFlows = CornerFlush.sidebarRowFlows
-            titlebarRow = [SidebarStyle.toolbarButtonSize, SidebarStyle.titlebarPlusTrailingInset, TitlebarBandButton.side,
-                           Metrics.trafficLightInset, Metrics.space1, Metrics.space2, Metrics.space3]
-            switcherTokens = [Metrics.roomDotSlot, Metrics.roomDotDiameter, Metrics.smallIconSize,
-                              DesignSettings.shared.overrides[.spaceButtonSpacing] ?? 0]
-            // The line also follows the card's reach (#38054): the gutter, the pane padding, floating panes and the strip's tokens.
-            topRow = [TopRowLineLook.tunable.value.rawValue, "\(DesignSettings.shared.titlebar)", "\(DesignSettings.shared.tabBarPosition)",
-                      "\(Metrics.mainPaneGutter)", "\(Metrics.panePadding)", "\(Metrics.floatingPanes)", "\(Metrics.tabStripHeight)",
-                      "\(Metrics.tabHeight)"]
+            titlebarRow = TitlebarRowTokens(button: SidebarStyle.toolbarButtonSize, plusInset: SidebarStyle.titlebarPlusTrailingInset,
+                                            bandSide: TitlebarBandButton.side, trafficInset: Metrics.trafficLightInset,
+                                            space1: Metrics.space1, space2: Metrics.space2, space3: Metrics.space3)
+            switcherTokens = SwitcherTokens(slot: Metrics.roomDotSlot, diameter: Metrics.roomDotDiameter,
+                                            smallIcon: Metrics.smallIconSize, spacing: DesignSettings.shared.overrides[.spaceButtonSpacing] ?? 0)
+            topRow = TopRowTokens(line: TopRowLineLook.tunable.value, titlebar: DesignSettings.shared.titlebar, tabBar: DesignSettings.shared.tabBarPosition,
+                                  gutter: Metrics.mainPaneGutter, panePadding: Metrics.panePadding,
+                                  tabStripHeight: Metrics.tabStripHeight, tabHeight: Metrics.tabHeight, floatingPanes: Metrics.floatingPanes)
         }
     }
     /// Whether a render opens the folds above the selection whatever its ancestry did: a new selection, or the
@@ -205,7 +213,7 @@ extension SidebarViewComponents {
         guard state != lastState else { return }
         let chromeChanged = lastState?.metrics != state.metrics || lastState?.fontSize != state.fontSize
             || lastState?.titlebarHeight != state.titlebarHeight || lastState?.leadingColumn != state.leadingColumn
-            || lastState?.pinnedRowLeading != state.pinnedRowLeading
+            || lastState?.pinnedRowLeading != state.pinnedRowLeading || lastState?.busyUnreadMark != state.busyUnreadMark
             || lastState?.rowTuning != state.rowTuning
             || lastState?.needsYouMark != state.needsYouMark || lastState?.animatesLoops != state.animatesLoops
             || lastState?.tabShape != state.tabShape || lastState?.rowFlows != state.rowFlows
@@ -215,10 +223,11 @@ extension SidebarViewComponents {
             titlebarReserveChanged()
         }
         if let last = lastState, last.topRow != state.topRow, let window { WindowTitlebar.layOutTopRowAgain(in: window) }
+        let itemInfoChanged = lastState?.itemInfoRevision != state.itemInfoRevision
         let profileChanged = lastState?.activeProfile != state.activeProfile
-        let profilesChanged = lastState?.profiles != state.profiles || profileChanged
-            || lastState?.layout != state.layout || lastState?.itemInfo != state.itemInfo
-            || lastState?.transientTopItems != state.transientTopItems
+        let profilesChanged = lastState?.profilesRevision != state.profilesRevision || profileChanged
+            || lastState?.layoutRevision != state.layoutRevision || lastState?.bandOrder != state.bandOrder || itemInfoChanged
+            || lastState?.transientTopItemsRevision != state.transientTopItemsRevision
             || lastState?.collapsedSections != state.collapsedSections || lastState?.look != state.look
             || lastState?.drawsLines != state.drawsLines || lastState?.preferences != state.preferences || lastState?.suppressedApps != state.suppressedApps
         let selectionChanged = lastState?.selection != state.selection || lastState?.selected != state.selected
@@ -252,7 +261,7 @@ extension SidebarViewComponents {
         // Minimal mode or an item's control changed: show or hide the chosen bands now.
         // Minimal Mode or controls on hover too (``SidebarSectionsPreferences/hidesControlsUntilHover``): its
         // controls fade to the new rule.
-        if lastState?.preferences.minimalMode != state.preferences.minimalMode || lastState?.itemInfo != state.itemInfo
+        if lastState?.preferences.minimalMode != state.preferences.minimalMode || itemInfoChanged
             || lastState?.preferences.hidesControlsUntilHover != state.preferences.hidesControlsUntilHover
             || lastState?.preferences.minimal != state.preferences.minimal {
             setChromeRevealed(isChromeRevealed)
@@ -268,6 +277,10 @@ extension SidebarViewComponents {
         // next layout pass they were a second change of the list: a second full layout that moved every row on a
         // spring after a click, or one that waited for the pointer to leave the rows after a key.
         if lastState != nil, profileChanged, model.docDrag != nil { updateBands(reloadsList: false) }
+        // A band's runs are cut where the list's groups sit (`SidebarBandRuns`): a group that starts or stops listing
+        // rows here cuts them again, with the rows.
+        if rowsChanged, model.docDrag != nil, let blocks = list.givenBlocks, !(state.bandOrder.isEmpty && blocks.bands.isEmpty),
+           !blocks.cutIsCurrent(orders: state.bandOrder, groups: model.bandGroups) { updateBands(reloadsList: false) }
         if listChanged {
             if profileChanged {
                 showSpace(leaving: lastState?.activeProfile, entering: state.activeProfile)
@@ -303,8 +316,14 @@ extension SidebarViewComponents {
         }
         if lastState?.onScreen != state.onScreen { list.syncRowStates() }
         // A built-in listed as a row (the Chief in a group) draws its info there: its status or unread change reloads nothing.
-        if let old = lastState?.itemInfo, old != state.itemInfo { list.patchItemInfo(from: old, to: state.itemInfo) }
-        if listChanged || lastState?.treeShape != state.treeShape || lastState?.treeStates != state.treeStates { refreshNeedsYou() }
+        if itemInfoChanged {
+            let currentInfo = model.resolvedItemInfo
+            if lastState != nil { list.patchItemInfo(from: drawnItemInfo, to: currentInfo) }
+            drawnItemInfo = currentInfo
+        }
+        // The tray reads `sidebar.sessionTree` too (`SidebarNeedsYou.trayTree`): with nesting drawing the tree, turning it on moves no counter.
+        if listChanged || lastState?.treeShape != state.treeShape || lastState?.treeStates != state.treeStates
+            || lastState?.preferences.sessionTree != state.preferences.sessionTree { refreshNeedsYou() }
         if lastState?.cards != state.cards { cardSlot.show(state.cards); needsLayout = true }
         if lastState?.header != state.header { showHeaderArt(state.header) }
         if chromeChanged || profilesChanged || lastState?.switcherTokens != state.switcherTokens { bandsDirty = true; needsLayout = true }

@@ -26,9 +26,10 @@ import { TimedLabel } from "./TurnTokens";
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { formatDuration } from "./turns";
 import { useSubsessionInfo } from "../subagents/subsessions";
+import { AgentNamesContext } from "./agentNames";
 import { WaitingOnContext } from "./waitingOn";
 import { WaitingWords } from "./WaitingWords";
-import { LiveShimmer } from "./LiveShimmer";
+import { LiveLinkLine } from "./LiveLinkLine";
 import { LiveReconnectingContext } from "./reconnectingLine";
 import { StatusVerb } from "./StatusVerb";
 import { workingParts, WorkingCountsContext } from "./workingForModel";
@@ -66,7 +67,11 @@ export function WorkingFor({
   });
   const shown = row.doingGroup && groupOpen ? undefined : row.doing;
   // A send in flight names who it goes to, not its command (acpmuxSends.ts, turns.ts `sendingTo`).
-  const sendName = useSubsessionInfo(row.doingSendSession)?.name ?? row.doingSendTo;
+  const agentNames = useContext(AgentNamesContext);
+  const sendName =
+    useSubsessionInfo(row.doingSendSession)?.name ??
+    (row.doingSendSession ? agentNames.get(row.doingSendSession) : undefined) ??
+    row.doingSendTo;
   const sending = shown !== undefined && sendName !== undefined;
   const doing = sending ? t("send.sending", { target: sendName }) : shown;
   const parts = counts ? workingParts(counts) : [];
@@ -90,14 +95,10 @@ export function WorkingFor({
       )}
       {waiting ? (
         // The live spot's one shimmer, never plain or white words (Leo, 2026-11-22: "if it's in the
-        // thinking spot with the timer, it needs to have the glimmer and teh same looking fucking text").
+        // thinking spot with the timer, it needs to have the glimmer and teh same looking text").
         <WaitingWords waiting={waiting} className="cv-worked__label" />
       ) : reconnecting ? (
-        <output className="cv-thinking is-shimmer cv-worked__label" data-reconnecting="">
-          <span className="cv-shimmer__row">
-            <LiveShimmer label={reconnecting} />
-          </span>
-        </output>
+        <LiveLinkLine label={reconnecting} className="cv-thinking cv-worked__label" />
       ) : doing || row.thinkingNow ? (
         <>
           {/* A new call rolls the words through the line's faded edges (ui/motion/TextRoll.tsx). */}

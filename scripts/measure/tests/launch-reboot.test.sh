@@ -116,6 +116,7 @@ if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=2 not rebooted: kern.boottime is
   die "not rebooted: want LB-FAIL and exit 3, got $rc: $out"
 fi
 grep -q '^probe open' "$calls" && die "not rebooted: launched anyway"
+grep -q '^LB-REBOOT-LOG reboot=2 asked=' < <(printf '%s\n' "$out") || die "not rebooted: lost the shutdown log: $out"
 
 # The shutdown's shell: from /, with only PATH in its environment, its outcome in ROOT/reboot.log.
 grep -q '^asked=.* delay_s=0$' "$LB_ROOT/reboot.log" || die "reboot.log: no asked= line: $(cat "$LB_ROOT/reboot.log")"
@@ -135,10 +136,30 @@ if [[ $rc != 3 ]] || ! grep -qE '^LB-FAIL reboot=2 booted too long ago: 70[0-4] 
   die "old boot: want LB-FAIL and exit 3, got $rc: $out"
 fi
 grep -q '^probe open' "$calls" && die "old boot: launched anyway"
+grep -q '^LB-REBOOT-LOG reboot=2 asked=' < <(printf '%s\n' "$out") || die "old boot: lost the shutdown log: $out"
 
+# Only a later boot in the past is a first launch. Invalid dates must never reach the probe.
+now=$(date +%s)
+echo "$((now - 60))" >"$LB_ROOT/before.boot"
+for boot in invalid "$((now - 61))" "$((now + 60))"; do
+  : >"$calls"
+  set +e; out="$(FAKE_BOOT="$boot" bash "$script" phase=after arm=noread reboot=2)"; rc=$?; set -e
+  [[ $rc == 3 && "$out" == *"LB-FAIL reboot=2 "* ]] || die "invalid boot $boot: $out"
+  grep -q '^probe open' "$calls" && die "invalid boot $boot: launched anyway"
+done
+# An early or invalid attempt must leave the before step available.
+[[ $(cat "$LB_ROOT/before.boot") == "$((now - 60))" ]] || die "invalid boot consumed setup"
+
+# Each independent case starts with a fresh before step and a boot of the requested age.
+fresh_boot() {
+  FAKE_BOOT=$(($(date +%s) - $1))
+  echo "$((FAKE_BOOT - 600))" >"$LB_ROOT/before.boot"
+}
+
+fresh_boot 120
 # After, arm=read, no loginwindow: s_since_login from kern.boottime (120 s ago).
 : >"$calls"; rm -f "$tmp/ps-n"
-out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=read reboot=3)" || die "after read failed: $out"
+out="$(bash "$script" phase=after arm=read reboot=3)" || die "after read failed: $out"
 grep -q '^LB-REBOOT-LOG reboot=3 asked=' < <(printf '%s\n' "$out") || die "read: no LB-REBOOT-LOG: $out"
 s="$(sed -n 's/^LB-LOGIN .*source=boot s_since_login=\([0-9]*\) .*/\1/p' < <(printf '%s\n' "$out"))"
 [[ -n "$s" && "$s" -ge 120 && "$s" -le 125 ]] || die "read: s_since_login from kern.boottime: $out"
@@ -151,32 +172,60 @@ grep -qE '^LB-LAUNCH arm=read reboot=3 s_since_login=1[2-9][0-9] request_to_star
 grep -q '^probe open .* B 6 term$' "$calls" || die "read: no measured launch"
 [[ "$(grep -c '^LB-RESIDENT reboot=3 arm=read t=prelaunch .* resident_pct=25.0 resident_pages=10 pages=40$' < <(printf '%s\n' "$out"))" == 3 ]] || die "read: prelaunch residency: $out"
 
+# A retry cannot turn a warmed copy into another cold sample by changing either label.
+reject_retry() {
+  : >"$calls"
+  set +e; out="$(bash "$script" phase=after arm=noread reboot=7)"; rc=$?; set -e
+  [[ $rc == 3 && "$out" == *"no before step:"* ]] || die "reused setup on boot $FAKE_BOOT: $out"
+  if grep -Eq '^(probe |preread |time )' "$calls"; then die "retry touched the copy"; fi
+}
+reject_retry
+
 # Production-reader arm: runs exactly the bundle's helper, retains its report, measures the whole process.
 reader="$LB_ROOT/copy/cmux NEXT.app/Contents/Resources/bin/cmux-launch-preread"
 mkdir -p "$(dirname "$reader")"
-printf '#!/usr/bin/env bash\necho "preread $*" >>"%s"\necho '\''{"bytes":15000,"stop":"done"}'\''\n' "$calls" >"$reader"
+printf '#!/usr/bin/env bash\necho "preread $*" >>"%s"\necho "$FAKE_REPORT"\n' "$calls" >"$reader"
+export FAKE_REPORT
+FAKE_REPORT='{"event":"cmux-launch-preread","bundle":"'"$LB_ROOT"'/copy/cmux NEXT.app","total_bytes":15000,"stop":"byte_cap","files":[{"status":"partial","bytes":15000}]}'
 chmod +x "$reader"
 : >"$calls"
-out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)" || die "preread failed: $out"
+fresh_boot 110
+out="$(bash "$script" phase=after arm=preread reboot=3)" || die "preread failed: $out"
 grep -q '^preread $' "$calls" || die "preread: helper did not run with default caps"
 grep -q '^LB-PREREAD .* wall_ms=120 cpu_ms=60 maxrss=1179648$' < <(printf '%s\n' "$out") || die "preread: cost row: $out"
-grep -q '^LB-PREREAD-REPORT .* {"bytes":15000,"stop":"done"}$' < <(printf '%s\n' "$out") || die "preread: missing JSON: $out"
+grep -Fxq "LB-PREREAD-REPORT reboot=3 arm=preread $FAKE_REPORT" < <(printf '%s\n' "$out") || die "preread: missing JSON: $out"
 grep -q '^LB-READ ' < <(printf '%s\n' "$out") && die "preread: also ran uncapped cat"
+# The reader exits zero even when it did no work. A capped dry run also reports positive bytes.
+age=109
+for bad in '{"stop":"no_bundle"}' 'invalid' "${FAKE_REPORT/partial/planned}" "${FAKE_REPORT/NEXT.app/Other.app}"; do
+  : >"$calls"
+  fresh_boot "$age"
+  age=$((age - 1))
+  set +e; out="$(FAKE_REPORT="$bad" bash "$script" phase=after arm=preread reboot=3 2>&1)"; rc=$?; set -e
+  [[ $rc == 3 && "$out" == *"invalid cmux-launch-preread report"* ]] || die "preread: accepted invalid report: $out"
+  [[ "$out" == *"LB-PREREAD-REPORT reboot=3 arm=preread $bad"* ]] || die "preread: lost report: $out"
+  [[ "$out" != *"LB-PREREAD reboot="* ]] || die "preread: recorded a cost: $out"
+  grep -q '^probe open' "$calls" && die "preread: launched after invalid report"
+  reject_retry
+done
 chmod -x "$reader"
 : >"$calls"
-set +e; out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)"; rc=$?; set -e
+fresh_boot 105
+set +e; out="$(bash "$script" phase=after arm=preread reboot=3)"; rc=$?; set -e
 [[ $rc == 3 && "$out" == *"no bundled cmux-launch-preread"* ]] || die "preread: absent reader accepted: $out"
 grep -q '^probe open' "$calls" && die "preread: launched after missing reader"
 
 # After, arm=noread: login from loginwindow's age (1 min 30 s), settle falls back to window + 6 s.
-out="$(FAKE_BOOT=$(($(date +%s) - 200)) FAKE_LOGIN_ETIME=01:30 FAKE_NO_USABLE=1 bash "$script" phase=after arm=noread reboot=4)" || die "noread failed: $out"
+fresh_boot 200
+out="$(FAKE_LOGIN_ETIME=01:30 FAKE_NO_USABLE=1 bash "$script" phase=after arm=noread reboot=4)" || die "noread failed: $out"
 grep -qE '^LB-LOGIN reboot=4 arm=noread source=loginwindow s_since_login=9[0-4] s_since_boot=20[0-4] login_after_boot_s=11[0-4] s_since_dock=120$' < <(printf '%s\n' "$out") \
   || die "noread: LB-LOGIN: $out"
 grep -q '^LB-READ' < <(printf '%s\n' "$out") && die "noread: read the binaries: $out"
 grep -q '^LB-LAUNCH arm=noread reboot=4 .* settle=6420.7 settle_by=window+6s ' < <(printf '%s\n' "$out") || die "noread: settle fallback: $out"
 
 # After, arm=residency: the read, then residency at +1m, +10m and +60m, then the launch.
-out="$(FAKE_BOOT=$(($(date +%s) - 2)) bash "$script" phase=after arm=residency reboot=11)" || die "residency failed: $out"
+fresh_boot 2
+out="$(bash "$script" phase=after arm=residency reboot=11)" || die "residency failed: $out"
 for t in +1m +10m +60m prelaunch; do
   [[ "$(grep -c "^LB-RESIDENT reboot=11 arm=residency t=$t " < <(printf '%s\n' "$out"))" == 3 ]] || die "residency: want 3 rows at $t: $out"
 done
@@ -185,8 +234,9 @@ grep -q '^LB-LAUNCH arm=residency reboot=11 ' < <(printf '%s\n' "$out") || die "
 grep -q '^LB-LATE' < <(printf '%s\n' "$out") && die "residency: waits in the future were LB-LATE: $out"
 
 # The probe is there but the copy is gone.
+fresh_boot 100
 rm -rf "$LB_ROOT/copy/cmux NEXT.app"
-set +e; out="$(FAKE_BOOT=$(($(date +%s) - 100)) bash "$script" phase=after arm=read reboot=5)"; rc=$?; set -e
+set +e; out="$(bash "$script" phase=after arm=read reboot=5)"; rc=$?; set -e
 if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=5 no copy in ' < <(printf '%s\n' "$out"); then die "no copy: want LB-FAIL and exit 3, got $rc: $out"; fi
 grep -q '^LB-READ' < <(printf '%s\n' "$out") && die "no copy: read anyway: $out"
 echo "launch-reboot: ok"

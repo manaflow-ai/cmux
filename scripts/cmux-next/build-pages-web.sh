@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 PAGES="
+add-device
 apps
 artifacts
 bookmarks
@@ -34,7 +35,7 @@ chief-inspector
 chief-usage
 chief-views
 cloud
-cloud-progress
+cloud-pricing
 debug-settings
 feed
 files
@@ -82,7 +83,16 @@ cd "$ROOT/webviews"
 # translation fails, unless CMUX_STRINGS_BEST_EFFORT=1 (the autofix export jobs only).
 # build-web-bundles.sh ran it already (CMUX_WEB_BUNDLES_PREPARED), before starting this builder beside the others.
 [ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs
+# githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
+# never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
+bun scripts/gen-github-refs-wasm.mjs
 
+# Share one persistent content-addressed React Compiler transform cache across standalone builds,
+# web-bundle-matrix.sh, and warm rebuilds on the same host (matching build-web-bundles.sh). An
+# explicit caller setting (including empty string to opt out) is preserved.
+if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+fi
 # No CSP meta: the scheme handler sends each page's policy as a header (PageCSP, strict unless a
 # first-party page widens it). A meta policy would also apply and could only narrow it.
 if [ -n "${CMUX_ARTIFACT_RUNTIME_METAFILE:-}" ]; then export CMUX_ARTIFACT_RUNTIME_METAFILE; fi

@@ -150,7 +150,11 @@ def verdict(text: str) -> dict:
 
 def app_buildable(plan: dict) -> bool:
     """Whether a fleet app build of the head covers every build reason in PLAN (the engine's --json plan): the same
-    test as hot-verify.py can_build_swift_app. The text plan cuts each reason's paths at 5, so it never qualifies."""
+    test as hot-verify.py can_build_swift_app. The text plan cuts each reason's paths at 5, so it never qualifies.
+    A plan that carries the engine's own answer (fleet_app, hot-verify.py plan) is decided by it, so the rule lives
+    in the engine once (cmux#78616: a Native/ helper source the engine builds, this copy refused)."""
+    if isinstance(plan.get("fleet_app"), bool):
+        return plan["fleet_app"] and plan.get("needs_build") is True
     build = plan.get("build")
     if not (isinstance(build, dict) and build and set(build) <= APP_BUILD_REASONS):
         return False
@@ -158,7 +162,8 @@ def app_buildable(plan: dict) -> bool:
     copy = (lambda path: path.endswith((".xcstrings", ".strings")))
     return all(isinstance(paths, list) and paths and all(isinstance(path, str) and (copy(path) if reason == "strings"
                                                                                     else swift(path)
-                                                                                    or bundled_resource(path))
+                                                                                    or bundled_resource(path)
+                                                                                    or helper_source(path))
                                                          for path in paths)
                for reason, paths in build.items())
 
@@ -168,6 +173,12 @@ def bundled_resource(path: str) -> bool:
     parts = path.split("/")
     return ("Resources" in parts[:-1] and "bin" not in parts[:-1] and not parts[-1].startswith(".")
             and not parts[-1].endswith(RESOURCE_NOT_DATA))
+
+
+def helper_source(path: str) -> bool:
+    """hot-verify.py helper_source: source of a helper the complete app builds from Native/ (cmux#78616)."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("Native/") and not name.startswith(".") and not name.endswith(RESOURCE_NOT_DATA)
 
 
 def app_built(receipt: dict) -> bool:
@@ -349,8 +360,10 @@ def stage(out: Path, pr: int, head: str, staging: Path, text_path: Path) -> dict
 # ---------------------------------------------------------------- the comment
 
 
-def uploaded_names(staged: dict) -> list[str]:
-    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4."""
+def uploaded_names(staged: dict, said: str | None = None) -> list[str]:
+    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4. SAID (its
+    output, `uploaded PR/NAME` per file) narrows them to what it reports uploaded: it drops a gif it could not
+    make and uploads the rest, so a gif named from STAGED alone would be a broken image in the comment."""
     names = []
     for item in staged.get("staged") or []:
         name = str(item.get("name") or "") if isinstance(item, dict) else ""
@@ -358,7 +371,11 @@ def uploaded_names(staged: dict) -> list[str]:
             names.append(name)
             if name.endswith(".mp4"):
                 names.append(name[:-4] + ".gif")
-    return names
+    if said is None:
+        return names
+    landed = {line.split("/", 1)[1].strip() for line in said.splitlines()
+              if line.startswith("uploaded ") and "/" in line}
+    return [name for name in names if name in landed]
 
 
 def raw_url(repo: str, pr: int, name: str) -> str:
@@ -385,6 +402,22 @@ def phases_text(receipt: dict, step: dict) -> str:
     return " · ".join(shown) or "none recorded"
 
 
+def _render_coverage_line(out: Path, receipt: dict) -> str:
+    plan = receipt.get("plan") if isinstance(receipt, dict) else None
+    if not isinstance(plan, dict) or not isinstance(plan.get("changed"), list):
+        return ""
+    here = Path(__file__).resolve().parent
+    if str(here) not in sys.path:
+        sys.path.insert(0, str(here))
+    try:
+        import proof_relevance  # noqa: PLC0415
+    except ImportError:
+        return ""
+    captures = proof_relevance._captures_from_out(out)
+    cov = proof_relevance.analyze_proof(None, receipt, captures)
+    return proof_relevance.format_coverage_markdown(cov)
+
+
 def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] | None = None,
            run_url: str = "", gallery: bool = False, event_at: float | None = None,
            withheld: list[str] | None = None, now: float | None = None) -> str:
@@ -400,13 +433,25 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
     build = str(nightly.get("build") or app.get("version") or "?")
     names = set(uploaded or [])
     url = {rel: raw_url(repo, pr, media_name(head, rel)) for rel in look_media(out) if media_name(head, rel) in names}
-    lines = [marker,
-             f"**First look: app** · hot-verified with no build · layers: {layers.replace(',', ', ')}",
-             "",
-             f"- Tested version: PR head `{head}`",
-             f"- App build: NEXT nightly {build} (CMUXCommit `{commit[:12]}`), a copy on a fleet Mac with the "
-             "change applied live",
-             ""]
+    hw = receipt.get("host_world") if isinstance(receipt.get("host_world"), dict) else {}
+    is_warm_web = receipt.get("backend") == "warm-web-daemon" or hw.get("backend") == "warm-web-daemon"
+    if is_warm_web:
+        suites_txt = ", ".join(str(s) for s in (hw.get("suites") or []) if s) or str(hw.get("suite") or "web")
+        lines = [marker,
+                 f"**First look: web (warm-web-daemon)** · direct before/after webview proof · layers: {layers.replace(',', ', ')}",
+                 "",
+                 f"- Tested version: PR head `{head}`",
+                 f"- Baseline: base commit `{commit[:12]}` vs PR head `{head[:12]}` "
+                 f"(warm headless Chromium + Vite HMR; suites: `{suites_txt}`; no macOS display Mac required)",
+                 ""]
+    else:
+        lines = [marker,
+                 f"**First look: app** · hot-verified with no build · layers: {layers.replace(',', ', ')}",
+                 "",
+                 f"- Tested version: PR head `{head}`",
+                 f"- App build: NEXT nightly {build} (CMUXCommit `{commit[:12]}`), a copy on a fleet Mac with the "
+                 "change applied live",
+                 ""]
     grid = [f"{side}/{theme}.png" for side in ("before", "after") for theme in THEMES]
     if any(rel in url for rel in grid):
         lines += ["| | light | dark |", "|---|---|---|"]
@@ -432,11 +477,30 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
     if isinstance(steps, dict) and isinstance(steps.get("steps"), list):
         done = [s for s in steps["steps"] if isinstance(s, dict)]
         lines.append(f"Click-through steps: {sum(1 for s in done if s.get('ok'))} of {len(done)} ok")
+    if is_warm_web:
+        inv = hw.get("invariants") if isinstance(hw.get("invariants"), dict) else {}
+        fb = hw.get("frame_budgets") if isinstance(hw.get("frame_budgets"), dict) else {}
+        fps = fb.get("target_fps") or hw.get("fps") or 60
+        p95 = fb.get("worst_p95_frame_ms")
+        cls_val = fb.get("max_cls_score")
+        fsl = fb.get("total_forced_sync_layouts")
+        parts = [f"shots {inv.get('passed_shots', 0)}/{inv.get('shot_count', 0)} ok",
+                 f"violations {inv.get('violations_count', 0)}"]
+        if p95 is not None:
+            parts.append(f"p95 frame {p95} ms @ {fps} Hz")
+        if cls_val is not None:
+            parts.append(f"max CLS {cls_val}")
+        if fsl is not None:
+            parts.append(f"forced sync layouts {fsl}")
+        lines.append("Warm-web telemetry & invariants: " + " · ".join(parts))
     errors = [" ".join(str(e).split())[:200] for e in (receipt.get("errors") or []) if e][:3]
     if errors or step.get("error"):
         lines.append("Look errors: " + "; ".join(errors or [" ".join(str(step['error']).split())[:200]]))
     if withheld:
         lines.append(f"Withheld by the privacy check: {len(withheld)} file(s)")
+    cov_line = _render_coverage_line(out, receipt)
+    if cov_line:
+        lines.append(cov_line)
     timing = f"Wall seconds: {phases_text(receipt, step)}"
     if event_at and now:
         timing += f" · push to this comment {round(now - event_at)} s"
@@ -447,7 +511,8 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
     tail = f"`cmux-ci hot-verify {pr} --look` repeats it"
     if run_url:
         tail = f"[run]({run_url}) · " + tail
-    lines.append(f"<sub>{tail} · nothing was built for this look</sub>")
+    mode_note = "nothing was built for this look · warm-web-daemon" if is_warm_web else "nothing was built for this look"
+    lines.append(f"<sub>{tail} · {mode_note}</sub>")
     return "\n".join(lines) + "\n"
 
 
@@ -689,6 +754,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--gallery", action="store_true")
             p.add_argument("--event-at", type=float)
             p.add_argument("--uploaded", action="store_true")
+            p.add_argument("--uploaded-log", type=Path, help="pr-media.py's output: only the files it uploaded")
             p.add_argument("--stage-json", type=Path, required=True)
     a = ap.parse_args(argv)
     try:
@@ -713,7 +779,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.command == "render":
             staged = read_json(a.stage_json)
             withheld = staged.get("withheld")
-            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged) if a.uploaded else [], a.run_url,
+            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged, a.uploaded_log.read_text(errors="replace") if a.uploaded_log and a.uploaded_log.is_file() else None) if a.uploaded else [], a.run_url,
                          a.gallery, a.event_at, withheld if isinstance(withheld, list) else None, time.time()), end="")
         elif a.command == "post":
             print(post(a.path.read_text(), a.pr, a.head, a.repo))

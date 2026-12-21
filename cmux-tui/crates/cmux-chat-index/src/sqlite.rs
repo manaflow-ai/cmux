@@ -70,3 +70,90 @@ pub(crate) fn columns(conn: &Connection, table: &str) -> rusqlite::Result<HashSe
     let names = stmt.query_map([table], |row| row.get::<_, String>(0))?;
     names.collect()
 }
+
+/// Outcome of checking whether a read-only SQLite store contains any row matching a fixed query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqlitePresence {
+    /// At least one matching row exists.
+    Present,
+    /// The database opened cleanly and contained no matching row (or did not declare the table).
+    Empty,
+    /// The file could not be opened or read cleanly (missing, corrupt, locked, or uncheckpointed
+    /// WAL).
+    Unreadable,
+}
+
+/// Checks whether any fixed `SELECT 1 FROM ... LIMIT 1` query in `queries` returns a row in the
+/// read-only SQLite database at `path`. Never writes, creates, or locks the harness's directory,
+/// and never returns any column value.
+pub fn sqlite_has_any_row(path: &Path, queries: &[&str]) -> SqlitePresence {
+    if !path.is_file() {
+        return SqlitePresence::Unreadable;
+    }
+    let Ok(conn) = open_read_only(path) else {
+        return SqlitePresence::Unreadable;
+    };
+    // Confirm the file is a valid SQLite database before treating missing tables as empty.
+    match conn.query_row("SELECT 1 FROM sqlite_master LIMIT 1", [], |_| Ok(())) {
+        Ok(()) => {}
+        Err(rusqlite::Error::QueryReturnedNoRows) => return SqlitePresence::Empty,
+        Err(_) => return SqlitePresence::Unreadable,
+    }
+    for sql in queries {
+        match conn.query_row(sql, [], |_| Ok(())) {
+            Ok(()) => return SqlitePresence::Present,
+            Err(rusqlite::Error::QueryReturnedNoRows) => continue,
+            Err(rusqlite::Error::SqliteFailure(_, Some(msg))) if msg.contains("no such table") => {
+                continue;
+            }
+            Err(_) => return SqlitePresence::Unreadable,
+        }
+    }
+    SqlitePresence::Empty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_has_any_row_distinguishes_present_empty_and_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.db");
+        assert_eq!(
+            sqlite_has_any_row(&missing, &["SELECT 1 FROM kv LIMIT 1"]),
+            SqlitePresence::Unreadable
+        );
+
+        let corrupt = dir.path().join("corrupt.db");
+        std::fs::write(&corrupt, b"not sqlite").unwrap();
+        assert_eq!(
+            sqlite_has_any_row(&corrupt, &["SELECT 1 FROM kv LIMIT 1"]),
+            SqlitePresence::Unreadable
+        );
+
+        let db = dir.path().join("store.db");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT);").unwrap();
+        assert_eq!(
+            sqlite_has_any_row(&db, &["SELECT 1 FROM other LIMIT 1", "SELECT 1 FROM kv LIMIT 1"]),
+            SqlitePresence::Empty
+        );
+
+        conn.execute("INSERT INTO kv (k, v) VALUES ('tok', 'abc')", []).unwrap();
+        drop(conn);
+        assert_eq!(
+            sqlite_has_any_row(&db, &["SELECT 1 FROM other LIMIT 1", "SELECT 1 FROM kv LIMIT 1"]),
+            SqlitePresence::Present
+        );
+
+        // A WAL without its SHM refuses rather than creating files in the harness directory.
+        let wal = dir.path().join("store.db-wal");
+        std::fs::write(&wal, b"").unwrap();
+        assert_eq!(
+            sqlite_has_any_row(&db, &["SELECT 1 FROM kv LIMIT 1"]),
+            SqlitePresence::Unreadable
+        );
+        assert!(!dir.path().join("store.db-shm").exists());
+    }
+}

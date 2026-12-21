@@ -72,15 +72,18 @@ if (frameSitesFile && !split) {
 }
 const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src");
 
-const mode = reactCompilerMode();
+const mode = cssInputsOnly ? null : reactCompilerMode();
 const bailouts = [];
 const compiled = new Set();
-const reactCompiler = reactCompilerPlugin({
-  mode,
-  srcRoot,
-  onCompiled: (id) => compiled.add(id),
-  onDiagnostic: (diagnostic) => bailouts.push(diagnostic),
-});
+const reactCompiler =
+  mode === null
+    ? null
+    : reactCompilerPlugin({
+        mode,
+        srcRoot,
+        onCompiled: (id) => compiled.add(id),
+        onDiagnostic: (diagnostic) => bailouts.push(diagnostic),
+      });
 
 /** Vite's `import.meta.env` as a production page sees it. */
 const PRODUCTION_ENV = JSON.stringify({ DEV: false, PROD: true, MODE: "production", SSR: false });
@@ -99,9 +102,8 @@ const result = await build({
   write: !cssInputsOnly,
   legalComments: "none",
   // An imported PNG or WOFF2 becomes a data URL: a page ships as one index.html and its CSP allows
-  // `img-src data:` and fonts from data: only (the Settings page's Chief Pet mascots, the chat's
-  // interface font choices, chatFonts/faces.ts, and the Updated card doodle's handwriting, both
-  // behind a dynamic import).
+  // `img-src data:` and fonts from data: only (the chat's interface font choices,
+  // chatFonts/faces.ts, and the Updated card doodle's handwriting, both behind a dynamic import).
   loader: { ".png": "dataurl", ".woff2": "dataurl" },
   alias: shikiAlias === "-" ? {} : { shiki: path.resolve(shikiAlias) },
   logLevel: "warning",
@@ -182,11 +184,21 @@ async function refuseRawImportMetaEnv() {
       if (name.endsWith(".js")) scripts.push(path.join(chunks, name));
     }
   }
-  const left = [];
-  for (const file of scripts) {
-    const text = await readFile(file, "utf8").catch(() => "");
-    if (/import\.meta\s*\.\s*env|import\.meta\?\.env/.test(text)) left.push(path.relative(outdir, file));
-  }
+  const hits = Array.from({ length: scripts.length }, () => null);
+  let next = 0;
+  const width = Math.max(1, Math.min(64, scripts.length));
+  await Promise.all(
+    Array.from({ length: width }, async () => {
+      while (next < scripts.length) {
+        const index = next;
+        next += 1;
+        const file = scripts[index];
+        const text = await readFile(file, "utf8").catch(() => "");
+        if (/import\.meta\s*\.\s*env|import\.meta\?\.env/.test(text)) hits[index] = path.relative(outdir, file);
+      }
+    }),
+  );
+  const left = hits.filter(Boolean);
   if (left.length) {
     console.error(`bundle.mjs: import.meta.env left in ${left.join(", ")}: a browser has none, so the page throws`);
     process.exit(1);

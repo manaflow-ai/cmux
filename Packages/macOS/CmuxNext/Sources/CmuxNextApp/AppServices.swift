@@ -9,7 +9,6 @@ import CmuxNextAppHealth
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserHistory
-import CmuxNextChiefPetWiring
 import CmuxNextChromiumWarmup
 import CmuxNextCloud
 import CmuxNextCloudUI
@@ -65,6 +64,8 @@ final class AppServices {
     let activeLook = ActiveLookScope()
     /// The batch closes of selected sidebar rows under way, read by every batch close and Close Workspace.
     let selectionCloses = WorkspaceSelectionCloseFlow.Running()
+    /// The agents environment resolved off the main thread (``QuitAgents/known(_:)``): no header or frame checks a signature.
+    let agentsEnvironment = QuitAgents.Memo()
     /// The incognito workspaces' chat purges under way (``IncognitoChats``); the quit drains them.
     let incognitoChats = IncognitoChats()
     /// The recovery-draft backstop of unsaved documents (R96).
@@ -96,9 +97,9 @@ final class AppServices {
     private(set) lazy var agentGit = AgentPaneGitLinks(machines: machines)
     let machines: MachineRegistry
     /// The browser import's reader: `browser_import.read` on the local daemon.
-    var browserDataReader: BrowserDataReader { .daemon { @MainActor [machines] in await machines.local.connectionOnceStarted() } }
+    var browserDataReader: BrowserDataReader { .daemon(protected: AppOnboardingServices.profileUpload) { @MainActor [machines] in await machines.local.connectionOnceStarted() } }
     /// The names sidebar rows keep while their front tab's is briefly unknown (`WorkspaceAutoNameWiring`).
-    let autoNameHold = WorkspaceAutoNameHold(), cloudStartTitles = AgentCloudStartTitles() // and the titles of Cloud chat starts
+    let autoNameHold = WorkspaceAutoNameHold()
     /// The machine of the action being run, while its handler runs (`ActionRouting`); `activeDaemon` prefers it.
     var routedDaemon: DaemonService?
     /// Brings a window forward for a jump (`revealTab`, a `cmux://` link).
@@ -131,13 +132,22 @@ final class AppServices {
     private(set) lazy var workspaceHibernation = WorkspaceHibernation(host: self, keepAwake: WorkspaceKeepAwakeStore(defaults: .standard),
                                                                   deadline: DemandTimer(owner: "workspace-hibernation"), memoryPressure: memoryPressure, terminals: LocalTerminalFreeing(DaemonParkableTerminals(store: machines.local.store, connection: { [machines] in machines.local.connection })))
     private(set) lazy var cloud: CloudService = CloudService(machines: machines, isDebugBuild: ControlService.isDebugBuild, mainWork: mainWork, work: work, loginKeychain: loginKeychain, authCaptureFixture: environment.authCaptureFixture, configuration: environment.cloudConfiguration)  // first read in init (no IUO)
+    /// Server-backed cmux-next feature flags (`POST /v1/flags/evaluate` through the daemon's `cloud.owner.flags`), synced to Sentry.
+    private(set) lazy var featureFlags: CmuxFeatureFlagsStore = {
+        let reporter = crashReporting.reporter; let id = reporter.identity
+        let store = CmuxFeatureFlagsStore(
+            apiBaseURL: { [weak self] in guard let cfg = self?.cloud.configuration, cfg != .unavailable else { return nil }; return cfg.ownerAPIBaseURL() },
+            accessToken: { [weak self] in await self?.cloud.auth.restoredAccessToken() },
+            telemetryAllowed: { !reporter.policy.managedDisablesTelemetry && CrashReportingPolicy.telemetryOptIn(in: .standard) },
+            crashInstallID: id.installID, commit: id.commit, transport: .daemon(machineIO: { [weak self] in self?.cloud.auth.machineIO }))
+        let sync: @MainActor () -> Void = { [weak store] in guard let store else { return }; reporter.setFeatureFlags(CrashFeatureFlags(env: store.effectiveEnvironment, flags: store.effectiveBooleanFlags().map { CrashFeatureFlag(key: $0.key, boolValue: $0.boolValue, revision: $0.revision, reason: $0.reason) })) }
+        let gates: @MainActor () -> Void = { [weak store] in store.map { DesignSettings.shared.setReleaseGates($0.releaseGateValues()) } }; sync(); gates(); _ = store.observeUpdates(sync); _ = store.observeUpdates(gates); return store // + the release gates every page and native surface reads (DesignSettings.releaseGate)
+    }()
     /// The feed: the daemon's feed client (`feed.*`) and the app's presence, GitHub setting and API calls.
     private(set) lazy var feed: FeedService = FeedService(
         auth: cloud.auth, local: daemon, approvalHolds: cloud.approvalHolds,
         appActive: { [weak self] in self?.appActiveSource() ?? false }
     )  // first read in init (no IUO)
-    /// The team's Cloud workspaces and chats (lane D): the Team section, `cmux cloud team-*`, links and the publisher.
-    private(set) lazy var cloudTeam = CloudTeamFeature(host: self)
     private(set) lazy var wallpaperBadge = AccountWallpaperBadge(auth: cloud.auth, avatars: .shared) // a live wallpaper's badge: the signed-in account, on every window's and pane's backdrop
     var showcase = ShowcaseState()
     /// SSH machines (Connect to Machine…); `serverReach`: paired servers' Chief sessions in the sidebar.
@@ -146,15 +156,13 @@ final class AppServices {
     /// Add Machine and Check Machine (plans/cmux-next/add-machine-DESIGN.md); each machine's last check.
     private(set) lazy var addMachine = AddMachineCard(services: .app(self))
     /// Add Device and Settings > Devices (plans/cmux-next/add-device-DESIGN.md): one entry, one list, one remove.
-    private(set) lazy var addDevice = AddDeviceCard(services: .app(self))
+    private(set) lazy var addDevice = AddDeviceCard(services: .app(self), inviteModel: PairInviteModel.app(services: self), personBacksGesture: { [weak self] uptime in self?.personInput.backs(uptime) ?? false })
     private(set) lazy var devices = DeviceDirectory.app(self)
     #if DEBUG
     /// The `debug.*` capture fixtures this app reads while set (a test's services hold their own).
     let debugFixtures = DebugFixtures()
     /// One app's DEBUG capture fixtures: each set by its debug call, read where a Release build reads the live state.
     final class DebugFixtures {
-        /// `debug.cloud_machine_fixture`: the registry context holds `cloudWorkspace` (AppServices+Cloud).
-        var holdsCloudWorkspace = false
         /// `debug.add_device`: what Add Device shows (``AddDeviceServices/app(_:)``).
         var addDevice: DebugAddDevice.Listing?
         /// `debug.joined_machines`: the joined machines' calls in place of the CLI.
@@ -180,6 +188,8 @@ final class AppServices {
     private(set) lazy var signInEnroll = CloudSignInEnroll.overAcpmux(auth: cloud.auth, identity: cloud.installIdentity, buildTag: environment.tag, windows: chatsFeed?.windows) { [weak self] in self.flatMap(QuitAgents.environment) }
     /// This Mac's join consent (Settings > Devices' switches, the one-time sheet): all labs.machineJoin still gates.
     private(set) lazy var joinConsent = JoinConsentModel.app(self)
+    /// The card for another of the person's machines asking to read a folder here, or to run one protected call.
+    private(set) lazy var readGrantAsk = ReadGrantAskModel.app(self)
     /// The app's latest key or mouse input and whether it was the person's (HID system), over the app's one
     /// table of posting processes (`personInput.sources`): backs a consent grant made in a page. Started at launch.
     let personInput = PersonInputLedger(sources: EventSourceProcesses())
@@ -187,7 +197,7 @@ final class AppServices {
     let wideningGate = PageWideningGate()
     /// Settings > Machines' "Dedicated agent machine" switch on each Cloud machine (acpmux vmHost).
     private(set) lazy var cloudVmHost = CloudVmHostStore(api: cloud.machineAPI)
-    let machineHealth = MachineHealthStore(); let peerAutoCloud = PeerAutoCloudStore(); var hostsSidebar: HostsSidebar.Host { .init(rows: { [weak self] in self.map { MachineSectionRow.rows($0.machines, health: $0.machineHealth, joined: $0.joinedMachines, signedIn: $0.serverReach.signedIn.joinedByMachine) } ?? [] }, add: { [weak self] in _ = self?.registry.perform("device.add") }, openConnected: { [weak self] machine in _ = self?.registry.perform("workspace.newOnMachine", invocation: ActionInvocation(arguments: ["machine": .string(machine)])) }, openJoined: { [weak self] machine in guard let self else { return }; Task { await MachineRowActions.signedInDial(self).open(machine) } }, openOffline: { [weak self] machine in guard let self, let session = self.machines.sshSession(machine.id) else { return }; let context = AppActionContext(services: self); if machine.isConnecting { RemoteHandlers.showWhenConnected(session, context) } else { _ = self.registry.perform("remote.connect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: session.machineID), arguments: ["destination": .string(session.host.destination.description)], origin: .user)) } }, joined: joinedMachines, enabled: { [weak self] in self?.settings?.snapshot.hostsSidebar == true }) }
+    let machineHealth = MachineHealthStore()
     /// The process's one guard of the Keychain UI switch: every store of cmux's own Keychain items gets this one.
     let loginKeychain = LoginKeychain()
     /// iPhone connections for the cmux-next iPhone app (cmux-next-ios, Settings > Mobile).
@@ -210,7 +220,7 @@ final class AppServices {
                                                                  activeWindow: { [weak self] in self?.windows.active?.window })
     private(set) lazy var updateSheet: UpdateSheetController = UpdateSheetController(source: UpdateSheetModel(service: updater, openLink: { LinkRouter.shared.open($0) }))  // first read in init (no IUO)
     /// cmux.json controller; set by `AppDelegate` once it starts. Agent tabs made before it (by launch's action bindings) follow it from here.
-    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(settings, local: machines.local, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) } } }
+    var settings: SettingsController? { didSet { if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(local: machines.local, waitForSettings: { await settings.waitForLoad(atLeast: 1) }, isEnabled: { settings.snapshot.sessions.publishesCloudReplica }, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) } } }
     /// Writes the palette shortcut recorder's edits (the recorder holds it weakly).
     var paletteShortcutEditor: PaletteShortcutEditor?
     /// Where Chromium comes from: embedded, or downloaded on first use (bundle-size-DESIGN.md section 6).
@@ -248,7 +258,7 @@ final class AppServices {
             AgentPaneTunables.pointerInspector.value ? [] : ["agentPane.togglePointerInspector"]
         }
         // Restart to Update while a downloaded update waits, in place of Check for Updates… (Lawrence 2026-11-16).
-        RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }).install(into: palette, registry: registry)
+        RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }, simulateRelaunch: { [weak self] in self?.updater.simulateUpdateRelaunch() }, simulatePending: { [weak self] in if let u = self?.updater { UpdateSimulation(updater: u).simulate() } }).install(into: palette, registry: registry)
         return palette
     }()  // first read in init (no IUO)
     private(set) lazy var previews: TabPreviewSource = TabPreviewSource(cache: cache, pages: pages, images: launchImages) { [weak self] in self?.madeAgentTabs?.existingView($0) }  // first read in init (no IUO)
@@ -267,7 +277,7 @@ final class AppServices {
     private(set) lazy var frameTiming: TransitionFrameLog? = FocusLogWriter.folder(tag: environment.tag).map {
         TransitionFrameLog(directory: $0, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "", workCounts: { CEFEngine.dragWorkCounts })
     }
-    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon)  // first read in init (no IUO)
+    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon, targetSize: { [weak self] in self.flatMap { servicesSinglePaneTerminalSize($0) } }).keepingEmpty { [weak self] key in self?.windows.holdsDock(key.rawValue) == true } // first read in init (no IUO); a dock stays on its empty Dock page
     /// The closed-tab signal and the undo toasts of user closes; set when the tab handlers bind. The daemon owns the closed history (`DaemonClosedHistory`).
     var closedTabs: ClosedTabsFeed?
     /// The app-wide "where was I" trail (plans/cmux-next/history.md 4.2).
@@ -300,7 +310,7 @@ final class AppServices {
     private(set) lazy var screenshotsPage = ScreenshotsPageService(services: self)
     private(set) lazy var remoteViewPages = RemoteViewPageService()
     /// Mac Screen: paired Macs' screens and Share This Mac.
-    private(set) lazy var macScreenPages = AppServices.makeMacScreenPages(self)
+    private(set) lazy var macScreenPages = MacScreenPageService.makePages(self)
     /// Mac Screen page tabs (`InternalPageID.macScreen`).
     private(set) lazy var macScreenTabs = MacScreenPageService(services: self)
     /// The device hub (built in; `deviceHub.url` overrides it in DEV builds): the user's devices for Mac Screen and Settings > Devices.
@@ -384,14 +394,12 @@ final class AppServices {
     let paneTabBars = PaneTabBarChoices()
     /// The panes in Full Width Tab mode (`PaneFullWidthTabs`).
     let paneFullWidthTabs = PaneFullWidthTabs()
-    /// Which workspaces show vertical tabs, and whether the lists are collapsed (`WorkspaceVerticalTabs`).
+    /// Whether the vertical tab lists are collapsed (`WorkspaceVerticalTabs`).
     let workspaceVerticalTabs = WorkspaceVerticalTabs()
     /// Pane controller mounts and releases in any window (`PaneMounts`).
     let paneMounts = PaneMounts()
     /// The new tab screen's Search | Ask mode and last agent, and what `!` typed ahead; every workspace's rows for its bar (`NewTabPlacesFeed`).
     let newTabChoices = NewTabChoiceMemory(); let newTabPlaces: NewTabPlacesKept; let faviconURLs = PNGDataURLCache()
-    /// The models picked per harness in the Chief card's Model menu (its Recent section).
-    let chiefModelRecents = HomeChiefModelRecents(defaults: .standard)
     /// Where this Mac's Chief runs and its running move (the Chief card's Runs On row; Home's header
     /// has no location chip); `ChiefMoveHandlers` wires its menu to `chief.moveTo` and `chief.moveRollback`.
     private(set) lazy var chiefTeleport = ChiefTeleportModel(home: ChiefHome.resolve(tag: environment.tag).root)
@@ -460,27 +468,9 @@ final class AppServices {
     private(set) lazy var settingsWindow = SettingsWindowService(services: self)
     /// The wallpaper choices, built off main and kept current by folder events (BackdropCatalogStore).
     private(set) lazy var backdropCatalog = BackdropCatalogStore(systemDirectory: AppleWallpapers.system.desktopPictures, userImages: SettingsWindowService.userImages)
-    let chiefPetHomes = ChiefPetHomes()  // the Chief Settings popovers the Chief pet's Chief Pet Settings… opens
-    /// Each Chief's own pet character (the default Chief's is `home.chiefPetMascot`).
-    let chiefMascotPicks = ChiefMascotPicks(defaults: .standard, defaultChief: HomeChiefAvatars.defaultChief)
-    /// Each Chief's own uploaded avatar, kept on this Mac only (Application Support/<bundle id>/AvatarUploads).
-    let chiefAvatarUploads = ChiefAvatarUploads(folder: ChiefAvatarUploads.defaultFolder)
-    let chiefSidebarPictures = ChiefSidebarPictures(), chiefSidePanel = ChiefSidePanel()  // the sidebar Chief item's picture, one per upload; Chief in Side Panel
-    /// The chat the Chief pet (the floating mini) stands for: the Chief, or one Show in Mini picked.
-    private(set) lazy var chiefPetMini = ChiefPetMini(uploads: chiefAvatarUploads, localHost: { [weak self] in self?.agentTabs.localHost },
-                                                      settings: { [weak self] in self?.settings }, pet: { [weak self] in self?.notifications.chiefPet },
-                                                      acpmux: QuitAgents.environment(self))
-
-    /// The picture Chief `chief` (a participant id; nil: the default Chief) wears where it has no avatar
-    /// of its own: its worn upload's first frame, else the character it picked, else nil (its monogram).
-    func chosenPicture(of chief: String?) -> URL? {
-        ChiefPetSettingsRows.chosenPicture(of: chief, picks: chiefMascotPicks, uploads: chiefAvatarUploads, in: settings?.snapshot, file: settings?.fileRoot)
-    }
-
-    /// Chief `chief`'s (nil: the default) upload while it is worn over the character picked now.
-    func wornUpload(of chief: String?) -> ChiefAvatarUploads.Upload? {
-        ChiefPetSettingsRows.wornUpload(of: chief, picks: chiefMascotPicks, uploads: chiefAvatarUploads, in: settings?.snapshot)
-    }
+    /// Each agent session's uploaded avatar, kept on this Mac only (Application Support/<bundle id>/AvatarUploads).
+    let avatarUploads = AvatarUploads(folder: AvatarUploads.defaultFolder)
+    let chiefSidePanel = ChiefSidePanel()  // Chief in Side Panel
     /// Debug Settings: tunable overrides and their window (DEV and NIGHTLY).
     private(set) lazy var debugSettings = DebugSettingsService(services: self)
     /// Palette "Debug: Toggle Action Latency HUD" (DEV and NIGHTLY, Internal Developer Mode): the newest runs of `actionBudget`.
@@ -520,12 +510,12 @@ final class AppServices {
     let terminalTheme = TerminalThemeSetting(backdropScope: .app)
     /// This Mac's layout templates (Save Layout as Template, New Workspace from Template).
     private(set) lazy var layoutTemplates = LayoutTemplateLibrary(repository: LayoutTemplateRepository(fileURL: environment.layoutTemplatesFile))
-    /// Room, workspace and terminal themes.
+    /// Room and workspace themes.
     /// Every daemon answers terminal color queries with the colors terminals are painted with.
     private(set) lazy var terminalColors = TerminalColorSync(machines: machines) {  // first read in init (no IUO)
         GhosttyRuntime.shared.themeColors.map(TerminalDefaultColors.init)
     }
-    private(set) lazy var themes: ThemeCoordinator = ThemeCoordinator(services: self, terminalThemes: .forApplication(bundleIdentifier: environment.launch.bundleID))  // first read in init (no IUO)
+    private(set) lazy var themes: ThemeCoordinator = ThemeCoordinator(services: self)  // first read in init (no IUO)
     /// Browser tabs of remote machines reach that machine's localhost.
     private(set) lazy var remoteLocalhost = machines.makeRemoteLocalhost()  // first read in init (no IUO)
     private(set) lazy var chatSignIn = ChatMachineSignInTab(
@@ -564,8 +554,6 @@ final class AppServices {
     let popups: BrowserPopupWindows
     /// The link-hint session (`f`, `F`) on a focused Chromium page.
     let linkHints = LinkHintController()
-    /// Toggle React Grab on a page; the library is fetched once per run (`ReactGrabScriptLoader`).
-    let reactGrab = ReactGrab(scripts: ReactGrabScriptLoader())
     /// Click by Hint over the whole window (`hints.show`, Cmd-J).
     let windowHints = WindowHintController()
     /// Browser profiles: records, the new-tab cascade, each tab's store.
@@ -637,7 +625,7 @@ final class AppServices {
          launchReveal: LaunchReveal = .shared, agentPaneEnvironment: [String: String]? = nil, memoryPressureSource: any MemoryPressureSource,
          work: BackgroundWork = BackgroundWork(), mainWork: MainWorkScheduler = MainWorkScheduler(budget: MainFrameBudget()),
          launchImages: AgentPaneLaunchImages = AgentPaneLaunchImages(directory: nil), relaunchWake: AgentPaneRelaunchWake = AgentPaneRelaunchWake(file: nil), peerApprover: AgentPanePeerApprover? = nil,
-         agentPaneStateFiles: AgentPaneStateFiles = AgentPaneStateFiles(), newTabPlaceSource: @escaping @MainActor (WorkspaceModel) -> NewTabPlaces.Source = { NewTabPlaces.Source($0) }) {
+         agentPaneStateFiles: AgentPaneStateFiles = AgentPaneStateFiles(), newTabPlaceSource: @escaping @MainActor (WorkspaceModel) -> NewTabPlaces.Source = { NewTabPlaces.Source($0) }, preloadedSidebarSnapshot: SidebarSnapshotDocument?? = nil, preloadedChatFaces: KeptChatFaces?? = nil) {
         self.work = work; memoryPressure = MemoryPressureEvents(source: memoryPressureSource)
         bundledCLI = BundledExecutable.cli(resources: Bundle.main.resourceURL, work: work)
         (iphone, browserStores) = (IPhoneHostService(loginKeychain: loginKeychain, appearance: ThemeScope.app), .application(loginKeychain: loginKeychain, captureHelper: { await MacScreenHelper.pageCaptureHelper() }))
@@ -657,9 +645,9 @@ final class AppServices {
         // The automatic restart's toggle, and Restart cmux-tui over content while the daemon is gone (restore fuzz h2).
         daemon.installRecovery()
         self.launchReveal = launchReveal
-        sidebarSnapshots = SidebarSnapshotStore(file: environment.sidebarSnapshotFile)
+        sidebarSnapshots = SidebarSnapshotStore(file: environment.sidebarSnapshotFile, preloaded: preloadedSidebarSnapshot)
         // The last quit's chat tab titles and icons (KeptChatFaces), laid in before the first window; the book draws the icons until acpmux answers.
-        harnessIcons = HarnessIconBook(work: work, build: environment.build, mock: environment.showcase, kept: KeptChatFacesFile.launch(beside: environment.sidebarSnapshotFile?.url).icons)
+        harnessIcons = HarnessIconBook(work: work, build: environment.build, mock: environment.showcase, kept: KeptChatFacesFile.launch(beside: environment.sidebarSnapshotFile?.url, preloaded: preloadedChatFaces).icons)
         let contextMenus = BrowserContextMenuBuilder.shared
         self.contextMenus = contextMenus
         popups = BrowserPopupWindows(contextMenus: contextMenus, activeLook: activeLook)
@@ -678,6 +666,7 @@ final class AppServices {
         _ = cache  // built here, as before
         DebugTimings.markLaunch("services.cache")
         _ = themes  // built here, as before
+        liveCode.afterRedraw = { ThemeScope.app.store.repaintAll() }  // a live code patch reruns every theme hook
         _ = terminalColors
         let runtime = GhosttyRuntime.shared
         let previousConfigChange = runtime.onConfigChange
@@ -774,13 +763,13 @@ final class AppServices {
         (NSApp as? CmuxApplication)?.assistiveClientsChanged = { [weak self] active in self?.cache.cef.setAssistiveClientActive(active) }
         (NSApp as? CmuxApplication)?.keyDownInterceptor = { [weak self] event, window in
             guard let self else { return false }
-            // A key on Sleepy Mode's scene only wakes it; no shortcut runs behind the cover.
-            if self.sleepyMode.consumesKeyDown() { return true }
+            // Sleepy Mode and immersive onboarding consume key-downs before KeyRouter sees them.
+            if self.sleepyMode.consumesKeyDown() || self.onboarding.immersiveController?.interceptKeyDown(event) == true { return true }
             return self.keyRouter.interceptKeyDown(event, in: window)
         }
         (NSApp as? CmuxApplication)?.keyUpOrClickInterceptor = { [weak self] in self?.linkHints.inputWillDispatch($0) ?? false }
         (NSApp as? CmuxApplication)?.crossWindowKeyGuard = { [weak self] event, keyWindow in
-            CrossWindowInputGuard.drops(keyTypedInto: event.window, keyWindow: keyWindow, router: self?.keyRouter)
+            self?.onboarding.immersiveController?.takesKeyDown(event) == true ? false : CrossWindowInputGuard.drops(keyTypedInto: event.window, keyWindow: keyWindow, router: self?.keyRouter)
         }
         (NSApp as? CmuxApplication)?.dispatchScope = { [weak self] event, body in
             guard let self else { return body() }
@@ -823,7 +812,7 @@ final class AppServices {
         serverUpdates.start(registry: registry)
         cache.onBrowserReady = { [weak self] key in
             self?.keyRouter.creationInputCoordinator.pageArrived(key); for controller in self?.windows.controllers ?? [] {
-                for pane in controller.content?.panes.values.map({ $0 }) ?? [] where pane.currentTabKey == key { pane.showSelected() }
+                for pane in controller.content?.panes.values.map({ $0 }) ?? [] where pane.currentTabKey == key { pane.showSelected() }; controller.agentCursor.placementsDidChange(target: key) // a rebuilt page: its cursor leaves the tab chip
             }
         }
         observePaletteForFocus()
@@ -850,6 +839,7 @@ final class AppServices {
             self?.keyRouter.creationInputCoordinator.personActed(in: event.window, event: event) // the person's click ends their claim
         }
         (NSApp as? CmuxApplication)?.keyDownObserver = { [weak self] _ in self?.notifications.endViewHolds() }
+        pages.place = { [weak self] tab in self.flatMap { let daemon = $0.machines.daemon(forTab: tab); return daemon.store.tab(surface: tab.surface) === tab ? (daemon.store, daemon.isLocal) : nil } } // a tab no tree lists is no machine's
         (NSApp as? CmuxApplication)?.leftButtonObserver = { [weak self] event in
             if event.type == .leftMouseDragged {
                 self?.notifications.noteMouseDragged(in: event.window, at: event.locationInWindow)
@@ -954,7 +944,7 @@ final class AppServices {
     /// A quit deadline's end: it names and records the state files still saving (a paired-phones save is
     /// marked, and the next launch clears its seal), then ends the process (`AgentPaneStateLoss`).
     func quitDeadlineEnd() -> @Sendable () -> Void {
-        agentPaneStateLoss.deadlineEnd(files: agentPaneStateFiles, alsoCutOff: { [watch = iphone.pairedQuitWatch] in watch.markCutOffIfSaving() })
+        agentPaneStateLoss.deadlineEnd(files: agentPaneStateFiles, alsoCutOff: { [watch = iphone.pairedQuitWatch] in watch.markCutOffIfSaving() }, holdsTrust: { [watch = iphone.pairedQuitWatch] in watch.isSaving })
     }
 
     /// The quit's state-file saves (the agent panes' drafts, scroll places and chat tails (`AgentPaneStateFiles.tails(in:)`),
@@ -971,9 +961,9 @@ final class AppServices {
 // Composition of the paid-plan path (plans/cmux-next/paid-plans-DESIGN.md §2); the logic is in CmuxNextAccounts/Billing.
 extension AppServices {
     /// The upgrade path every paywall takes: cmux.com Checkout as the signed-in account, returning to this build.
-    func paidPlanUpgrade() -> PaidPlanUpgrade {
+    func paidPlanUpgrade(open: @escaping @MainActor (URL) -> Void = { LinkRouter.shared.open($0) }) -> PaidPlanUpgrade {
         let client = cloud.isSignedIn ? accounts.billingClient : nil
-        return PaidPlanUpgrade(checkout: client.map(PaidPlanUpgrade.cmuxComCheckout), open: { LinkRouter.shared.open($0) },
+        return PaidPlanUpgrade(checkout: client.map(PaidPlanUpgrade.cmuxComCheckout), open: open,
                                scheme: cloud.configuration.callbackScheme, onboarding: PaidPlanOnboarding(defaults: .standard), pricing: StaticURL.pricing.url, web: cloud.configuration.authWebOrigin)
     }
 
@@ -991,7 +981,7 @@ extension AppServices {
     /// the list runs out.
     func paidPlanReturned() async {
         guard PaidPlanOnboarding(defaults: .standard).hasPending else { return }
-        await cloud.refresh()
+        await cloud.readPlan()
         paidPlanRereadNext(PaidPlanOnboarding.rereadAfter[...])
     }
 
@@ -1000,7 +990,7 @@ extension AppServices {
         guard let wait = waits.first else { return paidPlanReread.cancel() }
         paidPlanReread.schedule(after: wait) { @MainActor [weak self] in
             guard let self, PaidPlanOnboarding(defaults: .standard).hasPending else { return }
-            await self.cloud.refresh()
+            await self.cloud.readPlan()
             self.paidPlanRereadNext(waits.dropFirst())
         }
     }

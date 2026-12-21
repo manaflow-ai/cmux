@@ -1,4 +1,4 @@
-import React, { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import React, { useInsertionEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   CMUX_PASS_THROUGH,
   CmuxCommandRefused,
@@ -41,7 +41,9 @@ export function useNewTabCommand(
   const importInput = useRef<HTMLInputElement>(null);
   const pending = useRef(false);
   const currentText = useRef(text);
-  currentText.current = text;
+  useInsertionEffect(() => {
+    currentText.current = text;
+  });
   const intercept = (prompt: string, harness?: string, attachmentCount = 0, ownedOnly = false): boolean => {
     // Inline chips mark positions, not command words; pending chips count too.
     const words = withoutInlineTokens(
@@ -90,6 +92,10 @@ export function useNewTabCommand(
     }
     if (command.command.action === "customize" && actions.startsElsewhere?.()) {
       refuse(t("composer.cmuxCustomizeHere"));
+      return true;
+    }
+    if (command.command.action === "appTry" && actions.startsElsewhere?.()) {
+      refuse(t("composer.cmuxTryHere"));
       return true;
     }
     if (!actions.onCmuxCommand && harnessTakesToo(command.command)) return false;
@@ -141,11 +147,10 @@ export function useNewTabCommand(
           return;
         }
         setFileError(undefined);
-        try {
-          await actions.onImportFile?.(file);
-        } catch (error) {
-          setFileError(error instanceof Error ? error.message : String(error));
-        }
+        const onImport = actions.onImportFile;
+        if (!onImport) return;
+        const failed = await runImportFile(onImport, file);
+        if (failed !== undefined) setFileError(failed);
       }}
     />
   );
@@ -154,4 +159,13 @@ export function useNewTabCommand(
     input,
     error: (refusal?.text === text ? refusal.message : undefined) ?? fileError ?? actions.importError,
   };
+}
+
+async function runImportFile(onImport: (file: File) => void | Promise<void>, file: File): Promise<string | undefined> {
+  try {
+    await onImport(file);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }

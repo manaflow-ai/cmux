@@ -192,6 +192,8 @@ const store = viewStore<HeaderState>({ ...INITIAL, ...savedLook() });
 export function resetHeaderStateForTests(): void {
   store.reset();
   stateSince.clear();
+  pagePlaced.clear();
+  appPlaces.clear();
 }
 
 /// The `moveReasons` object: each non-empty string reason by action id.
@@ -202,6 +204,32 @@ function moveReasonsOf(value: unknown): Record<string, string> {
     if (typeof reason === "string" && reason.trim()) reasons[id] = reason;
   }
   return reasons;
+}
+
+/// Views whose chat's place is the page's own, not the App's: a Cloud v2 chat (cloudV2.ts) is a session of a bridge
+/// harness on this Mac, so the App's `place` (and its move targets) say "This Mac" and offer the current Cloud's
+/// moves for a chat that runs in Cloud. While a view is here its `place` reads none and its `moveTargets` none, so
+/// every place control (machine chip, Session Info's machine row, the place and hybrid chips, the move card) draws
+/// the chat's own machine (chatMachine.ts reads the summary, which says Cloud). The App's values are kept and come
+/// back when the view leaves.
+const pagePlaced = new Set<string | null>();
+const appPlaces = new Map<string | null, Pick<HeaderState, "place" | "moveTargets">>();
+
+function shownPlace(view: string | null, app: Pick<HeaderState, "place" | "moveTargets">) {
+  return pagePlaced.has(view) ? { place: undefined, moveTargets: [] } : app;
+}
+
+/// Says whether the view's chat has its place from the page (`own`), not from the App's `place`.
+export function setPagePlace(own: boolean, view: string | null = null): void {
+  if (pagePlaced.has(view) === own) return;
+  if (own) pagePlaced.add(view);
+  else pagePlaced.delete(view);
+  const current = store.get(view);
+  const app = appPlaces.get(view) ?? { place: current.place, moveTargets: current.moveTargets };
+  appPlaces.set(view, app);
+  const { place, moveTargets } = shownPlace(view, app);
+  const { place: _, ...rest } = current;
+  store.set({ ...rest, ...(place ? { place } : {}), moveTargets }, view);
 }
 
 /// The App's state (a `pane.tabState` reply or a `headerState` push); fields it leaves out keep their value.
@@ -229,7 +257,9 @@ export function setHeaderState(value: unknown, view: string | null = null): void
   };
   const version = typeof raw.version === "number" ? raw.version : current.version;
   if (version < current.version) return;
-  const next: HeaderState = {
+  // The App's own place and move targets, kept whether the view shows them or not (setPagePlace).
+  const appBefore = appPlaces.get(view) ?? { place: current.place, moveTargets: current.moveTargets };
+  const appNext: HeaderState = {
     pinned: typeof raw.pinned === "boolean" ? raw.pinned : current.pinned,
     sideTabs: typeof raw.sideTabs === "boolean" ? raw.sideTabs : current.sideTabs,
     lit: Array.isArray(raw.lit) ? raw.lit.filter((id): id is string => typeof id === "string") : current.lit,
@@ -262,13 +292,21 @@ export function setHeaderState(value: unknown, view: string | null = null): void
             },
           ];
         })
-      : current.moveTargets,
+      : appBefore.moveTargets,
     terminalSwitch: typeof raw.terminalSwitch === "boolean" ? raw.terminalSwitch : current.terminalSwitch,
-    place: "place" in raw ? placeOf(raw.place) : current.place,
+    place: "place" in raw ? placeOf(raw.place) : appBefore.place,
     evacuate: "evacuate" in raw ? evacuateOf(raw.evacuate) : current.evacuate,
     version,
   };
-  if (JSON.stringify(next) === JSON.stringify(current)) return;
+  appPlaces.set(view, { place: appNext.place, moveTargets: appNext.moveTargets });
+  const { place: _place, ...unplaced } = appNext;
+  const shown = shownPlace(view, appNext);
+  const next: HeaderState = {
+    ...unplaced,
+    ...(shown.place ? { place: shown.place } : {}),
+    moveTargets: shown.moveTargets,
+  };
+  if (sameHeaderState(next, current)) return;
   // The App's own reply or push (version 1 and up) is what the next page load starts from.
   if (version > 0) saveLook(next);
   const pr = next.pullRequest;
@@ -347,4 +385,191 @@ export function headerBreadcrumb(chat: {
   const name = repo?.name ?? folder.split("/").pop() ?? "";
   const branch = chat.branch?.trim() || repo?.branch;
   return [name, branch].filter((part): part is string => Boolean(part && part !== "/"));
+}
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameStringRecord(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  if (a === b) return true;
+  let aCount = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key) || a[key] === undefined) continue;
+    aCount += 1;
+    if (b[key] !== a[key]) return false;
+  }
+  let bCount = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key) && b[key] !== undefined) bCount += 1;
+  }
+  return aCount === bCount;
+}
+
+function sameMoveTargets(a: readonly HeaderMoveTarget[], b: readonly HeaderMoveTarget[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === y) continue;
+    if (x.id !== y.id || x.label !== y.label || x.status !== y.status || x.kind !== y.kind || x.reason !== y.reason) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function samePullRequest(a: HeaderPullRequest | undefined, b: HeaderPullRequest | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.url !== b.url ||
+    a.number !== b.number ||
+    a.title !== b.title ||
+    a.headSha !== b.headSha ||
+    a.state !== b.state ||
+    a.review !== b.review ||
+    a.mergeable !== b.mergeable ||
+    a.checks.state !== b.checks.state ||
+    a.checks.passed !== b.checks.passed ||
+    a.checks.total !== b.checks.total ||
+    a.checks.failingOnBase !== b.checks.failingOnBase ||
+    a.checkList.length !== b.checkList.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.checkList.length; i += 1) {
+    const x = a.checkList[i]!;
+    const y = b.checkList[i]!;
+    if (x === y) continue;
+    if (x.name !== y.name || x.state !== y.state || x.url !== y.url || x.onBase !== y.onBase) return false;
+  }
+  return true;
+}
+
+function sameWorkspace(a: HeaderWorkspace | undefined, b: HeaderWorkspace | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.title === b.title && a.chats === b.chats;
+}
+
+function sameHeaderState(a: HeaderState, b: HeaderState): boolean {
+  if (a === b) return true;
+  return (
+    a.pinned === b.pinned &&
+    a.sideTabs === b.sideTabs &&
+    a.floatingChat === b.floatingChat &&
+    a.sessionInfo === b.sessionInfo &&
+    a.headerControls === b.headerControls &&
+    a.headerMotion === b.headerMotion &&
+    a.headerIcons === b.headerIcons &&
+    a.topRightLayout === b.topRightLayout &&
+    a.terminalSwitch === b.terminalSwitch &&
+    a.version === b.version &&
+    sameStringArray(a.lit, b.lit) &&
+    sameStringArray(a.moves, b.moves) &&
+    sameStringRecord(a.moveReasons, b.moveReasons) &&
+    sameMoveTargets(a.moveTargets, b.moveTargets) &&
+    sameWorkspace(a.workspace, b.workspace) &&
+    samePullRequest(a.pullRequest, b.pullRequest) &&
+    sameJsonValue(a.place, b.place) &&
+    sameJsonValue(a.evacuate, b.evacuate)
+  );
+}
+
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  if (value === null) return null;
+  const t = typeof value;
+  if (t !== "object" && t !== "bigint") return value;
+  let current = value;
+  const toJSON = (current as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === "function") current = toJSON.call(current, key);
+  if (typeof current === "object" && current !== null) {
+    if (current instanceof Number) return Number(current);
+    if (current instanceof String) return String(current);
+    if (current instanceof Boolean) return current.valueOf();
+  }
+  return current;
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
+    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
+  }
+  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
+  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
+  if (aNullish || bNullish) return aNullish && bNullish;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  const aIsArr = Array.isArray(a);
+  if (aIsArr !== Array.isArray(b)) return false;
+  if (aIsArr) {
+    const arrA = a as readonly unknown[];
+    const arrB = b as readonly unknown[];
+    if (arrA.length !== arrB.length) return false;
+    for (let i = 0; i < arrA.length; i += 1) {
+      const rawA = arrA[i];
+      const rawB = arrB[i];
+      if (rawA === rawB && (rawA === null || (typeof rawA !== "object" && typeof rawA !== "bigint"))) continue;
+      if (!sameNormalizedJsonValue(normalizeJsonValue(rawA, String(i)), normalizeJsonValue(rawB, String(i)), true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const key in objA) {
+    if (!Object.hasOwn(objA, key)) continue;
+    const rawA = objA[key];
+    const tA = typeof rawA;
+    if (rawA === null || tA === "string" || tA === "number" || tA === "boolean") {
+      aCount += 1;
+      if (!Object.hasOwn(objB, key)) return false;
+      const rawB = objB[key];
+      if (rawA === rawB) continue;
+      const vb = normalizeJsonValue(rawB, key);
+      if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(rawA, vb, false)) return false;
+      continue;
+    }
+    const va = normalizeJsonValue(rawA, key);
+    if (isOmittedJsonProp(va)) continue;
+    aCount += 1;
+    if (!Object.hasOwn(objB, key)) return false;
+    const vb = normalizeJsonValue(objB[key], key);
+    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
+  }
+  let bCount = 0;
+  for (const key in objB) {
+    if (!Object.hasOwn(objB, key)) continue;
+    const rawB = objB[key];
+    const tB = typeof rawB;
+    if (rawB === null || tB === "string" || tB === "number" || tB === "boolean") {
+      bCount += 1;
+    } else {
+      const vb = normalizeJsonValue(rawB, key);
+      if (typeof vb === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+      if (!isOmittedJsonProp(vb)) bCount += 1;
+    }
+  }
+  return aCount === bCount;
+}
+
+function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

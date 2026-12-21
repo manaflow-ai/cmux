@@ -61,6 +61,10 @@ import tomllib
 
 
 LIST = ".github/rust-workspaces.toml"
+# cargo-fuzz workspaces: cmux-tui/crates/<crate>/fuzz has a [workspace] of its own and builds only on nightly with
+# cargo-fuzz. .github/workflows/fuzz-pr.yml and fuzz-sanitizer-nightly.yml run every one (scripts/fuzz/fuzzctl.py
+# finds them), so a new fuzz dir needs no entry in LIST.
+FUZZ_ROOT = re.compile(r"^cmux-tui/crates/[^/]+/fuzz$")
 # A change to these plans every workspace.
 EVERYTHING = frozenset({
     LIST,
@@ -81,7 +85,7 @@ INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*(concat!\(\s*)?"([^"]+)"')
 AFFECTED_READS = re.compile(r"//\s*affected-reads:([^\n]*)")
 PARENT_LITERAL = re.compile(r'"((?:\.\./)+[^"\s{}*]+)"')
 MANIFEST_DIR = re.compile(
-    r'(?:env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)"([^"]+)"')
+    r'(?:env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*|concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*|\bmanifest_path\(\s*)"([^"]+)"')
 
 
 def git(repo: Path, *args: str) -> str:
@@ -116,13 +120,25 @@ class Tree:
         self.repo = repo
         tracked = [path for path in git(repo, "ls-files", "-z").split("\0") if path]
         self.sources = [path for path in tracked if path.endswith(".rs")]
-        self.tracked = set(tracked) | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
+        parents: set[str] = {"."} if tracked else set()
+        for path in tracked:
+            idx = path.rfind("/")
+            while idx != -1:
+                parent = path[:idx]
+                if parent in parents:
+                    break
+                parents.add(parent)
+                idx = parent.rfind("/")
+        self.tracked = set(tracked) | parents
+        self._sources_by_dir: dict[str, list[str]] | None = None
+        self._source_reads_cache: dict[tuple[str, str], tuple[str, ...]] = {}
         self.manifests: dict[str, dict] = {}
         unreadable = []
-        for path in git(repo, "ls-files", "-z", "--", "*Cargo.toml", "Cargo.toml").split("\0"):
-            if PurePosixPath(path).name == "Cargo.toml" and (repo / path).is_file():
+        for path in tracked:
+            if (path == "Cargo.toml" or path.endswith("/Cargo.toml")) and (repo / path).is_file():
                 try:
-                    self.manifests[str(PurePosixPath(path).parent)] = tomllib.loads((repo / path).read_text(encoding="utf-8"))
+                    parent = path[:-11] if len(path) > 10 else "."
+                    self.manifests[parent] = tomllib.loads((repo / path).read_text(encoding="utf-8"))
                 except tomllib.TOMLDecodeError as error:
                     unreadable.append(BadManifest(path, error))
         if unreadable:
@@ -224,7 +240,8 @@ class Tree:
                     queue.append((dependency, ("dependencies", "build-dependencies")))
         return seen
 
-    def read_paths(self, directories: set[str], built_only: set[str] = frozenset()) -> set[str]:
+    def read_paths(self, directories: set[str], built_only: set[str] = frozenset(),
+                   inner: set[str] = frozenset()) -> set[str]:
         """Repository paths outside `directories`' own trees that their Rust sources read by literal path. A file
         inside a nested workspace below one of them is outside its own tree, so it counts (cmux#41767 review F2:
         `include_str!("../tool/data.txt")` in solo read a file of the nested solo/tool workspace).
@@ -233,33 +250,75 @@ class Tree:
         counts: their tests/, benches/ and examples/ are built by their own workspace's `cargo test`, never by this
         one's. cmux-action-catalog's tests join CARGO_MANIFEST_DIR with "../../.." (the repository root), which
         read as a read of the whole tree and planned five workspaces that use it on every change."""
+        if self._sources_by_dir is None:
+            by_dir: dict[str, list[str]] = {".": list(self.sources)}
+            for source in self.sources:
+                idx = source.rfind("/")
+                while idx != -1:
+                    parent = source[:idx]
+                    by_dir.setdefault(parent, []).append(source)
+                    idx = parent.rfind("/")
+            self._sources_by_dir = by_dir
         found = set()
         for directory in directories:
-            for source in self.sources:
-                if not self.owns(directory, source) or not (self.repo / source).is_file():
+            candidates = self._sources_by_dir.get(directory)
+            if not candidates:
+                continue
+            inner_below = [other for other in inner if other != directory and under(other, directory)] if inner else ()
+            is_built_only = directory in built_only
+            prefix_len = 0 if directory == "." else len(directory) + 1
+            for source in candidates:
+                if not self.owns(directory, source):
                     continue
-                if directory in built_only and PurePosixPath(source).relative_to(directory).parts[0] in (
-                        "tests", "benches", "examples"):
+                # `inner`: the package directories below this one (a workspace root that is a package too, as
+                # cmux-next-ios/rust is): their sources are theirs, not this package's.
+                if inner_below and any(under(source, other) for other in inner_below):
                     continue
-                text = (self.repo / source).read_text(encoding="utf-8", errors="replace")
-                # A concat! prefix may stop inside a file name: watch its directory.
-                read = [(PurePosixPath(source).parent, literal if not prefix or literal.endswith("/")
-                         else str(PurePosixPath(literal).parent)) for prefix, literal in INCLUDE.findall(text)]
-                joined = MANIFEST_DIR.findall(text)
-                read += [(PurePosixPath(directory), literal) for literal in joined]
-                paths = {os.path.normpath(str(base / literal.lstrip("/"))) for base, literal in read}
-                # A CARGO_MANIFEST_DIR join is read from the package above; read again from the source's own
-                # directories, its "../../.." named whole trees (cmux-tui, cmux-next-ios) no file reads, so every
-                # change under them planned the workspace on a landing head.
-                for literal in set(PARENT_LITERAL.findall(text)) - set(joined):
-                    for base in (PurePosixPath(source).parent, *PurePosixPath(source).parent.parents):
-                        path = os.path.normpath(str(base / literal))
-                        if path in self.tracked:
-                            paths.add(path)
-                if "." in paths:
-                    paths = (paths - {"."}) | set(self.root_reads(text))
-                for path in paths:
-                    if not path.startswith("..") and not any(self.owns(d, path) for d in directories):
+                if is_built_only:
+                    rel = source[prefix_len:]
+                    first = rel.split("/", 1)[0]
+                    if first in ("tests", "benches", "examples"):
+                        continue
+                cache_key = (directory, source)
+                cached = self._source_reads_cache.get(cache_key)
+                if cached is None:
+                    full = self.repo / source
+                    if not full.is_file():
+                        cached = ()
+                    else:
+                        raw = full.read_bytes()
+                        has_inc = b"include_" in raw
+                        has_md = b"CARGO_MANIFEST_DIR" in raw or b"manifest_path(" in raw
+                        has_par = b"../" in raw
+                        if not (has_inc or has_md or has_par):
+                            cached = ()
+                        else:
+                            text = raw.decode("utf-8", errors="replace")
+                            source_parent = PurePosixPath(source).parent
+                            # A concat! prefix may stop inside a file name: watch its directory.
+                            read = [(source_parent, literal if not prefix or literal.endswith("/")
+                                     else str(PurePosixPath(literal).parent))
+                                    for prefix, literal in (INCLUDE.findall(text) if has_inc else ())]
+                            joined = MANIFEST_DIR.findall(text) if has_md else []
+                            if joined:
+                                dir_path = PurePosixPath(directory)
+                                read += [(dir_path, literal) for literal in joined]
+                            paths = {os.path.normpath(str(base / literal.lstrip("/"))) for base, literal in read}
+                            # A CARGO_MANIFEST_DIR join is read from the package above; read again from the source's own
+                            # directories, its "../../.." named whole trees (cmux-tui, cmux-next-ios) no file reads, so every
+                            # change under them planned the workspace on a landing head.
+                            if has_par:
+                                for literal in set(PARENT_LITERAL.findall(text)) - set(joined):
+                                    for base in (source_parent, *source_parent.parents):
+                                        path = os.path.normpath(str(base / literal))
+                                        if path in self.tracked:
+                                            paths.add(path)
+                            if "." in paths:
+                                paths = (paths - {"."}) | set(self.root_reads(text))
+                            cached = tuple(path for path in paths if not path.startswith(".."))
+                    self._source_reads_cache[cache_key] = cached
+                for path in cached:
+                    if not any(self.owns(d, path) for d in directories):
                         found.add(path)
         return found
 
@@ -286,6 +345,32 @@ class Tree:
             self._roots = self.roots()
         return not any(root != directory and under(root, directory) and under(path, root) for root in self._roots)
 
+    def readers(self, root: str, paths: list[str]) -> list[str] | None:
+        """The packages of the workspace at `root` a reads-only change can fail: each member whose own sources read
+        a changed path from outside its tree, and every member that depends on one of those (any dependency kind,
+        through other members). Their names, sorted, for `cargo ... -p`; None (the whole workspace) when a selected
+        package has no name, or when every member is selected anyway."""
+        members = self.members(root)
+        hit = {d for d in members
+               if any(under(path, read) for path in paths for read in self.read_paths({d}, inner=members))}
+        if not hit:
+            return None
+        users: dict[str, set[str]] = {d: set() for d in members}
+        for member in members:
+            for dependency in self.path_dependencies(member, DEPENDENCY_TABLES):
+                if dependency in users:
+                    users[dependency].add(member)
+        selected, queue = set(hit), list(hit)
+        while queue:
+            for user in users[queue.pop()]:
+                if user not in selected:
+                    selected.add(user)
+                    queue.append(user)
+        names = [self.manifests.get(d, {}).get("package", {}).get("name") for d in selected]
+        if selected == members or not all(isinstance(name, str) and name for name in names):
+            return None
+        return sorted(names)
+
     def uses_package(self, directories: set[str], name: str) -> bool:
         return any(self.manifests.get(d, {}).get("package", {}).get("name") == name for d in directories)
 
@@ -303,7 +388,7 @@ def check(repo: Path) -> list[str]:
     for root in sorted({r for r in listed if listed.count(r) > 1}):
         problems.append(f"{root} is listed more than once")
     actual = tree.roots()
-    for root in sorted(actual - set(listed)):
+    for root in sorted(r for r in actual - set(listed) if not FUZZ_ROOT.match(r)):
         problems.append(f"{root} is a Cargo workspace with no entry in {LIST}: add one with run = true, "
                         "covered_by = \"<workflow>\" or skip = \"<why>\"")
     for entry in entries:
@@ -338,11 +423,23 @@ def under(path: str, directory: str) -> bool:
     return directory == "." or path == directory or path.startswith(directory + "/")
 
 
-def plan(repo: Path, base: str, own_only: bool = False, reads_only: bool = False) -> list[dict]:
-    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only)
+def plan(
+    repo: Path,
+    base: str,
+    own_only: bool = False,
+    reads_only: bool = False,
+    only_root: str | None = None,
+) -> list[dict]:
+    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only, only_root=only_root)
 
 
-def plan_paths(repo: Path, paths: list[str] | None, own_only: bool = False, reads_only: bool = False) -> list[dict]:
+def plan_paths(
+    repo: Path,
+    paths: list[str] | None,
+    own_only: bool = False,
+    reads_only: bool = False,
+    only_root: str | None = None,
+) -> list[dict]:
     """The `run = true` workspaces these changed paths reach (None: every one). scripts/ci/affected_tests.py
     plans the same workspaces for a change, so `cmux-ci test --affected` runs what this workflow would.
     OWN_ONLY: a workspace counts only when a path is its own (its packages, what they read, its `inputs`), not a
@@ -357,33 +454,41 @@ def plan_paths(repo: Path, paths: list[str] | None, own_only: bool = False, read
         if entry.get("run") is not True:
             continue
         root = entry["root"]
+        if only_root and root != only_root:
+            continue
         reach = tree.reach(root)
         if paths is not None:
             own = tree.members(root) | {root}
             if reads_only:
                 if not any(under(path, read) for path in paths for read in tree.read_paths(own)):
                     continue
-                jobs.append(job(tree, entry, reach))
+                # Only the packages that read the change and the members that use them: a data file one test
+                # reads ran clippy and every test of the whole workspace (CMUX-1165; Leo: "Yes, we can go deeper
+                # into tests and such"). The push and the post-merge batch plan without --reads-only: the whole
+                # workspace there.
+                jobs.append(job(tree, entry, reach, tree.readers(root, paths)))
                 continue
             scope = own if own_only else reach
             # A dependency outside the workspace may inherit from its own workspace's manifest.
             watched = scope | {f"{above}/Cargo.toml" for above in map(tree.workspace_above, scope) if above}
             # Files named explicitly (read by literal path, or listed as inputs) count wherever they are, inside a
             # nested workspace too: no workspace boundary stops a file a source reads (cmux#41767 review F2).
-            explicit = tree.read_paths(scope, built_only=scope - own) \
-                | set(entry.get("inputs", []))
             if not any(tree.owns(directory, path) for path in paths for directory in watched) \
-                    and not any(under(path, named) for path in paths for named in explicit):
-                continue
+                    and not any(under(path, named) for path in paths for named in entry.get("inputs", [])):
+                read_set = tree.read_paths(scope, built_only=scope - own)
+                if not any(under(path, named) for path in paths for named in read_set):
+                    continue
         jobs.append(job(tree, entry, reach))
     return jobs
 
 
-def job(tree: Tree, entry: dict, reach: set[str]) -> dict:
+def job(tree: Tree, entry: dict, reach: set[str], packages: list[str] | None = None) -> dict:
+    """One matrix entry. `packages`: the packages `run --packages` checks, space-separated; empty, the workspace."""
     return {
         "root": entry["root"],
         "ghostty": tree.uses_package(reach, "ghostty-vt-sys"),
         "apt": " ".join(entry.get("apt", [])),
+        "packages": " ".join(packages or []),
     }
 
 
@@ -618,14 +723,22 @@ def cargo_jobs(cores: int, cgroup_bytes: int | None, available_bytes: int | None
     return max(1, min(cores, min(budgets) // (GIB_PER_JOB * GIB)))
 
 
-def test_commands(locked: list[str], args: list[str], *, nextest: bool, doctests: bool) -> list[tuple[str, list[str]]]:
-    """The test commands of a workspace: nextest runs its test binaries side by side (cargo test runs them one at
-    a time), and `cargo test --doc` the doctests nextest skips, when it has a library to hold any."""
+def selection(packages: list[str]) -> list[str]:
+    """cargo's package selection: `-p NAME` for each named package, else the whole workspace."""
+    return [arg for name in packages for arg in ("-p", name)] or ["--workspace"]
+
+
+def test_commands(locked: list[str], args: list[str], *, nextest: bool, doctests: bool,
+                  packages: list[str] = ()) -> list[tuple[str, list[str]]]:
+    """The test commands of a workspace (or of `packages` in it): nextest runs its test binaries side by side (cargo
+    test runs them one at a time), and `cargo test --doc` the doctests nextest skips, when it has a library to hold
+    any."""
+    chosen = selection(list(packages))
     if not nextest:
-        return [("test", ["cargo", "test", *locked, "--workspace", *args])]
-    commands = [("test", ["cargo", "nextest", "run", *locked, "--workspace", "--no-tests=pass", *args])]
+        return [("test", ["cargo", "test", *locked, *chosen, *args])]
+    commands = [("test", ["cargo", "nextest", "run", *locked, *chosen, "--no-tests=pass", *args])]
     if doctests:
-        commands.append(("doctest", ["cargo", "test", *locked, "--workspace", "--doc", *args]))
+        commands.append(("doctest", ["cargo", "test", *locked, *chosen, "--doc", *args]))
     return commands
 
 
@@ -638,9 +751,9 @@ def has_nextest() -> bool:
         return False
 
 
-def has_lib(cwd: Path, locked: list[str]) -> bool:
-    """True unless cargo metadata says no workspace package has a library: `cargo test --doc` refuses a workspace
-    with none ("no library targets found"). An unreadable answer runs the doctests."""
+def has_lib(cwd: Path, locked: list[str], chosen: list[str] = ()) -> bool:
+    """True unless cargo metadata says no workspace package (of `chosen`, when named) has a library: `cargo test
+    --doc` refuses a selection with none ("no library targets found"). An unreadable answer runs the doctests."""
     try:
         out = subprocess.run(["cargo", "metadata", *locked, "--no-deps", "--format-version", "1"], cwd=cwd,
                              capture_output=True, text=True, timeout=300)
@@ -650,19 +763,26 @@ def has_lib(cwd: Path, locked: list[str]) -> bool:
     if packages is None:
         return True
     lib_kinds = {"lib", "rlib", "dylib", "proc-macro"}
-    return any(lib_kinds & set(t.get("kind", [])) for pkg in packages for t in pkg.get("targets", []))
+    named = set(chosen)
+    return any(lib_kinds & set(t.get("kind", [])) for pkg in packages if not named or pkg.get("name") in named
+               for t in pkg.get("targets", []))
 
 
-def run(repo: Path, root: str) -> int:
+def run(repo: Path, root: str, packages: list[str] = ()) -> int:
     entry = next((entry for entry in load_list(repo) if entry.get("root") == root and entry.get("run") is True), None)
     if entry is None:
         print(f"::error title=rust-workspaces::{root} has no run = true entry in {LIST}")
         return 2
     locked = ["--locked"] if git(repo, "ls-files", "--", f"{root}/Cargo.lock").strip() else []
     args = list(entry.get("args", []))
+    packages = list(packages)
+    if packages:
+        print(f"{root}: only {', '.join(packages)} (the packages that read the change and the members using them)",
+              flush=True)
     commands = [
-        ("clippy", ["cargo", "clippy", *locked, "--workspace", "--all-targets", *args, "--", "-D", "warnings"]),
-        *test_commands(locked, args, nextest=has_nextest(), doctests=has_lib(repo / root, locked)),
+        ("clippy", ["cargo", "clippy", *locked, *selection(packages), "--all-targets", *args, "--", "-D", "warnings"]),
+        *test_commands(locked, args, nextest=has_nextest(), doctests=has_lib(repo / root, locked, packages),
+                       packages=packages),
     ]
     red = []
     # Tests that bind Unix sockets under TMPDIR need a path shorter than SUN_LEN.
@@ -718,6 +838,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="plan: a workspace only for a change to its own paths, not a path dependency's")
     parser.add_argument("--reads-only", action="store_true",
                         help="plan: a workspace only for a change to a file its own packages read from elsewhere")
+    parser.add_argument("--packages", default="",
+                        help="run: only these packages (space-separated, plan's `packages`); empty: the workspace")
     args = parser.parse_args(argv)
     repo = (args.repo or Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())).resolve()
     try:
@@ -739,11 +861,11 @@ def dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, repo: Pa
             print(f"rust-workspaces: {LIST} lists every Cargo workspace")
         return 1 if problems else 0
     if args.command == "plan":
-        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only)))
+        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only, only_root=args.root)))
         return 0
     if not args.root:
         parser.error("run needs a workspace root")
-    return run(repo, args.root)
+    return run(repo, args.root, args.packages.split())
 
 
 if __name__ == "__main__":

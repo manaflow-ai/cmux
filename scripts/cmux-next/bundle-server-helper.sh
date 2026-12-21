@@ -5,6 +5,7 @@
 #   Contents/Library/LaunchDaemons/com.cmux.server.helper.plist
 #   Contents/Library/LaunchAgents/com.cmux.server.plist     the server (`cmux host run`)
 #   Contents/Library/LaunchAgents/com.cmux.launch-preread.plist  the login-time pre-read (stamp_preread)
+#   Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist  starting cmux from a phone (stamp_standby)
 #
 # Two modes:
 #   bundle-server-helper.sh                 Xcode phase "Bundle server helper": compiles the
@@ -75,6 +76,7 @@ stamp() {
   stamp_helper "$contents" "$bundle_id" "$drop"
   stamp_agent "$contents" "$bundle_id" "$drop"
   stamp_preread "$contents" "$bundle_id"
+  stamp_standby "$contents" "$bundle_id"
 }
 
 # Starts a plist at $1.tmp with Label $2, BundleProgram $3 (relative to the app
@@ -183,6 +185,42 @@ stamp_preread() {
   echo "bundle-server-helper: $label"
 }
 
+# Starting cmux from a phone (mobile.startFromPhone, off by default; cmux-next-ios PROTOCOL.md and
+# SECURITY.md "Starting cmux from a phone"): Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist
+# runs the bundled Contents/Resources/bin/cmux-mobile-host as `standby --bundle-id <bundle id>` at load
+# (login, once the app registered it: MobileStandbyAgent, only while the setting applies) and after a
+# failure. The helper holds only the standby key in
+# ~/Library/Application Support/cmux-mobile-standby/<bundle id>; it keeps this Mac listed for paired
+# phones while the app is not open and starts the app hidden (open -g -j) for a paired phone's signed
+# request. Its folder empty (the setting off), it holds no socket. Background, so it never competes
+# with the person's work. Label `<bundle id>.mobile-standby`: each build has its own, and every
+# channel carries it when hostd is bundled (it is opt-in). No StandardOutPath: the helper logs to the
+# system log and records each wake in its folder.
+stamp_standby() {
+  local contents="$1" bundle_id="$2" program="Contents/Resources/bin/cmux-mobile-host" plist label
+  plist="$contents/Library/LaunchAgents/com.cmux.mobile-standby.plist"
+  if [[ ! -f "${contents%/Contents}/$program" ]]; then
+    rm -f "$plist"
+    rmdir "$contents/Library/LaunchAgents" 2>/dev/null || true
+    echo "bundle-server-helper: no mobile standby helper in $bundle_id"
+    return 0
+  fi
+  label="$bundle_id.mobile-standby"
+  mkdir -p "$(dirname "$plist")"
+  plist_begin "$plist" "$label" "$program" "$bundle_id"
+  plutil -insert ProgramArguments -string "$program" -append "$plist.tmp"
+  plutil -insert ProgramArguments -string standby -append "$plist.tmp"
+  plutil -insert ProgramArguments -string --bundle-id -append "$plist.tmp"
+  plutil -insert ProgramArguments -string "$bundle_id" -append "$plist.tmp"
+  plutil -insert RunAtLoad -bool YES "$plist.tmp"
+  plutil -insert KeepAlive -dictionary "$plist.tmp"
+  plutil -insert KeepAlive.SuccessfulExit -bool NO "$plist.tmp"
+  plutil -insert ThrottleInterval -integer 10 "$plist.tmp"
+  plutil -insert ProcessType -string Background "$plist.tmp"
+  plist_commit "$plist"
+  echo "bundle-server-helper: $label"
+}
+
 if [[ "${1:-}" == "--stamp" ]]; then
   stamp "${2:?usage: bundle-server-helper.sh --stamp <app>}"
   exit 0
@@ -193,7 +231,26 @@ helper="$app/Contents/Resources/libexec/cmux-server-helper"
 
 root="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 sources="$root/Packages/macOS/CmuxNext/Sources"
-work="${TARGET_TEMP_DIR:-$(mktemp -d)}/server-helper"
+sha256_stdin() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    sha256sum | awk '{print $1}'
+  fi
+}
+
+hash_file() {
+  sha256_stdin < "$1"
+}
+
+if [[ -n "${TARGET_TEMP_DIR:-}" ]]; then
+  work="$TARGET_TEMP_DIR/server-helper"
+else
+  tmp_work_root="$(mktemp -d)"
+  trap 'rm -rf "$tmp_work_root"' EXIT
+  work="$tmp_work_root/server-helper"
+fi
+mkdir -p "$work"
 min_macos="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 optimize="-O"
 [[ "${CONFIGURATION:-Debug}" == "Debug" ]] && optimize="-Onone"
@@ -207,37 +264,67 @@ swift_flags=(
 )
 
 archs="${ARCHS:-$(uname -m)}"
-slices=()
-for arch in $archs; do
-  out="$work/$arch"
-  rm -rf "$out"
-  mkdir -p "$out"
-  target="$arch-apple-macos$min_macos"
-  xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
-    -module-name CmuxNextCompat -emit-module -emit-module-path "$out/CmuxNextCompat.swiftmodule" \
-    -emit-library -static -o "$out/libCmuxNextCompat.a" \
-    "$sources"/CmuxNextCompat/Mutex.swift
-  xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
-    -I "$out" \
-    -module-name CmuxNextServerHelper -emit-module -emit-module-path "$out/CmuxNextServerHelper.swiftmodule" \
-    -emit-library -static -o "$out/libCmuxNextServerHelper.a" \
-    "$sources"/CmuxNextServerHelper/*.swift
-  xcrun swiftc "${swift_flags[@]}" -target "$target" -module-name cmux_server_helper \
-    -I "$out" -L "$out" -lCmuxNextServerHelper -lCmuxNextCompat \
-    -o "$out/cmux-server-helper" "$sources/CmuxNextServerHelperDaemon/main.swift"
-  slices+=("$out/cmux-server-helper")
-done
-
-mkdir -p "$(dirname "$helper")"
-rm -f "$helper"
-if [[ "${#slices[@]}" -eq 1 ]]; then
-  cp "${slices[0]}" "$helper"
-else
-  lipo -create -output "$helper" "${slices[@]}"
+build_key="$(
+  {
+    printf 'v1\narchs=%s\nmin=%s\nopt=%s\nscript=%s\n' \
+      "$archs" "$min_macos" "$optimize" "$(hash_file "${BASH_SOURCE[0]}")"
+    xcrun swiftc --version 2>&1 || true
+    xcrun --sdk macosx --show-sdk-version 2>/dev/null || true
+    printf 'compat=%s\n' "$(hash_file "$sources/CmuxNextCompat/Mutex.swift")"
+    while IFS= read -r f; do
+      [[ -n "$f" ]] || continue
+      printf 'helper=%s:%s\n' "$(basename "$f")" "$(hash_file "$f")"
+    done < <(for f in "$sources"/CmuxNextServerHelper/*.swift; do printf '%s\n' "$f"; done | LC_ALL=C sort)
+    printf 'daemon=%s\n' "$(hash_file "$sources/CmuxNextServerHelperDaemon/main.swift")"
+  } | sha256_stdin
+)"
+cached_bin="$work/cmux-server-helper-$build_key"
+if [[ ! -f "$cached_bin" ]]; then
+  rm -f "$work"/cmux-server-helper-*
+  slices=()
+  for arch in $archs; do
+    out="$work/$arch"
+    rm -rf "$out"
+    mkdir -p "$out"
+    target="$arch-apple-macos$min_macos"
+    xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
+      -module-name CmuxNextCompat -emit-module -emit-module-path "$out/CmuxNextCompat.swiftmodule" \
+      -emit-library -static -o "$out/libCmuxNextCompat.a" \
+      "$sources"/CmuxNextCompat/Mutex.swift
+    xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
+      -I "$out" \
+      -module-name CmuxNextServerHelper -emit-module -emit-module-path "$out/CmuxNextServerHelper.swiftmodule" \
+      -emit-library -static -o "$out/libCmuxNextServerHelper.a" \
+      "$sources"/CmuxNextServerHelper/*.swift
+    xcrun swiftc "${swift_flags[@]}" -target "$target" -module-name cmux_server_helper \
+      -I "$out" -L "$out" -lCmuxNextServerHelper -lCmuxNextCompat \
+      -o "$out/cmux-server-helper" "$sources/CmuxNextServerHelperDaemon/main.swift"
+    slices+=("$out/cmux-server-helper")
+  done
+  staged_bin="$cached_bin.tmp.$$"
+  if [[ "${#slices[@]}" -eq 1 ]]; then
+    cp "${slices[0]}" "$staged_bin"
+  else
+    lipo -create -output "$staged_bin" "${slices[@]}"
+  fi
+  chmod 0755 "$staged_bin"
+  mv -f "$staged_bin" "$cached_bin"
 fi
-chmod 0755 "$helper"
 
-if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
-  codesign --force --options runtime --identifier cmux-server-helper --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helper" >/dev/null
+bundle_key="$(
+  printf 'v1\nbin=%s\nhelper=%s\nsign_allowed=%s\nsign_id=%s\n' \
+    "$build_key" "$helper" "${CODE_SIGNING_ALLOWED:-YES}" "${EXPANDED_CODE_SIGN_IDENTITY:-}" | sha256_stdin
+)"
+bundle_stamp="$work/bundle-helper.stamp"
+if [[ ! -x "$helper" || ! -f "$bundle_stamp" || "$(cat "$bundle_stamp" 2>/dev/null || true)" != "$bundle_key" ]]; then
+  rm -f "$bundle_stamp"
+  mkdir -p "$(dirname "$helper")"
+  rm -f "$helper"
+  cp "$cached_bin" "$helper"
+  chmod 0755 "$helper"
+  if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --identifier cmux-server-helper --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helper" >/dev/null
+  fi
+  printf '%s\n' "$bundle_key" > "$bundle_stamp.tmp.$$" && mv -f "$bundle_stamp.tmp.$$" "$bundle_stamp"
 fi
 stamp "$app" build

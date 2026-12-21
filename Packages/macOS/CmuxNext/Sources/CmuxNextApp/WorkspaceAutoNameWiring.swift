@@ -1,8 +1,9 @@
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextTabs
-import CmuxNextWorkspaceNaming
+public import CmuxNextWorkspaceNaming
 
 /// The app's sources for workspace auto-naming (hq#1957, CmuxNextWorkspaceNaming).
 @MainActor
@@ -16,7 +17,7 @@ struct WorkspaceAutoNameWiring {
     var reader: WorkspaceAutoNameReader {
         let known: @MainActor (AppServices) -> Bool? = { [workspace] s in workspace.map { s.windows.isIncognito(workspace: $0) } }
         return WorkspaceAutoNameReader(
-            enabled: { [weak services] in services?.settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true },
+            enabled: { [weak services] in services?.settings?.loaded(\.sidebarSections.autoNamesWorkspaces) ?? true }, // this value only: a row label is one of many
             isNewTabPage: { [weak services] tab in services.map { RestoredNewTabPages.shows(tab, in: $0.agentTabs) } ?? false },
             livePage: { [weak services] tab in services?.cache.existingBrowser(tab.id).map { ($0.tab.state.title, $0.tab.state.url) } },
             incognitoTitle: { [weak services] tab in services.flatMap { s -> String?? in known(s) ?? s.cache.browserTabs.isIncognitoTab(tab.id) ? .some(s.cache.incognitoDisplay(tab).title) : nil } },
@@ -25,44 +26,26 @@ struct WorkspaceAutoNameWiring {
             allowsLegacyDefaults: { [weak services] workspace in
                 services?.machines.daemon(holding: workspace).map { !$0.supports(DaemonCapability.workspaceNameSource.rawValue) } ?? true
             },
-            homeShellTitle: { [weak services] in services?.machines.daemon(holding: $0).flatMap { MachineRegistry.homeNamesAccount($0.machineID) ? Strings.untitledTerminal : nil } }, onThisMac: { [weak services] in services?.machines.daemon(holding: $0)?.machineID == MachineRegistry.localID }, cloudStarts: services.cloudStartTitles, shown: { [weak services] tab in services.flatMap { CloudFrontedChats.shown(by: tab, services: $0) } })
+            homeShellTitle: { [weak services] in services?.machines.daemon(holding: $0).flatMap { MachineRegistry.homeNamesAccount($0.machineID) ? Strings.untitledTerminal : nil } }, onThisMac: { [weak services] in services?.machines.daemon(holding: $0)?.machineID == MachineRegistry.localID })
     }
 
-    /// Variant B's focused-chat naming (`WorkspaceAutoNamer`) on every daemon that
-    /// serves the name-source capability, once settings load.
+    /// Variant B's focused-chat naming (`WorkspaceAutoNamer`) and each row's published label
+    /// (`WorkspaceLabelPublisher`) on every daemon that serves them, once settings load.
     func start(settings: SettingsController) {
-        let namer = WorkspaceAutoNamer(
-            names: reader, workspaces: { [weak services] in
-                guard let services else { return [] }
-                return services.machines.daemons.flatMap { daemon in
-                    let identity = daemon.identity
-                    let supportsNameSource = daemon.supports(DaemonCapability.workspaceNameSource.rawValue)
-                    // The list only: a workspace's name state is read by its own observation.
-                    return daemon.store.workspaces.map { workspace in
-                        WorkspaceAutoNamer.Shown(machineID: daemon.machineID, workspace: workspace,
-                                                 supportsNameSource: supportsNameSource,
-                                                 daemonGeneration: identity?.generation)
-                    }
-                }
-            },
-            selection: { [weak services] workspace, pane in
-                guard let services, let window = services.windows.registry.value.owner(of: workspace.id) else { return nil }
-                return services.windows.controller(for: window)?.state.selection.selection(in: pane.id)
-            },
-            rename: { [weak services] target, name, maySend, onFailure in
-                guard let services, target.supportsNameSource, let key = target.workspace.key,
-                      let daemon = services.machines.daemon(machine: target.machineID),
-                      daemon.supports(DaemonCapability.workspaceNameSource.rawValue) else { return false }
-                daemon.send("auto-rename workspace", onFailure: { _ in onFailure() }) { connection in
-                    guard await maySend() else { return }
-                    _ = try await connection.renameWorkspace(key, to: name, source: .auto,
-                                                              expectedNameRevision: target.nameRevision)
-                }
-                return true
-            })
-        Task { [weak settings] in
-            await settings?.waitForLoad(atLeast: 1)
-            await namer.run()
+        let daemons: @MainActor () -> [any WorkspaceNamingDaemon] = { [weak services] in services?.machines.daemons ?? [] }
+        let namer = WorkspaceAutoNamer(names: reader, daemons: daemons) { [weak services] workspace, pane in
+            guard let services, let window = services.windows.registry.owner(ofWorkspace: workspace.id) else { return nil } // its own cell, not the whole registry
+            return services.windows.controller(for: window)?.state.selection.selection(in: pane.id)
+        }
+        // Each row's shown name, published so the iPhone names every workspace as this sidebar does (`workspace-label-v1`).
+        let labels = WorkspaceLabelPublisher(daemons: daemons) { [weak services] in services?.shownWorkspaceName($0) ?? $0.displayName }
+        for run in [namer.run, labels.run] {
+            Task { [weak settings] in
+                await settings?.waitForLoad(atLeast: 1)
+                await run()
+            }
         }
     }
 }
+
+extension DaemonService: WorkspaceNamingDaemon {}

@@ -6,15 +6,42 @@
 //! its view; the log keeps each user message's `<conversation>#<seq>`.
 
 use cmux_chief::rules::message_text;
-use cmux_conversation::{Message, Op, PartRef, ReactionKind, Tapback};
+use cmux_conversation::{Message, Op, PartRef, ReactionKind, Summary, Tapback};
 
 use super::Brain;
-use super::transcript::{TRANSCRIPT_MAX, who};
+use super::transcript::{TRANSCRIPT_MAX, message_who};
 use crate::chief_settings::ReplyThreads;
 use crate::state::OutboxEntry;
 
 /// The most characters of a replied-to message its note keeps.
 const REPLY_PARENT_CHARS: usize = 2000;
+/// The most characters of a replied-to message prepended inline on a user's reply.
+const REPLY_INLINE_CHARS: usize = 500;
+
+/// Outcome of looking up the parent message that `message.reply_to` points at.
+pub(super) enum ReplyParentLookup {
+    /// Boxed: a whole `Message` beside two empty variants (clippy large_enum_variant).
+    Found(Box<Message>),
+    NotFound,
+    Unavailable,
+}
+
+/// Cleans untrusted text for the inline `[replying to ...]` header: replaces
+/// control characters (including newlines) with spaces, strips `[` and `]` so
+/// user content cannot close the header, collapses whitespace, and truncates.
+fn clean_reply_inline(text: &str, max_chars: usize) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !matches!(c, '[' | ']'))
+        .collect();
+    let single = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = single.chars().take(max_chars).collect();
+    if single.chars().count() > max_chars {
+        out.push('…');
+    }
+    out
+}
 
 /// The reactions `react` takes: the six tapbacks, and `ack` (a like).
 pub const REACTIONS: [&str; 7] = [
@@ -117,20 +144,139 @@ fn aside(message: &Message) -> bool {
 }
 
 impl Brain {
+    /// The parent is still waiting for its own restricted turn. An
+    /// owner reply can reach the running turn first. Preserve the
+    /// reference without copying the parent into the prompt or log.
+    fn waiting_parent(&self, conversation: &str, id: &str) -> bool {
+        // While settling there is no active turn. A parent whose
+        // steer receipt is pending can still be refused and requeued.
+        self.unread_inputs().any(|q| {
+            q.conversation.as_deref().or(self.state.conversation.as_deref()) == Some(conversation)
+                && matches!(&q.source, super::Source::Message { id: other, requires_approval: true, .. } if other == id)
+        })
+    }
+
+    pub(super) fn remember_thread(&mut self, chat: Option<&str>, parent: &str, root: &str) {
+        let len = if chat.is_some() {
+            self.state.side_threads.len()
+        } else {
+            self.state.message_roots.len()
+        };
+        let mut queued = std::collections::HashSet::new();
+        if len >= crate::state::MESSAGE_ROOTS_KEPT {
+            queued.extend(self.unread_inputs().filter_map(|q| match &q.source {
+                super::Source::Message { id, .. } if q.conversation.is_some() == chat.is_some() => {
+                    Some(id.clone())
+                }
+                _ => None,
+            }));
+        }
+        self.state.record_thread(chat, parent, root, queued);
+    }
+
     /// Records a message of the Chief conversation as it is handled: the
-    /// newest seq, and for a user message its seq and, when it is itself a
-    /// thread reply, its root (saved, so a later report still finds it).
+    /// newest seq, its thread root (when it is itself a thread reply, saved
+    /// so a later report or reply still finds it), and for a user message its
+    /// seq.
     pub(super) fn note_main_message(&mut self, message: &Message) {
         let own = message.author == self.settings.membership.participant;
         if !(own && aside(message)) {
             self.newest_seq = self.newest_seq.max(message.seq);
         }
+        // The owner sets thread_root for nested replies. A quote
+        // without a thread_root remains its own root.
+        if let Some(root) = &message.thread_root {
+            self.remember_thread(None, &message.id, root);
+        }
         if own {
             return;
         }
         self.message_seqs.insert(message.id.clone(), message.seq);
-        if let Some(root) = &message.thread_root {
-            self.state.note_root(&message.id, root);
+    }
+
+    /// Looks up the parent message that `message.reply_to` points at, checking
+    /// `known` first (for side conversations already read in full) and falling
+    /// back to the daemon's recent history.
+    pub(super) fn reply_parent_message(
+        &mut self,
+        conversation: &str,
+        message: &Message,
+        known: Option<&[Message]>,
+    ) -> ReplyParentLookup {
+        let Some(parent) = message.reply_to.as_ref() else {
+            return ReplyParentLookup::Unavailable;
+        };
+        if let Some(found) = known.and_then(|ms| ms.iter().find(|m| m.id == parent.message_id)) {
+            return ReplyParentLookup::Found(Box::new(found.clone()));
+        }
+        let Some(daemon) = self.daemon.as_mut() else {
+            return ReplyParentLookup::Unavailable;
+        };
+        match daemon.history(conversation, message.seq, TRANSCRIPT_MAX) {
+            Ok(older) => match older.into_iter().find(|m| m.id == parent.message_id) {
+                Some(found) => ReplyParentLookup::Found(Box::new(found)),
+                None => ReplyParentLookup::NotFound,
+            },
+            Err(e) => {
+                (self.log)(&format!(
+                    "reading the message #{} replies to failed: {e}",
+                    message.seq
+                ));
+                ReplyParentLookup::Unavailable
+            }
+        }
+    }
+
+    /// Prepends an inline reply-context line to `text` when `message` replies
+    /// to an earlier message, so the turn's user message always names what the
+    /// person replied to (whether the parent is logged or unlogged, in main or
+    /// side conversations).
+    pub(super) fn reply_framed(
+        &self,
+        summary: Option<&Summary>,
+        conversation: &str,
+        message: &Message,
+        parent_message: Option<&Message>,
+        text: &str,
+    ) -> String {
+        let Some(parent) = &message.reply_to else {
+            return text.to_owned();
+        };
+        let me = self.settings.membership.participant.as_str();
+        let parent_message =
+            parent_message.filter(|_| !self.waiting_parent(conversation, &parent.message_id));
+        let header = match parent_message {
+            Some(pm) => {
+                let by = clean_reply_inline(
+                    &message_who(summary, pm, me, &self.settings.membership.owner),
+                    80,
+                );
+                let excerpt = if pm.retracted_at.is_some() {
+                    "(retracted)".to_owned()
+                } else {
+                    let raw = message_text(pm);
+                    let cleaned = clean_reply_inline(&raw, REPLY_INLINE_CHARS);
+                    if cleaned.is_empty() {
+                        "(no text: an attachment or card)".to_owned()
+                    } else {
+                        cleaned
+                    }
+                };
+                if let Some(line) = self.chat.logged_id(&format!("{conversation}#{}", pm.seq)) {
+                    format!("[replying to line {line} (#{}, {by}): {excerpt}]", pm.seq)
+                } else {
+                    format!("[replying to #{} ({by}): {excerpt}]", pm.seq)
+                }
+            }
+            None => format!(
+                "[replying to message {}]",
+                clean_reply_inline(&parent.message_id, 128)
+            ),
+        };
+        if text.is_empty() {
+            header
+        } else {
+            format!("{header}\n{text}")
         }
     }
 
@@ -139,7 +285,7 @@ impl Brain {
     /// message): its id, seq, author and text, so the Chief reads what the
     /// person replied to and zoom resolves the note's line. A parent with a
     /// line of its own, and the Chief's own replies, log nothing.
-    pub(super) fn note_reply_parent(&mut self, message: &Message) {
+    pub(super) fn note_reply_parent(&mut self, message: &Message, lookup: &ReplyParentLookup) {
         let Some(parent) = &message.reply_to else {
             return;
         };
@@ -148,6 +294,9 @@ impl Brain {
             return;
         }
         let main = message.conversation.clone();
+        if self.waiting_parent(&main, &parent.message_id) {
+            return;
+        }
         let logged =
             |brain: &Self, seq: u64| brain.chat.logged_id(&format!("{main}#{seq}")).is_some();
         if self
@@ -157,36 +306,33 @@ impl Brain {
         {
             return;
         }
-        let Some(daemon) = self.daemon.as_mut() else {
-            return;
-        };
-        let found = match daemon.history(&main, message.seq, TRANSCRIPT_MAX) {
-            Ok(older) => older.into_iter().find(|m| m.id == parent.message_id),
-            Err(e) => {
-                (self.log)(&format!(
-                    "reading the message #{} replies to failed: {e}",
-                    message.seq
-                ));
-                return;
-            }
-        };
         let key = format!("{main}#{}:reply-parent", message.seq);
-        let body = match found {
-            Some(parent_message) if logged(self, parent_message.seq) => return,
-            Some(parent_message) => {
-                let text = message_text(&parent_message);
-                let text = if text.trim().is_empty() {
-                    "(no text: an attachment or card)".to_owned()
+        let body = match lookup {
+            ReplyParentLookup::Unavailable => return,
+            ReplyParentLookup::Found(parent_message) if logged(self, parent_message.seq) => return,
+            ReplyParentLookup::Found(parent_message) => {
+                let text = if parent_message.retracted_at.is_some() {
+                    "(retracted)".to_owned()
                 } else {
-                    text.chars().take(REPLY_PARENT_CHARS).collect()
+                    let raw = message_text(parent_message);
+                    if raw.trim().is_empty() {
+                        "(no text: an attachment or card)".to_owned()
+                    } else {
+                        raw.chars().take(REPLY_PARENT_CHARS).collect()
+                    }
                 };
-                let by = who(self.summary.as_ref(), &parent_message.author, &me);
+                let by = message_who(
+                    self.summary.as_ref(),
+                    &parent_message,
+                    &me,
+                    &self.settings.membership.owner,
+                );
                 format!(
                     "the message #{} replies to {} (#{}, {}): {text}",
                     message.seq, parent.message_id, parent_message.seq, by
                 )
             }
-            None => format!(
+            ReplyParentLookup::NotFound => format!(
                 "the message #{} replies to {}, which is not among the last {TRANSCRIPT_MAX} messages of the conversation; the log has no text for it",
                 message.seq, parent.message_id
             ),
@@ -214,7 +360,7 @@ impl Brain {
     }
 
     /// The thread `(root, parent)` a reply in `conversation` that answers
-    /// `answers` goes into: a group message's thread (`reply_threads`), or in
+    /// `answers` goes into: the recorded side thread, or in
     /// the Chief conversation the thread of its last answered user message,
     /// by `replies.thread`. None: the top level.
     pub(super) fn reply_thread(
@@ -222,19 +368,22 @@ impl Brain {
         conversation: &str,
         answers: &[String],
     ) -> Option<(String, String)> {
-        if let Some(thread) = answers.last().and_then(|id| self.reply_threads.get(id)) {
-            return Some(thread.clone());
-        }
-        if self.state.conversation.as_deref() != Some(conversation) {
-            return None;
-        }
         let last = answers.last()?;
+        if self.state.conversation.as_deref() != Some(conversation) {
+            return self
+                .state
+                .side_root(conversation, last)
+                .map(|root| (root.to_owned(), last.clone()));
+        }
         let thread = || Some((self.state.root_of(last), last.clone()));
         match self.chief.reply_threads {
             ReplyThreads::Never => None,
             ReplyThreads::Always => thread(),
             ReplyThreads::Auto => {
-                // Right under its message, as in iMessage: no thread.
+                // Right under a top-level message, as in iMessage: no thread.
+                // When the user explicitly replied inside a thread, stay in that
+                // thread even when our answer lands right underneath it.
+                let in_thread = self.state.root_of(last) != *last;
                 let waiting = self.state.outbox.iter().any(|e| {
                     e.conversation == conversation
                         && matches!(e.op, Op::MessageSend { .. })
@@ -245,9 +394,22 @@ impl Brain {
                         .message_seqs
                         .get(last)
                         .is_some_and(|seq| *seq >= self.newest_seq);
-                if adjacent { None } else { thread() }
+                if adjacent && !in_thread {
+                    None
+                } else {
+                    thread()
+                }
             }
         }
+    }
+
+    /// An explicit older report keeps its chat. Otherwise a tool send
+    /// that has no thread stays in the turn that produced it.
+    pub(super) fn unthreaded_destination(&self, id: Option<u64>) -> Option<String> {
+        id.and_then(|id| self.state.report_routes.get(&id))
+            .map(|route| route.conversation.clone())
+            .or_else(|| self.turn_side())
+            .or_else(|| self.state.conversation.clone())
     }
 
     /// The thread a reply naming view line `view_id` goes into when that line
@@ -256,21 +418,37 @@ impl Brain {
     /// itself would post (`answers_of`); `(conversation, message id, root)`.
     /// None: no person message is behind the line (a note, a tool line, or a
     /// report of a subagent no message started); the reply goes to the top level.
-    pub(super) fn thread_behind_line(&self, view_id: u64) -> Option<(String, String, String)> {
-        let (_, text) = self.chat.message(view_id)?;
-        let id = text.strip_prefix('[')?.split(']').next()?;
-        let answers = self.state.spawns.values().find_map(|record| {
-            let sub = record.subs.iter().find(|s| s.id == id)?;
-            Some(if sub.answers.is_empty() {
-                record.answers.clone()
-            } else {
-                sub.answers.clone()
-            })
-        })?;
-        let message = answers.last()?.clone();
-        let conversation = self.state.conversation.clone()?;
-        let root = self.state.root_of(&message);
-        Some((conversation, message, root))
+    pub(super) fn thread_behind_line(
+        &self,
+        view_id: u64,
+    ) -> Result<Option<(String, String, String)>, String> {
+        if let Some(route) = self.state.report_routes.get(&view_id) {
+            if let (Some(message), Some(root)) = (&route.message, &route.root) {
+                return Ok(Some((
+                    route.conversation.clone(),
+                    message.clone(),
+                    root.clone(),
+                )));
+            }
+            if self.state.conversation.as_ref() == Some(&route.conversation) {
+                return Ok(None);
+            }
+            return Err(format!(
+                "line {view_id} has no message to reply to in its own chat"
+            ));
+        }
+        // Legacy or evicted report. Guessing from a child's current assignment
+        // could redirect a private response to an unrelated conversation.
+        if let Some((_, text)) = self.chat.message(view_id)
+            && let Some((number, _)) = text.strip_prefix("[a").and_then(|s| s.split_once(']'))
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(format!(
+                "the original thread of report {view_id} is unavailable; name the message to answer"
+            ));
+        }
+        Ok(None)
     }
 
     /// The conversation message the Chief's view line `view_id` logged.
@@ -347,7 +525,7 @@ impl Brain {
         // A tapback is the Chief's answer to the message it is on (the
         // react tool: "instead of a reply that only acknowledges"): it
         // leaves the reply ledger, so no retry turn adds words to it.
-        self.reply_not_needed(std::slice::from_ref(&message.id));
+        self.acknowledged(std::slice::from_ref(&message.id));
         self.save();
         self.flush_outbox();
         Ok(format!(
@@ -375,7 +553,7 @@ impl Brain {
                 format!("outcome: done. replied in the thread of message {view_id}"),
             )
         } else {
-            match self.thread_behind_line(view_id) {
+            match self.thread_behind_line(view_id)? {
                 Some(thread) => (
                     Some(thread),
                     format!(
@@ -393,9 +571,7 @@ impl Brain {
         let conversation = match &target {
             Some((c, _, _)) => c.clone(),
             None => self
-                .state
-                .conversation
-                .clone()
+                .unthreaded_destination(Some(view_id))
                 .ok_or("reply: the conversation is not connected yet; try again")?,
         };
         let key = format!(

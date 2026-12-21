@@ -41,7 +41,9 @@ USAGE
 
 # A build host may run Cargo on a miss: CI, a fleet build (CMUX_FLEET_BUILD_TAG)
 # or an nx-remote job on a build host (NX_JOB_ID). A developer Mac never does.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 output=""
 cached_only=0
 print_path=0
@@ -133,11 +135,22 @@ deliver() {
   local found="$cache_bin" verb="$1"
   if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
     mkdir -p "$(dirname "$output")"
-    # cp follows a link at the destination; remove links before copying.
-    rm -f "$output" "$output.ref"
-    cp -f "$cache_bin" "$output"
-    cp -f "$cache_bin.ref" "$output.ref" 2>/dev/null || true
-    chmod 755 "$output"
+    # Preserve unchanged regular executables (inode/signature); remove symlinks
+    # or stale Mach-O binaries before copying so cp never follows a link or
+    # overwrites a signed executable in place.
+    if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+      rm -f "$output"
+      cp -f "$cache_bin" "$output"
+      chmod 755 "$output"
+    fi
+    if [[ -f "$cache_bin.ref" ]]; then
+      if [[ ! -f "$output.ref" || -L "$output.ref" ]] || ! cmp -s "$cache_bin.ref" "$output.ref"; then
+        rm -f "$output.ref"
+        cp -f "$cache_bin.ref" "$output.ref"
+      fi
+    else
+      rm -f "$output.ref"
+    fi
     found="$output"
   fi
   if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$found"; else echo "optchat-chief $verb at $found"; fi
@@ -204,8 +217,19 @@ if command -v rustup >/dev/null 2>&1; then
   # Both steps skip the network when the toolchain and its targets are on disk.
   # The build needs both cargo and rustc. A toolchain missing either is installed, or
   # repaired with --force (a plain install leaves a present toolchain's missing parts alone).
-  { rustup run "$toolchain" cargo --version && rustup run "$toolchain" rustc --version; } >/dev/null 2>&1 \
-    || rustup toolchain install "$toolchain" --profile minimal --force >/dev/null
+  chief_toolchain_ok() { rustup run "$toolchain" cargo --version && rustup run "$toolchain" rustc --version; }
+  if ! chief_toolchain_ok >/dev/null 2>&1; then
+    # A partial toolchain (rustc without the cargo component) survives --force on some
+    # rustup versions: name the components, then drop the directory and reinstall if
+    # it is still broken (2026-12-03 nightly-next: "cargo ... not applicable").
+    rustup toolchain install "$toolchain" --profile minimal --component cargo --component rustc --force >/dev/null || true
+    rustup component add --toolchain "$toolchain" cargo rustc >/dev/null 2>&1 || true
+    if ! chief_toolchain_ok >/dev/null 2>&1; then
+      rustup toolchain uninstall "$toolchain" >/dev/null 2>&1 || true
+      rustup toolchain install "$toolchain" --profile minimal --component cargo --component rustc >/dev/null
+    fi
+    chief_toolchain_ok >/dev/null || { echo "error: rust toolchain $toolchain has no working cargo after repair" >&2; exit 1; }
+  fi
   # shellcheck source=scripts/lib/rust-targets.sh
   source "$repo_root/scripts/lib/rust-targets.sh"
   ensure_rust_targets --toolchain "$toolchain" "${targets[@]}" >/dev/null
@@ -218,14 +242,26 @@ mkdir -p "$cache_dir"
 # and any directory in a file's place, before anything is written. The entry
 # directories are not links (checked above), so this stays inside the cache.
 rm -rf "$cache_bin" "$cache_bin.ref"
-slices=()
-for target in "${targets[@]}"; do
-  echo "==> building optchat-chief ($commit, $target)"
-  # A persistent target dir under the crate keeps later fleet builds incremental.
-  target_dir="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$crate/target/app}"
+target_dir_for_chief() {
+  local target="$1" dir
   if [[ -n "$fleet_target_helper" ]]; then
-    target_dir="$(fleet_rust_target_dir chief "$target" "$repo_root/cmux-tui")"
-    mkdir -p "$target_dir"
+    dir="$(fleet_rust_target_dir chief "$target" "$repo_root/cmux-tui")"
+  elif [[ ${#targets[@]} -gt 1 ]]; then
+    dir="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$crate/target/app}/$target"
+  else
+    dir="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$crate/target/app}"
+  fi
+  mkdir -p "$dir"
+  printf '%s\n' "$dir"
+}
+
+build_chief_target() {
+  local target="$1" target_dir="$2"
+  echo "==> building optchat-chief ($commit, $target)"
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
   fi
   # An app build never ships the inspector's placeholder page: build.rs fails
   # when the page was not built (build-web-bundles.sh runs before this).
@@ -234,7 +270,29 @@ for target in "${targets[@]}"; do
   (cd "$crate" && cargo_build_healing "$target_dir" "$target_dir/$target" -- \
     env OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 CARGO_TARGET_DIR="$target_dir" \
     cargo "+$toolchain" build --locked --release --bin optchat-chief --target "$target")
-  slice="$target_dir/$target/release/optchat-chief"
+}
+
+target_dirs=()
+for target in "${targets[@]}"; do
+  target_dirs+=("$(target_dir_for_chief "$target")")
+done
+if [[ ${#targets[@]} -eq 1 ]]; then
+  build_chief_target "${targets[0]}" "${target_dirs[0]}"
+else
+  build_pids=()
+  for i in "${!targets[@]}"; do
+    build_chief_target "${targets[$i]}" "${target_dirs[$i]}" &
+    build_pids+=("$!")
+  done
+  build_status=0
+  for pid in "${build_pids[@]}"; do
+    wait "$pid" || build_status=1
+  done
+  (( build_status == 0 )) || exit 1
+fi
+slices=()
+for i in "${!targets[@]}"; do
+  slice="${target_dirs[$i]}/${targets[$i]}/release/optchat-chief"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   slices+=("$slice")
 done

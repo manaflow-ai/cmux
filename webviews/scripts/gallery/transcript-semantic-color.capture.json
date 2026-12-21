@@ -1,0 +1,42 @@
+{
+  "envs": [
+    ["dark", "none"],
+    ["light", "none"],
+    ["dark", "photo-dark"],
+    ["dark", "painting"]
+  ],
+  "shots": [
+    {
+      "name": "transcript-semantic-color",
+      "entry": "agent-pane.transcript-semantic-color",
+      "variant": "dense-reply",
+      "width": 760,
+      "height": 700,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "Baseline": "",
+        "A-Periwinkle": "",
+        "B-Harmonized": "",
+        "C-Editorial": ""
+      },
+      "armQuery": {
+        "Baseline": {
+          "exp": "transcript-semantic-color",
+          "arm": "off"
+        },
+        "A-Periwinkle": {
+          "exp": "transcript-semantic-color",
+          "arm": "periwinkle"
+        },
+        "B-Harmonized": {
+          "exp": "transcript-semantic-color",
+          "arm": "harmonized"
+        },
+        "C-Editorial": {
+          "exp": "transcript-semantic-color",
+          "arm": "editorial"
+        }
+      }
+    }
+  ]
+}

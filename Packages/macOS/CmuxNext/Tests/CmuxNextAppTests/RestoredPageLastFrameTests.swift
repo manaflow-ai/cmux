@@ -8,7 +8,7 @@ import CmuxNextWakeups
 import Foundation
 import Testing
 
-/// Leo 2026-11-22: "this is so fucked. constant rerenders on every fucking page still." A restored Chromium tab first
+/// Leo 2026-11-22: "this is so broken. constant rerenders on every page still." A restored Chromium tab first
 /// shown after a relaunch had no page while Chromium made it (`browser(for:)` returned nil): the pane showed nothing,
 /// the omnibar "Search or type URL", then a cold load. It now shows its recorded address in the frame of the switch.
 /// Its pane shows the page background until the page paints, as Chrome does after a relaunch: never the last run's
@@ -22,8 +22,11 @@ import Testing
         return cache
     }
 
+    /// A restored browser tab as the daemon lists it: its id is its `tab_<hex>` resource id. A snapshot with none is
+    /// keyed `surface:<n>`, which ``LaunchFrameFiles/isFileSafe(_:)`` refuses, so no picture of it is ever kept.
     private func restoredTab(_ surface: UInt64, engine: String = "cef") -> TabModel {
-        TabModel(TabSnapshot(surface: SurfaceID(rawValue: surface), kind: .browser, url: Self.address, browserRenderer: "frontend", browserEngine: engine))
+        TabModel(TabSnapshot(surface: SurfaceID(rawValue: surface), tabResourceID: ResourceID(rawValue: "tab_\(String(surface, radix: 16))"),
+                             kind: .browser, url: Self.address, browserRenderer: "frontend", browserEngine: engine))
     }
 
     private static func picture() throws -> CGImage {

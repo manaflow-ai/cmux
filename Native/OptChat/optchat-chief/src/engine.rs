@@ -3,9 +3,9 @@
 //! reasoning effort, and the compactor's harness and model, in
 //! `$MUX_HOME/optchat/engine.json` (0600). The host reads the turn fields at
 //! EACH turn start, so a change applies from the next turn without a
-//! restart; a running turn finishes on its engine. The compactor fields
-//! apply at the next host start (its sessions' presets and slot directories
-//! are made for one harness family at start).
+//! restart. A running turn finishes on its engine. The next summary picks
+//! up the compactor choice unless the host pins it. A summary in progress
+//! finishes on its original model.
 //!
 //! `optchat-chief engine show|set` (also `chief engine ...` in a turn) reads
 //! and writes the file; the app can show and write the same file.
@@ -30,7 +30,7 @@ pub struct EngineChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compactor_model: Option<String>,
     /// `fast` (the priority tier) or none (`default`): turns, then the
-    /// compactor (its slots, at the next host start).
+    /// compactor (from the next summary).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,6 +324,10 @@ pub struct ResolvedHarness {
 /// so `engine show` names the CLI each one runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedEngine {
+    /// The configured turn route can resolve to another acpmux profile.
+    /// Older hosts recorded only the profile shown by engine show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<ResolvedHarness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -421,6 +425,23 @@ pub fn resolve(
     }
 }
 
+impl EngineChoice {
+    /// Model, effort and speed are scoped to the turn harness. Apply the
+    /// new harness first so explicit options in the same edit still win.
+    pub(crate) fn set_turn_harness(&mut self, value: &str, default: &str) {
+        let next = match value.trim() {
+            "" | "default" => None,
+            h => Some(h),
+        };
+        if next.unwrap_or(default) != self.harness.as_deref().unwrap_or(default) {
+            self.model = None;
+            self.effort = None;
+            self.speed = None;
+        }
+        self.harness = next.map(str::to_owned);
+    }
+}
+
 /// `engine set` flags over the current choice: `--harness`, `--model`,
 /// `--effort`, `--compactor-harness`, `--compactor-model`, `--speed`,
 /// `--compactor-speed`, and the reaction classifier's
@@ -437,8 +458,21 @@ pub fn apply_flags(
         changed = true;
         choice = apply_preset(choice, preset)?;
     }
+    if let Some(harness) = flags.value("harness") {
+        changed = true;
+        // A named Chief can start with a different default from this
+        // shell's. Prefer the turn harness recorded at host startup.
+        let default = load_resolved(&engine_home(flags))
+            .and_then(|r| r.turn_route.or_else(|| r.turn.map(|t| t.harness)))
+            .filter(|h| !h.is_empty())
+            .or_else(|| crate::cli::env("OPTCHAT_CHIEF_HARNESS"))
+            .or_else(|| crate::cli::env("MUX_HARNESS"));
+        choice.set_turn_harness(
+            harness,
+            default.as_deref().unwrap_or(crate::host::DEFAULT_HARNESS),
+        );
+    }
     for (key, field) in [
-        ("harness", &mut choice.harness),
         ("model", &mut choice.model),
         ("effort", &mut choice.effort),
         ("compactor-harness", &mut choice.compactor_harness),
@@ -594,7 +628,7 @@ pub fn computer_line(choice: &EngineChoice) -> Option<String> {
 
 pub const USAGE: &str = "chief engine show
 chief engine set --preset opus|hybrid|codex   (opus: Opus 5.5 medium everywhere; hybrid: Opus 5.5 medium turns, every subagent on codex; codex: codex everywhere, fast; other flags adjust it)
-chief engine set [--harness H] [--model M] [--effort E] [--compactor-harness H] [--compactor-model M] [--speed default|fast] [--compactor-speed default|fast] [--reactions-can-wake true|false] [--classifier-harness H] [--classifier-model M] [--classifier-prompt TEXT] [--turn-routing auto|off|default] [--subagent-routing auto|off] [--subagent-harness H] [--computer machine:<id>|chief:<id>|none] [--mode bypassPermissions|auto|default|unset] [--brain-base-url URL]   (value `default` clears, except for --mode, where `default` is Claude Code's Manual mode and `unset` clears; turns apply it from the next turn, the compactor at the next host start, the reaction classifier at the next reaction, the subagent fields at the next spawn; routing is off unless set to auto; --mode is the permission mode the Chief's own Claude turns run in, bypassPermissions unless set, never wider than Settings > Chief > Permission Mode; --brain-base-url is the model gateway of the open-source brains, hermes and openclaw, from the next host start; `chief brains` lists them)";
+chief engine set [--harness H] [--model M] [--effort E] [--compactor-harness H] [--compactor-model M] [--speed default|fast] [--compactor-speed default|fast] [--reactions-can-wake true|false] [--classifier-harness H] [--classifier-model M] [--classifier-prompt TEXT] [--turn-routing auto|off|default] [--subagent-routing auto|off] [--subagent-harness H] [--computer machine:<id>|chief:<id>|none] [--mode bypassPermissions|auto|default|unset] [--brain-base-url URL]   (value `default` clears, except for --mode, where `default` is Claude Code's Manual mode and `unset` clears; turns apply it from the next turn, the compactor from the next summary unless pinned by the host, the reaction classifier at the next reaction, the subagent fields at the next spawn; routing is off unless set to auto; --mode is the permission mode the Chief's own Claude turns run in, bypassPermissions unless set, never wider than Settings > Chief > Permission Mode; --brain-base-url is the model gateway of the open-source brains, hermes and openclaw, from the next host start; `chief brains` lists them)";
 
 /// `engine show`'s permission mode line: the mode, what chose it, and when
 /// it applies.
@@ -616,19 +650,23 @@ pub fn permission_mode_line_for(choice: &EngineChoice, user: Option<&str>) -> St
     )
 }
 
-/// `engine show|set`; Ok carries what to print.
-pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
-    let home = flags
+fn engine_home(flags: &crate::cli::Flags) -> PathBuf {
+    flags
         .value("mux-home")
         .map(PathBuf::from)
-        .unwrap_or_else(crate::paths::mux_home);
+        .unwrap_or_else(crate::paths::mux_home)
+}
+
+/// `engine show|set`; Ok carries what to print.
+pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
+    let home = engine_home(flags);
     let file = path(&home);
     match flags.words.get(1).map(String::as_str) {
         Some("set") => {
             let choice = apply_flags(load(&file), flags)?;
             save(&file, &choice).map_err(|e| format!("{}: {e}", file.display()))?;
             Ok(format!(
-                "engine set: {}\nTurns use it from the next turn; the compactor fields apply at the next host start.\n",
+                "engine set: {}\nTurn changes apply on the next turn. The next summary uses the new compactor choice unless the host pins it.\n",
                 serde_json::to_string(&choice).expect("json")
             ))
         }
@@ -693,7 +731,8 @@ pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
                 out.push_str(&format!(
                     "last turn: {} model {} effort {}: {} in {} ms, {} tool call(s) ({} failed), cache hit {}, cost {}\n",
                     end["harness"].as_str().unwrap_or("?"),
-                    end["model"].as_str().unwrap_or("default"),
+                    // What answered, else (an older trace) what was asked for.
+                    end["served_model"].as_str().or(end["model"].as_str()).unwrap_or("default"),
                     end["effort"].as_str().unwrap_or("default"),
                     end["status"].as_str().unwrap_or("?"),
                     end["ms"],

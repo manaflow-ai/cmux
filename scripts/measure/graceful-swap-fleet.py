@@ -87,11 +87,11 @@ EDITS = {
                  "<InQuietRow.Provider value={true}>{children}",
                  "<InQuietRow.Provider value={true}><span style={{flex: \"none\", marginInlineEnd: 6}}>GSW</span>{children}"),
     # Over the search field: Settings has no title since Lawrence 2026-11-23 ("remove settings header"). The anchor
-    # is the sidebar's own tag, not the search field's props, which change (onRest, 2026-12-02, left this anchor
-    # matching nothing).
+    # is the search field's tag name alone: its props change (onRest, 2026-12-02, left a props anchor matching
+    # nothing), and so do the sidebar's (data-searching, #74622, left `<aside className="sidebar">` matching nothing).
     "settings": ("webviews/src/pages/settings/components/SettingsApp.tsx",
-                 '<aside className="sidebar">',
-                 '<aside className="sidebar"><span>GSW</span>'),
+                 "<SearchField ",
+                 "<span>GSW</span><SearchField "),
 }
 # Where each edit's marker draws (its "GSW" span), read in the chat pages' DOM when warm run 0 drew nothing: the
 # marker absent means the save never re-rendered the component; present means it drew out of the watched region.
@@ -121,6 +121,29 @@ def png(path: Path, w: int = 96, h: int = 64) -> None:
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def recorder_after(rows, first, t_trigger, counts) -> dict:
+    """What the recorder gave after the save, from PATH.frames.json rows ([t, status, in movie], host seconds) and its
+    record_read counts: complete (a changed frame), idle (ScreenCaptureKit saw no change) and other frames from the
+    save on, the save's and the last movie frame's time on the movie's clock (s from its first frame). A film with
+    no complete frame after the save while the page drew one means the capture never saw the screen change (pure)."""
+    after = {"complete": 0, "idle": 0, "other": 0}
+    last = None
+    for r in rows:
+        if not (isinstance(r, list) and len(r) >= 3 and isinstance(r[0], (int, float))):
+            continue
+        if r[2]:
+            last = r[0]
+        if r[0] < t_trigger:
+            continue
+        key = r[1] if r[1] in ("complete", "idle") else "other"
+        after[key] += 1
+    keep = ("frames", "complete", "idle", "encoder_not_ready", "callbacks", "first_t", "last_t", "stopped_by",
+            "movie_status", "write_error", "stop_error", "filter")
+    return {"after_save": after, "save_at_s": round(t_trigger - first, 3),
+            "last_movie_frame_s": round(last - first, 3) if last is not None else None,
+            "counts": {k: counts[k] for k in keep if isinstance(counts, dict) and k in counts}}
+
+
 class Scenario:
     def __init__(self, opts):
         self.opts = opts
@@ -128,6 +151,8 @@ class Scenario:
         self.out = Path(opts.out).resolve()
         self.scratch = self.out / "scratch"
         self.home = self.scratch / "home"
+        # The Mac's own home, before env() swaps HOME for the app's sake: its Rust toolchain and caches stay in use.
+        self.real_home = os.environ.get("HOME") or os.path.expanduser("~")
         self.config = self.home / ".config" / "cmux" / "cmux-next.json"
         # Harness profiles: `cmux-next` on macOS (cmux-config NEXT_DIR, location.rs; #53567).
         self.harnesses = self.home / ".config" / "cmux-next" / "harnesses"
@@ -147,7 +172,8 @@ class Scenario:
 
     def env(self) -> dict:
         path = os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        return {**os.environ, "HOME": str(self.home), "CFFIXED_USER_HOME": str(self.home),
+        return {**os.environ, **self.tool_homes(self.real_home, os.environ),
+                "HOME": str(self.home), "CFFIXED_USER_HOME": str(self.home),
                 "TMPDIR": str(self.scratch / "tmp") + "/", "CMUX_NEXT_CONFIG_FILE": str(self.config),
                 "CMUX_WEB_SLOT_STATE_DIR": str(self.scratch / "web-slot"), "PATH": path, "APP": self.app,
                 # The dev server's in-page clock (webviews/dev-server/hotSwapTiming.ts) writes here: inpage() reads it.
@@ -156,6 +182,23 @@ class Scenario:
                 # NIGHTLY/NEXT, whose web ABI is not the tree's (step 294dc843: ABI 9 vs 7, every film no-op).
                 "CMUX_WEB_OVERLAY_APP": self.app,
                 "CMUX": self.cli_path, "CMUX_APP_SOCKET": self.socket or ""}
+
+    @staticmethod
+    def tool_homes(real_home: str, environ) -> dict:
+        """The Mac's Rust toolchain and build caches for the dev server's codegen under the fresh HOME. A fresh HOME has
+        no ~/.rustup, so the first rustc call in `bun run dev` (gen-github-refs-wasm.mjs, when the wasm module is not
+        current) had rustup auto-install the pinned toolchain into it: 84 s with no error line on a bench Mac (2026-12-14),
+        past web-overlay.sh's 60 s wait, so the perf cron's hot-swap part stopped at "the dev server did not start".
+        The host's install is used as it is, and RUSTUP_AUTO_INSTALL=0 turns a missing toolchain into a named error."""
+        def kept(name, default):
+            return environ.get(name) or default
+        return {"RUSTUP_HOME": kept("RUSTUP_HOME", f"{real_home}/.rustup"),
+                "CARGO_HOME": kept("CARGO_HOME", f"{real_home}/.cargo"),
+                # gen-github-refs-wasm.mjs: its private toolchain (fleet Macs' cross-volume fallback) and module cache.
+                "CMUX_WASM_RUSTUP_HOME": kept("CMUX_WASM_RUSTUP_HOME", f"{real_home}/.cache/cmux/rustup-wasm"),
+                "CMUX_GITHUB_REFS_WASM_CACHE": kept("CMUX_GITHUB_REFS_WASM_CACHE",
+                                                    f"{real_home}/.cache/cmux/github-refs-wasm"),
+                "RUSTUP_AUTO_INSTALL": "0"}
 
     def rpc(self, method, params=None, timeout=60):
         return bl.rpc_at(self.socket, method, params, timeout)
@@ -427,11 +470,13 @@ class Scenario:
         self.rpc("debug.motion", {"action": "record_stop"})
         if not STRESS.wait(lambda: (self.rpc("debug.motion", {"action": "record_read"}) or {}).get("written"), 30, step=0.2):
             raise RuntimeError(f"the film was not written: {self.rpc('debug.motion', {'action': 'record_read'})}")
+        counts = self.rpc("debug.motion", {"action": "record_read"}) or {}
         frames = json.loads(Path(str(movie) + ".frames.json").read_text())
         rows = frames.get("frames", frames) if isinstance(frames, dict) else frames
         first = next((r[0] for r in rows if isinstance(r, list) and len(r) >= 3 and r[2]), None)
         if first is None:
             raise RuntimeError(f"{movie}: no frame in the movie ({len(rows)} frames listed)")
+        recorder = recorder_after(rows, first, t_trigger, counts)
         run = self.out / "runs" / name
         run.mkdir(parents=True, exist_ok=True)
         marks = run / "marks.txt"
@@ -462,6 +507,7 @@ class Scenario:
             probe.write_text("\n".join(kept) + ("\n" if kept else ""))
         result = GS.analyze(movie, marks, self.regions, run, label or name, text, probe, run / "frames")
         result["trigger_exit"] = code
+        result["recorder"] = recorder
         if code:
             result["ok"] = False  # a trigger that did nothing films nothing: "kept" is not a pass
             log(f"GSW-FLEET {name}: the trigger exited {code}: {str(said)[-600:]}")
@@ -548,7 +594,9 @@ class Scenario:
         self.dev_server_log = Path(found.group(1)) if found else self.scratch / "web-slot" / "dev-server.log"
         if done.returncode:
             self.keep_dev_log()
-            raise RuntimeError("the dev server did not start")
+            tail = self.dev_log_tail(40)
+            log(f"GSW-FLEET dev server did not start; dev-server.log tail:\n{tail}")
+            raise RuntimeError(self.start_failure(tail))
         # Every page reloads onto the dev server (an asked change): the chats come back with composer and draft, and hold.
         if not wait_until(lambda: all(r.get("composer_visible") and r.get("composer_text_length") == len(DRAFTS[k])
                                       for k, r in self.chat_pages().items()),
@@ -586,6 +634,18 @@ class Scenario:
             out[k] = {"origin": data.get("cmuxHmrOrigin"), "hmr": data.get("cmuxHmr"),
                       **({"error": got["error"]} if "error" in got else {})}
         return out
+
+    @staticmethod
+    def start_failure(log_tail: str) -> str:
+        """The stop cause when `web-overlay.sh server --local` exits non-zero, with the dev server's own words. The
+        artifact the perf cron keeps is the summary alone, so a bare "did not start" left no cause anywhere (every
+        hot-swap part since 2026-12-13 said only that)."""
+        lines = [line.strip() for line in str(log_tail or "").splitlines() if line.strip()]
+        if not lines or lines[0].startswith("no dev-server.log at "):
+            return f"the dev server did not start: {lines[0] if lines else 'its dev-server.log is empty'}"
+        marked = [line for line in lines if any(w in line for w in ("error", "Error", "ERR", "panic", "failed"))]
+        said = marked[-1] if marked else lines[-1]
+        return f"the dev server did not start: {said[-300:]} ({'last error' if marked else 'last line'} of dev-server.log)"
 
     @staticmethod
     def dev_server_miss(pages, marks) -> str | None:
@@ -638,18 +698,42 @@ class Scenario:
 
     def no_change_cause(self, kind, since_rows, film=None) -> str:
         """Why warm run 0 of a save series drew nothing, named from what can be read: where the pages load from,
-        whether the save reached them (the in-page timing rows), and the dev server's last lines."""
+        whether the save reached them (the in-page timing rows), the film's own frames after the save, and the dev
+        server's last lines."""
         pages = self.page_sources()
         status = self.overlay_status()
         rows = self.timing_lines() - since_rows
-        if not any(isinstance(n, int) and n > 0 for n in pages.values()):
+        film = film if isinstance(film, dict) else {}
+        regions = [r for r in (film.get("regions") or {}).values() if isinstance(r, dict) and "error" not in r]
+        recorder = film.get("recorder") if isinstance(film.get("recorder"), dict) else {}
+        after = recorder.get("after_save") if isinstance(recorder.get("after_save"), dict) else {}
+        # Step 6a6776353c48 (cmux20-bench, 2026-12-03): every region had frames_after_trigger 0 (a 4.08 s film of 82
+        # frames, all before the save) while both chats' DOM held the GSW marker and the in-page clock drew a frame,
+        # and the cause read "drew out of the watched rect". A film with no frame after the save never saw the
+        # screen, so no rect could have shown it: name that first, with the recorder's own counts after the save.
+        no_frame = bool(regions) and all(not r.get("frames_after_trigger") for r in regions)
+        if no_frame:
+            video = film.get("video") or {}
+            cause = (f"the film has no frame after the save (recorder after it: {after.get('complete', '?')} complete, "
+                     f"{after.get('idle', '?')} idle, {after.get('other', '?')} other; save at "
+                     f"{recorder.get('save_at_s', '?')} s, last movie frame {recorder.get('last_movie_frame_s', '?')} s, "
+                     f"film {video.get('seconds', '?')} s)")
+            counts = recorder.get("counts") if isinstance(recorder.get("counts"), dict) else {}
+            if counts.get("stopped_by") or counts.get("stop_error"):
+                cause += f"; capture stopped by {counts.get('stopped_by') or '?'} {counts.get('stop_error') or ''}".rstrip()
+            if rows > 0:
+                cause += f"; the pages took the hot update ({rows} in-page timing rows)"
+        elif not any(isinstance(n, int) and n > 0 for n in pages.values()):
             cause = "the pages are not on the dev server (no /@vite/client script in chat-a or chat-b)"
         elif rows <= 0:
             cause = "the pages are on the dev server but the save reached none of them (no in-page hot-swap timing row)"
         else:
             cause = f"the pages took the hot update ({rows} in-page timing rows) but drew nothing in the watched region"
         marker = self.marker_dom(kind)
-        if rows > 0 and marker:
+        if rows > 0 and marker and no_frame:
+            shown = [k for k, m in marker.items() if m.get("marker")]
+            cause += f"; GSW marker in the DOM of chat-{','.join(shown) or 'none'}"
+        elif rows > 0 and marker:
             shown = [k for k, m in marker.items() if m.get("marker")]
             if not any(m.get("count") for m in marker.values()):
                 cause += f": no chat page has a {MARKERS[kind]} element, so the edit's component is not on the page"
@@ -662,7 +746,8 @@ class Scenario:
         if rows > 0 and film:
             cause += f"; {self.window_change(film)}"
         self.results["latency"][f"{kind}-cause"] = {"cause": cause, "pages": pages, "status": status, "marker": marker,
-                                                    "timing_rows": rows, "dev_server_log_tail": self.dev_log_tail()}
+                                                    "timing_rows": rows, "recorder": recorder,
+                                                    "dev_server_log_tail": self.dev_log_tail()}
         log(f"GSW-FLEET {kind}: warm run 0 showed no change: {cause}\n  pages: {pages}\n  marker: {marker}\n"
             f"  status: {status}\n  dev-server.log tail:\n{self.dev_log_tail()}")
         return cause
@@ -677,8 +762,8 @@ class Scenario:
             width, height, _, _ = GS.probe_video(movie)
             samples, times, sw, _ = GS.frames(movie, (0, 0, width, height))
             trigger = marks.get("trigger", 1.5)
-            before_idx = [i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1] or [0]
-            before, end = samples[before_idx[-1]], samples[max(0, len(samples) - 4)]
+            before_i, end_i, _ = GS.before_end(times, trigger)  # the same frames analyze_region compares
+            before, end = samples[before_i], samples[end_i]
             where = GS.changed_samples(before, end)
         except (OSError, ValueError, IndexError, subprocess.SubprocessError, SystemExit) as error:
             return f"the window film was not read: {str(error)[:200]}"

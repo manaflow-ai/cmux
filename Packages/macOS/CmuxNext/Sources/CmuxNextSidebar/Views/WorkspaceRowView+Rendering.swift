@@ -23,6 +23,17 @@ extension WorkspaceRowView {
         (renaming, title.isHidden, needsLayout, needsDisplay) = (hidden, hidden, true, true)
         if hidden { title.stopMarquee() }
     }
+    /// The person typed `name` over the title and pressed Return: the title draws it now, at rest, so the frame that
+    /// closes the editor shows it, and the model's change to it (this turn or later) finds it drawn and moves nothing.
+    /// Only when the row draws the name being edited (`original`), not a tab's title or a breadcrumb.
+    func showTypedTitle(_ name: String, replacing original: String) {
+        guard renaming, !name.isEmpty, title.stringValue == original else { return }
+        title.cancelRoll()
+        title.layer?.removeAnimation(forKey: "workspace-title-motion")
+        title.stringValue = name
+        lastTitle = name
+        needsLayout = true
+    }
 
     /// An AppKit label cell draws its text this far inside its frame; the
     /// marquee label draws at its edge, so it sits this much further in.
@@ -69,7 +80,7 @@ extension WorkspaceRowView {
         // The leading status mark (`statusPlacement` `leading`) stands in the icon's slot, before the title.
         let leading = leadingStatusMark
         let marks: [NSView?] = [activity, agentMarkVariant == .replacesStatus ? agentMark : nil, rowBadge, badge, keycap,
-                                pullRequests, rollUp, pinMark, mutedMark, audioSlot.made, presenceDots, tabCount, prBadge,
+                                pullRequests, rollUp, mutedMark, audioSlot.made, presenceDots, tabCount, prBadge,
                                 timeLabel, agentPillView]
         for mark in marks.compactMap(\.self) where mark !== leading { fadeOpacity(mark, to: 0, fades: false) }
         // Controls clear as a hover end clears them, so VoiceOver and clicks drop them too.
@@ -106,7 +117,7 @@ extension WorkspaceRowView {
             // Archived (archiving-DESIGN.md): the title drops to the detail ink, no opacity of its own (Leo 2026-10-27).
             [subtitle, timeLabel, metaLabel, tabCount].forEach { $0.setColor(SidebarStyle.TextInk.tertiary.color) }
             mutedMark.setTint(Palette.textTertiary)
-            pinMark.setTint(Palette.textTertiary)
+            inkLeadingPin()
             prBadge.setColor(Palette.textSecondary)
             tintSessionTree()
             let waits = if case .waiting = activityState { true } else { false }
@@ -119,7 +130,7 @@ extension WorkspaceRowView {
             // The one border: the focus ring of the group this row stands for, as its header draws it.
             layer?.borderColor = Palette.focusRing.cgColor
             layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
-            (rowBadge.ringColor, rowBadge.chipColor) = (Self.badgeBackdrop(painted), Palette.sidebarStep.cgColor)
+            (rowBadge.ringColor, rowBadge.chipColor) = (badgeBackdropColor(painted), Palette.sidebarStep.cgColor)
             updateNeedsYouGlow()
             // The sidebar's own tonal step, once more: a bar a step apart.
             placeholderBar.layer?.backgroundColor = Palette.sidebarStep.cgColor
@@ -147,9 +158,11 @@ extension WorkspaceRowView {
         let (th, sh, top, cy) = textMetrics(head: b)
         layoutColorRail(in: full, centerY: cy)
         let columns = SidebarStyle.columns(rowWidth: b.width, depth: treeDepth)
+        // A row pinned in its group leads with its pin; the rest moves one icon column in (+LeadingPin).
+        let (showsLeadingPin, inner) = layoutLeadingPin(columns: columns, centerY: cy)
         // A custom workspace icon or favicon takes the leading slot; without one the title starts
         // at the leading inset (no default kind glyph).
-        let leading = columns.lead
+        let leading = inner.lead
         // A `leftRail` row's bar sits in the row's leading inset, left of the one title edge, so it takes no slot
         // (Lawrence 2026-11-09, "red dot on left feels weird": the dot's slot pushed that one title right).
         let side: CGFloat
@@ -282,10 +295,6 @@ extension WorkspaceRowView {
             activity.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: SidebarStyle.statusGlyphSize, height: SidebarStyle.statusGlyphSize))
             trailing = columns.trailingEdge(before: activity.frame)
         }
-        if !pinMark.isHidden {
-            pinMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: ind, height: ind))
-            trailing = columns.trailingEdge(before: pinMark.frame)
-        }
         if !mutedMark.isHidden {
             mutedMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: ind, height: ind))
             trailing = columns.trailingEdge(before: mutedMark.frame)
@@ -308,7 +317,9 @@ extension WorkspaceRowView {
         // Without an icon the title starts on lead; with one (or a left rail's kept dot slot), on the text column
         // (`workspaceTitleX`).
         // A leading status keeps the icon slot idle or not, so the title's x never moves as work starts or stops.
-        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads)
+        // After a leading pin, the text column is the one after the icon's (a text-only row's title takes the icon's).
+        var textX = showsLeadingPin ? inner.text(hasLeadingMark: iconKind != nil || statusLeads) - Self.labelInset
+            : SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads)
         if !agentMark.isHidden && agentMarkVariant == .besideTitle {
             agentMark.frame = NSRect(x: textX + Self.labelInset, y: cy - ind / 2, width: ind, height: ind)
             textX = SidebarStyle.titleXAfterLeadingMark(textX)
@@ -323,7 +334,7 @@ extension WorkspaceRowView {
                                       width: max(0, textW - 2 * Self.labelInset) * placeholderFraction, height: barHeight)
         // The marquee fades glyphs out across the padding left of them.
         let inset = Self.labelInset
-        let fadeStart = side > 0 ? icon.frame.maxX : columns.lead
+        let fadeStart = side > 0 ? icon.frame.maxX : showsLeadingPin ? pinMark.frame.maxX : leading
         // A leading status mark owns its slot: the marquee fades out after it, never across it.
         title.leadingPadding = textX + inset - (statusLeads ? max(fadeStart, leading + columns.iconBox) : fadeStart)
         title.fadeWidth = SidebarStyle.titleFadeWidth
@@ -351,7 +362,7 @@ extension WorkspaceRowView {
         // status stack, the counts and the time hide in place (no layout shift). Only what a person
         // points at keeps its place: the audio button.
         let controlsShow = !shownControls.isEmpty
-        for mark in ([activity, rowBadge, agentMark, pinMark, mutedMark, audioSlot.made, presenceDots, timeLabel, tabCount, prBadge] as [NSView?]).compactMap(\.self) {
+        for mark in ([activity, rowBadge, agentMark, mutedMark, audioSlot.made, presenceDots, timeLabel, tabCount, prBadge] as [NSView?]).compactMap(\.self) {
             // The column's mark gives way while the hover controls show; so does a status spinner left of it.
             // A leading status mark sits before the title, clear of the hover controls: it never gives way.
             let statusMark = mark === activity || (mark === agentMark && markReplacesStatus)
@@ -366,10 +377,10 @@ extension WorkspaceRowView {
         giveWayToControls(shownControls, fades: fades)
         // Whatever the rules above left drawn, no two icons share a box: the ✕, the ⋮, the pin, the tree chevron, the
         // speaker and the drive button keep theirs; a dot, spinner, chip or count meeting one of them, or an icon kept
-        // before it, clears (Leo 2026-11-22: "this too. fucking overlapping icons. over 24 hours ago.": the blue dot
+        // before it, clears (Leo 2026-11-22: "this too. overlapping icons. over 24 hours ago.": the blue dot
         // drew on a tree parent's ⋮ beside its chevron).
         clearMarksMeetingIcons(keep: [closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator],
-                               marks: [rowBadge, badge, activity, agentMark, keycap, pullRequests, rollUp, pinMark, mutedMark,
+                               marks: [rowBadge, badge, activity, agentMark, keycap, pullRequests, rollUp, mutedMark,
                                        presenceDots, tabCount, prBadge, timeLabel],
                                fades: fades)
         if showsNeedsYouGlow { hideMarksForNeedsYouGlow() } else { marksHiddenForGlow = false } // the mark pass showed them
@@ -377,7 +388,7 @@ extension WorkspaceRowView {
         layoutStatus(x: textX, width: max(0, b.width - Metrics.space3 - textX), head: b.maxY, bottom: full.maxY)
         if titleArrivalPending && !titleArrivalScheduled {
             titleArrivalScheduled = true
-            CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }
+            CATransaction.begin(); CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }; CATransaction.commit()
         }
         // No needsDisplay here: `updateLayer` reads no layout value, and configure, hover, selection,
         // drop target and appearance changes mark display themselves. Each display costs AppKit a

@@ -17,6 +17,12 @@ use crate::program_resume::report::{Verdict, evaluate};
 use crate::program_resume::{EXIT_GRACE_MS, PendingReports};
 use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 
+// The offer to turn on an agent CLI's hooks rides on the command start this module reads.
+#[path = "agent_resume_offer.rs"]
+mod agent_resume_offer;
+pub use agent_resume_offer::AgentResumeMatcher;
+pub(crate) use agent_resume_offer::{offers_enabled as agent_resume_offers_enabled, program_word};
+
 /// What the Mux keeps in memory for OSC 7577.
 #[derive(Default)]
 pub(crate) struct ProgramResumeState {
@@ -165,6 +171,9 @@ impl Mux {
         let Some(identity) = surface.terminal_host_identity() else { return };
         let terminal_id = identity.terminal_id;
         self.step_resume_watch(&terminal_id, &pending);
+        if let Some(program) = pending.started_program.as_deref() {
+            self.offer_agent_resume(surface, program);
+        }
         if pending.bodies.is_empty() && !pending.prompt_started {
             return;
         }
@@ -286,7 +295,8 @@ impl Mux {
                 registry.remove_program_resume_owner(terminal_id, pid).map(drop)
             }
             Verdict::Report { pid, time, argv, cwd } => {
-                match accepted_owner(pid, first) {
+                let known = held.iter().any(|record| record.owner_pid == pid);
+                match accepted_owner(pid, first, known) {
                     Err(why) => {
                         eprintln!(
                             "cmux-tui: terminal {terminal_id}: program resume report rejected ({why})"
@@ -506,20 +516,23 @@ struct Owner {
 
 /// The owner checks of a verified report: not pid 0 or 1, the daemon's own
 /// user, and the pane's first process or one of its descendants. A process
-/// already gone cannot be checked further and counts as exited.
-fn accepted_owner(pid: u32, first: u32) -> Result<Owner, &'static str> {
+/// already gone cannot be checked further: it counts as exited only when it
+/// already owns a record of the pane (`known`: checked while it lived, its
+/// last report read after it ended); a gone pid the pane never had (a stale
+/// or made-up one) is rejected.
+fn accepted_owner(pid: u32, first: u32, known: bool) -> Result<Owner, &'static str> {
     if pid <= 1 {
         return Err("owner is not in the pane");
     }
-    let gone = Owner { start: None, ppid: None };
-    let Some(start) = crate::process_resources::process_start(pid) else { return Ok(gone) };
+    let gone = if known { Ok(Owner { start: None, ppid: None }) } else { Err("owner is gone") };
+    let Some(start) = crate::process_resources::process_start(pid) else { return gone };
     let uid = crate::process_resources::process_uid(pid);
     let ppid = crate::process_resources::parent_process(pid);
     let descends = crate::program_resume::descends_from(pid, first);
     // A process that ended (or was reaped) while it was read fails the reads
     // above without being anyone else's: it counts as exited.
     if crate::process_resources::process_start(pid) != Some(start) {
-        return Ok(gone);
+        return gone;
     }
     if uid != crate::program_resume::own_uid() {
         return Err("owner runs as another user");

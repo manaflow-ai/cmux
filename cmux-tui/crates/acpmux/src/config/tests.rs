@@ -21,6 +21,12 @@ fn v2_surfaces_are_opt_in_and_default_empty() {
 }
 
 #[test]
+fn v2_start_alone_enables_books_and_chat() {
+    let config = Config { acpmux_v2: V2Surfaces(vec!["start".into()]), ..Config::default() };
+    assert_eq!(config.acpmux_v2.enabled(), ["books", "chat", "start"].into_iter().collect());
+}
+
+#[test]
 fn v2_surfaces_round_trip_without_writing_the_empty_default() {
     let empty = serde_json::to_value(Config::default()).unwrap();
     assert!(empty.get("acpmux.v2").is_none());
@@ -345,6 +351,21 @@ fn a_claude_code_profile_of_its_own_family_reads_the_claude_store() {
     assert_eq!(store_family("pi", &pi), "pi");
 }
 
+#[test]
+fn numbered_antigravity_profiles_select_the_store_by_declared_family_only() {
+    let mut profile = prof(HarnessKind::Acp, &["launcher", "acp"]);
+    profile.family = Some("antigravity-3".into());
+    assert_eq!(derive_family("work", &profile), "antigravity-3");
+    assert_eq!(store_family("work", &profile), "antigravity");
+
+    let mut other = prof(HarnessKind::Acp, &["codex-acp", "--data", "/tmp/antigravity"]);
+    assert_eq!(derive_family("work", &other), "codex");
+    other.family = Some("other".into());
+    assert_eq!(store_family("work", &other), "other");
+    other.family = Some("antigravity-preview".into());
+    assert_eq!(store_family("work", &other), "antigravity-preview");
+}
+
 /// A permission policy this build does not know (one a newer build added and saved, read again
 /// after a rollback) never stops the daemon: `Config::load` failed on it, so no chat could be
 /// reached until someone edited config.json by hand. It loads as `ask`, the default: a person
@@ -581,7 +602,7 @@ fn config_set_refuses_what_any_start_check_refuses() {
     assert_eq!(cfg.session.memory_mb, Some(6144));
     // WireGuard with its static settings and a well-formed peer passes; a malformed peer key,
     // which the transport's start refuses, is refused here first, naming the peer.
-    cfg.transport.wireguard_static = Some(crate::wireguard::StaticConfig {
+    cfg.transport.wireguard_static = Some(crate::wireguard_config::StaticConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         address: "10.77.0.1:4100".parse().unwrap(),
     });

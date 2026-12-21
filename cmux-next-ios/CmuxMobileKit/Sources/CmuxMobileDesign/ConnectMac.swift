@@ -73,6 +73,11 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
 /// when the Mac shows up. Used by the Workspaces empty state and the
 /// first-run setup. The Mac's switch lives in its Settings → Mobile.
 public struct ConnectMacSteps: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var scaledMarker: CGFloat = 22
+    // At accessibility sizes an SF Symbol can be wider than the entire
+    // original column. Let it follow the type without clipping in the scroll view.
+    private var largeMarkers: Bool { CmuxMobileDevice.isPad && typeSize.isAccessibilitySize }
     let email: String?
     /// The first online Mac, once one appears.
     let onlineMac: String?
@@ -87,10 +92,13 @@ public struct ConnectMacSteps: View {
     let approvals: [MacApproval]?
     /// Asks a Mac that refused this iPhone again, or redials one it can't reach (setup only).
     let askAgain: ((String) -> Void)?
+    /// The numbered steps. Off only for the App Review demo account on setup, whose demo Mac
+    /// is ready from the start: the page shows just that Mac's row ("MacBook Pro is ready").
+    let showsSteps: Bool
 
     public init(email: String?, onlineMac: String?, teamName: String? = nil,
                 noMacsForAccount: Bool = false, openAccount: (() -> Void)? = nil,
-                approvals: [MacApproval]? = nil, askAgain: ((String) -> Void)? = nil) {
+                approvals: [MacApproval]? = nil, askAgain: ((String) -> Void)? = nil, showsSteps: Bool = true) {
         self.email = email
         self.onlineMac = onlineMac
         self.teamName = teamName
@@ -98,34 +106,40 @@ public struct ConnectMacSteps: View {
         self.openAccount = openAccount
         self.approvals = approvals
         self.askAgain = askAgain
+        self.showsSteps = showsSteps
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if onlineMac == nil, noMacsForAccount {
-                otherAccount
-            } else {
-                step(1, signInText)
+            if showsSteps {
+                if onlineMac == nil, noMacsForAccount {
+                    otherAccount
+                } else {
+                    step(1, signInText)
+                }
+                // A Mac with connections disabled has not registered with the account either.
+                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
             }
-            // A Mac with connections disabled has not registered with the account either.
-            step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
             if let approvals {
-                step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this iPhone."))
+                if showsSteps {
+                    step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this \(CmuxMobileDevice.name)."))
+                }
                 approvalRows(approvals)
-                    .padding(.top, 6)
+                    .padding(.top, showsSteps ? 6 : 0)
             } else {
                 status
                     .padding(.top, 6)
             }
         }
-        .frame(maxWidth: 340, alignment: .leading)
+        .frame(maxWidth: largeMarkers ? 580 : 340,
+               alignment: showsSteps ? .leading : .center)
     }
 
     /// One row per online Mac, or the wait for one.
     @ViewBuilder private func approvalRows(_ approvals: [MacApproval]) -> some View {
         if approvals.isEmpty {
             HStack(spacing: 10) {
-                CmuxSpinner().controlSize(.small)
+                CmuxSpinner(role: .connecting).controlSize(.small)
                 Text("Waiting for your Mac…")
             }
             .font(theme.type.rowSubtitle)
@@ -148,7 +162,7 @@ public struct ConnectMacSteps: View {
             Group {
                 switch approval.state {
                 case .connecting, .asking:
-                    CmuxSpinner().controlSize(.small)
+                    CmuxSpinner(role: .connecting).controlSize(.small)
                 case .refused:
                     Image(systemName: "xmark.circle.fill").foregroundStyle(theme.colors.danger.color)
                 case .unreachable, .signedOut, .failed:
@@ -157,7 +171,7 @@ public struct ConnectMacSteps: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.colors.success.color)
                 }
             }
-            .frame(width: 18)
+            .frame(width: largeMarkers ? scaledMarker : 18)
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
             // The row's text says the state; the icon would be a second, unlabeled stop.
             .accessibilityHidden(true)
@@ -191,8 +205,8 @@ public struct ConnectMacSteps: View {
     private func approvalTitle(_ approval: MacApproval) -> LocalizedStringKey {
         switch approval.state {
         case .connecting: "Connecting to \(approval.name)…"
-        case .asking: "Allow this iPhone on \(approval.name)"
-        case .refused: "\(approval.name) didn't allow this iPhone"
+        case .asking: "Allow this \(CmuxMobileDevice.name) on \(approval.name)"
+        case .refused: "\(approval.name) didn't allow this \(CmuxMobileDevice.name)"
         case .unreachable: "Can't reach \(approval.name)"
         case .signedOut: "Sign in again to reach \(approval.name)"
         case .failed: "Couldn't connect to \(approval.name)"
@@ -206,7 +220,7 @@ public struct ConnectMacSteps: View {
         case .asking: "Look for cmux on your Mac"
         case .refused: "Ask again, then click Allow on the Mac"
         case .unreachable: "Make sure cmux is open on your Mac"
-        case .signedOut: "This iPhone's session ended: sign out, then sign in"
+        case .signedOut: "This \(CmuxMobileDevice.name)'s session ended: sign out, then sign in"
         case .failed(let reason, _): "\(reason)"
         }
     }
@@ -246,13 +260,14 @@ public struct ConnectMacSteps: View {
     }
 
     private func step(_ number: Int, _ text: Text) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let diameter = largeMarkers ? scaledMarker : 22
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(number)")
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(theme.colors.label)
-                .frame(width: 22, height: 22)
+                .frame(width: diameter, height: diameter)
                 .background(theme.colors.fill.color, in: .circle)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 6 }
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - diameter * 6 / 22 }
             text
                 .font(theme.type.body)
                 .foregroundStyle(theme.colors.label)
@@ -271,7 +286,7 @@ public struct ConnectMacSteps: View {
                     Text("\(onlineMac) is online")
                 }
             } else {
-                CmuxSpinner().controlSize(.small)
+                CmuxSpinner(role: .connecting).controlSize(.small)
                 Text("Waiting for your Mac…")
             }
         }

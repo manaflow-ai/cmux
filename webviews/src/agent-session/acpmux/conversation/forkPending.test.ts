@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
+import type { ModelSwitch } from "../model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -19,7 +20,7 @@ afterAll(async () => {
   dom.window.close();
 });
 
-type Row = { id: string; kind: string; text?: string };
+type Row = { id: string; kind: string; text?: string; modelSwitch?: ModelSwitch };
 type Shown = { rows: Row[]; forkPending?: { since: number } };
 
 /// A client whose fork waits for `answer`, and every request it sent besides.
@@ -175,6 +176,49 @@ test("a fork's transcript names the chat its history above came from", async () 
   }
 });
 
+// The model menu's switch onto another harness read "Forked from <chat>. This fork starts from the
+// chat's transcript." The person's switch (acpmux marks it `switch`) is one Switched models line with
+// each side's harness and model; an agent's fork onto another harness keeps Forked from.
+test("the person's model switch reads as one switched-models line, an agent's fork as forked from", async () => {
+  const { client, shown } = await forkingClient();
+  const internals = client as unknown as {
+    sessions: Record<string, unknown>[];
+    reduce(event: Record<string, unknown>): void;
+    snapshot(): void;
+  };
+  try {
+    internals.sessions = [{ sessionId: "chat-0", name: "release-fix", title: "Release asset step", harness: "claude" }];
+    const onto = (seq: number, extra: Record<string, unknown>) => ({
+      seq,
+      at: seq,
+      dir: "mux",
+      kind: "forked",
+      msg: {
+        parentId: "chat-0",
+        forkSeq: seq - 1,
+        from: "transcript",
+        fromHarness: "claude",
+        harness: "codex",
+        ...extra,
+      },
+    });
+    internals.reduce(onto(50, { switch: true, fromModel: "claude-opus-5-5" }));
+    internals.reduce(onto(51, {}));
+    internals.snapshot();
+    const switched = shown.rows.find((row) => row.id === "forked-from-50");
+    expect(switched?.modelSwitch).toEqual({
+      from: { harness: "claude", model: "claude-opus-5-5" },
+      to: { harness: "codex" },
+    });
+    expect(shown.rows.find((row) => row.id === "forked-from-51")?.modelSwitch).toBeUndefined();
+    expect(shown.rows.find((row) => row.id === "forked-from-51")?.text).toBe(
+      "Forked from release-fix. Everything above is from that chat.",
+    );
+  } finally {
+    client.close();
+  }
+});
+
 // A fork acpmux refuses is feedback on the click: a toast in the pane (toastSink), never a
 // transcript row (review of #37629, F1).
 test("a failed fork says so in a toast, not a transcript row", async () => {
@@ -200,7 +244,7 @@ test("a failed fork says so in a toast, not a transcript row", async () => {
 
 // A model switch in a started chat (Leo 2026-11-11: "if i switch to a different model in a chat, it
 // should just be able to seamlesly within the same pane do stuff and stop asking so much
-// bullshit"): the client forks the whole chat onto the picked harness and model, shows the pending
+// nonsense"): the client forks the whole chat onto the picked harness and model, shows the pending
 // line while acpmux starts the target harness, and opens the fork in this pane; a refusal or Cancel
 // rejects, so the composer keeps the message.
 test("forkTo forks the chat live onto the picked harness and model, shows pending, and opens it here", async () => {
@@ -317,6 +361,43 @@ test("a fork answered after the page reselected opens its own tab, or is taken b
     expect(await here).toBeUndefined();
     const kill = sent.filter((call) => call.method === "_acpmux/kill").at(-1);
     expect(kill?.params).toEqual({ sessionId: "fork-2", purge: true, cancelFork: true });
+  } finally {
+    client.close();
+  }
+});
+
+test("forkToAccount forks live onto an isolated routeId (or null for built-in login) and opens it here", async () => {
+  const { client, shown, answers, sent } = await forkingClient();
+  const opened: string[] = [];
+  (client as unknown as { select(id: string): Promise<string> }).select = async (id) => {
+    opened.push(id);
+    (client as unknown as { selectedSessionId: string }).selectedSessionId = id;
+    return id;
+  };
+  try {
+    const toIsolated = client.forkToAccount("chat-1", "agy-b");
+    await Promise.resolve();
+    expect(shown.forkPending?.since).toBeNumber();
+    expect((shown.forkPending as { since: number; switching?: true } | undefined)?.switching).toBe(true);
+    expect(sent[0]).toEqual({
+      method: "acp.session.fork",
+      params: { sessionId: "chat-1", live: true, routeId: "agy-b", cancelToken: expect.any(String) },
+    });
+    answers[0]!.resolve({ sessionId: "fork-agy-b" });
+    expect(await toIsolated).toBe("fork-agy-b");
+    expect(shown.forkPending).toBeUndefined();
+    expect(opened).toEqual(["fork-agy-b"]);
+
+    // Switching back to built-in CLI login sends explicit routeId: null.
+    const toBuiltin = client.forkToAccount("fork-agy-b", null);
+    await Promise.resolve();
+    expect(sent[1]).toEqual({
+      method: "acp.session.fork",
+      params: { sessionId: "fork-agy-b", live: true, routeId: null, cancelToken: expect.any(String) },
+    });
+    answers[1]!.resolve({ sessionId: "fork-builtin" });
+    expect(await toBuiltin).toBe("fork-builtin");
+    expect(opened).toEqual(["fork-agy-b", "fork-builtin"]);
   } finally {
     client.close();
   }

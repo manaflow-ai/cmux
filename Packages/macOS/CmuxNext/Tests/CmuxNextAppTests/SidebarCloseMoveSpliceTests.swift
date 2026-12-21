@@ -170,11 +170,11 @@ import Testing
         let b = SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("b"), title: "b"))
         let c = SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("c"), title: "c"))
         let s = { (nodes: [SidebarNode]) in Insert.sections(nodes) }
-        #expect(SidebarSection.looseRemoval(from: s([a, b, c]), to: s([a, c]))?.node == 1)
-        #expect(SidebarSection.looseRemoval(from: s([a, b, c]), to: s([c])) == nil)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([c, a, b]))?.insertion.node == 0)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([b, c, a]))?.removal.node == 0)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([c, b, a])) == nil)
-        #expect(SidebarSection.looseMove(from: s([a, b, c]), to: s([a, b, c])) == nil)
+        #expect(SidebarSection.looseRemoval(.init(from: s([a, b, c]), to: s([a, c])))?.node == 1)
+        #expect(SidebarSection.looseRemoval(.init(from: s([a, b, c]), to: s([c]))) == nil)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([c, a, b])))?.insertion.node == 0)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([b, c, a])))?.removal.node == 0)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([c, b, a]))) == nil)
+        #expect(SidebarSection.looseMove(.init(from: s([a, b, c]), to: s([a, b, c]))) == nil)
     }
 }

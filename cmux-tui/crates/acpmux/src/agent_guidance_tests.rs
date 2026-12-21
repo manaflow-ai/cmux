@@ -6,57 +6,30 @@ fn skill(root: &Path, dir: &str, text: &str) {
 }
 
 #[test]
-fn families_get_their_own_guidance() {
-    let on = Switches::default();
-    // Claude Code: the rules a cut skill listing would hide, then the skill for the rest.
-    let claude = first_turn_text(Family::Claude, &on, &[]).unwrap();
-    assert!(claude.contains("cmux:cmux-chat") && claude.contains("first reads"), "{claude}");
-    for rule in ["background", "HOST/NAME", "recap", "acpmux_wrap_up", "cmux:cmux-ui-preview"] {
-        assert!(claude.contains(rule), "{rule} missing: {claude}");
+fn builtin_behavioral_guidance_is_empty_for_all_families() {
+    assert!(CLAUDE_GUIDANCE.is_empty());
+    assert!(AGENT_GUIDANCE.is_empty());
+    let on = Switches { claude: true, codex: true, other: true, user_skills: true };
+    for family in [Family::Claude, Family::Codex, Family::Other] {
+        assert_eq!(first_turn_text(family, &on, &[]), None);
     }
-    assert!(claude.len() < AGENT_GUIDANCE.len(), "stays under Codex's: {} bytes", claude.len());
-    let codex = first_turn_text(Family::Codex, &on, &[]).unwrap();
-    for tool in [
-        "cmux.subsessions_start_session",
-        "cmux.sessions_offer_session",
-        "cmux.sessions_suggest_tasks",
-        "recap",
-        "inline code",
-    ] {
-        assert!(codex.contains(tool), "{tool} missing: {codex}");
-    }
-    // cmux shows no agent to-do list, so no guidance asks for one.
-    for text in [&claude, &codex] {
-        for tool in ["TaskCreate", "TaskUpdate", "TodoWrite", "update_plan", "checklist"] {
-            assert!(!text.contains(tool), "{tool} named: {text}");
-        }
-    }
-    assert!(codex.contains("skip this when they are not"), "{codex}");
-    // How to wait on CI, kill processes or ride out a rate limit is the person's (or their
-    // own instructions') call, not cmux's (Leo, 2026-11-26: "identify all the weird
-    // opinoinated fleet things we shipped into the app and remove them").
-    for text in [&claude, &codex] {
-        for rule in ["gh pr checks", "gh run view", "rate limit", "by PID"] {
-            assert!(!text.contains(rule), "{rule} named: {text}");
-        }
-    }
-    // Every chat pays these bytes on every request (Leo, 2026-11-25: "Well we obviously need to
-    // compress the shit out of this and other docs and instructions"). A new rule replaces
-    // words, it does not add a paragraph: 1,215 -> 846 and 1,939 -> 1,462 bytes on 11-25.
-    assert!(CLAUDE_GUIDANCE.len() <= 900, "CLAUDE_GUIDANCE is {} bytes", CLAUDE_GUIDANCE.len());
-    assert!(AGENT_GUIDANCE.len() <= 1_500, "AGENT_GUIDANCE is {} bytes", AGENT_GUIDANCE.len());
 }
 
 #[test]
-fn switches_turn_off_per_family_and_default_on() {
-    assert_eq!(Switches::from_settings_text(None), Switches::default());
-    assert_eq!(Switches::from_settings_text(Some("not json")), Switches::default());
+fn switches_preserve_backward_compatible_parsing_and_user_skills_default() {
+    let defaults = Switches::default();
+    assert!(!defaults.claude && !defaults.codex && !defaults.other && defaults.user_skills);
+    assert_eq!(Switches::from_settings_text(None), defaults);
+    assert_eq!(Switches::from_settings_text(Some("not json")), defaults);
+    assert_eq!(first_turn_text(Family::Claude, &defaults, &[]), None);
+    assert_eq!(first_turn_text(Family::Codex, &defaults, &[]), None);
+    assert_eq!(first_turn_text(Family::Other, &defaults, &[]), None);
     let sw = Switches::from_settings_text(Some(
-        r#"{"agents": {"guidance": {"codex": false}}, "agents.guidance.userSkills": false}"#,
+        r#"{"agents": {"guidance": {"codex": true}}, "agents.guidance.userSkills": false}"#,
     ));
-    assert!(sw.claude && !sw.codex && sw.other && !sw.user_skills);
+    assert!(!sw.claude && sw.codex && !sw.other && !sw.user_skills);
     assert_eq!(first_turn_text(Family::Codex, &sw, &[]), None);
-    assert!(first_turn_text(Family::Other, &sw, &[]).is_some());
+    assert_eq!(first_turn_text(Family::Other, &sw, &[]), None);
 }
 
 #[test]
@@ -74,13 +47,16 @@ fn user_skills_are_read_validated_and_indexed_for_codex_only() {
     assert_eq!(skills.len(), 1, "{skills:?}");
     assert_eq!(skills[0].description, "Ship the app to staging.");
 
-    let on = Switches::default();
+    let on = Switches { claude: true, codex: true, other: true, user_skills: true };
     let codex = first_turn_text(Family::Codex, &on, &skills).unwrap();
     assert!(codex.contains("- deploy: Ship the app to staging. ("), "{codex}");
     assert!(codex.contains("deploy/SKILL.md"), "{codex}");
-    let claude = first_turn_text(Family::Claude, &on, &skills).unwrap();
-    assert!(!claude.contains("Ship the app"), "Claude gets them as a plugin: {claude}");
-    let off = Switches { codex: false, ..on };
+    assert_eq!(
+        first_turn_text(Family::Claude, &on, &skills),
+        None,
+        "Claude gets user skills as a plugin"
+    );
+    let off = Switches::default();
     let only_index = first_turn_text(Family::Codex, &off, &skills).unwrap();
     assert!(only_index.starts_with("The person's own skills"), "{only_index}");
 }
@@ -173,4 +149,13 @@ fn user_plugin_copies_regular_files_once_per_content() {
     .unwrap();
     assert_eq!(manifest["name"], USER_PLUGIN_NAME);
     assert_eq!(materialize_user_plugin(state.path(), &skills).unwrap().unwrap(), dir);
+}
+
+#[test]
+fn antigravity_receives_no_cmux_guidance_or_skill_index() -> Result<(), serde_json::Error> {
+    let mut cfg = crate::config::Config::default();
+    cfg.harnesses
+        .insert("antigravity".into(), serde_json::from_value(json!({"argv": ["agy", "acp"]}))?);
+    assert_eq!(for_session(&cfg, "antigravity", false), None);
+    Ok(())
 }

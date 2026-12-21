@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { changedWebviewsFiles, filterBaselineForFiles } from "./changed-files-scope.mjs";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * Fast Refresh ratchet for webviews/src. React Fast Refresh keeps a component's state across a save
@@ -26,6 +28,34 @@ const config = path.join(root, "scripts/lint/refresh-exports.json");
 const baselinePath = path.join(root, "scripts/refresh-exports-baseline.tsv");
 const HEADER =
   "# Non-component exports in a component file, per file, from before the rule (scripts/check-refresh-exports.mjs). Only moves down.\n";
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-refresh-exports.mjs",
+  "webviews/scripts/refresh-exports-baseline.tsv",
+  "webviews/scripts/lint/refresh-exports.json",
+  "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
+const IGNORED_SUFFIX = /\.(?:gallery|test|spec|fixture)\.tsx$/;
+
+/**
+ * Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed lintable files under `src/` (webviews-relative),
+ * or null for a full scan.
+ * @param {string | undefined} listPath
+ * @returns {string[] | null}
+ */
+export function changedRefreshExportFiles(listPath) {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed.filter((rel) => {
+    if (!rel.startsWith("src/")) return false;
+    const parts = rel.split("/");
+    if (parts.includes("node_modules") || parts.includes("generated")) return false;
+    const name = parts.at(-1) ?? "";
+    if (!/\.[cm]?[jt]sx?$/.test(name) || /\.d\.[cm]?ts$/.test(name)) return false;
+    return !IGNORED_SUFFIX.test(name);
+  });
+}
 
 /**
  * Each finding in Oxlint's JSON report as `file:line message`, by file (relative to webviews/).
@@ -85,10 +115,17 @@ export function compareToBaseline(found, baseline, exists) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const updateBaseline = process.argv.includes("--update-baseline");
+  const scopedFiles = updateBaseline ? null : changedRefreshExportFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  if (scopedFiles !== null && scopedFiles.length === 0) {
+    console.log("Fast Refresh exports checked (scoped: 0 files).");
+    process.exit(0);
+  }
   const oxlint = path.join(root, "node_modules/.bin/oxlint");
+  const targets = scopedFiles ?? ["src"];
   let report;
   try {
-    report = execFileSync(oxlint, ["-c", config, "-f", "json", "src"], {
+    report = execFileSync(oxlint, ["-c", config, "-f", "json", ...targets], {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 64 << 20,
@@ -101,10 +138,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const found = findingsByFile(report);
   const counts = new Map([...found].map(([file, lines]) => [file, lines.length]));
-  const baseline = readBaseline();
+  const fullBaseline = readBaseline();
+  const baseline = scopedFiles !== null ? filterBaselineForFiles(fullBaseline, new Set(scopedFiles)) : fullBaseline;
   const { grew, shrank } = compareToBaseline(found, baseline, (file) => existsSync(path.join(root, file)));
   const total = [...counts.values()].reduce((a, b) => a + b, 0);
-  if (process.argv.includes("--update-baseline")) {
+  if (updateBaseline) {
     if (grew.length && existsSync(baselinePath)) {
       console.error("check-refresh-exports: refusing to raise the baseline; move the export to a .ts file instead:");
       console.error(grew.join("\n"));
@@ -127,6 +165,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
-  else console.log(`Fast Refresh exports checked (${counts.size} files, ${total} on the baseline).`);
+  if (grew.length || shrinkVerdict("check-refresh-exports", shrank)) process.exitCode = 1;
+  else if (scopedFiles !== null) {
+    console.log(`Fast Refresh exports checked (scoped: ${scopedFiles.length} file(s), ${total} on the baseline).`);
+  } else console.log(`Fast Refresh exports checked (${counts.size} files, ${total} on the baseline).`);
 }

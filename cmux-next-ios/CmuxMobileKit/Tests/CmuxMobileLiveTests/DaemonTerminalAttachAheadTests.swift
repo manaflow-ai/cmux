@@ -14,7 +14,7 @@ import Testing
         let mac = AheadFakeMac()
         mac.daemon.afterAttach = nil
         mac.daemon.replay = "row 1\r\n$ "
-        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: mac.openChannel())
         }
         defer { session.stop() }
@@ -62,14 +62,14 @@ import Testing
     @Test func theAdoptingPageClaimsItsSizeAndNothingWasClaimedBefore() async throws {
         let mac = AheadFakeMac()
         mac.daemon.afterAttach = nil
-        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: mac.openChannel())
         }
         defer { session.stop() }
         #expect(session.startAhead {})
         try await waitUntil { session.isAttached }
         session.resize(columns: 54, rows: 42)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
         #expect(mac.commands("resize-surface").isEmpty, "a tab nobody opened resized the Mac's pane")
         session.start { _ in }
         session.resize(columns: 54, rows: 42)
@@ -87,7 +87,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
@@ -123,7 +123,7 @@ import Testing
     @Test func aClaimingPageAdoptingAFullScreenAppIsToldItIsOnTheAlternateScreen() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
@@ -147,32 +147,34 @@ import Testing
     }
 
     /// The shell ended while the attach waited for its page: the page shows its last screen and
-    /// the "[Detached]" line at once, nothing held for a claim no Mac will answer.
+    /// hears its end at once, nothing held for a claim no Mac will answer. (No terminal id to ask
+    /// the Mac by, so the stream's end is the terminal's: ``DaemonTerminalDetach``.)
     @Test func aPageAdoptingAnAttachWhoseShellEndedShowsItsLastScreen() async throws {
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
         session.reclaimWait = .seconds(30)
         #expect(session.startAhead {})
         try await waitUntil { session.isAttached }
-        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "shell exited"]))
+        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7]))
 
         var events: [TerminalSessionEvent] = []
         session.resize(columns: 50, rows: 20)
         session.start { events.append($0) }
         let text = events.compactMap { if case .output(let data) = $0 { String(decoding: data, as: UTF8.self) } else { nil } }.joined()
         #expect(text.contains("$ "), "the page never got the last screen: \(events)")
-        #expect(text.contains("[Detached"), "the page never got the detached line: \(events)")
+        #expect(events.contains(.closedOnMac), "the page never heard the end: \(events)")
+        #expect(!text.contains("no longer open"), "the end was written into the terminal: \(text)")
     }
 
     @Test func anAttachAheadLetGoClosesItsChannel() async throws {
         let mac = AheadFakeMac()
         mac.daemon.afterAttach = nil
-        let session = DaemonTerminalSession.aheadTestSession(surface: 7) { DaemonClient(channel: mac.openChannel()) }
+        let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: mac.openChannel()) }
         #expect(session.startAhead {})
         try await waitUntil { mac.attachedChannels == 1 }
         session.stop()
@@ -183,33 +185,11 @@ import Testing
 
     @Test func aStartedSessionCannotStartAhead() {
         let mac = AheadFakeMac()
-        let session = DaemonTerminalSession.aheadTestSession(surface: 7) { DaemonClient(channel: mac.openChannel()) }
+        let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: mac.openChannel()) }
         defer { session.stop() }
         session.start { _ in }
         #expect(!session.startAhead {})
         #expect(!session.isAhead)
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
-}
-
-extension DaemonTerminalSession {
-    /// A session for these tests: the liveness check's waits are an hour, so a starved test host
-    /// never closes a channel mid-test (only a liveness test wants the product's waits).
-    static func aheadTestSession(
-        surface: Int,
-        clientInfo: [String: String] = [:],
-        open: @escaping @Sendable () async throws -> DaemonClient
-    ) -> DaemonTerminalSession {
-        let session = DaemonTerminalSession(surface: surface, clientInfo: clientInfo, open: open)
-        session.livenessSendWait = .seconds(3600)
-        session.livenessQuietWait = .seconds(3600)
-        session.livenessPingTimeout = .seconds(3600)
-        return session
     }
 }
 

@@ -63,6 +63,11 @@
       "notices": ["first-party", "file:Contents/Frameworks/Chromium Embedded Framework.framework/Resources/CREDITS.html.gz", "file:Contents/Frameworks/Chromium Embedded Framework.framework/Resources/LICENSE.txt"]
     },
     {
+      "path": "Contents/Library/RemoteLayerSample/cmux-remote-layer-sample",
+      "what": "the first-party remote layer sample executable, built from Packages/Shared/CmuxRemoteLayerKit with only in-package Swift targets (bundle-remote-layer-sample.sh)",
+      "notices": ["first-party"]
+    },
+    {
       "path": "Contents/Library/cmux Remote (dev).app/Contents/MacOS/cmux-remote",
       "what": "cmux Remote, the pinned team-signed host, Computer Use and Screen Sharing worker that Release builds embed (Packages/macOS/CmuxRemote and the Swift packages it uses; scripts/cmux-next/build-cmux-remote-dev.sh, cmux-remote-dev.pin.json). WebRTC, the cmux Computer Use engine and the screen stream's rules are the three dylibs beside it, not linked in",
       "notices": ["first-party", "section:manual-swift-package-dependencies", "file:Contents/Library/cmux Remote (dev).app/Contents/Resources/Licenses/README.txt"]
@@ -116,6 +121,11 @@
       "path": "Contents/Resources/bin/cmux-launch-preread",
       "what": "the login-time pre-read (app.backgroundReady = warmAtLogin, off by default; cmux-tui crate cmux-launch-preread, bin cmux-launch-preread): reads the app's code into the page cache at login and exits, std and libc only",
       "notices": ["first-party", "section:rust-cmux-cli", "rust-std", "section:manual-rust-and-zig-standard-libraries"]
+    },
+    {
+      "path": "Contents/Resources/bin/cmux-cloud-v2-bridge",
+      "what": "the Cloud v2 bridge (cloud-ts/apps/cmux-bridge, first-party TypeScript) compiled into one executable by `bun build --compile` (scripts/cmux-next/build-cloud-v2-bridge.sh): the Bun runtime with the bridge's script appended; it bundles no npm package",
+      "notices": ["first-party", "section:manual-bun-runtime-cloud-v2-bridge"]
     },
     {
       "path": "Contents/Resources/bin/cmux-app-host",

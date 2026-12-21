@@ -46,8 +46,6 @@ extension AppServices {
             BrowserDesignModeController.tempFiles.removeLeftovers(before: LaunchTimesRecorder.processStart)
         }
         DaemonClosedHistory.emptyAgentHomeTrash()
-        CloudMachineUpdates.start(self)
-        cloud.agentCredentials.resendOnNewLinks { [machines = self.machines] in machines.cloud.map { .init(machine: $0.machineID, handshake: CloudMachineUpdates.handshake($0, machines: machines)) } }
         autoArchive.start()
         workspaceHibernation.start()
         ssh.start()
@@ -103,6 +101,7 @@ extension AppServices {
         newTabSpares.prewarm(); newTabSpares.start()
         pageHostPool.start(isMainWindow: { [weak self] window in self?.windows.controllers.contains { $0.window === window } == true },
                            fallback: { [weak self] window in self?.windows.controllers.compactMap(\.window).first { $0 !== window && $0.isVisible } })
-        pageHostPool.noteLikely()
+        pageHostPool.onSpareReady = { [weak self] _ in self?.settingsWindow.kept.spareReady() } // Settings, made ahead of its key once opened
+        newTabSpares.onPaneLayoutChange = { [weak self] in if self?.pageHostPool.isLikely == true { self?.settingsWindow.kept.warm() } }
     }
 }

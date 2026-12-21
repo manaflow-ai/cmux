@@ -10,17 +10,9 @@
 //
 // l10n-allow-file: the notes are text for the agent, not the person, so they are not localized.
 import type { StringKey, Translate } from "./i18n";
-import browserUseTile from "./icons/browserUseTile.png";
-import computerUseTile from "./icons/computerUseTile.png";
+import { getToolMentionTile } from "./toolMentionTileStore";
 import { codeSpans, skillsFirst, type SlashCommand } from "./slashCommands";
-
-/// Computer Use's tile (the midnight cursor): the composer's @computer-use and the setup window's head.
-/// Imported, not `new URL(..., import.meta.url)`: the shipped pages inline each PNG as a data URL, and a
-/// classic (non-module) script that bundles this file cannot parse `import.meta`.
-export const COMPUTER_USE_TILE: string = computerUseTile;
-
-/// Browser Use's tile (Lucas's globe on the computer use tile: same navy, glow and gradient): the composer's @browser-use.
-export const BROWSER_USE_TILE: string = browserUseTile;
+import { withoutAnnotationsBlock } from "./annotations/annotationModel";
 
 export type ToolMentionId = "computer-use" | "browser-use";
 
@@ -43,7 +35,9 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     hint: "mention.computerUseHint",
     icon: "computeruse.observe",
     // Lucas 2026-11-23: "lets use this icon here for computer use" (the midnight cursor tile).
-    image: COMPUTER_USE_TILE,
+    get image() {
+      return getToolMentionTile("computer-use");
+    },
     words: ["computer-use", "computer use", "cu"],
   },
   {
@@ -52,7 +46,9 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     hint: "mention.browserUseHint",
     icon: "browser",
     // Lucas 2026-12-02: the globe made from the computer use tile.
-    image: BROWSER_USE_TILE,
+    get image() {
+      return getToolMentionTile("browser-use");
+    },
     words: ["browser-use", "browser use", "bu"],
   },
 ];
@@ -100,7 +96,9 @@ export function toolSlashCommands(t: Translate): SlashCommand[] {
     description: t(tool.hint),
     source: "extension",
     icon: tool.icon,
-    image: tool.image,
+    get image() {
+      return getToolMentionTile(tool.id);
+    },
     label: t(tool.label),
   }));
 }
@@ -129,7 +127,8 @@ const CMUX_TOOL_SKILLS: ReadonlySet<string> = new Set(["cmux:cmux-browser", "cmu
 /// fenced block or an inline span is literal text, never a mention), in menu order.
 export function toolMentionsIn(text: string): readonly ToolMentionId[] {
   if (!text.includes("@") && !text.includes("$")) return [];
-  const prose = withoutCode(text);
+  // Quoted reply text in a response annotations block is the agent's words, not the person's ask.
+  const prose = withoutCode(withoutAnnotationsBlock(text));
   const found = new Set<string>();
   // Markdown's emphasis around it (`**@computer-use**`) is no part of the word, the badge drew it the
   // same; emphasis then more letters (`@computer-use_notes`) is another word.
@@ -357,7 +356,7 @@ const NOTES: Record<ToolMentionId, string> = {
   "computer-use":
     "The person wrote @computer-use: do this with cmux Computer Use, which drives the apps on this Mac (the cmux-computer-use skill and its tools). Use it for the steps that need an app's own window.",
   "browser-use":
-    "The person wrote @browser-use: do this in the cmux browser (the cmux-browser skill, or `cmux browser` in your shell), not in a separate or headless browser.",
+    "The person wrote @browser-use: do this in the cmux browser with the browser REPL (`browser_repl_eval` of the cmux tools; the cmux-browser skill): `tabs.list({ all: true })` lists the person's open tabs and splits, signed-in ones too, and `tabs.use(id)` drives one in place with the agent cursor. Not in a separate or headless browser.",
 };
 
 /// The note a send that names tools adds for the agent; undefined when it names none. It starts on

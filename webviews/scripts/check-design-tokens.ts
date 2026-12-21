@@ -28,13 +28,36 @@
  * a literal colour, duration or easing is refused even as a var() fallback or in a custom property, a
  * radius must be a token, and a TSX file holds no colour literal. A new visible element adds its files here.
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import {
+  isNumericLiteral,
+  isStringLiteral,
+  jsxTextStart,
+  lineNumberAt,
+  logicalAncestorIndex,
+  parseOxc,
+  stringLikeText,
+  unwrapChain,
+  runOxcWorkers,
+  walkOxcStack,
+  type IndexedItem,
+  type OxcNode,
+  type ParsedOxcFile,
+} from "./oxcAst";
 import { fillKind, glassContextRules, targetsRequiredGlass, type Block } from "./check-glass-never-opaque";
 import { isIconSelector } from "./check-icon-scale";
-import { designTokens, normalizePxMs, propertyFamily, tokenFor, type TokenFamily } from "./design-token-values";
+import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
+import {
+  designTokens,
+  GLOBAL_TOKEN_SHEETS,
+  normalizePxMs,
+  propertyFamily,
+  tokenFor,
+  type TokenFamily,
+} from "./design-token-values";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
@@ -330,10 +353,10 @@ export function tokenOnlyKind(property: string, value: string): string | undefin
 }
 
 /** A token-only file's findings: the ratchet's (no baseline) plus the stricter ones. */
-export function tokenOnlyFindings(rel: string, source: string): Finding[] {
+export function tokenOnlyFindings(rel: string, source: string, parsedBlocks?: ParsedBlock[]): Finding[] {
   const findings: Finding[] = [];
   if (rel.endsWith(".css")) {
-    for (const block of parse(source)) {
+    for (const block of parsedBlocks ?? parse(source)) {
       for (const declaration of block.declarations) {
         const why = tokenOnlyKind(declaration.property, declaration.value);
         if (why)
@@ -366,8 +389,9 @@ export function tokenOnlyFindings(rel: string, source: string): Finding[] {
 }
 
 /** All token-only findings; each is an error regardless of baseline. */
-export function findTokenOnlyViolations(): Finding[] {
-  return TOKEN_ONLY_FILES.flatMap((rel) => {
+export function findTokenOnlyViolations(scopedRel?: ReadonlySet<string>): Finding[] {
+  const targets = scopedRel ? TOKEN_ONLY_FILES.filter((rel) => scopedRel.has(rel)) : TOKEN_ONLY_FILES;
+  return targets.flatMap((rel) => {
     const path = join(SRC, rel);
     if (!existsSync(path))
       return [
@@ -381,16 +405,18 @@ export function findTokenOnlyViolations(): Finding[] {
         },
       ];
     const source = readFileSync(path, "utf8");
-    const ratchet = rel.endsWith(".css") ? findingsForFile(path) : [];
-    return [...ratchet, ...tokenOnlyFindings(rel, source)];
+    if (rel.endsWith(".css")) {
+      const blocks = parse(source);
+      return [...findingsForFile(path, blocks), ...tokenOnlyFindings(rel, source, blocks)];
+    }
+    return tokenOnlyFindings(rel, source);
   });
 }
 
-function findingsForFile(file: string): Finding[] {
-  const text = readFileSync(file, "utf8");
+function findingsForFile(file: string, parsedBlocks?: ParsedBlock[]): Finding[] {
   const rel = relative(SRC, file);
   const tokenFile = TOKEN_FILES.has(rel.replaceAll("\\", "/"));
-  const blocks = parse(text);
+  const blocks = parsedBlocks ?? parse(readFileSync(file, "utf8"));
   const findings: Finding[] = [];
   for (const block of blocks) {
     if (block.selector.startsWith("@") || inReduce(block)) continue;
@@ -435,10 +461,12 @@ function findingsForFile(file: string): Finding[] {
   return findings;
 }
 
-function glassFindings(): Finding[] {
+function glassFindings(scopedCssRel?: ReadonlySet<string>): Finding[] {
+  if (scopedCssRel !== undefined && scopedCssRel.size === 0) return [];
   const blocks = glassContextRules(SRC) as Block[];
   const findings: Finding[] = [];
   for (const block of blocks) {
+    if (scopedCssRel && !scopedCssRel.has(block.file.replaceAll("\\", "/"))) continue;
     if (inReduce(block as unknown as ParsedBlock)) continue;
     const named = NAMED_GLASS.test(block.selector);
     const glass =
@@ -470,15 +498,68 @@ function glassFindings(): Finding[] {
   return findings;
 }
 
-function tsxFiles(): string[] {
-  const walk = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "generated")) return [];
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) return walk(path);
-      return entry.name.endsWith(".tsx") && !entry.name.includes(".test.") ? [path] : [];
-    });
-  return walk(SRC);
+// Sound raw-source pre-filters so files that cannot trigger a TS/TSX rule skip TypeScript AST parsing.
+// Escapes that can decode to an ASCII character (0x00–0x7F) or join tokens across a line continuation fall through
+// to the AST walk; non-ASCII UI escapes like \u2026 (…) or \u2014 (—) cannot synthesize ASCII tokens and stay skipped.
+const ASCII_UNICODE_ESCAPE = /\\u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})/;
+const STRING_CHAR_ESCAPE = new RegExp(
+  `${ASCII_UNICODE_ESCAPE.source}|\\\\(?:x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\\r?\\n)`,
+);
+// Only `style={{ ... }}` (with optional parens/comments between `=` / `{` and the object literal `{`) matches.
+const INLINE_STYLE_HINT = new RegExp(
+  `\\bstyle\\s*(?:(?:\\/\\/[^\\n]*\\n|\\/\\*[\\s\\S]*?\\*\\/)\\s*)*=\\s*\\{(?:\\s|\\(|\\/\\/[^\\n]*\\n|\\/\\*[\\s\\S]*?\\*\\/)*\\{|${ASCII_UNICODE_ESCAPE.source}`,
+);
+const QUOTED_PX_MS = /["'`]\s*(?:\\[ntr]\s*)*(-?(?:\d+\.?\d*|\.\d+)(?:px|ms))\s*(?:\\[ntr]\s*)*["'`]/gi;
+const RAW_MOTION_TIME = /(?<![\d.])(\d+(?:\.\d+)?|\.\d+) ?(ms|s)\b/g;
+const SCRIPT_MOTION_NUM_NAME_HINT = /(?:MS|[a-z]Ms|\bms|[Dd]uration|DURATION)\b/;
+const NON_PLAIN_NUMERIC =
+  /(?:\b0[xXbBoO][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*|(?:\b\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?|(?<!\d)\.\d+(?:_\d+)*)[eE][+-]?\d+(?:_\d+)*|\b\d+(?:_\d+)+(?![eE]))/g;
+
+let tokenValueSetCache: Set<string> | undefined;
+function designTokenValueSet(): Set<string> {
+  tokenValueSetCache ??= new Set(designTokens().map((token) => token.value));
+  return tokenValueSetCache;
+}
+
+function mayHaveInlineStyle(source: string): boolean {
+  return INLINE_STYLE_HINT.test(source);
+}
+
+function mayHaveTsTokenCopy(source: string): boolean {
+  if (STRING_CHAR_ESCAPE.test(source)) return true;
+  const known = designTokenValueSet();
+  QUOTED_PX_MS.lastIndex = 0;
+  for (let match = QUOTED_PX_MS.exec(source); match; match = QUOTED_PX_MS.exec(source)) {
+    const normalized = normalizePxMs(match[1]!);
+    if (normalized && known.has(normalized)) return true;
+  }
+  return false;
+}
+
+let scaleDecimalNumberCache: RegExp | undefined;
+function scaleDecimalNumber(): RegExp {
+  scaleDecimalNumberCache ??= new RegExp(
+    `(?<!\\d)0*(?:${[...SCALE.ms].map((value) => String(value).replace(".", "\\.")).join("|")})(?!\\d)`,
+  );
+  return scaleDecimalNumberCache;
+}
+
+function mayHaveScriptMotion(source: string): boolean {
+  if (STRING_CHAR_ESCAPE.test(source)) return true;
+  if (source.includes("cubic-bezier(")) return true;
+  RAW_MOTION_TIME.lastIndex = 0;
+  for (let match = RAW_MOTION_TIME.exec(source); match; match = RAW_MOTION_TIME.exec(source)) {
+    const ms = Number(match[1]) * (match[2] === "s" ? 1000 : 1);
+    if (SCALE.ms.has(Math.round(ms * 1000) / 1000)) return true;
+  }
+  if (SCRIPT_MOTION_NUM_NAME_HINT.test(source)) {
+    if (scaleDecimalNumber().test(source)) return true;
+    NON_PLAIN_NUMERIC.lastIndex = 0;
+    for (let match = NON_PLAIN_NUMERIC.exec(source); match; match = NON_PLAIN_NUMERIC.exec(source)) {
+      if (SCALE.ms.has(Number(match[0].replaceAll("_", "")))) return true;
+    }
+  }
+  return false;
 }
 
 /** React appends px to bare numbers on these properties. */
@@ -490,78 +571,104 @@ function kebab(name: string): string {
 }
 
 /** Strip syntax-only wrappers around a style expression. */
-function unwrapExpression(node: ts.Expression): ts.Expression {
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
-    return unwrapExpression(node.expression);
+function unwrapExpression(node: OxcNode): OxcNode {
+  let cur = unwrapChain(node) ?? node;
+  while (
+    cur.type === "ParenthesizedExpression" ||
+    cur.type === "TSAsExpression" ||
+    cur.type === "TSSatisfiesExpression"
+  ) {
+    cur = unwrapChain(cur.expression as OxcNode) ?? (cur.expression as OxcNode);
   }
-  return node;
+  return cur;
+}
+
+function propKeyName(prop: OxcNode): string | undefined {
+  if (prop.computed) return undefined;
+  const key = prop.key as OxcNode | undefined;
+  if (!key) return undefined;
+  if (key.type === "Identifier") return key.name as string;
+  if (isStringLiteral(key)) return key.value as string;
+  return undefined;
 }
 
 /** Literal values of an inline style property: string, number, or either branch of ?: / ?? / ||. */
-function styleValues(node: ts.Expression, property: string): string[] {
-  node = unwrapExpression(node);
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
-  if (ts.isTemplateExpression(node))
-    return [node.head.text + node.templateSpans.map((span) => `var(--expr)${span.literal.text}`).join("")];
-  if (ts.isNumericLiteral(node))
-    return [PX_NUMBER_PROPERTY.test(property) && Number(node.text) !== 0 ? `${node.text}px` : node.text];
+function styleValues(rawNode: OxcNode, property: string): string[] {
+  const node = unwrapExpression(rawNode);
+  const str = stringLikeText(node);
+  if (str !== undefined) return [str];
+  if (node.type === "TemplateLiteral") {
+    const quasis = node.quasis as Array<{ value?: { cooked?: string | null; raw?: string } }>;
+    if (quasis.length > 0) {
+      const head = quasis[0]!.value?.cooked ?? quasis[0]!.value?.raw ?? "";
+      return [
+        head +
+          quasis
+            .slice(1)
+            .map((q) => `var(--expr)${q.value?.cooked ?? q.value?.raw ?? ""}`)
+            .join(""),
+      ];
+    }
+  }
+  if (isNumericLiteral(node)) {
+    const num = node.value as number;
+    const text = String(num);
+    return [PX_NUMBER_PROPERTY.test(property) && num !== 0 ? `${text}px` : text];
+  }
   if (
-    ts.isPrefixUnaryExpression(node) &&
-    node.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(node.operand)
-  )
-    return styleValues(node.operand, property).map((value) => `-${value}`);
-  if (ts.isConditionalExpression(node))
-    return [...styleValues(node.whenTrue, property), ...styleValues(node.whenFalse, property)];
-  if (
-    ts.isBinaryExpression(node) &&
-    (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-      node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-  )
-    return styleValues(node.right, property);
+    node.type === "UnaryExpression" &&
+    node.operator === "-" &&
+    node.prefix === true &&
+    isNumericLiteral(node.argument as OxcNode | undefined)
+  ) {
+    return styleValues(node.argument as OxcNode, property).map((value) => `-${value}`);
+  }
+  if (node.type === "ConditionalExpression") {
+    return [...styleValues(node.consequent as OxcNode, property), ...styleValues(node.alternate as OxcNode, property)];
+  }
+  if (node.type === "LogicalExpression" && (node.operator === "??" || node.operator === "||")) {
+    return styleValues(node.right as OxcNode, property);
+  }
   return [];
 }
 
 /** Literal design values in TSX inline `style={{ ... }}`, judged like the CSS declaration. */
-export function inlineStyleFindings(rel: string, source: string): Finding[] {
-  const ast = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+export function inlineStyleFindings(rel: string, source: string, sharedAst?: ParsedOxcFile): Finding[] {
+  if (!mayHaveInlineStyle(source)) return [];
+  const ast = sharedAst ?? parseOxc(rel, source, "tsx");
   const findings: Finding[] = [];
-  const visit = (node: ts.Node) => {
-    const styleObject =
-      ts.isJsxAttribute(node) &&
-      ts.isIdentifier(node.name) &&
-      node.name.text === "style" &&
-      node.initializer &&
-      ts.isJsxExpression(node.initializer) &&
-      node.initializer.expression
-        ? unwrapExpression(node.initializer.expression)
-        : undefined;
-    if (styleObject && ts.isObjectLiteralExpression(styleObject)) {
-      for (const prop of styleObject.properties) {
-        if (!ts.isPropertyAssignment(prop)) continue;
-        const name = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : undefined;
-        if (!name || name.startsWith("--")) continue;
-        const property = kebab(name);
-        const line = ast.getLineAndCharacterOfPosition(prop.getStart(ast)).line + 1;
-        for (const value of styleValues(prop.initializer, property)) {
-          const kind =
-            SPACING_PROPERTY.test(property) && isOutsideScale(property, value)
-              ? "spacing"
-              : HEIGHT_PROPERTY.test(property)
-                ? undefined
-                : tokenLiteralKind(property, value);
-          if (kind) findings.push({ file: rel, kind, selector: "style={{}}", property, value, line });
-        }
+  walkOxcStack(ast.program as unknown as OxcNode, (node) => {
+    if (
+      node.type !== "JSXAttribute" ||
+      (node.name as OxcNode | undefined)?.type !== "JSXIdentifier" ||
+      (node.name as OxcNode).name !== "style"
+    ) {
+      return;
+    }
+    const init = node.value as OxcNode | null | undefined;
+    if (!init || init.type !== "JSXExpressionContainer") return;
+    const expr = init.expression as OxcNode | undefined;
+    if (!expr || expr.type === "JSXEmptyExpression") return;
+    const styleObject = unwrapExpression(expr);
+    if (styleObject.type !== "ObjectExpression") return;
+    for (const prop of styleObject.properties as OxcNode[]) {
+      if (prop.type !== "Property" || prop.kind !== "init" || prop.shorthand || prop.method) continue;
+      const name = propKeyName(prop);
+      if (!name || name.startsWith("--")) continue;
+      const property = kebab(name);
+      const line = lineNumberAt(ast, prop.start);
+      for (const value of styleValues(prop.value as OxcNode, property)) {
+        const kind =
+          SPACING_PROPERTY.test(property) && isOutsideScale(property, value)
+            ? "spacing"
+            : HEIGHT_PROPERTY.test(property)
+              ? undefined
+              : tokenLiteralKind(property, value);
+        if (kind) findings.push({ file: rel, kind, selector: "style={{}}", property, value, line });
       }
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  });
   return findings;
-}
-
-function tsxFindings(): Finding[] {
-  return tsxFiles().flatMap((file) => inlineStyleFindings(relative(SRC, file), readFileSync(file, "utf8")));
 }
 
 /*
@@ -602,10 +709,10 @@ function onScale(family: TokenFamily, value: string, icon: boolean): boolean {
   return false;
 }
 
-function cssTokenCopies(file: string): Finding[] {
+function cssTokenCopies(file: string, parsedBlocks?: ParsedBlock[]): Finding[] {
   const rel = relative(SRC, file).replaceAll("\\", "/");
   const findings: Finding[] = [];
-  for (const block of parse(readFileSync(file, "utf8"))) {
+  for (const block of parsedBlocks ?? parse(readFileSync(file, "utf8"))) {
     if (block.selector.startsWith("@") || /^(?:from|to|\d+(?:\.\d+)?%)/.test(block.selector)) continue;
     const icon = isIconSelector(block.selector);
     for (const declaration of block.declarations) {
@@ -660,121 +767,146 @@ function testAndGalleryFiles(): string[] {
   return [...walk(SRC), ...walk(join(ROOT, "test"))];
 }
 
-function isExpectCall(node: ts.Node): boolean {
-  return ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "expect";
+function isExpectCall(node: OxcNode | undefined): boolean {
+  if (!node || node.type !== "CallExpression") return false;
+  const callee = unwrapChain(node.callee as OxcNode | undefined);
+  return Boolean(callee && callee.type === "Identifier" && callee.name === "expect");
 }
 
 /** The expect(...) call at the root of a matcher chain (`expect(x).not.toBe`), if `call` is one. */
-function expectRoot(call: ts.CallExpression): ts.CallExpression | undefined {
-  let node: ts.Expression = call.expression;
-  while (ts.isPropertyAccessExpression(node) || ts.isCallExpression(node) || ts.isElementAccessExpression(node)) {
-    if (isExpectCall(node)) return node as ts.CallExpression;
-    node = node.expression;
+function expectRoot(call: OxcNode): OxcNode | undefined {
+  let node = unwrapChain(call.callee as OxcNode | undefined);
+  while (node && (node.type === "MemberExpression" || node.type === "CallExpression")) {
+    if (isExpectCall(node)) return node;
+    node =
+      node.type === "MemberExpression"
+        ? unwrapChain(node.object as OxcNode | undefined)
+        : unwrapChain(node.callee as OxcNode | undefined);
   }
   return undefined;
 }
 
-const COMPARISON = new Set([
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-]);
+const COMPARISON = new Set(["===", "!==", "==", "!="]);
+
+function isStatementNode(node: OxcNode): boolean {
+  const { type } = node;
+  if (type === "VariableDeclarator") return false;
+  return type.endsWith("Statement") || type.endsWith("Declaration");
+}
 
 /** Token copies in one test or gallery source (`rel` is under src/, `../test/...` for webviews/test). */
-export function tsTokenCopies(rel: string, source: string): Finding[] {
-  const ast = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+export function tsTokenCopies(rel: string, source: string, sharedAst?: ParsedOxcFile): Finding[] {
+  if (!mayHaveTsTokenCopy(source)) return [];
+  const ast = sharedAst ?? parseOxc(rel, source, "tsx");
   const findings: Finding[] = [];
-  const at = (node: ts.Node) => ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1;
-  const visit = (node: ts.Node) => {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      const value = normalizePxMs(node.text);
-      if (value) {
-        let context: string | undefined;
-        let hint: string | undefined;
-        let outer: ts.Node = node;
-        while (
-          ts.isParenthesizedExpression(outer.parent) ||
-          ts.isAsExpression(outer.parent) ||
-          ts.isConditionalExpression(outer.parent)
-        )
-          outer = outer.parent;
-        const parent = outer.parent;
-        const key =
-          ts.isPropertyAssignment(parent) && parent.initializer === outer
-            ? ts.isIdentifier(parent.name) || ts.isStringLiteral(parent.name)
-              ? parent.name.text
-              : undefined
-            : undefined;
-        if (key !== undefined) {
-          if (key.startsWith("--")) {
-            // A custom property set to a value is a token definition, not a copy.
-          } else {
-            // A style object: `style={{ gap: "2px" }}` or one an assertion compares.
-            let object: ts.Node = parent.parent;
-            const styleAttr =
-              ts.isObjectLiteralExpression(object) &&
-              ts.isJsxExpression(object.parent) &&
-              ts.isJsxAttribute(object.parent.parent) &&
-              ts.isIdentifier(object.parent.parent.name) &&
-              object.parent.parent.name.text === "style";
-            while (object.parent && !ts.isCallExpression(object) && !ts.isStatement(object)) object = object.parent;
-            const asserted = ts.isCallExpression(object) && (isExpectCall(object) || expectRoot(object));
-            if (styleAttr || asserted) {
-              context = styleAttr ? "style" : "expect";
-              hint = kebab(key);
-            }
-          }
-        } else if (ts.isCallExpression(parent) && parent.arguments.includes(outer as ts.Expression)) {
-          const root = isExpectCall(parent) ? parent : expectRoot(parent);
-          if (root) {
-            context = "expect";
-            hint = propertyHint(root.arguments.map((arg) => arg.getText(ast)).join(" "));
-          }
-        } else if (ts.isBinaryExpression(parent) && COMPARISON.has(parent.operatorToken.kind)) {
-          context = "compare";
-          hint = propertyHint((parent.left === outer ? parent.right : parent.left).getText(ast));
-        }
-        if (context) {
-          // In tests left/top/right/bottom is usually a computed position, not a spacing token.
-          const positional = hint !== undefined && context !== "style" && /^(?:top|right|bottom|left|inset)/.test(hint);
-          const family: TokenFamily | undefined = value.endsWith("ms")
-            ? hint === undefined || propertyFamily(hint) === "duration"
-              ? "duration"
-              : undefined
-            : hint === undefined || positional
-              ? undefined
-              : STROKE_SHORTHAND.test(hint)
-                ? "stroke"
-                : propertyFamily(hint);
-          const around = parent.getText(ast).slice(0, 400);
-          const icon = /icon|glyph|svg/i.test(around);
-          // On-scale values are the scale's, as in CSS; only off-scale values a token names are copies.
-          const sanctioned = family !== undefined && onScale(family, value, icon);
-          const token = family && !sanctioned && tokenFor(rel, value, family, around, icon);
-          if (token)
-            findings.push({
-              file: rel,
-              kind: "token-copy",
-              selector: context,
-              property: context,
-              value,
-              line: at(node),
-              token: token.name,
-              sheet: token.sheet,
-            });
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
+    const raw = stringLikeText(node);
+    if (raw === undefined) return;
+    const value = normalizePxMs(raw);
+    if (!value) return;
+    let context: string | undefined;
+    let hint: string | undefined;
+    let outer: OxcNode = node;
+    let pi = ancestors.length - 1;
+    while (pi >= 0) {
+      const p = ancestors[pi]!;
+      if (
+        p.type === "ParenthesizedExpression" ||
+        p.type === "TSAsExpression" ||
+        p.type === "ConditionalExpression" ||
+        p.type === "ChainExpression"
+      ) {
+        outer = p;
+        pi--;
+        continue;
+      }
+      break;
+    }
+    const parent = pi >= 0 ? ancestors[pi] : undefined;
+    const key =
+      parent &&
+      parent.type === "Property" &&
+      parent.kind === "init" &&
+      !parent.shorthand &&
+      !parent.method &&
+      parent.value === outer
+        ? propKeyName(parent)
+        : undefined;
+    if (key !== undefined) {
+      if (key.startsWith("--")) {
+        // A custom property set to a value is a token definition, not a copy.
+      } else {
+        // A style object: `style={{ gap: "2px" }}` or one an assertion compares.
+        const objIdx = pi - 1;
+        const object = objIdx >= 0 ? ancestors[objIdx] : undefined;
+        const exprContainer = objIdx >= 1 ? ancestors[objIdx - 1] : undefined;
+        const jsxAttr = objIdx >= 2 ? ancestors[objIdx - 2] : undefined;
+        const styleAttr = Boolean(
+          object?.type === "ObjectExpression" &&
+          exprContainer?.type === "JSXExpressionContainer" &&
+          jsxAttr?.type === "JSXAttribute" &&
+          (jsxAttr.name as OxcNode | undefined)?.type === "JSXIdentifier" &&
+          (jsxAttr.name as OxcNode).name === "style",
+        );
+        let k = objIdx;
+        while (k > 0 && ancestors[k]!.type !== "CallExpression" && !isStatementNode(ancestors[k]!)) k--;
+        const enclosing = k >= 0 ? ancestors[k] : undefined;
+        const asserted = Boolean(
+          enclosing && enclosing.type === "CallExpression" && (isExpectCall(enclosing) || expectRoot(enclosing)),
+        );
+        if (styleAttr || asserted) {
+          context = styleAttr ? "style" : "expect";
+          hint = kebab(key);
         }
       }
+    } else if (parent?.type === "CallExpression" && (parent.arguments as OxcNode[]).includes(outer)) {
+      const root = isExpectCall(parent) ? parent : expectRoot(parent);
+      if (root) {
+        context = "expect";
+        hint = propertyHint((root.arguments as OxcNode[]).map((arg) => source.slice(arg.start, arg.end)).join(" "));
+      }
+    } else if (parent?.type === "BinaryExpression" && COMPARISON.has(parent.operator as string)) {
+      context = "compare";
+      const other = (unwrapChain(parent.left as OxcNode) === outer ? parent.right : parent.left) as OxcNode;
+      hint = propertyHint(source.slice(other.start, other.end));
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+    if (context && parent) {
+      // In tests left/top/right/bottom is usually a computed position, not a spacing token.
+      const positional = hint !== undefined && context !== "style" && /^(?:top|right|bottom|left|inset)/.test(hint);
+      const family: TokenFamily | undefined = value.endsWith("ms")
+        ? hint === undefined || propertyFamily(hint) === "duration"
+          ? "duration"
+          : undefined
+        : hint === undefined || positional
+          ? undefined
+          : STROKE_SHORTHAND.test(hint)
+            ? "stroke"
+            : propertyFamily(hint);
+      const around = source.slice(parent.start, parent.end).slice(0, 400);
+      const icon = /icon|glyph|svg/i.test(around);
+      // On-scale values are the scale's, as in CSS; only off-scale values a token names are copies.
+      const sanctioned = family !== undefined && onScale(family, value, icon);
+      const token = family && !sanctioned && tokenFor(rel, value, family, around, icon);
+      if (token) {
+        findings.push({
+          file: rel,
+          kind: "token-copy",
+          selector: context,
+          property: context,
+          value,
+          line: lineNumberAt(ast, node.start),
+          token: token.name,
+          sheet: token.sheet,
+        });
+      }
+    }
+  });
   return findings;
 }
 
 export function findTokenCopies(): Finding[] {
   return [
-    ...cssFiles().flatMap(cssTokenCopies),
+    ...cssFiles().flatMap((file) => cssTokenCopies(file)),
     ...testAndGalleryFiles().flatMap((file) =>
       tsTokenCopies(relative(SRC, file).replaceAll("\\", "/"), readFileSync(file, "utf8")),
     ),
@@ -818,25 +950,12 @@ export function motionScaleMatchers(scale: MotionScaleSource): MotionScaleMatche
   return { ms, curve: new RegExp(`cubic-bezier\\(\\s*(?:${[...new Set(curves.map(points))].join("|")})\\s*\\)`, "g") };
 }
 const SCALE = motionScaleMatchers(JSON.parse(readFileSync(MOTION_SCALE_JSON, "utf8")) as MotionScaleSource);
-const MOTION_TIME = /(?<![\w.$-])(\d*\.?\d+) ?(ms|s)\b/g;
+const MOTION_TIME = /(?<![\w.$-])(\d+(?:\.\d+)?|\.\d+) ?(ms|s)\b/g;
 const SCALE_FALLBACK = /var\(\s*--cmux-(?:motion|ease|spinner)-[\w-]+\s*,(?:[^()]|\([^()]*\))*\)/g;
 const MS_NAME = /(?:^|_)MS$|[a-z]Ms$|^ms$|[Dd]uration$|DURATION$/;
 const MOTION_ALLOW = /motion(?::\s*allow|-allow:)\s*\S/;
 /** Generated scales (motion/scale.generated.ts, ui/designTokens.generated.ts) are the source. */
 const SCRIPT_SKIP = /\.generated\.ts$|\.d\.ts$/;
-
-function scriptFiles(): string[] {
-  const walk = (dir: string): string[] =>
-    existsSync(dir)
-      ? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-          if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "generated")) return [];
-          const path = join(dir, entry.name);
-          if (entry.isDirectory()) return walk(path);
-          return /\.tsx?$/.test(entry.name) ? [path] : [];
-        })
-      : [];
-  return [...walk(SRC), ...walk(join(ROOT, "test"))].filter((path) => !SCRIPT_SKIP.test(path.replaceAll("\\", "/")));
-}
 
 /** Scale-named durations and curves typed in `text` (a string's contents). */
 export function motionLiteralsInText(text: string, scale: MotionScaleMatchers = SCALE): string[] {
@@ -850,31 +969,92 @@ export function motionLiteralsInText(text: string, scale: MotionScaleMatchers = 
   return found;
 }
 
-function bindingName(node: ts.Node): string | undefined {
-  const parent = node.parent;
-  const name = (n: ts.Node | undefined) =>
-    n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isPrivateIdentifier(n)) ? n.text : undefined;
-  if (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent))
-    return parent.initializer === node ? name(parent.name) : undefined;
-  if (ts.isParameter(parent) && parent.initializer === node) return name(parent.name);
-  if (ts.isBinaryExpression(parent) && parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    return ts.isPropertyAccessExpression(parent.left) ? parent.left.name.text : name(parent.left);
-  // expect(<subject>).toBe(180): the subject names it.
-  if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)) {
-    const matcher = parent.expression.name.text;
-    const target = parent.expression.expression;
+function isFunctionLikeNode(node: OxcNode | undefined): boolean {
+  return Boolean(
+    node &&
+    (node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression"),
+  );
+}
+
+function bindingName(node: OxcNode, ancestors: readonly OxcNode[]): string | undefined {
+  const pi = logicalAncestorIndex(ancestors);
+  const parent = pi >= 0 ? ancestors[pi] : undefined;
+  if (!parent) return undefined;
+  const name = (n: OxcNode | null | undefined): string | undefined => {
+    if (!n) return undefined;
+    if (n.type === "Identifier") return n.name as string;
+    if (isStringLiteral(n)) return n.value as string;
+    if (n.type === "PrivateIdentifier") return `#${n.name as string}`;
+    return undefined;
+  };
+  if (parent.type === "VariableDeclarator" && parent.init === node) return name(parent.id as OxcNode);
+  if (
+    parent.type === "Property" &&
+    parent.kind === "init" &&
+    !parent.shorthand &&
+    !parent.method &&
+    !parent.computed &&
+    parent.value === node
+  ) {
+    return name(parent.key as OxcNode);
+  }
+  if (parent.type === "PropertyDefinition" && !parent.computed && parent.value === node) {
+    return name(parent.key as OxcNode);
+  }
+  if (parent.type === "AssignmentPattern" && parent.right === node) {
+    const owner = pi > 0 ? ancestors[pi - 1] : undefined;
     if (
-      /^to(?:Be|Equal|BeCloseTo|BeLessThanOrEqual|BeGreaterThanOrEqual)$/.test(matcher) &&
-      ts.isCallExpression(target)
+      (owner?.type === "TSParameterProperty" && owner.parameter === parent) ||
+      (isFunctionLikeNode(owner) && (owner!.params as OxcNode[]).includes(parent))
     ) {
-      const subject = target.arguments[0];
-      if (subject && ts.isIdentifier(target.expression) && target.expression.text === "expect") {
-        const last = ts.isPropertyAccessExpression(subject)
-          ? subject.name.text
-          : ts.isIdentifier(subject)
-            ? subject.text
-            : "";
-        return last || undefined;
+      return name(parent.left as OxcNode);
+    }
+  }
+  if (
+    parent.type === "AssignmentExpression" &&
+    parent.operator === "=" &&
+    unwrapChain(parent.right as OxcNode) === node
+  ) {
+    const left = unwrapChain(parent.left as OxcNode);
+    if (left?.type === "MemberExpression" && !left.computed) {
+      const prop = left.property as OxcNode | undefined;
+      if (prop?.type === "Identifier" || prop?.type === "PrivateIdentifier") {
+        return name(prop);
+      }
+    }
+    return name(left);
+  }
+  // expect(<subject>).toBe(180): the subject names it.
+  if (parent.type === "CallExpression") {
+    const callee = unwrapChain(parent.callee as OxcNode | undefined);
+    if (
+      callee?.type === "MemberExpression" &&
+      !callee.computed &&
+      (callee.property as OxcNode | undefined)?.type === "Identifier"
+    ) {
+      const matcher = (callee.property as OxcNode).name as string;
+      const target = unwrapChain(callee.object as OxcNode | undefined);
+      if (
+        /^to(?:Be|Equal|BeCloseTo|BeLessThanOrEqual|BeGreaterThanOrEqual)$/.test(matcher) &&
+        target?.type === "CallExpression"
+      ) {
+        const subject = unwrapChain((target.arguments as OxcNode[])[0]);
+        const targetCallee = unwrapChain(target.callee as OxcNode | undefined);
+        if (subject && targetCallee?.type === "Identifier" && targetCallee.name === "expect") {
+          const subjProp =
+            subject.type === "MemberExpression" && !subject.computed
+              ? (subject.property as OxcNode | undefined)
+              : undefined;
+          const last =
+            subjProp?.type === "Identifier" || subjProp?.type === "PrivateIdentifier"
+              ? (name(subjProp) ?? "")
+              : subject.type === "Identifier"
+                ? (subject.name as string)
+                : "";
+          return last || undefined;
+        }
       }
     }
   }
@@ -882,56 +1062,420 @@ function bindingName(node: ts.Node): string | undefined {
 }
 
 /** Hand-typed motion-scale literals in one script (see header above `motionScaleMatchers`). */
-export function scriptMotionFindings(rel: string, source: string): Finding[] {
-  const ast = ts.createSourceFile(
-    rel,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
-  const lines = source.split("\n");
+export function scriptMotionFindings(rel: string, source: string, sharedAst?: ParsedOxcFile): Finding[] {
+  if (!mayHaveScriptMotion(source)) return [];
+  const ast = sharedAst ?? parseOxc(rel, source, rel.endsWith("x") ? "tsx" : "ts");
+  let lines: string[] | undefined;
   const findings: Finding[] = [];
-  const push = (node: ts.Node, property: "string" | "number", value: string) => {
-    const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1;
+  const push = (offset: number, property: "string" | "number", value: string) => {
+    const line = lineNumberAt(ast, offset);
+    lines ??= source.split("\n");
     if (MOTION_ALLOW.test(lines[line - 1] ?? "") || MOTION_ALLOW.test(lines[line - 2] ?? "")) return;
     findings.push({ file: rel, kind: "motion-literal", selector: "", property, value, line });
   };
-  const visit = (node: ts.Node) => {
-    if (
-      ts.isStringLiteral(node) ||
-      ts.isNoSubstitutionTemplateLiteral(node) ||
-      ts.isTemplateHead(node) ||
-      ts.isTemplateMiddle(node) ||
-      ts.isTemplateTail(node) ||
-      ts.isJsxText(node)
-    ) {
-      for (const value of motionLiteralsInText(node.text)) push(node, "string", value);
-    } else if (ts.isNumericLiteral(node) && SCALE.ms.has(Number(node.text))) {
-      const name = bindingName(node);
-      if (name && MS_NAME.test(name)) push(node, "number", node.text);
+  walkOxcStack(ast.program as unknown as OxcNode, (node, ancestors) => {
+    if (isStringLiteral(node)) {
+      for (const value of motionLiteralsInText(node.value as string)) push(node.start, "string", value);
+    } else if (node.type === "TemplateElement") {
+      const val = node.value as { cooked?: string | null; raw?: string } | undefined;
+      const text = val?.cooked ?? val?.raw ?? "";
+      for (const value of motionLiteralsInText(text)) push(node.start, "string", value);
+    } else if (node.type === "JSXText") {
+      const offset = jsxTextStart(node, source);
+      for (const value of motionLiteralsInText(node.value as string)) push(offset, "string", value);
+    } else if (isNumericLiteral(node) && SCALE.ms.has(node.value as number)) {
+      const name = bindingName(node, ancestors);
+      if (name && MS_NAME.test(name)) push(node.start, "number", String(node.value));
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
+  });
   return findings;
 }
 
-function scriptFindings(): Finding[] {
-  return scriptFiles().flatMap((file) => {
-    const rel = relative(SRC, file).replaceAll("\\", "/");
-    return scriptMotionFindings(rel, readFileSync(file, "utf8"));
-  });
+function normalizeChangedPath(raw: string): string {
+  return raw
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/)+/, "");
+}
+
+function isExistingFile(candidate: string): boolean {
+  try {
+    return existsSync(candidate) && statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function resolveScopedFile(raw: string): string | undefined {
+  const norm = normalizeChangedPath(raw);
+  if (!norm) return undefined;
+  const candidates = norm.startsWith("webviews/")
+    ? [resolve(ROOT, norm.slice("webviews/".length)), resolve(ROOT, "..", norm), resolve(process.cwd(), norm)]
+    : [resolve(ROOT, norm), resolve(SRC, norm), resolve(process.cwd(), norm), resolve(ROOT, "..", norm)];
+  for (const candidate of candidates) {
+    if (isExistingFile(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+const GLOBAL_CHANGED_INPUTS = new Set([
+  "schemas/motion-scale/motion-scale.json",
+  "webviews/package.json",
+  "webviews/bun.lock",
+  "webviews/scripts/check-design-tokens.ts",
+  "webviews/scripts/design-token-values.ts",
+  "webviews/scripts/design-tokens-baseline.jsonl",
+  "webviews/scripts/check-glass-never-opaque.ts",
+  "webviews/scripts/check-icon-scale.ts",
+  "webviews/scripts/oxcAst.ts",
+  "webviews/scripts/ratchet-shrink.mjs",
+  ...GLOBAL_TOKEN_SHEETS.map((sheet) => `webviews/src/${sheet}`),
+]);
+
+/**
+ * Under the fast gates (`CMUX_WEB_LINT_CHANGED_FILES`, matching `check-stable-ref-reads.mjs`),
+ * scope PR checks to the changed files so untouched base-red sheets do not trigger false failures
+ * or a full base re-run. Falls back to full scan (`undefined`) if:
+ * - the list file is missing, a directory, or unreadable;
+ * - any checker, baseline, package/lockfile, schema, or global token sheet changed;
+ * - any file under `webviews/src/` or `webviews/test/` was deleted/renamed away (preserves
+ *   baseline shrink checks, `TOKEN_ONLY_FILES` checks, and deleted CSS sheets);
+ * - any `.css` file under `webviews/` changed (adding, editing, or removing a `--*:` custom
+ *   property can affect cross-sheet token-copy and glass resolution).
+ */
+export function changedFilesFromEnv(listPath: string | undefined): string[] | undefined {
+  if (!listPath) return undefined;
+  let rawText: string;
+  try {
+    rawText = readFileSync(listPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  const repoPaths = rawText.split("\n").map(normalizeChangedPath).filter(Boolean);
+  if (repoPaths.some((file) => GLOBAL_CHANGED_INPUTS.has(file))) return undefined;
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const rel of repoPaths) {
+    if (!rel.startsWith("webviews/")) continue;
+    const subRel = rel.slice("webviews/".length);
+    const abs = resolve(ROOT, subRel);
+    if (!isInDir(abs, ROOT)) return undefined;
+    // Any changed CSS sheet can add, edit, or remove custom properties or glass context rules.
+    if (rel.endsWith(".css")) return undefined;
+    const isCheckedTree = rel.startsWith("webviews/src/") || rel.startsWith("webviews/test/");
+    if (!isExistingFile(abs)) {
+      // A deleted or renamed-away file in src/ or test/ must run a full scan for baseline shrink & token-only checks.
+      if (isCheckedTree) return undefined;
+      continue;
+    }
+    if (!isCheckedTree || seen.has(abs)) continue;
+    seen.add(abs);
+    resolved.push(abs);
+  }
+  return resolved;
+}
+
+/** Resolve effective scoped files for CLI flags + env var (`--fix` and `--update-baseline` always ignore the env var). */
+export function resolveScopedFilesForCli(
+  cliArgs: readonly string[],
+  envListPath: string | undefined,
+): { explicitScoped: string[] | undefined; scopedFiles: string[] | undefined; updateBaseline: boolean; fix: boolean } {
+  const fix = cliArgs.includes("--fix");
+  const updateBaseline = cliArgs.includes("--update-baseline");
+  const explicitScoped = parseScopedFiles(cliArgs);
+  const scopedFiles = fix || updateBaseline ? undefined : (explicitScoped ?? changedFilesFromEnv(envListPath));
+  return { explicitScoped, scopedFiles, updateBaseline, fix };
+}
+
+/** Parse `--files <path...>` or `--files=a,b` from CLI args; returns undefined when not in scoped mode. */
+export function parseScopedFiles(argv: readonly string[]): string[] | undefined {
+  const raw: string[] = [];
+  let sawFlag = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--files") {
+      sawFlag = true;
+      for (let j = i + 1; j < argv.length && !argv[j]!.startsWith("--"); j++) {
+        raw.push(argv[j]!);
+        i = j;
+      }
+    } else if (arg.startsWith("--files=")) {
+      sawFlag = true;
+      for (const part of arg.slice("--files=".length).split(",")) {
+        if (part.trim()) raw.push(part.trim());
+      }
+    }
+  }
+  if (!sawFlag) return undefined;
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const path = resolveScopedFile(item);
+    if (path && !seen.has(path)) {
+      seen.add(path);
+      resolved.push(path);
+    }
+  }
+  return resolved;
+}
+
+/** Subset a full baseline map to rows whose file path is in `scopedRelPaths`. */
+export function filterBaselineForFiles(
+  baseline: Map<string, number>,
+  scopedRelPaths: ReadonlySet<string>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [id, count] of baseline) {
+    const file = id.split("\t", 1)[0]!.replaceAll("\\", "/");
+    if (scopedRelPaths.has(file)) out.set(id, count);
+  }
+  return out;
+}
+
+function isInDir(file: string, dir: string): boolean {
+  const rel = relative(dir, file);
+  return rel !== "" && !rel.startsWith("..") && !rel.startsWith("/") && !rel.startsWith("\\");
+}
+
+function collectDesignTokenFiles(scopedFiles?: readonly string[]): {
+  css: string[];
+  tsx: string[];
+  testAndGallery: string[];
+  script: string[];
+} {
+  const css: string[] = [];
+  const tsx: string[] = [];
+  const testAndGallery: string[] = [];
+  const script: string[] = [];
+  const collectCss = CSS_ROOTS.length === 1 && CSS_ROOTS[0] === ".";
+  const testDir = join(ROOT, "test");
+  if (scopedFiles !== undefined) {
+    for (const path of scopedFiles) {
+      const inSrc = isInDir(path, SRC);
+      const inTest = !inSrc && isInDir(path, testDir);
+      if (!inSrc && !inTest) continue;
+      const relParts = relative(inSrc ? SRC : testDir, path)
+        .replaceAll("\\", "/")
+        .split("/");
+      if (relParts.includes("node_modules") || relParts.includes("generated")) continue;
+      const name = basename(path);
+      if (inSrc && collectCss && name.endsWith(".css")) css.push(path);
+      if (inSrc && name.endsWith(".tsx") && !name.includes(".test.")) tsx.push(path);
+      if (/\.(?:test|gallery)\.tsx?$/.test(name) || /\.gallery\.[\w.]*tsx?$/.test(name)) {
+        testAndGallery.push(path);
+      }
+      if (/\.tsx?$/.test(name) && !SCRIPT_SKIP.test(path.replaceAll("\\", "/"))) {
+        script.push(path);
+      }
+    }
+    return { css, tsx, testAndGallery, script };
+  }
+  const walkDir = (dir: string, inSrc: boolean) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "generated")) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkDir(path, inSrc);
+        continue;
+      }
+      if (inSrc && collectCss && entry.name.endsWith(".css")) css.push(path);
+      if (inSrc && entry.name.endsWith(".tsx") && !entry.name.includes(".test.")) tsx.push(path);
+      if (/\.(?:test|gallery)\.tsx?$/.test(entry.name) || /\.gallery\.[\w.]*tsx?$/.test(entry.name)) {
+        testAndGallery.push(path);
+      }
+      if (/\.tsx?$/.test(entry.name) && !SCRIPT_SKIP.test(path.replaceAll("\\", "/"))) {
+        script.push(path);
+      }
+    }
+  };
+  walkDir(SRC, true);
+  if (!collectCss) css.push(...cssFiles());
+  else for (const name of ROOT_FILES) css.push(join(SRC, name));
+  walkDir(testDir, false);
+  return { css, tsx, testAndGallery, script };
 }
 
 export function findDesignTokenViolations(): Finding[] {
-  return [
-    ...cssFiles().flatMap(findingsForFile),
-    ...glassFindings(),
-    ...tsxFindings(),
-    ...findTokenCopies(),
-    ...scriptFindings(),
-  ];
+  const { css, tsx, testAndGallery, script } = collectDesignTokenFiles();
+  const sourceCache = new Map<string, string>();
+  const readSource = (file: string): string => {
+    let text = sourceCache.get(file);
+    if (text === undefined) {
+      text = readFileSync(file, "utf8");
+      sourceCache.set(file, text);
+    }
+    return text;
+  };
+  const cssBlocksCache = new Map<string, ParsedBlock[]>();
+  const parseCss = (file: string): ParsedBlock[] => {
+    let blocks = cssBlocksCache.get(file);
+    if (blocks === undefined) {
+      blocks = parse(readSource(file));
+      cssBlocksCache.set(file, blocks);
+    }
+    return blocks;
+  };
+  // Share Oxc ASTs (keyed by lang + path) across passes when the same file needs >= 2 AST scans.
+  const oxcAstCache = new Map<string, ParsedOxcFile>();
+  const scriptSet = new Set(script);
+  const testAndGallerySet = new Set(testAndGallery);
+
+  const cssRatchet = css.flatMap((file) => findingsForFile(file, parseCss(file)));
+  const glass = glassFindings();
+  const tsxInline = tsx.flatMap((file) => {
+    const source = readSource(file);
+    if (!mayHaveInlineStyle(source)) return [];
+    const rel = relative(SRC, file);
+    const willReuse =
+      (testAndGallerySet.has(file) && mayHaveTsTokenCopy(source)) ||
+      (scriptSet.has(file) && mayHaveScriptMotion(source));
+    if (willReuse) {
+      const ast = parseOxc(rel, source, "tsx");
+      oxcAstCache.set(`tsx\0${file}`, ast);
+      return inlineStyleFindings(rel, source, ast);
+    }
+    return inlineStyleFindings(rel, source);
+  });
+  const cssCopies = css.flatMap((file) => cssTokenCopies(file, parseCss(file)));
+  const tsCopies = testAndGallery.flatMap((file) => {
+    const source = readSource(file);
+    if (!mayHaveTsTokenCopy(source)) return [];
+    const rel = relative(SRC, file).replaceAll("\\", "/");
+    const cacheKey = `tsx\0${file}`;
+    let ast = oxcAstCache.get(cacheKey);
+    if (!ast) {
+      ast = parseOxc(rel, source, "tsx");
+      if (file.endsWith(".tsx") && scriptSet.has(file) && mayHaveScriptMotion(source)) {
+        oxcAstCache.set(cacheKey, ast);
+      }
+    }
+    return tsTokenCopies(rel, source, ast);
+  });
+  const scriptMotion = script.flatMap((file) => {
+    const source = readSource(file);
+    if (!mayHaveScriptMotion(source)) return [];
+    const rel = relative(SRC, file).replaceAll("\\", "/");
+    const lang = rel.endsWith("x") ? "tsx" : "ts";
+    const ast = oxcAstCache.get(`${lang}\0${file}`);
+    return scriptMotionFindings(rel, source, ast);
+  });
+
+  return [...cssRatchet, ...glass, ...tsxInline, ...cssCopies, ...tsCopies, ...scriptMotion];
+}
+
+interface TsFileTask {
+  file: string;
+  tsxIndex: number;
+  tgIndex: number;
+  scriptIndex: number;
+}
+
+interface TsBatchResult {
+  tsxInline: Array<[number, Finding[]]>;
+  tsCopies: Array<[number, Finding[]]>;
+  scriptMotion: Array<[number, Finding[]]>;
+}
+
+const DESIGN_TOKENS_WORKER_TAG = "check-design-tokens";
+
+function scanDesignTokensTsBatch(batch: readonly IndexedItem<TsFileTask>[]): TsBatchResult {
+  const tsxInline: Array<[number, Finding[]]> = [];
+  const tsCopies: Array<[number, Finding[]]> = [];
+  const scriptMotion: Array<[number, Finding[]]> = [];
+  for (const { item: task } of batch) {
+    const source = readFileSync(task.file, "utf8");
+    const needInline = task.tsxIndex >= 0 && mayHaveInlineStyle(source);
+    const needCopies = task.tgIndex >= 0 && mayHaveTsTokenCopy(source);
+    const needMotion = task.scriptIndex >= 0 && mayHaveScriptMotion(source);
+    if (!needInline && !needCopies && !needMotion) continue;
+
+    const relRaw = relative(SRC, task.file);
+    const relNorm = relRaw.replaceAll("\\", "/");
+    const isTsx = task.file.endsWith(".tsx");
+    let tsxAst: ParsedOxcFile | undefined;
+
+    if (needInline) {
+      const willReuseTsx = needCopies || (isTsx && needMotion);
+      if (willReuseTsx) {
+        tsxAst = parseOxc(relRaw, source, "tsx");
+      }
+      const found = inlineStyleFindings(relRaw, source, tsxAst);
+      if (found.length) tsxInline.push([task.tsxIndex, found]);
+    }
+    if (needCopies) {
+      if (!tsxAst) {
+        tsxAst = parseOxc(relNorm, source, "tsx");
+      }
+      const found = tsTokenCopies(relNorm, source, tsxAst);
+      if (found.length) tsCopies.push([task.tgIndex, found]);
+    }
+    if (needMotion) {
+      const ast = isTsx ? tsxAst : undefined;
+      const found = scriptMotionFindings(relNorm, source, ast);
+      if (found.length) scriptMotion.push([task.scriptIndex, found]);
+    }
+  }
+  return { tsxInline, tsCopies, scriptMotion };
+}
+
+export async function findDesignTokenViolationsAsync(scopedFiles?: readonly string[]): Promise<Finding[]> {
+  const { css, tsx, testAndGallery, script } = collectDesignTokenFiles(scopedFiles);
+  const scopedCssRel =
+    scopedFiles !== undefined ? new Set(css.map((file) => relative(SRC, file).replaceAll("\\", "/"))) : undefined;
+  const taskMap = new Map<string, TsFileTask>();
+  const getTask = (file: string): TsFileTask => {
+    let task = taskMap.get(file);
+    if (!task) {
+      task = { file, tsxIndex: -1, tgIndex: -1, scriptIndex: -1 };
+      taskMap.set(file, task);
+    }
+    return task;
+  };
+  for (let i = 0; i < tsx.length; i++) getTask(tsx[i]!).tsxIndex = i;
+  for (let i = 0; i < testAndGallery.length; i++) getTask(testAndGallery[i]!).tgIndex = i;
+  for (let i = 0; i < script.length; i++) getTask(script[i]!).scriptIndex = i;
+  const tsTasks = [...taskMap.values()];
+
+  // Start parallel TS/TSX workers BEFORE running CSS/glass checks on the main thread so both overlap.
+  const tsPromise = runOxcWorkers({
+    scriptUrl: import.meta.url,
+    tag: DESIGN_TOKENS_WORKER_TAG,
+    items: tsTasks,
+    runInline: scanDesignTokensTsBatch,
+    merge: (parts): TsBatchResult => ({
+      tsxInline: parts.flatMap((part) => part.tsxInline).sort((a, b) => a[0] - b[0]),
+      tsCopies: parts.flatMap((part) => part.tsCopies).sort((a, b) => a[0] - b[0]),
+      scriptMotion: parts.flatMap((part) => part.scriptMotion).sort((a, b) => a[0] - b[0]),
+    }),
+  });
+
+  let cssRatchet: Finding[];
+  let glass: Finding[];
+  let cssCopies: Finding[];
+  try {
+    const cssBlocksCache = new Map<string, ParsedBlock[]>();
+    const parseCss = (file: string): ParsedBlock[] => {
+      let blocks = cssBlocksCache.get(file);
+      if (blocks === undefined) {
+        blocks = parse(readFileSync(file, "utf8"));
+        cssBlocksCache.set(file, blocks);
+      }
+      return blocks;
+    };
+    cssRatchet = css.flatMap((file) => findingsForFile(file, parseCss(file)));
+    glass = glassFindings(scopedCssRel);
+    cssCopies = css.flatMap((file) => cssTokenCopies(file, parseCss(file)));
+  } catch (err) {
+    tsPromise.catch(() => {});
+    throw err;
+  }
+
+  const tsResults = await tsPromise;
+  const tsxInline = tsResults.tsxInline.flatMap(([, items]) => items);
+  const tsCopies = tsResults.tsCopies.flatMap(([, items]) => items);
+  const scriptMotion = tsResults.scriptMotion.flatMap(([, items]) => items);
+  return [...cssRatchet, ...glass, ...tsxInline, ...cssCopies, ...tsCopies, ...scriptMotion];
 }
 
 function loadBaseline(): Map<string, number> {
@@ -1022,7 +1566,12 @@ export function ratchetErrors(
 function report(current: Map<string, number>, baseline: Map<string, number>, findings: Finding[]): number {
   const errors = ratchetErrors(current, baseline, findings);
   for (const error of errors) console.error(error);
-  return errors.filter((error) => !error.startsWith("  ")).length;
+  const { shrink, other } = splitShrink(errors);
+  // A shrink fails a PR, and only warns on a base run (ratchet-shrink.mjs).
+  return (
+    other.filter((error) => !error.startsWith("  ")).length +
+    (shrinkVerdict("check-design-tokens", shrink) ? shrink.length : 0)
+  );
 }
 
 /*
@@ -1259,32 +1808,64 @@ function fixAll(): void {
   console.log(`Design token fix: ${total} literals in ${files} sheets; run --update-baseline to shrink the baseline.`);
 }
 
-if (import.meta.main && process.argv.includes("--fix")) {
+if (
+  !isMainThread &&
+  parentPort &&
+  workerData &&
+  typeof workerData === "object" &&
+  (workerData as { __oxcWorker?: string }).__oxcWorker === DESIGN_TOKENS_WORKER_TAG
+) {
+  const { items } = workerData as { items: IndexedItem<TsFileTask>[] };
+  parentPort.postMessage(scanDesignTokensTsBatch(items));
+} else if (import.meta.main && process.argv.includes("--fix")) {
   fixAll();
 } else if (import.meta.main) {
-  const currentFindings = findDesignTokenViolations();
-  const current = counts(currentFindings);
-  const baseline = loadBaseline();
-  if (process.argv.includes("--update-baseline")) {
-    try {
-      writeBaseline(current, baseline);
-      console.log(`Design token baseline updated: ${current.size} entries.`);
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  } else if (!baseline.size) {
-    console.error(
-      `Missing ${relative(ROOT, BASELINE)}; run bun scripts/check-design-tokens.ts --update-baseline once.`,
-    );
+  const cliArgs = process.argv.slice(2);
+  const { explicitScoped, scopedFiles, updateBaseline } = resolveScopedFilesForCli(
+    cliArgs,
+    process.env.CMUX_WEB_LINT_CHANGED_FILES,
+  );
+  if (explicitScoped !== undefined && updateBaseline) {
+    console.error("Cannot combine --files with --update-baseline; update baselines on the full tree.");
     process.exitCode = 1;
   } else {
-    // Token-only surfaces: every finding is an error; no baseline holds one.
-    const strict = findTokenOnlyViolations();
-    for (const finding of strict)
-      console.error(`token-only ${finding.file}:${finding.line} ${finding.property}: ${finding.value}`);
-    const errors = report(current, baseline, currentFindings) + strict.length;
-    if (!errors) console.log(`Design token ratchet passed: ${currentFindings.length} recorded violations.`);
-    process.exitCode = errors ? 1 : 0;
+    const currentFindings = await findDesignTokenViolationsAsync(scopedFiles);
+    const current = counts(currentFindings);
+    const fullBaseline = loadBaseline();
+    if (updateBaseline) {
+      try {
+        writeBaseline(current, fullBaseline);
+        console.log(`Design token baseline updated: ${current.size} entries.`);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
+    } else if (!fullBaseline.size) {
+      console.error(
+        `Missing ${relative(ROOT, BASELINE)}; run bun scripts/check-design-tokens.ts --update-baseline once.`,
+      );
+      process.exitCode = 1;
+    } else {
+      const scopedRelSet =
+        scopedFiles !== undefined
+          ? new Set(scopedFiles.map((file) => relative(SRC, file).replaceAll("\\", "/")))
+          : undefined;
+      const baseline = scopedRelSet ? filterBaselineForFiles(fullBaseline, scopedRelSet) : fullBaseline;
+      // Token-only surfaces: every finding is an error; no baseline holds one.
+      const strict = findTokenOnlyViolations(scopedRelSet);
+      for (const finding of strict)
+        console.error(`token-only ${finding.file}:${finding.line} ${finding.property}: ${finding.value}`);
+      const errors = report(current, baseline, currentFindings) + strict.length;
+      if (!errors) {
+        if (scopedFiles !== undefined) {
+          console.log(
+            `Design token ratchet passed (scoped: ${scopedFiles.length} file(s), ${currentFindings.length} recorded violations).`,
+          );
+        } else {
+          console.log(`Design token ratchet passed: ${currentFindings.length} recorded violations.`);
+        }
+      }
+      process.exitCode = errors ? 1 : 0;
+    }
   }
 }

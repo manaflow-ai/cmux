@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A commit's Swift in a copy of a signed nightly, kept on disk and launched cold: no dev build. The nightly is the
-# golden copy; only the app's executable (Contents/MacOS/cmux: every CmuxNext module and the Rust it links through the
-# pinned CCmuxAppFFI, statically) and the resource bundles its packages carry are replaced, then the copy is re-sealed
+# golden copy; only the app's executable (Contents/MacOS/cmux), the frameworks built from the commit's own packages
+# (CmuxNextApp.framework: every CmuxNext module and the Rust it links through the pinned CCmuxAppFFI) and the resource
+# bundles its packages carry are replaced, then the copy is re-sealed
 # ad hoc (lib/adhoc-seal.sh). Delete the copy, or take the commit out of it with `side-instance.sh make NAME` again.
 #
 #   swap-binary.sh build REF OUT [--like APP] [--repo DIR]
@@ -308,12 +309,32 @@ import json, sys
 s = (json.load(sys.stdin).get("workspace") or {}).get("schemes") or []
 print(next((n for n in ("cmux-next-exe", "CmuxNextAppExecutable-Package", "CmuxNextAppExecutable") if n in s), ""))')" || true
   [[ -n "$scheme" ]] || { tail -20 "$out/list.err" >&2; die "no scheme for the wrapper package"; }
+  local cas_settings=() _cas_s _cas_limit=10737418240 _cas_dir="$root/dd"
+  if [[ -f "$src/scripts/ci/fleet-compilation-cache.sh" ]]; then
+    while IFS= read -r _cas_s; do
+      [[ -n "$_cas_s" ]] || continue
+      cas_settings+=("$_cas_s")
+      case "$_cas_s" in COMPILATION_CACHE_CAS_PATH=*) _cas_dir="${_cas_s#*=}" ;; esac
+    done < <(CMUX_FLEET_CAS_REPO_ROOT="$src" CMUX_FLEET_CAS_DERIVED_DATA="$root/dd" bash "$src/scripts/ci/fleet-compilation-cache.sh" 2>/dev/null || true)
+    if [[ -f "$src/scripts/cmux-next/lib/compilation-cache.sh" ]]; then
+      # shellcheck disable=SC1091
+      _cas_limit="$(source "$src/scripts/cmux-next/lib/compilation-cache.sh"; cmux_next_cas_limit_bytes "$_cas_dir")"
+    fi
+    cas_settings=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_LIMIT_SIZE=$_cas_limit" ${cas_settings[@]+"${cas_settings[@]}"})
+  elif [[ -f "$src/scripts/cmux-next/lib/compilation-cache.sh" ]]; then
+    # shellcheck disable=SC1091
+    while IFS= read -r _cas_s; do
+      [[ -n "$_cas_s" ]] && cas_settings+=("$_cas_s")
+    done < <(source "$src/scripts/cmux-next/lib/compilation-cache.sh"; cmux_next_cas_settings "$root/dd" "$src")
+  else
+    cas_settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=10737418240)
+  fi
   xcb() {
     (cd "$root/app-exe" && xcodebuild -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=macOS' -derivedDataPath "$root/dd" \
       -skipPackagePluginValidation -skipMacroValidation -showBuildTimingSummary \
       ARCHS=arm64 ONLY_ACTIVE_ARCH=YES "DEAD_CODE_STRIPPING=$dead_strip" \
-      COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=10737418240 \
+      ${cas_settings[@]+"${cas_settings[@]}"} \
       COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
       "OTHER_SWIFT_FLAGS=\$(inherited)${defines:+ $defines}" ${settings[@]+"${settings[@]}"} \
       ${live_args[@]+"${live_args[@]}"} \
@@ -357,13 +378,18 @@ print(next((n for n in ("cmux-next-exe", "CmuxNextAppExecutable-Package", "CmuxN
   for b in "$products"/*.bundle; do [[ -d "$b" ]] && ditto "$b" "$out/app/Contents/Resources/$(basename "$b")"; done
   # A framework the executable loads by @rpath (the app target's Release link merges mergeable ones such as Iroh into
   # the executable; this link may not): from the products, so place can add what the nightly does not ship.
+  # A package product built from REF's source (Products/Release/PackageFrameworks: CmuxNextApp.framework, which holds
+  # every CmuxNext module while cmux-next-exe is a stub that loads it) is REF's code, so place replaces the nightly's
+  # copy of it; OUT/own-frameworks.txt names those. A prebuilt binary framework (Sentry) stays the nightly's.
   local lib fw
+  rm -f "$out/own-frameworks.txt"
   while IFS= read -r lib; do
     fw="${lib#@rpath/}"; fw="${fw%%/*}"
     [[ "$fw" == *.framework ]] || continue
     b="$(find "$products" -maxdepth 2 -name "$fw" -type d | head -1)"
     [[ -n "$b" ]] || continue
     mkdir -p "$out/app/Contents/Frameworks"; ditto "$b" "$out/app/Contents/Frameworks/$fw"
+    [[ "$b" != "$products/PackageFrameworks/"* ]] || echo "$fw" >> "$out/own-frameworks.txt"
     echo "SB-WARN the executable loads $fw dynamically; the overlay carries it" >&2
   done < <(otool -L "$products/cmux-next-exe" | awk 'NR > 1 && $1 ~ /^@rpath\// { print $1 }')
   # As the nightly ships it: the symbol map, the executable stripped, the strings tables binary (REF's own script).
@@ -427,11 +453,19 @@ cmd_place() {
     fi
   done
   # A framework the build's executable loads that the nightly does not ship (the nightly's Release link merges some
-  # into the executable; build collects the ones it did not): added, signed ad hoc by the seal. The nightly's own stay.
+  # into the executable; build collects the ones it did not): added, signed ad hoc by the seal. One built from REF's
+  # source (own-frameworks.txt) replaces the nightly's: CmuxNextApp.framework holds the app's code, and a swap that
+  # kept the nightly's ran the nightly's Swift under the head's name (cmux#78469's look, 2026-12-10: no debug.* method
+  # on a bench build, settings.set and the tab strip as NIGHTLY's). Any other the nightly ships stays the nightly's.
   for item in "$build/app/Contents/Frameworks"/*; do
     [[ -e "$item" ]] || continue
     name="$(basename "$item")"
-    [[ -e "$app/Contents/Frameworks/$name" ]] && continue
+    if [[ -e "$app/Contents/Frameworks/$name" ]]; then
+      [[ -f "$build/own-frameworks.txt" ]] && grep -qxF "$name" "$build/own-frameworks.txt" || continue
+      rm -rf "$app/Contents/Frameworks/$name"; copy_tree "$item" "$app/Contents/Frameworks/$name"
+      replaced+=("Frameworks/$name")
+      continue
+    fi
     mkdir -p "$app/Contents/Frameworks"; copy_tree "$item" "$app/Contents/Frameworks/$name"; added+=("Frameworks/$name")
   done
   [[ -z "$tmp" ]] || rm -rf "$tmp"

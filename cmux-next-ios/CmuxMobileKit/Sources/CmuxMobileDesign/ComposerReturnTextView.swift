@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import UIKit
 
 /// A composer's growing text view that follows a `ComposerReturnPolicy`:
@@ -16,7 +17,7 @@ import UIKit
 /// view is held at its top, so a stale offset from a frame that had not grown
 /// yet never shows. Nothing here toggles a property that changes the view's
 /// measured size, so measuring it never feeds back into another layout.
-open class ComposerReturnTextView: UITextView {
+open class ComposerReturnTextView: ComposerScrollingTextView {
     public var returnPolicy: ComposerReturnPolicy
     /// Called when Return should send the draft.
     public var onSend: (() -> Void)?
@@ -38,10 +39,9 @@ open class ComposerReturnTextView: UITextView {
         super.init(frame: .zero, textContainer: nil)
         isScrollEnabled = true
         alwaysBounceVertical = false
-        showsHorizontalScrollIndicator = false
-        // A long draft scrolls inside the field with no scroll bar: the
-        // field's rounded edge already shows where the text is cut.
-        showsVerticalScrollIndicator = false
+        // A long draft scrolls inside the field with no scroll bar
+        // (`ComposerScrollingTextView`): the field's rounded edge already
+        // shows where the text is cut.
         placeholderLabel.font = .preferredFont(forTextStyle: .body)
         placeholderLabel.adjustsFontForContentSizeCategory = true
         placeholderLabel.textColor = .tertiaryLabel
@@ -97,9 +97,36 @@ open class ComposerReturnTextView: UITextView {
     }
 
     /// The text's own height at `width` (all of it, however tall).
+    ///
+    /// The last answer is kept with everything it was measured from, and the same question gets it back without
+    /// laying the text out again. SwiftUI asks a field its size two or three times in one layout pass (a stack
+    /// prioritizing its children, then sizing them) and again on every pass that touches the row, and each
+    /// `sizeThatFits` resizes the text container, which drops its layout and lays every line out again (TextKit 2).
+    /// Every terminal tab beside an open workspace tab has a composer, so opening an agent tab spent 20 to 50 ms of
+    /// the main thread measuring empty fields (2026-12-04 hang tour).
     public func contentHeight(width: CGFloat) -> CGFloat {
-        sizeThatFits(CGSize(width: max(width, 1), height: .greatestFiniteMagnitude)).height
+        let question = Measure(width: max(width, 1), text: text ?? "", font: font, inset: textContainerInset,
+                               padding: textContainer.lineFragmentPadding)
+        if let lastMeasure, lastMeasure.question == question { return lastMeasure.height }
+        let height = sizeThatFits(CGSize(width: question.width, height: .greatestFiniteMagnitude)).height
+        lastMeasure = (question, height)
+        measuredLayouts += 1
+        return height
     }
+
+    /// What a measured height depends on: the text, its font, the container's insets and padding, and the width.
+    private struct Measure: Equatable {
+        let width: CGFloat
+        let text: String
+        let font: UIFont?
+        let inset: UIEdgeInsets
+        let padding: CGFloat
+    }
+
+    private var lastMeasure: (question: Measure, height: CGFloat)?
+
+    /// How many measures laid the text out (the rest were answered from `lastMeasure`).
+    public private(set) var measuredLayouts = 0
 
     /// The field's size for a proposed width (SwiftUI's `sizeThatFits`):
     /// as wide as offered, as tall as `fieldHeight` says for the text.

@@ -1,5 +1,6 @@
 {
  "macos": [
+  "26.3",
   "26.5.1",
   "26.5.2",
   "26.6",
@@ -15,7 +16,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "CALayer get:transform/0": {
    "26.5.2": true,
@@ -23,7 +25,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "CALayer set:transform/1": {
    "26.5.2": true,
@@ -31,7 +34,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSAccessibilityElement call:setAccessibilityFocused/1": {
    "26.5.2": true,
@@ -39,7 +43,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:accessibilityAttributeValue/1": {
    "27.0.1": true,
@@ -47,7 +52,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:accessibilityFocusedWindow/0": {
    "26.5.2": true,
@@ -55,7 +61,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:accessibilityIsAttributeSettable/1": {
    "27.0.1": true,
@@ -63,7 +70,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:accessibilityMainWindow/0": {
    "26.5.2": true,
@@ -71,7 +79,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:accessibilitySetValue/2:forAttribute": {
    "27.0.1": true,
@@ -79,7 +88,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:activate/0": {
    "26.5.2": true,
@@ -87,7 +97,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:activate/1": {
    "26.5.2": true,
@@ -95,7 +106,14 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSApplication call:sendAction/3:to,from": {
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSApplication call:sendEvent/1": {
    "26.5.2": true,
@@ -103,7 +121,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSApplication call:target/3:to,from": {
    "26.5.2": true,
@@ -111,7 +130,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSBrowser call:keyDown/1": {
    "26.5.2": true,
@@ -119,7 +139,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSBrowser call:tile/0": {
    "27.0": true,
@@ -127,7 +148,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:acceptsFirstMouse/1": {
    "27.0": true,
@@ -135,7 +157,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:accessibilityPerformPress/0": {
    "26.5.2": true,
@@ -143,7 +166,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:becomeFirstResponder/0": {
    "26.5.2": true,
@@ -151,7 +175,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:didCloseMenu/2:with": {
    "27.0.1": true,
@@ -159,12 +184,14 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:highlight/1": {
    "26.6": true,
    "27.0": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSButton call:hitTest/1": {
    "26.5.2": true,
@@ -172,7 +199,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:keyDown/1": {
    "26.5.2": true,
@@ -180,7 +208,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:layout/0": {
    "26.5.2": true,
@@ -188,7 +217,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:menu/1": {
    "26.5.2": true,
@@ -196,7 +226,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:mouseDown/1": {
    "26.5.2": true,
@@ -204,7 +235,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:mouseDragged/1": {
    "26.5.2": true,
@@ -212,7 +244,14 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSButton call:mouseEntered/1": {
+   "27.2.1": true
+  },
+  "NSButton call:mouseExited/1": {
+   "27.2.1": true
   },
   "NSButton call:mouseUp/1": {
    "26.5.2": true,
@@ -220,7 +259,16 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSButton call:otherMouseDown/1": {
+   "27.0.1": true,
+   "27.2.1": true
+  },
+  "NSButton call:otherMouseUp/1": {
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSButton call:performKeyEquivalent/1": {
    "27.0.1": true,
@@ -228,7 +276,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:resignFirstResponder/0": {
    "26.5.2": true,
@@ -236,7 +285,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:rightMouseDown/1": {
    "26.5.2": true,
@@ -244,7 +294,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:sendAction/2:to": {
    "26.5.2": true,
@@ -252,7 +303,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:setFrameSize/1": {
    "27.0.1": true,
@@ -260,7 +312,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:updateTrackingAreas/0": {
    "26.5.2": true,
@@ -268,12 +321,14 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:viewDidChangeBackingProperties/0": {
    "27.0": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSButton call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -281,7 +336,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:viewDidHide/0": {
    "26.5.2": true,
@@ -289,7 +345,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:viewDidMoveToSuperview/0": {
    "27.0.1": true,
@@ -297,7 +354,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -305,7 +363,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:viewDidUnhide/0": {
    "26.5.2": true,
@@ -313,7 +372,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton call:willOpenMenu/2:with": {
    "27.0.1": true,
@@ -321,7 +381,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton get:acceptsFirstResponder/0": {
    "26.5.2": true,
@@ -329,7 +390,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton get:canBecomeKeyView/0": {
    "26.5.2": true,
@@ -337,7 +399,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton get:intrinsicContentSize/0": {
    "26.5.2": true,
@@ -345,21 +408,24 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton get:needsLayout/0": {
    "27.0.1": true,
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton set:needsLayout/1": {
    "27.0.1": true,
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButton set:title/1": {
    "26.5.2": true,
@@ -367,17 +433,20 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButtonCell call:drawBezel/2:in": {
    "27.0": true,
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSButtonCell call:drawTitle/3:withFrame,in": {
    "27.0": true,
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSClipView call:setBoundsOrigin/1": {
    "27.0.1": true,
@@ -385,7 +454,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSClipView call:setFrameSize/1": {
    "27.0.1": true,
@@ -393,7 +463,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionView call:concludeDragOperation/1": {
    "26.5.2": true,
@@ -401,7 +472,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionView call:draggingEnded/1": {
    "26.5.2": true,
@@ -409,7 +481,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionView call:draggingExited/1": {
    "26.5.2": true,
@@ -417,7 +490,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionView call:keyDown/1": {
    "26.5.2": true,
@@ -425,7 +499,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionView call:mouseDown/1": {
    "26.5.2": true,
@@ -433,7 +508,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionView call:selectAll/1": {
    "27.0": true,
@@ -441,7 +517,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionViewItem call:prepareForReuse/0": {
    "26.5.2": true,
@@ -449,7 +526,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSCollectionViewItem call:viewDidLayout/0": {
    "26.5.2": true,
@@ -457,7 +535,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSControl call:keyDown/1": {
    "27.0.1": true,
@@ -465,7 +544,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSControl call:layout/0": {
    "27.0.1": true,
@@ -473,13 +553,15 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSControl call:viewDidChangeEffectiveAppearance/0": {
    "26.5.1": true,
    "27.0": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSGlassEffectView call:layout/0": {
    "27.0.1": true,
@@ -487,7 +569,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSGlassEffectView call:updateConstraints/0": {
    "27.0.1": true,
@@ -495,7 +578,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSGlassEffectView call:viewDidChangeEffectiveAppearance/0": {
    "27.0.1": true,
@@ -503,7 +587,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSGlassEffectView call:viewDidMoveToWindow/0": {
    "27.0.1": true,
@@ -511,7 +596,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSGlassEffectView call:viewWillDraw/0": {
    "27.0.1": true,
@@ -519,7 +605,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSGlassEffectView call:viewWillMove/1": {
    "27.0.1": true,
@@ -527,17 +614,20 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSImageView call:setFrameSize/1": {
    "26.6": true,
    "27.0": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSImageView call:viewDidChangeBackingProperties/0": {
    "26.6": true,
    "27.0": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSImageView call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -545,7 +635,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSImageView call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -553,7 +644,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSImageView call:viewDidUnhide/0": {
    "27.0.1": true,
@@ -561,7 +653,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSImageView get:firstBaselineOffsetFromTop/0": {
    "26.5.2": true,
@@ -569,18 +662,26 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSMenuItem call:copy/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSObject call:forwardingTarget/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSObject call:responds/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSPanel call:addChildWindow/2:ordered": {
    "26.5.2": true,
@@ -588,7 +689,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:becomeKey/0": {
    "26.5.2": true,
@@ -596,7 +698,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:cancelOperation/1": {
    "26.5.2": true,
@@ -604,22 +707,37 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSPanel call:close/0": {
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPanel call:constrainFrameRect/2:to": {
+   "27.0": true,
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSPanel call:endSheet/1": {
    "27.0": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSPanel call:endSheet/2:returnCode": {
    "27.0": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSPanel call:makeFirstResponder/1": {
    "27.0": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSPanel call:makeKey/0": {
    "26.5.2": true,
@@ -627,7 +745,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:makeKeyAndOrderFront/1": {
    "26.5.2": true,
@@ -635,7 +754,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:mouseDown/1": {
    "26.5.2": true,
@@ -643,7 +763,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:noResponder/1": {
    "26.5.2": true,
@@ -651,7 +772,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:orderOut/1": {
    "26.5.2": true,
@@ -659,7 +781,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:performKeyEquivalent/1": {
    "26.5.2": true,
@@ -667,7 +790,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:resignKey/0": {
    "26.5.2": true,
@@ -675,7 +799,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:selectNextKeyView/1": {
    "26.5.2": true,
@@ -683,7 +808,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:selectPreviousKeyView/1": {
    "26.5.2": true,
@@ -691,7 +817,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:sendEvent/1": {
    "26.5.2": true,
@@ -699,11 +826,49 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPanel call:setFrame/2:display": {
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPopUpButton call:addItem/1": {
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPopUpButton call:addItems/1": {
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPopUpButton call:insertItem/2:at": {
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPopUpButton call:removeAllItems/0": {
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPopUpButton call:select/1": {
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPopUpButton call:selectItem/1": {
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
+  },
+  "NSPopUpButton call:synchronizeTitleAndSelectedItem/0": {
+   "27.0.1": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSPopUpButton call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -711,7 +876,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPopUpButton call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -719,17 +885,20 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPopUpButtonCell call:drawBezel/2:in": {
    "27.0": true,
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSPopUpButtonCell call:drawTitle/3:withFrame,in": {
    "27.0": true,
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScrollView call:hitTest/1": {
    "26.5.2": true,
@@ -737,7 +906,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScrollView call:layout/0": {
    "26.5.2": true,
@@ -745,7 +915,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScrollView call:scrollWheel/1": {
    "26.5.2": true,
@@ -753,7 +924,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScrollView get:scrollerStyle/0": {
    "26.5.2": true,
@@ -761,7 +933,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScrollView set:scrollerStyle/1": {
    "26.5.2": true,
@@ -769,12 +942,14 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScroller call:accessibilityChildren/0": {
    "27.0.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScroller call:viewDidMoveToSuperview/0": {
    "27.0": true,
@@ -782,7 +957,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSScroller call:viewWillMove/1": {
    "27.0": true,
@@ -790,10 +966,14 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSearchFieldCell call:fieldEditor/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSSecureTextField call:becomeFirstResponder/0": {
    "26.5.2": true,
@@ -801,7 +981,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSecureTextField call:textDidEndEditing/1": {
    "26.5.2": true,
@@ -809,7 +990,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSecureTextField call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -817,7 +999,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSecureTextField call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -825,7 +1008,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSlider call:keyDown/1": {
    "27.0.1": true,
@@ -833,7 +1017,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSlider call:mouseDown/1": {
    "27.0.1": true,
@@ -841,7 +1026,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSplitView call:layout/0": {
    "26.5.2": true,
@@ -849,7 +1035,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSplitView call:mouseDown/1": {
    "26.5.2": true,
@@ -857,11 +1044,14 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSplitView call:resizeSubviews/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSSplitView call:viewDidMoveToWindow/0": {
    "27.0.1": true,
@@ -869,15 +1059,20 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSplitView call:viewWillMove/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSStackView call:layout/0": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSStackView call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -885,7 +1080,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSStackView call:viewDidHide/0": {
    "27.0": true,
@@ -893,7 +1089,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSStackView call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -901,7 +1098,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSStackView call:viewDidUnhide/0": {
    "26.5.2": true,
@@ -909,14 +1107,16 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSSwitch call:performClick/1": {
    "27.0.1": true,
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableCellView call:layout/0": {
    "26.5.2": true,
@@ -924,7 +1124,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableCellView call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -932,7 +1133,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableCellView call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -940,7 +1142,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableRowView call:layout/0": {
    "26.5.2": true,
@@ -948,7 +1151,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableRowView call:prepareForReuse/0": {
    "26.5.2": true,
@@ -956,7 +1160,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableView call:keyDown/1": {
    "26.5.2": true,
@@ -964,7 +1169,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableView call:otherMouseDown/1": {
    "27.0.1": true,
@@ -972,7 +1178,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableView call:otherMouseUp/1": {
    "27.0.1": true,
@@ -980,7 +1187,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTableView call:updateTrackingAreas/0": {
    "26.5.2": true,
@@ -988,7 +1196,12 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSTextField call:accessibilityValue/0": {
+   "26.3": true,
+   "27.2.1": true
   },
   "NSTextField call:becomeFirstResponder/0": {
    "26.5.2": true,
@@ -996,7 +1209,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:layout/0": {
    "27.0.1": true,
@@ -1004,7 +1218,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:mouseDown/1": {
    "26.5.2": true,
@@ -1012,7 +1227,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:resetCursorRects/0": {
    "26.5.2": true,
@@ -1020,7 +1236,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:rightMouseDown/1": {
    "26.5.2": true,
@@ -1028,7 +1245,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:textDidChange/1": {
    "27.0.1": true,
@@ -1036,7 +1254,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:textDidEndEditing/1": {
    "26.5.2": true,
@@ -1044,7 +1263,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -1052,7 +1272,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -1060,7 +1281,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField get:acceptsFirstResponder/0": {
    "26.5.2": true,
@@ -1068,7 +1290,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField get:placeholderAttributedString/0": {
    "27.0.1": true,
@@ -1076,7 +1299,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField get:placeholderString/0": {
    "27.0.1": true,
@@ -1084,7 +1308,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField set:placeholderAttributedString/1": {
    "27.0.1": true,
@@ -1092,7 +1317,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextField set:placeholderString/1": {
    "27.0.1": true,
@@ -1100,7 +1326,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextFieldCell call:accessibilityAttributeNames/0": {
    "26.5.2": true,
@@ -1108,7 +1335,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextFieldCell call:accessibilityAttributeValue/1": {
    "26.5.2": true,
@@ -1116,7 +1344,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextFieldCell call:drawInterior/2:in": {
    "27.0.1": true,
@@ -1124,10 +1353,14 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextFieldCell call:fieldEditor/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSTextView call:copy/1": {
    "26.5.2": true,
@@ -1135,7 +1368,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:cut/1": {
    "26.5.2": true,
@@ -1143,7 +1377,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:didChangeText/0": {
    "26.5.2": true,
@@ -1151,7 +1386,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:draggingEntered/1": {
    "27.0.1": true,
@@ -1159,7 +1395,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:draggingUpdated/1": {
    "27.0.1": true,
@@ -1167,7 +1404,14 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSTextView call:draw/1": {
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSTextView call:keyDown/1": {
    "26.5.2": true,
@@ -1175,7 +1419,14 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSTextView call:layout/0": {
+   "26.6": true,
+   "27.0": true,
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSTextView call:mouseDown/1": {
    "26.5.2": true,
@@ -1183,7 +1434,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:paste/1": {
    "26.5.2": true,
@@ -1191,15 +1443,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
-  },
-  "NSTextView call:pasteAsPlainText/1": {
-   "26.5.2": true,
-   "26.7": true,
-   "27.0": true,
-   "27.0.1": true,
-   "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:performDragOperation/1": {
    "27.0.1": true,
@@ -1207,10 +1452,14 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:performKeyEquivalent/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSTextView call:resignFirstResponder/0": {
    "26.5.2": true,
@@ -1218,7 +1467,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:rightMouseDown/1": {
    "26.5.2": true,
@@ -1226,12 +1476,20 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:scrollRangeToVisible/1": {
    "27.0.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSTextView call:setFrameSize/1": {
+   "26.6": true,
+   "27.0": true,
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSTextView call:setMarkedText/3:selectedRange,replacementRange": {
    "26.5.2": true,
@@ -1239,7 +1497,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:setSelectedRanges/3:affinity,stillSelecting": {
    "26.5.2": true,
@@ -1247,7 +1506,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:shouldChangeText/2:replacementString": {
    "26.5.2": true,
@@ -1255,7 +1515,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:unmarkText/0": {
    "26.5.2": true,
@@ -1263,7 +1524,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:validateUserInterfaceItem/1": {
    "26.5.2": true,
@@ -1271,22 +1533,32 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSTextView call:viewDidChangeEffectiveAppearance/0": {
    "27.0": true,
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSTextView call:viewDidMoveToSuperview/0": {
+   "26.6": true,
+   "27.0": true,
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSTextView get:textContainerOrigin/0": {
    "27.0.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:acceptsFirstMouse/1": {
    "27.0": true,
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:accessibilityChildren/0": {
    "26.5.2": true,
@@ -1294,7 +1566,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:accessibilityCustomActions/0": {
    "26.5.2": true,
@@ -1302,7 +1575,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:accessibilityFrame/0": {
    "26.5.2": true,
@@ -1310,7 +1584,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:accessibilityValue/0": {
    "26.5.2": true,
@@ -1318,7 +1593,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:addCursorRect/2:cursor": {
    "27.0": true,
@@ -1326,11 +1602,14 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:addSubview/1": {
    "27.0.1": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "26.6": true,
+   "27.0": true
   },
   "NSView call:addSubview/3:positioned,relativeTo": {
    "26.5.2": true,
@@ -1338,7 +1617,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:becomeFirstResponder/0": {
    "26.5.2": true,
@@ -1346,7 +1626,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:cursorUpdate/1": {
    "27.0.1": true,
@@ -1354,7 +1635,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:didAddSubview/1": {
    "26.5.2": true,
@@ -1362,7 +1644,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:draw/1": {
    "27.0.1": true,
@@ -1370,7 +1653,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:flagsChanged/1": {
    "27.0.1": true,
@@ -1378,7 +1662,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:hitTest/1": {
    "26.5.2": true,
@@ -1386,7 +1671,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:keyDown/1": {
    "26.5.2": true,
@@ -1394,7 +1680,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:keyUp/1": {
    "26.5.2": true,
@@ -1402,7 +1689,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:layout/0": {
    "26.5.2": true,
@@ -1410,14 +1698,16 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:layoutSubtreeIfNeeded/0": {
    "26.7": true,
    "27.0.1": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:menu/1": {
    "26.5.2": true,
@@ -1425,7 +1715,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:mouseDown/1": {
    "26.5.2": true,
@@ -1433,7 +1724,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:mouseDragged/1": {
    "26.5.2": true,
@@ -1441,7 +1733,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:mouseEntered/1": {
    "26.5.2": true,
@@ -1449,7 +1742,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:mouseExited/1": {
    "26.5.2": true,
@@ -1457,7 +1751,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:mouseMoved/1": {
    "26.5.2": true,
@@ -1465,7 +1760,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:mouseUp/1": {
    "26.5.2": true,
@@ -1473,7 +1769,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:otherMouseDown/1": {
    "26.5.2": true,
@@ -1481,7 +1778,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:otherMouseUp/1": {
    "26.5.2": true,
@@ -1489,7 +1787,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:performKeyEquivalent/1": {
    "26.5.2": true,
@@ -1497,7 +1796,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:prepareContent/1": {
    "26.5.2": true,
@@ -1505,7 +1805,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:quickLook/1": {
    "26.5.2": true,
@@ -1513,7 +1814,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:resetCursorRects/0": {
    "26.5.2": true,
@@ -1521,7 +1823,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:resignFirstResponder/0": {
    "26.5.2": true,
@@ -1529,12 +1832,14 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:resize/1": {
    "27.0": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSView call:resizeSubviews/1": {
    "26.5.2": true,
@@ -1542,7 +1847,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:rightMouseDown/1": {
    "26.5.2": true,
@@ -1550,7 +1856,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:rightMouseUp/1": {
    "26.5.2": true,
@@ -1558,7 +1865,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:scrollWheel/1": {
    "26.5.2": true,
@@ -1566,7 +1874,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:setAccessibilityFocused/1": {
    "26.5.2": true,
@@ -1574,7 +1883,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:setFrameOrigin/1": {
    "26.5.2": true,
@@ -1582,7 +1892,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:setFrameSize/1": {
    "26.5.2": true,
@@ -1590,7 +1901,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:swipe/1": {
    "26.5.2": true,
@@ -1598,7 +1910,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:updateTrackingAreas/0": {
    "26.5.2": true,
@@ -1606,7 +1919,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:validRequestor/2:returnType": {
    "26.5.2": true,
@@ -1614,7 +1928,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewDidChangeBackingProperties/0": {
    "26.5.2": true,
@@ -1622,7 +1937,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -1630,7 +1946,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewDidEndLiveResize/0": {
    "26.5.2": true,
@@ -1638,7 +1955,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewDidHide/0": {
    "26.5.2": true,
@@ -1646,7 +1964,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewDidMoveToSuperview/0": {
    "26.5.2": true,
@@ -1654,7 +1973,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewDidMoveToWindow/0": {
    "26.5.2": true,
@@ -1662,7 +1982,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewDidUnhide/0": {
    "26.5.2": true,
@@ -1670,7 +1991,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewWillMove/1": {
    "26.5.2": true,
@@ -1678,7 +2000,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:viewWillStartLiveResize/0": {
    "26.5.2": true,
@@ -1686,7 +2009,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView call:willRemoveSubview/1": {
    "26.5.2": true,
@@ -1694,7 +2018,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView get:firstBaselineOffsetFromTop/0": {
    "27.0.1": true,
@@ -1702,7 +2027,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSView get:mouseDownCanMoveWindow/0": {
    "26.5.2": true,
@@ -1710,7 +2036,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSViewController call:viewDidAppear/0": {
    "26.5.2": true,
@@ -1718,7 +2045,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSViewController call:viewDidLoad/0": {
    "27.0.1": true,
@@ -1726,7 +2054,8 @@
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:addChildWindow/2:ordered": {
    "26.5.2": true,
@@ -1734,7 +2063,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:becomeKey/0": {
    "26.5.2": true,
@@ -1742,7 +2072,12 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSWindow call:center/0": {
+   "26.3": true,
+   "27.2.1": true
   },
   "NSWindow call:close/0": {
    "26.5.2": true,
@@ -1750,14 +2085,16 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:constrainFrameRect/2:to": {
    "27.0": true,
    "26.5.2": true,
    "26.5.1": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSWindow call:endEditing/1": {
    "26.5.2": true,
@@ -1765,7 +2102,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:invalidateCursorRects/1": {
    "26.5.2": true,
@@ -1773,7 +2111,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:keyDown/1": {
    "26.5.2": true,
@@ -1781,7 +2120,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:layoutIfNeeded/0": {
    "26.5.2": true,
@@ -1789,7 +2129,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:makeFirstResponder/1": {
    "26.5.2": true,
@@ -1797,7 +2138,20 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSWindow call:miniaturize/1": {
+   "27.2.1": true,
+   "27.0": true
+  },
+  "NSWindow call:performClose/1": {
+   "27.2.1": true,
+   "27.0": true
+  },
+  "NSWindow call:performDrag/1": {
+   "26.3": true,
+   "27.2.1": true
   },
   "NSWindow call:performKeyEquivalent/1": {
    "26.5.2": true,
@@ -1805,10 +2159,22 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSWindow call:performMiniaturize/1": {
+   "27.2.1": true,
+   "27.0": true
+  },
+  "NSWindow call:performZoom/1": {
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:removeChildWindow/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "26.6": true,
+   "27.0": true,
+   "27.2.1": true
   },
   "NSWindow call:resignKey/0": {
    "26.5.2": true,
@@ -1816,15 +2182,20 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow call:selectNextKeyView/1": {
    "27.0.1": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "26.6": true,
+   "27.0": true
   },
   "NSWindow call:selectPreviousKeyView/1": {
    "27.0.1": true,
-   "27.2.1": true
+   "27.2.1": true,
+   "26.6": true,
+   "27.0": true
   },
   "NSWindow call:sendEvent/1": {
    "26.5.2": true,
@@ -1832,7 +2203,12 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSWindow call:setContentSize/1": {
+   "26.3": true,
+   "27.2.1": true
   },
   "NSWindow call:setFrame/2:display": {
    "26.5.2": true,
@@ -1840,7 +2216,20 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSWindow call:setFrame/3:display,animate": {
+   "26.3": true,
+   "27.2.1": true
+  },
+  "NSWindow call:setFrameOrigin/1": {
+   "26.3": true,
+   "27.2.1": true
+  },
+  "NSWindow call:setFrameTopLeftPoint/1": {
+   "26.3": true,
+   "27.2.1": true
   },
   "NSWindow call:standardWindowButton/1": {
    "26.5.2": true,
@@ -1848,7 +2237,12 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "NSWindow call:toggleFullScreen/1": {
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:zoom/1": {
    "27.0": true,
@@ -1856,7 +2250,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow get:isZoomed/0": {
    "27.0": true,
@@ -1864,7 +2259,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "NSWindow get:maxFullScreenContentSize/0": {
    "27.0": true,
@@ -1872,7 +2268,8 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:acceptsFirstMouse/1": {
    "26.5.2": true,
@@ -1880,7 +2277,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:becomeFirstResponder/0": {
    "26.5.2": true,
@@ -1888,7 +2286,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:didCloseMenu/2:with": {
    "26.5.2": true,
@@ -1896,7 +2295,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:draggingEnded/1": {
    "26.5.2": false,
@@ -1904,7 +2304,8 @@
    "27.0": false,
    "27.0.1": false,
    "26.5.1": false,
-   "26.6": false
+   "26.6": false,
+   "27.2.1": false
   },
   "WKWebView call:draggingEntered/1": {
    "26.5.2": true,
@@ -1912,7 +2313,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:draggingExited/1": {
    "26.5.2": true,
@@ -1920,7 +2322,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:draggingUpdated/1": {
    "26.5.2": true,
@@ -1928,7 +2331,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:keyDown/1": {
    "26.5.2": true,
@@ -1936,7 +2340,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:keyUp/1": {
    "26.5.2": true,
@@ -1944,7 +2349,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:mouseDown/1": {
    "26.5.2": true,
@@ -1952,7 +2358,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:mouseDragged/1": {
    "26.5.2": true,
@@ -1960,7 +2367,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:mouseUp/1": {
    "26.5.2": true,
@@ -1968,7 +2376,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:otherMouseDown/1": {
    "26.5.2": true,
@@ -1976,14 +2385,16 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:otherMouseUp/1": {
    "26.7": true,
    "26.5.1": true,
    "27.0": true,
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "WKWebView call:performDragOperation/1": {
    "26.5.2": true,
@@ -1991,7 +2402,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:rightMouseDown/1": {
    "26.5.2": true,
@@ -1999,13 +2411,20 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView call:scrollWheel/1": {
    "27.0.1": true,
    "26.5.1": true,
    "27.0": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
+  },
+  "WKWebView call:viewDidUnhide/0": {
+   "27.0": true,
+   "27.0.1": true,
+   "27.2.1": true
   },
   "WKWebView call:willOpenMenu/2:with": {
    "26.5.2": true,
@@ -2013,7 +2432,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   },
   "WKWebView get:inputContext/0": {
    "26.5.2": true,
@@ -2021,7 +2441,8 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.2.1": true
   }
  }
 }

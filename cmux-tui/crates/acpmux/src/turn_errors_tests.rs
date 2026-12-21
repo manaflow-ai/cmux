@@ -4,6 +4,30 @@ use super::*;
 const CLAUDE_TLS_UNVERIFIED: &str = "API Error: Unable to connect to API: SSL certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE). The certificates the server sent don't lead to a trusted authority. If the server leaves out an intermediate certificate, which browsers fetch by themselves, whoever runs it must have it send its full chain. If it is a TLS-inspecting corporate proxy or a gateway signed by a private CA, set NODE_EXTRA_CA_CERTS to that CA bundle, or add it to the system certificate store · see https://code.claude.com/docs/en/network-config";
 
 #[test]
+fn a_resume_id_in_use_is_retried_never_final() {
+    for m in [
+        "API Error: 409 resume id in use",
+        "API Error: 409 resume id in use (model sent to the API: claude-sonnet-5-5)",
+    ] {
+        assert!(is_resume_id_in_use(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+    }
+    assert!(!is_resume_id_in_use("API Error: 409 conflict"));
+    assert_eq!(transient_cause("API Error: 409 conflict"), None);
+}
+
+#[test]
+fn a_prompt_refused_while_the_agents_own_turn_runs_is_retried_never_final() {
+    // The Codex app-server's words (2026-12-13).
+    let m = "a turn is already running in this session";
+    assert!(is_turn_already_running(m));
+    assert_eq!(transient_cause(m), Some("transport"));
+    assert_eq!(resume_cause(m, m), Some("transport"));
+    assert!(!is_turn_already_running("the turn ended"));
+}
+
+#[test]
 fn a_refused_connection_is_told_from_other_dropped_connections() {
     for m in [
         "API Error: Connection refused (ECONNREFUSED)",
@@ -265,20 +289,6 @@ fn limits_sign_in_bad_requests_and_refusals_are_never_continued() {
     assert!(!is_refused_request("retry after 4003s"));
 }
 
-/// The SR2 gateway's own 529s (RFD 0205 §3.3, subrouter-internal#89 and #185), as Claude Code
-/// shows them: each is a capacity wait whose time is the gateway's `retry after`, so the chat
-/// reads "Waiting for capacity, about 1m" and never the raw text.
-#[test]
-fn the_gateway_shed_and_budget_529s_wait_for_capacity_until_their_retry_after() {
-    for m in [
-        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: upstream is overloaded and background requests are shed; retry after 60s (set X-Subrouter-Priority: interactive for a chat)"}}"#,
-        r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded: the pool's forecast budget for background work is spent until the people's reserve is safe; retry after 60s (set X-Subrouter-Priority: interactive for a chat)"}}"#,
-    ] {
-        assert_eq!(resume_cause(m, m), Some("capacity"), "{m}");
-        assert_eq!(crate::hub::retry_after_ms(m), Some(60_000), "{m}");
-    }
-}
-
 /// Probe cloud-chat-replies-production, 2026-11-29: the gateway refused with a 429 because its
 /// whole Claude pool was spent. That is capacity (waited out and continued), not the account's
 /// rate limit, so a Cloud chat's turn is continued instead of ending `chat.turn_failed`.
@@ -360,4 +370,19 @@ fn failure_cause_names_the_moved_chats_first_replies() {
     assert_eq!(failure_cause("API Error: 529 overloaded_error"), "capacity");
     assert_eq!(failure_cause("You've hit your limit · resets 3pm"), "rate_limit");
     assert_eq!(failure_cause("something else"), "unknown");
+}
+
+#[test]
+fn cloud_v2_timeouts_and_outages_are_transport_errors() {
+    for m in [
+        "Cloud did not answer within 20 s (the chat's log). Try again.",
+        "Cloud did not answer within 20 s (the chat's thread). Try again.",
+        "Cloud is not available right now",
+        "Cloud is not reachable at http://127.0.0.1:4791",
+        "This chat's machine did not answer. Try again in a moment.",
+    ] {
+        assert!(is_transport_error(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+    }
 }

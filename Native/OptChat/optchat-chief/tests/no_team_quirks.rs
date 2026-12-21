@@ -30,9 +30,20 @@ const PEOPLE: &[&str] = &[
 /// (the `whats-new` skill) link to.
 const CMUX_PULLS: &str = "https://github.com/manaflow-ai/cmux/pull/";
 
+/// Where cmux-native-pane fetches the pane SDK from, word for word: a read-only sparse fetch of the
+/// SDK's one folder (SwiftPM cannot depend on a folder of a repository), never a place to send work.
+const PANE_SDK_SOURCE: &str = "SDK_REPO=manaflow-ai/cmux\n";
+
+/// The one skill that names every agent's skip-all flag: it lists the levels so the
+/// person can pick one, and it says Chief never picks that level itself.
+const LEVELS_SKILL: (&str, &str) = ("skill agent-harnesses", "--dangerously-skip-permissions");
+
 fn assert_generic(what: &str, text: &str) {
-    let text = text.replace(CMUX_PULLS, "");
+    let text = text.replace(CMUX_PULLS, "").replace(PANE_SDK_SOURCE, "");
     for word in TEAM_ONLY {
+        if (what, *word) == LEVELS_SKILL {
+            continue;
+        }
         assert!(!text.contains(word), "{what} names team-only {word:?}");
     }
     for name in PEOPLE {

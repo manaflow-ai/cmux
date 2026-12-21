@@ -3,6 +3,15 @@
 // link reads them ahead of the click, and the card that draws them (useQuery with the same
 // options) finds them in the cache: no card mounts empty and fills in a frame later.
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { normalizeMachine } from "../cloud/model";
+import {
+  CloudOps,
+  type CloudMachine,
+  type CloudPlan,
+  type CloudSnapshot,
+  type MachineListResult,
+  type SnapshotListResult,
+} from "../cloud/ops";
 import { categoryById, type CategoryCard } from "./categories";
 import { PHASE1_CARDS, PHASE1_PAGES, type Phase1LeadWidget } from "./phase1Overhaul";
 import { resolveSettingsLink } from "./settingsLinks";
@@ -18,12 +27,15 @@ import type {
   LookPreview,
   Checklist,
   ArchivedState,
+  HelperAppsState,
+  BillingSummary,
 } from "./ops";
 import { asGallery, asPreview } from "./looksGallery";
 import { checklistFacts } from "./customizeProgress";
 import { settingsKeys } from "./queries";
 import { loadCards } from "./components/cardModules";
 import type { SettingsStore } from "./store";
+import { releasedCardNow } from "./releaseCards";
 
 /** How long a section's host read counts as fresh: long enough that the read a hover started is
  * the one the click shows (no second read on mount), short enough that the next visit refreshes
@@ -86,6 +98,18 @@ export function sharesQuery(store: SettingsStore) {
   return queryOptions<SharesState | null>({
     queryKey: SHARES_KEY,
     queryFn: () => store.shares(),
+    staleTime: SECTION_READ_FRESH_MS,
+    structuralSharing: true,
+  });
+}
+
+export const HELPER_APPS_KEY = [...settingsKeys.all, "helperApps"] as const;
+
+/** Settings > Extensions > Helper Apps: the sample helper and the added ones (null: the host has none). */
+export function helperAppsQuery(store: SettingsStore) {
+  return queryOptions<HelperAppsState | null>({
+    queryKey: HELPER_APPS_KEY,
+    queryFn: () => store.helperApps(),
     staleTime: SECTION_READ_FRESH_MS,
     structuralSharing: true,
   });
@@ -222,6 +246,80 @@ export function keysQuery(store: SettingsStore) {
   });
 }
 
+export const CLOUD_BILLING_KEY = [...settingsKeys.all, "billing"] as const;
+export const CLOUD_PLAN_KEY = [...settingsKeys.all, "cloud-section-plan"] as const;
+export const CLOUD_MACHINES_KEY = [...settingsKeys.all, "cloud-section-machines"] as const;
+export const CLOUD_SNAPSHOTS_KEY = [...settingsKeys.all, "cloud-section-snapshots"] as const;
+
+export function cloudBillingQuery(store: SettingsStore) {
+  return queryOptions<BillingSummary | null>({
+    queryKey: CLOUD_BILLING_KEY,
+    queryFn: async () => {
+      const reply = await store.billingSummary();
+      return reply.ok ? reply.value : null;
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function cloudPlanQuery(store: SettingsStore) {
+  return queryOptions<CloudPlan | null>({
+    queryKey: CLOUD_PLAN_KEY,
+    queryFn: async (): Promise<CloudPlan | null> => {
+      try {
+        return await store.cloudCalls.call<CloudPlan>(CloudOps.planGet, {});
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+export function cloudMachinesQuery(store: SettingsStore) {
+  return queryOptions<CloudMachine[] | null>({
+    queryKey: CLOUD_MACHINES_KEY,
+    queryFn: async (): Promise<CloudMachine[] | null> => {
+      try {
+        const all: CloudMachine[] = [];
+        let cursor: string | null | undefined;
+        for (let page = 0; page < 10; page += 1) {
+          const reply: MachineListResult = await store.cloudCalls.call<MachineListResult>(
+            CloudOps.machineList,
+            cursor ? { cursor } : {},
+          );
+          for (const machine of reply.machines ?? []) all.push(normalizeMachine(machine));
+          cursor = reply.next_cursor;
+          if (!cursor) break;
+        }
+        return all;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 15_000,
+    retry: false,
+  });
+}
+
+export function cloudSnapshotsQuery(store: SettingsStore) {
+  return queryOptions<CloudSnapshot[]>({
+    queryKey: CLOUD_SNAPSHOTS_KEY,
+    queryFn: async (): Promise<CloudSnapshot[]> => {
+      try {
+        const reply = await store.cloudCalls.call<SnapshotListResult>(CloudOps.snapshotList, {});
+        return reply.snapshots ?? [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
 /** The old CLI login anchors include bare names that the Settings link registry cannot resolve. */
 export function modelConnectionFocus(focus: string | undefined | null): string | null {
   return focus === "claude-login" ||
@@ -249,25 +347,49 @@ export type SectionRead = {
 export function sectionReads(store: SettingsStore, section: string): SectionRead[] {
   const category = categoryById(section);
   const phase1 = PHASE1_CARDS[category.id];
-  const cards = new Set([...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)]);
+  // A card behind a closed release flag draws nothing, so its data is not read (releaseCards.ts).
+  const cards = new Set(
+    [...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)].filter(releasedCardNow),
+  );
   const actions = phase1 ? phase1.actions : category.actions;
   const reads: SectionRead[] = [];
   // The store's own keys (theme colors, accounts, harnesses) read through its query defaults and
   // stay fresh until the host pushes a change; the per-section host reads refresh when stale.
   for (const id of actions) reads.push({ options: sectionActionsQuery(store, id), revalidate: true });
   if (cards.has("themeStudio")) reads.push({ options: { queryKey: settingsKeys.themeColors }, revalidate: false });
-  if (cards.has("accounts") || cards.has("integrationsHub") || cards.has("models"))
+  if (
+    cards.has("accounts") ||
+    cards.has("integrationsHub") ||
+    cards.has("models") ||
+    cards.has("cloudModels") ||
+    category.id === "cloud"
+  )
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
-  if (cards.has("harnesses") || cards.has("models"))
-    reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
-  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub"))
+  if (cards.has("harnesses") || cards.has("models") || cards.has("chiefs"))
+    reads.push({
+      options: { queryKey: settingsKeys.harnesses },
+      revalidate: false,
+      ...(cards.has("chiefs") ? { paintWhileLoading: true } : {}),
+    });
+  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub") || cards.has("chiefs"))
     reads.push({
       options: { queryKey: settingsKeys.models },
       revalidate: false,
       paintWhileLoading: true,
     });
+  if (category.id === "cloud") {
+    const cmuxAccount = store.getSnapshot().accounts?.cmux;
+    const signedIn = Boolean(cmuxAccount && !cmuxAccount.buttons.some((button) => button.id === "cmux.signIn"));
+    if (signedIn) {
+      reads.push({ options: cloudBillingQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+    }
+  }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });
+  if (cards.has("helperApps")) reads.push({ options: helperAppsQuery(store), revalidate: true });
   if (cards.has("archivedWorkspaces") || category.id === "general")
     reads.push({ options: archivedQuery(store), revalidate: true, paintWhileLoading: category.id === "general" });
   if (cards.has("customizeLibrary") || cards.has("customizeChecklist"))

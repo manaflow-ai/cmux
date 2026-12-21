@@ -119,7 +119,7 @@ export function inlinePrompt(input: string, attachments: ComposerAttachment[]) {
 /// `{size}` when the chip knows its file's size: a link chip (a dropped file's, an image past the
 /// budget gone as its original's link, promptBudget.ts `originalLink`) has neither a type nor a
 /// size, and its 0 is no size, so the sent bubble never names it "0 byte" (Leo, 2026-11-22: "WHAT
-/// THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?"). stripFileDisplay keeps the same rule.
+/// is this situation man with these attachments!?"). stripFileDisplay keeps the same rule.
 function knownSize(a: Pick<ComposerAttachment, "mimeType" | "size">): { size?: number } {
   return a.mimeType || a.size > 0 ? { size: a.size } : {};
 }
@@ -136,6 +136,9 @@ export function normalizePromptContentPart(value: unknown): PromptContentPart | 
     return {
       kind,
       id: raw.id,
+      ...(typeof raw.attachmentId === "string" && raw.attachmentId.length > 0
+        ? { attachmentId: raw.attachmentId }
+        : {}),
       mimeType: raw.mimeType,
       ...(typeof raw.name === "string" ? { name: raw.name } : {}),
       ...(raw.persisted === false ? { persisted: false } : {}),
@@ -451,76 +454,128 @@ export function stripFileDisplay(
   attachments: readonly ComposerAttachment[],
 ): DisplayPart[] {
   const originals = new Map<string, ComposerAttachment[]>();
-  for (const image of attachments) {
-    if (image.kind !== "image") continue;
-    for (const block of attachmentBlocks(image)) {
-      if (block.type !== "resource_link") continue;
-      originals.set(block.uri, [...(originals.get(block.uri) ?? []), image]);
+  const links = new Map<string, ComposerAttachment>();
+  const imagesByData = new Map<string | undefined, ComposerAttachment[]>();
+  const docsByData = new Map<string | undefined, ComposerAttachment[]>();
+  const audiosByData = new Map<string | undefined, ComposerAttachment[]>();
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind === "image") {
+      const dataList = imagesByData.get(attachment.data);
+      if (dataList) dataList.push(attachment);
+      else imagesByData.set(attachment.data, [attachment]);
+      const aBlocks = attachmentBlocks(attachment);
+      for (let j = 0; j < aBlocks.length; j += 1) {
+        const block = aBlocks[j]!;
+        if (block.type !== "resource_link") continue;
+        const list = originals.get(block.uri);
+        if (list) list.push(attachment);
+        else originals.set(block.uri, [attachment]);
+      }
+    } else if (attachment.kind === "link") {
+      const aBlocks = attachmentBlocks(attachment);
+      for (let j = 0; j < aBlocks.length; j += 1) {
+        const block = aBlocks[j]!;
+        if (block.type === "resource_link") links.set(block.uri, attachment);
+      }
+    } else if (attachment.kind === "document") {
+      const list = docsByData.get(attachment.data);
+      if (list) list.push(attachment);
+      else docsByData.set(attachment.data, [attachment]);
+    } else if (attachment.kind === "audio") {
+      const list = audiosByData.get(attachment.data);
+      if (list) list.push(attachment);
+      else audiosByData.set(attachment.data, [attachment]);
     }
   }
-  const links = new Map(
-    attachments.flatMap((file) =>
-      file.kind === "link"
-        ? attachmentBlocks(file).flatMap((block) =>
-            block.type === "resource_link" ? [[block.uri, file] as const] : [],
-          )
-        : [],
-    ),
-  );
   // Each image block is its own attachment's, taken in order, so byte-identical images keep
   // their own sources (or none).
   // A document's and an audio file's likewise.
-  const images = attachments.filter((image) => image.kind === "image");
   const taken = new Set<ComposerAttachment>();
-  return blocks.flatMap((block, blockIndex): DisplayPart[] => {
+  const out: DisplayPart[] = [];
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+    const block = blocks[blockIndex]!;
     if (block.type === "image") {
-      const image = images.find(
-        (one) =>
-          !taken.has(one) && one.data === block.data && one.name === block.name && one.mimeType === block.mimeType,
-      );
-      if (image) taken.add(image);
-      return image?.source ? [{ kind: "image", blockIndex, source: image.source }] : [];
+      const candidates = imagesByData.get(block.data);
+      let image: ComposerAttachment | undefined;
+      if (candidates) {
+        for (let j = 0; j < candidates.length; j += 1) {
+          const one = candidates[j]!;
+          if (!taken.has(one) && one.name === block.name && one.mimeType === block.mimeType) {
+            image = one;
+            break;
+          }
+        }
+      }
+      if (image) {
+        taken.add(image);
+        if (image.source) out.push({ kind: "image", blockIndex, source: image.source });
+      }
+      continue;
     }
     if (block.type === "document" || block.type === "audio") {
-      const file = attachments.find((one) => !taken.has(one) && one.kind === block.type && one.data === block.data);
-      if (file) taken.add(file);
-      return file?.source ? [{ kind: block.type, blockIndex, source: file.source }] : [];
+      const candidates = (block.type === "document" ? docsByData : audiosByData).get(block.data);
+      let file: ComposerAttachment | undefined;
+      if (candidates) {
+        for (let j = 0; j < candidates.length; j += 1) {
+          const one = candidates[j]!;
+          if (!taken.has(one)) {
+            file = one;
+            break;
+          }
+        }
+      }
+      if (file) {
+        taken.add(file);
+        if (file.source) out.push({ kind: block.type, blockIndex, source: file.source });
+      }
+      continue;
     }
+    if (block.type !== "resource_link") continue;
     const previous = blocks[blockIndex - 1];
-    if (
-      block.type === "resource_link" &&
-      previous?.type === "image" &&
-      originals
-        .get(block.uri)
-        ?.some(
-          (image) =>
-            image.data === previous.data && image.name === previous.name && image.mimeType === previous.mimeType,
-        )
-    )
-      return [{ kind: "file", blockIndex, name: block.name, companionOf: blockIndex - 1 }];
-    const file = block.type === "resource_link" ? links.get(block.uri) : undefined;
+    if (previous?.type === "image") {
+      const origList = originals.get(block.uri);
+      if (origList) {
+        let matched = false;
+        for (let j = 0; j < origList.length; j += 1) {
+          const image = origList[j]!;
+          if (image.data === previous.data && image.name === previous.name && image.mimeType === previous.mimeType) {
+            matched = true;
+            break;
+          }
+        }
+        if (matched) {
+          out.push({ kind: "file", blockIndex, name: block.name, companionOf: blockIndex - 1 });
+          continue;
+        }
+      }
+    }
+    const file = links.get(block.uri);
+    if (!file) continue;
     // A video keeps its own display; it carries only its source and its picture's size, so its
     // sent tile has its box after a reload (conversation/sentVideos.ts).
-    if (file?.mimeType.startsWith("video/")) {
-      const size = file.video ? { width: file.video.width, height: file.video.height } : {};
-      return file.source || file.video
-        ? [{ kind: "file", blockIndex, ...size, ...(file.source ? { source: file.source } : {}) }]
-        : [];
+    if (file.mimeType.startsWith("video/")) {
+      if (file.source || file.video) {
+        out.push({
+          kind: "file",
+          blockIndex,
+          ...(file.video ? { width: file.video.width, height: file.video.height } : {}),
+          ...(file.source ? { source: file.source } : {}),
+        });
+      }
+      continue;
     }
-    return file
-      ? [
-          {
-            kind: "file",
-            blockIndex,
-            name: file.name,
-            ...(file.mimeType ? { mimeType: file.mimeType } : {}),
-            ...(file.mimeType || file.size > 0 ? { size: file.size } : {}),
-            ...(file.video ? { width: file.video.width, height: file.video.height } : {}),
-            ...(file.source ? { source: file.source } : {}),
-          },
-        ]
-      : [];
-  });
+    out.push({
+      kind: "file",
+      blockIndex,
+      name: file.name,
+      ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+      ...(file.mimeType || file.size > 0 ? { size: file.size } : {}),
+      ...(file.video ? { width: file.video.width, height: file.video.height } : {}),
+      ...(file.source ? { source: file.source } : {}),
+    });
+  }
+  return out;
 }
 function isImagePart(part: PromptContentPart): part is Extract<PromptContentPart, { kind: "image" }> {
   return part.kind === "image";

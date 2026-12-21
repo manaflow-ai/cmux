@@ -11,7 +11,7 @@ description = "The native read-only transcript (RFD 0121): a chat's rows shaped 
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-regex.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 serde_json.workspace = true
 
 [lints]

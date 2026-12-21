@@ -56,6 +56,63 @@ test("a new snapshot adapts only the rows that changed", async () => {
   expect(next[1]!.text).toBe("edited");
 });
 
+test("queue and paging updates reuse the transcript projection without reading historical entries", async () => {
+  const { snapshot } = await chat(Array.from({ length: 1_024 }, (_, index) => row(index + 1, { turn: 7 })));
+  const original = snapshot();
+  let reads = 0;
+  const held = original.rows.map((entry) => ({
+    ...entry,
+    get row() {
+      reads += 1;
+      return entry.row;
+    },
+  }));
+  const adapter = new ChatAdapter({ sessionId: "s1" });
+  const base = { ...original, rows: held };
+  const first = adapter.adapt(base);
+  expect(first.rows).toHaveLength(1_024);
+  expect(first.tailTurnId).toBe("7");
+  reads = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const prompt = `queued ${i}`;
+    const next = adapter.adapt({
+      ...base,
+      canLoadOlder: i % 2 === 0,
+      queue: { entries: [{ id: "q", text: prompt, len: prompt.length, at: 1 }], count: 1 },
+      bodies: new Map(i % 2 === 0 ? [["prompt:q", "whole prompt"]] : []),
+    });
+    expect(next.rows).toBe(first.rows);
+    expect(next.tailTurnId).toBe("7");
+    expect(next.queue).toEqual([{ id: "q", prompt: i % 2 === 0 ? "whole prompt" : prompt }]);
+    expect(next.canLoadOlder).toBe(i % 2 === 0);
+  }
+  expect(reads).toBe(0);
+  const apart = [{ id: 1_025, rev: 1, est: 1, row: row(1_025, { open: true, turn: 8 }) }];
+  const expanded = adapter.adapt({ ...base, apart });
+  expect(expanded.rows).toHaveLength(1_025);
+  expect(expanded.rows[0]).toBe(first.rows[0]!);
+  expect(expanded.tailTurnId).toBe("8");
+  expect(adapter.adapt({ ...base, apart }).rows).toBe(expanded.rows);
+  const removed = adapter.adapt(base);
+  expect(removed.rows).toHaveLength(1_024);
+  expect(removed.tailTurnId).toBe("7");
+  expect(removed.rows[0]).toBe(first.rows[0]!);
+});
+
+test("a restored incomplete correction shows localized resend advice", async () => {
+  const { translate } = await import("../i18n");
+  const { snapshot } = await chat([row(2, { kind: "notice", body: { notice: "correction_incomplete" } })]);
+  const rows = new ChatAdapter({ sessionId: "s1" }).adapt(snapshot()).rows;
+  expect(rows.map((r) => [r.kind, r.text])).toEqual([["notice", translate("queue.correctionIncomplete")]]);
+});
+
+test("a restored correction with no receipt advises checking for effects first", async () => {
+  const { translate } = await import("../i18n");
+  const { snapshot } = await chat([row(2, { kind: "notice", body: { notice: "correction_unconfirmed" } })]);
+  const rows = new ChatAdapter({ sessionId: "s1" }).adapt(snapshot()).rows;
+  expect(rows.map((r) => [r.kind, r.text])).toEqual([["notice", translate("queue.correctionUnconfirmed")]]);
+});
+
 test("a turn's end is adapted again when its group row changes", async () => {
   const group = row(1, { kind: "group", body: { ms: 1000, calls: 1 } });
   const notice = row(2, {

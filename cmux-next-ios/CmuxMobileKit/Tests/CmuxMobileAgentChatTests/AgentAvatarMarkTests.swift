@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileDesign
 import Testing
 import UIKit
@@ -46,7 +47,7 @@ import UIKit
         #expect(terminal.fill == UIColor.cmuxMobileSurfaceRaised)
         #expect(terminal.light?.isSymbolImage == true)
         #expect(AgentAvatarMark.fallbackSymbol("terminal") == "terminal")
-        #expect(AgentAvatarMark.fallbackSymbol("lint-bot") == "sparkle")
+        #expect(AgentAvatarMark.fallbackSymbol("lint-bot") == "cmux.buddy")
         #expect(!AgentAvatarMark.rendered(harness: "lint-bot", side: 40, scale: 3).isMark)
     }
 
@@ -56,3 +57,4 @@ import UIKit
         #expect(first.light === second.light && first.dark === second.dark)
     }
 }
+#endif

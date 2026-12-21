@@ -16,6 +16,7 @@ import {
   resettableCommands,
   sortBindings,
   strokes,
+  type BindingFilter,
   type KeyFilter,
 } from "./model";
 import {
@@ -77,6 +78,9 @@ export interface KeybindingsSnapshot {
   rows: Binding[];
   text: string;
   keyFilter?: KeyFilter;
+  /** Display glyphs of `keyFilter` when set by a conflict marker or key search. */
+  keyFilterDisplay?: string;
+  filter: BindingFilter;
   conflictsOnly: boolean;
   /** Commands that have a user entry or a removed default. */
   resettable: Set<string>;
@@ -112,6 +116,7 @@ export class KeybindingsStore {
       bindings: [],
       rows: [],
       text: "",
+      filter: "all",
       conflictsOnly: false,
       resettable: new Set(),
       loading: client !== null,
@@ -135,13 +140,18 @@ export class KeybindingsStore {
     if (!this.client || this.started) return;
     this.started = true;
     try {
-      await this.tolerate(() => this.client!.subscribe(KeybindingOps.changed, () => void this.reload()));
-      await this.tolerate(() =>
-        this.client!.subscribe<RecordedEvent>(KeybindingOps.recorded, (event) => this.onRecorded(event)),
-      );
-      this.stops.push(
-        await subscribePageStreams(this.client, { onConnection: (connected) => this.onConnection(connected) }),
-      );
+      await Promise.all([
+        this.tolerate(() => this.client!.subscribe(KeybindingOps.changed, () => void this.reload())),
+        this.tolerate(() =>
+          this.client!.subscribe<RecordedEvent>(KeybindingOps.recorded, (event) => this.onRecorded(event)),
+        ),
+        subscribePageStreams(this.client, { onConnection: (connected) => this.onConnection(connected) }).then(
+          (stop) => {
+            if (this.started) this.stops.push(stop);
+            else stop();
+          },
+        ),
+      ]);
     } catch (error) {
       this.set({ loading: false, ...failure(error) });
       return;
@@ -232,21 +242,42 @@ export class KeybindingsStore {
 
   setText(text: string): void {
     if (text === this.snapshot.text && !this.snapshot.keyFilter) return;
-    this.refilter({ text, keyFilter: undefined });
+    this.refilter({ text, keyFilter: undefined, keyFilterDisplay: undefined });
+  }
+
+  setFilter(filter: BindingFilter): void {
+    const clearSameKey = this.snapshot.keyFilter?.exact;
+    this.refilter({
+      filter,
+      conflictsOnly: filter === "conflicts",
+      ...(clearSameKey ? { text: "", keyFilter: undefined, keyFilterDisplay: undefined } : {}),
+    });
   }
 
   setConflictsOnly(conflictsOnly: boolean): void {
-    this.refilter({ conflictsOnly });
+    this.setFilter(conflictsOnly ? "conflicts" : "all");
   }
 
   /** The conflict marker: every entry on the same keys. */
   showSameKeys(binding: Binding): void {
-    this.refilter({ text: binding.key, keyFilter: { key: binding.key, exact: true }, conflictsOnly: false });
+    this.refilter({
+      text: binding.key,
+      keyFilter: { key: binding.key, exact: true },
+      keyFilterDisplay: binding.display,
+      filter: "all",
+      conflictsOnly: false,
+    });
   }
 
   /** The `reset` page command: clear search and filters. */
   resetQuery(): void {
-    this.refilter({ text: "", keyFilter: undefined, conflictsOnly: false });
+    this.refilter({
+      text: "",
+      keyFilter: undefined,
+      keyFilterDisplay: undefined,
+      filter: "all",
+      conflictsOnly: false,
+    });
   }
 
   select(selection: string | undefined): void {
@@ -459,7 +490,11 @@ export class KeybindingsStore {
         return;
       }
       if (!event.cancelled && event.key && event.key !== this.snapshot.keyFilter?.key) {
-        this.refilter({ text: event.key, keyFilter: { key: event.key, exact: false } });
+        this.refilter({
+          text: event.key,
+          keyFilter: { key: event.key, exact: false },
+          keyFilterDisplay: event.display,
+        });
       }
       if (finished) this.endRecording();
       return;
@@ -661,6 +696,24 @@ export class KeybindingsStore {
 
   reset(binding: Binding): Promise<void> {
     return this.write(KeybindingOps.reset, { command: binding.command, idempotency_key: this.key() });
+  }
+
+  /** Resets every modified command back to its default binding. */
+  async resetAll(): Promise<void> {
+    if (!this.client) return;
+    const commands = [...this.snapshot.resettable];
+    if (commands.length === 0) return;
+    for (const command of commands) {
+      try {
+        await this.client.call(KeybindingOps.reset, { command, idempotency_key: this.key() });
+      } catch (error) {
+        this.set(failure(error));
+        await this.reload();
+        return;
+      }
+    }
+    if (this.snapshot.notice) this.set({ notice: undefined });
+    await this.reload();
   }
 
   /** Export Keymap…: the host asks where and writes the file. */

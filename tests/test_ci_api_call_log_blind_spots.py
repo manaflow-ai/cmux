@@ -296,6 +296,20 @@ class ShimPace(unittest.TestCase):
         self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
         self.assertEqual(self.sleeps(), [])
 
+    def test_an_offline_attestation_verify_is_never_paced(self) -> None:
+        # `gh attestation verify --bundle` asks the GitHub API nothing: NIGHTLY 47225896809 slept 120 s before one.
+        env = self.pool(1100, 600)
+        for argv in ("attestation verify m.json --bundle m.sigstore.json --repo o/r",
+                     "attestation verify m.json --bundle=m.sigstore.json --repo o/r",
+                     "attestation verify m.json -b m.sigstore.json --repo o/r"):
+            done = self.step(f"gh {argv}", extra_env=env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout.strip(), "ok")
+        self.assertEqual(self.sleeps(), [])
+        # The online lookup (no bundle) spends core quota and stays paced.
+        self.step("gh attestation verify m.json --repo o/r >/dev/null", extra_env=env)
+        self.assertEqual(len(self.sleeps()), 1)
+
     def test_a_job_with_a_few_calls_never_sleeps_or_reads(self) -> None:
         # Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814): a billed runner sleeping for a
         # handful of calls only moves them later in the same hour.

@@ -129,9 +129,9 @@ extension CEFRuntime {
             } else {
                 _ = shim?.jsDialogReply(token, 0, nil)
             }
-        case .fileDialog(let browser, let dialogID, let mode, _, let defaultPath):
-            // Only while an agent's file offer stands (`CEFRuntime+FileDialogs`).
-            answerFileDialog(dialogID, mode: mode, defaultPath: defaultPath, tab: tabsByBrowser[browser])
+        case .fileDialog(let browser, let dialogID, let mode, let acceptTypes, let defaultPath):
+            // Only while an agent's file offer stands or in-tree pages are on (`CEFRuntime+FileDialogs`).
+            answerFileDialog(dialogID, mode: mode, acceptTypes: acceptTypes, defaultPath: defaultPath, tab: tabsByBrowser[browser])
         case .devToolsResult(let browser, let messageID, let success, let json):
             let key = CEFDevToolsKey(browser: browser, message: messageID)
             let result: Result<String, any Error> = success ? .success(json) : .failure(BrowserTabError.javaScript(json))
@@ -230,21 +230,22 @@ extension CEFRuntime {
     }
 
     func register(_ tab: CEFTab, browser: Int32) {
-        windowRequests.linkClicks.onGesture = { [weak self] browser, press in
-            guard let tab = self?.tabsByBrowser[browser] else { return }
-            tab.automaticDownloads.userGesture()
-            tab.refusesDownloadsUntilGesture = false
-            tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+        if !linkClicksWired {
+            linkClicksWired = true
+            windowRequests.linkClicks.onGesture = { [weak self] browser, press in
+                guard let tab = self?.tabsByBrowser[browser] else { return }
+                tab.automaticDownloads.userGesture(); tab.refusesDownloadsUntilGesture = false; tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+            }
+            windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
+            windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
         }
-        windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
-        windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
-        tabsByBrowser[browser] = tab
-        drawOnInput.addressChanged(browser: browser, url: tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url)
+        tabsByBrowser[browser] = tab; if isLiveWebPage(tab) { liveWebPageBrowsers.insert(browser) }
+        let initialURL = tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url; drawOnInput.addressChanged(browser: browser, url: initialURL); if CEFPageRendererGC.isCmuxPage(initialURL), shutdownSequence == nil { pageRendererGC.pageOpened() }
         tab.attach(browser: browser)
         accessibility.attached(browser)
         signInCallbacks.attached(tab)
         // A web page live again keeps (or asks back) the web spare window and page.
-        spareWindow.webPagesChanged(runtime: self)
+        spareWindow.webPageRegistered(runtime: self)
         // An import's unpacked extensions, once the profile has a browser to load them through (after this callback).
         if extensionStores.hasPendingUnpacked(tab.profileID) {
             let profile = tab.profileID
@@ -253,8 +254,7 @@ extension CEFRuntime {
     }
 
     private func browserClosed(_ browser: Int32) {
-        windowRequests.linkClicks.forget(opener: browser)
-        drawOnInput.closed(browser: browser)
+        windowRequests.linkClicks.forget(opener: browser); drawOnInput.closed(browser: browser); liveWebPageBrowsers.remove(browser)
         if let tab = tabsByBrowser.removeValue(forKey: browser) {
             tab.host.lifecycleTrace.record(tab.id, "chromium-before-close")
             // Read before the close: a closed tab's state is not this page's any more.
@@ -390,7 +390,7 @@ extension CEFRuntime {
         shim.closeAll()
         pump?.pumpNow()
         shutdownProgressed()
-        if shutdownSequence?.phase != .readyToShutdown {
+        if shutdownSequence?.phase != .readyToShutdown, timeout > .zero {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 shutdownWaiter = continuation
                 shutdownTimeout = Task { @MainActor [weak self] in

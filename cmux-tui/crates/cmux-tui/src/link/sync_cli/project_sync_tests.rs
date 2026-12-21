@@ -136,6 +136,6 @@ fn follow_ends_for_a_chat_the_machine_cannot_say() {
     let (lines, ended) = followed.beat(&chats, Some(&unknown));
     assert_eq!((lines.len(), ended), (1, true));
     let never_reached = Followed::default().beat(&chats, None);
-    assert_eq!(never_reached.1, false);
+    assert!(!never_reached.1);
     assert!(never_reached.0[0].contains("\"unreachable\":true"));
 }

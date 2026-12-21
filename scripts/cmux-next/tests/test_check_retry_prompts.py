@@ -75,6 +75,18 @@ class RetryPrompts(unittest.TestCase):
         self.write("webviews/src/pages/Add.tsx", 'export const Add = () => <button>{t("project.retry")}</button>;\n')
         self.assertEqual(self.run_check()[0], 1)
 
+    def test_a_key_and_its_default_value_are_one_prompt(self) -> None:
+        self.write("Packages/macOS/CmuxNext/Sources/A/Strings.swift", """\
+            enum Strings {
+                static let reload = String(localized: "project.retry",
+                                           defaultValue: "Couldn't load it. Try again.", bundle: .module)
+            }
+        """)
+        sites, _ = crp.sites_in("Packages/macOS/CmuxNext/Sources/A/Strings.swift",
+                                (self.root / "Packages/macOS/CmuxNext/Sources/A/Strings.swift").read_text(),
+                                {"project.retry"})
+        self.assertEqual([site.line for site in sites], [3])
+
     def test_swift_button_and_rust_error_fail(self) -> None:
         self.write("cmux-next-ios/Kit/Sources/Chat/Screen.swift", 'Button("Try Again") { reload() }\n')
         self.write("cmux-tui/crates/acpmux/src/cli/chats.rs",
@@ -83,6 +95,20 @@ class RetryPrompts(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Screen.swift", out)
         self.assertIn("chats.rs", out)
+
+    def test_a_file_name_that_starts_with_reload_is_not_a_prompt(self) -> None:
+        # cmux-tui/crates/cmux-tui/src/cli/app/inner.rs (#84853) names a script in its error; the check read
+        # "(reload" as a prompt and turned the base red.
+        self.write("cmux-tui/crates/cmux-tui/src/cli/app/inner.rs", """\
+            fn f() { fail("swift needs --log XCODEBUILD_LOG (reload-log-path.sh did not answer)"); }
+            fn g() { fail("Stopped; reconnect_state.json was empty"); }
+        """)
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.write("cmux-tui/crates/x/src/page.rs", 'fn h() { fail("The page went away (reload it to see it)"); }\n')
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("page.rs", out)
 
     def test_marked_prompt_passes(self) -> None:
         self.write("webviews/src/pages/Send.tsx", """\
@@ -201,6 +227,14 @@ class RetryPrompts(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("ProductCopy.tsx", out)
 
+    def test_update_keeps_the_row_of_a_file_this_tree_does_not_hold(self) -> None:
+        self.write(crp.BASELINE, "ios/Absent.swift\t3\nwebviews/src/pages/Gone.tsx\t2\n")
+        self.write("webviews/src/pages/Gone.tsx", "export const Gone = () => null;\n")
+        self.run_check(update=True)
+        rows = crp.read_baseline(self.root / crp.BASELINE)
+        self.assertEqual(rows.get("ios/Absent.swift"), 3)
+        self.assertNotIn("webviews/src/pages/Gone.tsx", rows)
+
     def test_baseline_counts_only_go_down(self) -> None:
         self.write("cmux-next-ios/Kit/Sources/Chat/Screen.swift", 'Button("Try Again") { a() }\nButton("Retry") { b() }\n')
         self.write(crp.BASELINE, crp.BASELINE_HEADER + "cmux-next-ios/Kit/Sources/Chat/Screen.swift\t2\n")
@@ -234,6 +268,23 @@ class RetryPrompts(unittest.TestCase):
         self.assertNotIn("line 1", out)
 
 
+
+    def test_hyphen_only_xcstrings_key_and_jsx_comment_are_flagged(self) -> None:
+        self.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings",
+            json.dumps({
+                "strings": {
+                    "action-refresh": {"localizations": {"en": {"stringUnit": {"value": "Try Again"}}}},
+                    "my.key": {"localizations": {"en": {"stringUnit": {"value": "Retry"}}}},
+                }
+            }),
+        )
+        self.write("Packages/macOS/CmuxNext/Sources/Feature/Hyphen.swift", 'let label = String(localized: "action-refresh")\n')
+        self.write("webviews/src/pages/Commented.tsx", "export const C = () => <div>my.key/* ok */</div>;\n")
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Hyphen.swift", out)
+        self.assertIn("Commented.tsx", out)
 
 if __name__ == "__main__":
     unittest.main()

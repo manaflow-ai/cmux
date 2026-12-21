@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextDesign
 public import CmuxNextDesignTokens
+import QuartzCore
 
 /// The bar over a New Tab page (cx-e2aa, Lawrence 2026-10-09: "we should show the omnibar in new
 /// tab page"). The App gives the pane its omnibar row once (`view.topBar.set`): the browser's own
@@ -14,21 +15,28 @@ public import CmuxNextDesignTokens
     /// The bar the App put over the page, shown or not.
     public private(set) var view: NSView?
     private var height: () -> CGFloat = { 0 }
+    /// Inset reserved for a New Tab page's bar before its bar view attaches (e.g. a parked spare in `NewTabSparePool`).
+    private var reservedHeight: (@MainActor () -> CGFloat)?
     /// Focus Location Bar (Cmd-L) on the page while the bar shows: the bar's field takes the keyboard.
     private var focusField: (@MainActor () -> Void)?
+    /// Called when the bar hides (e.g. a New Tab becomes a chat) so an open omnibar edit or suggestion card closes.
+    /// Passes `resignKeyboard == false` when focus is immediately moving to the chat in the same call.
+    private var onHideBar: (@MainActor (_ resignKeyboard: Bool) -> Void)?
 
     init(pane: AgentPaneView) { self.pane = pane }
 
     /// Puts `bar` (nil: none) over the page while the page is a New Tab page; `height` is read at
     /// each layout, so a density change resizes the row. `focus`: Cmd-L on the page focuses the bar's field.
-    public func set(_ bar: NSView?, height: @escaping @MainActor () -> CGFloat, focus: (@MainActor () -> Void)? = nil) {
+    public func set(_ bar: NSView?, height: @escaping @MainActor () -> CGFloat, focus: (@MainActor () -> Void)? = nil,
+                    onHide: (@MainActor (_ resignKeyboard: Bool) -> Void)? = nil) {
         focusField = focus
+        onHideBar = onHide
         guard let pane else { return }
         if view !== bar { view?.removeFromSuperview() }
         view = bar
         self.height = height
+        reservedHeight = nil
         if let bar, bar.superview !== pane { pane.addSubview(bar) }
-        pane.model.onNewTabChange = { [weak self] in self?.update() }
         update()
     }
 
@@ -39,10 +47,23 @@ public import CmuxNextDesignTokens
         return true
     }
 
-    /// Whether the bar shows now: there is one and the page is a New Tab page.
-    var shows: Bool { view != nil && pane?.model.newTab != nil }
+    /// Reserves top-bar height while the page is a New Tab page before its bar view attaches (never double-counted once `set` runs).
+    public func reserveHeight(_ height: @escaping @MainActor () -> CGFloat) {
+        reservedHeight = height
+        pane?.needsLayout = true
+    }
 
-    private var shownHeight: CGFloat { shows ? max(0, height()) : 0 }
+    /// The page draws its New Tab view: it is a New Tab page, and no start took the view for a chat that has no session yet.
+    var drawsNewTab: Bool { pane.map { $0.model.newTab != nil && !$0.model.newTabViewLeft } ?? false }
+
+    /// Whether the bar shows now: there is one and the page draws its New Tab view.
+    var shows: Bool { view != nil && drawsNewTab }
+
+    private var shownHeight: CGFloat {
+        if shows { return max(0, height()) }
+        guard drawsNewTab, let reservedHeight else { return 0 }
+        return max(0, reservedHeight())
+    }
 
     /// The pane shows its tab strip right above the bar (``ToolbarEdgeHosting/meetsTabStrip``): the bar's open card
     /// reaches up to the tabs, as a browser tab's does.
@@ -74,7 +95,7 @@ public import CmuxNextDesignTokens
     /// pane clips the frame's point away (the page window shows only inside the content area).
     func pageFrame(in bounds: NSRect) -> NSRect {
         let frame = contentFrame(in: bounds)
-        guard let pane, pane.page?.showsChromium == true else { return frame }
+        guard let pane, pane.page?.engineDecision.engine == .cef else { return frame }
         let band = Self.chromiumFrameBand
         return NSRect(x: frame.minX, y: pane.isFlipped ? frame.minY - band : frame.minY,
                       width: frame.width, height: frame.height + band)
@@ -99,16 +120,49 @@ public import CmuxNextDesignTokens
         if bar.frame != frame { bar.frame = frame }
     }
 
+    /// Transitions chrome, surface theme, and pane/tab-row layout in one disabled-actions transaction
+    /// as soon as the page leaves or returns to its New Tab surface, avoiding a delayed background/theme
+    /// flash when `session/new` later clears `model.newTab`.
+    func handleNewTabChange() {
+        guard let pane else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let changedTopBar = update()
+        pane.applyTheme()
+        if changedTopBar {
+            pane.needsLayout = true
+            pane.superview?.superview?.needsLayout = true
+            if let host = pane.superview?.superview {
+                host.layoutSubtreeIfNeeded()
+            } else {
+                pane.layoutSubtreeIfNeeded()
+            }
+        }
+    }
+
     /// The page became a New Tab page or a chat: the bar shows or leaves, and a bar that leaves
     /// with the keyboard gives it to the page. The pane's tab row learns the row came or went.
-    func update() {
-        guard let pane, view != nil else { return }
-        if !shows, let bar = view, let window = pane.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: bar) {
-            pane.focusChat()
+    /// Returns true when the top bar's visibility or reserved inset changed and needs layout.
+    @discardableResult
+    func update() -> Bool {
+        guard let pane else { return false }
+        guard let bar = view else {
+            guard reservedHeight != nil else { return false }
+            pane.needsLayout = true
+            pane.superview?.superview?.needsLayout = true
+            return true
+        }
+        let wasHidden = bar.isHidden
+        if !shows {
+            let hadFocus = (pane.window?.firstResponder as? NSView)?.isDescendant(of: bar) == true
+            if !wasHidden || hadFocus { onHideBar?(!hadFocus) }
+            if hadFocus { pane.focusChat() }
         }
         place()
         pane.needsLayout = true
         pane.superview?.superview?.needsLayout = true // the pane's tab row divider follows `showsToolbarRow`
+        return wasHidden != bar.isHidden
     }
 }
 

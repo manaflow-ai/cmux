@@ -136,7 +136,9 @@ impl BackgroundTurns {
             m if m.starts_with("claude.result") => {
                 self.hint = None;
                 self.pending = None;
-                let failed = line.get("is_error") == Some(&Value::Bool(true));
+                // A turn that answered after a soft error answered (`api_error::soft_errors`).
+                let failed = line.get("is_error") == Some(&Value::Bool(true))
+                    && crate::claude_stdio::api_error::soft_errors(line).is_none();
                 out.extend(self.end("result").map(|mut ended| {
                     ended.set("failed", json!(failed));
                     ended
@@ -416,24 +418,49 @@ impl Hub {
     /// Whether the chat's log ends inside an acpmux turn: its last turn marker is a
     /// `turn_started`, or a `turn_result` that carried into the next turn (`carried_turn.rs`).
     /// Read from the end, as `open_work` finds the last turn.
-    pub(super) fn log_turn_open(&self, session: &Session) -> bool {
+    pub(super) fn log_turn_open(
+        &self,
+        session: &Session,
+    ) -> (bool, Option<tokio::sync::oneshot::Sender<()>>) {
         let mut open = false;
+        let mut marker = None;
+        let mut replay = None;
         let _ = self.store.scan_back(
             &session.id,
             0,
             u64::MAX,
-            &|dir, kind| dir != b"mux" || !matches!(kind, b"turn_started" | b"turn_result"),
+            &|dir, kind| {
+                dir != b"mux" || !matches!(kind, b"turn_started" | b"turn_result" | b"stopping")
+            },
             // A line whose head does not read reaches here unskipped.
             &mut |e| {
+                if e.dir == "mux"
+                    && e.kind == "stopping"
+                    && marker.is_none()
+                    && e.msg["promptScoped"] == true
+                    && let (Some(turn), Some(prompt)) =
+                        (e.msg["turnId"].as_str(), e.msg["promptId"].as_str())
+                {
+                    marker = Some((turn.to_owned(), prompt.to_owned(), e.msg["mainOnly"] == true));
+                }
                 if e.dir == "mux" && matches!(e.kind.as_str(), "turn_started" | "turn_result") {
                     open = e.kind == "turn_started"
                         || e.msg.get("carriedTo").is_some_and(|c| !c.is_null());
+                    let active =
+                        if e.kind == "turn_started" { &e.msg } else { &e.msg["carriedTo"] };
+                    if open
+                        && let Some((turn, prompt, main_only)) = marker.take()
+                        && active["turnId"] == turn
+                        && active["promptId"] == prompt
+                    {
+                        replay = Some(session.replay_stopped_turn(turn, main_only));
+                    }
                     return false;
                 }
                 true
             },
         );
-        open
+        (open, replay)
     }
 
     /// A prompt starts an acpmux turn, or the agent exited: a running background turn ends here.

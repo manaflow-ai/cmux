@@ -182,10 +182,13 @@ const SEND_ARRIVES = {
   },
 };
 
-/// The one model button (Leo 2026-10-20: "Opus 5.5  Medium"): it names the model and its effort and
-/// opens the one menu, whose Effort row opens the levels beside it.
+/// The model button names the model and opens its menu; the level is its own chip after it (Aziz,
+/// 2026-12-15: match the iPhone composer's model and effort pickers; Leo 2026-10-20's one button read
+/// "Opus 5.5  Medium"). The model button still names a level where no chip draws one (a held pick, a
+/// start level the model lacks, a level known before its list), so the level is read from either.
 const MODEL_BUTTON = { selector: MODEL_PICKER };
-const MODEL_DETAIL = ".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)";
+const EFFORT_CHIP = ".acpmux-effort .acpmux-picker-button";
+const MODEL_DETAIL = `${EFFORT_CHIP}, .acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)`;
 
 /** A right-click on a queued row's text: the row's menu (Steer, Edit message, side chat, queueing, moves, Delete). */
 async function openQueuedRowMenu(ctx: PlayContext, id: string) {
@@ -214,7 +217,8 @@ async function openEffortMenu(ctx: PlayContext): Promise<HTMLElement> {
 
 /// With the model menu open, resolves with the current model's effort levels: its side dropdown
 /// beside the running row (#27948) when the row has one, else the Effort submenu, opened (pressing
-/// the model button again would close the menu).
+/// the model button again would close the menu). A menu with neither (the effort chip after the model
+/// holds the levels) closes, and the chip's own menu opens.
 async function openEffortSubmenu(ctx: PlayContext): Promise<HTMLElement> {
   const RUNNING = ".acpmux-quick-model-effort[data-running] .acpmux-quick-effort-trigger";
   const side = () => ctx.document.querySelector<HTMLElement>(RUNNING) ?? undefined;
@@ -222,7 +226,19 @@ async function openEffortSubmenu(ctx: PlayContext): Promise<HTMLElement> {
     [...ctx.document.querySelectorAll<HTMLElement>('.acpmux-quick-menu [role="menuitem"]')].find((item) =>
       item.textContent?.trim().startsWith("Effort"),
     );
-  await ctx.waitFor(() => side() ?? row());
+  const listed = () => ctx.document.querySelector('.acpmux-quick-menu [role="menuitemradio"]') !== null;
+  await ctx.waitFor(() => side() ?? row() ?? (listed() && ctx.document.querySelector(EFFORT_CHIP)));
+  if (!side() && !row()) {
+    await ctx.press("Escape");
+    await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-quick-menu"));
+    await ctx.click({ selector: EFFORT_CHIP });
+    let chipLevels: HTMLElement | undefined;
+    await ctx.waitFor(() => {
+      chipLevels = ctx.document.querySelector<HTMLElement>(".acpmux-effort-menu") ?? undefined;
+      return chipLevels;
+    });
+    return chipLevels!;
+  }
   if (side()) {
     await ctx.focus({ selector: RUNNING });
     await ctx.press("ArrowRight");
@@ -763,8 +779,8 @@ const PARAGRAPH = Array.from(
 
 /// Pastes PARAGRAPH on the prompt and waits for its card (`card`).
 /// Pastes a 601-line build log into the inline prompt: its card of first lines over "Pasted text ·
-/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the right-click's
-/// pick: Attachments at Top is the default (Leo 2026-11-25, #55723: one place for an attachment).
+/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the default;
+/// we set it explicitly so the scene is independent of any earlier scene's view.
 async function pasteBuildLog(ctx: PlayContext) {
   const view = ctx.document.defaultView!;
   view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });
@@ -991,7 +1007,11 @@ export default agentPaneEntry({
       play: async (ctx) => {
         const text = (selector: string) => ctx.document.querySelector(selector)?.textContent?.trim() ?? "";
         await ctx.waitFor(() => text(".acpmux-composer-foot .acpmux-model .acpmux-picker-button").includes("Opus 5.5"));
-        await ctx.waitFor(() => text(`.acpmux-composer-foot ${MODEL_DETAIL}`) === "Medium");
+        await ctx.waitFor(
+          () =>
+            text(`.acpmux-composer-foot ${EFFORT_CHIP}, .acpmux-composer-foot .acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)`) ===
+            "Medium",
+        );
         await ctx.waitFor(() => !text(".acpmux-composer-foot").includes("claude-opus-5-5"));
         await ctx.waitFor(
           () =>
@@ -1055,7 +1075,7 @@ export default agentPaneEntry({
     },
     "quiet-chips": {
       composerLook: "claude",
-      note: "Every footer button at rest: +, the one model button (model and effort) and the mode, with Fast mode on and no bolt. None draws a pill until it is hovered, keyboard-focused, pressed or open.",
+      note: "Every footer button at rest: +, the model button, its effort chip and the mode, with Fast mode on and no bolt. None draws a pill until it is hovered, keyboard-focused, pressed or open.",
       snapshot: quietChips(),
     },
     // The composer's states, the New Tab page's beside them (agent-pane.new-tab composer-*):
@@ -1102,27 +1122,32 @@ export default agentPaneEntry({
       },
     },
     // Austin (dogfood 2026-10-20): typing "1. " drew the list number with its left edge cut off.
-    // The marker hangs left of the item, and the editor scrolls, so it clips at the editor's edge.
+    // Numbers now draw at a fixed 0.55em lead via a left-aligned counter (markdownField.css)
+    // and widen for 2+ digits via data-ol-digits, keeping single-digit lists compact without clipping "10.".
     "ordered-list-draft": {
-      note: "A numbered draft up to 10: every number draws whole inside the prompt, none cut at its left edge.",
+      note: "A numbered draft up to 10: every number draws whole inside the prompt with clear room before item text.",
       ready: { draft: Array.from({ length: 10 }, (_, i) => `${i + 1}. Step ${i + 1}`).join("\n") },
       snapshot: chat(finished),
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-md ol > li").length === 10);
         const editor = ctx.find({ selector: ".acpmux-md" });
+        const list = ctx.find({ selector: ".acpmux-md ol" });
         const item = ctx.find({ selector: ".acpmux-md ol > li:last-child" });
-        // The widest marker ("10.", in the tabular digits markers use) plus WebKit's gap before the
-        // text must fit between the editor's clipping edge and the item's text.
+        if (list.getAttribute("data-ol-digits") !== "2")
+          throw new Error(`expected data-ol-digits="2" on a 10-item list, got ${list.getAttribute("data-ol-digits")}`);
+        // The widest marker ("10.", tabular digits) draws at the 0.55em lead offset and must
+        // keep clear breathing room before the item's text without bloated over-indentation.
         const probe = ctx.document.createElement("span");
         probe.textContent = "10.";
         probe.style.position = "absolute";
         probe.style.fontVariantNumeric = "tabular-nums";
         editor.parentElement!.append(probe);
         const fontSize = parseFloat(ctx.document.defaultView!.getComputedStyle(editor).fontSize);
-        const marker = probe.getBoundingClientRect().width + 1.2 * fontSize;
+        const markerWidth = probe.getBoundingClientRect().width;
         probe.remove();
         const room = item.getBoundingClientRect().left - editor.getBoundingClientRect().left;
-        if (room < marker) throw new Error(`the list number needs ${marker}px but the prompt leaves ${room}px`);
+        const minRoom = 0.55 * fontSize + markerWidth + 0.35 * fontSize;
+        if (room < minRoom) throw new Error(`the list number needs ${minRoom}px but the prompt leaves ${room}px`);
       },
     },
     // Leo (dogfood 2026-10-08, 22-composer-image-chip.png): a pasted image draws as a cropped
@@ -1251,7 +1276,7 @@ export default agentPaneEntry({
       play: (ctx) => dropMixedKinds(ctx, "strip"),
     },
     "attachments-view-menu": {
-      note: "Right-click on the prompt: Attachments Inline (checked) and Attachments at Top, under the edit items. The same setting as Settings' Attachment View (agentPane.attachmentView).",
+      note: "Right-click on the prompt keeps Scroll to bottom when I send and omits Attachments Inline / Attachments at Top (which live in Settings > Chats).",
       ready: { draft: "Why does the sidebar flicker here? " },
       snapshot: chat(finished),
       native: MIXED_NATIVE,
@@ -1269,8 +1294,10 @@ export default agentPaneEntry({
         );
         await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]'));
         const menu = ctx.document.querySelector('[role="menu"]')?.textContent ?? "";
-        if (!/Attachments Inline/.test(menu) || !/Attachments at Top/.test(menu))
-          throw new Error("the composer's right-click must offer Attachments Inline and Attachments at Top");
+        if (!/Scroll to bottom when I send/.test(menu))
+          throw new Error("the composer's right-click must keep Scroll to bottom when I send");
+        if (/Attachments Inline|Attachments at Top/.test(menu))
+          throw new Error("the composer's right-click must not offer Attachments Inline or Attachments at Top");
       },
     },
     // Keep as .txt in the inline card's right-click menu (review of #37516): beside Edit in Prompt.
@@ -1685,7 +1712,7 @@ export default agentPaneEntry({
       },
     },
     "attachment-inline-caret": {
-      note: 'Leo: "How many motherfucking times have I said, like the macOS fucking iMessage app?" A screenshot is pasted between words at the caret. Backspace removes the atom in one press; undo restores it. The strip remains available in Settings.',
+      note: 'Leo: "How many times have I said, like the macOS iMessage app?" A screenshot is pasted between words at the caret. Backspace removes the atom in one press; undo restores it. The strip remains available in Settings.',
       snapshot: chat(finished),
       ready: { draft: "Compare this with the previous result." },
       play: pasteComparison,
@@ -1775,7 +1802,7 @@ export default agentPaneEntry({
       },
     },
     "attachment-inline-image-and-file": {
-      note: 'Leo: "How many motherfucking times have I said, like the macOS fucking iMessage app?" A screenshot pasted after "Compare this" and a notes file pasted after "the notes in" sit in the text where they were pasted, as iMessage places them. With the strip view, both sit above the text.',
+      note: 'Leo: "How many times have I said, like the macOS iMessage app?" A screenshot pasted after "Compare this" and a notes file pasted after "the notes in" sit in the text where they were pasted, as iMessage places them. With the strip view, both sit above the text.',
       snapshot: chat(finished),
       ready: { draft: "Compare this with the notes in and summarize." },
       play: async (ctx) => {
@@ -2527,7 +2554,7 @@ export default agentPaneEntry({
             throw new Error(`the + menu lost ${id}`);
       },
     },
-    // Leo, 2026-10-31: "our + button is ass" / "inside chat and in the composer it's ass". The chat
+    // Leo, 2026-10-31: "our + button is bad" / "inside chat and in the composer it's bad". The chat
     // advertises 30 skills (synthetic names), Plan and Goal: + lists attach, then Plan, Goal, @, then one
     // Commands and skills… row, then the searches, each row one line, in a bounded panel; no skill is
     // a row (recent ones: gallery agent-pane.composer-plus).
@@ -3263,7 +3290,7 @@ export default agentPaneEntry({
       },
     },
     "reasoning-claude": {
-      note: "Play: the model button reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its effort levels (inline in the current row, or the Effort submenu) are the ones Opus 5.5 offers (Low, Medium, High, Max), with no Fast.",
+      note: "Play: the effort chip reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its effort levels (inline in the current row, or the Effort submenu) are the ones Opus 5.5 offers (Low, Medium, High, Max), with no Fast.",
       display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude reasoning" }), {
         configOptions: [
@@ -3316,7 +3343,7 @@ export default agentPaneEntry({
       },
     },
     "reasoning-claude-default": {
-      note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the model button names the level it resolves to, Medium; the Effort submenu checks Medium and lists no Ultrathink.",
+      note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the effort chip names the level it resolves to, Medium; its levels check Medium and lists no Ultrathink.",
       display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude default reasoning" }), {
         model: "claude-opus-5-5[1m]",

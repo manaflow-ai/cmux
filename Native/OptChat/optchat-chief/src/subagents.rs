@@ -286,7 +286,23 @@ pub fn family_preset(preset: &str, family: crate::acpmux::Family) -> Option<Stri
     match family {
         crate::acpmux::Family::Claude => Some(format!("{preset}-claude")),
         crate::acpmux::Family::Codex => Some(format!("{preset}-codex")),
-        crate::acpmux::Family::Other => None,
+        crate::acpmux::Family::Other => Some(format!("{preset}-other")),
+    }
+}
+
+/// The family whose subagent preset (`family_preset`) a spawn on `engine`
+/// takes beside the default subagent harness `default`; None: the default
+/// subagent preset.
+pub fn preset_family(
+    families: &BTreeMap<String, crate::acpmux::Family>,
+    default: &str,
+    engine: &SpawnEngine,
+) -> Option<crate::acpmux::Family> {
+    match (families.get(&engine.harness), families.get(default)) {
+        (Some(turn), Some(sub)) if turn == sub => None,
+        (Some(turn), Some(_)) => Some(*turn),
+        // Families unknown: the brain's answer stands.
+        _ => engine.other_family,
     }
 }
 
@@ -912,7 +928,7 @@ impl Spawner {
     }
 
     fn machine_table(&self) -> Vec<crate::place_route::Machine> {
-        use crate::place_route::{Kind, login_families, machine};
+        use crate::place_route::{Kind, PeerHarnesses, login_families, machine};
         let status = self.agents.machine_status().unwrap_or_else(|e| {
             (self.log)(&format!("machine placement: {e}"));
             json!({"here": {"os": std::env::consts::OS, "pressure": {"ok": true}}})
@@ -929,7 +945,7 @@ impl Spawner {
                 .map(|(row, name)| {
                     scope.spawn(move || {
                         let connected = row["connected"].as_bool() == Some(true);
-                        let logins = if connected
+                        let (logins, harnesses) = if connected
                             && row.pointer("/health/pressure/ok").and_then(Value::as_bool)
                                 == Some(true)
                         {
@@ -937,13 +953,17 @@ impl Spawner {
                                 self.agents.harness_catalog_on(Some(name)),
                                 self.agents.harness_health_on(Some(name)),
                             ) {
-                                (Ok(catalog), Ok(health)) => login_families(&catalog, &health),
-                                _ => Vec::new(),
+                                (Ok(catalog), Ok(health)) => (
+                                    login_families(&catalog, &health),
+                                    Some(PeerHarnesses { catalog, health }),
+                                ),
+                                _ => (Vec::new(), None),
                             }
                         } else {
-                            Vec::new()
+                            (Vec::new(), None)
                         };
                         let mut m = machine(name, Kind::Paired, &row["health"], logins);
+                        m.harnesses = harnesses;
                         m.connected = connected;
                         m
                     })
@@ -1000,24 +1020,30 @@ impl Spawner {
                 " ({} unavailable: {why}; using default {default})",
                 launch.harness
             );
+            let family_of = |h: &str| {
+                self.families.get(h).copied().unwrap_or_else(|| {
+                    if self.families.is_empty() && h == self.settings.harness {
+                        crate::acpmux::Family::Claude
+                    } else {
+                        crate::acpmux::Family::from_name(h.split('-').next().unwrap_or(h))
+                    }
+                })
+            };
+            let old_family = family_of(&launch.harness);
             launch.harness = default.into();
             launch.model = None;
+            let family = family_of(default);
+            if family != old_family || family == crate::acpmux::Family::Other {
+                launch.effort = crate::effort::turn_effort(None, family);
+            }
             if peer.is_none() {
-                let family = self
-                    .families
-                    .get(default)
-                    .copied()
-                    .unwrap_or(crate::acpmux::Family::Claude);
-                let base = self
-                    .families
-                    .get(&self.settings.harness)
-                    .copied()
-                    .unwrap_or(crate::acpmux::Family::Claude);
+                let base = family_of(&self.settings.harness);
                 launch.preset = self.settings.preset.as_ref().and_then(|p| {
                     if family == base {
                         Some(p.clone())
                     } else {
                         family_preset(p, family)
+                            .filter(|name| self.agents.preset_installed(name) != Some(false))
                     }
                 });
             }
@@ -1134,11 +1160,18 @@ impl Spawner {
         };
         if e.harness == s.harness {
             s.model = s.model.or_else(|| e.model.clone());
+            s.effort = e.effort.clone().or(s.effort);
             return s;
         }
-        let preset = match e.other_family {
+        let other_family = preset_family(&self.families, &s.harness, e);
+        let preset = match other_family {
             None => s.preset.clone(),
-            Some(family) => match s.preset.as_deref().and_then(|p| family_preset(p, family)) {
+            Some(family) => match s
+                .preset
+                .as_deref()
+                .and_then(|p| family_preset(p, family))
+                .filter(|p| self.agents.preset_installed(p) != Some(false))
+            {
                 Some(preset) => Some(preset),
                 None => {
                     (self.log)(&format!(
@@ -1149,13 +1182,20 @@ impl Spawner {
                 }
             },
         };
-        if e.other_family.is_some() {
+        if other_family.is_some() {
             // The family preset carries its own instructions (a Claude
-            // preset's system prompt, AGENTS.md for codex).
+            // preset's system prompt, AGENTS.md for codex and other harnesses).
             s.claude_md = None;
         }
         s.harness = e.harness.clone();
         s.model = e.model.clone();
+        s.effort = match e.other_family {
+            Some(family) => e
+                .effort
+                .clone()
+                .or_else(|| crate::effort::turn_effort(None, family)),
+            None => e.effort.clone().or(s.effort),
+        };
         s.preset = preset;
         s
     }
@@ -1394,7 +1434,13 @@ impl Spawner {
                 },
             });
         }
-        // Registered before its prompt: its turn end can only follow.
+        let prompt_id = format!("{PROMPT_PREFIX}sub:{id}:{}", now_ms());
+        let mut blocks = crate::prompt::subagent_blocks(view, task);
+        if goal {
+            blocks.push(crate::goal::note_block());
+        }
+        // Registered before its prompt: its turn end can only follow. The
+        // brain keeps the prompt until the session shows it (`confirm_brief`).
         self.to_brain(Input::SubagentStarted {
             id: id.to_owned(),
             session_id: session.clone(),
@@ -1402,9 +1448,13 @@ impl Spawner {
             harness: Some(s.harness.clone()),
             made: Some(made.clone()),
             goal,
+            brief: Some(crate::state::Brief {
+                blocks: blocks.clone(),
+                prompt_id: prompt_id.clone(),
+                ..Default::default()
+            }),
         })?;
         let (tx, rx) = channel();
-        let prompt_id = format!("{PROMPT_PREFIX}sub:{id}:{}", now_ms());
         // One prompt, its view and task: the one the Chief follows (its end is
         // the report). Under the goal (goal.rs) it also names the bar the
         // session's Stop hook holds it to.
@@ -1413,10 +1463,6 @@ impl Spawner {
             json!({"id": id, "spawn": spawn, "session": session, "peer": peer, "prompt_id": prompt_id, "harness": s.harness, "harness_profile": admitted.profile, "harness_kind": admitted.kind, "harness_argv0": admitted.argv0, "goal": goal, "ms": began.elapsed().as_millis() as u64,
                 "admit_ms": admit_ms, "trust_ms": trust_ms, "session_ms": session_ms, "tries": tries}),
         );
-        let mut blocks = crate::prompt::subagent_blocks(view, task);
-        if goal {
-            blocks.push(crate::goal::note_block());
-        }
         self.agents.start_prompt(&session, blocks, &prompt_id, tx)?;
         let _ = self.to_brain(Input::SubagentPrompted { id: id.to_owned() });
         self.forward_answer(id, &session, &prompt_id, rx);
@@ -1490,16 +1536,23 @@ impl Spawner {
 
     /// The directory subagents run in: `asked` when it exists on this host
     /// and the subagent instructions reach it, else the default with the
-    /// reason.
-    fn run_dir(&self, asked: Option<&str>, s: &SubagentSettings) -> (PathBuf, Option<String>) {
+    /// reason. A folder that is missing or empty is an error: the spawn
+    /// starts nothing (a89-a101, 2026-12-13: 12 of 19 agents started in the
+    /// scratch folder with only a note, and lost their first minutes, or
+    /// their run, looking for the repository).
+    fn run_dir(
+        &self,
+        asked: Option<&str>,
+        s: &SubagentSettings,
+    ) -> Result<(PathBuf, Option<String>), String> {
         let default = s.cwd.clone();
         let Some(asked) = asked else {
-            return (default, None);
+            return Ok((default, None));
         };
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
-        match resolve_cwd(asked, &home) {
+        Ok(match resolve_cwd(asked, &home) {
             Err(e) if e.contains("give the exact folder") => (
                 default.clone(),
                 Some(format!(
@@ -1507,10 +1560,7 @@ impl Spawner {
                     default.display()
                 )),
             ),
-            Err(e) => (
-                default.clone(),
-                Some(format!("{e}, so they run in {}", default.display())),
-            ),
+            Err(e) => return Err(e),
             // Without a preset system prompt the subagent instructions live
             // only in the default directory's CLAUDE.md.
             Ok(dir)
@@ -1530,7 +1580,7 @@ impl Spawner {
                 )
             }
             Ok(dir) => (dir, None),
-        }
+        })
     }
 
     /// The lifetime of `task` as it starts (action_lifetime.rs): the person's remembered
@@ -1643,7 +1693,7 @@ impl Spawner {
                             }
                         }
                     }
-                    TurnSignal::Streamed => {}
+                    TurnSignal::Streamed | TurnSignal::Handoff => {}
                     TurnSignal::Done(mut answer) => {
                         if let Ok(value) = &mut answer
                             && let Some(fields) = value.as_object_mut()
@@ -1653,7 +1703,12 @@ impl Spawner {
                         let _ = tx.send(Input::SubagentAnswer { id, answer });
                         return;
                     }
-                    TurnSignal::Lost => return,
+                    // Its link dropped: whether the brief arrived is read
+                    // from the session, never assumed (`Brain::brief_lost`).
+                    TurnSignal::Lost => {
+                        let _ = tx.send(Input::SubagentPromptLost { id, prompt_id });
+                        return;
+                    }
                 }
             }
         });
@@ -1785,7 +1840,10 @@ impl Spawner {
             }
         };
         let run = self.engine_settings(queued.engine.as_ref());
-        let (dir, _) = self.run_dir(saved.cwd.as_deref(), &run);
+        // Checked when it was queued; gone since, it runs in the default.
+        let (dir, _) = self
+            .run_dir(saved.cwd.as_deref(), &run)
+            .unwrap_or_else(|_| (run.cwd.clone(), None));
         let floor = if from_log {
             Some(crate::approval::ASK.to_owned())
         } else {
@@ -1797,9 +1855,7 @@ impl Spawner {
             floor,
             launch: SubagentSettings {
                 cwd: dir,
-                effort: saved
-                    .effort
-                    .or_else(|| queued.engine.as_ref().and_then(|e| e.effort.clone())),
+                effort: saved.effort.or_else(|| run.effort.clone()),
                 // The model its spawn chose (#31164), else the engine's.
                 model: saved.model.or(run.model.clone()),
                 ..run
@@ -1857,10 +1913,23 @@ pub fn resolve_cwd(asked: &str, home: &Path) -> Result<PathBuf, String> {
         ));
     }
     if !dir.is_dir() {
-        return Err(format!("{} does not exist on this host", dir.display()));
+        return Err(format!(
+            "{} does not exist on this host; {MAKE_CHECKOUT}",
+            dir.display()
+        ));
+    }
+    // a93-a101 (2026-12-13): an empty folder (a checkout never made) is no
+    // place to work either; nine agents found no repository there.
+    if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_none()) {
+        return Err(format!("{} is empty; {MAKE_CHECKOUT}", dir.display()));
     }
     Ok(dir)
 }
+
+/// How to get a folder a subagent can work in, named by every refusal of
+/// a missing or empty one.
+const MAKE_CHECKOUT: &str =
+    "make the checkout first (`wt new REPO lane/NAME`) and spawn again with the folder it prints";
 
 /// The folders macOS guards, relative to the home folder (as acpmux's
 /// `protected_folders`).
@@ -1968,24 +2037,34 @@ impl Spawner {
         // an ask child or subagent lives, every subagent runs with policy ask.
         // No answer from the brain fails closed (ask).
         let floor = self.spawn_floor();
+        // A folder missing or empty here starts nothing (`run_dir`).
+        let mut dir_refused = None;
         let (dir, dir_note) = match &cloud {
             Some(c) => (c.dir.clone(), None),
-            None => self.run_dir(cwd.as_deref(), &run),
+            None => self.run_dir(cwd.as_deref(), &run).unwrap_or_else(|e| {
+                dir_refused = Some(e);
+                (run.cwd.clone(), None)
+            }),
         };
         // The run's settings in the directory they start in.
         // How hard they think: as asked, else as hard as the calling turn.
         let mut launch = SubagentSettings {
             cwd: dir.clone(),
-            effort: effort
-                .or_else(|| plan.engine.as_ref().and_then(|e| e.effort.clone()))
-                .or_else(|| run.effort.clone()),
+            effort: effort.or_else(|| run.effort.clone()),
             ..run.clone()
         };
         // A subagent that runs here when others of the spawn run on peers.
+        // (The asked folder is the peer's; here only a note.)
         let (local_dir, local_dir_note) = match &cloud {
-            Some(_) => self.run_dir(cwd.as_deref(), &run),
+            Some(_) => self.run_dir(cwd.as_deref(), &run).unwrap_or_else(|e| {
+                (
+                    run.cwd.clone(),
+                    Some(format!("{e}, so they run in {}", run.cwd.display())),
+                )
+            }),
             None => (dir.clone(), None),
         };
+        let refused = refused.or(dir_refused);
         let local_launch = SubagentSettings {
             cwd: local_dir.clone(),
             ..launch.clone()
@@ -2298,7 +2377,7 @@ impl Spawner {
             .map(|n| format!("\nDirectory: {n}."))
             .unwrap_or_default();
         Ok(format!(
-            "{}{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Write the user text this turn (your reply or send) that says in a line each what you started: Home shows each one only as a chip beside your words, and a spawn turn with no text gets a [no text] note. Name a subagent by its id (a1): the user's app shows each id as a link to its chat. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them. tell(id, message) sends one more instructions.",
+            "{}{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Write the user text this turn (your reply or send) that says in a line each what you started: Home shows each one only as a chip beside your words, and a spawn turn with no text gets a [no text] note. Name each one by its work (\"the Shift+Enter fix\"), not its id: its chip already links its chat. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them. tell(id, message) sends one more instructions.",
             routed_note.map(|n| format!("{n}\n")).unwrap_or_default(),
             lines.join("\n")
         ))
@@ -2911,6 +2990,51 @@ mod tests {
     use super::*;
     use optchat_core::Kind;
 
+    /// 12-06: the turns' default harness is not the subagents' family, so
+    /// the brain called a claude-sr2 turn "another family" and the spawn
+    /// asked acpmux for `optchat-sub-<id>-claude`, a preset setup never
+    /// installs (it installs `optchat-sub-<id>` for the subagents' own
+    /// family and `-codex` for the other). The suffix is relative to the
+    /// subagents' default harness, not the turns'.
+    #[test]
+    fn spawn_preset_family_is_relative_to_the_subagent_harness() {
+        use crate::acpmux::Family;
+        let families = BTreeMap::from([
+            ("codex".to_owned(), Family::Codex),
+            ("claude-sr2".to_owned(), Family::Claude),
+            ("claude-sr2-pipe".to_owned(), Family::Claude),
+        ]);
+        let turn = SpawnEngine {
+            harness: "claude-sr2".into(),
+            model: None,
+            effort: None,
+            other_family: Some(Family::Claude),
+        };
+        assert_eq!(preset_family(&families, "claude-sr2-pipe", &turn), None);
+        let codex = SpawnEngine {
+            harness: "codex".into(),
+            other_family: None,
+            ..turn.clone()
+        };
+        assert_eq!(
+            preset_family(&families, "claude-sr2-pipe", &codex),
+            Some(Family::Codex)
+        );
+        let sub = "optchat-sub-6b68ac4a";
+        assert_eq!(
+            preset_family(&families, "claude-sr2-pipe", &codex)
+                .and_then(|f| family_preset(sub, f))
+                .as_deref(),
+            Some("optchat-sub-6b68ac4a-codex")
+        );
+        // Families unknown (a brain made without acpmux's metadata): the
+        // brain's answer stands.
+        assert_eq!(
+            preset_family(&BTreeMap::new(), "claude-sr2-pipe", &turn),
+            Some(Family::Claude)
+        );
+    }
+
     #[test]
     fn peer_directory_defaults_to_daemon_scratch_and_keeps_an_explicit_folder() {
         for asked in [None, Some(""), Some("relative"), Some("/srv/projects")] {
@@ -2938,6 +3062,25 @@ mod tests {
                 assert!(task.contains("worktree add /srv/projects/a7"), "{task}");
             }
         }
+    }
+
+    /// a93-a101 (2026-12-13): ~/Projects/checkouts/cmux-infra existed and
+    /// was empty, so nine agents started where there was no repository.
+    #[test]
+    fn an_empty_or_missing_folder_is_no_place_to_start() {
+        let home = tempfile::tempdir().unwrap();
+        let empty = home.path().join("checkouts/cmux-infra");
+        std::fs::create_dir_all(&empty).unwrap();
+        let e = resolve_cwd(&empty.display().to_string(), home.path()).unwrap_err();
+        assert!(e.contains("is empty") && e.contains("wt new"), "{e}");
+        let missing = home.path().join("cmux-infra");
+        let e = resolve_cwd(&missing.display().to_string(), home.path()).unwrap_err();
+        assert!(e.contains("does not exist") && e.contains("wt new"), "{e}");
+        std::fs::write(empty.join("README.md"), "x").unwrap();
+        assert_eq!(
+            resolve_cwd(&empty.display().to_string(), home.path()),
+            Ok(empty)
+        );
     }
 
     #[test]

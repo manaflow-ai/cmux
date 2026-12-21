@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import CmuxMobileSupport
 import UIKit
 
 /// Messages-style edit: the transcript blurs, the message becomes an editable
@@ -6,7 +7,8 @@ import UIKit
 /// left that reverts and a blue checkmark on the right that saves. The
 /// composer and its draft are left alone.
 final class MessageEditOverlay: UIView, UITextViewDelegate {
-    let textView = UITextView()
+    /// Grows to `maxFieldHeight`, then scrolls with no indicator (`ComposerScrollingTextView`).
+    let textView = ComposerScrollingTextView(frame: .zero, textContainer: nil)
     private let blur = UIVisualEffectView(effect: nil)
     private let field = UIView()
     private let cancelButton = UIButton(type: .system)
@@ -81,7 +83,11 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
         host.addSubview(self)
         let gap: CGFloat = 8
         let side: CGFloat = 15
-        let height = textView.heightAnchor.constraint(equalToConstant: fieldHeight(width: host.bounds.width - 2 * (side + Self.buttonSize + gap)))
+        // The buttons and field stay inside each side's safe area (an iPhone
+        // Duo's vertical system bar is on one side only; 0 on an iPhone in
+        // portrait); the blur covers the whole host.
+        let safeWidth = host.bounds.width - host.safeAreaInsets.left - host.safeAreaInsets.right
+        let height = textView.heightAnchor.constraint(equalToConstant: fieldHeight(width: safeWidth - 2 * (side + Self.buttonSize + gap)))
         heightConstraint = height
         let atBubble = field.bottomAnchor.constraint(equalTo: topAnchor, constant: sourceFrame.maxY)
         atBubble.priority = .defaultHigh
@@ -94,12 +100,12 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
             blur.trailingAnchor.constraint(equalTo: trailingAnchor),
             blur.topAnchor.constraint(equalTo: topAnchor),
             blur.bottomAnchor.constraint(equalTo: bottomAnchor),
-            cancelButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
+            cancelButton.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: side),
             cancelButton.widthAnchor.constraint(equalToConstant: Self.buttonSize),
             cancelButton.heightAnchor.constraint(equalToConstant: Self.buttonSize),
             field.leadingAnchor.constraint(equalTo: cancelButton.trailingAnchor, constant: gap),
             field.trailingAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -gap),
-            saveButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side),
+            saveButton.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -side),
             saveButton.widthAnchor.constraint(equalToConstant: Self.buttonSize),
             saveButton.heightAnchor.constraint(equalToConstant: Self.buttonSize),
             // Buttons sit on the field's last line, like the composer's send button.

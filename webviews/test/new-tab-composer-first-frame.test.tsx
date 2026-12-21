@@ -81,6 +81,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   const { resetStartModesForTests } = await import("../src/agent-session/acpmux/startMode");
+  (await import("../src/agent-session/acpmux/chipMemory")).forgetLevelPicksForTests();
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();
@@ -125,7 +126,7 @@ async function render(summary: Summary, emptyCatalog = false) {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((entry) => ({
     id: entry.id,
@@ -169,10 +170,13 @@ async function render(summary: Summary, emptyCatalog = false) {
   });
 }
 
-/// The model button's effort and the access chip, in order, as kind and label.
+/// The effort and the access chip, in order, as kind and label. Effort is its own chip after the model
+/// (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers), else the model button's detail.
 const chips = () =>
   [
-    ...host.querySelectorAll<HTMLElement>(".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label), .acpmux-mode"),
+    ...host.querySelectorAll<HTMLElement>(
+      ".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label), .acpmux-effort .acpmux-picker-button, .acpmux-mode",
+    ),
   ].map((chip) =>
     chip.classList.contains("acpmux-mode")
       ? { kind: "mode", label: (chip.querySelector(".acpmux-picker-button")?.textContent ?? "").trim() }
@@ -180,14 +184,19 @@ const chips = () =>
   );
 
 test("a new chat paints its last effort and its kept start mode on the first frame, and its session keeps them in place", async () => {
-  // An earlier chat on this harness reported its chips.
+  // An earlier chat on this harness drew its chips, and the person picked its level there: only a
+  // level the person picked is kept for the next chat, never one a session reports on its own
+  // (#65411, Leo 2026-11-28: "Backend option lists must not overwrite them.").
+  const { noteLevelPicked, forgetLevelPicksForTests } = await import("../src/agent-session/acpmux/chipMemory");
+  forgetLevelPicksForTests();
+  noteLevelPicked("claude", "local", "high");
   await render(reported("earlier"));
   const earlier = chips();
   expect(earlier.map((chip) => chip.kind)).toEqual(["effort", "mode"]);
   expect(earlier.every((chip) => chip.label.length > 0)).toBe(true);
   expect(earlier[0]!.label).toBe("High");
-  // One model control: no effort chip beside it.
-  expect(host.querySelector(".acpmux-effort")).toBeNull();
+  // The model button names the model alone: its level is the effort chip's.
+  expect(host.querySelector(".acpmux-model .acpmux-model-detail")).toBeNull();
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();

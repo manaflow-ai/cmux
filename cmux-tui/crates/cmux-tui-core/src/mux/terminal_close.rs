@@ -36,6 +36,26 @@ impl Mux {
         Ok(Some(TerminalResolution { surface, terminal, terminal_revision }))
     }
 
+    /// The tab `tab` (a `tab_resource_id`) as it is placed now: its slot (the `surface` its row
+    /// lists), the public id of the terminal it shows, and every tab that shows that terminal.
+    /// `None` for an unknown tab or one that shows no terminal. Lookup only: a parked tab's
+    /// shell is not started.
+    pub fn terminal_of_tab(&self, tab: &str) -> Option<TabTerminal> {
+        let tab = TabPublicId::parse(tab.to_string()).ok()?;
+        self.with_state(|state| {
+            let slot = *state.resource_indexes.tabs.get(&tab)?;
+            let content = state.resource_indexes.content_ids.get(&slot)?;
+            let ContentPublicId::Terminal(terminal) = content else { return None };
+            let tabs = state
+                .placements_of_content(content)
+                .iter()
+                .filter_map(|placement| state.resource_indexes.tab_ids.get(placement))
+                .map(|tab| tab.as_str().to_string())
+                .collect();
+            Some(TabTerminal { surface: slot, terminal: terminal.as_str().to_string(), tabs })
+        })
+    }
+
     /// The host id behind a resolver input, or `None` when no registered
     /// terminal carries that identity. A UUIDv4-shaped value is tried as a host
     /// id first; about one public id in 64 has that shape by chance, so on a

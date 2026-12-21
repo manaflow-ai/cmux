@@ -225,11 +225,14 @@ extension CloudDaemon {
     public static func workerMachines(baseURL: URL, accessToken: @escaping @Sendable () async throws -> String,
                                       teamID: @escaping TeamID, appVersion: String = "cmux-next", machineIO: CloudMachineIO? = nil,
                                       installToken: (@Sendable () async throws -> String)? = nil,
-                                      buildSpace: CMUXBuildSpaceState = .nightly) -> CloudDaemon {
+                                      buildSpace: CMUXBuildSpaceState = .nightly,
+                                      cloudBackend: CloudBackendSelection? = nil,
+                                      cloudBackendDiagnostics: CloudBackendDiagnosticState = CloudBackendDiagnosticState()) -> CloudDaemon {
         var daemon = CloudDaemon(baseURL: baseURL, tokens: { (try await accessToken(), "") }, teamID: teamID, appVersion: appVersion,
-                                 sendsStackSession: false, buildSpace: buildSpace)
+                                 sendsStackSession: false, buildSpace: buildSpace, cloudBackend: cloudBackend)
         daemon.machineIO = machineIO
         daemon.installToken = installToken
+        daemon.cloudBackendDiagnostics = cloudBackendDiagnostics
         return daemon
     }
 
@@ -324,22 +327,6 @@ extension CloudDaemon {
         // The route's own deadline is 100 s in Rust; this one only bounds a child that hangs.
         let body = try await daemon("vm.scp_endpoint", ["id": id, "publicKey": publicKey], timeout: .seconds(130))
         return try CloudMachineRules().answer(body, as: CloudSCPEndpoint.self, context: "\(machinePath)/\(id)/ssh-endpoint")
-    }
-
-    /// The team's Cloud network: the daemon's `vm.networks` (cmux-platform's `GET /v1/host/network/target`)
-    /// on a Worker machines daemon, sent as this Mac's install (`installToken`, auth `worker`; the route
-    /// refuses a Stack session), never classic Cloud. A team has one network, named by its team id (what
-    /// tunnel attach takes), with its provider mesh as `meshId`; a team with no mesh yet (404) has none.
-    public func listNetworks() async throws -> [CloudNetwork] {
-        guard !sendsStackSession, let installToken else { throw CloudAPIError.transport("the Cloud network list is a cmux API Worker route") }
-        var install = self
-        install.tokens = { (try await installToken(), "") }
-        let body = try await install.daemon("vm.networks", [:], timeout: .seconds(50), auth: "worker")
-        do {
-            return try JSONDecoder().decode([CloudNetwork].self, from: body)
-        } catch {
-            throw CloudAPIError.decoding("cloud.vm.networks: \(error)")
-        }
     }
 
     /// Machine, file, SCP and preview calls are cmux-platform's: the sign-in daemon refuses them with a

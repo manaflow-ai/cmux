@@ -24,19 +24,22 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         pressTimeout.delegate = self
         collectionView.addGestureRecognizer(pressTimeout)
 
-        // Double-tap on a bubble: the tapback bar alone (Messages, iOS 26).
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
-        doubleTap.numberOfTapsRequired = 2
-        doubleTap.delegate = self
-        doubleTap.name = "conversation.doubleTap"
-        collectionView.addGestureRecognizer(doubleTap)
-
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         tap.cancelsTouchesInView = false
-        // A tap on a bubble waits out a possible second tap; taps elsewhere
-        // never reach the double-tap recognizer, so they are not delayed.
-        tap.require(toFail: doubleTap)
+        // Double-tap on a bubble: the tapback bar alone (Messages, iOS 26). Only where
+        // tapbacks are offered (`ConversationFeatures.iOSTapbacks`); without it a tap on
+        // a bubble does not wait out a second one.
+        if ConversationFeatures.iOSTapbacks {
+            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+            doubleTap.numberOfTapsRequired = 2
+            doubleTap.delegate = self
+            doubleTap.name = "conversation.doubleTap"
+            collectionView.addGestureRecognizer(doubleTap)
+            // A tap on a bubble waits out a possible second tap; taps elsewhere
+            // never reach the double-tap recognizer, so they are not delayed.
+            tap.require(toFail: doubleTap)
+        }
         collectionView.addGestureRecognizer(tap)
     }
 
@@ -112,7 +115,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }
             .sorted { $0.frame.minY < $1.frame.minY }
         let badges: [CGRect?] = cells.map { cell in
-            cell.reactionBadge.isHidden ? nil : cell.reactionBadge.convert(cell.reactionBadge.bounds, to: collectionView)
+            cell.reactionBadgeIfLoaded.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: collectionView) }
         }
         return ConversationTapbackGeometry.badgeOwner(at: point, badges: badges).map { cells[$0] }
     }
@@ -256,12 +259,20 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             return
         }
         if let failed = cell.cellLayout?.failedBadgeFrame, failed.insetBy(dx: -10, dy: -10).contains(local) {
-            presentRetry(for: model)
+            presentRetry(for: model, sourceView: cell, sourceRect: failed)
             return
         }
-        if let imageView = cell.imageViews.first(where: { !$0.isHidden && $0.image != nil && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
-            presentPhotoViewer(from: imageView)
-            return
+        if let index = cell.imageViews.firstIndex(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
+            let media = model.message.mediaAttachments
+            // A video plays (also before its poster arrives); a photo opens once it shows.
+            if index < media.count, media[index].kind == .video {
+                playVideo(media[index], from: cell.imageViews[index])
+                return
+            }
+            if cell.imageViews[index].image != nil {
+                presentPhotoViewer(from: cell.imageViews[index])
+                return
+            }
         }
         if let fileView = cell.fileViews.first(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }),
            let attachment = fileView.attachment {
@@ -312,7 +323,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         guard text.length > 0 else { return nil }
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin).textFrame?.width ?? 0, height: .greatestFiniteMagnitude))
+        let container = NSTextContainer(size: CGSize(width: layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins).textFrame?.width ?? 0, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
@@ -321,7 +332,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         return text.attribute(key, at: index, effectiveRange: nil) as? Value
     }
 
-    private func presentRetry(for model: MessageRowModel) {
+    private func presentRetry(for model: MessageRowModel, sourceView: UIView, sourceRect: CGRect) {
         let sheet = UIAlertController(
             title: model.message.isScheduled
                 ? String(localized: "conversation.sendLater.failedTryAgain", defaultValue: "Your scheduled message was not sent. Tap “Try Again” to schedule this message.", bundle: .module)
@@ -336,6 +347,8 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             self?.store.discardFailed(rowID: model.rowID)
         })
         sheet.addAction(UIAlertAction(title: String(localized: "conversation.retry.cancel", defaultValue: "Cancel", bundle: .module), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = sourceView
+        sheet.popoverPresentationController?.sourceRect = sourceRect
         present(sheet, animated: true)
     }
 
@@ -431,10 +444,11 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             let centerY = composerContainer.convert(CGPoint(x: 0, y: composerContainer.bounds.midY), to: view).y - 4
             bar.frame = CGRect(x: 0, y: centerY - size / 2, width: width, height: size)
             bar.autoresizingMask = [.flexibleWidth]
-            let inset = Self.selectionButtonCenterInset - size / 2
-            trash.frame = CGRect(x: inset, y: 0, width: size, height: size)
-            forward.frame = CGRect(x: width - inset - size, y: 0, width: size, height: size)
-            forward.autoresizingMask = [.flexibleLeftMargin]
+            bar.leadingButton = trash
+            bar.trailingButton = forward
+            bar.buttonSize = size
+            bar.centerInset = Self.selectionButtonCenterInset
+            bar.placeButtons(safe: transcriptSafeSides)
             // Without a New Message to hand the draft to, there is no Forward.
             forward.isHidden = onForward == nil
             bar.addSubview(trash)
@@ -522,7 +536,30 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
 }
 
 /// Lets touches between the two select-mode circles reach the transcript.
+/// Places them from its own safe area, each inside its own side (a Duo's
+/// vertical system bar is on one side only, and can move while it shows).
 private final class SelectionToolbarView: UIView {
+    weak var leadingButton: UIView?
+    weak var trailingButton: UIView?
+    var buttonSize: CGFloat = 0
+    var centerInset: CGFloat = 0
+
+    func placeButtons(safe: ConversationSideInsets) {
+        let frames = ConversationSelectionBarGeometry.buttonFrames(width: bounds.width, size: buttonSize, centerInset: centerInset, safe: safe)
+        leadingButton?.frame = frames.leading
+        trailingButton?.frame = frames.trailing
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeButtons(safe: ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right))
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let view = super.hitTest(point, with: event)
         return view === self ? nil : view
@@ -532,6 +569,13 @@ private final class SelectionToolbarView: UIView {
 extension MessageCell {
     /// Select mode: content slides right to reveal a leading selection circle.
     func setSelectionMode(_ selecting: Bool, selected: Bool, animated: Bool) {
+        // Outside select mode a row that never showed a circle needs none. Every row a scroll
+        // brought in used to make one, with its symbol image, to hide it (stack samples of a
+        // late frame, 2026-12-10).
+        if !selecting, contentView.viewWithTag(77) == nil {
+            if selectionShift != 0 { selectionShift = 0 }
+            return
+        }
         let circle: UIImageView
         if let existing = contentView.viewWithTag(77) as? UIImageView {
             circle = existing
@@ -546,7 +590,7 @@ extension MessageCell {
             circle.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
             circle.tintColor = selected ? .systemBlue : .tertiaryLabel
             let frame = self.liftedContentFrame
-            circle.frame = CGRect(x: selecting ? 10 : -30, y: frame.midY - 13, width: 26, height: 26)
+            circle.frame = CGRect(x: ConversationTranscriptColumns.selectionCircleX(selecting: selecting, safeLeft: self.safeSides.left), y: frame.midY - 13, width: 26, height: 26)
             circle.alpha = selecting ? 1 : 0
             let isOutgoing = self.model?.isOutgoing ?? false
             // Incoming content makes room for the circle; outgoing stays put.

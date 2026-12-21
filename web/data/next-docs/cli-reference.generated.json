@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 922,
-    "mcp": 837
+    "verbs": 924,
+    "mcp": 846
   },
   "nouns": [
     {
@@ -659,6 +659,18 @@
           "id": "appStore.show",
           "mcp": true,
           "mcpTool": "app_store"
+        }
+      ]
+    },
+    {
+      "noun": "app-pane",
+      "verbs": [
+        {
+          "command": "cmux app-pane open",
+          "title": "Open App in Pane…",
+          "id": "appPane.open",
+          "mcp": true,
+          "mcpTool": "app_app_pane_open"
         }
       ]
     },
@@ -2172,6 +2184,88 @@
       ]
     },
     {
+      "noun": "helper",
+      "verbs": [
+        {
+          "command": "cmux helper access",
+          "title": "Set Helper App Access to cmux",
+          "id": "helper.access",
+          "mcp": true,
+          "mcpTool": "app_helper_access"
+        },
+        {
+          "command": "cmux helper add",
+          "title": "Add Helper App…",
+          "id": "helper.add",
+          "mcp": true,
+          "mcpTool": "app_helper_add"
+        },
+        {
+          "command": "cmux helper check",
+          "title": "Check Helper App",
+          "id": "helper.check",
+          "mcp": true,
+          "mcpTool": "app_helper_check"
+        },
+        {
+          "command": "cmux helper list",
+          "title": "List Helper Apps",
+          "id": "helper.list",
+          "mcp": true,
+          "mcpTool": "app_helper_list"
+        },
+        {
+          "command": "cmux helper open",
+          "title": "Open Helper App…",
+          "id": "helper.open",
+          "mcp": true,
+          "mcpTool": "app_helper_open"
+        },
+        {
+          "command": "cmux helper quit",
+          "title": "Quit Helper App",
+          "id": "helper.quit",
+          "mcp": true,
+          "mcpTool": "app_helper_quit"
+        },
+        {
+          "command": "cmux helper reload",
+          "title": "Reload Helper App",
+          "id": "helper.reload",
+          "mcp": true,
+          "mcpTool": "app_helper_reload"
+        },
+        {
+          "command": "cmux helper remove",
+          "title": "Remove Helper App…",
+          "id": "helper.remove",
+          "mcp": true,
+          "mcpTool": "app_helper_remove"
+        },
+        {
+          "command": "cmux helper restart",
+          "title": "Restart Helper App",
+          "id": "helper.restart",
+          "mcp": true,
+          "mcpTool": "app_helper_restart"
+        },
+        {
+          "command": "cmux helper state",
+          "title": "Show Helper Pane State",
+          "id": "helper.state",
+          "mcp": true,
+          "mcpTool": "app_helper_state"
+        },
+        {
+          "command": "cmux helper tree",
+          "title": "Show Helper Pane Accessibility Tree",
+          "id": "helper.tree",
+          "mcp": true,
+          "mcpTool": "app_helper_tree"
+        }
+      ]
+    },
+    {
       "noun": "history",
       "verbs": [
         {
@@ -2534,13 +2628,6 @@
           "id": "machine.setIcon",
           "mcp": true,
           "mcpTool": "app_machine_set_icon"
-        },
-        {
-          "command": "cmux machine switch",
-          "title": "Switch Host…",
-          "id": "machine.switch",
-          "mcp": true,
-          "mcpTool": "app_machine_switch"
         }
       ]
     },
@@ -4370,37 +4457,9 @@
           "mcpTool": "app_settings_whats_new"
         },
         {
-          "command": "cmux settings window-style-bare",
-          "title": "Window Style: Bare",
-          "id": "appearance.chromeStyle.bare",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-blocks",
-          "title": "Window Style: Blocks",
-          "id": "appearance.chromeStyle.blocks",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-card",
-          "title": "Window Style: Card",
-          "id": "appearance.chromeStyle.card",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-card-outlined",
-          "title": "Window Style: Card with Outlines",
-          "id": "appearance.chromeStyle.cardOutlined",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-default",
-          "title": "Window Style: Default",
-          "id": "appearance.chromeStyle.default",
+          "command": "cmux settings window-style-connected-tab-sheet",
+          "title": "Window Style: Connected Tab Sheet",
+          "id": "appearance.chromeStyle.connectedTabSheet",
           "mcp": false,
           "mcpTool": null
         },
@@ -4412,30 +4471,9 @@
           "mcpTool": null
         },
         {
-          "command": "cmux settings window-style-flat-sidebar-line",
-          "title": "Window Style: Flat with Sidebar Line",
-          "id": "appearance.chromeStyle.flatSidebarLine",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-floating",
-          "title": "Window Style: Floating Panes",
-          "id": "appearance.chromeStyle.floating",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-panes",
-          "title": "Window Style: Panes",
-          "id": "appearance.chromeStyle.panes",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-two-tone",
-          "title": "Window Style: Two-Tone",
-          "id": "appearance.chromeStyle.twoTone",
+          "command": "cmux settings window-style-shell",
+          "title": "Window Style: Shell",
+          "id": "appearance.chromeStyle.shell",
           "mcp": false,
           "mcpTool": null
         }
@@ -4493,7 +4531,7 @@
       "verbs": [
         {
           "command": "cmux sidebar add-home",
-          "title": "Add Chief to Sidebar",
+          "title": "Show Chief",
           "id": "sidebar.home.add",
           "mcp": true,
           "mcpTool": "app_sidebar_add_home"
@@ -4626,7 +4664,7 @@
         },
         {
           "command": "cmux sidebar remove-home",
-          "title": "Remove Chief from Sidebar",
+          "title": "Hide Chief",
           "id": "sidebar.home.remove",
           "mcp": true,
           "mcpTool": "app_sidebar_remove_home"
@@ -5649,13 +5687,6 @@
           "mcpTool": "app_terminal_clear_screen_keep_scrollback"
         },
         {
-          "command": "cmux terminal clear-theme",
-          "title": "Reset Terminal Theme",
-          "id": "terminal.clearTheme",
-          "mcp": true,
-          "mcpTool": "app_terminal_clear_theme"
-        },
-        {
           "command": "cmux terminal fix-last-command",
           "title": "Fix Last Command with Agent",
           "id": "terminal.fixLastCommand",
@@ -5724,13 +5755,6 @@
           "id": "resumeCommandSet",
           "mcp": true,
           "mcpTool": "app_terminal_set_resume_command"
-        },
-        {
-          "command": "cmux terminal set-theme",
-          "title": "Set Terminal Theme…",
-          "id": "terminal.setTheme",
-          "mcp": true,
-          "mcpTool": "app_terminal_set_theme"
         }
       ]
     },
@@ -6246,7 +6270,7 @@
         },
         {
           "command": "cmux workspace open-folder",
-          "title": "Open Folder…",
+          "title": "Open Folder in New Workspace…",
           "id": "openFolder",
           "mcp": true,
           "mcpTool": "app_workspace_open_folder"
@@ -6738,6 +6762,6 @@
   "mcpExempt": {
     "credentials": 5,
     "endsApp": 6,
-    "systemChange": 74
+    "systemChange": 67
   }
 }

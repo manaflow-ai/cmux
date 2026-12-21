@@ -7,7 +7,19 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
     public var title: String
     public var directory: String
     public var branch: String?
-    public var tabs: [WorkspaceTab]
+    /// The workspace's tabs. With its panes and screens they are its large part, kept apart
+    /// (`WorkspacePayloadBox`): in memory for the workspaces in use, on disk for the rest and
+    /// read back here when asked for. Reading them never fails; `tabStubs` never reads the disk.
+    public var tabs: [WorkspaceTab] {
+        get { heavy.payload.tabs }
+        set {
+            var payload = heavy.payload
+            payload.tabs = newValue
+            heavy = .make(payload)
+        }
+    }
+    /// What every copy of this row shares of its tabs, panes and screens.
+    var heavy: WorkspacePayloadBox
     public var lastActivityAt: Date
     /// `lastActivityAt` is a real activity time. False for a live workspace
     /// with no activity seen since the phone connected: its time is only when
@@ -33,6 +45,14 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
     public var pinIndex: Int?
     /// The pinned tile's layout item, for Unpin (`sidebar_layout` item id).
     public var pinItemID: String?
+    /// Archived in the Mac's sidebar (its document's `extra.archived`, or its group's): the Mac
+    /// lists it last in its group, or among its section's loose rows, and draws it dimmed.
+    public var isArchived: Bool = false
+    /// Pinned inside its group on the Mac (`extra.pinned` on a group member): it stays in its group,
+    /// first there, and draws the pin mark. Never set with ``isPinned`` (a Pinned band row).
+    public var isPinnedInGroup: Bool = false
+    /// Pinned on the Mac either way: in its Pinned band or inside its group. Pin / Unpin read this.
+    public var isPinnedAnywhere: Bool { isPinned || isPinnedInGroup }
     /// The place in the Mac's sidebar (its personal order, else the daemon's
     /// workspace order). Nil when the Mac's order is not known (mock data).
     public var sidebarIndex: Int?
@@ -49,16 +69,42 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
     public var group: MacWorkspaceGroup?
     /// The workspace's panes on its Mac, from the Mac's live tree (never saved: a snapshot
     /// shows no Panes page until the Mac lists the workspace again).
-    public var layout: WorkspaceLayout?
+    public var layout: WorkspaceLayout? {
+        get { heavy.payload.layout }
+        set {
+            var payload = heavy.payload
+            payload.layout = newValue
+            heavy = .make(payload)
+        }
+    }
     /// The workspace's screens on the Mac, in its screen bar's order (`MacScreen`). Empty when
     /// the Mac's tree has not listed them (mock data, an old saved copy).
-    public var screens: [MacScreen] = []
+    public var screens: [MacScreen] {
+        get { heavy.payload.screens }
+        set {
+            var payload = heavy.payload
+            payload.screens = newValue
+            heavy = .make(payload)
+        }
+    }
+
+    /// Each tab's id, kind and agent state, always from memory: for what reads every workspace
+    /// (which tabs are open, which are agents) and must not read 10,000 rows back from disk.
+    public var tabStubs: [WorkspaceTabStub] { heavy.stubs }
+
+    /// The disk could not give this row's tabs, panes and screens back, so they read as empty
+    /// until the Mac's next list replaces the row.
+    var contentsLost: Bool { heavy.isLost }
+
+    /// Its tabs, panes and screens are in memory now: reading them does not read the disk.
+    public var contentsInMemory: Bool { heavy.id == 0 || heavy.state.withLock { $0.payload != nil } }
 
     public init(
         id: String, macID: String, title: String, directory: String, branch: String? = nil,
         tabs: [WorkspaceTab], lastActivityAt: Date, needsAttention: Bool = false,
         isWorking: Bool = false, hasUnread: Bool = false, colorHex: String? = nil, icon: String? = nil,
-        hasActivityTime: Bool = true, focusOrder: Int = 0, activeTabID: String? = nil
+        hasActivityTime: Bool = true, focusOrder: Int = 0, activeTabID: String? = nil,
+        layout: WorkspaceLayout? = nil, screens: [MacScreen] = []
     ) {
         self.hasActivityTime = hasActivityTime
         self.focusOrder = focusOrder
@@ -72,9 +118,19 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
         self.title = title
         self.directory = directory
         self.branch = branch
-        self.tabs = tabs
+        heavy = .make(WorkspacePayload(tabs: tabs, layout: layout, screens: screens))
         self.lastActivityAt = lastActivityAt
         self.needsAttention = needsAttention
+    }
+}
+
+extension Workspace {
+    /// Whether this phone shows the workspace unread, having last opened it at `seenAt`: the Mac's
+    /// flag (`hasUnread`), unless the phone opened it since its last activity. The row's Done
+    /// (`WorkspaceStatus`) and every Mark as Read / Unread read this one answer, so the toggle
+    /// always offers the opposite of what the row shows.
+    public func showsUnread(seenAt: Date?) -> Bool {
+        hasUnread && (seenAt.map { $0 < lastActivityAt } ?? true)
     }
 }
 
@@ -83,6 +139,40 @@ extension Workspace {
         case id, macID, title, directory, branch, tabs, lastActivityAt, hasActivityTime, focusOrder, activeTabID
         case needsAttention, isWorking, hasUnread, colorHex, icon
         case isPinned, pinIndex, pinItemID, sidebarIndex, resourceID, hasCustomTitle, isHome, group, screens
+        case isArchived, isPinnedInGroup
+    }
+
+    /// As the compiler wrote it while the tabs and the screens were stored here: the same keys,
+    /// an absent value left out. The panes are never saved.
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        let payload = heavy.payload
+        try c.encode(id, forKey: .id)
+        try c.encode(macID, forKey: .macID)
+        try c.encode(title, forKey: .title)
+        try c.encode(directory, forKey: .directory)
+        try c.encodeIfPresent(branch, forKey: .branch)
+        try c.encode(payload.tabs, forKey: .tabs)
+        try c.encode(lastActivityAt, forKey: .lastActivityAt)
+        try c.encode(hasActivityTime, forKey: .hasActivityTime)
+        try c.encode(focusOrder, forKey: .focusOrder)
+        try c.encodeIfPresent(activeTabID, forKey: .activeTabID)
+        try c.encode(needsAttention, forKey: .needsAttention)
+        try c.encode(isWorking, forKey: .isWorking)
+        try c.encode(hasUnread, forKey: .hasUnread)
+        try c.encodeIfPresent(colorHex, forKey: .colorHex)
+        try c.encodeIfPresent(icon, forKey: .icon)
+        try c.encode(isPinned, forKey: .isPinned)
+        try c.encodeIfPresent(pinIndex, forKey: .pinIndex)
+        try c.encodeIfPresent(pinItemID, forKey: .pinItemID)
+        try c.encodeIfPresent(sidebarIndex, forKey: .sidebarIndex)
+        try c.encodeIfPresent(resourceID, forKey: .resourceID)
+        try c.encode(hasCustomTitle, forKey: .hasCustomTitle)
+        try c.encode(isHome, forKey: .isHome)
+        try c.encodeIfPresent(group, forKey: .group)
+        try c.encode(payload.screens, forKey: .screens)
+        if isArchived { try c.encode(isArchived, forKey: .isArchived) }
+        if isPinnedInGroup { try c.encode(isPinnedInGroup, forKey: .isPinnedInGroup) }
     }
 
     /// Snapshots saved before a field existed still load (it takes its default).
@@ -103,7 +193,8 @@ extension Workspace {
             icon: try c.decodeIfPresent(String.self, forKey: .icon),
             hasActivityTime: try c.decodeIfPresent(Bool.self, forKey: .hasActivityTime) ?? false,
             focusOrder: try c.decodeIfPresent(Int.self, forKey: .focusOrder) ?? 0,
-            activeTabID: try c.decodeIfPresent(String.self, forKey: .activeTabID)
+            activeTabID: try c.decodeIfPresent(String.self, forKey: .activeTabID),
+            screens: try c.decodeIfPresent([MacScreen].self, forKey: .screens) ?? []
         )
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         pinIndex = try c.decodeIfPresent(Int.self, forKey: .pinIndex)
@@ -113,7 +204,8 @@ extension Workspace {
         hasCustomTitle = try c.decodeIfPresent(Bool.self, forKey: .hasCustomTitle) ?? false
         isHome = try c.decodeIfPresent(Bool.self, forKey: .isHome) ?? false
         group = try c.decodeIfPresent(MacWorkspaceGroup.self, forKey: .group)
-        screens = try c.decodeIfPresent([MacScreen].self, forKey: .screens) ?? []
+        isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        isPinnedInGroup = try c.decodeIfPresent(Bool.self, forKey: .isPinnedInGroup) ?? false
     }
 }
 
@@ -159,6 +251,12 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     /// The person named the tab (Rename Tab…, the Mac's `name`): Clear Tab Name brings back
     /// the title the program or page gives it. Optional so older saved copies still decode.
     public var hasCustomName: Bool?
+    /// A terminal tab: the Mac's own id of its terminal (`terminal_resource_id`, else
+    /// `terminal_id`). The tab's `id` is its surface's number, and a Mac daemon that restarted
+    /// numbers its surfaces again, so the same terminal comes back under another tab id: this
+    /// says it is the same one (`WorkspaceTabsSource.followMovedTerminals`). Nil when the Mac's
+    /// tree carries none (mock data, an older Mac). Optional so older saved copies still decode.
+    public var terminalID: String?
 
     /// A tab's public ids on its Mac, as the Mac's Copy Link writes them.
     public struct LinkIDs: Hashable, Sendable, Codable {
@@ -190,6 +288,11 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     /// Here gives it a new shell on the Mac. Optional so older saved copies still decode.
     public var shellEnded: Bool?
     public var hasEndedShell: Bool { kind == .terminal && shellEnded == true }
+    /// A terminal tab the Mac parked (lazy start, `relaunch.on_show`): no shell runs in it until
+    /// its first need, and any read of its screen is such a need. The person opening the tab
+    /// starts it; a grid card never does. Optional so older saved copies still decode.
+    public var startsOnShow: Bool?
+    public var isParked: Bool { kind == .terminal && startsOnShow == true }
 
     /// A Mac tab group, as a member tab sees it.
     public struct TabGroupRef: Hashable, Sendable, Codable {
@@ -305,11 +408,22 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     }
 
     public var systemImage: String {
-        switch kind {
+        if let mark = Self.agentMark(harness), kind == .agent || kind == .terminal { return mark }
+        return switch kind {
         case .terminal: "apple.terminal"
         case .browser: "globe"
         case .simulator: "iphone"
-        case .agent: "sparkle"
+        case .agent: "cmux.buddy"
         }
+    }
+
+    /// The custom symbol of an agent with its own mark (`Symbols/Symbols.xcassets`, from CmuxAgentBrands):
+    /// a tab running Claude Code or Codex shows its logo (Aziz, 2026-12-15), any other agent buddy.
+    /// A profile id draws its family's mark (`claude-sr2` → Claude).
+    public static func agentMark(_ harness: String?) -> String? {
+        guard let harness = harness?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+        if harness.hasPrefix("claude") { return "cmux.agent.claude" }
+        if harness.hasPrefix("codex") { return "cmux.agent.codex" }
+        return nil
     }
 }

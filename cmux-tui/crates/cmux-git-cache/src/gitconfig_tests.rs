@@ -9,9 +9,9 @@ fn text_rewrites_fetch_not_push() {
     ));
     assert!(t.contains("\tinsteadOf = git@github.com:\n"));
     assert!(t.contains("[url \"git@github.com:\"]\n\tpushInsteadOf = git@github.com:\n"));
-    assert!(t.contains(
-        "[credential \"http://127.0.0.1:1234\"]\n\thelper =\n\thelper = !/opt/cmux"
-    ));
+    assert!(
+        t.contains("[credential \"http://127.0.0.1:1234\"]\n\thelper =\n\thelper = !/opt/cmux")
+    );
 }
 
 /// A system or global `credential.helper` (Homebrew git's osxkeychain) never runs for the
@@ -69,6 +69,7 @@ fn remove_only_ours() {
     assert!(theirs.exists());
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn base_file_sits_where_downloads_read_it_and_goes_with_the_include() {
     assert_eq!(base_path(Path::new(RUN_INCLUDE)), Path::new(cmux_transport_rewrite::BASE_FILE));

@@ -18,11 +18,16 @@ fn from_agent(id: &str, prompt_id: &str, agent: &str, text: &str, mux: Value) ->
     json!({"sessionId": id, "prompt": [{"type": "text", "text": text}], "_meta": {"acpmux": meta}})
 }
 
-/// The `_meta.acpmux` of an action (`--class result`). A message that names no class is an FYI
-/// (`inbox.rs` `default_notice_class`; Leo: "every non-actionable notice becomes fyi by default"),
-/// which waits for the flush window and steers into no turn.
+/// The `_meta.acpmux` of an explicit action (`--class result`).
 fn result() -> Value {
     json!({"class": "result"})
+}
+
+fn assert_held_deadline(accepted: &Value, before: u64, minutes: u64) {
+    assert_eq!(accepted["heldInInbox"], true, "{accepted}");
+    let wait = minutes * 60_000;
+    let due = accepted["dueAt"].as_u64().expect("inbox deadline");
+    assert!((before + wait..=acpmux::store::now_ms() + wait).contains(&due), "{accepted}");
 }
 
 /// A FIFO for the fake agent's gates.
@@ -202,13 +207,18 @@ async fn an_idle_chat_runs_its_first_work_and_wakes_for_a_blocker_only() {
     assert_eq!(all.len(), 1, "{all:?}");
     assert_eq!(all[0]["promptId"], "t-1", "{all:?}");
 
-    // Idle again: an action and an FYI from another lane wait.
+    // Idle again: a plain send and an explicit FYI wait, with different wake deadlines.
+    let before = acpmux::store::now_ms();
     let action =
         c.send(method::SESSION_PROMPT, from_agent(&id, "a-1", "lane-b", "merged", json!({}))).await;
     let accepted = c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "a-1").await;
     assert_eq!(accepted["inbox"], true, "a message after the first goes to the inbox: {accepted}");
+    assert_held_deadline(&accepted, before, 15);
+    let before = acpmux::store::now_ms();
     let fyi = from_agent(&id, "f-1", "lane-c", "CI is slow", json!({"class": "fyi"}));
     let fyi = c.send(method::SESSION_PROMPT, fyi).await;
+    let accepted = c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "f-1").await;
+    assert_held_deadline(&accepted, before, 60);
     tokio::time::sleep(Duration::from_millis(3_000)).await;
     assert!(notices(&hub, &id).is_empty(), "no wake: {:?}", prompts(&hub, &id));
 
@@ -415,7 +425,7 @@ async fn the_persons_steer_goes_in_while_a_prompt_waits() {
     }
 }
 
-/// Leo, 2026-11-05: "WHY THE FUCK ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING". The person's
+/// Leo, 2026-11-05: "Why are my messages being queued instead of steering". The person's
 /// Return steers into the running turn even when another agent's message started it (a lane
 /// report, an inbox notice): it never queues behind that turn as one of its own (takes back the
 /// person's half of #35142). Other agents' messages still wait behind the person's turn and
@@ -598,8 +608,7 @@ async fn threads_are_read_whole_and_answered_into_the_senders_inbox() {
     );
     assert_eq!(rows[0]["from"], json!(["lane-a"]));
     assert_eq!(rows[0]["unread"], 1);
-    // Classless inbox messages default to FYI and stay digest-only.
-    assert_eq!(rows[0]["class"], "fyi");
+    assert!(rows.iter().all(|row| row["class"] == "action"), "{threads}");
     assert_eq!(rows[0]["newestPreview"], "starting the next piece");
 
     // Another session's agent reads no other chat's inbox.
@@ -611,6 +620,7 @@ async fn threads_are_read_whole_and_answered_into_the_senders_inbox() {
     let read = json!({"sessionId": id, "threadId": "pr:27133", "markRead": true});
     let thread = coord_agent.request(method::MUX_INBOX_THREAD, read).await.unwrap();
     assert_eq!(thread["messages"][0]["text"], signed(&hub, &lane, "landed"), "{thread}");
+    assert_eq!(thread["messages"][0]["class"], "result", "{thread}");
     let threads = c.request(method::MUX_INBOX_THREADS, json!({"sessionId": id})).await.unwrap();
     assert_eq!(threads["threads"][2]["unread"], 0, "{threads}");
     let reply = json!({"sessionId": id, "threadId": "pr:27133", "text": "thanks, merging"});

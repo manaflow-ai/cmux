@@ -1,6 +1,21 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.device.name": {
+      "comment": "Hardware name used in local actions, including pairing messages delivered outside the UI.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}}
+      }
+    },
     "recovery.retry": {
       "localizations": {
         "en": {
@@ -577,6 +592,123 @@
           "stringUnit": {
             "state": "translated",
             "value": "レッド"
+          }
+        }
+      }
+    },
+    "codeBoxes.label": {
+      "comment": "VoiceOver label of the sign-in or pairing code field (the boxes a code is typed or pasted into).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الرمز"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Código"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代碼"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代码"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "코드"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コード"
+          }
+        }
+      }
+    },
+    "toast.warning": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warning"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warnung"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avertissement"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحذير"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advertencia"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "警告"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "警告"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "경고"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "警告"
           }
         }
       }

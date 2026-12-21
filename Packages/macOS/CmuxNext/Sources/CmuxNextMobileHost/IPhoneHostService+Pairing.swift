@@ -14,8 +14,9 @@ import os
 /// - The list (``MobileHostPairedDevices``, a 0600 file per user) goes to hostd as its
 ///   `devices` line and, as approval keys, to acpmux (``MobileHostApproverSync``).
 /// - A phone that signs out asks to be forgotten (``MobileHostEvent/unpaired(phoneDeviceID:)``);
-///   Settings > Mobile removes one with ``revokePhone(id:)``; the person's own sign-out
-///   of this Mac forgets them all (``signOutStarted()``), a session that ends by itself does not.
+///   Settings > Mobile removes one with ``revokePhone(id:)``. Signing out of this Mac (``signOutStarted()``)
+///   or a session that ends by itself trusts no phone until the next sign-in and keeps the list: the
+///   same account is trusted by its phones again with no Allow (Aziz, 2026-12-17), another never sees them.
 extension IPhoneHostService {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone.pairing")
     /// The pairing dialog: only the user answers it (a phone it admits reaches the
@@ -51,12 +52,12 @@ extension IPhoneHostService {
     }
 
     /// The person signs out of this Mac (``CloudService/willSignOut``, while the account is still
-    /// selected): its phones are forgotten, so each asks again after a sign-in. A session that ends
-    /// by itself (a refused refresh token, a Keychain that would not hand back the tokens) keeps
-    /// them: signing in again must not ask the person to allow every phone again.
+    /// selected): no phone is trusted, asked about or allowed from now on, and live links end. The
+    /// account's stored list stays, so signing in again as the same account is trusted by its phones
+    /// with no Allow; removing a phone stays explicit (Settings > Mobile, or the phone's own removal).
     public func signOutStarted() {
-        pairedStore.forgetForSignOut()
-        // A prompt still open would allow its phone after the forget.
+        pairedStore.revokeForSignOut()
+        // A prompt still open would allow its phone after the revoke.
         resetPrompts()
         paired = nil
         pushPaired()
@@ -261,7 +262,7 @@ extension IPhoneHostService {
 
     /// The iPhone apps named `dev.cmux.mobile.<name>` that carry no cloud build space, so their Mac is NIGHTLY, RC or
     /// release (the space with none): the Production configuration (`prod`, project.yml), the shared Demo build (`demo`,
-    /// demo-build.sh) and cmux Dev (`dev`, try.sh, which shows the person's real data). These names are reserved tags
+    /// demo-build.sh) and cmux Dev (`dev`, the untagged app of the NIGHTLY attach and live code, which shows the person's real data). These names are reserved tags
     /// (CMUX_ATTACH_RESERVED_TAGS), so no tagged dev build has them. The quiet ask still holds them from the prompt, but the
     /// person's setting pairs them on a Mac with no dev tag, as before 2026-11-24.
     static let buildSpacelessPhones: Set<String> = ["prod", "demo", "dev"]
@@ -366,12 +367,15 @@ extension IPhoneHostService {
         pushListedPhones()
     }
 
-    /// The paired phones the account lists get their own acpmux credential (their Full-access
-    /// setting); every other phone's record is revoked. Until the account's list is read (or
-    /// connections are off), none gets one and none is revoked for being unlisted.
+    /// Every paired phone gets its own acpmux credential (its Full-access setting, on by default),
+    /// whether or not the account's phone list has been read
+    /// (``MobileHostPairedDevices/credentialed(connections:signedIn:)``); every other phone's record
+    /// is revoked. With connections off none gets one. Before the pairings or the setting are
+    /// read, none gets one and none is revoked.
     func pushListedPhones() {
         let paired = pairedStore.current ?? MobileHostPairedDevices(userID: "")
-        approverSync?.updatePhones(paired: Set(paired.hostdDevices.map(\.id)),
-                                   listed: phonesKnown ? paired.listed(in: knownPhones) : nil)
+        let listed = pairedStore.current == nil ? nil
+            : paired.credentialed(connections: allowedRead ? allowed : nil, signedIn: account != nil)
+        approverSync?.updatePhones(paired: Set(paired.hostdDevices.map(\.id)), listed: listed)
     }
 }

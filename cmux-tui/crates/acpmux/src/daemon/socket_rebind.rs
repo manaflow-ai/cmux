@@ -49,26 +49,43 @@ impl Drop for Serving {
     }
 }
 
-/// Serve `listener`, and each listener `swap` brings in its place. Connections already accepted
-/// keep running; only the old listener is closed.
+/// Serve `listener`, each listener `swap` brings in its place, and (when configured via
+/// `--cloud-v3-guest`, `--vsock-port`, or `ACPMUX_VSOCK_PORT`) the Linux `AF_VSOCK` guest
+/// listener alongside it. Connections already accepted keep running; only the old listener closes.
 pub(super) async fn serve(
     hub: Arc<crate::hub::Hub>,
     listener: UnixListener,
     mut swap: mpsc::Receiver<UnixListener>,
     v2: Option<Arc<acpmux_core::life::V2>>,
 ) -> anyhow::Result<()> {
+    let vsock = match crate::vsock_listener::configured() {
+        Some(cfg) => Some(crate::vsock_listener::BoundVsock::bind(cfg)?),
+        None => None,
+    };
+    let vsock_fut = {
+        let hub = hub.clone();
+        async move {
+            match vsock {
+                Some(listener) => listener.serve(hub).await,
+                None => std::future::pending().await,
+            }
+        }
+    };
+    tokio::pin!(vsock_fut);
     let mut serving =
         Serving(tokio::spawn(crate::server::serve_unix_with_v2(hub.clone(), listener, v2.clone())));
+    let mut swap_open = true;
     loop {
         tokio::select! {
             served = &mut serving.0 => return served?,
-            next = swap.recv() => match next {
+            res = &mut vsock_fut => return res,
+            next = swap.recv(), if swap_open => match next {
                 Some(listener) => {
                     serving.0.abort();
                     let _ = (&mut serving.0).await;
                     serving = Serving(tokio::spawn(crate::server::serve_unix_with_v2(hub.clone(), listener, v2.clone())));
                 }
-                None => return (&mut serving.0).await?,
+                None => swap_open = false,
             },
         }
     }

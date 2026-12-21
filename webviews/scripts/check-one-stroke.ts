@@ -30,7 +30,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseCss, type Rule } from "./check-one-material";
+import { parseCss, stripCssComments, type Rule } from "./check-one-material";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "../src");
@@ -66,7 +66,6 @@ export const IN_FLOW: Record<string, string> = {
   "text-size-card": "a Settings group",
   "harness-update-card": "a Settings group",
   "density-preview": "Settings' density sample, in the page",
-  "chief-pet-preview": "Settings' pet sample, in the page",
   "keys-notice": "a notice line in the keybindings page",
   "pw-notice": "a notice line in the passwords page",
   "bm-notice": "a notice line in the bookmarks page",
@@ -181,7 +180,14 @@ export function edgeFindings(css: string, file: string): string[] {
   return edgeRules(css, file).errors;
 }
 
+const FLOATING_WORD_HINT = new RegExp([...FLOATING_WORDS].join("|"), "i");
+const EDGE_DECL_HINT = /(?:border|outline|box-shadow)/i;
+
 function edgeRules(css: string, file: string): { errors: string[]; allowed: string[] } {
+  const stripped = stripCssComments(css);
+  if (!FLOATING_WORD_HINT.test(stripped) || !EDGE_DECL_HINT.test(stripped)) {
+    return { errors: [], allowed: [] };
+  }
   const errors: string[] = [];
   const allowed: string[] = [];
   for (const rule of parseCss(css)) {

@@ -2,7 +2,7 @@ import XCTest
 
 /// The first-run onboarding, end to end on mock data: Welcome, email sign-in,
 /// the intro's strip of real cmux screens, the space choice, Connect your Mac
-/// (which waits until a Mac allows this iPhone) and notifications, then Home.
+/// (which waits until a Mac allows this iPhone) and notifications, then Chief.
 ///
 /// `testFlow*` check behavior. `testCapture*` attach every page in light and
 /// dark, at the default text size and at accessibility sizes, with its error,
@@ -37,14 +37,14 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         return app
     }
 
-    /// A first run opens on the intro and ends on Home after the last question: no
-    /// "Start your first agent" page (Aziz 2026-11-28: it was redundant).
+    /// A first run opens on the intro and ends on Chief's conversation (the Chief tab's root)
+    /// after the last question: no "Start your first agent" page (Aziz 2026-11-28: it was redundant).
     @MainActor
-    func testFlowSetupEndsOnHome() {
+    func testFlowSetupEndsOnChief() {
         let app = launch(Self.firstRun)
         defer { app.terminate() }
         var seen: [String] = []
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.shellMarker
         for _ in 0..<10 where !tabBar.exists {
             // The tapped page's controls stay in the tree while it slides out: wait for them to
             // leave before looking again, so a second tap never lands mid-push.
@@ -69,9 +69,12 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             }
         }
         XCTAssertEqual(seen.first, "intro", "setup must open with the intro (pages: \(seen))")
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "setup must end on Home (pages: \(seen))\n\(app.debugDescription)")
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "setup must end on Chief (pages: \(seen))\n\(app.debugDescription)")
+        XCTAssertTrue(app.shellTab("Chief").isSelected, "setup ends on the Chief tab\n\(app.debugDescription)")
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 15),
+                      "the first launch lands in the main Chief's conversation\n\(app.debugDescription)")
         XCTAssertFalse(C.label(app, contains: "Start your first agent").exists, "the first agent page is gone")
-        attachShot(group: "flow", id: "home-after-setup", look: .dark, miss: nil)
+        attachShot(group: "flow", id: "chief-after-setup", look: .dark, miss: nil)
     }
 
     /// The intro is a strip of pages: a swipe moves to the next screenshot, Continue moves to the
@@ -100,7 +103,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         app.buttons["setup.intro.dot.browser"].tap()
         XCTAssertTrue(waitForSelected(app.buttons["setup.intro.dot.browser"]), "a dot moves to its page")
         XCTAssertNil(stripShows(app, page: "browser"))
-        XCTAssertTrue(app.buttons["setup.intro.skip"].waitForNonExistence(timeout: 5), "Skip hides on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        XCTAssertTrue(waitForDisabled(app.buttons["setup.intro.skip"]), "Skip hides on the last page")
         // Skip leaving the bar moves nothing: the strip keeps its top and height (it jumped up and
         // grew when the empty bar collapsed, Aziz 2026-12-02).
         if let moved = frameMoves(tour, from: firstFrame, within: 1.5) {
@@ -148,9 +152,34 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                       "Skip opens the next planned step\n\(app.debugDescription)")
         // The intro's controls stay in the tree while it slides out.
         XCTAssertTrue(app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5), "the strip left")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let row = app.buttons["setup.teams.personal"].firstMatch
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(row.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2)
+            XCTAssertLessThanOrEqual(row.frame.width, 480)
+        }
         attachShot(group: "flow", id: "intro-after-skip", look: .dark, miss: nil)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["setup.intro.continue"].waitForExistence(timeout: 10), "Back returns to the strip")
+    }
+
+    /// A team and its Mac count used to overflow the fixed 60-point row.
+    @MainActor
+    func testFlowIPadSpaceRowsGrowWithAccessibilityText() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires iPad setup")
+        let app = launch(Self.at("team", Self.axText))
+        defer { app.terminate() }
+        let team = app.buttons["Manaflow"].firstMatch
+        let fleet = app.buttons["Build Fleet"].firstMatch
+        let create = app.buttons["setup.teams.create"].firstMatch
+        for row in [team, fleet, create] {
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        }
+        XCTAssertGreaterThan(fleet.frame.height, 60)
+        XCTAssertLessThanOrEqual(team.frame.maxY, fleet.frame.minY)
+        XCTAssertLessThanOrEqual(fleet.frame.maxY, create.frame.minY)
+        let look: Look = XCUIDevice.shared.appearance == .dark ? .dark : .light
+        attachShot(group: "flow", id: "team-ax-text", look: look, miss: nil)
     }
 
     /// Connect your Mac offers Continue only once a Mac in the space allows this iPhone; while the
@@ -160,7 +189,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let asking = launch(Self.at("pairMac", Self.approval("asking")))
         let cta = asking.buttons["setup.pair-mac.cta"]
         XCTAssertTrue(cta.waitForExistence(timeout: 20), "Connect your Mac\n\(asking.debugDescription)")
-        XCTAssertTrue(C.label(asking, contains: "Allow this iPhone on").waitForExistence(timeout: 5), "the page says the Mac is asking")
+        XCTAssertTrue(C.label(asking, contains: "Allow this \(asking.expectedDeviceName) on").waitForExistence(timeout: 5), "the page says the Mac is asking")
         XCTAssertEqual(cta.label, "Not now", "no Continue while the Mac asks")
         asking.terminate()
 
@@ -190,6 +219,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertTrue(failed.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 20))
         XCTAssertTrue(C.label(failed, contains: "Couldn't connect to").waitForExistence(timeout: 5), "a failure is not a refusal")
         XCTAssertTrue(C.label(failed, contains: "identity changed").exists, "the failure's reason shows\n\(failed.debugDescription)")
+        XCTAssertTrue(C.label(failed, contains: "this \(failed.expectedDeviceName) won't connect").exists)
         XCTAssertFalse(C.label(failed, contains: "didn't allow").exists)
         // A changed Mac key fails again on any link: no Try Again, only the Settings way out.
         XCTAssertFalse(failed.buttons["connect-mac.try-again"].exists, "no Try Again for a changed Mac key")
@@ -216,7 +246,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let cta = app.buttons["setup.pair-mac.cta"]
         XCTAssertTrue(cta.waitForExistence(timeout: 20), "Connect your Mac\n\(app.debugDescription)")
         XCTAssertTrue(C.label(app, contains: "Waiting for your Mac").waitForExistence(timeout: 5), "no Mac yet")
-        XCTAssertTrue(C.label(app, contains: "Allow this iPhone on").waitForExistence(timeout: 10), "the Mac asks")
+        XCTAssertTrue(C.label(app, contains: "Allow this \(app.expectedDeviceName) on").waitForExistence(timeout: 10), "the Mac asks")
         XCTAssertEqual(cta.label, "Not now")
         XCTAssertTrue(C.label(app, contains: "is ready").waitForExistence(timeout: 10), "the Mac allowed the phone")
         XCTAssertEqual(cta.label, "Continue")
@@ -233,6 +263,17 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         back.tap()
         XCTAssertTrue(app.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 10),
                       "Back must return to Connect your Mac\n\(app.debugDescription)")
+    }
+
+    /// Gone, or still in the tree but disabled (a hidden toolbar item keeps its place).
+    @MainActor
+    private func waitForDisabled(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if !element.exists || !element.isEnabled { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        return !element.exists || !element.isEnabled
     }
 
     /// The element (an intro dot) is the selected one within `timeout`.
@@ -369,10 +410,17 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                 ])
             },
             Scene(group: g, id: "notifications", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3),
+            // The finale between setup's last page and Home.
+            Scene(group: g, id: "finale", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
+                    { C.wait(C.any(app, "setup.finale"), "finale") },
+                ])
+            },
             Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
-                    { C.wait(app.tabBars.firstMatch, "Home tab bar") },
+                    { C.wait(app.shellMarker, "Chief tab bar") },
                 ])
             },
             Scene(group: g, id: "signout-confirm", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
@@ -442,6 +490,26 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         ])
     }
 
+    /// Connect your Mac's picture, the field of cells: waiting and ready, the motion sampled
+    /// through the pair demo (a Mac appears about 4 s in and allows the phone 3.5 s later; frames
+    /// are launch-relative), and at an accessibility text size.
+    @MainActor
+    func testCaptureConnectYourMacArt() {
+        let g = "C2 Connect your Mac art"
+        capture([
+            Scene(group: g, id: "art-asking", args: Self.at("pairMac", Self.approval("asking")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "art-ready", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
+                  signedIn: false, settle: 4),
+            Scene(group: g, id: "art-motion", args: ["-cmux-mobile-setup-pair"] + Self.firstRun, env: Self.mock,
+                  signedIn: false, settle: 0,
+                  frames: [("art-scan-a", 2.6), ("art-scan-b", 3.1), ("art-gap", 4.4), ("art-moment-a", 6.2),
+                           ("art-moment-b", 6.8), ("art-moment-c", 7.4), ("art-settled", 11)]),
+            Scene(group: g, id: "art-asking-ax-text", args: Self.at("pairMac", Self.approval("asking") + Self.axText),
+                  env: Self.mock, signedIn: false, settle: 4),
+        ])
+    }
+
     @MainActor
     func testCaptureNotifications() {
         let g = "D Notifications"
@@ -484,19 +552,19 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "after-subscribe-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.subscribe"), "Subscribe") },
-                    { C.wait(app.tabBars.firstMatch, "Home after the purchase") },
+                    { C.wait(app.shellMarker, "Chief after the purchase") },
                 ])
             },
             Scene(group: g, id: "after-not-now-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.free"), "Not now") },
-                    { C.wait(app.tabBars.firstMatch, "Home") },
+                    { C.wait(app.shellMarker, "Chief") },
                 ])
             },
             // Billed on the web: nothing to buy here, so setup moves on by itself.
             Scene(group: g, id: "web-billed-skips", args: Self.at("plan", Self.billingOn), env: Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "stripe"]) { $1 },
                   signedIn: false, settle: 3) { app in
-                C.wait(app.tabBars.firstMatch, "Home")
+                C.wait(app.shellMarker, "Chief")
             },
         ])
     }

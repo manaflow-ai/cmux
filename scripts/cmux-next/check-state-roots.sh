@@ -68,7 +68,6 @@ done
 root="${root:-$(git rev-parse --show-toplevel)}"
 baseline="$root/scripts/cmux-next/state-roots-baseline.tsv"
 pattern='\.cmux/(chief|mux)|["/]\.acpmux(["/]|$)|"\.cmux"|Application Support/cmux([^A-Za-z0-9_-]|$)|cmux(-next)?/(tags|builds)(["/]|$)'
-comment='[[:space:]]*(//|/\*|\*([[:space:]]|$))'
 
 # Product source files, repo-relative, sorted.
 files() {
@@ -83,57 +82,119 @@ files() {
   done | LC_ALL=C sort
 }
 
-# Matching non-comment lines of one file, as "line:text".
-matches() {
-  grep -nE "$pattern" "$root/$1" 2>/dev/null | grep -vE "^[0-9]+:$comment" || true
-}
-
-# Bash 3.2 (macOS) compatible: no associative arrays.
-rows=""
+# Validate state-roots-baseline.tsv in one awk pass (replacing per-row awk spawns in a bash loop).
+baseline_arg=""
 if [[ -f "$baseline" ]]; then
-  while IFS=$'\t' read -r path count class reason || [[ -n "${path:-}" ]]; do
-    [[ -z "$path" || "$path" == \#* ]] && continue
-    if [[ ! "$count" =~ ^[0-9]+$ ]] || [[ "$class" != keep && "$class" != move ]] || [[ -z "${reason:-}" ]]; then
-      echo "check-state-roots: bad baseline row: $path	$count	$class	${reason:-}" >&2
+  baseline_arg="$baseline"
+  awk -F'\t' '
+    /^[ \t]*$/ || /^#/ { next }
+    NF < 4 || $2 !~ /^[0-9]+$/ || ($3 != "keep" && $3 != "move") || $4 == "" {
+      print "check-state-roots: bad baseline row: " $1 "\t" $2 "\t" $3 "\t" $4
       exit 2
-    fi
-    if printf '%s' "$rows" | awk -F'\t' -v f="$path" '$1 == f { hit = 1 } END { exit !hit }'; then
-      echo "check-state-roots: duplicate baseline row: $path" >&2
+    }
+    seen[$1]++ {
+      print "check-state-roots: duplicate baseline row: " $1
       exit 2
-    fi
-    rows+="$path	$count"$'\n'
-  done < "$baseline"
+    }
+  ' "$baseline" >&2
 fi
 
 status=0
-counted=""
 # Rows above the tree's count: the push removed debt and the row still names it.
 stale_rows=""
-while IFS= read -r file; do
-  found="$(matches "$file")"
-  [[ -z "$found" ]] && continue
-  if (( list )); then
-    printf '%s\n' "$found" | awk -v f="$file" '{ print f ":" $0 }'
-    continue
+sr_awk='
+BEGIN {
+  FS = "\t"
+  re = "\\.cmux/(chief|mux)|[\"/]\\.acpmux([\"/]|$)|\"\\.cmux\"|Application Support/cmux([^A-Za-z0-9_-]|$)|cmux(-next)?/(tags|builds)([\"/]|$)"
+  cm = "^[ \t]*(//|/\\*|\\*([ \t]|$))"
+  nb = 0
+  if (baseline != "") {
+    while ((getline bline < baseline) > 0) {
+      if (bline == "" || bline ~ /^#/) continue
+      n = split(bline, bf, "\t")
+      if (n >= 2) {
+        lim[bf[1]] = bf[2] + 0
+        b_order[++nb] = bf[1]
+      }
+    }
+    close(baseline)
+  }
+}
+{
+  file = $0
+  if (file == "") next
+  full = root "/" file
+  nmatch = 0
+  lno = 0
+  while ((getline line < full) > 0) {
+    lno++
+    if (line ~ re && line !~ cm) {
+      if (list_mode) {
+        print file ":" lno ":" line
+      } else {
+        nmatch++
+        mlines[nmatch] = lno ":" line
+      }
+    }
+  }
+  close(full)
+  if (list_mode || nmatch == 0) next
+  seen[file] = 1
+  limit = (file in lim) ? lim[file] : 0
+  if (nmatch > limit) {
+    print "E\tcheck-state-roots: " file " has " nmatch " literal state root line(s), baseline " limit ":"
+    for (i = 1; i <= nmatch; i++) {
+      print "E\t  " file ":" mlines[i]
+    }
+  } else if (nmatch < limit) {
+    print "S\t  " file " has " nmatch " line(s), baseline " limit ": lower its row in scripts/cmux-next/state-roots-baseline.tsv"
+  }
+}
+END {
+  if (!list_mode) {
+    for (i = 1; i <= nb; i++) {
+      p = b_order[i]
+      if (lim[p] > 0 && !(p in seen)) {
+        print "S\t  " p " has no literal state root left: delete its row in scripts/cmux-next/state-roots-baseline.tsv"
+      }
+    }
+  }
+}
+'
+sr_candidates() {
+  local sr_hits
+  sr_hits="$(files | (cd "$root" && python3 -c '
+import sys
+needles = (b".cmux/", b".acpmux", b"\".cmux\"", b"Application Support/cmux", b"cmux/tags", b"cmux/builds", b"cmux-next/tags", b"cmux-next/builds")
+for rel in sys.stdin:
+    rel = rel.rstrip("\r\n")
+    if not rel:
+        continue
+    try:
+        with open(rel, "rb") as f:
+            raw = f.read()
+    except OSError:
+        continue
+    if any(n in raw for n in needles):
+        sys.stdout.write(rel + "\n")
+') || true)"
+  [[ -n "$sr_hits" ]] || return 0
+  printf '%s\n' "$sr_hits" | tr '\n' '\0' | (cd "$root" && xargs -0 grep -lE "$pattern" 2>/dev/null) | LC_ALL=C sort || true
+}
+if (( list )); then
+  sr_candidates | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=1 "$sr_awk"
+else
+  sr_report="$( sr_candidates | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=0 "$sr_awk" )"
+  if [[ -n "$sr_report" ]]; then
+    sr_errors="$(printf '%s\n' "$sr_report" | awk -F'\t' '$1 == "E" { print substr($0, 3) }')"
+    if [[ -n "$sr_errors" ]]; then
+      printf '%s\n' "$sr_errors" >&2
+      status=1
+    fi
+    sr_stale="$(printf '%s\n' "$sr_report" | awk -F'\t' '$1 == "S" { print substr($0, 3) }')"
+    [[ -n "$sr_stale" ]] && stale_rows+="$sr_stale"$'\n'
   fi
-  count="$(printf '%s\n' "$found" | wc -l | tr -d ' ')"
-  counted+="$file	$count"$'\n'
-  limit="$(printf '%s' "$rows" | awk -F'\t' -v f="$file" '$1 == f { print $2 }')"
-  limit="${limit:-0}"
-  if (( count > limit )); then
-    echo "check-state-roots: $file has $count literal state root line(s), baseline $limit:" >&2
-    printf '%s\n' "$found" | awk -v f="$file" '{ print "  " f ":" $0 }' >&2
-    status=1
-  elif (( count < limit )); then
-    stale_rows+="  $file has $count line(s), baseline $limit: lower its row in scripts/cmux-next/state-roots-baseline.tsv"$'\n'
-  fi
-done < <(files | tr '\n' '\0' | (cd "$root" && xargs -0 grep -lE "$pattern" 2>/dev/null) | LC_ALL=C sort)
-while (( ! list )) && IFS=$'\t' read -r path count; do
-  [[ -z "$path" ]] && continue
-  if (( count > 0 )) && ! printf '%s' "$counted" | awk -F'\t' -v f="$path" '$1 == f { hit = 1 } END { exit !hit }'; then
-    stale_rows+="  $path has no literal state root left: delete its row in scripts/cmux-next/state-roots-baseline.tsv"$'\n'
-  fi
-done < <(printf '%s\n' "$rows")
+fi
 # ---- Classic ids and paths, per matched text --------------------------------
 ids_baseline="$root/scripts/cmux-next/classic-ids-baseline.tsv"
 # The rows are the frozen TSV's plus classic-ids-baseline.d/, one file per path (RFD 0212: two pushes that add rows
@@ -190,8 +251,25 @@ ids_files() {
 }
 
 ids_found() {
-  # The awk program reads each file by its repo-relative path.
-  (cd "$root" && ids_files | tr '\n' '\0' | xargs -0 awk "$ids_awk" 2>/dev/null) | LC_ALL=C sort | uniq -c \
+  # Pre-filter on exact literal byte needles covering every branch of ids_awk so awk only opens matching files.
+  local cmux_hits
+  cmux_hits="$(cd "$root" && ids_files | python3 -c '
+import sys
+needles = (b".config/cmux", b".local/state/cmux", b"Library/Caches/cmux", b".cache/cmux", b"Library/Logs/cmux", b"/tmp/cmux", b"com.cmuxterm.app", b"\"cmux\"")
+for rel in sys.stdin:
+    rel = rel.rstrip("\r\n")
+    if not rel:
+        continue
+    try:
+        with open(rel, "rb") as f:
+            raw = f.read()
+    except OSError:
+        continue
+    if any(n in raw for n in needles):
+        sys.stdout.write(rel + "\n")
+' || true)"
+  [[ -n "$cmux_hits" ]] || return 0
+  (cd "$root" && printf '%s\n' "$cmux_hits" | tr '\n' '\0' | xargs -0 awk "$ids_awk" 2>/dev/null) | LC_ALL=C sort | uniq -c \
     | awk '{ n = $1; sub(/^ *[0-9]+ /, ""); print $0 "\t" n }'
 }
 

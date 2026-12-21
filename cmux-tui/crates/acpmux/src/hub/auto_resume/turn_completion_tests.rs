@@ -14,7 +14,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 fn fake_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = serde_json::from_value::<Config>(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake"
@@ -116,4 +116,19 @@ async fn stop_and_completion_share_one_lock_order() {
     let stopped = events.iter().position(|event| event.kind == "turn_stop_requested").unwrap();
     let finished = events.iter().position(|event| event.kind == "turn_result").unwrap();
     assert!(stopped < finished, "completion overtook Stop's durable boundary");
+}
+
+#[tokio::test]
+async fn a_recovered_stop_cannot_release_another_turn_on_a_late_answer() {
+    let hub = fake_hub();
+    let session = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    let next = TurnInfo::prompted("test", "work", "new", "prompt-new", Control::Local);
+    *session.turn.lock().unwrap() = Some(next);
+    assert!(hub.take_turn(&session, "stopped", None).is_none());
+    assert_eq!(session.turn().unwrap().prompt_id, "prompt-new");
+    assert_eq!(hub.take_turn(&session, "new", None).unwrap().turn_id, "new");
+    hub.shutdown_all().await;
 }

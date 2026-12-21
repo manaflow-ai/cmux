@@ -236,6 +236,75 @@ class AppFFIOpPinTests(unittest.TestCase):
         res_ok = self.run_checker("--check-modified")
         self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
 
+    def test_unrelated_module_and_other_arm_do_not_stale_called_op(self) -> None:
+        # Nightly runs 47244232364 and 47252613940 failed because a crate named anywhere in the
+        # dispatcher was treated as backing every op. An uncalled module must not do that.
+        self.write("cmux-tui/crates/cmux-cloud-start-core/src/moves.rs", "pub mod target_ask;\n")
+        self.write(
+            "cmux-tui/crates/cmux-cloud-start-core/src/moves/target_ask.rs",
+            'pub fn verdict() -> String { "refused".into() }\n',
+        )
+        self.commit("uncalled moves module")
+        res_mod = self.run_checker("--check-modified")
+        self.assertEqual(res_mod.returncode, 0, res_mod.stderr + res_mod.stdout)
+
+        # A later arm, and a function after the match, are not this op's implementation.
+        self.write(
+            "cmux-tui/crates/cmux-layout-reducer-ffi/src/cloud_launch.rs",
+            'use cmux_cloud_start_core::create_flow;\n'
+            'pub(crate) fn handles(operation: &[u8]) -> bool { matches!(operation, b"cloud_launch_create_params") }\n'
+            'pub(crate) fn respond(operation: &[u8], _req: &[u8]) -> Result<Vec<u8>, i32> {\n'
+            '    match operation {\n'
+            '        b"cloud_launch_create_params" => Ok(create_flow::params().into_bytes()),\n'
+            '        b"cloud_launch_other" => Ok(b"other".to_vec()),\n'
+            '        _ => Err(-2),\n'
+            '    }\n'
+            '}\n'
+            'pub fn after_the_match() -> i32 { 1 }\n',
+        )
+        self.commit("edit a different arm and a function outside the called arm")
+        res_other = self.run_checker("--check-modified")
+        self.assertEqual(res_other.returncode, 0, res_other.stderr + res_other.stdout)
+
+        # The called arm itself changing is still stale, before any repin.
+        self.write(
+            "cmux-tui/crates/cmux-layout-reducer-ffi/src/cloud_launch.rs",
+            'use cmux_cloud_start_core::create_flow;\n'
+            'pub(crate) fn handles(operation: &[u8]) -> bool { matches!(operation, b"cloud_launch_create_params") }\n'
+            'pub(crate) fn respond(operation: &[u8], _req: &[u8]) -> Result<Vec<u8>, i32> {\n'
+            '    match operation {\n'
+            '        b"cloud_launch_create_params" => Ok(create_flow::params().into_bytes()), // repin me\n'
+            '        _ => Err(-2),\n'
+            '    }\n'
+            '}\n',
+        )
+        self.commit("rewrite the called arm without repin")
+        res_arm = self.run_checker("--check-modified")
+        self.assertEqual(res_arm.returncode, 1)
+        self.assertIn("stale-in-pin op 'cloud_launch_create_params'", res_arm.stderr)
+        self.assertIn("cmux-tui/crates/cmux-layout-reducer-ffi/src/cloud_launch.rs", res_arm.stderr)
+
+    def test_grouped_self_import_still_tracks_the_called_module(self) -> None:
+        # `use path::create_flow::{self}` is how window_rules_workspaces.rs names workspaces::.
+        self.write(
+            "cmux-tui/crates/cmux-layout-reducer-ffi/src/cloud_launch.rs",
+            'use cmux_cloud_start_core::create_flow::{self};\n'
+            'pub(crate) fn respond(operation: &[u8], _req: &[u8]) -> Result<Vec<u8>, i32> {\n'
+            '    match operation {\n'
+            '        b"cloud_launch_create_params" => Ok(create_flow::params().into_bytes()),\n'
+            '        _ => Err(-2),\n'
+            '    }\n'
+            '}\n',
+        )
+        self.write(
+            "cmux-tui/crates/cmux-cloud-start-core/src/create_flow.rs",
+            'pub fn params() -> String { "v2".into() }\n',
+        )
+        self.commit("self-import of the called module, then edit it")
+        res = self.run_checker("--check-modified")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("cmux-tui/crates/cmux-cloud-start-core/src/create_flow.rs", res.stderr)
+
     def test_check_app_ffi_pin_sh_blocks_swift_only_pr_calling_unpinned_op_on_drifted_base(self) -> None:
         # Base has merged Rust Step A op without a repin yet.
         self.write(

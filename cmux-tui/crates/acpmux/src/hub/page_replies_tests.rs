@@ -55,3 +55,51 @@ fn a_page_with_an_ask_in_it_is_never_kept() {
     );
     assert!(!keepable(&[asked]));
 }
+
+#[tokio::test]
+async fn repeated_page_reads_wait_for_the_same_slot() {
+    let replies = PageReplies::default();
+    let held = replies.read_slot("same event page").await.unwrap();
+    let mut queued = std::pin::pin!(replies.read_slot("same event page"));
+    assert!(
+        std::future::poll_fn(|cx| {
+            use std::future::Future;
+            std::task::Poll::Ready(queued.as_mut().poll(cx).is_pending())
+        })
+        .await
+    );
+    drop(held);
+    assert!(queued.await.is_some());
+}
+
+#[test]
+fn sealed_historical_reply_survives_tail_growth_and_refreshes_last_seq() {
+    let replies = PageReplies::default();
+    let ask = key(&json!({"sessionId": "c", "beforeSeq": 50, "limit": 400}));
+    replies.put_sealed(
+        "c",
+        ask.clone(),
+        100,
+        7,
+        json!({"events": [1, 2], "lastSeq": 100, "pageThrough": 49}),
+    );
+    // Tail grew from 100 -> 250 with the same log stamp: cache hits and refreshes `lastSeq`.
+    assert_eq!(
+        replies.get("c", &ask, 250, 7),
+        Some(json!({"events": [1, 2], "lastSeq": 250, "pageThrough": 49}))
+    );
+    // Truncation / rollback to an older seq misses and evicts.
+    assert_eq!(replies.get("c", &ask, 99, 7), None);
+    assert_eq!(replies.len(), 0);
+
+    // Re-insert and verify a log stamp change (compaction/rewrite) invalidates even sealed pages.
+    replies.put_sealed(
+        "c",
+        ask.clone(),
+        100,
+        7,
+        json!({"events": [1, 2], "lastSeq": 100, "pageThrough": 49}),
+    );
+    assert_eq!(replies.get("c", &ask, 250, 8), None);
+    assert_eq!(replies.len(), 0);
+}

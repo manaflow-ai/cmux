@@ -1,5 +1,5 @@
 // One material per surface (design/glass-system.md, "One material per surface"). Leo, 2026-11-21: "our
-// shitty multi layer glass + web view. we need to properly do that once and for all.", and on the
+// poor multi layer glass + web view. we need to properly do that once and for all.", and on the
 // prompt rail's hover preview drawn as an opaque box: "shietttt this web thing got disconnected from its
 // glass... where is our proper glass redesign?". Every floating web surface draws exactly one material:
 // the App's host glass (data-host-glass, ui/glass/hostGlass.ts) with the page's own fill, blur, rim and
@@ -128,23 +128,53 @@ export interface Rule {
   allowed: boolean;
 }
 
+/** Quote-aware CSS comment stripper matching parseCss's quote/comment rules for sound fast-skips. */
+export function stripCssComments(css: string): string {
+  if (!css.includes("/*")) return css;
+  return css.replace(/"[^"]*(?:"|$)|'[^']*(?:'|$)|\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m[0] === "/" ? "" : m));
+}
+
+function isCssWhitespace(code: number, ch: string): boolean {
+  if (code <= 32) return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+  if (code < 127) return false;
+  return /\s/.test(ch);
+}
+
 /** Every rule of `css` with its declarations; comments read for the allowance, then dropped. */
 export function parseCss(css: string): Rule[] {
-  const text = css.replace(/design-scale:begin[\s\S]*?design-scale:end/g, (block) => block.replace(/[^\n]/g, " "));
-  const lines = css.split("\n");
+  const text = css.includes("design-scale:begin")
+    ? css.replace(/design-scale:begin[\s\S]*?design-scale:end/g, (block) => block.replace(/[^\n]/g, " "))
+    : css;
+  const hasAllow = css.includes("one-material-allow:");
+  let lines: string[] | undefined;
   const rules: Rule[] = [];
   const stack: Rule[] = [];
-  let buf = "";
+  const parts: string[] = [];
+  const len = text.length;
+  let chunkStart = 0;
   let bufStart = -1;
+  let hasNonWs = false;
   let line = 1;
   let i = 0;
   // An allow comment before a selector (or a declaration) belongs to the rule that opens next.
   let pendingAllow = false;
-  const flush = () => {
+  const takeBuf = (end: number): string => {
+    let result: string;
+    if (parts.length === 0) {
+      result = text.slice(chunkStart, end);
+    } else {
+      if (end > chunkStart) parts.push(text.slice(chunkStart, end));
+      result = parts.join("");
+      parts.length = 0;
+    }
+    chunkStart = end + 1;
+    hasNonWs = false;
+    return result;
+  };
+  const flush = (end: number) => {
     pendingAllow = false;
-    const decl = buf.trim();
+    const decl = takeBuf(end).trim();
     const at = bufStart;
-    buf = "";
     bufStart = -1;
     const rule = stack.at(-1);
     const colon = decl.indexOf(":");
@@ -159,50 +189,60 @@ export function parseCss(css: string): Rule[] {
       line: at,
     });
   };
-  while (i < text.length) {
-    const ch = text[i]!;
-    if (ch === "/" && text[i + 1] === "*") {
+  while (i < len) {
+    const code = text.charCodeAt(i);
+    if (code === 47 && text.charCodeAt(i + 1) === 42) {
+      if (i > chunkStart) parts.push(text.slice(chunkStart, i));
       const end = text.indexOf("*/", i + 2);
-      const comment = text.slice(i, end < 0 ? text.length : end + 2);
-      if (ALLOW.test(comment)) {
+      const stop = end < 0 ? len : end + 2;
+      if (hasAllow && ALLOW.test(text.slice(i, stop))) {
         // Inside a rule it allows that rule; before a selector, the rule it opens.
         if (stack.length > 0) stack.at(-1)!.allowed = true;
-        if (buf.trim() === "") pendingAllow = true;
+        if (!hasNonWs) pendingAllow = true;
       }
-      line += comment.split("\n").length - 1;
-      i += comment.length;
+      let nl = text.indexOf("\n", i + 2);
+      while (nl !== -1 && nl < stop) {
+        line++;
+        nl = text.indexOf("\n", nl + 1);
+      }
+      i = stop;
+      chunkStart = stop;
       continue;
     }
-    if (ch === '"' || ch === "'") {
-      const end = text.indexOf(ch, i + 1);
-      buf += text.slice(i, end < 0 ? text.length : end + 1);
-      i = end < 0 ? text.length : end + 1;
+    if (code === 34 || code === 39) {
+      const end = text.indexOf(code === 34 ? '"' : "'", i + 1);
+      hasNonWs = true;
+      i = end < 0 ? len : end + 1;
       continue;
     }
-    if (ch === "\n") line++;
-    else if (bufStart < 0 && !/\s/.test(ch)) bufStart = line;
-    if (ch === "{") {
-      const selector = buf.trim().replace(/\s+/g, " ");
+    if (code === 10) line++;
+    else if (bufStart < 0 && !isCssWhitespace(code, text[i]!)) bufStart = line;
+    if (code === 123) {
+      const selector = takeBuf(i).trim().replace(/\s+/g, " ");
       const start = bufStart < 0 ? line : bufStart;
-      buf = "";
       bufStart = -1;
-      const before = lines[start - 2] ?? "";
-      const own = lines[start - 1] ?? "";
+      let ruleAllowed = pendingAllow;
+      if (!ruleAllowed && hasAllow) {
+        lines ??= css.split("\n");
+        ruleAllowed = ALLOW.test(lines[start - 2] ?? "") || ALLOW.test(lines[start - 1] ?? "");
+      }
       rules.push({
         line: start,
         selector,
         context: stack.map((rule) => rule.selector),
         decls: [],
-        allowed: pendingAllow || ALLOW.test(before) || ALLOW.test(own),
+        allowed: ruleAllowed,
       });
       pendingAllow = false;
       stack.push(rules.at(-1)!);
-    } else if (ch === "}") {
-      flush();
+    } else if (code === 125) {
+      flush(i);
       stack.pop();
-    } else if (ch === ";") {
-      flush();
-    } else buf += ch;
+    } else if (code === 59) {
+      flush(i);
+    } else if (!hasNonWs && !isCssWhitespace(code, text[i]!)) {
+      hasNonWs = true;
+    }
     i++;
   }
   return rules;
@@ -233,10 +273,11 @@ export interface CssFindings {
 }
 
 /** Rules a and b for one stylesheet. */
-export function backdropRules(css: string, file: string): CssFindings {
+export function backdropRules(css: string, file: string, parsedRules?: Rule[]): CssFindings {
+  if (!parsedRules && !/backdrop-filter/i.test(stripCssComments(css))) return { errors: [], allowed: [] };
   const errors: string[] = [];
   const allowed: string[] = [];
-  for (const rule of parseCss(css)) {
+  for (const rule of parsedRules ?? parseCss(css)) {
     const filters = rule.decls.filter((decl) => BACKDROP.has(decl.prop) && !NO_FILTER.test(decl.value));
     if (filters.length === 0) continue;
     if (filters.every((decl) => painter(file, rule, decl.value))) continue;
@@ -261,9 +302,9 @@ export function backdropRules(css: string, file: string): CssFindings {
 }
 
 /** Rule d over glass.css: each HOST GLASS rule clears a drawn surface's whole material. */
-export function hostGlassRule(css: string): string[] {
+export function hostGlassRule(css: string, parsedRules?: Rule[]): string[] {
   const errors: string[] = [];
-  const drawn = parseCss(css).filter(
+  const drawn = (parsedRules ?? parseCss(css)).filter(
     (rule) => /\[data-host-glass-drawn="1"\]/.test(rule.selector) && /\[data-host-glass\]/.test(rule.selector),
   );
   if (drawn.length < 2)
@@ -310,9 +351,10 @@ export function hostGlassRule(css: string): string[] {
 const HOST_FILL_OK = /^(transparent|var\(--menu-fill, ?transparent\))$/;
 
 /** Rule d's other half: no stylesheet lays a fill of its own on the App's glass. */
-export function hostFills(css: string, file: string): string[] {
+export function hostFills(css: string, file: string, parsedRules?: Rule[]): string[] {
+  if (!parsedRules && !/--host-glass-fill/i.test(stripCssComments(css))) return [];
   const errors: string[] = [];
-  for (const rule of parseCss(css))
+  for (const rule of parsedRules ?? parseCss(css))
     for (const decl of rule.decls)
       if (decl.prop === "--host-glass-fill" && !HOST_FILL_OK.test(decl.value))
         errors.push(
@@ -384,31 +426,56 @@ export function tagClasses(tag: string): string[] {
 const HOST_MARK = /(?:^|[\s{,])["']?data-host-glass["']?\s*[=:]/;
 const PAGE_MARK = /\bdata-page-glass\s*=\s*["'{][^"'}]*\S/;
 
+const SURFACE_HINT = new RegExp(
+  `hostGlass=\\{false\\}|${FLOATING.map((name) => name.replace(/[-_]/g, "\\$&")).join("|")}`,
+);
+
+function createLineLookup(text: string): (offset: number) => number {
+  const starts: number[] = [0];
+  let nl = text.indexOf("\n");
+  while (nl !== -1) {
+    starts.push(nl + 1);
+    nl = text.indexOf("\n", nl + 1);
+  }
+  return (offset: number) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (starts[mid]! <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+}
+
 /** Rule c for one component: `line: message` for each floating surface on no decided material. */
 export function unmarkedSurfaces(text: string): { line: number; message: string }[] {
+  if (!SURFACE_HINT.test(text)) return [];
   const out: { line: number; message: string }[] = [];
+  let lineOf: ((offset: number) => number) | undefined;
+  const getLine = (offset: number) => (lineOf ??= createLineLookup(text))(offset);
   // A class list held in a const of the same file (`const popupClassName = cx("ui-popup ui-glass", ...)`).
-  const held = new Map<string, string[]>();
+  const held: { re: RegExp; list: string[] }[] = [];
   for (const match of text.matchAll(/\bconst\s+(\w+)\s*=\s*(cx\([^;]*?\)|"[^"]*"|`[^`]*`);/g))
-    held.set(
-      match[1]!,
-      [...match[2]!.matchAll(/"([^"]*)"|`([^`]*)`/g)].flatMap((m) => (m[1] ?? m[2] ?? "").split(/\s+/)),
-    );
+    held.push({
+      re: new RegExp(`[cC]lassName\\s*=\\s*\\{[^}]*\\b${match[1]!}\\b`),
+      list: [...match[2]!.matchAll(/"([^"]*)"|`([^`]*)`/g)].flatMap((m) => (m[1] ?? m[2] ?? "").split(/\s+/)),
+    });
   for (const { offset, tag } of openingTags(text)) {
     // A surface that opts out of the App's glass (ui/Popover.tsx hostGlass={false}) says why.
     if (/\bhostGlass=\{false\}/.test(tag) && !PAGE_MARK.test(tag)) {
       out.push({
-        line: text.slice(0, offset).split("\n").length,
+        line: getLine(offset),
         message: 'hostGlass={false} with no data-page-glass="<reason>": say why it keeps the page\'s glass',
       });
       continue;
     }
     const classes = tagClasses(tag);
-    for (const [name, list] of held)
-      if (new RegExp(`[cC]lassName\\s*=\\s*\\{[^}]*\\b${name}\\b`).test(tag)) classes.push(...list);
+    for (const { re, list } of held) if (re.test(tag)) classes.push(...list);
     const floating = FLOATING.filter((name) => classes.includes(name));
     if (floating.length === 0) continue;
-    const line = text.slice(0, offset).split("\n").length;
+    const line = getLine(offset);
     // ui/Popover.tsx marks its popup for the App's popover glass and wears .ui-glass itself unless
     // hostGlass={false} (handled above): a class passed to it is on a decided surface.
     if (/^<Popover\b/.test(tag)) continue;
@@ -451,52 +518,122 @@ export function checkOneMaterial(root = SRC, options: { pin?: number; pending?: 
   const errors: string[] = [];
   const allowed: string[] = [];
   const mocks = new Set<string>();
+  const cssSlots: ({ kind: "mock"; file: string } | { kind: "errors"; list: string[] })[] = [];
+  const cssAllowed: string[] = [];
+  const mockChecks = new Map<string, { stem: string; name: string; loads: RegExp; loaders: string[] }>();
+
+  // Walk once for CSS files (collecting mock CSS entries to check in a single script pass) and once for scripts.
   for (const full of walk(root, /\.css$/)) {
     const file = relative(root, full);
-    const css = readFileSync(full, "utf8");
     if (DESIGN_MOCK_CSS[file]) {
       mocks.add(file);
-      for (const loader of mockLoaders(root, file))
-        errors.push(
-          `${loader}: [mock] loads ${file}, a gallery-only design mock (DESIGN_MOCK_CSS): a live surface now draws it, so its rules take the one-material check`,
-        );
+      cssSlots.push({ kind: "mock", file });
+      const stem = file.replace(/\.css$/, "");
+      const name = stem.split("/").at(-1)!;
+      mockChecks.set(file, {
+        stem,
+        name,
+        loads: new RegExp(`(?:from\\s+|import\\s*\\(?\\s*)["'][^"']*/${name}(?:\\.css|\\.tsx?)?["']`),
+        loaders: [],
+      });
       continue;
     }
-    const found = backdropRules(css, file);
-    errors.push(...found.errors, ...hostFills(css, file));
-    allowed.push(...found.allowed);
-    if (file === GLASS_CSS) errors.push(...hostGlassRule(css));
+    const css = readFileSync(full, "utf8");
+    const stripped = stripCssComments(css);
+    const hasBackdrop = /backdrop-filter/i.test(stripped);
+    const hasHostFill = /--host-glass-fill/i.test(stripped);
+    if (!hasBackdrop && !hasHostFill && file !== GLASS_CSS) continue;
+    const parsed = parseCss(css);
+    const fileErrors: string[] = [];
+    if (hasBackdrop) {
+      const found = backdropRules(css, file, parsed);
+      fileErrors.push(...found.errors);
+      cssAllowed.push(...found.allowed);
+    }
+    if (hasHostFill) fileErrors.push(...hostFills(css, file, parsed));
+    if (file === GLASS_CSS) fileErrors.push(...hostGlassRule(css, parsed));
+    if (fileErrors.length > 0) cssSlots.push({ kind: "errors", list: fileErrors });
   }
-  // A backdrop filter a script writes into a stylesheet string (the diff viewer's header glass).
-  for (const full of walk(root, /\.tsx?$/)) {
-    const file = relative(root, full);
-    const lines = readFileSync(full, "utf8").split("\n");
-    lines.forEach((text, index) => {
-      const write = text.match(/(?:-webkit-)?backdrop-filter\s*:\s*([^;"'`]+)|backdropFilter\s*[:=]\s*([^,;}\n]+)/);
-      if (!write || /^\s*(\/\/|\*)/.test(text)) return;
-      const value = (write[1] ?? write[2] ?? "").trim().replace(/^["'`]|["'`]$/g, "");
-      if (NO_FILTER.test(value) || /^none\b/.test(value) || /^"?none"?$/.test(value)) return;
-      if (ALLOW.test(text) || ALLOW.test(lines[index - 1] ?? "") || ALLOW.test(lines[index - 2] ?? "")) {
-        allowed.push(`${file}:${index + 1}: ${text.trim()}`);
-        return;
-      }
-      errors.push(
-        `${file}:${index + 1}: [backdrop] a script writes backdrop-filter: ${value} outside the .ui-glass painter: ` +
-          "/* one-material-allow: <reason> */",
-      );
-    });
-  }
+
+  // Single script walk handles: (1) design-mock loader detection across all scripts, (2) inline backdrop-filter
+  // checks across non-skipped .ts/.tsx, and (3) unmarked floating surface checks across scoped .tsx files.
   const pending = options.pending ?? pendingFiles();
   const unclean = new Set<string>();
-  for (const full of walk(root, /\.tsx$/)) {
-    const file = relative(root, full);
-    if (!SURFACE_SCOPES.some((scope) => file.startsWith(scope)) || EXEMPT[file]) continue;
-    const found = unmarkedSurfaces(readFileSync(full, "utf8"));
-    if (found.length === 0) continue;
-    unclean.add(file);
-    if (pending[file]) continue;
-    for (const { line, message } of found) errors.push(`${file}:${line}: [surface] ${message}`);
+  const scriptErrors: string[] = [];
+  const scriptAllowed: string[] = [];
+  const surfaceErrors: string[] = [];
+  const mockCheckList = [...mockChecks.values()];
+
+  const walkAllScripts = (dir: string, inSkippedDir: boolean) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules") continue;
+        walkAllScripts(join(dir, entry.name), inSkippedDir || SKIP_DIR.has(entry.name));
+        continue;
+      }
+      if (!/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
+      const full = join(dir, entry.name);
+      const file = relative(root, full);
+      const isTsOrTsx = !inSkippedDir && /\.tsx?$/.test(entry.name) && !SKIP_FILE.test(entry.name);
+      const isSurfaceCandidate =
+        isTsOrTsx &&
+        entry.name.endsWith(".tsx") &&
+        SURFACE_SCOPES.some((scope) => file.startsWith(scope)) &&
+        !EXEMPT[file];
+      const checkMock = mockCheckList.length > 0 && !/\.(gallery|test|dom\.test)\.[cm]?[jt]sx?$/.test(file);
+      if (!isTsOrTsx && !checkMock) continue;
+
+      const raw = readFileSync(full, "utf8");
+      if (checkMock) {
+        const stemBase = file.replace(/\.[cm]?[jt]sx?$/, "");
+        for (const mc of mockCheckList) {
+          if (stemBase !== mc.stem && raw.includes(mc.name) && mc.loads.test(raw)) mc.loaders.push(file);
+        }
+      }
+      if (isTsOrTsx && (raw.includes("backdrop-filter") || raw.includes("backdropFilter"))) {
+        const lines = raw.split("\n");
+        lines.forEach((text, index) => {
+          const write = text.match(/(?:-webkit-)?backdrop-filter\s*:\s*([^;"'`]+)|backdropFilter\s*[:=]\s*([^,;}\n]+)/);
+          if (!write || /^\s*(\/\/|\*)/.test(text)) return;
+          const value = (write[1] ?? write[2] ?? "").trim().replace(/^["'`]|["'`]$/g, "");
+          if (NO_FILTER.test(value) || /^none\b/.test(value) || /^"?none"?$/.test(value)) return;
+          if (ALLOW.test(text) || ALLOW.test(lines[index - 1] ?? "") || ALLOW.test(lines[index - 2] ?? "")) {
+            scriptAllowed.push(`${file}:${index + 1}: ${text.trim()}`);
+            return;
+          }
+          scriptErrors.push(
+            `${file}:${index + 1}: [backdrop] a script writes backdrop-filter: ${value} outside the .ui-glass painter: ` +
+              "/* one-material-allow: <reason> */",
+          );
+        });
+      }
+      if (isSurfaceCandidate) {
+        const found = unmarkedSurfaces(raw);
+        if (found.length > 0) {
+          unclean.add(file);
+          if (!pending[file]) {
+            for (const { line, message } of found) surfaceErrors.push(`${file}:${line}: [surface] ${message}`);
+          }
+        }
+      }
+    }
+  };
+  walkAllScripts(root, false);
+
+  // Preserve exact original emission order (CSS files & mock loaders in walk order, then scripts, then surfaces).
+  for (const slot of cssSlots) {
+    if (slot.kind === "mock") {
+      for (const loader of mockChecks.get(slot.file)!.loaders) {
+        errors.push(
+          `${loader}: [mock] loads ${slot.file}, a gallery-only design mock (DESIGN_MOCK_CSS): a live surface now draws it, so its rules take the one-material check`,
+        );
+      }
+    } else {
+      errors.push(...slot.list);
+    }
   }
+  errors.push(...scriptErrors, ...surfaceErrors);
+  allowed.push(...cssAllowed, ...scriptAllowed);
   for (const file of Object.keys(PENDING))
     if (!unclean.has(file))
       errors.push(`check-one-material.ts PENDING: [surface] ${file} is clean or gone now: remove it`);

@@ -6,7 +6,6 @@ import CryptoKit
 public import Foundation
 import ImageIO
 public import Observation
-import UniformTypeIdentifiers
 
 /// The last good favicon of each site origin (`https://host[:port]`) per browser profile, in memory and on disk, so
 /// a browser tab never goes back to the globe once its site's icon was known (Leo 2026-11-22: "why do the favicons
@@ -22,34 +21,66 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 public final class OriginFaviconKeeper {
-    private struct Key: Hashable {
+    private nonisolated struct Key: Hashable, Sendable {
         var profile: BrowserProfileID
         var origin: String
     }
 
-    /// Counts disk reads that landed an icon.
+    /// Counts disk reads that landed an icon (a reader of every icon; a reader of one origin's observes ``landed``).
     public private(set) var revision = 0
+    /// One cell per origin whose disk read landed: a row or strip item that waits for its origin's kept icon
+    /// observes that origin only, so each read that lands at launch (one per site) re-maps the readers of that
+    /// site, not every reader that shows a kept icon. At most one entry per origin asked for (``asked``).
+    @ObservationIgnored private let landed = ObservedMap<Key, Bool>()
     @ObservationIgnored private var memory = LRUCache<Key, TabImage>(capacity: 512)
     /// Origins whose disk file was already asked for (a miss included): one read each per launch.
     @ObservationIgnored private var asked: Set<Key> = []
+    /// The disk reads still out, so a reader that cannot observe (an omnibar row) awaits the one another reader started.
+    @ObservationIgnored private var reading: [Key: Task<Void, Never>] = [:]
     /// What was last written to disk per key, so an unchanged icon is not rewritten.
     @ObservationIgnored private var written = LRUCache<Key, TabImage>(capacity: 512)
     @ObservationIgnored private let directory: URL?
     /// Runs when a disk read lands an icon (the store moves its own ``TabFaviconStore/revision``).
     @ObservationIgnored var onLoaded: @MainActor () -> Void
+    /// Writes the icons: one serial queue, the newest icon per origin once per ``persistWindow``, an
+    /// icon whose bytes are already on disk not again (``PersistedFavicons``).
+    @ObservationIgnored private let writer: CoalescingFileWriter
+    @ObservationIgnored private let persisted: PersistedFavicons
+
+    /// How long a kept icon waits for a newer one of its origin before it is written. Two tabs of
+    /// one site with different icons (GitHub's PR pages: open, merged, checks running) each keep
+    /// theirs at every read, so the origin's icon flips at render rate; each flip was a detached
+    /// task encoding a PNG and writing it atomically, and on a Mac at 100% CPU (cmux#74402) a
+    /// dozen of them held the cooperative pool's threads in `rename` and `mkdir`. Now a flip
+    /// costs a dictionary update, and the disk sees the origin's newest icon once a window.
+    public nonisolated static let persistWindow: TimeInterval = 5
 
     /// - Parameters:
     ///   - directory: where icons persist (one folder per profile); nil keeps them in memory only.
+    ///   - persistWindow: how long a kept icon waits for a newer one before it is written (tests: short).
     ///   - onLoaded: called after a disk read landed an icon.
-    public init(directory: URL?, onLoaded: @escaping @MainActor () -> Void = {}) {
+    public init(directory: URL?, persistWindow: TimeInterval = OriginFaviconKeeper.persistWindow,
+                onLoaded: @escaping @MainActor () -> Void = {}) {
         self.directory = directory
         self.onLoaded = onLoaded
+        let persisted = PersistedFavicons()
+        self.persisted = persisted
+        // A write that failed is tried again by the next keep of those bytes.
+        writer = CoalescingFileWriter(window: persistWindow) { url, error in
+            if !(error is PersistedFavicons.Unchanged) { persisted.forget(url) }
+        }
     }
+
+    /// Icon files written so far (tests, measurement).
+    var diskWrites: Int { writer.diskWrites }
+
+    /// Returns once every icon kept before this call is on disk (tests).
+    func settled() async { await writer.settled() }
 
     /// The icon `origin` last had for `profile`, or nil. A miss asks the disk once (off the main thread).
     public func kept(origin: String, profile: BrowserProfileID) -> TabImage? {
-        _ = revision
         let key = Key(profile: profile, origin: origin)
+        _ = landed[key]
         if let image = memory.peek(key) { return image }
         loadFromDisk(key)
         return nil
@@ -64,17 +95,28 @@ public final class OriginFaviconKeeper {
         guard persist, written.peek(key) !== image, let file = file(for: key) else { return }
         written.set(image, for: key)
         let cgImage = image.cgImage
-        Task.detached(priority: .utility) { Self.write(cgImage, to: file) }
+        let persisted = persisted
+        // Encoded on the writer's queue, and only the newest icon of the window.
+        writer.save(to: file) { try persisted.png(of: cgImage, for: file) }
+    }
+
+    /// The disk read of `origin`'s kept icon for `profile` while it is out, nil when none is: a reader whose first
+    /// read started it (or found another reader's in flight) awaits it and reads ``kept(origin:profile:)`` again.
+    public func pendingRead(origin: String, profile: BrowserProfileID) -> Task<Void, Never>? {
+        reading[Key(profile: profile, origin: origin)]
     }
 
     private func loadFromDisk(_ key: Key) {
         guard let file = file(for: key), asked.insert(key).inserted else { return }
-        Task { [weak self] in
+        // task-owner: this keeper; ends when the one file read lands.
+        reading[key] = Task { [weak self] in
             let loaded = await Task.detached(priority: .utility) { Self.read(file) }.value
+            self?.reading[key] = nil
             guard let self, let loaded, self.memory.peek(key) == nil else { return }
             let image = TabImage(loaded)
             self.memory.set(image, for: key)
             self.written.set(image, for: key)
+            self.landed[key] = true
             self.revision += 1
             self.onLoaded()
         }
@@ -88,16 +130,6 @@ public final class OriginFaviconKeeper {
         let name = SHA256.hash(data: Data(origin.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appending(path: profile.rawValue.uuidString, directoryHint: .isDirectory)
             .appending(path: name + ".png", directoryHint: .notDirectory)
-    }
-
-    private nonisolated static func write(_ image: CGImage, to file: URL) {
-        guard (try? FileManager.checked.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
-              let data = CFDataCreateMutable(nil, 0),
-              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
-        else { return }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return }
-        try? (data as Data).blockingWrite(to: file, options: .atomic)
     }
 
     private nonisolated static func read(_ file: URL) -> CGImage? {

@@ -27,6 +27,8 @@ public struct TabHistoryDemoRoot: View {
     private static var seededStyle = false
     @State private var fixture: TabHistoryDemoFixture
     @State private var showingOverview = false
+    /// `shell.toolbarPlacement`, live as in a workspace: the dock under Back or on the bottom edge.
+    @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacement = CmuxMobilePreferences.defaultToolbarPlacement
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         func value(_ flag: String) -> String? {
@@ -38,10 +40,19 @@ public struct TabHistoryDemoRoot: View {
             let style = TabsKitHistoryStyle.named(value("-cmux-mobile-tab-history"))
             UserDefaults.standard.set(style.rawValue, forKey: TabsKitHistoryStyle.defaultsKey)
         }
-        _fixture = State(initialValue: TabHistoryDemoFixture(
-            steps: Int(value("-cmux-mobile-tab-history-steps") ?? "") ?? 0,
-            back: Int(value("-cmux-mobile-tab-history-back") ?? "") ?? 0,
-            then: value("-cmux-mobile-tab-history-then") ?? ""))
+        // Once per launch (`DemoFixtures`): a fixture per build was a web view per build.
+        _fixture = State(initialValue: DemoFixtures.once {
+            TabHistoryDemoFixture(
+                steps: Int(value("-cmux-mobile-tab-history-steps") ?? "") ?? 0,
+                back: Int(value("-cmux-mobile-tab-history-back") ?? "") ?? 0,
+                then: value("-cmux-mobile-tab-history-then") ?? "")
+        })
+    }
+
+    private var theme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.controlsEdge = WorkspaceToolbarPlacement.named(toolbarPlacement).controlsEdge
+        return theme
     }
 
     public var body: some View {
@@ -50,7 +61,7 @@ public struct TabHistoryDemoRoot: View {
                 left
             } else {
                 TabsView(source: fixture.source, isShowingOverview: $showingOverview)
-                    .tabsKitTheme(.mobile)
+                    .tabsKitTheme(theme)
                     .tint(CmuxMobileTheme.standard.colors.label.color)
             }
         }
@@ -109,12 +120,8 @@ final class TabHistoryDemoFixture {
         self.then = then
         self.steps = min(max(0, steps), Self.pages.count - 1)
         self.back = max(0, back)
-        let suite = "tab-history-demo"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        let native = NativeBrowserTabs(defaults: defaults)
+        let native = NativeBrowserTabs.unsaved()
         native.preference = { .phone }
-        native.seedWindow = .zero
         let url = URL(string: Self.pages[0])
         let tab = WorkspaceTab(id: tabID, kind: .browser, title: "Terminal emulator", url: url)
         let workspace = Workspace(id: "history-workspace", macID: "demo", title: "Agent research",

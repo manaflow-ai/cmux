@@ -116,7 +116,7 @@ class PickPython(unittest.TestCase):
         self.assert_ran(self.run_script(self.root / "path-bin"), "path-3.12")
 
     def test_a_python_newer_than_any_listed_name(self):
-        # Leo 2026-11-23: "we need to not have old pythons and bullshit like that anywhere": a host with only a
+        # Leo 2026-11-23: "we need to not have old pythons and nonsense like that anywhere": a host with only a
         # newer Python than the pick ever listed (uv's python3.15) must still build.
         self.plant("/opt/homebrew/bin/python3.15", "brew-3.15")
         self.assert_ran(self.run_script(), "brew-3.15")
@@ -136,7 +136,18 @@ class PickPython(unittest.TestCase):
         # plugin failure (bb23166636a: a codegen error read as "needs Python 3.10+").
         arguments = re.search(r"arguments: \[(.*?)\]", PLUGIN.read_text(), re.S)
         self.assertIsNotNone(arguments, f"no prebuild `arguments: [...]` in {PLUGIN}")
-        self.assertEqual(re.findall(r"(\w+)\.path\(", arguments.group(1)), ["pick", "script", "out"])
+        self.assertEqual(re.findall(r"(\w+)\.path\(", arguments.group(1)), ["pick", "script", "out", "stamp"])
+
+    def test_optional_stamp_arg_is_forwarded(self):
+        self.plant("/opt/homebrew/bin/python3.13", "brew-3.13")
+        stamp = self.root / "prebuild.stamp"
+        argv = ["/bin/sh", "-c", rooted(self.script, self.root), "sh",
+                str(self.generator), str(self.out), str(stamp)]
+        result = subprocess.run(argv, env={"PATH": str(self.empty_bin)}, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.record.read_text().split("\n")[:-1],
+                         ["brew-3.13", "-I", "-B", str(self.generator), "--out", str(self.out), "--stamp", str(stamp)])
 
     def test_no_python_fails_naming_the_fix(self):
         self.plant("/usr/local/bin/python3", "brew-3.9", supported=False)

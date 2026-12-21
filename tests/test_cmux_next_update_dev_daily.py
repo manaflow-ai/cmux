@@ -24,12 +24,15 @@ starts it, and lsappinfo answers which app is in front.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -82,7 +85,15 @@ elif name == "plutil":
             except (KeyError, IndexError, ValueError): sys.exit(1)
         print(len(value) if isinstance(value, (list, dict)) else value)
 elif name == "codesign":
-    pass
+    # The stand-in bundle's signer, unless a test says otherwise.
+    requirement = next((arg[3:] for arg in args if arg.startswith("-R=")), None)
+    if requirement is not None:
+        with open(state / "requirement.log", "a") as log:
+            log.write(requirement + "\n")
+        signed_team = (state / "signed-team").read_text().strip() if (state / "signed-team").exists() else "7WLXT3NR37"
+        signed_id = (state / "signed-identifier").read_text().strip() if (state / "signed-identifier").exists() else "com.cmuxterm.app.debug.next"
+        if signed_team not in requirement or signed_id not in requirement:
+            sys.exit(1)
 elif name == "osascript":
     script = " ".join(args)
     if "exists process" in script:
@@ -113,27 +124,45 @@ def release(updated_at: str) -> str:
         asset("cmux-NEXT-DEV.zip.sha256", updated_at), asset("cmux-NEXT-DEV.zip", updated_at)]})
 
 
+_ACTIVE_TEST = threading.local()
+_SHARED_BIN: Path | None = None
+_PRECLONED_HOMES: dict[str, Path] = {}
+
+
+def _make_stand_in_bin(bin_dir: Path) -> Path:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    tool = bin_dir / "stand-in"
+    tool.write_text(STAND_IN)
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    for name in ("curl", "shasum", "ditto", "plutil", "codesign", "osascript", "lsappinfo", "open"):
+        (bin_dir / name).symlink_to(tool)
+    return bin_dir
+
+
 class Mac:
     """A scratch home with the stand-ins on PATH and an installed build N."""
 
     def __init__(self, scratch: str, *, running: bool | str, installed: bool = True, front: bool = False) -> None:
         self.root = Path(scratch)
         self.state = self.root / "state"
-        self.bin = self.root / "bin"
-        self.home = self.root / "home"
-        for folder in (self.state, self.bin, self.home / "Applications"):
-            folder.mkdir(parents=True)
-        tool = self.bin / "stand-in"
-        tool.write_text(STAND_IN)
-        tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
-        for name in ("curl", "shasum", "ditto", "plutil", "codesign", "osascript", "lsappinfo", "open"):
-            (self.bin / name).symlink_to(tool)
+        self.state.mkdir(parents=True, exist_ok=True)
+        if _SHARED_BIN is not None:
+            self.bin = _SHARED_BIN
+        else:
+            self.bin = _make_stand_in_bin(self.root / "bin")
         # The front app: cmux NEXT DEV itself, or another app's terminal.
         (self.state / "front").write_text("com.cmuxterm.app.debug.next" if front else "com.apple.Terminal")
         state = running if isinstance(running, str) else "true" if running else "false"
         (self.state / "running").write_text(state)
-        self.app = self.home / "Applications" / APP
         self.publish("2026-10-11T17:25:52Z", "aaaa  cmux-NEXT-DEV.zip\n")
+        pre_home = _PRECLONED_HOMES.get(getattr(_ACTIVE_TEST, "name", ""))
+        if installed and pre_home is not None:
+            self.home = pre_home
+            self.app = self.home / "Applications" / APP
+            return
+        self.home = self.root / "home"
+        (self.home / "Applications").mkdir(parents=True, exist_ok=True)
+        self.app = self.home / "Applications" / APP
         if not installed:
             return
         # Build N, installed by the script.
@@ -268,16 +297,93 @@ def test_a_first_install_quits_nothing_and_opens_the_app() -> None:
             assert "Opened" in result.stdout, result.stdout
 
 
+def test_the_requirement_pins_the_cmux_developer_id() -> None:
+    with tempfile.TemporaryDirectory(prefix="dev-daily-") as scratch:
+        mac = Mac(scratch, running=True)
+        mac.publish("2026-10-11T19:02:10Z", "bbbb  cmux-NEXT-DEV.zip\n")
+        assert mac.update().returncode == 0
+        requirement = (mac.state / "requirement.log").read_text()
+        # Anchored at Apple, signed by cmux's team, as cmux NEXT DEV's identifier.
+        assert "anchor apple generic" in requirement
+        assert "7WLXT3NR37" in requirement
+        assert "com.cmuxterm.app.debug.next" in requirement
+
+
+def test_a_bundle_from_another_team_is_not_installed() -> None:
+    with tempfile.TemporaryDirectory(prefix="dev-daily-") as scratch:
+        mac = Mac(scratch, running=True)
+        before = mac.installed()
+        (mac.state / "signed-team").write_text("OTHERTEAM")
+        mac.publish("2026-10-11T19:02:10Z", "bbbb  cmux-NEXT-DEV.zip\n")
+        result = mac.update()
+        assert result.returncode != 0, result.stdout
+        assert "Developer ID" in result.stderr, result.stderr
+        # The bad build was refused before the running app was quit or replaced.
+        assert mac.installed() == before, (before, mac.installed())
+        assert not [c for c in mac.calls() if c[:3] == ["cmux", "app", "quit-keep-sessions"]], mac.calls()
+        assert mac.running()
+
+
+def test_the_signer_team_cannot_be_overridden_by_environment() -> None:
+    with tempfile.TemporaryDirectory(prefix="dev-daily-") as scratch:
+        mac = Mac(scratch, running=True)
+        (mac.state / "signed-team").write_text("OTHERTEAM")
+        mac.publish("2026-10-11T19:02:10Z", "bbbb  cmux-NEXT-DEV.zip\n")
+        result = mac.update(env={"CMUX_NEXT_DEV_TEAM": "OTHERTEAM"})
+        assert result.returncode != 0, result.stdout
+        assert "Developer ID" in result.stderr, result.stderr
+        assert mac.running()
+
+
+def _run_named_test(item: tuple[str, object]) -> tuple[str, str | None]:
+    name, test = item
+    _ACTIVE_TEST.name = name
+    try:
+        test()
+        return name, None
+    except AssertionError as error:
+        return name, str(error)
+    finally:
+        _ACTIVE_TEST.name = ""
+
+
 def main() -> int:
-    failures = 0
-    for name, test in sorted(globals().items()):
-        if name.startswith("test_") and callable(test):
+    tests = [(name, test) for name, test in sorted(globals().items()) if name.startswith("test_") and callable(test)]
+    global _SHARED_BIN, _PRECLONED_HOMES
+    with tempfile.TemporaryDirectory(prefix="dev-daily-shared-") as shared_dir:
+        shared = Path(shared_dir)
+        # Pre-create shared read-only stand-in bin and pre-cloned installed homes on the main thread
+        # before starting ThreadPoolExecutor so worker threads never write executable files (ETXTBSY-safe).
+        _SHARED_BIN = _make_stand_in_bin(shared / "bin")
+        template_root = shared / "template"
+        template_mac = Mac(str(template_root), running=False, installed=True)
+        precloned: dict[str, Path] = {}
+        for name, _ in tests:
+            dst_home = shared / "homes" / name
+            shutil.copytree(template_mac.home, dst_home, symlinks=True)
+            precloned[name] = dst_home
+        _PRECLONED_HOMES = precloned
+        try:
             try:
-                test()
-                print(f"ok   {name}")
-            except AssertionError as error:
-                failures += 1
-                print(f"FAIL {name}: {error}")
+                cpus = len(os.sched_getaffinity(0))
+            except (AttributeError, OSError):
+                cpus = os.cpu_count() or 1
+            workers = min(cpus, len(tests), 8)
+            if workers >= 2:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                    outcomes = list(pool.map(_run_named_test, tests))
+            else:
+                outcomes = [_run_named_test(item) for item in tests]
+        finally:
+            _PRECLONED_HOMES = {}
+            _SHARED_BIN = None
+    failures = 0
+    for name, error in outcomes:
+        if error is None:
+            print(f"ok   {name}")
+        else:
+            failures += 1
+            print(f"FAIL {name}: {error}")
     return 1 if failures else 0
 
 

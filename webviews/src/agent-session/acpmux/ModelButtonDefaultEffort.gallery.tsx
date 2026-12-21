@@ -5,12 +5,14 @@ import type { Play } from "../../gallery/play";
 import { ComposerPickers } from "./ComposerPickers";
 import { UpdateOfferContext, type UpdateOffer } from "./harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "./model";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "./modelCatalogData";
+import { buildPickerCatalog } from "./modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "./bundledModelCatalog";
 
 // Leo 2026-10-22 on a claude-sr2 chat: "this should just show the effort too right? and then the
 // effort tells you what you're already currrently on?" The chat ran the agent's default effort on
-// a Claude Code profile the model catalog does not map; its model button names the model's own
-// level (Medium) and the inline effort control checks it.
+// a Claude Code profile the model catalog does not map; its effort chip names the model's own level
+// (Medium) and the inline effort control checks it. The level is its own chip after the model since
+// Aziz, 2026-12-15 (match the iPhone composer's model and effort pickers).
 
 /// `alias`: the chat asked for Claude Code's `opus` alias, which acpmux names "Opus" until Claude
 /// Code's list answers; its model option reports the release it runs (Leo 2026-11-02, over a chip
@@ -18,7 +20,7 @@ import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "./modelCatalogData";
 type Props = { effort: string; update?: boolean; alias?: boolean };
 
 // An agent CLI update on offer: the button once drew a dot between the model and its effort
-// ("Opus 5.5 • Medium"; Leo 2026-10-22: "BRO WTF NO WE FUCKING HATE THE DOT").
+// ("Opus 5.5 • Medium"; Leo 2026-10-22: "Bro no we hate the dot").
 const UPDATE: UpdateOffer = {
   harness: "claude-sr2",
   agent: "Claude Code",
@@ -160,7 +162,7 @@ export default componentEntry<Props>({
     ]),
   variants: {
     "profile-default": {
-      note: "A claude-sr2 chat on the agent's default effort: the button reads Opus 5.5 and the model's own level, Medium.",
+      note: "A claude-sr2 chat on the agent's default effort: the button reads Opus 5.5 and its effort chip the model's own level, Medium.",
       props: { effort: "default" },
     },
     "profile-default-effort-menu": {
@@ -169,7 +171,7 @@ export default componentEntry<Props>({
       play: openEffort,
     },
     "profile-update-pending": {
-      note: "With a Claude Code update on offer the button still reads Opus 5.5 Medium: no dot, bullet or middot between them.",
+      note: "With a Claude Code update on offer the chips still read Opus 5.5 and Medium: no dot, bullet or middot between them.",
       props: { effort: "default", update: true },
     },
     "profile-alias-opus": {

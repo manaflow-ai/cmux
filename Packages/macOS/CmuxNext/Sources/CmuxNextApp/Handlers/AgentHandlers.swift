@@ -28,12 +28,12 @@ import Observation
 /// Launch Claude/Codex Teams run `AgentTeamsLaunch`. Computer Use
 /// focus/stop are typed-unavailable.
 enum AgentHandlers {
-    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the agent chat page's, and the native
-    /// tab, pane, workspace row and sidebar item menus) leave it out while Debug Settings' UI pointer inspector
-    /// (`AgentPaneTunables.pointerInspector`, on by default) is turned off (InspectElementScopeTests).
+    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the chat page's; native tab, pane, workspace
+    /// row, sidebar item) offer it only with Settings > Developer's `developerTools.pointAtElement` on (off by default,
+    /// Leo 2026-12-10) and Debug Settings' UI pointer inspector on (PointerInspectorMenuGateTests). Palette, keys, CLI keep it.
     static func gatePointerInspectorMenuRows(in registry: ActionRegistry) {
         ActionTargetVisibility.hide("agentPane.togglePointerInspector", in: registry) { _ in
-            !AgentPaneTunables.pointerInspector.value
+            !AgentPaneTunables.pointerInspector.value || !DesignSettings.shared.pointAtElementInMenus
         }
     }
 
@@ -43,17 +43,17 @@ enum AgentHandlers {
         registry.bind("agentPaneZoomOut", run: { invocation in try setAgentPaneZoom("agentPaneZoomOut", by: -AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomReset", run: { invocation in try resetAgentPaneZoom(context, invocation: invocation) })
         registry.bindEffect("agentPaneReload", effect: { focusedAgentView("agentPaneReload", context, $0)?.reloadForPerson(); return .done })
-        // The Chief chat follows the same setting (HomeNativeTranscriptView.followZoom): no view to look up.
+        // Chief has its own zoom setting. ACP agent chat panes keep `agentPane.zoom`.
         registry.bindEffect("home.zoomIn", requires: nil, effect: { _ in
-            try stepAgentPaneZoom(by: AgentPaneZoomSetting.step, context: context)
+            try stepChiefZoom(by: ChiefZoomSetting.step, context: context)
             return .done
         })
         registry.bindEffect("home.zoomOut", requires: nil, effect: { _ in
-            try stepAgentPaneZoom(by: -AgentPaneZoomSetting.step, context: context)
+            try stepChiefZoom(by: -ChiefZoomSetting.step, context: context)
             return .done
         })
         registry.bindEffect("home.zoomReset", requires: nil, effect: { _ in
-            try resetAgentPaneZoom(context)
+            try resetChiefZoom(context)
             return .done
         })
         registry.bindEffect("palette.forkAgentConversationTo", requires: nil, effect: { invocation in
@@ -71,6 +71,18 @@ enum AgentHandlers {
                 try fork(destination, offerDestinations: id == "palette.forkAgentConversation", invocation: invocation, context: context)
                 return .done
             })
+        }
+        // The tab context menu is shared by terminals, agent chats and browser tabs. Keep the
+        // fork rows on the shared catalog so both terminal and chat tabs get the same destinations,
+        // while leaving ordinary tabs' menus unchanged.
+        for (id, _) in forkActions {
+            ActionTargetVisibility.hide(id, in: registry) { invocation in
+                guard let (pane, tabID) = context.tab(invocation), let tab = pane.tab(tabID) else { return true }
+                if context.services.agentTabs.existingView(tab.id) != nil {
+                    return context.services.agentTabs.isNewTabPage(tab.id)
+                }
+                return tab.kind != .pty || tab.agent == nil
+            }
         }
         registry.bind("agentActivity.open", run: { _ in context.services.agentActivityPage.open() })
         context.services.pages.register(context.services.macScreenTabs)
@@ -168,10 +180,10 @@ enum AgentHandlers {
             _ = registry.perform("palette.newAgentChat", invocation: invocation)
             return .done
         })
-        registry.bindEffect("palette.newCloudChat", effect: { invocation in  // New Agent Chat's tab; its seed picks Cloud, carrying a page's `handoff` token
-            let handoff = invocation["handoff"]?.stringValue; if invocation.target == nil, invocation.allowsViewChange, openChatWorkspace(invocation, context: context, seed: .picksCloud(after: context.scope(invocation).pane?.agentSeedFromSelectedTab(), handoff: handoff), cloud: true) { return .done } // a person's own: a workspace of its own (cmux#45947)
-            withAgentPane(invocation, context: context, seed: .picksCloud(handoff: handoff)) { $0.openAgentTab(seed: .picksCloud(after: $0.agentSeedFromSelectedTab(), handoff: handoff)) }
-            return .done })
+        registry.bindEffect("palette.newCloudChat", effect: { invocation in
+            openLocalChat(invocation, context: context)
+            return .done
+        })
         registry.bindAgentPaneSessionInfo { invocation in
             focusedAgentView(.toggleSessionInfo, context, invocation)?.toggleSessionInfo()
         }
@@ -340,6 +352,7 @@ enum AgentHandlers {
     }
 
     private static let agentPaneZoomPath = AgentPaneZoomSetting.configPath
+    private static let chiefZoomPath = ChiefZoomSetting.configPath
 
     private static func focusedAgentView(_ id: ActionID, _ context: AppActionContext, _ invocation: ActionInvocation) -> AgentPaneView? {
         chatView(context, invocation) ?? context.registry.refuse(.noChat, id)
@@ -369,6 +382,16 @@ enum AgentHandlers {
         view.zoom = AgentPaneZoomSetting.fallback
     }
 
+    private static func stepChiefZoom(by delta: Double, context: AppActionContext) throws -> Double {
+        try AppearanceHandlers.requireUnmanaged(chiefZoomPath, context)
+        let current = context.services.settings.map { $0.snapshot.chiefZoom } ?? Double(context.design.chiefZoom)
+        let next = min(max(current + delta, ChiefZoomSetting.range.lowerBound), ChiefZoomSetting.range.upperBound)
+        context.design.chiefZoom = CGFloat(next)
+        context.writeSetting("set Chief zoom", chiefZoomPath, .number(next), reloadOnFailure: true)
+        SurfaceZoomIndicator.show(percent: Int((next * 100).rounded()), in: context.services.windows.active?.window)
+        return next
+    }
+
     /// Steps `agentPane.zoom` by `delta` (clamped), live and in cmux.json, and shows the percent: the new zoom.
     @discardableResult
     private static func stepAgentPaneZoom(by delta: Double, context: AppActionContext) throws -> Double {
@@ -387,6 +410,13 @@ enum AgentHandlers {
         try AppearanceHandlers.requireUnmanaged(agentPaneZoomPath, context)
         context.design.agentPaneZoom = CGFloat(AgentPaneZoomSetting.fallback)
         context.writeSetting("reset agent chat zoom", agentPaneZoomPath, nil, reloadOnFailure: true)
+        SurfaceZoomIndicator.show(percent: 100, in: context.services.windows.active?.window)
+    }
+
+    private static func resetChiefZoom(_ context: AppActionContext) throws {
+        try AppearanceHandlers.requireUnmanaged(chiefZoomPath, context)
+        context.design.chiefZoom = CGFloat(ChiefZoomSetting.fallback)
+        context.writeSetting("reset Chief zoom", chiefZoomPath, nil, reloadOnFailure: true)
         SurfaceZoomIndicator.show(percent: 100, in: context.services.windows.active?.window)
     }
 
@@ -438,6 +468,14 @@ enum AgentHandlers {
         .route(agent: status?.agent, session: status?.harnessSessionID)
     }
 
+    /// Resolves a terminal's current agent from the daemon roster as well as the tab mirror.
+    /// A forked terminal can receive its hook report before the tab's cached `agent` field is
+    /// patched, especially when the fork itself was created in a fresh split. The roster is keyed
+    /// by the terminal resource and therefore keeps nested forks discoverable too.
+    static func terminalFork(_ tab: TabModel, daemon: DaemonStore) -> TerminalAgentFork {
+        terminalFork(daemon.agents.status(for: tab) ?? tab.agent)
+    }
+
     private static func fork(_ destination: AgentForkDestination, offerDestinations: Bool, invocation: ActionInvocation, context: AppActionContext) throws {
         guard let (pane, id) = context.scope(invocation).tab, let tab = pane.tab(id) else {
             throw ActionFailure(message: MiscHandlerStrings.noForkTarget)
@@ -451,7 +489,7 @@ enum AgentHandlers {
         }
         guard tab.kind == .pty else { throw ActionFailure(message: MiscHandlerStrings.noForkTarget) }
         // The terminal's agent forks by its own CLI, or through acpmux when its CLI has none (Muse).
-        let route = terminalFork(tab.agent)
+        let route = terminalFork(tab, daemon: pane.daemon.store)
         let environment: AcpmuxEnvironment?
         switch route {
         case .noSession: throw ActionFailure(message: MiscHandlerStrings.noAgentSession)
@@ -463,10 +501,10 @@ enum AgentHandlers {
         }
         let connection = try context.requireConnection()
         let handle = pane.pane.handle
-        let options = SpawnOptions(cwd: tab.cwd, workspace: context.services.workspaceKey(of: pane.pane))
-        let cwd = tab.cwd
-        // A new row is as tall as the agent's row (New Row's G3 rule).
         let rowHeight = pane.workspace?.layoutModel.newRowHeight(below: pane.layoutPaneID) ?? 1000
+        let targetSize = paneForkTerminalSize(pane, destination: TerminalForkPlacement(destination), rowHeight: rowHeight)
+        let options = SpawnOptions(cwd: tab.cwd, size: targetSize, workspace: context.services.workspaceKey(of: pane.pane))
+        let cwd = tab.cwd
         let logger = context.daemon.logger
         let refusals = context.services.refusalHUD, windows = context.services.windows
         let repair = context.services.emptyWorkspaces
@@ -487,21 +525,23 @@ enum AgentHandlers {
                 }
                 let surface: SurfaceID?
                 var workspace: WorkspaceKey?
+                let store = pane.daemon.store
                 switch TerminalForkPlacement(destination) {
                 case let .split(down, swap):
-                    surface = try await connection.split(handle, direction: down ? .down : .right, options: options).surface
+                    let target = try await store.daemonTarget(handle)
+                    surface = try await connection.split(target, direction: down ? .down : .right, options: options).surface
                     // A split always opens right/below; swap to put the fork first.
-                    if swap { try await connection.swapPane(handle, with: .direction(down ? .down : .right)) }
+                    if swap { try await connection.swapPane(target, with: .direction(down ? .down : .right)) }
                 case let .column(left):
-                    surface = try await connection.newColumn(beside: handle, left: left, options: options).surface
+                    surface = try await connection.newColumn(beside: try await store.daemonTarget(handle), left: left, options: options).surface
                 case .row:
-                    surface = try await RowCommands(connection).newRow(below: handle, height: rowHeight, options: options).surface
+                    surface = try await RowCommands(connection).newRow(below: try await store.daemonTarget(handle), height: rowHeight, options: options).surface
                 case .tab:
-                    surface = try await connection.newTab(in: handle, options: options).surface
+                    surface = try await connection.newTab(in: try await store.daemonTarget(handle), options: options).surface
                 case .workspace:
                     workspace = key
                     surface = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: repair) { created in
-                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, on: connection).surface
+                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, size: options.size, on: connection).surface
                     }
                 }
                 if let surface { try await connection.send(surface, text: line) }
@@ -547,6 +587,10 @@ enum AgentHandlers {
         }
         // Open as Text applies on the file's machine, including Cloud Markdown.
         let asText = invocation["asText"]?.boolValue ?? (invocation["asText"]?.stringValue == "true")
+        // `cmux open` run from an agent chat: a quote or annotation from the file's viewer goes back to that chat, also off screen.
+        if target == .tab, let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session), let url = AgentPaneFileOpen.resolve(path) {
+            context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
+        }
         // A pane no window shows (an agent's workspace off screen): a tab there, the view unchanged (user, 2026-11-18).
         if !paneless, target == .tab, let parked = context.parkedPane(invocation) {
             if let reason = context.services.viewers.openFile(URL(fileURLWithPath: path), parkedIn: parked, userChose: invocation.origin == .user,
@@ -574,10 +618,6 @@ enum AgentHandlers {
                 throw ActionFailure(message: MiscHandlerStrings.pathNotAbsolute(path))
             }
             guard let url = AgentPaneFileOpen.resolve(path) else { throw ActionFailure(message: MiscHandlerStrings.fileNotFound(path)) }
-            // `cmux open` run from an agent chat: a quote from the file's viewer goes back to that chat.
-            if let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session) {
-                context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
-            }
             if let reason = context.services.viewers.openFile(url, on: nil, from: pane, userChose: invocation.origin == .user, asText: asText) { throw ActionFailure(message: reason) }
             return
         }

@@ -4,9 +4,21 @@
 
 /// A local path a link points at: absolute (`/Users/…/README.md`), from home (`~/…`), a `file://`
 /// URL, or relative (`./notes.md`, `docs/a.md`), which the host resolves from the session's folder.
+const FILE_URL_RE = /^file:\/\//i;
+const SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+const COMPILER_CODE_PATH_RE = /^\.?[\w@+-]+\/(?:[\w.@+-]+\/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,12}:\d+(?::\d+)?$/;
+const ABSOLUTE_CODE_PATH_RE = /^(?:~|\.{1,2})?\/[^\t\n`'"<>|*?$;&(){}[\]]+$/;
+const RELATIVE_CODE_PATH_RE = /^\.?[\w@+-]+\/(?:[\w.@+-]+\/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,12}$/;
+const FILE_EXT_RE = /\.[A-Za-z0-9]{1,12}$/;
+const TRAILING_LINK_PUNCT_RE = /[.,;:!?*_]+$/;
+const HTTP_HOST_RE = /^https?:\/\/[^/?#]*[A-Za-z0-9]/;
+const LINE_SUFFIX_RE = /:(\d+)(?::\d+)?$/;
+const STRIP_LINE_RE = /:\d+(?::\d+)?$/;
+const TEMPLATE_PATH_RE = /\$\{|\{\{|[<>*]/;
+
 export function linkPath(href: string): string | undefined {
   if (isTemplatePath(safeDecode(href))) return undefined;
-  if (/^file:\/\//i.test(href)) {
+  if (href.length >= 7 && FILE_URL_RE.test(href)) {
     try {
       const url = new URL(href);
       if (url.host && url.host !== "localhost") return undefined;
@@ -15,9 +27,15 @@ export function linkPath(href: string): string | undefined {
       return undefined;
     }
   }
-  if (href.startsWith("//") || href.startsWith("#") || href.startsWith("?") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(href))
-    return undefined;
-  const path = stripLine(safeDecode(href.split(/[?#]/)[0]!));
+  const c0 = href.charCodeAt(0);
+  if (href.startsWith("//") || c0 === 35 || c0 === 63 || (href.includes(":") && SCHEME_RE.test(href))) return undefined;
+  let cut = href.length;
+  const q = href.indexOf("?");
+  if (q >= 0 && q < cut) cut = q;
+  const h = href.indexOf("#");
+  if (h >= 0 && h < cut) cut = h;
+  const head = cut < href.length ? href.slice(0, cut) : href;
+  const path = stripLine(safeDecode(head));
   return path || undefined;
 }
 
@@ -26,15 +44,15 @@ export function linkPath(href: string): string | undefined {
 /// `~/repo/src/`, also with a space as in `Application Support`), optionally with a
 /// `:line[:col]` suffix. Shell commands, globs and flags stay code.
 export function codePath(text: string): string | undefined {
+  if (!text.includes("/")) return undefined;
   const value = text.trim();
-  if (/^file:\/\//i.test(value)) {
+  if (value.length >= 7 && FILE_URL_RE.test(value)) {
     const path = linkPath(value);
     return path && isPathShape(path) ? path : undefined;
   }
   // `src/app.ts:12`: relative, as a compiler writes it, with its line (TEXT_LINK's last group).
-  if (/^\.?[\w@+-]+\/(?:[\w.@+-]+\/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,12}:\d+(?::\d+)?$/.test(value))
-    return stripLine(value);
-  if (!/^(?:~|\.{1,2})?\/[^\t\n`'"<>|*?$;&(){}[\]]+$/.test(value) || / -/.test(value)) return undefined;
+  if (value.includes(":") && COMPILER_CODE_PATH_RE.test(value)) return stripLine(value);
+  if (!ABSOLUTE_CODE_PATH_RE.test(value) || value.includes(" -")) return undefined;
   const path = stripLine(value);
   return isPathShape(path) ? path : undefined;
 }
@@ -44,19 +62,60 @@ export function codePath(text: string): string | undefined {
 /// same, so it draws as a chip only when the host finds the file (SiblingFileChip), else as code.
 /// Its first folder has no dot inside, so `example.com/a.js` is not one.
 export function relativeCodePath(text: string): string | undefined {
+  if (!text.includes("/") || !text.includes(".")) return undefined;
   const value = text.trim();
-  return /^\.?[\w@+-]+\/(?:[\w.@+-]+\/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,12}$/.test(value) ? value : undefined;
+  return RELATIVE_CODE_PATH_RE.test(value) ? value : undefined;
 }
 
 /// The one shape every written path has, in prose, code and links alike (D4): `/`, `~/`, `./` or
 /// `../` first; a folder and a name (one name after `./`); and a file extension or a trailing
 /// slash (a folder). `/usr`, `and/or` and `~/notes` stay text.
 export function isPathShape(path: string): boolean {
-  if (!/^(?:~|\.{1,2})?\//.test(path)) return false;
-  const relative = /^\.{1,2}\//.test(path);
-  const parts = path.split("/").filter((part) => part && part !== "~" && part !== "." && part !== "..");
-  if (parts.length < (relative ? 1 : 2)) return false;
-  return path.endsWith("/") || /\.[A-Za-z0-9]{1,12}$/.test(parts.at(-1)!);
+  const len = path.length;
+  if (len === 0) return false;
+  let relative = false;
+  const c0 = path.charCodeAt(0);
+  if (c0 === 47) {
+    // `/`
+  } else if (c0 === 126 && path.charCodeAt(1) === 47) {
+    // `~/`
+  } else if (c0 === 46 && path.charCodeAt(1) === 47) {
+    // `./`
+    relative = true;
+  } else if (c0 === 46 && path.charCodeAt(1) === 46 && path.charCodeAt(2) === 47) {
+    // `../`
+    relative = true;
+  } else {
+    return false;
+  }
+  let count = 0;
+  let lastStart = 0;
+  let lastEnd = 0;
+  let pos = 0;
+  while (pos < len) {
+    const slash = path.indexOf("/", pos);
+    const end = slash < 0 ? len : slash;
+    const partLen = end - pos;
+    if (partLen > 0) {
+      let skip = false;
+      if (partLen === 1) {
+        const ch = path.charCodeAt(pos);
+        skip = ch === 126 || ch === 46;
+      } else if (partLen === 2) {
+        skip = path.charCodeAt(pos) === 46 && path.charCodeAt(pos + 1) === 46;
+      }
+      if (!skip) {
+        count += 1;
+        lastStart = pos;
+        lastEnd = end;
+      }
+    }
+    if (slash < 0) break;
+    pos = slash + 1;
+  }
+  if (count < (relative ? 1 : 2)) return false;
+  if (path.charCodeAt(len - 1) === 47) return true;
+  return FILE_EXT_RE.test(path.slice(lastStart, lastEnd));
 }
 
 /// A path or URL in plain reply text: `kind`, where it is and, for a path, the path to open (a
@@ -86,11 +145,11 @@ export function textLinks(text: string): TextLink[] {
   const out: TextLink[] = [];
   for (const match of text.matchAll(TEXT_LINK)) {
     let value = match[0];
-    if (match[1] || match[3]) value = value.replace(/[.,;:!?*_]+$/, "");
+    if (match[1] || match[3]) value = value.replace(TRAILING_LINK_PUNCT_RE, "");
     const start = match.index!;
     const end = start + value.length;
     if (match[3]) {
-      if (/^https?:\/\/[^/?#]*[A-Za-z0-9]/.test(value)) out.push({ kind: "url", start, end, value });
+      if (HTTP_HOST_RE.test(value)) out.push({ kind: "url", start, end, value });
       continue;
     }
     if (match[4]) {
@@ -129,7 +188,8 @@ export function foreignFileId(text: string): string | undefined {
 
 /// The line of a `:12` or `:12:4` suffix.
 export function lineOf(value: string): number | undefined {
-  const match = /:(\d+)(?::\d+)?$/.exec(value);
+  if (!value.includes(":")) return undefined;
+  const match = LINE_SUFFIX_RE.exec(value);
   const line = match && Number(match[1]);
   return line && line > 0 && line <= 10_000_000 ? line : undefined;
 }
@@ -146,12 +206,26 @@ export function isImagePath(path: string): boolean {
 /// line spells one. It stays plain text: no chip, no thumbnail, no Open (Leo, 2026-10-31: "THE OPEN
 /// BUTTON DOESN'T WORK" on `${variant}-320.png`).
 export function isTemplatePath(path: string): boolean {
-  return /\$\{|\{\{|[<>*]/.test(path);
+  return TEMPLATE_PATH_RE.test(path);
 }
 
 /// An https address of a raster image (its path ends in an image extension), such as a PR's media
 /// on raw.githubusercontent.com.
 export function isImageUrl(url: string): boolean {
+  if (url.length < 10) return false;
+  let start = 0;
+  while (start < url.length && url.charCodeAt(start) <= 32) start += 1;
+  if (url.length - start < 10 || (url.charCodeAt(start) | 32) !== 104) return false;
+  if (url.indexOf("\t", start) < 0 && url.indexOf("\n", start) < 0 && url.indexOf("\r", start) < 0) {
+    if (
+      (url.charCodeAt(start + 1) | 32) !== 116 ||
+      (url.charCodeAt(start + 2) | 32) !== 116 ||
+      (url.charCodeAt(start + 3) | 32) !== 112 ||
+      (url.charCodeAt(start + 4) | 32) !== 115 ||
+      url.charCodeAt(start + 5) !== 58
+    )
+      return false;
+  }
   try {
     const parsed = new URL(url);
     return parsed.protocol === "https:" && IMAGE_FILE.test(parsed.pathname);
@@ -162,10 +236,11 @@ export function isImageUrl(url: string): boolean {
 
 /// The path without a `:12` or `:12:4` line suffix (the open takes the file).
 function stripLine(path: string): string {
-  return path.replace(/:\d+(?::\d+)?$/, "");
+  return path.includes(":") ? path.replace(STRIP_LINE_RE, "") : path;
 }
 
 function safeDecode(text: string): string {
+  if (!text.includes("%")) return text;
   try {
     return decodeURIComponent(text);
   } catch {
@@ -173,19 +248,31 @@ function safeDecode(text: string): string {
   }
 }
 
-/// Folders under a home folder that hold credentials, and secret file names (D4).
-const DENIED_FOLDER = /\/(?:\.ssh|\.gnupg|Library\/Keychains|\.aws|\.config\/gh)(?:\/|$)/;
+/// Folders under a home folder that hold credentials, and secret file names (D4). The folders are
+/// written down once for every chat pane in schemas/web-media/policy.json `local` (the hosts'
+/// CmuxEgress WebMedia.deniedFolders); web-media-policy.test.ts fails when this list differs.
+export const DENIED_FOLDERS: readonly string[] = [".ssh", ".gnupg", "Library/Keychains", ".aws", ".config/gh"];
+const DENIED_FOLDER = new RegExp(
+  `/(?:${DENIED_FOLDERS.map((folder) => folder.replaceAll(".", "\\.")).join("|")})(?:/|$)`,
+);
+
+function lastPathComponent(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return "";
+  const slash = path.lastIndexOf("/", end - 1);
+  return path.slice(slash + 1, end);
+}
 
 /// Whether `path` is on the deny list: plain text, no action.
 export function isDeniedPath(path: string): boolean {
-  const name = (path.replace(/\/+$/, "").split("/").at(-1) ?? "").toLowerCase();
+  const name = lastPathComponent(path).toLowerCase();
   return DENIED_FOLDER.test(path) || name.endsWith(".pem") || name.endsWith(".key") || name.startsWith(".env");
 }
 
 /// The chip's name: the last component (a folder keeps its slash off).
 export function pathName(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
-  return trimmed.split("/").at(-1) || path;
+  return lastPathComponent(path) || path;
 }
 
 /// Where `file.open` shows the file: always a tab of the pane, which is cmux's file pages (the

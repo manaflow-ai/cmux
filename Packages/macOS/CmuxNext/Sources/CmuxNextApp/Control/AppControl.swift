@@ -8,6 +8,7 @@ public import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextErrorJournal
+import CmuxNextFeedback
 import CmuxNextMacScreen
 import CmuxNextNotifications
 import CmuxNextPages
@@ -81,12 +82,9 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")
-        let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
-                                          overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
-                                          logsRuns: ControlService.isDebugBuild)
-        actionBudget = budget
+        let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))), overBudget: watchdog.overBudget, sampling: recordsTaskBudgets, logsRuns: ControlService.isDebugBuild); actionBudget = budget
         services.restartControlListener = { [weak service] in try service?.restartListener() }
         registerSyncBarrier(service.router, daemon: services.daemon)
         service.router.register(HistoryControl.methods(services: services))
@@ -96,18 +94,14 @@ final class AppControl {
         service.router.register(FeedControl.methods(services: services))
         service.router.register(ServerReachControl.methods(services: services))
         service.router.register(KeybindingControl.methods(services: services))
-        // `video.frames`: a video's numbers and frames for the agent tools `video_info` and `video_frames`.
-        service.router.register(VideoControl().methods())
-        // `agent.acpmux`: the acpmux this app's chat tabs use (`cmux agents chat new`, #23026).
-        let build = services.environment.build
-        service.router.register([.agentAcpmux {
-            let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-            return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
-                .map { ($0.socketPath, $0.home.path) }
-        }])
+        // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
+        let feedback = FeedbackControl()
+        service.router.register(VideoControl().methods() + [.mainActor(FeedbackControl.methodName) { call in let email = call.params["email"]?.stringValue ?? "", body = call.params["body"]?.stringValue ?? "", paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? [], meta = feedback.metadata(); return .followUp { do { return try await feedback.submit(email: email, body: body, imagePaths: paths, metadata: meta) } catch let err as FeedbackControlError { throw ControlError(code: err.code, message: err.message, data: err.data) } } }.withDeadline(.fixed(FeedbackControl.deadline))])
+        let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
+        service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) { AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true), environment: ProcessInfo.processInfo.environment).map { ($0.socketPath, $0.home.path) } }])
         service.router.register(SettingsControl.methods(services: services))
         service.router.register(services.cmuxRemoteActions.controlMethods())
-        service.router.register(TerminalLinkOpenControl.methods(services: services))
+        service.router.register(TerminalLinkOpenControl.methods(services: services, router: service.router))
         // `chat.composer.get`: what the composer of the chat that last took files from another app holds.
         service.router.register(services.externalOpen.chatAttach.controlMethods { [weak services] in services?.windows.active?.focusedPane?.shownChat })
         // `chat.capture.toChat`: Capture Screenshot to Chat's path through the system's pick; a region is refused as person-only.
@@ -115,7 +109,6 @@ final class AppControl {
         service.router.register(PermissionsControl.methods(services: services))
         service.router.register(ControlMethod.notifications(services: services))
         service.router.register(SessionTransferControl.methods(services: services))
-        service.router.register([CloudMachineStreamControl.method { [weak services] machine in try? await (await MainActor.run { services?.machines.session(machine)?.daemon.remoteEndpoint })?().socketPath }, CloudPlaceControl.method { [weak services] in services?.cloud.place.moveView(of: $0) }])
         // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)
         errorJournal = errors
@@ -157,14 +150,14 @@ final class AppControl {
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
-        // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
-        service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
+        // A browser tab's and its popups' pending prompts (BrowserPromptsControl) and `window.record` (WindowRecordControl) in Release too.
+        service.router.register(BrowserPromptsControl.methods(services) + [WindowRecordControl { [weak services] in services?.windows.controllers.compactMap(\.window) ?? [] }.method()]); DebugTimings.markLaunch("control.release_methods")
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
-        service.router.register([budget.method(registry: registry)])
+        service.router.register([budget.method(registry: registry), .mainActor("debug.input_dispatch") { [weak services] _ in .value(services.flatMap(DebugNativeInput.report) ?? .null) }])  // + debug.input_dispatch: which input reached the app's dispatch
         service.router.register(DebugHibernationControl.methods(services) + [.debugPerf { [weak services] in services?.cache.cef.trackerStats.reportFields ?? [:] }, services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + debug.perf, and the CU floating preview for ui-proof looks
-        service.router.register([services.chiefPetMini.debugMethod(), services.personInput.actAsMe.debugMethod()])  // debug.chief_pet, debug.act_as_me: captures
+        service.router.register([services.personInput.actAsMe.debugMethod()])  // debug.act_as_me: captures
         service.router.register(DebugWindowsControl.methods(services) + [services.daemon.debugControlMethod { [weak services] in services?.windows.controllers.map { (id: $0.state.id, shows: $0.recoveryShows) } ?? [] }, services.daemon.debugRequestLatencyMethod()] + services.daemon.creationHold.methods + services.daemon.closeReadHold.methods)
         terminalDisplayProbe.terminals = { [weak services] in services?.cache.terminals.map { ($0.key, $0.value.session) } ?? [] }
         service.router.register([
@@ -195,7 +188,7 @@ final class AppControl {
             // `cmux app call debug.focus_log '{"limit": 50}'` (plans/cmux-next/focus-loss-AUDIT.md).
             .mainActor("debug.focus_log") { [weak services] call in
                 let entries = services?.focusLog.recent(limit: call.params["limit"]?.intValue ?? FocusLog.recentLimit) ?? []
-                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(["changes": entries]))) ?? .null) // main-actor-ok: at most FocusLog.recentLimit (200) entries, a debug call only.
+                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(["changes": entries]))) ?? .null)
             },
             // Launch, palette-open and terminal-creation spans (bench-stalls.py).
             .mainActor("debug.timings") { call in .value(DebugTimings.handle(call.params)) },
@@ -246,7 +239,7 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugHome.delivery(services: services))
             },
-            // Room, workspace and terminal theme scopes.
+            // Room, workspace and terminal theme scopes (a terminal's follows its workspace).
             .mainActor("debug.themes") { [weak services] _ in
                 guard let services else { return .value(.null) }
                 return .value(DebugThemes.report(services: services))
@@ -486,6 +479,7 @@ final class AppControl {
             },
             .mainActor("debug.sidebar_filter") { [weak services] call in .value(services.map { DebugSidebarFilter.run(call.params, $0) } ?? .null) },
             .mainActor("debug.sidebar_rows") { [weak services] call in .value(services.map { DebugSidebarRows.report(call.params, services: $0) } ?? .null) },
+            .mainActor("debug.sidebar_conformance") { [weak services] call in .value(services.map { DebugSidebarConformance.handle(call.params, services: $0) } ?? .null) }, // the shown sidebar against a full rebuild (sidebar_conformance.py)
             .mainActor("debug.sidebar_wheel") { [weak services] call in .value(services.map { DebugSidebarWheel.post(call.params, services: $0) } ?? .null) },
             .mainActor("debug.text_field") { [weak services] call in .value(DebugFieldEditor.run(call.params, window: services?.windows.active?.window)) },
             .mainActor("debug.sidebar_rename") { [weak services] call in
@@ -517,7 +511,7 @@ final class AppControl {
             // Instant new tab: spares, opening times, the field (new-tab.md 2.3); new terminal stages (cx-6so.58).
             .async("debug.new_tab") { [weak services] call in
                 await DebugNewTab.handle(call.params, services)
-            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services),
+            }.withDeadline(.fixed(.seconds(15))), DebugNewTerminalTrace.method(services), DebugNewTab.stagesMethod(services),
             // Agent chat open: stages and the pane's surface per frame (Leo 2026-10-22, the black gap).
             DebugChatOpenTrace.method(services),
             // R131: hover card retarget timing across the focused strip's tabs.

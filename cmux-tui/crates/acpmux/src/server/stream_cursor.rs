@@ -71,7 +71,7 @@ impl StreamCursors {
         }
     }
 
-    fn at(&self, id: &str) -> Option<u64> {
+    pub(super) fn at(&self, id: &str) -> Option<u64> {
         self.map().get(id).copied()
     }
 }
@@ -125,7 +125,7 @@ pub(super) async fn catch_up(
                     hub,
                     conn,
                     HubEvent {
-                        session_id: id.clone(),
+                        session_id: id.as_str().into(),
                         record: Arc::new(record),
                         remote: None,
                         update_line: Default::default(),

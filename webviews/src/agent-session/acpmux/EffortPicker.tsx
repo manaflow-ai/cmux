@@ -22,9 +22,11 @@ export type SpeedSection = {
 /// with one checked row per level the model offers; then Ultracode and the speed section when the
 /// agent has them. The agent's own level ("default", `defaulted`) checks the level it resolves to,
 /// with a Default hint, and the chip names that level; unresolved, it says Reasoning, never the
-/// first level. The chip says Ultracode while that is on. No composer draws it since Leo 2026-10-20
-/// (one model button, its menu's Effort › and Fast mode rows, QuickModelMenu.tsx); it stays a
-/// standalone control with its gallery.
+/// first level. The chip says Ultracode while that is on. From Leo 2026-10-20 the model button named
+/// the effort and no composer drew this chip; since Aziz, 2026-12-15 ("match the iPhone composer's
+/// model and effort pickers") every composer draws it right after the model chip, as the iPhone's
+/// inline composer does: the level alone, quiet ink, no chevron, the model's default level marked
+/// Default in its list (`name`, `markDefault`, ComposerPickers.tsx).
 /// The menu is the shared popup layer's opaque surface (ui/Menu), so nothing shows through it.
 /// Picking sends chat.effort through `onPick` (and each section's own `onPick`).
 /// With `slider` (the Debug Settings toggle `agent.reasoningSlider`, off by default) the Reasoning
@@ -41,7 +43,9 @@ export function EffortPicker({
   ultracode,
   speed,
   chevron,
+  name,
   short,
+  markDefault = false,
   slider = false,
   sliderStyle: requestedSliderStyle = "accent",
 }: {
@@ -55,8 +59,14 @@ export function EffortPicker({
   ultracode?: SpeedSection;
   speed?: SpeedSection;
   chevron?: React.ReactNode;
+  /// The chip's text when the caller resolves it (a level the session names before its row lists it,
+  /// the held start level); else the picked level's name.
+  name?: string;
   /// The level's short name ("Med"), for a narrow composer row (composerRowFit.ts).
   short?: string;
+  /// Mark the model's own default level (its recommended one) Default in the list, whatever is
+  /// picked, as the iPhone's effort menu does; else only a defaulted chat's resolved level is.
+  markDefault?: boolean;
   /// Draw the Reasoning section as a slider (the person's opt-in); the list is the default.
   slider?: boolean;
   /// Visual treatment for the opt-in slider; the current accent treatment is the default.
@@ -73,7 +83,7 @@ export function EffortPicker({
   const level =
     ultracode && ultracode.current === ultracode.on
       ? ultracode.title
-      : (selectedVisible?.name ?? t("picker.reasoning"));
+      : (name ?? selectedVisible?.name ?? t("picker.reasoning"));
   // One level is nothing to slide between: the list shows it as a single checked row.
   const sliding = slider && visibleEfforts.length > 1;
   const sliderStyle = requestedSliderStyle;
@@ -99,8 +109,9 @@ export function EffortPicker({
     });
     return () => cancelAnimationFrame(frame);
   }, [open, sliding]);
+  const markedDefault = markDefault && recommended ? recommended.id : defaulted ? selectedVisible?.id : undefined;
   const levelRow = (choice: Choice) =>
-    row(defaulted && choice.id === selectedVisible?.id ? { ...choice, hint: t("picker.default") } : choice);
+    row(choice.id === markedDefault ? { ...choice, hint: t("picker.default") } : choice);
   // One line per row, as a native menu: the label, a hint, and a short note (Ultracode) in secondary
   // text on the same line, its full text in the tooltip when the menu clips it, then the check in its
   // own trailing gutter (composerControls.css; empty when the row is not chosen, so every label
@@ -206,7 +217,8 @@ function EffortLabel({ label, short }: { label: string; short?: string | undefin
       <span data-fit-part="effort" data-fit-forms="full">
         {label}
       </span>
-      <span className="acpmux-fit-label" data-fit-part="effort" data-fit-forms="short" data-label={short} />
+      {/* A chip of its own keeps "Med" at the row's last step (`hidden`, composerRowFit.ts): it never draws a bare chevron. */}
+      <span className="acpmux-fit-label" data-fit-part="effort" data-fit-forms="short hidden" data-label={short} />
     </>
   );
 }

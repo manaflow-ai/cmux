@@ -1,5 +1,5 @@
 // l10n-allow-file: sample transcript and media labels, not shipped UI.
-// Leo: "when I'm Control-Fing ... the chat shouldn't keep fucking jumping me back ... keeps
+// Leo: "when I'm Control-Fing ... the chat shouldn't keep jumping me back ... keeps
 // taking me back to where I originally started". A Find match becomes the reader's new place.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
@@ -103,16 +103,16 @@ await requireBrowserLane("agent-pane-find-position.test.ts", async () => {
       await page.evaluate(() => window.cmuxAcpmuxBridge?.command?.("find"));
       const field = page.locator(".acpmux-find .find-pill__field");
       await field.fill("Checkpoint");
-      await match(page, "1 of 5");
-      const first = await place(page);
-      await page.keyboard.press("Enter");
-      await match(page, "2 of 5");
-      const second = await place(page);
-      await page.keyboard.press("Enter");
+      await match(page, "5 of 5");
+      const fifth = await place(page);
+      await page.keyboard.press("Shift+Enter");
+      await match(page, "4 of 5");
+      const fourthMatch = await place(page);
+      await page.keyboard.press("Shift+Enter");
       await match(page, "3 of 5");
       const third = await place(page);
-      expect(second.top - first.top).toBeGreaterThan(700);
-      expect(third.top - second.top).toBeGreaterThan(700);
+      expect(fifth.top - fourthMatch.top).toBeGreaterThan(700);
+      expect(fourthMatch.top - third.top).toBeGreaterThan(700);
       expect(original.top - third.top).toBeGreaterThan(700);
       await capture(page, "third-match");
 
@@ -165,7 +165,7 @@ await requireBrowserLane("agent-pane-find-position.test.ts", async () => {
         return node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
       });
       console.log(
-        `FIND_POSITION ${JSON.stringify({ original, first, second, third, fourth, final: await place(page) })}`,
+        `FIND_POSITION ${JSON.stringify({ original, fifth, fourthMatch, third, fourth, final: await place(page) })}`,
       );
     } finally {
       await page.close();

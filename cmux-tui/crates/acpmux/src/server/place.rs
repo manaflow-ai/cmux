@@ -19,6 +19,13 @@ use serde_json::{Value, json};
 #[path = "place_hub_health.rs"]
 mod hub_health;
 
+/// `_acpmux/peers`: trigger a coalesced non-blocking hub-health refresh when any live hub peer
+/// has a missing or stale health reading, then return the current peer listing.
+pub(super) fn peers(hub: &Hub) -> Value {
+    hub_health::refresh_background(hub);
+    json!({"peers": hub.peers()})
+}
+
 /// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,
 /// "skip": [host]}` →
 /// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a
@@ -34,6 +41,9 @@ mod hub_health;
 /// (`placement::sign_in`), or that cannot sign a Claude start in from another machine
 /// (`placement::signed_in`), is not a candidate, in `down` with why.
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
+    if crate::placement::move_place::asked(params) {
+        return move_cloud(params).await;
+    }
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
         _ => Work::Agent,
@@ -61,6 +71,32 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let verdict = crate::placement::place_demoting(&candidates, &demoted, registry.as_ref(), work);
     let verdict = with_outdated(crate::placement::with_down(verdict, &down), &outdated);
     crate::shadow_admission::with_shadow("place", verdict, &candidates)
+}
+
+/// `_acpmux/place` with `"to": "cloud"`: a move to Cloud (`placement::move_place`), held by the
+/// same holds and placement hold as every placement, through the plan caps, and logged as an
+/// admission line (site `move-cloud`). With the caps on and no plan given, this machine's own
+/// Cloud credential reads the plan and machines when it has one.
+async fn move_cloud(params: &Value) -> Value {
+    use crate::placement::{move_place, tier_gate};
+    #[allow(unused_mut)]
+    let mut ask = move_place::Ask::of(params);
+    let caps_on = tier_gate::on();
+    #[cfg(unix)]
+    if caps_on && ask.plan.is_none() {
+        use tier_gate::Fleet as _;
+        let env = |k: &str| std::env::var(k).ok();
+        if let Ok(cloud) = crate::placement::sub_fork::CloudMachines::from_env(env) {
+            if let Ok((plan, list)) = cloud.read().await {
+                ask.plan = Some(plan);
+                ask.machines = Some(list);
+            }
+        }
+    }
+    let registry = crate::placement::load_registry();
+    let held = |name: &str| crate::placement::held(registry.as_ref(), name);
+    let verdict = move_place::decide(&ask, held, caps_on);
+    crate::shadow_admission::with_shadow("move-cloud", verdict, &[])
 }
 
 /// `candidates` without the ones `skip` names (`place`), each in `down` with why.
@@ -295,6 +331,7 @@ fn split_peers_with(
     let failures = crate::placement::reach::Failures::load();
     let now = crate::store::now_ms();
     let peer = |row: &Value| Candidate::peer_at(row, now, &failures);
+    let registry = crate::placement::load_registry();
     for row in rows {
         if outdated_ok && crate::placement::only_outdated(&row) {
             if let Some(c) = peer(&row) {
@@ -307,6 +344,13 @@ fn split_peers_with(
             None => peers.extend(peer(&row)),
             Some(why) => {
                 if let Some(name) = row.get("name").and_then(Value::as_str) {
+                    // A hands-off or held machine says so first: "not connected" alone reads as a
+                    // fault to fix, and hides the hold that refuses it when it is up
+                    // (`placement::registry_held`: `agent_sessions: false`, a hold, a reservation).
+                    let why = match crate::placement::registry_held(registry.as_ref(), name) {
+                        Some(held) => format!("{held} ({why})"),
+                        None => why,
+                    };
                     down.push((name.to_owned(), why));
                 }
             }
@@ -469,6 +513,12 @@ pub(super) async fn place_chat(params: &Value) -> Value {
         HereBudget { level, over: verdict.over }
     });
     with_fork(place_chat_decision(params, here), params, crate::fork_place::enabled())
+}
+
+/// Compatibility helper for callers that still pass the removed Labs gate.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn auto_targets_gated(params: &Value, _labs: bool) -> Value {
+    params.clone()
 }
 
 /// `reply` with fork placement's `fork` (`fork_place.rs`) when `cloud.autoCloud` is on: a chat

@@ -14,6 +14,9 @@
 //!   command left of a pipe and no `set -o pipefail` (or `set -euo pipefail`, `bash -o pipefail`)
 //!   before it: its exit is the last stage's.
 //!
+//! A fourth shape: an earlier list ends on `&` and runs a real command, the last list is in the
+//! foreground and no `wait` is there: the task ends with the foreground command, not the job.
+//!
 //! `bash -c '...'` / `sh -c "..."` as the last command is read again: its payload's shape is the
 //! command's, with the options before `-c` (`-e`, `-o pipefail`, `-euo pipefail`) as its start.
 //!
@@ -32,6 +35,32 @@ pub fn check(command: &str) -> Option<String> {
     check_from(command, State::default(), 0)
 }
 
+/// [`check`] for a task that already ended, whose end message and severity it feeds. A command
+/// that ends on an `echo` or `printf` of its own status (`echo "exit $?" >> log`) or that writes
+/// to a redirection, after an earlier real command, wrote that status down itself: the task's
+/// exit 0 is the echo's and the author knows it, so its end is no warning and no `warn` notice.
+/// The start of the same command still warns ([`check`]); every other shape is unchanged.
+/// (Leo: "we should improve those automated notices and see how useful they are and if we can
+/// reduce noise if there is any"; 4,015 end notices in 48 h, about half of them `warn`.)
+pub fn check_end(command: &str) -> Option<String> {
+    let why = check(command)?;
+    if why.starts_with("last stage is ") && records_its_status(command) {
+        return None;
+    }
+    Some(why)
+}
+
+/// The last command of the string, at the top level, is an `echo` or `printf` that carries `$?`
+/// or a redirection.
+fn records_its_status(command: &str) -> bool {
+    let Some(lists) = lex(command).and_then(|t| parse(&t)) else { return false };
+    let Some(cmd) = lists.last().and_then(|l| l.chain.last()).and_then(|p| p.last()) else {
+        return false;
+    };
+    matches!(cmd.name(), Some("echo" | "printf"))
+        && (cmd.redirected || cmd.named_words().iter().any(|w| w.raw.contains("$?")))
+}
+
 /// How deep `bash -c` payloads are read.
 const DEPTH_MAX: usize = 4;
 
@@ -46,6 +75,18 @@ fn check_from(command: &str, mut st: State, depth: usize) -> Option<String> {
     let (final_list, earlier) = lists.split_last()?;
     if final_list.background {
         return None;
+    }
+    // `long-wait ... > log 2>&1 &\nsleep 90; tail -5 log` (2026-12-15): the
+    // task is the foreground shell, so it ends 0 at the `tail` while the wait it started runs on
+    // with its output in the log, and nothing it later prints or exits reaches the task.
+    if earlier.iter().any(|l| l.background && l.runs_real())
+        && !lists.iter().any(|l| l.chain.iter().flatten().any(|c| c.name() == Some("wait")))
+    {
+        return Some(
+            "a job backgrounded with & is not the task: the task ends with the last foreground \
+             command, exit 0 whatever the job does; drop the & (the task is already background)"
+                .to_owned(),
+        );
     }
     let mut hidden_real = false;
     for list in earlier {
@@ -444,6 +485,8 @@ enum AndOr {
 #[derive(Debug, Default)]
 struct Cmd {
     words: Vec<Word>,
+    /// A redirection (`>> log`, `2>&1`) was on the command.
+    redirected: bool,
 }
 
 type Pipeline = Vec<Cmd>;
@@ -497,7 +540,10 @@ fn parse(toks: &[Tok]) -> Option<Vec<List>> {
                 cmd.words.push(w.clone());
                 continues = false;
             }
-            Tok::Redir => target = true,
+            Tok::Redir => {
+                target = true;
+                cmd.redirected = true;
+            }
             Tok::Pipe => {
                 end_cmd(&mut cmd, &mut pipe)?;
                 continues = true;

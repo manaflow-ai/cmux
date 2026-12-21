@@ -1,5 +1,6 @@
 import CmuxNextBridge
 import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextTerminal
@@ -85,9 +86,7 @@ extension TabContentCache {
         // no hidden page); decoded 640 px pictures in the 16 MB budget kept only about 14 pages' (fleet e2fb152d, 05f0ba3c).
         pageThumbnails.insertCompressingLater(fitted, for: key)  // nobody who waits for this picture waits for its encode
         pageThumbnailVersions[key] = blank ? nil : version; pageThumbnailURLs[key] = blank ? nil : capture.url
-        if !blank {
-            keepFrameOnDisk(image, for: key) // also the picture the next launch shows first
-        }
+        if !blank { keepFrameOnDisk(image, for: key) } // also the picture the next launch shows first
         return image
     }
 
@@ -127,7 +126,8 @@ extension TabContentCache {
     func restoringStandIn(_ tab: TabModel, url: URL?) -> DeferredBrowserTab? {
         guard !browserTabs.wasOpenedHere(tab), browsers[tab.id] == nil else { return nil }
         let page = DeferredBrowserTab(id: BrowserTabID(rawValue: tab.id), engine: .cef, profile: browserProfile?(tab.id) ?? .default, url: url,
-                                      title: tab.titleText.isEmpty ? nil : tab.titleText, restoresPage: true, siteZoom: cef.stores.siteZoom)
+                                      title: tab.titleText.isEmpty ? nil : tab.titleText, restoresPage: true,
+                                      siteZoom: cef.stores.siteZoom, siteChrome: cef.stores.siteChrome)
         install(page, for: tab.id)
         return page
     }

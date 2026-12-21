@@ -44,7 +44,7 @@
 //!   where it was written, above the turn that came after it.
 //!
 //! - One recap per chat (Leo, 2026-11-11, of a chat with eight stacked recaps that all said the
-//!   same thing: "oh shit this is way too much"). The chat's current recap is kept on its
+//!   same thing: "oh stuff this is way too much"). The chat's current recap is kept on its
 //!   metadata (`SessionMeta::away_recap`), across restarts: a recap that names no fact the
 //!   current one does not (`facts`) is never written, and a newer one replaces it (`replaces` on
 //!   its record names the old record, which clients stop drawing). Its dismissal
@@ -468,7 +468,7 @@ impl Hub {
 
     /// Asks for each recap when it is due, and follows turn ends.
     pub(super) fn watch_recaps(self: &Arc<Self>) {
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         let hub = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("recap-events", async move {
             loop {

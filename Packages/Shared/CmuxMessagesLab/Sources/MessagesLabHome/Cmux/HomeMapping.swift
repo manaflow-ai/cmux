@@ -39,7 +39,7 @@ enum HomeMapping {
 
     /// The thread roots among `items`, for `message(_:roots:)`: indexed by message id, a root's
     /// parts mapped only when a reply asks for it.
-    static func roots(in items: [TranscriptItem], aliases: [IdempotencyKey: ID], summary: ConversationSummary?,
+    static func roots(in items: [TranscriptItem], me: ParticipantID, aliases: [IdempotencyKey: ID], summary: ConversationSummary?,
                       media: @escaping Media = { _ in nil }, links: @escaping Links = { _ in nil }) -> Roots {
         let wanted = indexed(items)
         guard !wanted.isEmpty else { return { _ in nil } }
@@ -52,7 +52,7 @@ enum HomeMapping {
         let mapped = RootCache()
         return { root in
             if let hit = mapped.entries[root] { return hit }
-            let entry = found.value(for: root).map { (id($0, aliases: aliases), projectedParts($0, summary: summary, media: media, links: links).owners) }
+            let entry = found.value(for: root).map { (id($0, aliases: aliases), projectedParts($0, me: me, summary: summary, media: media, links: links).owners) }
             mapped.entries.updateValue(entry, forKey: root) // a miss (nil) is cached too
             return entry
         }
@@ -90,11 +90,10 @@ enum HomeMapping {
 
     static func message(_ item: TranscriptItem, aliases: [IdempotencyKey: ID], me: ParticipantID,
                         summary: ConversationSummary?, media: Media = { _ in nil }, links: Links = { _ in nil },
-                        roots: Roots = { _ in nil }) -> Message {
+                        roots: Roots = { _ in nil }, videos: HomeWebVideos? = nil) -> Message {
         // An agent's message sent through my CLI or MCP tool: the agent's, without its label (HomeAgentSender).
         let agent = HomeAgentSender(item, me: me)
-        let item = agent?.unlabelled(item) ?? item
-        let (parts, owners) = projectedParts(item, summary: summary, media: media, links: links)
+        let (parts, owners) = projectedParts(item, me: me, summary: summary, media: media, links: links, videos: videos)
         let messageID = id(item, aliases: aliases)
         // A person's text shows as typed, and so does a part with mentions (their offsets index
         // the text as written): only an agent's text is Markdown (MessagesLab's opt-in
@@ -144,16 +143,19 @@ enum HomeMapping {
     /// line that is only a URL is a link card in its place, the other lines
     /// stay one text bubble, a URL in a sentence gets no card. So the local
     /// send and the message HomeStore stores show the same bubbles.
-    static func projectedParts(_ item: TranscriptItem, summary: ConversationSummary?, media: Media = { _ in nil },
-                               links: Links = { _ in nil }) -> (parts: [Part], owners: [Int]) {
+    static func projectedParts(_ item: TranscriptItem, me: ParticipantID? = nil, summary: ConversationSummary?, media: Media = { _ in nil },
+                               links: Links = { _ in nil }, videos: HomeWebVideos? = nil) -> (parts: [Part], owners: [Int]) {
         guard !item.isRetracted else { return ([], []) }
+        // Dropping a sender line can turn the entire body into one link.
+        // Use the same parts for the bubble, reply targets and reactions.
+        let item = me.flatMap { HomeAgentSender(item, me: $0) }?.unlabelled(item) ?? item
         // A Feed row in the main Chief's transcript: one muted caption line, not a bubble from the Chief.
         if let row = item.feedRow, let caption = HomeAgentFoldRowProvider.part(feed: row) { return ([caption], [0]) }
         if let row = item.agentMessage {
             // An agents row or a note: a drawn row, no bubble (HomeAgentFoldRowProvider).
             if let caption = HomeAgentFoldRowProvider.part(row) { return ([caption], [0]) }
             // An agent-message row: its words, as Markdown (the fold's link, the bold "Chief → a917" line).
-            let shown = self.parts(.text(agentMessageText(row)), media: media, markdown: true, links: links)
+            let shown = self.parts(.text(agentMessageText(row)), media: media, markdown: true, links: links, videos: videos)
             return (shown, Array(repeating: 0, count: shown.count))
         }
         let markdown = isAgent(item.author, summary)
@@ -172,10 +174,10 @@ enum HomeMapping {
             else if isChief(item.author, summary), case .text(let text, _) = p, let failure = HomeTurnFailure(text: text),
                     let card = HomeTurnFailureRowProvider.part(failure) {
                 let lead = failure.lead.isEmpty ? [] : self.parts(.text(failure.lead), media: media, progress: item.attachmentProgress,
-                                                                   markdown: markdown, links: links)
+                                                                   markdown: markdown, links: links, videos: videos)
                 shown = lead + [card]
             }
-            else { shown = self.parts(p, media: media, progress: item.attachmentProgress, markdown: markdown, links: links) }
+            else { shown = self.parts(p, media: media, progress: item.attachmentProgress, markdown: markdown, links: links, videos: videos) }
             parts += shown
             owners += Array(repeating: i, count: shown.count)
         }
@@ -230,10 +232,21 @@ enum HomeMapping {
     /// A closed ```` ```mermaid ```` fence whose source the installed diagram renderer draws
     /// (`HomeDiagramRowProvider`) is a diagram bubble of its own, between the text before and
     /// after it; without a renderer, or for a source it refuses, the fence stays in the text.
+    ///
+    /// A web video an agent's Markdown links to (CmuxEgress `WebMedia`) is a part of its own, after the paragraph that names it, or in
+    /// place of a line that is only its link (``videoParts(_:videos:_:)``): its bubble or card from `videos` (the
+    /// pane's ``HomeWebVideos``); with none, its Load Video card. One part either way, so the rows are the same.
     static func parts(_ p: MessagePart, media: Media = { _ in nil }, progress: [String: Double] = [:], markdown: Bool = false,
-                      links: Links = { _ in nil }) -> [Part] {
+                      links: Links = { _ in nil }, videos: HomeWebVideos? = nil, splitsVideos: Bool = true,
+                      startsVideoLoads: Bool = true) -> [Part] {
         // A work part shows its preview; its session id is no text (`WorkRef.shownText`).
         if case .work(let work) = p, work.shownText == nil { return [] }
+        // An agent's Markdown only: a person's own text shows as typed, as its local send did (no split).
+        if splitsVideos, markdown, case .text(let whole, let mentions) = p, mentions.isEmpty,
+           let split = videoParts(whole, videos: videos, starts: startsVideoLoads,
+                                  { parts(.text($0), media: media, progress: progress, markdown: markdown, links: links, splitsVideos: false) }) {
+            return split
+        }
         // An agent's pipe tables are cards of their own (HomeTableRowProvider), between its text.
         func tabled(_ piece: String) -> [Part] {
             if markdown, let split = tableParts(piece, media: media, { textParts(.text($0), media: media, progress: progress, markdown: markdown, links: links) }) {
@@ -481,7 +494,9 @@ enum HomeMapping {
     /// My messages: sending, delivered once the owner committed it, read when
     /// another participant's read cursor reached it. Others' messages: nil.
     static func status(_ item: TranscriptItem, me: ParticipantID, summary: ConversationSummary?) -> DeliveryStatus? {
-        guard item.author == me else { return nil }
+        // HomeDiff keeps just the newest receipt. An incoming report uses
+        // our CLI author id and must not displace the person's last read.
+        guard item.author == me, HomeAgentSender(item, me: me) == nil else { return nil }
         switch item.delivery {
         case .sending: return .sending
         case .notDelivered:

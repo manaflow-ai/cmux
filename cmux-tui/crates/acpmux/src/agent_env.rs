@@ -107,8 +107,18 @@ impl AgentEnv {
         remote: bool,
         login: &dyn Fn(&str) -> Option<String>,
     ) {
+        use crate::config::chief_builtins::{APP_ROUTE, cloud};
         if !remote {
             for (name, value) in &self.set {
+                // Global defaults must neither turn a chat into a Chief
+                // nor supply another account after owner restoration.
+                if name == APP_ROUTE
+                    || name == crate::config::chief_builtins::COMPACTOR
+                    || (env.contains_key(APP_ROUTE)
+                        && cloud::LAUNCHER_KEYS.contains(&name.as_str()))
+                {
+                    continue;
+                }
                 if !env.contains_key(name) && login(name).is_none() {
                     env.insert(name.clone(), value.clone());
                 }
@@ -125,7 +135,12 @@ impl AgentEnv {
 fn protected(name: &str) -> bool {
     name.starts_with("ACPMUX_")
         || crate::person_tokens::CALLER_ENV_KEYS.contains(&name)
-        || name == crate::agent_tools::AGENT_SESSION_ENV
+        || matches!(
+            name,
+            crate::agent_tools::AGENT_SESSION_ENV
+                | crate::agent_tools::AGENT_SESSION_ID_ENV
+                | crate::agent_tools::AGENT_HARNESS_ENV
+        )
 }
 
 /// The exclude entries a marker value holds.

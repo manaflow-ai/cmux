@@ -1,6 +1,6 @@
 [package]
 name = "cmux-rd-host"
-version = "0.2.11"
+version = "0.2.12"
 edition = "2021"
 license = "GPL-3.0-or-later"
 readme = "README.md"
@@ -31,7 +31,7 @@ cmux-encode = { path = "../cmux-encode" }
 cmux-rd-link = { path = "../cmux-rd-link", features = ["net"], optional = true }
 cmux-wg = { path = "../cmux-wg" }
 getrandom = "0.3"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"
 # The bench decoder only (OpenH264 from source never ships in the host).
@@ -155,3 +155,12 @@ strip = false
 
 [patch.crates-io]
 smoltcp = { path = "../../vendor/smoltcp" }
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+
+[profile.dev.package."*"]
+codegen-units = 16

@@ -14,7 +14,24 @@ fn facts(place: Place) -> MachineFacts {
         disk_total_bytes: Some(64_000_000_000),
         gpus: Some(Vec::new()),
         tools: vec!["git".into(), "node".into(), "cargo".into()],
+        run_vms: false,
     }
+}
+
+/// Leo, 2026-12-01: "agent home vm / their work vm / them knowing what is going on". A Cloud
+/// card whose machine sends heavy work to run VMs says so; one that does not, and a local card,
+/// say nothing about run VMs.
+#[test]
+fn a_cloud_card_says_its_builds_run_on_a_run_vm_only_when_they_do() {
+    let on = MachineFacts { run_vms: true, ..facts(Place::Cloud) };
+    let text = render(&on, &[], &no_forks());
+    assert!(text.contains("This machine is your home"), "{text}");
+    assert!(text.contains("run on a run VM, a fork of this machine"), "{text}");
+    assert!(text.contains("the command runs here and says why"), "{text}");
+    let off = render(&facts(Place::Cloud), &[], &no_forks());
+    assert!(!off.contains("run VM"), "{off}");
+    let local = render(&facts(Place::Local), &[], &no_forks());
+    assert!(!local.contains("run VM"), "{local}");
 }
 
 /// Leo's "running a big build in memory it doesn't have": a Cloud card says what its RAM means
@@ -139,6 +156,8 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         "move-chat",
         "rename-chat",
         "preview",
+        "wait-ci",
+        "worktree",
         "message-agent",
         "folders",
         "browser",
@@ -157,14 +176,29 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     assert!(!local_card.contains("grows THIS machine"), "{local_card}");
 }
 
-/// Every harness gets the card on its own rules channel with this machine's real numbers:
-/// Claude in its system prompt, Codex as developer instructions, any other agent in its first
-/// message.
 #[test]
-fn every_harness_gets_the_card_with_this_machines_numbers() {
+fn only_local_session_cards_describe_visible_panes() {
+    for place in [Place::Local, Place::Cloud, Place::AutoCloud] {
+        let card = session_card(place);
+        assert!(card.len() < 300, "{place:?}: {card}");
+        assert!(
+            card.contains("cmux chat in the cmux desktop app UI (not a plain terminal)"),
+            "{card}"
+        );
+        assert_eq!(card.contains("panes"), place == Place::Local, "{card}");
+        if place != Place::Local {
+            assert!(card.contains("If enabled") && card.contains("headless"), "{card}");
+            assert!(card.contains("syncs back"), "{card}");
+            assert_eq!(card.contains("moves back"), place == Place::AutoCloud);
+        }
+    }
+}
+
+/// Every harness gets the session card on its own rules channel.
+#[test]
+fn every_harness_gets_the_session_card() {
     let home = tempfile::tempdir().unwrap();
-    let vcpus = std::thread::available_parallelism().unwrap().get();
-    let want = format!("This machine now: {vcpus} vCPU");
+    let want = session_card(Place::here(false));
     let mut cfg = crate::config::Config::default();
     let claude = profile(json!({"kind":"claude-stdio","argv":["claude"]}));
     let codex = profile(json!({"argv":["codex","app-server"],
@@ -182,8 +216,7 @@ fn every_harness_gets_the_card_with_this_machines_numbers() {
         let parts = snapshot_for(&cfg, cwd, harness, false);
         let card = parts.iter().find(|p| p.source == SOURCE).unwrap_or_else(|| panic!("{harness}"));
         assert_eq!(card.channel.as_deref(), Some(channel), "{harness}");
-        assert!(card.text.as_deref().unwrap().contains(&want), "{harness}");
-        // The card is the last rule, so its numbers end the rules text.
+        assert_eq!(card.text.as_deref(), Some(want.as_str()), "{harness}");
         assert_eq!(parts.last().unwrap().source, SOURCE, "{harness}");
         match launch {
             Some(p) => {
@@ -217,16 +250,17 @@ fn the_switch_turns_the_card_off_for_a_profile() {
 /// on; a chat captured without a card gets none.
 #[test]
 fn a_spawn_refreshes_stale_numbers_on_the_same_channel() {
-    let stale = render(&facts(Place::Cloud), &[], &no_forks());
+    let stale = session_card(Place::Cloud);
     let mut parts = vec![part_on(stale.clone(), DEVELOPER_INSTRUCTIONS)];
     let env = BTreeMap::new();
-    assert!(refresh(&mut parts, &env, Path::new("/"), false));
-    let text = parts[0].text.as_deref().unwrap();
-    assert_ne!(text, stale);
-    let vcpus = std::thread::available_parallelism().unwrap().get();
-    assert!(text.contains(&format!("This machine now: {vcpus} vCPU")), "{text}");
+    let expected = session_card(Place::here(false));
+    if stale != expected {
+        assert!(refresh(&mut parts, &env, Path::new("/"), false));
+        let text = parts[0].text.as_deref().unwrap();
+        assert_eq!(text, expected);
+    }
     assert_eq!(parts[0].channel.as_deref(), Some(DEVELOPER_INSTRUCTIONS));
-    assert!(!refresh(&mut parts, &env, Path::new("/"), false), "unchanged numbers: no rewrite");
+    assert!(!refresh(&mut parts, &env, Path::new("/"), false), "unchanged place: no rewrite");
     let mut none: Vec<ContextPart> = Vec::new();
     assert!(!refresh(&mut none, &env, Path::new("/"), false));
 }
@@ -243,6 +277,22 @@ fn facts_read_this_machine() {
     assert!(json.contains("\"vcpus\""), "{json}");
     let card = cli("capabilities", false, Path::new("/"));
     assert!(card.contains("<where-you-are>") && card.contains("Details:"), "{card}");
+}
+
+#[test]
+fn capabilities_describes_defaults_without_claiming_a_chat_profile() {
+    let text = cli("capabilities", false, Path::new("/"));
+    assert!(text.contains("Default capabilities for a new cmux chat"), "{text}");
+    assert!(!text.contains("What cmux lets you do in this chat"), "{text}");
+    assert!(!text.contains("This chat renders"), "{text}");
+    let value: serde_json::Value =
+        serde_json::from_str(&cli("capabilities", true, Path::new("/"))).unwrap();
+    assert_eq!(value["capability_scope"], "default_profile");
+    assert!(value["capabilities"].is_array());
+
+    let scoped = render(&facts(Place::Local), &[], &no_forks());
+    assert!(scoped.contains("What cmux lets you do in this chat"), "{scoped}");
+    assert!(!scoped.contains("bg_start"), "{scoped}");
 }
 
 /// The card for a local and a Cloud chat with every tool server on, as the PR shows them

@@ -26,6 +26,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+import functools
+import multiprocessing
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts" / "cmux_worktree.py"
@@ -120,7 +123,142 @@ class Fixture:
         git(self.repo, "fetch", "-q", "origin")
 
 
+
+
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as fh:
+            quota, period = fh.read().split()[:2]
+        if quota != "max":
+            cpus = min(cpus, max(1, int(quota) // max(1, int(period))))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        @functools.wraps(fn)
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        return wrapper
+
+    return decorator
+
+
+def _replay_fork_result(self, result):
+    key = (type(self).__name__, self._testMethodName)
+    if getattr(self, "_running_in_pool", False) or key not in _FORK_RESULTS:
+        return None
+    orig_result = result
+    if result is None:
+        result = self.defaultTestResult()
+        start_run = getattr(result, "startTestRun", None)
+        if start_run is not None:
+            start_run()
+    result.startTest(self)
+    try:
+        outcome = _FORK_RESULTS[key]
+        if outcome is None:
+            result.addSuccess(self)
+        elif outcome[0] == "skip":
+            result.addSkip(self, outcome[1])
+        else:
+            try:
+                self.fail(outcome[1])
+            except self.failureException:
+                result.addFailure(self, sys.exc_info())
+    finally:
+        result.stopTest(self)
+        if orig_result is None:
+            stop_run = getattr(result, "stopTestRun", None)
+            if stop_run is not None:
+                stop_run()
+    return result
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if res.unexpectedSuccesses:
+        problems.extend(f"unexpected success: {test}" for test in res.unexpectedSuccesses)
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    work = [item for item in _FORK_METHODS if not getattr(_FORK_CLASSES.get(item[0]), "__unittest_skip__", False)]
+    workers = min(len(work), _usable_cpus(), 6)
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, work, chunksize=1)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class AddTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is AddTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.f = Fixture(Path(self._tmp.name).resolve())
@@ -135,6 +273,7 @@ class AddTests(unittest.TestCase):
         self.assertEqual(files.stdout, "", "the index's stat data does not match the files")
         self.assertEqual(git(worktree, "status", "--porcelain").stdout, "")
 
+    @_fork_case("AddTests")
     def test_add_clones_the_seed_and_moves_it_to_the_commit(self) -> None:
         seeded = tool(self.f.repo, self.f.seed, "seed", self.f.s)
         self.assertEqual(seeded.returncode, 0, seeded.stderr)
@@ -162,6 +301,7 @@ class AddTests(unittest.TestCase):
         # The seed stays clean, so the next add clones it too.
         self.assertEqual(git(self.f.seed, "status", "--porcelain", "--ignored").stdout, "")
 
+    @_fork_case("AddTests")
     def test_add_makes_the_seed_when_there_is_none(self) -> None:
         dest = self.f.tmp / "wt"
         result = tool(self.f.repo, self.f.seed, "add", "--json", "--detach", str(dest), "origin/main")
@@ -184,15 +324,19 @@ class AddTests(unittest.TestCase):
         self.assertEqual(json.loads(again.stdout)["method"], "clone", again.stdout)
         self.assert_clean_fresh(self.f.tmp / "wt2")
 
+    @_fork_case("AddTests")
     def test_add_checks_out_when_it_cannot_clone(self) -> None:
         dest = self.f.tmp / "wt"
         result = tool(self.f.repo, self.f.seed, "add", "--json", "-b", "plain", str(dest), self.f.c,
                       env={"CMUX_WORKTREE_NO_CLONE": "1"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["method"], "checkout")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["method"], "checkout")
+        self.assertEqual(report["clone_fallback"], "disabled by CMUX_WORKTREE_NO_CLONE=1")
         self.assert_clean_fresh(dest)
         self.assertEqual((dest / "src" / "edit.txt").read_text(), "two\n")
 
+    @_fork_case("AddTests")
     def test_cargo_target_is_seeded_from_a_sibling_less_incremental(self) -> None:
         (self.f.repo / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n')
         git(self.f.repo, "add", "-A")
@@ -230,6 +374,18 @@ class GitCowTests(unittest.TestCase):
     """Installed as `git-cow` on PATH, the tool is `git cow`: `git worktree add`'s arguments and
     defaults (the commit is HEAD, a bare path names a new branch), with the files cloned."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is GitCowTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.f = Fixture(Path(self._tmp.name).resolve())
@@ -254,6 +410,7 @@ class GitCowTests(unittest.TestCase):
         out = git(self.f.repo, "worktree", "list", "--porcelain").stdout
         return {block.split("\n")[0][len("worktree "):]: block for block in out.strip().split("\n\n")}
 
+    @_fork_case("GitCowTests")
     def test_add_b_is_registered_at_head_and_shares_the_seeds_blocks(self) -> None:
         dest = self.f.tmp / "wt"
         result = self.cow("add", "--no-track", "-b", "feature", "../wt")
@@ -270,12 +427,14 @@ class GitCowTests(unittest.TestCase):
             self.assertEqual(physical_offset(dest / "src" / "big.bin"), physical_offset(self.f.seed / "src" / "big.bin"),
                              "an unchanged file is not a clone of the seed's")
 
+    @_fork_case("GitCowTests")
     def test_a_bare_path_makes_the_branch_it_names(self) -> None:
         result = self.cow("add", str(self.f.tmp / "topic"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("branch refs/heads/topic", self.registered()[str(self.f.tmp / "topic")])
         self.assertEqual(git(self.f.repo, "rev-parse", "topic").stdout.strip(), self.f.c)
 
+    @_fork_case("GitCowTests")
     def test_an_existing_branch_is_checked_out(self) -> None:
         git(self.f.repo, "branch", "old", self.f.s)
         result = self.cow("add", str(self.f.tmp / "old-wt"), "old")
@@ -283,6 +442,7 @@ class GitCowTests(unittest.TestCase):
         self.assertIn("branch refs/heads/old", self.registered()[str(self.f.tmp / "old-wt")])
         self.assertTrue((self.f.tmp / "old-wt" / "gone.txt").exists())
 
+    @_fork_case("GitCowTests")
     def test_what_it_cannot_clone_is_a_plain_worktree_and_no_seed(self) -> None:
         for number, env in enumerate(({"GIT_COW": "0"}, {"CMUX_WORKTREE_NO_CLONE": "1"})):
             dest = self.f.tmp / f"plain-{number}"
@@ -293,6 +453,7 @@ class GitCowTests(unittest.TestCase):
             self.assertFalse(self.f.seed.exists(), f"{env}: a seed was made for a plain worktree")
 
     @unittest.skipIf(DARWIN, "a volume without reflinks: Linux ext4 or overlay")
+    @_fork_case("GitCowTests")
     def test_a_volume_without_reflinks_gets_a_plain_checkout_and_no_seed(self) -> None:
         probe = self.f.tmp / "probe"
         probe.write_text("x")
@@ -305,6 +466,7 @@ class GitCowTests(unittest.TestCase):
         self.assertFalse(self.f.seed.exists(), "a seed (a full copy) was made where clones are not possible")
         self.assertEqual(git(self.f.tmp / "wt", "status", "--porcelain").stdout, "")
 
+    @_fork_case("GitCowTests")
     def test_a_failed_add_leaves_no_worktree_and_no_branch(self) -> None:
         # read-tree fails: the index lock is taken (another git), as a full disk or a stop would fail it.
         hooks = self.f.tmp / "hooks"
@@ -317,6 +479,7 @@ class GitCowTests(unittest.TestCase):
         self.assertFalse(dest.exists(), "a half-made worktree folder stayed")
         self.assertEqual(git(self.f.repo, "branch", "--list", "broken").stdout, "", "the branch the add made stayed")
 
+    @_fork_case("GitCowTests")
     def test_the_post_checkout_hook_runs_as_for_git_worktree_add(self) -> None:
         hooks = self.f.tmp / "hooks"
         hooks.mkdir()
@@ -329,6 +492,7 @@ class GitCowTests(unittest.TestCase):
         lines = (self.f.tmp / "hook.log").read_text().splitlines()
         self.assertIn(f"{self.f.tmp / 'hooked'} {'0' * 40} {self.f.c} 1", lines)
 
+    @_fork_case("GitCowTests")
     def test_other_commands_are_git_worktrees(self) -> None:
         self.assertEqual(self.cow("add", "-b", "x", str(self.f.tmp / "x")).returncode, 0)
         listed = self.cow("list", "--porcelain")
@@ -341,6 +505,7 @@ class GitCowTests(unittest.TestCase):
         self.assertEqual(version.returncode, 0, version.stderr)
         self.assertTrue(version.stdout.startswith("git-cow "), version.stdout)
 
+    @_fork_case("GitCowTests")
     def test_remove_never_collects_an_overlay_checkout_that_is_not_mounted(self) -> None:
         # A `wt new` overlay checkout after a reboot, which git has let go of: its folder shows only the .git file,
         # its files are in its layer (<parent>/.wt-overlay/<name>/u). `git cow remove` finishes a mounted one git
@@ -372,6 +537,19 @@ def load_tool():
 class MountHolderTests(unittest.TestCase):
     """A lazy `umount -l` leaves the overlay alive until its holders let go: git cow names them, never silently."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is MountHolderTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
+    @_fork_case("MountHolderTests")
     def test_names_the_processes_with_a_cwd_or_an_open_file_inside(self) -> None:
         tool_module = load_tool()
         with tempfile.TemporaryDirectory() as tmp:
@@ -397,6 +575,7 @@ class MountHolderTests(unittest.TestCase):
         self.assertRegex(text, rf"{in_fd.pid} \([^:]+: fd \d+\)")
         self.assertNotIn(f"{out_cwd.pid} (", text)
 
+    @_fork_case("MountHolderTests")
     def test_counts_the_processes_it_could_not_read(self) -> None:
         if os.geteuid() == 0:
             self.skipTest("root reads every process")
@@ -412,6 +591,7 @@ class MountHolderTests(unittest.TestCase):
                 os.chmod(hidden / "fd", 0o700)
         self.assertEqual((held, unreadable), ([], 1))
 
+    @_fork_case("MountHolderTests")
     def test_the_lazy_note_says_umount_l_and_names_holders_or_says_it_could_not_look(self) -> None:
         tool_module = load_tool()
         target = Path("/w/lane--x")
@@ -426,6 +606,19 @@ class MountHolderTests(unittest.TestCase):
 
 @unittest.skipUnless(DARWIN, "dedupe needs APFS clones")
 class DedupeTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is DedupeTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("DedupeTests")
     def test_dedupe_clones_unchanged_files_and_leaves_changed_ones(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             f = Fixture(Path(tmp).resolve())
@@ -453,6 +646,7 @@ class DedupeTests(unittest.TestCase):
             self.assertEqual(git(old, "status", "--porcelain").stdout, " M src/edit.txt\n")
 
 
+    @_fork_case("DedupeTests")
     def test_a_stopped_dedupe_leaves_no_lock_and_no_half_clone(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             f = Fixture(Path(tmp).resolve())
@@ -490,6 +684,19 @@ class DedupeTests(unittest.TestCase):
 
 
 class StatMatchTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is StatMatchTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("StatMatchTests")
     def test_a_new_device_number_alone_is_not_a_change(self) -> None:
         spec = importlib.util.spec_from_file_location("cmux_worktree", TOOL)
         module = importlib.util.module_from_spec(spec)
@@ -507,7 +714,95 @@ class StatMatchTests(unittest.TestCase):
             self.assertFalse(module.same_stat(fresh, moved))
 
 
+
+class SparseCheckoutCloneTests(unittest.TestCase):
+    """Sparse-checkout worktrees carry CE_SKIP_WORKTREE entries that are absent on disk."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is SparseCheckoutCloneTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
+    def _load_module(self):
+        spec = importlib.util.spec_from_file_location("cmux_worktree", TOOL)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def _make_sparse_repo(self, tmp: Path):
+        f = Fixture(tmp)
+        (f.repo / "excluded").mkdir()
+        (f.repo / "excluded" / ".gitignore").write_text("*.png\n")
+        (f.repo / "excluded" / "heavy.bin").write_bytes(b"heavy")
+        git(f.repo, "add", "-A")
+        git(f.repo, "commit", "-qm", "add excluded dir")
+        git(f.repo, "push", "-q", "origin", "main")
+        git(f.repo, "fetch", "-q", "origin")
+        head = git(f.repo, "rev-parse", "HEAD").stdout.strip()
+        git(f.repo, "config", "extensions.worktreeConfig", "true")
+        git(f.repo, "config", "core.sparseCheckout", "true")
+        (f.repo / ".git" / "info" / "sparse-checkout").write_text("/*\n!/excluded/\n")
+        return f, head
+
+    @_fork_case("SparseCheckoutCloneTests")
+    def test_clone_from_seed_preserves_sparse_skip_worktree_entries(self) -> None:
+        module = self._load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            f, head = self._make_sparse_repo(Path(tmp).resolve())
+            git(f.repo, "worktree", "add", "-q", "--detach", str(f.seed), head)
+            self.assertFalse((f.seed / "excluded").exists())
+            dest = f.tmp / "wt"
+            git(f.repo, "worktree", "add", "-q", "--no-checkout", "-b", "sparse-wt", str(dest), head)
+            orig_clone = module.clone_path
+            if not volume_clones(f.tmp):
+                module.clone_path = lambda src, dst, reflink="always": orig_clone(src, dst, reflink="auto")
+            try:
+                seed_commit, count = module.clone_from_seed(module.Seed(f.seed), dest, 20)
+            finally:
+                module.clone_path = orig_clone
+            self.assertEqual(seed_commit, head)
+            self.assertGreater(count, 0)
+            self.assertFalse((dest / "excluded").exists(), "sparse-excluded folder was materialized")
+            self.assertEqual(git(dest, "diff-files", "--name-only").stdout, "")
+            self.assertEqual(git(dest, "status", "--porcelain").stdout, "")
+            ls_v = git(dest, "ls-files", "-v", "excluded/.gitignore").stdout.strip()
+            self.assertTrue(ls_v.startswith("S "), f"expected skip-worktree flag, got: {ls_v!r}")
+
+    @_fork_case("SparseCheckoutCloneTests")
+    def test_clone_from_seed_refuses_mismatched_sparse_rules(self) -> None:
+        module = self._load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            f, head = self._make_sparse_repo(Path(tmp).resolve())
+            git(f.repo, "worktree", "add", "-q", "--detach", str(f.seed), head)
+            dest = f.tmp / "wt"
+            git(f.repo, "worktree", "add", "-q", "--no-checkout", "-b", "sparse-diff", str(dest), head)
+            dest_gdir = Path(git(dest, "rev-parse", "--path-format=absolute", "--git-dir").stdout.strip())
+            (dest_gdir / "info" / "sparse-checkout").write_text("/*\n")
+            with self.assertRaises(ValueError):
+                module.clone_from_seed(module.Seed(f.seed), dest, 20)
+
 class GcTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is GcTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("GcTests")
     def test_gc_removes_only_landed_clean_idle_worktrees(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             f = Fixture(Path(tmp).resolve())
@@ -543,6 +838,9 @@ class GcTests(unittest.TestCase):
             listing = git(f.repo, "worktree", "list", "--porcelain").stdout
             self.assertNotIn(str(wts["gone"]), listing)
             self.assertNotIn(str(wts["landed"]), listing)
+
+
+_FORK_CLASSES.update({"AddTests": AddTests, "GitCowTests": GitCowTests, "MountHolderTests": MountHolderTests, "DedupeTests": DedupeTests, "StatMatchTests": StatMatchTests, "SparseCheckoutCloneTests": SparseCheckoutCloneTests, "GcTests": GcTests})
 
 
 if __name__ == "__main__":

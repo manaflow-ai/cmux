@@ -1,5 +1,6 @@
 import AppKit
 public import CmuxNextBrowser
+import CmuxNextCompat
 public import CmuxNextTabs
 import CmuxNextWakeups
 public import Foundation
@@ -23,25 +24,36 @@ public import Observation
 @MainActor
 @Observable
 public final class TabFaviconStore {
-    private struct Key: Hashable {
+    private nonisolated struct Key: Hashable, Sendable {
         var profile: BrowserProfileID
         var url: URL
     }
 
     /// Icons per profile and URL. `TabImage` identity is stable per entry,
-    /// so a strip redraws an icon only when it changes.
-    private var images = LRUCache<Key, TabImage>(capacity: 256)
+    /// so a strip redraws an icon only when it changes. Not observed itself: a reader observes its own icon's
+    /// ``changes`` cell, so an icon that lands re-maps the strip items and sidebar rows that show that icon, not
+    /// every one that shows any icon (1,451 workspaces: each landed icon mapped every browser row again).
+    @ObservationIgnored private var images = LRUCache<Key, TabImage>(capacity: 256)
+    /// One change count per icon, moved when it lands or its failure memory ends: the one cell a reader of that icon
+    /// observes. Entries of icons no longer here are discarded unobserved (``discardGone()``).
+    @ObservationIgnored private let changes = ObservedMap<Key, UInt64>()
     /// Counts landed icons: a reader outside an observed strip (Search Tabs, the bookmarks
-    /// bars) re-reads when it moves.
+    /// bars) re-reads when it moves. Never read per tab or row (each reads its own icon's cell).
     public private(set) var revision = 0
+    private struct FreshWaiter {
+        var origin: String?
+        var persist: Bool
+        var keeps: Bool
+        var current: TabImage
+        var onFresh: (@MainActor (TabImage) -> Void)?
+    }
+
     /// One fetch per missing icon; each ends on its own (the loader's timeout).
     @ObservationIgnored private var pending: [Key: Task<Void, Never>] = [:]
+    /// Callers that already showed a cached disk icon while a fresher network fetch for `Key` is in flight.
+    @ObservationIgnored private var freshWaiters: [Key: [FreshWaiter]] = [:]
     /// Failed URLs, each until its ``failureMemory`` ends.
     @ObservationIgnored private var failed: Set<Key> = []
-    /// Counts ended batches of failures. Observed: a scope that read a missing icon re-renders when a batch ends,
-    /// and that read fetches the icons whose failure ended. One write per batch: a failure and its end write
-    /// nothing else observed, so 500 failed icons do not map every reading scope 500 times.
-    private var forgotten = 0
     /// The failures waiting to end, per backoff step (0 is one ``failureMemory``).
     @ObservationIgnored private var batches: [Int: FailureBatch] = [:]
     /// Failures in a row per URL, for the backoff; a landed icon clears its count.
@@ -96,9 +108,59 @@ public final class TabFaviconStore {
     /// `fetching` off reads only what is here (a list of every bookmark must not fetch every site's icon).
     public func face(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil, page: URL? = nil,
                      origin: String? = nil, persist: Bool = true, fetching: Bool = true) -> TabImage? {
-        let fresh = fetching ? image(for: address, profile: profile, tab: tab) : address.flatMap { cachedImage(for: $0, profile: profile) }
+        let fresh = fetching ? image(for: address, profile: profile, tab: tab) : known(at: address, profile: profile, tab: tab)
         return kept.face(fresh: fresh, origin: origin ?? OriginFaviconKeeper.origin(of: page), profile: profile, persist: persist,
                          keeps: OriginFaviconKeeper.keeps(tab))
+    }
+
+    /// ``face(for:profile:tab:page:origin:persist:fetching:)`` for a reader that cannot observe and so draws once per
+    /// ask (an omnibar row, of any kind): on a miss it awaits the local origin disk read first so a kept icon appears
+    /// immediately without stalling behind a slow network fetch. Only when no disk icon is kept does it wait for the
+    /// in-flight network fetch. When a kept disk icon is returned while a network fetch is still running, `onFresh` is
+    /// called on the main actor if that fetch lands a fresher image (and the origin keeper is updated too).
+    public func settledFace(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil,
+                            origin: String?, persist: Bool = true, fetching: Bool = true,
+                            onFresh: (@MainActor (TabImage) -> Void)? = nil) async -> TabImage? {
+        let read = { self.face(for: address, profile: profile, tab: tab, origin: origin, persist: persist, fetching: fetching) }
+        if let image = read() {
+            registerFreshWaiter(address: address, profile: profile, tab: tab, origin: origin, persist: persist, current: image, onFresh: onFresh)
+            return image
+        }
+        if let origin, let diskRead = kept.pendingRead(origin: origin, profile: profile) {
+            await diskRead.value
+            guard !Task.isCancelled else { return nil }
+            if let image = read() {
+                registerFreshWaiter(address: address, profile: profile, tab: tab, origin: origin, persist: persist, current: image, onFresh: onFresh)
+                return image
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        if let address, let fetch = pendingFetch(address, profile: profile) {
+            await fetch.value
+            guard !Task.isCancelled else { return nil }
+            return read()
+        }
+        return nil
+    }
+
+    private func registerFreshWaiter(address: String?, profile: BrowserProfileID, tab: (any BrowserTab)?,
+                                     origin: String?, persist: Bool, current: TabImage,
+                                     onFresh: (@MainActor (TabImage) -> Void)?) {
+        guard origin != nil || onFresh != nil, let address, let url = URL(string: address) else { return }
+        let key = Key(profile: profile, url: url)
+        guard pending[key] != nil else { return }
+        freshWaiters[key, default: []].append(FreshWaiter(
+            origin: origin, persist: persist, keeps: OriginFaviconKeeper.keeps(tab), current: current, onFresh: onFresh
+        ))
+    }
+
+    /// The icon at `address` already here, never fetched: the store's own, else the one a page's engine already
+    /// fetched (``adopt(_:tab:)``).
+    private func known(at address: String?, profile: BrowserProfileID, tab: (any BrowserTab)?) -> TabImage? {
+        guard let address, let url = URL(string: address) else { return nil }
+        let key = Key(profile: profile, url: url)
+        _ = changes[key]
+        return images.peek(key) ?? adopt(key, tab: tab)
     }
 
     /// The icon at `address` for a page of `profile`, or nil while it loads
@@ -109,6 +171,9 @@ public final class TabFaviconStore {
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
         else { return nil }
         let key = Key(profile: profile, url: url)
+        // This icon's cell only: it moves when the icon lands or its failure memory ends (a read while a fetch is
+        // in flight or held off re-renders then, and that read fetches it again).
+        _ = changes[key]
         if let image = images.peek(key) ?? adopt(key, tab: tab) { return image }
         load(key, tab: tab)
         return nil
@@ -130,21 +195,27 @@ public final class TabFaviconStore {
         return image
     }
 
+    /// How many times the icon at `address` for `profile` landed or ended a failure memory; read inside an observation,
+    /// it observes that one icon's cell, nothing else (``image(for:profile:tab:)`` and ``face(for:profile:tab:page:origin:persist:fetching:)``
+    /// observe the same cell). For a keyed feed that maps a row or tab outside its read of the icon: a row whose icon
+    /// failed reads this for its address and maps again (and fetches it) when its failure memory ends, and no other row does.
+    public func iconChanges(for address: String?, profile: BrowserProfileID) -> UInt64 {
+        guard let address, let url = URL(string: address) else { return 0 }
+        return changes[Key(profile: profile, url: url)] ?? 0
+    }
+
     /// The icon at `address` for `profile` when it is already here; never fetches (a list
     /// of every bookmark must not fetch every site's icon).
     public func cachedImage(for address: String, profile: BrowserProfileID) -> TabImage? {
         URL(string: address).flatMap { images.peek(Key(profile: profile, url: $0)) }
     }
 
-    /// True while the icon at `address` for `profile` is being fetched.
-    public func isFetching(_ address: String, profile: BrowserProfileID) -> Bool {
-        guard let url = URL(string: address) else { return false }
-        return pending[Key(profile: profile, url: url)] != nil
+    /// The fetch of the icon at `address` for `profile` while it is out, nil when none is (an omnibar row awaits it).
+    public func pendingFetch(_ address: String, profile: BrowserProfileID) -> Task<Void, Never>? {
+        URL(string: address).flatMap { pending[Key(profile: profile, url: $0)] }
     }
 
     private func load(_ key: Key, tab: (any BrowserTab)?) {
-        // Read even while a fetch is in flight: a scope that met this fetch re-renders when its failure memory ends.
-        _ = forgotten
         guard !failed.contains(key), pending[key] == nil else { return }
         pending[key] = Task { [weak self, weak tab, loader] in
             let icon: NSImage?
@@ -152,10 +223,21 @@ public final class TabFaviconStore {
             guard let self else { return }
             self.pending[key] = nil
             if let cgImage = icon?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                self.images.set(TabImage(cgImage), for: key)
+                let landed = TabImage(cgImage)
+                self.images.set(landed, for: key)
                 self.failures.removeAll { $0 == key }
+                self.moved(key)
                 self.revision += 1
+                if let waiters = self.freshWaiters.removeValue(forKey: key) {
+                    for waiter in waiters {
+                        if waiter.keeps, let origin = waiter.origin {
+                            self.kept.keep(landed, origin: origin, profile: key.profile, persist: waiter.persist)
+                        }
+                        if landed !== waiter.current { waiter.onFresh?(landed) }
+                    }
+                }
             } else {
+                self.freshWaiters.removeValue(forKey: key)
                 self.remember(failed: key)
             }
         }
@@ -179,14 +261,30 @@ public final class TabFaviconStore {
         batches[step]?.timer.schedule(after: Self.failureMemory(after: step + 1)) { @MainActor [weak self] in self?.forget(step) }
     }
 
-    /// Ends the failures of `step` whose memory is over, in one observed write, and times the ones that came after.
+    /// Ends the failures of `step` whose memory is over and times the ones that came after. Each ended icon moves its
+    /// own cell: the scopes that show one of them re-render (and fetch it), no other scope does.
     private func forget(_ step: Int) {
         guard var batch = batches[step] else { return }
         failed.subtract(batch.ending)
-        forgotten += 1
+        for key in batch.ending { moved(key) }
         batch.ending = batch.next
         batch.next = []
         batches[step] = batch.ending.isEmpty ? nil : batch
         arm(step)
+    }
+
+    /// Moves `key`'s cell: the readers of that one icon re-render.
+    private func moved(_ key: Key) {
+        changes[key] = (changes[key] ?? 0) &+ 1
+        discardGone()
+    }
+
+    /// Keeps the cells to about the icons this store still knows: past twice what it can hold, the cells of icons it
+    /// dropped (out of the cache, no fetch out, no failure held) go, unobserved (a reader of one still hears its next
+    /// change). Each pass drops at least half the cells, so it costs O(1) per change over time.
+    private func discardGone() {
+        let known = images.count + failed.count + pending.count
+        guard changes.storedKeyCount > 2 * max(images.capacity, known) else { return }
+        changes.discard { [images, failed, pending] key in images.peek(key) != nil || failed.contains(key) || pending[key] != nil }
     }
 }

@@ -7,8 +7,17 @@ license.workspace = true
 publish.workspace = true
 description = "Read-only reader of the macOS Messages database (chat.db) for cmux's opt-in Messages mirror: threads, group chats, messages and a watermark for live updates"
 
+[features]
+# Default enables the read-only SQLite `chat.db` reader (`Reader`, `default_database_path`,
+# `MirrorError::Sqlite`). Callers that only need the wire models, Apple timestamp conversion,
+# NSAttributedString typedstream decoder, or Messages.app sender (`model`, `apple_to_unix_ms`,
+# `decode_attributed_body`, `send`) can opt out of `reader` to avoid compiling `libsqlite3-sys`
+# (C) and `rusqlite`.
+default = ["reader"]
+reader = ["dep:rusqlite"]
+
 [dependencies]
-rusqlite = { workspace = true }
+rusqlite = { workspace = true, optional = true }
 serde = { workspace = true }
 
 [dev-dependencies]
@@ -16,3 +25,7 @@ serde_json = { workspace = true }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "reader"
+required-features = ["reader"]

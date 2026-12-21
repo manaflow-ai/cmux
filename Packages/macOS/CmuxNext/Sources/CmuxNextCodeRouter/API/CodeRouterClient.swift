@@ -1,5 +1,4 @@
 public import CmuxEgress
-import CmuxNextCloud
 public import Foundation
 
 /// A CodeRouter control-plane failure. Messages come from the server's
@@ -60,17 +59,6 @@ public struct CodeRouterClient: Sendable {
         self.timeout = timeout
     }
 
-    /// Every account the team's CodeRouter holds that this user may see.
-    public func linkedAccounts() async throws -> [LinkedAccount] {
-        struct Native: Decodable { var accounts: [NativeAccountRow] }
-        struct Claude: Decodable { var accounts: [ClaudeAccountRow] }
-        async let native = decode(Native.self, try await send("GET", "/api/coderouter/accounts"))
-        async let claude = decode(Claude.self, try await send("GET", "/api/coderouter/claude-upstream"))
-        let labeler = await labeler()
-        return try await native.accounts.compactMap { LinkedAccount(native: $0, labeler: labeler) }
-            + claude.accounts.compactMap { LinkedAccount(claude: $0, labeler: labeler) }
-    }
-
     /// One control-plane request with an optional team override, returning
     /// the JSON body with every account identity redacted
     /// (``AccountJSONRedactor``). The `coderouter.*` socket methods pass
@@ -128,8 +116,8 @@ public struct CodeRouterClient: Sendable {
         let session = session, prepared = request
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await withDeadline(timeout, label: "\(method) \(path)") { try await session.data(for: prepared) }
-        } catch is DeadlineExceeded {
+            (data, response) = try await HTTPServerProbe.withDeadline(timeout) { try await session.data(for: prepared) }
+        } catch is HTTPServerProbe.DeadlineExceeded {
             throw CodeRouterError.timedOut(path)
         } catch let error as URLError where error.code == .timedOut {
             throw CodeRouterError.timedOut(path)

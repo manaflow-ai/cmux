@@ -5,6 +5,9 @@ import base64, json, os, subprocess, sys, tempfile, unittest
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import functools
+import multiprocessing
+import threading
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -22,7 +25,143 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
+
+
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as fh:
+            quota, period = fh.read().split()[:2]
+        if quota != "max":
+            cpus = min(cpus, max(1, int(quota) // max(1, int(period))))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        @functools.wraps(fn)
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        return wrapper
+
+    return decorator
+
+
+def _replay_fork_result(self, result):
+    key = (type(self).__name__, self._testMethodName)
+    if getattr(self, "_running_in_pool", False) or key not in _FORK_RESULTS:
+        return None
+    orig_result = result
+    if result is None:
+        result = self.defaultTestResult()
+        start_run = getattr(result, "startTestRun", None)
+        if start_run is not None:
+            start_run()
+    result.startTest(self)
+    try:
+        outcome = _FORK_RESULTS[key]
+        if outcome is None:
+            result.addSuccess(self)
+        elif outcome[0] == "skip":
+            result.addSkip(self, outcome[1])
+        else:
+            try:
+                self.fail(outcome[1])
+            except self.failureException:
+                result.addFailure(self, sys.exc_info())
+    finally:
+        result.stopTest(self)
+        if orig_result is None:
+            stop_run = getattr(result, "stopTestRun", None)
+            if stop_run is not None:
+                stop_run()
+    return result
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if res.unexpectedSuccesses:
+        problems.extend(f"unexpected success: {test}" for test in res.unexpectedSuccesses)
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    work = [item for item in _FORK_METHODS if not getattr(_FORK_CLASSES.get(item[0]), "__unittest_skip__", False)]
+    workers = min(len(work), _usable_cpus(), 8)
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, work, chunksize=1)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class ReleaseNotesTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is ReleaseNotesTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("ReleaseNotesTests")
     def test_pr_body_description_is_plain_and_deterministic(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -86,6 +225,7 @@ class ReleaseNotesTests(unittest.TestCase):
             "Tabs stay put after a restart, across every workspace window.",
         )
 
+    @_fork_case("ReleaseNotesTests")
     def test_summary_lines_carry_no_work_tracking_codes_or_infrastructure(self):
         # Leo 2026-11-02, on What's New rows: "why is the what's new the 0 information density one".
         import importlib.util
@@ -105,6 +245,7 @@ class ReleaseNotesTests(unittest.TestCase):
         # No filler under a title: a PR body with nothing usable gives no description.
         self.assertEqual(notes.pr_description("", "The run uses cosmic-gray."), "")
 
+    @_fork_case("ReleaseNotesTests")
     def test_description_safety_and_sentence_boundaries(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -152,6 +293,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 self.assertIsNotNone(digest)
                 self.assertEqual(digest["entries"][0]["summary"]["en"], text)
 
+    @_fork_case("ReleaseNotesTests")
     def test_private_sources_are_rejected_before_markdown_normalization(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -170,6 +312,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 with self.subTest(text=text, prefix=prefix):
                     self.assertEqual(notes.pr_description(prefix + text, "Tabs stay put"), "Tabs stay put.")
 
+    @_fork_case("ReleaseNotesTests")
     def test_sentence_ending_no_and_etc_stop_description_extraction(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -183,6 +326,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 self.assertEqual(notes.pr_description("## Summary\n" + text), first)
                 self.assertEqual(notes.pr_description("## Summary\n" + first), first)
 
+    @_fork_case("ReleaseNotesTests")
     def test_complete_quoted_sentences_still_end_description_extraction(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -196,6 +340,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 self.assertEqual(notes.pr_description(
                     f"## Summary\nDon't close tabs. {opening}Keep tabs.{closing}"), "Don't close tabs.")
 
+    @_fork_case("ReleaseNotesTests")
     def test_public_links_remain_allowed(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -206,6 +351,7 @@ class ReleaseNotesTests(unittest.TestCase):
             "See the changelog for details.",
         )
 
+    @_fork_case("ReleaseNotesTests")
     def test_pr_body_timeout_returns_media_style_empty_fallback(self):
         import importlib.util
         from unittest import mock
@@ -222,6 +368,7 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertEqual(notes.pr_body(123, None, deadline=0), "")
             run.assert_not_called()
 
+    @_fork_case("ReleaseNotesTests")
     def test_pr_body_outage_obeys_shared_budget(self):
         import importlib.util
         from unittest import mock
@@ -243,6 +390,7 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertEqual(elapsed, 25)
             self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [10, 10, 5])
 
+    @_fork_case("ReleaseNotesTests")
     def test_backend_descriptions_are_internal_and_summary_digest_uses_description(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -254,6 +402,7 @@ class ReleaseNotesTests(unittest.TestCase):
         digest = notes.summary_whats_new_digest(args, [{"group": "fixed", "title": "Tabs keep their position", "description": "They stay put after restart."}])
         self.assertEqual(digest["entries"][0]["summary"]["en"], "They stay put after restart.")
 
+    @_fork_case("ReleaseNotesTests")
     def test_build_pr_descriptions_are_embedded_and_backend_items_are_hidden(self):
         since = self.head
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "fix: tabs keep their position after restart (#123)")
@@ -281,6 +430,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual([line["title"] for line in notes["summary"]], ["Tabs keep their position after restart"])
         self.assertEqual(notes["whatsNew"]["entries"][0]["summary"]["en"], "Tabs keep their position after restart.")
 
+    @_fork_case("ReleaseNotesTests")
     def test_invalid_descriptions_fall_back_without_dropping_the_change(self):
         since = self.head
         title = "Tabs keep their position after restart"
@@ -321,6 +471,7 @@ class ReleaseNotesTests(unittest.TestCase):
                     self.assertEqual(entries[0]["id"], "summary-0")
                     self.assertEqual(entries[0]["summary"]["en"], expected)
 
+    @_fork_case("ReleaseNotesTests")
     def test_digest_rejects_invalid_description_without_dropping_valid_title(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -332,6 +483,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIsNotNone(digest)
         self.assertEqual(digest["entries"][0]["summary"]["en"], "Tabs stay put.")
 
+    @_fork_case("ReleaseNotesTests")
     def test_low_density_rows_never_reach_the_digest(self):
         # Leo 2026-11-02, "the 0 information density one": work-stream codes, a code-only subject,
         # a summary that is a piece of its title, and every pipeline line read as "improved".
@@ -367,6 +519,7 @@ class ReleaseNotesTests(unittest.TestCase):
             validate.check_text(problems, "summary", text, "summary", "en")
             self.assertTrue(problems.items, text)
 
+    @_fork_case("ReleaseNotesTests")
     def test_long_digest_title_fallback_never_makes_a_fragment_the_summary(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_descriptions", SCRIPT)
@@ -393,6 +546,7 @@ class ReleaseNotesTests(unittest.TestCase):
             {"group": "fixed", "title": title, "description": description}])
         self.assertEqual(digest["entries"][0]["summary"]["en"], description)
 
+    @_fork_case("ReleaseNotesTests")
     def test_digest_titles_are_unique_when_long_lines_share_a_first_clause(self):
         # Review of #22099: short_title cuts both lines to "Sidebar rows keep their order",
         # and the pre-publish check rejects a digest that shows one title twice.
@@ -410,6 +564,7 @@ class ReleaseNotesTests(unittest.TestCase):
         titles = [entry["title"]["en"].lower() for entry in digest["entries"]]
         self.assertEqual(len(titles), len(set(titles)), titles)
 
+    @_fork_case("ReleaseNotesTests")
     def test_short_title_never_cuts_inside_parentheses(self):
         # Leo 2026-11-01: What's New showed "Routing follow-ups (trim recovered route" over
         # "Prepared presets only, cap before split).", one line cut at a comma inside its parens.
@@ -446,6 +601,7 @@ class ReleaseNotesTests(unittest.TestCase):
         with open(os.path.join(out, f"{build}.json")) as f:
             return json.load(f)
 
+    @_fork_case("ReleaseNotesTests")
     def test_a_highlight_attaches_to_the_build_that_adds_it(self):
         notes = self.build(self.base)
         self.assertEqual([h["title"] for h in notes["highlights"]], ["Updates you barely notice"])
@@ -453,18 +609,21 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(notes["highlights"][0]["body"], "Restart when you want.")
         self.assertEqual(notes["changes"], ["sidebar: tidy", "updates: the R114 card"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_notes_name_their_commit_and_the_time_they_were_made(self):
         # The Updated card names the build by both (Leo 2026-10-26: "it just says updated to nightly").
         notes = self.build(self.base)
         self.assertEqual(notes["head"], self.head)
         self.assertRegex(notes["builtAt"], r"^2\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
+    @_fork_case("ReleaseNotesTests")
     def test_a_later_build_has_no_highlight_only_changes(self):
         added = git(self.repo, "rev-parse", "HEAD~1")
         notes = self.build(added, build="3")
         self.assertEqual(notes["highlights"], [])
         self.assertEqual(notes["changes"], ["sidebar: tidy"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_added_then_reverted_highlight_is_absent_from_notes_and_digest(self):
         path = "release-notes/next/highlights/reverted-tray.md"
         with open(os.path.join(self.repo, path), "w") as f:
@@ -483,6 +642,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 self.assertEqual([e["id"] for e in notes["whatsNew"]["entries"]], ["update-card"])
                 self.assert_valid_digest(notes["whatsNew"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_a_long_summary_line_without_a_clause_stays_out_of_the_digest(self):
         since = self.head
         git(self.repo, "commit", "-q", "--allow-empty", "-m",
@@ -492,6 +652,7 @@ class ReleaseNotesTests(unittest.TestCase):
         # The line stays out; with nothing else to say, the build carries the generic entry.
         self.assertEqual([e["id"] for e in notes["whatsNew"]["entries"]], ["fixes-and-improvements"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_summary_only_build_generates_a_valid_digest(self):
         since = self.head
         for subject in (
@@ -512,6 +673,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertTrue(all(entry["docs"] == "https://cmux.com/docs/changelog" for entry in document["entries"]))
         self.assert_valid_digest(document)
 
+    @_fork_case("ReleaseNotesTests")
     def test_highlight_digest_wins_over_summary_fallback(self):
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "fix: Preserve the selected tab when another window closes")
         self.head = git(self.repo, "rev-parse", "HEAD")
@@ -522,6 +684,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(notes["whatsNew"]["entries"][0]["tryIt"], {"action": "palette.checkForUpdates"})
         self.assert_valid_digest(notes["whatsNew"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_empty_summary_gets_the_generic_digest_with_the_range_link(self):
         # claude-sr2, 2026-10-27: a span with nothing user-facing publishes "Fixes and improvements"
         # linking the span's commits, instead of failing publish-nightly (runs 40357660985, 40232558078).
@@ -540,6 +703,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assert_valid_digest(document)
         self.assertFalse(os.path.exists(os.path.join(self.repo, "out", "community-6.md")))
 
+    @_fork_case("ReleaseNotesTests")
     def test_the_generic_digest_without_a_start_links_the_head_commits(self):
         import argparse, importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_generic", SCRIPT)
@@ -556,6 +720,7 @@ class ReleaseNotesTests(unittest.TestCase):
         result = subprocess.run([sys.executable, VALIDATOR, path], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @_fork_case("ReleaseNotesTests")
     def test_the_index_keeps_the_newest_builds_first(self):
         out = os.path.join(self.repo, "out")
         self.build(self.base, build="2")
@@ -566,6 +731,107 @@ class ReleaseNotesTests(unittest.TestCase):
         with open(os.path.join(out, "index.json")) as f:
             self.assertEqual([b["build"] for b in json.load(f)["builds"]], ["3"])
 
+    @_fork_case("ReleaseNotesTests")
+    def test_metadata_only_pr_list_skips_file_history(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_notes_metadata", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "fix: preserve focus (#302)")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        with patch.object(notes, "git", side_effect=repo_git) as calls:
+            expected = [(s, a) for s, a, _ in notes.span_commits(self.base, self.head, limit=None)]
+            self.assertEqual(calls.call_count, 2)
+            for limit in (None, 1, 0):
+                calls.reset_mock()
+                self.assertEqual(notes.commits_with_authors(self.base, self.head, limit=limit),
+                                 expected[:limit])
+                self.assertEqual(calls.call_count, 1)
+                self.assertNotIn("--name-only", calls.call_args.args)
+
+    @_fork_case("ReleaseNotesTests")
+    def test_bounded_span_path_scan_counts_filtered_commits(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_notes_bounded_paths", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        since = self.head
+        for filename, subject in (("old.txt", "fix: old (#403)"),
+                                  ("visible.txt", "fix: visible (#404)"),
+                                  ("filtered.txt", "drop fixture (#405)")):
+            with open(os.path.join(self.repo, filename), "w") as f:
+                f.write(subject)
+            git(self.repo, "add", filename)
+            git(self.repo, "commit", "-q", "-m", subject)
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        with patch.object(notes, "git", side_effect=repo_git) as calls, \
+                patch.object(notes, "private_text", side_effect=lambda s: None if s.startswith("drop fixture") else s):
+            expected = notes.span_details(since, self.head, limit=None)[:1]
+            self.assertEqual(expected[0][2], ["visible.txt"])
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=1), expected)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=2", path_call)
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=0), [])
+            self.assertEqual(calls.call_count, 1)
+
+    @_fork_case("ReleaseNotesTests")
+    def test_appcast_uses_one_path_scan_and_keeps_full_pr_list(self):
+        import argparse
+        import contextlib
+        import importlib.util
+        import io
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        spec = importlib.util.spec_from_file_location("release_notes_appcast_scan", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        since = self.head
+        for subject in ("fix: keep selection (#401)", "fix: preserve focus (#402)",
+                        "fix: preserve focus again (#402)"):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", subject)
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        update = Mock()
+        fake = type(sys)("nightly_release_notes")
+        fake.update_appcasts = update
+        args = argparse.Namespace(since=since, head=self.head, build="8", appcasts=self.repo,
+                                  feeds=["appcast.xml"])
+        with patch.object(notes, "git", side_effect=repo_git) as calls, \
+                patch.object(notes, "MAX_CHANGES", 1), \
+                patch.dict(sys.modules, {"nightly_release_notes": fake}), \
+                patch.object(sys, "path", list(sys.path)), contextlib.redirect_stdout(io.StringIO()):
+            # Explicitly model the previous cap on summary subjects, but never the PR list.
+            old_subjects = [s for s, _, paths in notes.span_commits(since, self.head, limit=1)
+                            if not notes.tooling_only(paths)]
+            expected = notes.summary_text(notes.summarize_changes(old_subjects)) or "Maintenance and internal improvements."
+            calls.reset_mock()
+            notes.appcast(args)
+            self.assertEqual(calls.call_count, 2)
+            self.assertEqual(sum("--name-only" in c.args for c in calls.call_args_list), 1)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=1", path_call)
+            update.assert_called_once_with(Path(self.repo), "8", expected, ("appcast.xml",),
+                                           since=since, pull_requests=[402, 401])
+
+    @_fork_case("ReleaseNotesTests")
     def test_prs_lists_each_pr_in_the_span_once_newest_first(self):
         since = self.head
         for subject in ("fix(sidebar): keep the row (#101)", "safe-push train: merge abc", "feat: a tab moves (#102)",
@@ -596,6 +862,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.head = git(self.repo, "rev-parse", "HEAD")
         return since
 
+    @_fork_case("ReleaseNotesTests")
     def test_prs_redacts_private_names_with_the_checker_file(self):
         since = self.private_span()
         result = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since, "--repo", "o/r",
@@ -608,6 +875,7 @@ class ReleaseNotesTests(unittest.TestCase):
             "- [#201](https://github.com/o/r/pull/201) fix: route [private]-gateway calls by t"])
         self.assertNotIn("warning", result.stderr)
 
+    @_fork_case("ReleaseNotesTests")
     def test_prs_drops_commits_a_detect_only_checker_flags_and_reads_the_env(self):
         since = self.private_span()
         env = dict(os.environ, CMUX_RELEASE_PRIVATE_NAMES=self.private_names_file(redacts=False))
@@ -619,6 +887,7 @@ class ReleaseNotesTests(unittest.TestCase):
                                                 "- [#202](https://github.com/o/r/pull/202) feat: a tab moves"
                                                 " by t"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_prs_without_the_checker_file_warns_and_does_not_filter(self):
         since = self.private_span()
         env = {k: v for k, v in os.environ.items() if k != "CMUX_RELEASE_PRIVATE_NAMES"}
@@ -627,6 +896,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("zorblax-gateway", result.stdout)
         self.assertIn("not filtered for private names", result.stderr)
 
+    @_fork_case("ReleaseNotesTests")
     def test_prs_caps_the_list_and_counts_the_rest(self):
         since = self.head
         for number in range(1, 6):
@@ -637,6 +907,7 @@ class ReleaseNotesTests(unittest.TestCase):
                                      "- [#4](https://github.com/manaflow-ai/cmux/pull/4) fix: change 4 by t",
                                      "- and 3 more"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_prs_counts_past_the_change_cap_and_escapes_mentions(self):
         # The release body names up to 300 PRs, a busy day's whole build (Leo 2026-11-26: "do we display
         # which prs go into which nightly"); 40 cut most of them.
@@ -648,6 +919,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(lines[2], "- [#305](https://github.com/manaflow-ai/cmux/pull/305) fix: thanks &#64;someone &lt;x> 305 by t")
         self.assertEqual(lines[-1], "- and 5 more")
 
+    @_fork_case("ReleaseNotesTests")
     def test_items_name_their_area_and_the_notes_name_their_span(self):
         # "What's in this build" groups the PRs by area, and `cmux nightly which` needs where a build starts.
         for path, subject in (("webviews/src/chat.ts", "Chat keeps its scroll (#701)"),
@@ -666,6 +938,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual({i["pr"]: i.get("area") for i in notes["items"]},
                          {701: "Agent chat", 702: "Terminal and CLI", 703: "Mac app", 704: "iOS", 705: "Tooling"})
 
+    @_fork_case("ReleaseNotesTests")
     def test_notes_keep_every_item_past_the_old_cap(self):
         since = self.head
         for number in range(1, 251):
@@ -673,6 +946,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.head = git(self.repo, "rev-parse", "HEAD")
         self.assertEqual(len(self.build(since, build="6")["items"]), 250)
 
+    @_fork_case("ReleaseNotesTests")
     def test_items_are_every_commit_with_area_url_and_merge_time(self):
         # Build 4572038238101 carried exactly MAX_CHANGES (200) items: the cap dropped PRs from the notes.
         since = self.head
@@ -689,6 +963,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(notes["since"], {"build": "", "head": since})
         self.assertRegex(notes["publishedAt"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
+    @_fork_case("ReleaseNotesTests")
     def test_a_build_without_a_start_keeps_the_cap_and_no_since(self):
         out = os.path.join(self.repo, "out")
         run(self.repo, "build", "--build", "3", "--short", "1.0.0-nightly.3", "--date", "2026-10-04",
@@ -697,6 +972,7 @@ class ReleaseNotesTests(unittest.TestCase):
             notes = json.load(f)
         self.assertNotIn("since", notes)
 
+    @_fork_case("ReleaseNotesTests")
     def test_since_names_the_previous_build_from_the_index_and_published_at_passes_through(self):
         since = self.head
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "feat: a tab moves (#102)")
@@ -714,6 +990,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(notes["publishedAt"], "2026-11-26T00:42:00Z")
         self.assertEqual(notes["items"][0]["url"], "https://github.com/o/r/pull/102")
 
+    @_fork_case("ReleaseNotesTests")
     def test_pr_index_keeps_each_prs_first_build(self):
         notes_path = os.path.join(self.repo, "n.json")
         previous = os.path.join(self.repo, "prev-pr-index.json")
@@ -735,9 +1012,11 @@ class ReleaseNotesTests(unittest.TestCase):
         with open(out) as f:
             self.assertEqual(sorted(json.load(f)["prs"]), ["101", "102"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_prs_is_empty_for_an_empty_span(self):
         self.assertEqual(run(self.repo, "prs", "--head", self.head, "--since", self.head), "")
 
+    @_fork_case("ReleaseNotesTests")
     def test_signatures_verify_and_tampering_fails(self):
         out = os.path.join(self.repo, "out")
         self.build(self.base)
@@ -753,6 +1032,57 @@ class ReleaseNotesTests(unittest.TestCase):
         result = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
 
+    @_fork_case("ReleaseNotesTests")
+    def test_verify_rejects_non_canonical_base64_and_sign_envelope_roundtrip(self):
+        out = os.path.join(self.repo, "out")
+        self.build(self.base)
+        key = os.path.join(self.repo, "k.pem")
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", key], check=True, capture_output=True)
+        der = subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        public = base64.b64encode(der[-32:]).decode()
+        notes = os.path.join(out, "2.json")
+        run(self.repo, "sign", "--key", key, notes)
+        sig_path = notes + ".sig"
+        with open(sig_path, encoding="utf-8") as f:
+            sig = f.read().strip()
+        # Non-canonical base64 padding bits in detached signature must be refused.
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        perturbed = sig[:85] + alphabet[alphabet.index(sig[85]) ^ 1] + sig[86:]
+        with open(sig_path, "w", encoding="utf-8") as f:
+            f.write(perturbed + "\n")
+        bad = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+        # Hybrid envelope sign/verify roundtrip (including purpose and expiry checks).
+        payload = os.path.join(out, "flags.payload.json")
+        envelope = os.path.join(out, "flags.envelope.json")
+        with open(payload, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "purpose": "cmux-feature-flags", "version": 1,
+                       "expires_at": 4102444800, "default": {"DisabledFeatures": []}, "cohorts": {}}, f)
+        run(self.repo, "sign-envelope", "--key", key, "--public-key", public, "--payload", payload, "--out", envelope)
+        self.assertIn("verified", run(self.repo, "verify-envelope", "--public-key", public,
+                                      "--purpose", "cmux-feature-flags", envelope))
+        wrong = subprocess.run([sys.executable, SCRIPT, "verify-envelope", "--public-key", public,
+                                "--purpose", "cmux-config-ring", envelope], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(wrong.returncode, 0)
+        # Generated PQ partner keys file must match web-ota-pointer.py's {"id", "key", "required"} schema.
+        import importlib.util
+        rn_spec = importlib.util.spec_from_file_location("release_notes_pq_schema", SCRIPT)
+        rn_mod = importlib.util.module_from_spec(rn_spec)
+        rn_spec.loader.exec_module(rn_mod)
+        ptr_path = os.path.join(os.path.dirname(SCRIPT), "web-ota-pointer.py")
+        ptr_spec = importlib.util.spec_from_file_location("web_ota_ptr_pq_schema", ptr_path)
+        ptr_mod = importlib.util.module_from_spec(ptr_spec)
+        ptr_spec.loader.exec_module(ptr_mod)
+        fake_pq = base64.b64encode(bytes([0x42]) * 2592).decode("ascii")
+        keys_path = rn_mod._keys_file_for_content_key(out, public, pq_public_key=fake_pq, pq_required=True)
+        partners = ptr_mod.load_partners(keys_path)
+        self.assertEqual(len(partners), 1)
+        [(pq_id, pq_raw, required)] = next(iter(partners.values()))
+        self.assertEqual(len(pq_raw), 2592)
+        self.assertTrue(required)
+        self.assertEqual(len(pq_id), 16)
+
     def commits(self, *subjects):
         since = self.head
         for subject in subjects:
@@ -760,6 +1090,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.head = git(self.repo, "rev-parse", "HEAD")
         return since
 
+    @_fork_case("ReleaseNotesTests")
     def test_user_facing_commits_give_a_whats_new_digest(self):
         # 2026-10-20: the digest summary lost its period, the validator wants whole sentences, so
         # every summary-built entry was dropped and the update card read "What's new in this build".
@@ -773,6 +1104,7 @@ class ReleaseNotesTests(unittest.TestCase):
         for entry in entries:
             self.assertTrue(entry["summary"]["en"].endswith("."), entry)
 
+    @_fork_case("ReleaseNotesTests")
     def test_agent_and_prompt_ids_never_reach_the_summary(self):
         since = self.commits("feat(next): nested groups up to 3 levels with one machine per tree (a283)",
                              "Hover card: move the card's scroll view by the wheel delta directly (u3320)")
@@ -793,6 +1125,7 @@ class ReleaseNotesTests(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", subject)
         self.head = git(self.repo, "rev-parse", "HEAD")
 
+    @_fork_case("ReleaseNotesTests")
     def test_release_tooling_never_reaches_the_summary(self):
         # Leo's update to nightly 4037632091801 (2026-10-26) read "Fixed: validate release headings
         # within their day": #25533 changed only the release-notes checker and its test.
@@ -813,6 +1146,7 @@ class ReleaseNotesTests(unittest.TestCase):
         entries = (notes.get("whatsNew") or {}).get("entries", [])
         self.assertEqual([e["title"]["en"] for e in entries], ["Rows keep their order after a rename"])
 
+    @_fork_case("ReleaseNotesTests")
     def test_odd_subjects_and_file_names_keep_their_own_paths(self):
         # A subject with separators in it, and file names with spaces, a newline and a tab: each
         # commit keeps its own files.
@@ -826,6 +1160,7 @@ class ReleaseNotesTests(unittest.TestCase):
                          [(9103, True), (9102, True), (9101, False)])
         self.assertEqual(len(notes["changes"]), 3)
 
+    @_fork_case("ReleaseNotesTests")
     def test_tooling_paths(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("release_notes_paths", SCRIPT)
@@ -854,6 +1189,7 @@ class ReleaseNotesTests(unittest.TestCase):
                       ["THIRD_PARTY_LICENSES.md"], ["CHANGELOG.md"]):
             self.assertFalse(notes.tooling_only(paths), paths)
 
+    @_fork_case("ReleaseNotesTests")
     def test_a_move_counts_at_both_ends(self):
         # A shipping file moved into tests/ is not a tooling-only commit.
         self.touch("feat: tab rows (#9201)", "webviews/src/pages/sidebar/Rows.tsx")
@@ -875,6 +1211,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 result.summary = f.read()
         return result
 
+    @_fork_case("ReleaseNotesTests")
     def test_check_publishes_a_build_with_no_entries_with_the_generic_one_and_a_warning(self):
         since = self.commits("ci: tick the nightly", "test(next): a red test")
         self.build(since, build="8")
@@ -886,6 +1223,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("### Generic What's New entry", result.summary)
         self.assertIn(link, result.summary)
 
+    @_fork_case("ReleaseNotesTests")
     def test_check_still_fails_when_every_highlight_is_malformed(self):
         # A highlight with neither a try-it action nor a docs link fails validation and is dropped;
         # with no summary line to stand in, the build keeps no digest and the gate fails as before.
@@ -902,6 +1240,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("no What's New entries", result.stderr)
         self.assertNotIn("::warning", result.stdout)
 
+    @_fork_case("ReleaseNotesTests")
     def test_check_fails_a_malformed_digest(self):
         since = self.commits("ci: tick the nightly")
         notes = self.build(since, build="15")
@@ -913,6 +1252,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("docs must be an https URL", result.stderr)
 
+    @_fork_case("ReleaseNotesTests")
     def test_a_highlight_sharing_the_generic_id_is_not_taken_for_it(self):
         # Review of #25987: a real highlight named fixes-and-improvements.md gets the generic
         # entry's id; check treats it as a normal entry (no warning), even with tryIt and no docs.
@@ -931,6 +1271,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("::warning", result.stdout)
         self.assertEqual(result.summary, "")
 
+    @_fork_case("ReleaseNotesTests")
     def test_check_passes_a_build_with_entries(self):
         since = self.commits("feat(next): click a background task to see everything it ran")
         notes = self.build(since, build="9")
@@ -940,6 +1281,106 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("ok: 1 What's New entries: Click a background task to see everything it ran", result.stdout)
         self.assertNotIn("::warning", result.stdout)
         self.assertEqual(result.summary, "")
+
+
+
+class ReleaseNotesFetchSpanTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is ReleaseNotesFetchSpanTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.source = os.path.join(self.tmp.name, "source")
+        git_fixture_env.init_repo(self.source, "-b", "main")
+        git(self.source, "config", "user.email", "t@example.com")
+        git(self.source, "config", "user.name", "t")
+        self.commits = [self.commit("base")]
+        for i in range(4):
+            self.commits.append(self.commit("main " + str(i)))
+        self.clone = os.path.join(self.tmp.name, "clone")
+
+    def commit(self, message):
+        git(self.source, "commit", "-q", "--allow-empty", "-m", message)
+        return git(self.source, "rev-parse", "HEAD")
+
+    def fetch(self, head, since=None):
+        script = os.path.join(os.path.dirname(SCRIPT), "fetch-release-notes-span.sh")
+        args = ["bash", script, "origin", head, "nightly-next"]
+        if since is not None:
+            args.append(since)
+        env = git_fixture_env.fixture_env({
+            **os.environ, "CMUX_NOTES_GIT_MIRRORS": "",
+            "ORIGIN_NET_TRIES": "1", "RELEASE_NOTES_FETCH_DEPTH": "10",
+        })
+        result = subprocess.run(args, cwd=self.clone, env=env,
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    @_fork_case("ReleaseNotesFetchSpanTests")
+    def test_full_local_span_needs_no_remote(self):
+        git_fixture_env.clone_repo(self.source, self.clone)
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.tmp.name, "absent"))
+        result = self.fetch(self.commits[-1], self.commits[0])
+        self.assertIn("span already complete locally", result.stderr)
+
+    @_fork_case("ReleaseNotesFetchSpanTests")
+    def test_prefetched_shallow_span_needs_no_second_fetch(self):
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=3")
+        self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.tmp.name, "absent"))
+        result = self.fetch(self.commits[-1], self.commits[-3])
+        self.assertIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count",
+                             self.commits[-3] + ".." + self.commits[-1]), "2")
+        self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
+
+    @_fork_case("ReleaseNotesFetchSpanTests")
+    def test_missing_since_uses_existing_fetch(self):
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=2")
+        result = self.fetch(self.commits[-1], self.commits[0])
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count",
+                             self.commits[0] + ".." + self.commits[-1]), "4")
+
+    @_fork_case("ReleaseNotesFetchSpanTests")
+    def test_shared_merge_base_with_cut_side_branch_still_fetches(self):
+        since = self.commits[-2]
+        git(self.source, "checkout", "-q", "-b", "side", since)
+        for i in range(5):
+            self.commit("side " + str(i))
+        git(self.source, "checkout", "-q", "main")
+        git(self.source, "merge", "--no-ff", "-q", "side", "-m", "merge side")
+        head = git(self.source, "rev-parse", "HEAD")
+        expected = git(self.source, "rev-list", "--count", since + ".." + head)
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=3")
+        self.assertEqual(git(self.clone, "merge-base", since, head), since)
+        self.assertNotEqual(git(self.clone, "rev-list", "--count", since + ".." + head), expected)
+        result = self.fetch(head, since)
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count", since + ".." + head), expected)
+
+    @_fork_case("ReleaseNotesFetchSpanTests")
+    def test_mutable_tag_still_reads_remote(self):
+        git(self.source, "tag", "nightly-next", self.commits[0])
+        git_fixture_env.clone_repo(self.source, self.clone)
+        git(self.source, "tag", "-f", "nightly-next", self.commits[-2])
+        result = self.fetch(self.commits[-1])
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-parse", "refs/tags/nightly-next"), self.commits[-2])
+
+
+_FORK_CLASSES.update({"ReleaseNotesTests": ReleaseNotesTests, "ReleaseNotesFetchSpanTests": ReleaseNotesFetchSpanTests})
 
 
 if __name__ == "__main__":

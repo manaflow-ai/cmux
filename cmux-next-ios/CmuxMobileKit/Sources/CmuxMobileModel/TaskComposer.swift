@@ -235,7 +235,7 @@ public struct TaskDraft: Hashable, Sendable {
         case keptLast
         /// ``agentLimit`` agents are chosen already.
         case atLimit
-        /// A phone can't start this agent.
+        /// The Mac can't run this agent now (its launcher's `unavailable`).
         case unavailable
     }
 
@@ -260,6 +260,14 @@ public struct TaskDraft: Hashable, Sendable {
         guard macID != self.macID else { return }
         self.macID = macID
         picks = []
+        // A folder is one Mac's: the new Mac starts in its own recent folder.
+        directory = nil
+    }
+
+    /// A folder on `macID`, from its recent folders or Browse Folders…: the task runs there.
+    public mutating func chooseFolder(_ path: String, on macID: String) {
+        chooseMac(macID)
+        directory = path
     }
 
     /// The workspace title: the typed name, else the prompt's first line, shortened at a word.
@@ -295,6 +303,9 @@ public enum TaskDeliveryFailure: Hashable, Sendable {
 /// Why New Task's Start is off, in the composer's words; nil when it can start.
 public enum TaskStartBlocker: Hashable, Sendable {
     case noMac
+    /// A Mac is online, but none offers an agent this phone may start (I37: New Task stays,
+    /// and says what to do).
+    case noAgentSetUp
     case noPrompt
     case noAgent
     case noFolder
@@ -303,9 +314,10 @@ public enum TaskStartBlocker: Hashable, Sendable {
     public var message: String {
         switch self {
         case .noMac: "No Mac is online to start the task on."
+        case .noAgentSetUp: "Set up an agent in cmux on your Mac to start tasks from your iPhone."
         case .noPrompt: "Describe the task to start it."
         case .noAgent: "Choose an agent to run the task."
-        case .noFolder: "Agents start in a project folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…)."
+        case .noFolder: "Choose a folder for the task: open a workspace in it first (New Workspace › Browse Folders…)."
         case .tooManyAgents: "Choose at most \(TaskDraft.agentLimit) agents."
         }
     }
@@ -327,15 +339,20 @@ extension WorkspaceCreator {
         return macs.first { $0.id == draft.macID } ?? macs.first { $0.id == targetMac?.id } ?? macs.first
     }
 
-    /// The folders a task may start in on `macID`: the Mac's workspace folders, never home.
+    /// The folders a task may start in on `macID`: the Mac's workspace folders, the home folder
+    /// too (T45: the phone refuses no folder; the Mac decides).
     public func taskFolders(on macID: String) -> [String] {
-        recentDirectories(on: macID).filter { $0 != "~" && $0 != "/" && !$0.isEmpty }
+        recentDirectories(on: macID).filter { !$0.isEmpty }
     }
 
-    /// The folder a draft starts in on `macID`: its own when listed, else the most recent.
+    /// The folder a draft starts in on `macID`: its own (a recent folder, or one browsed to on
+    /// that Mac: switching Macs clears it), else the most recent one that is not the home folder
+    /// or above it (a default only, as a plain tap's: the person may pick the home folder
+    /// itself), else the home folder.
     public func taskFolder(for draft: TaskDraft, on macID: String) -> String? {
         let folders = taskFolders(on: macID)
-        return draft.directory.flatMap { folders.contains($0) ? $0 : nil } ?? folders.first
+        let own = draft.directory.flatMap { $0.isEmpty || (draft.macID != nil && draft.macID != macID) ? nil : $0 }
+        return own ?? folders.first(where: Self.isProjectFolder) ?? folders.first
     }
 
     /// The Mac's agents and models for New Task.
@@ -345,7 +362,7 @@ extension WorkspaceCreator {
 
     /// Why `draft` can't start now; nil when it can.
     public func taskBlocker(_ draft: TaskDraft) -> TaskStartBlocker? {
-        guard let mac = taskMac(for: draft) else { return .noMac }
+        guard let mac = taskMac(for: draft) else { return availableMacs.isEmpty ? .noMac : .noAgentSetUp }
         if draft.trimmedPrompt.isEmpty { return .noPrompt }
         if draft.picks.count > TaskDraft.agentLimit { return .tooManyAgents }
         if taskFolder(for: draft, on: mac.id) == nil { return .noFolder }
@@ -412,6 +429,7 @@ extension WorkspaceCreator {
     /// is never lost. `reason`: the Mac's refusal, shown in New Task.
     func restoreTaskDraft(after placeholderID: String, reason: String?) {
         guard let origin = taskOrigins.removeValue(forKey: placeholderID) else { return }
+        keepGivenBack(origin.id)
         var task = origin
         task.picks = []
         let why = reason?.isEmpty == false ? reason
@@ -471,6 +489,9 @@ extension WorkspaceCreator {
             draft.directory = draft.directory ?? taskFolder(for: draft, on: mac.id)
         }
         taskDrafts.save(draft)
+        // The composer holds only the agents given back to it: one still waiting on a trust
+        // question stays on the list too.
+        keepWaitingPicks(of: draft.id)
     }
 
     /// Whether leaving the composer now would lose something: it holds a task that the drafts
@@ -588,8 +609,11 @@ extension WorkspaceCreator {
         if pick.effort.map({ id in !efforts.contains { $0.id == id } }) ?? true {
             pick.effort = last?.effort.flatMap { id in efforts.contains { $0.id == id } ? id : nil } ?? harness.defaultEffort(model: pick.model)
         }
-        if pick.mode.map({ !harness.askingModes.contains($0) }) ?? true {
-            pick.mode = last?.mode.flatMap { harness.askingModes.contains($0) ? $0 : nil } ?? harness.askingModes.first
+        // Any mode the agent reports, a remembered Bypass permissions too (T45); none picked is the
+        // Mac's own start mode, as its New Agent Chat starts.
+        let modes = harness.modes
+        if pick.mode.map({ id in !modes.contains { $0.id == id } }) ?? true {
+            pick.mode = last?.mode.flatMap { id in modes.contains { $0.id == id } ? id : nil }
         }
         var options: [String: String] = [:]
         for option in harness.configOptions {

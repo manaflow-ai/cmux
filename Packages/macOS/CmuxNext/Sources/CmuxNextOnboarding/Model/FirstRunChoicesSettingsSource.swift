@@ -21,13 +21,17 @@ import UniformTypeIdentifiers
 @MainActor
 public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     /// The built-in backgrounds the step offers after None (cmux#49636): Shuffle Paintings, then
-    /// well-known, calm works that read well behind text. Each has a bundled thumbnail; a work whose full
-    /// image is not in the app downloads on its first pick. Settings > Appearance has the rest.
+    /// well-known, diverse works spanning museum icons, dark art, Doré engravings, East Asian
+    /// woodblocks, and calm landscapes. Each has a bundled thumbnail; a work whose full image is
+    /// not in the app downloads on its first pick. Settings > Appearance has the rest.
     nonisolated static let offered = [
         shuffleID,
-        "van-gogh-starry-night", "hokusai-great-wave", "friedrich-wanderer", "dahl-dresden-moonlight", "monet-water-lilies-setting-sun",
-        "hiroshige-kanbara-snow", "van-gogh-almond-blossom", "bruegel-hunters-snow", "roerich-himalayas", "vermeer-pearl-earring",
+        "van-gogh-starry-night", "hokusai-great-wave", "martin-pandemonium", "dore-paradise-lost-book-vi", "van-gogh-almond-blossom",
+        "hokusai-red-fuji", "hiroshige-kanbara-snow", "friedrich-forest-moonlight", "friedrich-wanderer", "roerich-himalayas",
+        "monet-water-lilies-setting-sun", "el-greco-view-of-toledo",
     ]
+    /// Curated interactive Metal living wallpapers offered alongside paintings in the Setup Modal.
+    nonisolated static let liveOffered = ["shader:aurora", "shader:sakura", "shader:rain"]
     /// Shuffle Paintings' `appearance.background` value: a new painting each day.
     nonisolated static let shuffleID = "daily"
     /// The work Shuffle Paintings' tile shows.
@@ -42,8 +46,8 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
 
     /// Every path a pick writes, as the step offers them.
     nonisolated static let pickPaths: [[String]] = [
-        NewTabTemplate.configPath, DensitySetting.configPath, BackdropSelectionSetting.configPath,
-        WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, newChatsInPath,
+        NewTabTemplate.configPath, ChromeStyleSetting.configPath, DensitySetting.configPath, InterfaceSizeSetting.configPath,
+        BackdropSelectionSetting.configPath, WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, newChatsInPath,
     ]
     /// `agentPane.newChatsIn` (Settings > Start New Chats In).
     nonisolated static let newChatsInPath = ["agentPane", "newChatsIn"]
@@ -87,6 +91,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     /// One queued step of the writer: read the file at open, write a pick's batch, or put back what was read.
     private enum Work {
         case capture
+        case restorePlainWindow
         case write([(path: [String], value: JSONValue?)])
         case restore
     }
@@ -97,6 +102,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     private var writer: Task<Void, Never>?
     /// The file's values at open (`capture`), for Skip.
     private var opened: SettingsFileValues?
+    private var openedPlainWindow: FirstRunChoices?
     /// The work style when the step opened, for `pickedWorkStyle` after Skip.
     private var openedWorkStyle: WorkStyle?
     /// `markOpened` asked for the read (it may still be running).
@@ -117,12 +123,15 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         let template = snapshot.root.value(at: ["tabs", "newTabTemplate"])?.stringValue
         let background = snapshot.root.value(at: ["appearance", "background"])?.stringValue
         let runIn = snapshot.root.value(at: Self.newChatsInPath)?.stringValue
+        let textSize = snapshot.root.value(at: InterfaceSizeSetting.configPath)?.doubleValue
         return FirstRunChoices(workStyle: template == "terminal" ? .terminal : .gui,
                                density: Self.density(snapshot.density),
                                background: background == "none" ? nil : background,
                                opacity: snapshot.windowBackground.opacity,
                                material: snapshot.windowBackground.material.flatMap { FirstRunMaterial(rawValue: $0.rawValue) },
-                               chatsRunIn: runIn == "cloud" ? .cloud : .local)
+                               chatsRunIn: runIn == "cloud" ? .cloud : .local,
+                               textSize: textSize,
+                               chromeStyle: snapshot.chromeStyle)
     }
 
     /// The density setting as a preset id: unset is Settings' Default.
@@ -150,13 +159,29 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         return zip(rows, previews).map { FirstRunBackground(id: $0.id, name: $0.name, preview: $1) }
     }
 
+    /// Renders and returns curated living Metal shader wallpapers (Aurora, Sakura, Rain) with
+    /// dark-mode poster thumbnails, returning empty when Metal is unavailable.
+    public static func liveBackgrounds() async -> [FirstRunBackground] {
+        let rows: [(id: String, name: String, url: URL?)] = liveOffered.compactMap { id in
+            guard let selection = BackdropSelection(id: id) else { return nil }
+            return (id, selection.title, selection.thumbnailURL)
+        }
+        let previews = await Self.previews(rows.map(\.url))
+        return zip(rows, previews).compactMap { row, preview in
+            guard let preview else { return nil }
+            return FirstRunBackground(id: row.id, name: row.name, preview: preview)
+        }
+    }
+
     /// Reads the file's values at every path a pick may write (absent ones too), before any pick.
     /// The read queues after a restore still waiting from the window before (a quick reopen from the
     /// palette), so that Skip puts back its own snapshot before this one is taken.
     public func markOpened() {
+        let current = currentChoices()
+        openedPlainWindow = current.background == nil ? current : nil
         captureAsked = true
         captureFailed = false
-        openedWorkStyle = currentChoices().workStyle
+        openedWorkStyle = current.workStyle
         pickedWorkStyle = nil
         pending.removeAll { if case .capture = $0 { true } else { false } }
         let afterRestore = pending.lastIndex { if case .restore = $0 { true } else { false } }.map { $0 + 1 } ?? 0
@@ -168,7 +193,18 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         if new.workStyle != old.workStyle { pickedWorkStyle = new.workStyle }
         var writes: [(path: [String], value: JSONValue?)] = []
         if new.workStyle != old.workStyle { writes.append((NewTabTemplate.configPath, new.workStyle == .terminal ? .string("terminal") : nil)) }
+        if new.chromeStyle != old.chromeStyle { writes.append((ChromeStyleSetting.configPath, ChromeStyleSetting.fileValue(new.chromeStyle))) }
         if new.density != old.density { writes.append((DensitySetting.configPath, .string(new.density))) }
+        if new.textSize != old.textSize { writes.append((InterfaceSizeSetting.configPath, new.textSize.map(JSONValue.number))) }
+        // Turning on art may clear an opaque window in Settings without changing
+        // the picker model. Restore the plain window's exact pair in one publish.
+        if new.background == nil, old.background != nil, let plain = openedPlainWindow,
+           writes.isEmpty, new.chatsRunIn == old.chatsRunIn,
+           new.opacity == plain.opacity, new.material == plain.material {
+            pending.append(.restorePlainWindow)
+            drain()
+            return
+        }
         if new.background != old.background { writes.append((BackdropSelectionSetting.configPath, new.background.map(JSONValue.string))) }
         if new.opacity != old.opacity { writes.append((WindowBackgroundSetting.opacityPath, new.opacity.map(JSONValue.number))) }
         if new.material != old.material { writes.append((WindowBackgroundSetting.materialPath, new.material.map { .string($0.rawValue) })) }
@@ -267,6 +303,14 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
                         }
                     case .write(let writes):
                         try await settings.setSettings(writes, by: .user)
+                    case .restorePlainWindow:
+                        guard let opened else {
+                            failed("window appearance was not read at open")
+                            continue
+                        }
+                        try await settings.restore(opened.restricted(to: [BackdropSelectionSetting.configPath,
+                                                                         WindowBackgroundSetting.opacityPath,
+                                                                         WindowBackgroundSetting.materialPath]))
                     case .restore:
                         guard let opened else {
                             failed("Skip could not put the settings back: they were not read at open")
@@ -294,9 +338,10 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
 
     /// A PNG at most 160 pixels wide of the image at `url`, as a `data:` URL.
     nonisolated static func preview(at url: URL) -> String? {
+        let prepared = BackdropShaderRenderer.prepared(url)
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: 160] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let source = CGImageSourceCreateWithURL(prepared as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }

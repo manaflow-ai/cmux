@@ -159,10 +159,11 @@ fn no_published_channel_installs_the_session_service() {
     } else {
         assert!(lines.contains("launchctl bootstrap"), "{lines}");
     }
-    // Nothing of the store was fetched beyond the channel's one 404.
+    // Nothing of the store was fetched beyond the signed envelope and legacy channel 404s.
     let hits = env.fetcher.hits.lock().unwrap().clone();
-    assert_eq!(hits.len(), 1, "{hits:?}");
-    assert!(hits[0].ends_with("/latest.json"), "{hits:?}");
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert!(hits[0].ends_with("/latest.envelope.json"), "{hits:?}");
+    assert!(hits[1].ends_with("/latest.json"), "{hits:?}");
 }
 
 #[test]
@@ -414,6 +415,104 @@ fn a_unit_cmux_did_not_write_is_refused_and_left_alone() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn unavailable_user_manager_offers_session_startup_only_on_install() {
+    if skip_as_root() {
+        return;
+    }
+    for (args, session) in [
+        ("install", "main"),
+        ("install --binary", "main"),
+        ("install --user --session-name build.2 --json", "build.2"),
+    ] {
+        let env = Env::new();
+        let unavailable = || Output {
+            code: Some(1),
+            stderr: b"Failed to get D-Bus connection: No such file or directory\n".to_vec(),
+            ..Output::default()
+        };
+        env.runner.answer("systemctl --user show", unavailable());
+        let err = env.run(args).unwrap_err();
+        assert_eq!(err.kind.code(), 4, "{err}");
+        assert!(err.message.contains(&format!("cmux daemon ensure --session {session}")), "{err}");
+        let foreground = cmux_server_core::units::session_argv("cmux", session).join(" ");
+        assert!(err.message.contains(&foreground), "{err}");
+        assert!(!env.binary().exists());
+        assert!(!env.home().join(".local/bin/cmux").exists());
+        assert!(!env.home().join(".config/systemd/user/cmux-server.service").exists());
+        assert!(env.fetcher.hits.lock().unwrap().is_empty());
+        let calls = env.runner.lines();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        env.runner.answer("systemctl --user show", unavailable());
+        let err = env.run("uninstall --json").unwrap_err();
+        assert!(!err.message.contains("daemon ensure"), "{err}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fresh_install_startup_uses_the_quoted_cli_outside_path() {
+    if skip_as_root() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("user's tools");
+    std::fs::create_dir(&bin).unwrap();
+    let exe = bin.join("cmux");
+    std::fs::copy(env!("CARGO_BIN_EXE_cmux-server"), &exe).unwrap();
+    let install = std::process::Command::new(&exe)
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", home.path())
+        .args(["server", "install", "--session-name", "build.2", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(install.status.code(), Some(4));
+    let error: serde_json::Value = serde_json::from_slice(&install.stderr).unwrap();
+    let message = error["message"].as_str().unwrap();
+    let quoted = format!("'{}/user'\\''s tools/cmux'", home.path().display());
+    for verb in ["ensure", "start"] {
+        assert!(
+            message.contains(&format!("{quoted} daemon {verb} --session build.2")),
+            "{message}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_systemctl_reports_the_same_startup_path_in_help_and_json() {
+    use std::process::Command;
+
+    if skip_as_root() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cmux-server"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = run(&["server", "install", "--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    let install = run(&["server", "install", "--binary", "--json"]);
+    assert_eq!(install.status.code(), Some(4));
+    assert!(install.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&install.stderr).unwrap();
+    assert_eq!(error["code"], "server.rejected");
+    assert_eq!(error["error"]["message"], error["message"]);
+    for text in [help.as_str(), error["message"].as_str().unwrap()] {
+        assert!(text.contains("systemd user manager"), "{text}");
+        assert!(text.contains("cmux daemon ensure --session main"), "{text}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_unit_systemd_loads_from_elsewhere_is_left_alone() {
     if skip_as_root() {
         return;
@@ -430,6 +529,7 @@ fn a_unit_systemd_loads_from_elsewhere_is_left_alone() {
     env.runner.answer("FragmentPath", elsewhere());
     let err = env.run("install --binary --json").unwrap_err();
     assert!(format!("{err:?}").contains("/usr/lib/systemd/user/cmux-server.service"), "{err:?}");
+    assert!(!err.message.contains("daemon ensure"), "{err}");
     assert!(!env.binary().exists(), "refused before the binary was placed");
     env.runner.answer("FragmentPath", elsewhere());
     assert!(env.run("uninstall --json").is_err());

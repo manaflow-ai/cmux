@@ -98,6 +98,10 @@ export type FoldAnchor = {
   /// once it says another. A control that says nothing counts as drawn.
   control?: HTMLElement;
   from?: string;
+  /// Whether the toggle was opening its body when the hold started (`opensBody(control)` or the
+  /// row's `holdHeader(header, opening)`). False for an explicit close; undefined for a regroup hold
+  /// or hand-built anchor. Only an explicit close (`opening === false`) may promote to a bottom stack.
+  opening?: boolean;
   /// Finds the held line and the control again when an update draws them anew (`lineSelector`), in `root`.
   find?: string;
   controlFind?: string;
@@ -106,7 +110,7 @@ export type FoldAnchor = {
 
 /// The longest a hold waits for the click's change to be drawn and placed (Leo, 2026-11-10, on a
 /// recording at load ~260: "when things get slow this tool call expansion situatoin gets insanely
-/// f***ed"). The hold was timed from the click alone (about 400 ms). Under load the page laid out what
+/// broken"). The hold was timed from the click alone (about 400 ms). Under load the page laid out what
 /// opened, and the transcript measured the row's new height, later than that: no placement pass ran in
 /// between, and the first one after found the hold over. It neither put the line back nor stopped
 /// following the latest row, and the view jumped to the bottom with the clicked line gone from it. The
@@ -223,7 +227,12 @@ export function foldHoldTarget(toggle: HTMLElement, scroller?: HTMLElement): HTM
 /// Holds `toggle` where it is drawn now, for its fold and a little after, counted from the first
 /// placement pass that has the click's change placed (`notePlacement`): `control` is what the reader
 /// clicked, whose state says when that change is drawn.
-export function holdFold(toggle: HTMLElement, now = performance.now(), control?: HTMLElement): FoldAnchor {
+export function holdFold(
+  toggle: HTMLElement,
+  now = performance.now(),
+  control?: HTMLElement,
+  opening?: boolean,
+): FoldAnchor {
   const span = Math.max(foldMs(toggle) + FOLD_SETTLE_MS, FOLD_HOLD_MIN_MS);
   const anchor: FoldAnchor = {
     toggle,
@@ -242,6 +251,8 @@ export function holdFold(toggle: HTMLElement, now = performance.now(), control?:
     const controlFind = control === toggle ? find : lineSelector(control);
     if (controlFind) anchor.controlFind = controlFind;
   }
+  if (opening !== undefined) anchor.opening = opening;
+  else if (control) anchor.opening = opensBody(control);
   const root = typeof toggle.closest === "function" ? toggle.closest(".acpmux-scroll") : null;
   if (root) anchor.root = root;
   return anchor;
@@ -255,8 +266,9 @@ export function clickFold(
   pressed: FoldAnchor | undefined,
   now = performance.now(),
   control?: HTMLElement,
+  opening?: boolean,
 ): FoldAnchor {
-  const fresh = holdFold(toggle, now, control);
+  const fresh = holdFold(toggle, now, control, opening);
   if (!pressed || !foldHolding(pressed, now)) return fresh;
   if (pressed.toggle === toggle) fresh.top = pressed.top;
   // The same click's control (its press, or the click before the row's own anchored-collapse ask):
@@ -264,6 +276,7 @@ export function clickFold(
   if (control && pressed.control && (pressed.control === control || pressed.toggle === toggle)) {
     fresh.control = pressed.control;
     fresh.from = pressed.from;
+    if (opening === undefined && pressed.opening !== undefined) fresh.opening = pressed.opening;
     if (pressed.controlFind) fresh.controlFind = pressed.controlFind;
   }
   return fresh;

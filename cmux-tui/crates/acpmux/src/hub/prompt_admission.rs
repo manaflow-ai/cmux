@@ -70,12 +70,28 @@ impl Stage {
     }
 }
 
+/// A Stop before fallback admission must be for the original
+/// turn (or for the session while no turn was selected).
+pub(super) struct SteerStart {
+    epoch: u64,
+    turn: String,
+}
+
+impl SteerStart {
+    pub(super) fn stopped(&self, session: &Session) -> bool {
+        session.cancelled_since(self.epoch, Some(&self.turn))
+    }
+}
+
 /// One prompt's admission: the lock while it holds it, the step it is in, and whether it reached
 /// a step it must finish (then it is never deferred).
 pub struct Admission {
     guard: StdMutex<Option<OwnedMutexGuard<()>>>,
     stage: StdMutex<Stage>,
     committed: AtomicBool,
+    /// The only admission that has already seen this chat's Stop
+    /// epoch is the fallback of a refused personal steer.
+    pub(super) steer_epoch: Option<SteerStart>,
     acquired: AtomicBool,
     came: Instant,
     /// Someone waits on its acceptance or refusal.
@@ -96,10 +112,19 @@ impl Admission {
     }
 
     fn arrived(session: &Session, came: Instant) -> Arc<Self> {
+        Self::at(session, came, None)
+    }
+
+    pub(super) fn for_steer(session: &Session, epoch: u64, turn: &str) -> Arc<Self> {
+        Self::at(session, Instant::now(), Some(SteerStart { epoch, turn: turn.to_owned() }))
+    }
+
+    fn at(session: &Session, came: Instant, steer_epoch: Option<SteerStart>) -> Arc<Self> {
         Arc::new(Self {
             guard: StdMutex::new(None),
             stage: StdMutex::new(Stage::Setup("admission")),
             committed: AtomicBool::new(false),
+            steer_epoch,
             acquired: AtomicBool::new(false),
             came,
             listened: AtomicBool::new(false),
@@ -152,6 +177,27 @@ impl Admission {
     /// This setup owns the next turn until it starts or hands its place to the queue.
     pub(super) fn claimed_direct_turn(&self) {
         *self.stage.lock().unwrap_or_else(|e| e.into_inner()) = Stage::DirectDispatch;
+    }
+
+    /// A queued prompt starts a fresh cancellation epoch at the turn
+    /// lock. A direct fallback still belongs to the refused steer until
+    /// that claim, so a Stop of a different turn during setup is harmless.
+    /// Other direct prompts keep the epoch they sampled on entry.
+    pub(super) fn cancel_epoch_at_claim(
+        &self,
+        session: &Session,
+        waiting: bool,
+        entered: u64,
+    ) -> Result<u64, RpcError> {
+        if !waiting && self.steer_epoch.is_none() {
+            return Ok(entered);
+        }
+        // Sample first so a concurrent new Stop cannot slip through.
+        let now = session.cancels.load(Ordering::SeqCst);
+        if !waiting && self.steer_epoch.as_ref().is_some_and(|start| start.stopped(session)) {
+            return Err(super::turns::stopped_before_prompt());
+        }
+        Ok(now)
     }
 
     /// The step it is in.
@@ -230,6 +276,7 @@ pub(crate) async fn admit(
 pub(super) struct Deferral {
     blocks: Vec<Value>,
     client: String,
+    steer: bool,
     prompt_id: String,
     control: Control,
     cloud_mobile: bool,
@@ -241,6 +288,7 @@ pub(super) struct Deferral {
     supersede: Option<String>,
     full_access_device: Option<String>,
     admitted: bool,
+    fallback_steer_seq: Option<u64>,
     on_accepted: Arc<StdMutex<Option<Box<dyn FnOnce(Value) + Send>>>>,
 }
 
@@ -260,12 +308,14 @@ pub(super) enum Unanswered {
 impl Unanswered {
     /// Reads `opts` before the prompt's setup takes them. `opts.on_accepted` is routed through
     /// the deferral, so only one of the two ever answers. None when nobody waits on its
-    /// acceptance (the daemon's own prompts), or for a Cloud turn whose fence must see it run in
-    /// place: it waits on.
-    pub(super) fn of(blocks: &[Value], client: &str, opts: &mut PromptOptions) -> Option<Self> {
-        if opts.on_accepted.is_none() || opts.cloud_turn.is_some() {
-            return None;
-        }
+    /// acceptance (the daemon's own prompts).
+    pub(super) fn of(
+        blocks: &[Value],
+        client: &str,
+        steer: bool,
+        opts: &mut PromptOptions,
+    ) -> Option<Self> {
+        opts.on_accepted.as_ref()?;
         if opts.steer_only {
             return Some(Self::SteerUnavailable);
         }
@@ -306,6 +356,7 @@ impl Unanswered {
         Some(Self::Defer(Deferral {
             blocks: blocks.to_vec(),
             client: client.to_owned(),
+            steer,
             prompt_id,
             control: opts.control,
             cloud_mobile: opts.cloud_mobile,
@@ -317,6 +368,7 @@ impl Unanswered {
             supersede: opts.supersede.clone(),
             full_access_device: opts.full_access_device.clone(),
             admitted: opts.admitted,
+            fallback_steer_seq: opts.fallback_steer_seq,
             on_accepted,
         }))
     }
@@ -346,6 +398,10 @@ impl Hub {
     ) -> Result<super::PromptOutcome, RpcError> {
         let text = super::session::prompt_text(&d.blocks);
         let replaced = std::sync::OnceLock::new();
+        let from_agent = d.agent.is_some() || super::inbox::is_notice(d.provenance.as_ref());
+        let trigger = crate::prompt_provenance::is_trigger(d.provenance.as_ref());
+        let steer_on_start =
+            d.steer && !from_agent && !trigger && super::steer_end::may_steer_on_start(session);
         let slot = Slot {
             text: &text,
             blocks: &d.blocks,
@@ -365,8 +421,10 @@ impl Hub {
             replaced: &replaced,
             no_queue: false,
             admitted: d.admitted,
+            fallback_steer_seq: d.fallback_steer_seq,
+            steer_epoch: None,
             after_turn: false,
-            steer_on_start: false,
+            steer_on_start,
             agent_steer: false,
             answer_due: None,
         };

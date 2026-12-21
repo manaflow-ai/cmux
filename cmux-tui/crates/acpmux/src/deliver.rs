@@ -5,8 +5,8 @@
 //! also looked up in the session's log).
 
 use crate::attach::Say;
-use crate::cli::output::{PromptId, queue_prompt};
 use crate::client::Client;
+use crate::output::{PromptId, queue_prompt};
 use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -71,6 +71,26 @@ pub async fn deliver_attached(
     paths: &[PathBuf],
     say: Say<'_>,
 ) -> Result<Value> {
+    deliver_from(client, session, text, prompt_id, steer, provenance, None, paths, say).await
+}
+
+/// [`deliver_attached`] naming its sender `from` (`_meta.acpmux.fromAgent`, as `acpmux send
+/// --from` does): the program or chat that sent it, never the person. A named prompt presents
+/// the host sender token of the daemon it reached by itself (`cli/output.rs`
+/// `with_daemon_sender_token`), so the receiving chat shows its sender verified, whichever home
+/// the caller runs with. `None` keeps the prompt unnamed, as a person types it.
+#[allow(clippy::too_many_arguments)]
+pub async fn deliver_from(
+    client: Arc<Client>,
+    session: &str,
+    text: &str,
+    prompt_id: &str,
+    steer: bool,
+    provenance: Option<&Value>,
+    from: Option<&str>,
+    paths: &[PathBuf],
+    say: Say<'_>,
+) -> Result<Value> {
     let attachments = if paths.is_empty() {
         Vec::new()
     } else {
@@ -79,7 +99,7 @@ pub async fn deliver_attached(
     let prompt = PromptId {
         id: prompt_id.to_owned(),
         resend: true,
-        from_agent: None,
+        from_agent: from.map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned),
         supersede: None,
         class: None,
         pr: None,
@@ -91,7 +111,8 @@ pub async fn deliver_attached(
         relay: None,
         sender_harness: None,
         subagent: None,
-        sender_token: None,
+        // One the caller gave (`ACPMUX_SENDER_TOKEN`); else the reached daemon's.
+        sender_token: from.and_then(|_| crate::sender_token::given(None).ok().flatten()),
         wake_or_fail: false,
         gather: false,
         within: None,

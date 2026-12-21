@@ -313,17 +313,20 @@ for (const [name, run] of [
   ["Claude", claude],
   ["Codex", codex],
 ] as const)
-  test(`${name}: no control but the model button names the effort`, async () => {
+  test(`${name}: the effort chip after the model names the level; no other control does`, async () => {
     await render(snapshot({ options: twoState, current: "off" }, run));
-    expect(host.querySelector(".acpmux-effort, .acpmux-effort-menu")).toBeNull();
+    // Effort is its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
+    // effort pickers); the model chip names no level and no Fast word.
+    const effort = host.querySelector<HTMLElement>(".acpmux-effort .acpmux-picker-button");
+    expect(effort).not.toBeNull();
     const named = [...host.querySelectorAll<HTMLElement>("button, [role=button]")].filter((button) =>
-      // No \b: the button's text runs the name into the level ("Opus 5.5Medium").
-      /medium|reasoning|effort/i.test(`${button.textContent} ${button.getAttribute("aria-label") ?? ""}`),
+      /medium|reasoning/i.test(`${button.textContent} ${button.getAttribute("aria-label") ?? ""}`),
     );
     // Identity, not a deep compare: a JSDOM element's graph is circular.
     expect(named.length).toBe(1);
-    expect(named[0] === chip()).toBe(true);
-    expect(chip().textContent).toContain("Medium");
+    expect(named[0] === effort).toBe(true);
+    expect(effort!.textContent).toContain("Medium");
+    expect(chip().textContent).not.toContain("Medium");
   });
 
 test("a model with no speed option shows no Fast mode row and no bolt", async () => {
@@ -336,7 +339,7 @@ test("a model with no speed option shows no Fast mode row and no bolt", async ()
 });
 
 test("a model whose catalog row has no fast mode shows the row only while fast mode is still on", async () => {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const claude = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "claude")!;
   const slow = claude.models.find((model) => !model.fast && (model.efforts?.length ?? 0) > 0)!;
   const run = {

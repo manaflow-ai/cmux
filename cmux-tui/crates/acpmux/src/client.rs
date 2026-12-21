@@ -39,6 +39,9 @@ pub struct Client {
     /// not inherit the app's environment, so this is how `--group` finds the
     /// matching app CLI from a plain shell.
     daemon_cli_path: std::sync::Mutex<Option<std::path::PathBuf>>,
+    /// The home the daemon named at initialize (a local connection's only), where its host
+    /// sender token is ([`Client::sender_token`]).
+    daemon_home: std::sync::Mutex<Option<std::path::PathBuf>>,
     /// The socket this client connected to: a list caller opens its v2 list on it
     /// (`cli/list_read.rs`).
     socket: std::path::PathBuf,
@@ -194,6 +197,7 @@ impl Client {
             daemon_build: std::sync::Mutex::new(None),
             proven_caller_session: std::sync::OnceLock::new(),
             daemon_cli_path: std::sync::Mutex::new(None),
+            daemon_home: std::sync::Mutex::new(None),
             socket: path.to_path_buf(),
             daemon_abi: std::sync::atomic::AtomicU32::new(0),
             daemon_features: std::sync::Mutex::new(Vec::new()),
@@ -216,18 +220,18 @@ impl Client {
     }
 
     async fn initialize(self: Arc<Self>, include_caller: bool) -> Result<Arc<Self>> {
-        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::hub::VERSION}});
+        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::build_info::VERSION}});
         // Inside an acpmux session: say which, with the caller token the
         // daemon put in that session's env (`hub/person.rs` (a)), only to
         // the socket of the daemon that issued it (never to another daemon,
         // or whatever listens on a path the agent pointed the CLI at).
         let caller = |k: &str| crate::tool_env::var(k).filter(|v| !v.is_empty());
-        let issuer = caller(crate::hub::person::CALLER_SOCKET_ENV);
+        let issuer = caller(crate::person_tokens::CALLER_SOCKET_ENV);
         let mut meta = serde_json::Map::new();
         if include_caller
             && let (Some(id), Some(token), true) = (
                 caller("ACPMUX_SESSION_ID"),
-                caller(crate::hub::person::CALLER_TOKEN_ENV),
+                caller(crate::person_tokens::CALLER_TOKEN_ENV),
                 issuer.is_some_and(|socket| Path::new(&socket) == self.socket),
             )
         {
@@ -272,6 +276,8 @@ impl Client {
         }
         *self.daemon_build.lock_or_recover() =
             init.pointer("/_meta/acpmux/build").and_then(Value::as_str).map(str::to_owned);
+        *self.daemon_home.lock_or_recover() =
+            acpmux_client::sender_token::home_of_initialize(&init);
         *self.daemon_cli_path.lock_or_recover() = init
             .pointer("/_meta/acpmux/cliPath")
             .and_then(Value::as_str)
@@ -346,6 +352,13 @@ impl Client {
     }
 
     /// Whether the daemon listed `feature` or stable capability at initialize.
+    /// The host sender token to present to this daemon (`sender_token::for_daemon`): the one in
+    /// the home it named at initialize, else this CLI's own when this is its own daemon.
+    pub fn sender_token(&self) -> Option<crate::sender_token::Presented> {
+        let home = self.daemon_home.lock_or_recover().clone();
+        crate::sender_token::for_daemon(&self.socket, home.as_deref())
+    }
+
     pub fn daemon_lists(&self, feature: &str) -> bool {
         self.daemon_features.lock_or_recover().iter().any(|f| f == feature)
             || self.daemon_capabilities.lock_or_recover().iter().any(|f| f == feature)
@@ -481,7 +494,7 @@ impl Client {
         }
         // A peer may return the same raw id as a local session. Keep the owner
         // namespace on the tag request just like prompts and lifecycle calls.
-        let Some(id) = crate::cli::resolve::routed_id(reply).ok() else { return };
+        let Some(id) = crate::session_identity::routed_id(reply).ok() else { return };
         let set = json!({ crate::meta_fields::SPAWNED_BY_TAG: parent });
         let _ = self.send_request(method::MUX_TAG, json!({"sessionId": id, "set": set})).await;
     }
@@ -755,8 +768,8 @@ pub fn closed_error(context: &str, daemon_build: Option<&str>) -> anyhow::Error 
     let panic = recent_panic(&crate::config::panic_log_path(), now_ms, pid);
     let (cause, why) = closed_cause(pid, alive, socket, panic.as_ref());
     let build = match daemon_build {
-        Some(b) if b != crate::hub::build() => {
-            format!(" It ran build {b}; this command is build {}.", crate::hub::build())
+        Some(b) if b != crate::build_info::build() => {
+            format!(" It ran build {b}; this command is build {}.", crate::build_info::build())
         }
         _ => String::new(),
     };

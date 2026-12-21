@@ -8,6 +8,64 @@ use super::*;
 /// refusal: past the retry's 5 s backoff a few times, under the client's 30 s limit.
 const BROKEN_ANSWER_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
 
+impl Session {
+    /// Check the incarnation and the exact Stop before dispatching
+    /// any request, including one held across a link handoff.
+    pub(super) async fn request_child(
+        &self,
+        asked_of: Option<Arc<ChildAgent>>,
+        turn_id: Option<&str>,
+        id: &Id,
+        method: &str,
+        params: Option<&Value>,
+    ) -> Option<Arc<ChildAgent>> {
+        // Context was captured before spawning this request task, so cancel
+        // or a new turn cannot make a delayed request join the new ask.
+        let current = self.child.lock().await.clone();
+        // A request handled again is answered only to the agent that asked it, while it still
+        // has the session: a failover's agent starts its request ids over (review 88 of #23322).
+        let child = match (asked_of, current) {
+            (Some(asked), Some(now)) if Arc::ptr_eq(&asked, &now) => asked,
+            (None, Some(now)) => now,
+            _ => return None,
+        };
+        if turn_id.is_some_and(|turn| self.recovered_stop(turn))
+            && self.refuse_stopped_request(&child, id, method, params).await
+        {
+            return None;
+        }
+        Some(child)
+    }
+
+    fn separate_request(&self, method: &str, params: Option<&Value>) -> bool {
+        separate_claude_gate(method, params)
+            || params.and_then(|p| p.get("sessionId")).and_then(Value::as_str).is_some_and(|sid| {
+                self.subagents.lock().unwrap_or_else(|e| e.into_inner()).owns(sid)
+            })
+    }
+
+    pub(in crate::hub) async fn refuse_stopped_request(
+        &self,
+        child: &ChildAgent,
+        id: &Id,
+        method: &str,
+        params: Option<&Value>,
+    ) -> bool {
+        if !self.separate_request(method, params) {
+            // A request that arrived after a prompt-scoped Stop cannot
+            // mutate a file or display a new approval for that prompt.
+            let _ = child
+                .respond(
+                    id.clone(),
+                    Err(RpcError::new(-32000, "the requesting prompt was stopped")),
+                )
+                .await;
+            return true;
+        }
+        false
+    }
+}
+
 impl Hub {
     // ------------------------------------------------------------- inbound
 
@@ -183,8 +241,11 @@ impl Hub {
                 Inbound::Request { id, method: m, params, host_incarnation, .. } => {
                     let hub = self.clone();
                     let s = session.clone();
+                    // Count before taking the turn snapshot. A conditional
+                    // Stop either observes this request or fences its turn.
+                    let busy = super::idle::AgentRequest::new(&session);
                     let epoch = session.permission_epoch.load(Ordering::SeqCst);
-                    let turn_id = session.turn().map(|t| t.turn_id);
+                    let turn_id = session.inbound_request_turn();
                     // Counted here, in the agent's order, as this loop
                     // reads it: a group's timer waits for every request
                     // read so far (`AskInFlight`). One this loop has not
@@ -192,13 +253,12 @@ impl Hub {
                     // of its own.
                     let ask = (m == method::SESSION_REQUEST_PERMISSION)
                         .then(|| super::permission_groups::AskInFlight::new(&session));
-                    if m == method::SESSION_REQUEST_PERMISSION {
+                    if m == method::SESSION_REQUEST_PERMISSION
+                        || m == super::super::elicitation::METHOD
+                    {
                         hub.register_agent_request(&s, &id, host_incarnation.as_deref());
                     }
                     let request_id = id.clone();
-                    // Counted until its task ends: the idle exit never ends an agent that
-                    // waits on an answer to one of its own requests (`idle.rs`).
-                    let busy = super::idle::AgentRequest::new(&session);
                     tokio::spawn(async move {
                         let finish_hub = hub.clone();
                         hub.on_agent_request(
@@ -258,6 +318,8 @@ impl Hub {
                 // `initialize` holds the spawn lock that check takes (review 1 of #26059), unless a
                 // reattach replaced the link since (review 2).
                 Inbound::LinkBroken { agent, lost_lines } => {
+                    // Its host may have died with no word (`host_view.rs`).
+                    self.hosts_changed(Some(&session.id));
                     let child =
                         session.child.lock().await.clone().filter(|c| c.generation == agent);
                     if let Some(child) = child.filter(|c| c.is_broken()) {
@@ -340,6 +402,8 @@ impl Hub {
                         crate::agent::copilot_auth::remove_legacy_session(&session.id);
                         *slot = None;
                     }
+                    // Its host ends next: the rows' view follows it to its death (`host_view.rs`).
+                    self.hosts_changed(Some(&session.id));
                     self.cancel_pending_permissions(&session);
                     self.revoke_permission_chat(&session);
                     // A new agent holds no grant and no undeclared mode.
@@ -384,6 +448,15 @@ impl Hub {
                     }
                     if !intentional {
                         self.set_status(&session, NotWaiting::Disconnected);
+                        // The agent's next prompt says its process ended on its own, not that the
+                        // person stopped it (`cut_cause.rs`), unless the person was stopping it.
+                        if !session
+                            .turn()
+                            .is_some_and(|t| super::cancel::is_stopping(&session, &t.turn_id))
+                        {
+                            let cause = super::cut_cause::harness_exited(code, last.as_deref());
+                            super::cut_cause::set_unless_said(&session, cause);
+                        }
                         // Quit on the account's limit: held until its reset, then started
                         // again with no prompt (`rate_hold.rs` `hold_at_exit`).
                         // This process's own line (`exit_line`), not `stderr_tail`, which still
@@ -609,5 +682,57 @@ impl Hub {
             let _m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             settle_full_access_report(session);
         }
+    }
+}
+
+/// A Claude policy hook can identify a separate agent within one ACP session.
+/// This goes through the ordinary policy check, never auto-approval.
+fn separate_claude_gate(method: &str, params: Option<&Value>) -> bool {
+    method == crate::claude_stdio::TOOL_GATE
+        && params
+            .and_then(|p| p.pointer("/toolCall/_meta/claude/agentId"))
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty())
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod stopped_request_tests {
+    use super::*;
+
+    #[test]
+    fn a_recovered_stop_still_checks_background_claude_policy() {
+        let params = |id| json!({"toolCall":{"_meta":{"claude":{"agentId":id}}}});
+        let gate = crate::claude_stdio::TOOL_GATE;
+        assert!(separate_claude_gate(gate, Some(&params("agent-a"))));
+        assert!(!separate_claude_gate(gate, Some(&params("  "))));
+        assert!(!separate_claude_gate(gate, None));
+        assert!(!separate_claude_gate("fs/write_text_file", Some(&params("agent-a"))));
+    }
+
+    #[tokio::test]
+    async fn a_recovered_stop_preserves_known_native_children_but_not_an_arbitrary_id() {
+        let fake = crate::manifest_path("/tests/fake_agent.py");
+        let mut cfg: crate::config::Config = serde_json::from_value(
+            json!({"harnesses":{"fake":{"argv":["python3",fake]}},"defaultHarness":"fake"}),
+        )
+        .unwrap();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let s = hub
+            .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+            .await
+            .unwrap();
+        {
+            let mut tree = s.subagents.lock().unwrap();
+            tree.set_own(Some("owner"));
+            tree.annotate(&mut json!({"sessionId":"owner","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"late-child","name":"Late","task":"Late","capabilities":{}}}));
+        }
+        let separate =
+            |id| s.separate_request("session/request_permission", Some(&json!({"sessionId":id})));
+        assert!(separate("late-child"));
+        assert!(!separate("owner"));
+        assert!(!separate("not-registered"));
+        hub.shutdown_all().await;
     }
 }

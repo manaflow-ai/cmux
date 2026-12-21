@@ -52,7 +52,8 @@ import UIKit
         guard case .prompt(let text, _, _, let isLast)? = rows.dropFirst().first?.kind else { Issue.record("no task second: \(ids)"); return }
         #expect(text == "Check the dialer")
         #expect(!isLast, "a subagent's task offers no Edit and Resend")
-        #expect(rows.contains { if case .thought = $0.kind { true } else { false } })
+        // Its thought draws no row, as the Mac's Normal level draws none (cmux#74479).
+        #expect(!rows.contains { if case .thought = $0.kind { true } else { false } })
         #expect(rows.contains { if case .toolGroup = $0.kind { true } else { false } })
         #expect(rows.contains { if case .block = $0.kind { true } else { false } })
         // The context reads the subagent's turn (a block's Copy takes its whole answer).

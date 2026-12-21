@@ -1,19 +1,35 @@
-import React, { memo, useEffect, useRef, useState, useSyncExternalStore, useLayoutEffect, useReducer } from "react";
+import React, {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useLayoutEffect,
+  useReducer,
+  useCallback,
+} from "react";
 import { Icon } from "../icons/Icon";
 import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
 import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
+import { WaitSpinner } from "./WaitSpinner";
 import { focusRoute } from "../../../ui/focusRoute";
+import { Button } from "../../../ui/Button";
 import { inlineText } from "../question/inlineText";
 import { CardDismiss } from "../question/CardDismiss";
 import { copyTextResult } from "./clipboard";
 import {
+  customizeRunState,
+  dispatchCustomizeRun,
+  executeCustomizeRun,
   hasCustomizeRunner,
   idleRun,
-  runCustomize,
   runReducer,
+  sameCustomizeRun,
+  subscribeCustomizeRun,
   type CustomizeRun,
+  type RunEvent,
   shareLine,
   shareTarget,
 } from "./customizeRun";
@@ -112,8 +128,12 @@ export const NextStepCard = memo(function NextStepCard({
   // The answer on its way and whether the last one failed: the card says so and keeps its
   // buttons, never drops it. Shared by the card's copies when it has a key.
   const [own, setOwn] = useState<AnswerState>({});
+  const subscribe = useCallback(
+    (listener: () => void) => (answerKey ? subscribeAnswers(listener, answerKey) : () => {}),
+    [answerKey],
+  );
   const answers = useSyncExternalStore(
-    subscribeAnswers,
+    subscribe,
     () => (answerKey ? answerState(answerKey) : own),
     () => own,
   );
@@ -122,8 +142,20 @@ export const NextStepCard = memo(function NextStepCard({
   const update = (state: AnswerState) => (answerKey ? setAnswerState(answerKey, state) : setOwn(state));
   const primary = useRef<HTMLButtonElement>(null);
   // A typed answer (`{label, run}`, customizeRun.ts) runs `cmux customize`: Try it on, then Keep
-  // or Revert. The card's own state: the run is the person's click here, not a reply.
-  const [run, dispatchRun] = useReducer(runReducer, idleRun);
+  // or Revert. Keyed cards share state across copies and preserve settled/tried state across the
+  // webview reload that `try pr:N` / `revert` triggers.
+  const [ownRun, dispatchOwnRun] = useReducer(runReducer, idleRun);
+  const subscribeRun = useCallback(
+    (listener: () => void) => (answerKey ? subscribeCustomizeRun(listener, answerKey) : () => {}),
+    [answerKey],
+  );
+  const sharedRun = useSyncExternalStore(
+    subscribeRun,
+    () => (answerKey ? customizeRunState(answerKey) : ownRun),
+    () => ownRun,
+  );
+  const run = answerKey ? sharedRun : ownRun;
+  const dispatchRun = (event: RunEvent) => (answerKey ? dispatchCustomizeRun(answerKey, event) : dispatchOwnRun(event));
   // Share copies the one-line install of what was tried on; the card says whether it copied, the
   // line, and the daemon's words (where a profile's setup repo is, or why there is no line).
   const [shared, setShared] = useState<{
@@ -134,9 +166,18 @@ export const NextStepCard = memo(function NextStepCard({
   const shown = answer ?? givenAnswer(state);
   const settled = shown !== undefined || superseded;
   const pending = !settled && onAnswer !== undefined && ask.options.length > 0;
+  const [otherFocused, setOtherFocused] = useState(false);
+  // The typed answer stays while it is on its way, so a failed send gives it back to retry. The
+  // pinned copy leaves while its answer goes (PendingAsks.tsx), so a failure hands its words back
+  // through the shared state (`typed`) when it returns.
+  const [draft, setDraft] = useState(() => (state.failed ? (state.typed ?? "") : ""));
+  const hasDraft = draft.length > 0;
+  const hasTyped = draft.trim().length > 0;
+  const otherSelected = otherFocused || hasDraft;
+  const firePrimary = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (!pending || !registerKey) return;
-    return registerKey(() => primary.current?.click());
+    return registerKey(() => firePrimary.current());
   }, [pending, registerKey]);
   // The ask's tag (a tagged ask's, or a wrap-up question's own leading word, wrapUp.ts) as a quiet
   // chip before the question, the hat's chip (hatQuestions.css), never as raw "[trust]" text.
@@ -169,10 +210,6 @@ export const NextStepCard = memo(function NextStepCard({
   }, [pending]);
   // Whether the question or its tail runs past its cap: only then is there a Show more to offer.
   const [whole, setWhole] = useState(false);
-  // The typed answer stays while it is on its way, so a failed send gives it back to retry. The
-  // pinned copy leaves while its answer goes (PendingAsks.tsx), so a failure hands its words back
-  // through the shared state (`typed`) when it returns.
-  const [draft, setDraft] = useState(() => (state.failed ? (state.typed ?? "") : ""));
   const [clipped, setClipped] = useState(false);
   const textRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -218,14 +255,17 @@ export const NextStepCard = memo(function NextStepCard({
       () => update({ failed: true, typed: typed ? text : undefined }),
     );
   };
+  firePrimary.current = () => {
+    if (hasTyped) send(draft, true);
+    else primary.current?.click();
+  };
   const customize = (action: CustomizeRun) => {
     if (run.phase === "running") return;
-    dispatchRun({ type: "start" });
-    void runCustomize(action).then((result) => dispatchRun({ type: "done", run: action, ok: result.ok }));
+    void executeCustomizeRun(action, dispatchRun);
   };
   // After a try-on the card offers Keep and Revert, and Go first when a PR was tried (it marks the
-  // PR merge-ready at the head seen); once one ran, the typed answers are done.
-  const tried = run.phase === "tried";
+  // PR merge-ready at the head seen); keep those rows visible while Keep/Revert/Go is running.
+  const tried = run.phase === "tried" || (run.phase === "running" && run.back === "tried");
   const done = run.phase === "kept" || run.phase === "reverted" || run.phase === "went";
   // Save is Keep: a kept try-on stays in the person's library (RFD 0150). Share copies the line
   // (code as it is; a profile as the setup repo the daemon writes; a folder as its pushed branch)
@@ -284,11 +324,25 @@ export const NextStepCard = memo(function NextStepCard({
         </button>
       )}
       {(done || run.phase === "running" || run.failed) && (
-        <output className="acpmux-next-step__detail">
+        <output
+          className={
+            run.phase === "running" ? "acpmux-next-step__detail acpmux-next-step__status" : "acpmux-next-step__detail"
+          }
+          aria-busy={run.phase === "running" || undefined}
+        >
+          {run.phase === "running" && <WaitSpinner size={12} loading />}
           {run.phase === "running"
-            ? t("liveCustomize.running")
+            ? t(
+                run.running?.customize === "keep"
+                  ? "liveCustomize.keeping"
+                  : run.running?.customize === "revert"
+                    ? "liveCustomize.reverting"
+                    : run.running?.customize === "go"
+                      ? "liveCustomize.going"
+                      : "liveCustomize.running",
+              )
             : run.failed
-              ? t("liveCustomize.failed")
+              ? t(run.failure ?? "liveCustomize.failed")
               : t(
                   run.phase === "kept"
                     ? "liveCustomize.kept"
@@ -299,7 +353,15 @@ export const NextStepCard = memo(function NextStepCard({
         </output>
       )}
       {shared && (
-        <output className="acpmux-next-step__detail">
+        <output
+          className={
+            shared.state === "sharing"
+              ? "acpmux-next-step__detail acpmux-next-step__status"
+              : "acpmux-next-step__detail"
+          }
+          aria-busy={shared.state === "sharing" || undefined}
+        >
+          {shared.state === "sharing" && <WaitSpinner size={12} loading />}
           {t(
             shared.state === "sharing"
               ? "liveCustomize.sharing"
@@ -315,23 +377,29 @@ export const NextStepCard = memo(function NextStepCard({
       )}
       {onAnswer ? (
         <div className="acpmux-next-step__answers">
-          {shownOptions.map((option, index) => (
-            <button
-              key={option.label}
-              ref={index === 0 ? primary : undefined}
-              type="button"
-              className={index === 0 ? "acpmux-next-step__answer is-primary" : "acpmux-next-step__answer"}
-              aria-keyshortcuts={answerKeys(index, index === 0 && registerKey !== undefined)}
-              disabled={sending !== undefined || run.phase === "running"}
-              onClick={() => click(option)}
-            >
-              <span className="acpmux-question-number" aria-hidden="true">
-                {index + 1}
-              </span>
-              <span className="acpmux-next-step__label">{option.key ? t(option.key) : inlineText(option.label)}</span>
-              <ArrowRight size={12} className="acpmux-next-step__arrow" />
-            </button>
-          ))}
+          {shownOptions.map((option, index) => {
+            const rowPrimary = index === 0 && !otherSelected;
+            const rowRunning = run.phase === "running" && sameCustomizeRun(option.run, run.running);
+            return (
+              <button
+                key={option.label}
+                ref={index === 0 ? primary : undefined}
+                type="button"
+                className={rowPrimary ? "acpmux-next-step__answer is-primary" : "acpmux-next-step__answer"}
+                data-running={rowRunning || undefined}
+                aria-busy={rowRunning || undefined}
+                aria-keyshortcuts={answerKeys(index, rowPrimary && registerKey !== undefined)}
+                disabled={sending !== undefined || run.phase === "running"}
+                onClick={() => click(option)}
+              >
+                <span className="acpmux-question-number" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <span className="acpmux-next-step__label">{option.key ? t(option.key) : inlineText(option.label)}</span>
+                <ArrowRight size={12} className="acpmux-next-step__arrow" />
+              </button>
+            );
+          })}
         </div>
       ) : (
         <ul
@@ -367,27 +435,48 @@ export const NextStepCard = memo(function NextStepCard({
         </div>
       )}
       {onAnswer && ask.options.length > 0 && (
-        <label className="acpmux-question-footer acpmux-next-step__other">
-          <span className="acpmux-question-number" data-edit="" aria-hidden="true">
-            <Icon name="action.edit" size={12} />
-          </span>
-          <input
-            ref={field}
-            type="text"
-            aria-label={t("question.other")}
-            placeholder={t("question.otherPlaceholder")}
-            value={draft}
-            disabled={sending !== undefined}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              // Plain Return sends; a chord with Shift, Option, Control or ⌘ stays the field's.
-              if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-              if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-              event.preventDefault();
-              send(draft, true);
-            }}
-          />
-        </label>
+        <div
+          className="acpmux-question-footer acpmux-next-step__other"
+          data-selected={otherSelected || undefined}
+          data-typed={hasTyped || undefined}
+        >
+          <label className="acpmux-next-step__other-field">
+            <span className="acpmux-question-number" data-edit="" aria-hidden="true">
+              <Icon name="action.edit" size={12} />
+            </span>
+            <input
+              ref={field}
+              type="text"
+              aria-label={t("question.other")}
+              aria-keyshortcuts={otherSelected && hasTyped ? "Enter Meta+Enter" : undefined}
+              placeholder={t("question.otherPlaceholder")}
+              value={draft}
+              disabled={sending !== undefined}
+              onFocus={() => setOtherFocused(true)}
+              onBlur={() => setOtherFocused(false)}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                // Plain Return or ⌘↩ sends; Shift, Option and Control stay the field's.
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.shiftKey || event.altKey || event.ctrlKey) return;
+                event.preventDefault();
+                if (event.repeat) return;
+                send(draft, true);
+              }}
+            />
+          </label>
+          <Button
+            bare
+            type="button"
+            className="acpmux-next-step__send"
+            tabIndex={-1}
+            aria-label={t("composer.send")}
+            disabled={!hasTyped || sending !== undefined}
+            onClick={() => send(draft, true)}
+          >
+            <ArrowRight size={12} className="acpmux-next-step__arrow" />
+          </Button>
+        </div>
       )}
       {/* retry-prompt-ok: the person's pick did not send; sending it again is their paid model request. */}
       {failed && <output className="acpmux-next-step__detail">{t("prompt.notSentAgain")}</output>}

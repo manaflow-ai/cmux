@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-hedge",
+  "step": "Stand in for the acpmux companion while the tree publishes",
+  "plumbing": true
+}

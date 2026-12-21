@@ -1,5 +1,6 @@
 // Leo 2026-10-18: the model chip opens a short Claude Code style menu. Since Leo 2026-10-20 it is
-// every composer's one model button ("Opus 5.5  Medium"): no effort chip and no bolt. Since Lucas
+// every composer's one model button, with no bolt; since Aziz, 2026-12-15 its level is a chip of its
+// own after it (match the iPhone composer's model and effort pickers). Since Lucas
 // 2026-11-03 a menu with a harness rail is columns (QuickModelColumns): the rail (Starred, then each
 // harness), the tab's models, then the shown model's settings (Effort levels, Fast as a switch). The
 // account is an avatar in the search row whose card lists the acpmux routes that serve the chat and
@@ -12,6 +13,7 @@ import type { Root } from "react-dom/client";
 import type { UpdateOffer } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { actTurn, until } from "./support/until";
 
 const { DEFAULT_COMPOSER, setComposerSettings } = await importWithDom(
   () => import("../src/agent-session/acpmux/composerSettings"),
@@ -119,7 +121,7 @@ async function mount(
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { ChatAccountsContext, readChatAccounts } = await import("../src/agent-session/acpmux/chatAccounts");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   const acpmux: Snapshot["catalog"] = [
@@ -306,15 +308,22 @@ const click = async (target: HTMLElement) => {
 
 async function open() {
   await act(async () => chipButton().click());
-  await settle();
+  await until(() => menu() !== null, actTurn);
+  // The columns menu fetches the chat's accounts asynchronously (useAccountList); wait for the
+  // account avatar to commit rather than a single setTimeout(0) tick.
+  if (cols() !== null) {
+    await until(() => cols()?.querySelector("button.acpmux-cols-profile") !== null, actTurn);
+  }
 }
 
 /// Opens the avatar's account card: the face of the account in use, then the harness's other ones.
 async function openCard() {
+  await until(() => cols()?.querySelector<HTMLElement>("button.acpmux-cols-profile") !== null, actTurn);
   const avatar = cols()!.querySelector<HTMLElement>("button.acpmux-cols-profile");
   expect(avatar, "the account avatar").not.toBeNull();
-  await click(avatar!);
-  // The card is its own popover beside the menu (cmux#66084), not inside it.
+  await act(async () => avatar!.click());
+  // The card is its own popover beside the menu (cmux#66084), not inside it; wait for it to commit.
+  await until(() => doc().querySelector<HTMLElement>(".acpmux-cols-card") !== null, actTurn);
   const card = doc().querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   return card!;
@@ -329,9 +338,10 @@ const cardRow = (card: HTMLElement, name: string) => cardRows(card).find((row) =
 test("the compact chip names the model and its effort, and a click opens the short menu", async () => {
   await mount({ routes: [] });
   expect(chipButton().textContent).toContain("Opus 5.5");
-  expect(chipButton().textContent).toContain("Medium");
-  // No separate effort chip: Effort is a column of the menu.
-  expect(host.querySelector(".acpmux-effort")).toBeNull();
+  // The level is its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
+  // effort pickers); the menu's Effort column still lists the shown model's levels.
+  expect(chipButton().textContent).not.toContain("Medium");
+  expect(host.querySelector(".acpmux-effort .acpmux-picker-button")?.textContent).toContain("Medium");
   await open();
   expect(cols()).not.toBeNull();
   expect(chipButton().getAttribute("aria-expanded")).toBe("true");
@@ -446,7 +456,7 @@ test("Account preserves the selected legacy route while hiding other unknown rou
   expect(cardRows(card).map(nameOf)).toEqual(["CLI login"]);
 });
 
-// Leo 2026-10-29: "Why the fuck did you remove the fucking account switcher?" #27151 renamed the
+// Leo 2026-10-29: "Why did you remove the account switcher?" #27151 renamed the
 // composer's Account row to Provider. The account switcher stays; Cmux routers in it say Provider,
 // so Leo's "change provider to cmux" still reads as a provider choice.
 test("the composer keeps its Account switcher, with Cmux routers named Provider", async () => {
@@ -476,7 +486,7 @@ test("with no routes, Account offers only the CLI login until a family is known"
 });
 
 test("the rail lists Starred, then each harness; a harness's tab lists its models in place", async () => {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const claude = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "claude")!;
   const starred = claude.models.find((model) => /haiku/i.test(model.id))!.id;
   dom.window.localStorage.setItem("cmux.model-picker.favorites", JSON.stringify([starred]));
@@ -529,7 +539,7 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
 });
 
 test("every harness tab on the rail is a mark with no visible text, its name only its label", async () => {
-  // Leo 2026-10-31: "NOBODY FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON
+  // Leo 2026-10-31: "Nobody asked for the harnesses to have labeled text on
   // THEM THAT'S THE POINT". A glyph-only harness (no brand mark behind it) draws its initial.
   const { rememberHarnessIcons } = await import("../src/agent-session/shared/harnessIcons");
   rememberHarnessIcons([{ id: "glyph-harness", iconSpec: { kind: "glyph", name: "terminal", source: "default" } }]);
@@ -867,6 +877,7 @@ test("a switch acpmux refuses is named in the account card", async () => {
   expect(sent).toEqual([{ method: "route", value: "work" }]);
   if (!cols()) await open();
   const card = await openCard();
+  await until(() => card.querySelector(".acpmux-cols-note")?.textContent === "Couldn’t switch account", actTurn);
   expect(card.querySelector(".acpmux-cols-note")?.textContent).toBe("Couldn’t switch account");
 });
 
@@ -1041,82 +1052,47 @@ test.each([
   expect(menu()).toBeNull();
 });
 
+// Add account opens Settings > Models, where every account and provider is added. The chat draws no
+// sign-in sheet and sends no account.add of its own.
 test.each(["claude", "codex"])(
-  "Add account submits a local native request and refreshes the picker without switching routes (%s)",
+  "Add account opens Settings > Models and adds nothing from the chat (%s)",
   async (family) => {
-    const { postNative, setNativeHost } = await import("../src/agent-session/acpmux/native");
-    const calls: { method: string; params: Record<string, unknown> }[] = [];
-    const listed = {
-      family,
-      routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
-      active: { routeId: "personal", scope: "chat" },
-    };
-    setNativeHost(async (method, params) => {
-      if (method !== "account.add") return undefined;
-      calls.push({ method, params });
-      listed.routes.push({
-        id: String(params.id),
-        name: String(params.name),
-        kind: String(params.kind),
-        serves: true,
-      });
-      return { id: params.id };
+    const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+    const calls: string[] = [];
+    setNativeHost(async (method) => {
+      if (method === "account.add") calls.push(method);
+      return undefined;
     });
-    const addDialog = () => doc().querySelector<HTMLElement>(".acpmux-add-account");
+    const opened: string[] = [];
+    const hear = (event: Event) => {
+      const link = event.composedPath().find((node) => node instanceof dom.window.HTMLAnchorElement);
+      if (!link) return;
+      opened.push((link as HTMLAnchorElement).href);
+      event.preventDefault();
+    };
+    dom.window.addEventListener("click", hear);
     try {
-      const state = await mount(listed, {
-        addAccount: async (params) => {
-          await postNative("account.add", params);
+      const state = await mount(
+        {
+          family,
+          routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
+          active: { routeId: "personal", scope: "chat" },
         },
-      });
+        { addAccount: async () => undefined },
+      );
       await open();
       const add = (await openCard()).querySelector<HTMLElement>('.acpmux-cols-add[role="button"]');
       expect(add?.textContent).toContain("Add account…");
       await click(add!);
-      // The menu gives way to the dialog.
+      expect(opened).toHaveLength(1);
+      expect(opened[0]).toMatch(/^[a-z][a-z0-9+.-]*:\/\/settings\/models$/);
+      // The menu closes; no sheet opens in its place.
       expect(cols()).toBeNull();
-      const dialog = addDialog()!;
-      expect(dialog).not.toBeNull();
-      const fill = async (name: string, value: string) => {
-        const input = dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-        await act(async () => {
-          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-          input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-        });
-      };
-      // No id or folder to type: the new login's id comes from its name, its folder from the id.
-      expect(dialog.querySelector('input[name="id"], input[name="accountHome"]')).toBeNull();
-      await fill("name", "Work login");
-      await act(async () =>
-        dialog
-          .querySelector("form")!
-          .dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
-      );
-      await settle();
-      expect(calls).toEqual([
-        {
-          method: "account.add",
-          params: {
-            id: "work-login",
-            name: "Work login",
-            kind: "direct-subscription",
-            family,
-            accountHome: "~/.cmux/accounts/work-login",
-            ...(family === "codex" ? { shadow: true } : {}),
-          },
-        },
-      ]);
+      expect(doc().querySelector(".acpmux-add-account")).toBeNull();
+      expect(calls).toEqual([]);
       expect(state.sent.filter((item) => item.method === "route")).toEqual([]);
-      expect(addDialog()).toBeNull();
-      // The menu comes back with the new account in the card; the chat stays on its own.
-      if (!cols()) await open();
-      const card = await openCard();
-      expect(cardName(card)).toBe("Personal");
-      const work = cardRows(card).find((row) => nameOf(row) === "Work login");
-      expect(work).toBeDefined();
-      expect(work!.getAttribute("aria-disabled")).not.toBe("true");
-      expect(state.asked.length).toBeGreaterThanOrEqual(2);
     } finally {
+      dom.window.removeEventListener("click", hear);
       setNativeHost(undefined);
     }
   },

@@ -83,7 +83,11 @@ pub(super) async fn send_to_tag(
         }
         let mut prompt_id = template.clone();
         prompt_id.id = uuid::Uuid::now_v7().to_string();
-        let request = prompt_id.params(id, text, steer, None);
+        let request = crate::cli::output::with_daemon_sender_token(
+            &client,
+            &prompt_id,
+            prompt_id.params(id, text, steer, None),
+        );
         match client.request(method::MUX_SEND_QUEUE, json!({"request": request})).await {
             Ok(queued) => {
                 let delivery = queued.get("deliveryId").and_then(Value::as_str).unwrap_or("");
@@ -105,7 +109,7 @@ pub(super) async fn send_to_tag(
                     println!(
                         "{}\tqueued ({} send --status {})",
                         g("name"),
-                        crate::cli::entry::program(),
+                        crate::program_name::program(),
                         g("deliveryId")
                     )
                 }

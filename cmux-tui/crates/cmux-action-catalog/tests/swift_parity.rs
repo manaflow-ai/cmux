@@ -34,6 +34,8 @@ fn repo() -> PathBuf {
 /// - `shortcut-removal/<id>`: a default shortcut this crate dropped that the exports still show.
 /// - `fields/<id>`: fields of an existing action this crate changed, one JSON pointer into the
 ///   action's catalog row per line (`/surfacePlan/palette`); the dump keeps the old value of each.
+/// - `aliases/<id>`: palette aliases of an existing action this crate changed; the dump's (or none)
+///   stand for them until the re-pin.
 /// - `family/<family>/<id>`: a palette family member the dump does not have yet.
 /// - `members/<name>`: a top-level catalog member the dump does not have yet.
 /// - `tier/<list>/<id>`: an id the crate added to the palette tier list `daily` or `niche`.
@@ -441,6 +443,24 @@ fn english_catalog_equals_the_swift_dump() {
         "action-catalog.json",
     );
     swift["actions"] = Value::Array(kept);
+    // Their palette tier and alias rows stay in the dump with them until the re-pin.
+    for tier in ["daily", "niche"] {
+        if let Some(list) = swift["palette"][tier].as_array_mut() {
+            list.retain(|id| !id.as_str().is_some_and(|id| listed(&REMOVAL_AWAITING_REPIN, id)));
+        }
+    }
+    if let Some(aliases) = swift["palette"]["aliases"].as_object_mut() {
+        aliases.retain(|id, _| !listed(&REMOVAL_AWAITING_REPIN, id));
+    }
+    if let Some(families) = swift["palette"]["families"].as_array_mut() {
+        for family in families {
+            if let Some(members) = family["members"].as_array_mut() {
+                members.retain(|id| {
+                    !id.as_str().is_some_and(|id| listed(&REMOVAL_AWAITING_REPIN, id))
+                });
+            }
+        }
+    }
     // The Swift dump reflects each binding's parsed `when` clause too; the catalog keeps its text.
     if let Some(defaults) = swift.get_mut("key_binding_defaults").and_then(Value::as_object_mut) {
         for list in defaults.values_mut() {
@@ -530,6 +550,22 @@ fn english_catalog_equals_the_swift_dump() {
     if let Some(aliases) = rust["palette"]["aliases"].as_object_mut() {
         aliases.retain(|id, _| !listed(&AWAITING_REPIN, id));
     }
+    // `aliases/<id>`: palette aliases the crate changed on an action the pinned app has; the
+    // dump's (or none) stand for them until the re-pin.
+    for id in marked("aliases") {
+        let old = swift["palette"]["aliases"].get(&id).cloned();
+        let aliases = rust["palette"]["aliases"].as_object_mut().expect("palette aliases");
+        assert_ne!(
+            aliases.get(&id),
+            old.as_ref(),
+            "action-catalog.json has {id}'s palette aliases as the crate does: the re-pin landed, so delete {}",
+            marker("aliases", &id)
+        );
+        match old {
+            Some(words) => aliases.insert(id, words),
+            None => aliases.remove(&id),
+        };
+    }
     for tier in ["daily", "niche"] {
         if let Some(list) = rust["palette"][tier].as_array_mut() {
             list.retain(|id| !id.as_str().is_some_and(|id| listed(&AWAITING_REPIN, id)));
@@ -560,7 +596,7 @@ fn english_catalog_equals_the_swift_dump() {
             "the Rust catalog differs from the Swift dump: {difference}. A change the pinned app \
              FFI does not have yet (step A, docs/ci/app-ffi-release.md) waits for the re-pin in a \
              marker under {MARKERS}/: an action's changed field is a JSON pointer line in \
-             fields/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
+             fields/<id>, changed palette aliases in aliases/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
              new palette family member family/<family>/<id>, a changed binding field in \
              bindings/<list>"
         );
@@ -771,7 +807,16 @@ fn action_list_export_matches() {
         if action.shortcut_family == Some("digits") && !shortcut.is_null() {
             shortcut["family"] = serde_json::json!("digits");
         }
-        if !shortcut_awaits_repin(id, &row["default_shortcut"])
+        // A shortcut changed on an action the pinned app already has waits for the re-pin as a
+        // /defaultShortcut line in fields/<id>; once the export has it, the line is stale.
+        if field_awaits_repin(id, "/defaultShortcut") {
+            assert_ne!(
+                row["default_shortcut"],
+                shortcut,
+                "action-surfaces.json has {id}'s shortcut: the re-pin landed, so take /defaultShortcut out of {}",
+                marker("fields", id)
+            );
+        } else if !shortcut_awaits_repin(id, &row["default_shortcut"])
             && !shortcut_removal_awaits_repin(id, &shortcut)
         {
             assert_eq!(
@@ -955,6 +1000,9 @@ fn swift_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `HandlerCoverage.verify` (#43840's three terminal-to-chat rows). So its id must be named in a
 /// Swift source that binds actions (`bind`, `bindEffect`, or `bindUnavailable` until the handler
 /// lands) before the row merges. Rows the dump has are the App's `HandlerCoverageTests`' job.
+/// A catalog request row (`Action::request`) needs no id of its own there: `AppActions.bind` binds
+/// every unbound request row through `CatalogRequestHandlers` before `HandlerCoverage.verify`
+/// runs (`catalog_requests_are_well_formed` keeps each one decodable).
 #[test]
 fn new_rows_in_handler_coverage_categories_have_an_app_binding() {
     let sources = repo().join("Packages/macOS/CmuxNext/Sources");
@@ -994,6 +1042,7 @@ fn new_rows_in_handler_coverage_categories_have_an_app_binding() {
         .collect();
     let missing: Vec<&str> = cmux_action_catalog::actions()
         .filter(|a| HANDLER_COVERAGE_CATEGORIES.contains(&a.category) && !dumped.contains(a.id))
+        .filter(|a| a.request.is_none())
         .map(|a| a.id)
         .filter(|id| {
             let literal = format!("\"{id}\"");

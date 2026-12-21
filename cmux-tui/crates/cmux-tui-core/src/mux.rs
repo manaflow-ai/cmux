@@ -45,7 +45,7 @@ mod restore;
 #[cfg(test)]
 use restore::expected_panes_by_screen;
 use restore::{restore_layout_node_from_known_splits, restore_resource_state};
-mod tree_edit;
+pub(crate) mod tree_edit;
 use tree_edit::{
     active_tree_selection, append_to_auto_layout, clamp_split_ratio, close_pane_delta,
     close_screen_delta, close_surface_delta, close_workspace_delta, collapse_empty_pane,
@@ -145,13 +145,13 @@ pub use results::TerminalCloseResult;
 pub use results::TerminalMoveResult;
 pub use results::TerminalPlacementResult;
 use results::TerminalReservationRequest;
-pub use results::TerminalResolution;
 use results::TreeCloseTarget;
 use results::WorkspaceMutationAuthority;
 pub use results::WorkspaceMutationResult;
 pub use results::WorkspacePlacement;
 use results::terminal_env_field;
 pub(crate) use results::validate_terminal_env;
+pub use results::{TabTerminal, TerminalResolution};
 mod guards;
 use guards::CLIENT_FOCUS_MEMORY_LIMIT;
 use guards::ClientFocusRecord;
@@ -236,13 +236,14 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
-mod program_resume;
+pub(crate) mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
 mod shell_state_save;
 mod tree_revision;
 mod viewport_scroll;
+pub(crate) mod workspace_label;
 mod workspace_name;
 use kitty_reservation::kitty_image_limits_exceed;
 mod agent_presence;
@@ -797,6 +798,8 @@ pub struct Mux {
     /// Shared presentation metadata (workspace groups and workspace
     /// presentation fields), replaced after each registry commit.
     presentation: Mutex<Arc<crate::workspace_registry::PresentationSnapshot>>,
+    /// Sidebar row names by workspace key (mux/workspace_label.rs); a leaf lock.
+    workspace_labels: Mutex<Arc<HashMap<String, workspace_label::PublishedWorkspaceLabel>>>,
     /// Git HEAD lookups keyed by directory, with their background refresh.
     git_heads: Arc<presentation::GitHeadCache>,
     /// One revision of everything `list-workspaces` shows (mux/tree_revision.rs).
@@ -837,7 +840,7 @@ pub struct Mux {
     /// mutex on the reconnect hot path. Startup can adopt a hosted surface
     /// before the frontend installs the sink, so the first diagnostics are
     /// retained per mux until the first reporter arrives.
-    diagnostic_reporter: OnceLock<DiagnosticReporter>,
+    diagnostic_sinks: journal_maintenance::DiagnosticSinks,
     pending_diagnostics: Mutex<Vec<String>>,
     /// Held across one call of `seal_journal_segments`: the owner's sealers
     /// (the maintenance worker, a client's seal, the registry generator)
@@ -940,6 +943,8 @@ pub struct Mux {
     pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
     /// The Linux and Windows Computer Use worker (computer_use_host.rs).
     pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
+    /// What the app's menu bar may list of the workers' Computer Use sessions (computer_use_reaper.rs).
+    pub(crate) computer_use_reaper: crate::computer_use_reaper::Reaper,
     /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
     /// paths read published facts and routes instead of taking the registry and session locks.
     pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,

@@ -34,6 +34,8 @@ mod persisted_format_tests;
 #[cfg(unix)]
 pub(crate) mod proc_table;
 pub mod program_wait;
+#[cfg(test)]
+pub(crate) mod record_loads;
 #[cfg(unix)]
 pub(crate) mod record_watch;
 #[cfg(all(test, acpmux_tests_rest, unix))]
@@ -99,146 +101,8 @@ pub const DEFAULT_BUFFER_CAP: usize = 64 << 20;
 /// Argument that selects the host mode of the acpmux binary.
 pub const HOST_ARG: &str = "__agent-host";
 
-/// Controller to host.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
-pub enum ControllerFrame {
-    Hello {
-        min: u16,
-        max: u16,
-        /// Owner token from the record, lowercase hex.
-        token: String,
-        controller_build: String,
-    },
-    /// Send every retained entry after `after`, then live entries.
-    Resume { after: u64 },
-    /// One ACP message for the harness. The host translates it when the
-    /// harness speaks Claude stream-json, writes it, and echoes the written
-    /// lines as `tap` entries. `receipt` (protocol 2): the host logs its
-    /// receipt (`WRITTEN_METHOD`) once every line of it is written to the harness.
-    Line {
-        msg: Value,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        receipt: Option<u64>,
-    },
-    /// Entries up to `h` are in the controller's log; the host may drop them.
-    Ack { h: u64 },
-    /// End the harness process group: SIGTERM, then SIGKILL after `grace_ms`.
-    Terminate { grace_ms: u64 },
-    /// The controller is going away; the host answers `detach_ack` after
-    /// every prior frame and keeps the harness running.
-    Detach,
-    /// Ask for the translator's state (Claude stream-json harnesses).
-    Query { id: u64 },
-    /// The agent holder (`custody.rs`): on a connection of its own, instead of `Hello`. The
-    /// host answers with its spawn spec and dups of the harness's stdio, its output ring and
-    /// pidfd over `SCM_RIGHTS`, then closes the connection.
-    Custody { token: String },
-}
-
-/// The launch credential's variables (`agent_credentials::launched_with`), said only to the
-/// owner that proved its token. Its `Debug` shows names, never a value.
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LaunchCredential(pub Vec<(String, String)>);
-
-impl LaunchCredential {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl std::fmt::Debug for LaunchCredential {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.0.iter().map(|(k, _)| k)).finish()
-    }
-}
-
-/// Host to controller.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
-pub enum HostFrame {
-    HostHello {
-        version: u16,
-        host_build: String,
-        incarnation: String,
-        harness_pid: Option<u32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        harness_start: Option<u64>,
-        /// Last entry sequence assigned.
-        last_h: u64,
-        /// Last entry the controller acknowledged.
-        acked_h: u64,
-        /// Largest numeric JSON-RPC request id the controller sent the
-        /// harness through this host, so a new controller never reuses one.
-        max_out_id: i64,
-        /// The harness exit code once it exited (`Some(None)` = killed).
-        exited: Option<Option<i32>>,
-        /// The launch credential its harness was started with (cmux#52399): the new daemon holds
-        /// it again for the agent's next start, without reading the agent's own env, which a
-        /// wrapper may have cleaned. Empty from a host of an older build, or with none.
-        #[serde(default, skip_serializing_if = "LaunchCredential::is_empty")]
-        launch_credential: LaunchCredential,
-    },
-    Incompatible {
-        min: u16,
-        max: u16,
-        host_build: String,
-    },
-    Entry {
-        h: u64,
-        e: Entry,
-        /// The output ring's offset after the stdout line this entry is the last of (the agent
-        /// holder, `custody.rs`): a replacement host reads the ring again from there.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        o: Option<u64>,
-    },
-    DetachAck,
-    TerminateAck,
-    /// Another owner connection took over this host.
-    Superseded,
-    /// Answer to `query`; all fields are null for a native ACP harness.
-    QueryReply {
-        id: u64,
-        claude_session_id: Option<String>,
-        modes: Option<Value>,
-        config_options: Option<Value>,
-    },
-}
-
-/// One retained, numbered event. Each entry becomes exactly one record in
-/// the controller's session log (`hostSeq = h`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "k", rename_all = "snake_case")]
-pub enum Entry {
-    /// Log only: a line written to the harness (`dir = out`) or a raw Claude
-    /// line kept beside its translation (`dir = in`).
-    Tap { dir: TapDir, msg: Value },
-    /// An ACP message from the harness: logged, then dispatched.
-    In { msg: Value },
-    /// One stderr line.
-    Err { line: String },
-    /// The harness process group ended.
-    Exit { code: Option<i32> },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TapDir {
-    In,
-    Out,
-}
-
-impl Entry {
-    /// Retained size, for the buffer cap.
-    pub fn weight(&self) -> usize {
-        match self {
-            Entry::Tap { msg, .. } | Entry::In { msg } => msg.to_string().len() + 32,
-            Entry::Err { line } => line.len() + 32,
-            Entry::Exit { .. } => 32,
-        }
-    }
-}
+mod frames;
+pub use frames::{ControllerFrame, Entry, HostFrame, LaunchCredential, TapDir, TextInterrupt};
 
 /// What the controller asks the host to run. Sent once on the private
 /// bootstrap pipe; never written to disk (it carries the environment), but
@@ -262,6 +126,9 @@ pub struct SpawnSpec {
     /// its own environment and may not see the settings file selected by the daemon.
     #[serde(default)]
     pub codex_prompt_suggestions: bool,
+    /// A cache grant resolved by the daemon from its own settings before launching the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_broker_cache: Option<String>,
     /// Directory for the record, socket fallback aside.
     pub hosts_dir: PathBuf,
     pub socket: PathBuf,
@@ -275,6 +142,10 @@ pub struct SpawnSpec {
     /// None: never (a daemon whose idle hibernation is off, or one that predates it).
     #[serde(default)]
     pub orphan_exit: Option<OrphanExit>,
+    /// Launch-time MCP configs for conditional interruption when
+    /// hibernation is off. Otherwise orphan_exit carries the snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interrupt_servers: Vec<crate::sidecar_census::Sidecar>,
     /// The `agents.promptSuggestions` MDM or the team policy forces, as the daemon holds it when it
     /// starts this host (`claude_stdio::prompt_suggestions::managed`): the host is its own process,
     /// so without it a forced value never reached the translator it builds. None: nothing forced
@@ -378,7 +249,7 @@ pub struct Adopt {
 /// comes back ran forever. It ends its harness group, as `Terminate` does, once no controller
 /// was connected for `idle_ms` and its agent is idle by everything the host can see: no request
 /// either side sent waits for its answer, no fenced line waits for its receipt, every entry a
-/// next daemon needs was logged, Claude Code runs no subagent or background shell, and nothing
+/// next daemon needs was logged, no subagent (Claude Code or ACP/Antigravity) or background shell runs, and nothing
 /// but the harness and its MCP servers runs under it (the idle pass's census,
 /// `hub/idle_census.rs`). What it cannot tell keeps it running. That is the end the daemon's
 /// own idle hibernation (`hub/idle.rs`) gives an idle agent: the next prompt resumes it.
@@ -597,6 +468,8 @@ pub fn random_hex(bytes: usize) -> Result<String> {
 
 /// Every record in `dir`: those this build reads, and those it cannot.
 pub fn load_records(dir: &Path) -> Result<(Vec<(PathBuf, HostRecord)>, Vec<UnreadableRecord>)> {
+    #[cfg(test)]
+    record_loads::count();
     // Debug builds only: while the file `ACPMUX_TEST_HOST_RECORDS_FAIL_FILE` names exists, the
     // records cannot be read, as on a disk that fails, so the daemon's integration tests can drive
     // that path. Release builds have no seam.
@@ -776,6 +649,39 @@ pub fn liveness(_dir: &Path, _session_id: &str, _start_nonce: &str) -> Liveness 
     Liveness::Unknown
 }
 
+/// The liveness inode stays with a host across adoption and pool moves.
+/// Keep the first parent edge there as well: the replaceable JSON can
+/// lose fields, be from another build, or disappear during escalation.
+/// Empty locks predate Linux subreaping or belong to an adopted host.
+#[cfg(unix)]
+fn cleanup_root(dir: &Path, session: &str, nonce: &str, host: u32) -> Option<(u32, Option<u32>)> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Read;
+        let mut file = crate::home_fs::OpenOptions::new()
+            .read(true)
+            .open(live_path(dir, session, nonce))
+            .ok()?;
+        match file.metadata().ok()?.len() {
+            0 => {}
+            8 => {
+                let mut word = [0u8; 4];
+                file.read_exact(&mut word).ok()?;
+                if u32::from_le_bytes(word) != host {
+                    return None;
+                }
+                file.read_exact(&mut word).ok()?;
+                let leader = u32::from_le_bytes(word);
+                return (leader > 1 && leader <= i32::MAX as u32).then_some((host, Some(leader)));
+            }
+            _ => return None,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (dir, session, nonce);
+    Some((host, None))
+}
+
 /// End a host without speaking its protocol: the path for a host this build
 /// cannot adopt, frozen across versions. Signals the host only with proof
 /// that the recorded PID is this session's live host: the exact lock its
@@ -818,7 +724,11 @@ pub fn terminate_unadoptable(
         // its harness: take the processes under it (by pid and start time)
         // while the lock still proves `pid` is the host, and end them after
         // it, so no harness runs on without an owner.
-        let under = tree::descendants(&[pid as u32]);
+        let root = cleanup_root(dir, session_id, nonce, pid as u32);
+        let under = tree::host_descendants(root.as_slice());
+        if liveness(dir, session_id, nonce) != Liveness::Live {
+            return Ok(dead_within(TERM_GRACE));
+        }
         // SAFETY: as above, re-proven just now.
         unsafe { libc::kill(pid, libc::SIGKILL) };
         let dead = dead_within(TERM_GRACE);

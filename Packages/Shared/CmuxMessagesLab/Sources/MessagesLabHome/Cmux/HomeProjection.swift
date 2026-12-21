@@ -117,6 +117,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
     let tableShimmer = HomeTableShimmer()
     /// Inline video playback in the bubbles.
     let video = HomeVideo()
+    /// The web videos this transcript's messages link to (HomeWebVideos, HomeProjection+WebVideos).
+    let webVideos = HomeWebVideos()
     /// Prepared attachments in the field by chip id (the chips are MessagesLab's draft; a removed
     /// chip's entry is ignored). Each paste or drop is a chip of its own: the same picture pasted
     /// three times is three chips, each sent (https://github.com/manaflow-ai/cmux/issues/50984), so
@@ -134,6 +136,35 @@ final class HomeProjection: @preconcurrency ChatIntents {
     private(set) var core: ProjectionCore
     var shown: [TranscriptItem] { core.shown }
     var shownSummary: ConversationSummary? { core.summary }
+    private var previousSubstitutions: (quotes: Bool, dashes: Bool)?
+
+    /// A direct link can open an editable field before even the
+    /// preferred Chief or inbox is known. Keep typed punctuation intact
+    /// until a snapshot identifies a non-Chief chat. Hosted inbox entries
+    /// can initially have only a local person and a generic agent.
+    private var literalCommands: Bool {
+        guard let summary = shownSummary else { return true }
+        if summary.kind(me: me) == .chief { return true }
+        return summary.declaredKind == .chief
+            && summary.participants.allSatisfy { $0.id == me || ($0.kind == .agent && !$0.isChief) }
+    }
+
+    /// Chief can run a command exactly as typed. Smart quotes and an em
+    /// dash change shell syntax before the draft even reaches Chief.
+    private func updateComposerPunctuation() {
+        guard let field = controller.demo?.compose.textView.view else { return }
+        if literalCommands {
+            guard previousSubstitutions == nil else { return }
+            previousSubstitutions = (field.isAutomaticQuoteSubstitutionEnabled, field.isAutomaticDashSubstitutionEnabled)
+            field.isAutomaticQuoteSubstitutionEnabled = false
+            field.isAutomaticDashSubstitutionEnabled = false
+        } else if let saved = previousSubstitutions {
+            field.isAutomaticQuoteSubstitutionEnabled = saved.quotes
+            field.isAutomaticDashSubstitutionEnabled = saved.dashes
+            previousSubstitutions = nil
+        }
+    }
+
     var aliases: [IdempotencyKey: ID] { core.aliases }
     private(set) var hasOlder = false
     /// The chat's first page has settled (the store read it, and one pass applied it after): until then
@@ -201,6 +232,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
         // A finished picture redraws only the rows that show it (not every attachment row shown).
         media.onReady = { [weak self] hash in self?.refreshAttachments(only: hash) }
         tablePictures.onReady = { [weak self] source in self?.refreshTablePictures(source: source) }
+        core.videos = webVideos
+        webVideos.onChange = { [weak self] source in self?.refreshWebVideo(source) }
     }
 
     func start() {
@@ -223,6 +256,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         controller.intents = nil
         controller.approvalDecision = nil
         controller.turnFailureAction = nil
+        webVideos.stop()
     }
 
     // MARK: HomeStore -> projection
@@ -327,7 +361,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
             // The store's order is the only order (plans/cmux-next/home-chat-pipeline-DESIGN.md 2.3): a
             // projection that came out of these actions in another order is rebuilt in the store's.
             passStep("dispatch", &mark)
-            if diff.rebuild || !orderMatchesStore() { rebuild() }
+            if diff.rebuild || !orderMatchesStore() { rebuild(pinToBottom: opening) }
             passStep("order+rebuild", &mark)
             for a in core.typing(store.state, wanted: typing) { controller.dispatch(a) }
             passStep("typing", &mark)
@@ -341,7 +375,10 @@ final class HomeProjection: @preconcurrency ChatIntents {
         if titleChanged { applyHeader() }
         refreshAttachments()
         passStep("attachments", &mark)
-        if summaryChanged { onSummaryChange(summary) }
+        if summaryChanged {
+            updateComposerPunctuation()
+            onSummaryChange(summary)
+        }
         passStep("summaryChange", &mark)
         onRowsChange()
         passStep("rowsChange", &mark)
@@ -354,6 +391,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         let (conv, w) = core.install(conversation, items: items, summary: summary)
         self.hasOlder = hasOlder
         let store = controller.install(conv, windowStart: w.start, total: w.total)
+        updateComposerPunctuation()
         store.linkPreviews = linkPreviews
         if let previews = linkPreviews?.previews {
             // A historical outgoing card on screen may receive a late answer from the guarded
@@ -397,13 +435,13 @@ final class HomeProjection: @preconcurrency ChatIntents {
     /// The whole window again, without animation (MessagesLab has no action
     /// for it): `.replaceWindow`, then the pin or the first visible row's
     /// window position is restored.
-    private func rebuild() {
+    func rebuild(pinToBottom: Bool = false) {
         guard let demo = controller.demo, let store = controller.store else { return }
         rebuilds += 1
-        let pinned = store.state.ui.scroll.pinnedToBottom
+        let pinned = pinToBottom || store.state.ui.scroll.pinnedToBottom
         let anchor = demo.anchorProbe
-        let roots = HomeMapping.roots(in: shown, aliases: aliases, summary: shownSummary, media: core.media, links: core.links)
-        let msgs = shown.map { HomeMapping.message($0, aliases: aliases, me: me, summary: shownSummary, media: core.media, links: core.links, roots: roots) }
+        let roots = HomeMapping.roots(in: shown, me: me, aliases: aliases, summary: shownSummary, media: core.media, links: core.links)
+        let msgs = shown.map { HomeMapping.message($0, aliases: aliases, me: me, summary: shownSummary, media: core.media, links: core.links, roots: roots, videos: core.videos) }
         let pendingLocal = store.state.conversation.messages.filter { m in
             aliases.contains { $0.value == m.id } && !msgs.contains { $0.id == m.id }
         }
@@ -458,6 +496,9 @@ final class HomeProjection: @preconcurrency ChatIntents {
     @discardableResult
     func send() -> String? { send(thread: nil) }
 
+    /// cmux: a typed message the host answers itself instead of sending (true: taken, the field clears).
+    var onTakeSend: ((String) -> Bool)?
+
     /// `deferred`: the thread (root, parent) a held send was made in (`refresh`); nil reads the open view.
     private func send(thread deferred: (root: MessageID?, parent: MessageID?)?) -> String? {
         guard let store = controller.store else { return noteSend("refused: transcript_not_ready") }
@@ -474,6 +515,11 @@ final class HomeProjection: @preconcurrency ChatIntents {
         // MessagesLab d0017ba: the reducer's own rule first (Return with nothing to send does nothing:
         // no .send, no flash, no jump, nothing to HomeStore); then a chip whose attachment is not prepared.
         guard Reducer.canSend(draft), !typed.isEmpty || !attachments.isEmpty else { return noteSend("refused: empty_draft") }
+        // The host takes a typed answer itself (Meet Chief's steps): it is not sent, and the field clears.
+        if deferred == nil, attachments.isEmpty, !typed.isEmpty, let take = onTakeSend, take(typed) {
+            controller.dispatch(.setDraft(""))
+            return noteSend("taken: the host answered it")
+        }
         // The open thread or reply view: the send is a reply in that thread (HomeStore's root id).
         let threadRoot: MessageID?, parent: MessageID?
         if let deferred {
@@ -800,7 +846,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     /// pictures that are ready now. A picture whose file could not be made shows as its words instead: its bubble
     /// goes, so the rows map again.
     private func redrawPictures(_ item: TranscriptItem, id: ID, in message: Message) {
-        let parts = HomeMapping.projectedParts(item, summary: shownSummary, media: core.media, links: core.links).parts
+        let parts = HomeMapping.projectedParts(item, me: me, summary: shownSummary, media: core.media, links: core.links, videos: webVideos).parts
         func isPicture(_ part: Part?) -> Bool {
             if case let .attachment(a)? = part { return HomeMapping.pictureSource(a.id) != nil }
             return false
@@ -962,6 +1008,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func toggleVideo(_ ref: PartRef, _ attachment: ID) {
+        if toggleWebVideo(ref, attachment) { return }
         guard let attachmentRef = attachmentRef(ref.messageId, attachment) else { return }
         video.toggle(ref, attachment: attachmentRef, source: media)
     }
@@ -969,6 +1016,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     func videoState(_ ref: PartRef) -> HomeVideoState { video.state(ref) }
 
     func openVideo(_ ref: PartRef, _ attachment: ID) {
+        if openWebVideo(ref, attachment) { return }
         guard let attachmentRef = attachmentRef(ref.messageId, attachment) else { return }
         video.openLarge(ref, attachment: attachmentRef, source: media, in: controller.host)
     }
@@ -982,6 +1030,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func openAttachment(_ message: ID, _ attachment: ID) {
+        if openWebVideoCard(attachment) { return }
         // cmux: the host's file host opens it in cmux beside Home (never Finder); else the
         // host's path-link opener; without a host it goes to the system as before.
         let fileHost = controller.fileHost, appLink = controller.onAppLink
@@ -999,6 +1048,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func attachmentFile(_ message: ID, _ attachment: ID) async -> URL? {
+        if HomeWebVideos.source(attachment) != nil { return await webVideoFile(message, attachment) }
         guard let ref = attachmentRef(message, attachment), let blob = try? await media.original(ref) else { return nil }
         let name = ref.name, hash = ref.hash
         let opener = HomeAttachmentOpen(folder: HomeMedia.directory)
@@ -1016,7 +1066,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
               let message = item.messageID else { return }
         if case let .emoji(e) = kind { RecentEmoji.use(e) }  // MessagesLab 02519e9: recent emoji lead the menu and strip
         // A split text (Messages' link rule) is one HomeStore part.
-        let partIndex = HomeMapping.homeIndex(ref.partIndex, HomeMapping.projectedParts(item, summary: shownSummary).owners)
+        let partIndex = HomeMapping.homeIndex(ref.partIndex, HomeMapping.projectedParts(item, me: me, summary: shownSummary).owners)
         let intent = HomeIntent(op: .addReaction(message: message, conversation: conversation,
                                                  reaction: HomeMapping.kind(kind), partIndex: partIndex))
         let homeStore = self.homeStore
@@ -1098,6 +1148,8 @@ struct ProjectionCore {
     var media: HomeMapping.Media = { _ in nil }
     /// Link previews already fetched (`LinkPreviews.cached`); none in the harness.
     var links: HomeMapping.Links = { _ in nil }
+    /// The web videos the messages link to (HomeWebVideos); none in the harness (their Load Video cards).
+    var videos: HomeWebVideos?
     /// Chosen sender avatars by participant id (`setAvatars`).
     private(set) var avatars: [String: Participant.Avatar] = [:]
     private var installed = false
@@ -1117,10 +1169,10 @@ struct ProjectionCore {
         shownStreams = [] // a new projection store has no stream: the next update begins them again
         self.summary = summary
         installed = true
-        let roots = HomeMapping.roots(in: items, aliases: aliases, summary: summary, media: media, links: links)
+        let roots = HomeMapping.roots(in: items, me: me, aliases: aliases, summary: summary, media: media, links: links)
         let conv = Conversation(id: id.rawValue, title: HomeMapping.title(summary, me: me),
                                 participants: HomeMapping.participants(summary, me: me, avatars: avatars, items: items),
-                                messages: items.map { HomeMapping.message($0, aliases: aliases, me: me, summary: summary, media: media, links: links, roots: roots) },
+                                messages: items.map { HomeMapping.message($0, aliases: aliases, me: me, summary: summary, media: media, links: links, roots: roots, videos: videos) },
                                 cmuxGroup: HomeMapping.showsSenders(summary, me: me, items: items))
         return (conv, HomeMapping.window(items))
     }
@@ -1142,7 +1194,7 @@ struct ProjectionCore {
         // Mapping every row again cost 3.5 ms per token at 60 rows on the main thread, which a
         // drag over the field waits for (DragWhileStreamingTests).
         if items == shown, new == summary { return HomeDiff() }
-        var d = HomeDiff.plan(old: shown, new: items, oldSummary: summary, newSummary: new, aliases: aliases, me: me, media: media, links: links,
+        var d = HomeDiff.plan(old: shown, new: items, oldSummary: summary, newSummary: new, aliases: aliases, me: me, media: media, links: links, videos: videos,
                               handOff: streamingTurns, opening: opening)
         // An agent that sent through my CLI appeared (or its last message left the window): its name and avatar
         // are in the participants before its message arrives (HomeAgentSender).

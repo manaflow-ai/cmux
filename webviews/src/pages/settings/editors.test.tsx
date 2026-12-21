@@ -6,6 +6,9 @@ import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
 import type { LooksRun } from "./ops";
 import { installDom } from "./testDom";
+import { queryTerms, rowMatches } from "./search";
+import { locale, setLocale, t } from "./strings";
+import { labsGateOf } from "./labsGates";
 import type { Rendered } from "./testing";
 
 const restore = installDom();
@@ -18,9 +21,6 @@ const { PHASE1_CARDS, PHASE1_PAGES } = await import("./phase1Overhaul");
 const { shownCategories } = await import("./categories");
 const { DENSITY_CARD_ROWS } = await import("./density");
 const { BACKDROP_ROWS } = await import("./components/HostCards");
-const { CHIEF_PET_ROWS } = await import("./components/ChiefPetCard");
-/** The Chief Pet card's own two rows, checked below by its grid. */
-const PET_CHOICES: ReadonlySet<string> = new Set(["home.chiefPetEnabled", "home.chiefPetMascot"]);
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -38,6 +38,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
         return has("[data-transparency-picker]") ? null : "no transparency picker";
       return has("[role=switch]") ? null : "no switch";
     case "choice": {
+      if (row.key === "tabs.newTabTemplate")
+        return has('[data-work-style-picker] input[type="radio"]', 2) ? null : "no work style picker";
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
       if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
@@ -65,8 +67,6 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
       return has("select") && has("button.icon-button") ? null : "no menu + play button";
     case "url":
     case "text":
-      // Settings > Cloud > Default Image is a menu of Auto and the account's environments.
-      if (row.key === "cloud.defaultImage") return has("select") && has("input.text", 0) ? null : "no image menu";
       if (row.key === "appearance.themeFile") return has("[data-theme-file-open]") ? null : "no theme file button";
       return has("input.text") ? null : "no text field";
     case "host_list":
@@ -105,7 +105,13 @@ describe("editors", () => {
   for (const category of shownCategories(true))
     test(`every schema row renders the editor for its kind: ${category.id}`, async () => {
       const failures: string[] = [];
-      page = await renderPage({ path: `/settings/${category.id}` });
+      // A card shown only while a setting has a value (Developer > Internal) is drawn with it set.
+      const shownWhen = Object.fromEntries(
+        (PHASE1_PAGES[category.id] ?? []).flatMap((section) =>
+          section.visibleWhen?.equals !== undefined ? [[section.visibleWhen.parent, section.visibleWhen.equals]] : [],
+        ),
+      );
+      page = await renderPage({ path: `/settings/${category.id}`, mock: { values: shownWhen } });
       const phase1 = PHASE1_PAGES[category.id];
       const phase1Cards = PHASE1_CARDS[category.id];
       const cards: readonly string[] = phase1Cards
@@ -143,18 +149,18 @@ describe("editors", () => {
           )
             continue;
           if (cards.includes("computerUse") && COMPUTER_USE_ROWS.has(row.key)) continue;
+          if (cards.includes("cloudCompute") && row.key === "cloud.defaultMachineSize") continue;
+          if (cards.includes("cloudModels") && row.key === "cloud.useMyGitHubLogin") continue;
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: cut row drawn on ${category.id}`);
         }
       }
       for (const row of rows) {
         // A card on the page draws these rows itself: the density card (Text Size, the custom
-        // densities), the background picker (its Material, Opacity and Switch Automatically's keys)
-        // and the Chief's Look card (the pet, Bubble Style and its colors).
+        // densities) and the background picker (its Material, Opacity and Switch Automatically's keys).
         const ownCard =
           (cards.includes("density") && DENSITY_CARD_ROWS.has(row.key) && !DENSITY_ROWS.has(row.key)) ||
-          (cards.includes("backdrops") && BACKDROP_ROWS.has(row.key) && row.key !== "appearance.background") ||
-          (cards.includes("chiefPet") && CHIEF_PET_ROWS.has(row.key) && !PET_CHOICES.has(row.key));
+          (cards.includes("backdrops") && BACKDROP_ROWS.has(row.key) && row.key !== "appearance.background");
         if (ownCard) continue;
         // A hidden row is not on its page (search, the palette, the CLI and cmux.json have it;
         // rowLevelsData.ts). On Phase 1 pages, phase1Layout.json explicitly curates every shown row.
@@ -167,12 +173,6 @@ describe("editors", () => {
         // The Theme section draws appearance.theme / appearance.appTheme as its theme picker.
         if (row.key === "appearance.theme" || row.key === "appearance.appTheme") {
           if (!page.container.querySelector("[data-theme-picker]")) failures.push(`${row.key}: no theme picker`);
-          continue;
-        }
-        // The Chief Pet card draws home.chiefPetEnabled (Show/Hide Pet) and home.chiefPetMascot (its grid).
-        if (cards.includes("chiefPet") && (row.key === "home.chiefPetEnabled" || row.key === "home.chiefPetMascot")) {
-          if (!page.container.querySelector('[data-card="chief-pet"] .chief-pet-choice[data-pet="orb"]'))
-            failures.push(`${row.key}: no Chief Pet card`);
           continue;
         }
         // The Machines card draws appearance.machineColors as a color well on each machine's row.
@@ -198,6 +198,12 @@ describe("editors", () => {
         // appearance.favoriteThemes is the pickers' stars, likewise not a row. Rotate Starred Themes
         // shows only once a theme is starred, which this page has none of (themePane.test.tsx draws it).
         if (row.key === "appearance.rotateFavoriteThemes") continue;
+        // A row behind a Labs feature flag (labsGates.ts) is not drawn while its flag is off, as it is on this page.
+        if (labsGateOf(row.key)) {
+          if (page.container.querySelector(`[data-row-key="${row.key}"]`))
+            failures.push(`${row.key}: drawn with its Labs flag off`);
+          continue;
+        }
         if (row.key === "appearance.themeEdits" || row.key === "appearance.favoriteThemes") {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`)) failures.push(`${row.key}: drawn as a row`);
           continue;
@@ -368,9 +374,38 @@ describe("editors", () => {
     expect(row().querySelector("input.number")).toBeNull();
   });
 
-  // Lucas 2026-11-12: segments in a card read as "containers inside containers"; every choice is a
-  // menu, a short one too.
-  test("every choice row is a menu, a short one too", async () => {
+  test("search finds either Work style label in the current language", () => {
+    const row = rowsByKey.get("tabs.newTabTemplate")!;
+    const previous = locale();
+    try {
+      for (const language of ["fr", "km"]) {
+        setLocale(language);
+        expect(rowMatches(row, "terminal", queryTerms(t("settings.category.chat")))).toBe(true);
+        expect(rowMatches(row, "minimal", queryTerms(t("settings.section.terminal")))).toBe(true);
+      }
+    } finally {
+      setLocale(previous);
+    }
+  });
+
+  test("Work style thumbnails save Terminal or restore Chat", async () => {
+    const key = "tabs.newTabTemplate";
+    page = await renderPage({ path: "/settings/general" });
+    const row = rowElement(page.container, key);
+    const option = (value: string) => row.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
+    expect(option("minimal").checked).toBe(true);
+    await click(option("terminal"));
+    expect(option("terminal").checked).toBe(true);
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key, value: "terminal" }]);
+    row.focus();
+    await fire(row, "keydown", { key: "Enter" });
+    expect(document.activeElement).toBe(option("terminal"));
+    await click(option("minimal"));
+    expect(option("minimal").checked).toBe(true);
+    expect(ops(page.provider, "cmux.settings.reset")).toEqual([{ key }]);
+  });
+
+  test("ordinary choice rows use menus even for short lists", async () => {
     for (const key of ["app.quitBehavior", "diff.layout"]) {
       const choice = rowsByKey.get(key)!;
       page = await renderPage({ path: `/settings/${homes.get(choice.key)?.category ?? choice.section}` });
@@ -520,7 +555,7 @@ describe("editors", () => {
 
   test("with no published domains, theme and font rows are text fields", async () => {
     page = await renderPage({ path: "/settings/appearance", mock: { domains: null } });
-    const theme = rowElement(page.container, "appearance.appTheme");
+    const theme = rowElement(page.container, "appearance.theme");
     expect(theme.querySelector("button.domain-button")).toBeNull();
     expect(theme.querySelector("input.text")).not.toBeNull();
   });

@@ -101,17 +101,33 @@ function subagents(rows: readonly AcpmuxRow[], all: readonly Tool[]): SummarySub
 /// summary reads the input of every background shell again, and a chat of 28,408 of them parsed
 /// each one three times per summary. A call is never edited in place (direct.ts `mergeToolItem` and
 /// `markBackgroundCall` make a new one); the text is checked all the same. Callers only read it.
+const EMPTY_FIELDS: Record<string, unknown> = Object.freeze({});
+
+function startsLikeJsonObjectOrArray(text: string): boolean {
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) return c === 123 || c === 91;
+    i += 1;
+  }
+  return false;
+}
+
 function input(tool: Tool): Record<string, unknown> {
   const kept = inputs.get(tool);
   if (kept && kept.text === tool.inputSummary) return kept.fields;
-  let fields: Record<string, unknown> = {};
-  try {
-    const value: unknown = JSON.parse(tool.inputSummary ?? "");
-    if (value && typeof value === "object") fields = value as Record<string, unknown>;
-  } catch {
-    // Not JSON: no fields.
+  const raw = tool.inputSummary;
+  let fields: Record<string, unknown> = EMPTY_FIELDS;
+  if (raw && startsLikeJsonObjectOrArray(raw)) {
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (value && typeof value === "object") fields = value as Record<string, unknown>;
+    } catch {
+      // Not JSON: no fields.
+    }
   }
-  inputs.set(tool, { text: tool.inputSummary, fields });
+  inputs.set(tool, { text: raw, fields });
   return fields;
 }
 const inputs = new WeakMap<Tool, { text: string | undefined; fields: Record<string, unknown> }>();
@@ -125,6 +141,31 @@ const SCHEDULING = /^(ScheduleWakeup|CronCreate)\b/;
 
 const CRON_DELETE = /^CronDelete\b/;
 
+function isWordOrDash(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 ||
+    code === 45
+  );
+}
+
+function containsBoundedId(text: string, id: string): boolean {
+  const idLen = id.length;
+  if (idLen === 0) return true;
+  const textLen = text.length;
+  let at = text.indexOf(id);
+  while (at >= 0) {
+    const beforeOk = at === 0 || !isWordOrDash(text.charCodeAt(at - 1));
+    const end = at + idLen;
+    const afterOk = end === textLen || !isWordOrDash(text.charCodeAt(end));
+    if (beforeOk && afterOk) return true;
+    at = text.indexOf(id, at + 1);
+  }
+  return false;
+}
+
 /// Wakeups and cron jobs the agent scheduled for itself (Claude's ScheduleWakeup and CronCreate),
 /// named by their reason or prompt, with a cron job's schedule, when each was made and, for a
 /// wakeup, when it is due; a cron job a later CronDelete named carries when it was removed. A
@@ -132,11 +173,13 @@ const CRON_DELETE = /^CronDelete\b/;
 /// From the calls already picked out: the scheduling calls and the CronDelete calls, in transcript order.
 function scheduledFrom(scheduling: readonly Tool[], cronDeletes: readonly Tool[]): SummaryWakeup[] {
   // CronDelete names the job by the id its CronCreate's result printed.
-  const deletes = cronDeletes.flatMap((tool) => {
-    if (tool.status === "failed") return [];
+  const deletes: { id: string; at: number | undefined }[] = [];
+  for (let i = 0; i < cronDeletes.length; i += 1) {
+    const tool = cronDeletes[i]!;
+    if (tool.status === "failed") continue;
     const id = field(input(tool).id);
-    return id ? [{ id, at: tool.startedAt }] : [];
-  });
+    if (id) deletes.push({ id, at: tool.startedAt });
+  }
   return scheduling.map((tool): SummaryWakeup => {
     const fields = input(tool);
     const kind = tool.title.startsWith("ScheduleWakeup") ? "wakeup" : "cron";
@@ -147,15 +190,22 @@ function scheduledFrom(scheduling: readonly Tool[], cronDeletes: readonly Tool[]
         ? startedAt + Math.min(WAKEUP_DELAY_SECONDS.max, Math.max(WAKEUP_DELAY_SECONDS.min, delay)) * 1000
         : undefined;
     const output = tool.output ?? "";
-    const deleted =
-      kind === "cron" && output
-        ? deletes.find((entry) => new RegExp(`(^|[^\\w-])${escapeRegExp(entry.id)}($|[^\\w-])`).test(output))
-        : undefined;
+    let deleted: { id: string; at: number | undefined } | undefined;
+    if (kind === "cron" && output) {
+      for (let i = 0; i < deletes.length; i += 1) {
+        const entry = deletes[i]!;
+        if (containsBoundedId(output, entry.id)) {
+          deleted = entry;
+          break;
+        }
+      }
+    }
+    const cron = field(fields.cron);
     return {
       id: tool.id,
       text: field(fields.reason) ?? field(fields.prompt) ?? tool.title,
       kind,
-      ...(field(fields.cron) ? { cron: field(fields.cron) } : {}),
+      ...(cron ? { cron } : {}),
       ...(startedAt !== undefined ? { startedAt } : {}),
       ...(dueAt !== undefined ? { dueAt } : {}),
       ...(typeof fields.recurring === "boolean" ? { recurring: fields.recurring } : {}),
@@ -165,15 +215,16 @@ function scheduledFrom(scheduling: readonly Tool[], cronDeletes: readonly Tool[]
   });
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 const GITHUB_REFERENCE_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)(?:\/[^\s]*)?$/;
+const GITHUB_SOURCE_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)/;
 const sourceKey = (source: SummarySource) => {
-  const github = source.url?.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)/);
   if (source.image) return `image:${source.image.id}`;
-  return github
-    ? `github:${github[1]!.toLowerCase()}/${github[2]!.toLowerCase()}#${github[3]}`
-    : `${source.kind ?? "url"}:${source.url ?? source.label}`;
+  const url = source.url;
+  if (url && url.startsWith("https://github.com/")) {
+    const github = GITHUB_SOURCE_URL.exec(url);
+    if (github) return `github:${github[1]!.toLowerCase()}/${github[2]!.toLowerCase()}#${github[3]}`;
+  }
+  return `${source.kind ?? "url"}:${url ?? source.label}`;
 };
 // Revision ownership lets old summaries go when their producer and snapshots release them.
 const summaryCache = new WeakMap<object, { repository?: string | null; cwd?: string; summary: SessionSummary }[]>();
@@ -245,7 +296,7 @@ function linkFinds(text: string, finds: SourceFind[] = []): SourceFind[] {
 /// What a finished call gives Sources: the links in its title, command, input and output, a fetch
 /// without one by its title, the files it read and its MCP tool. Read once per call: Session Info
 /// made the summary again on every call's start and end, and read every finished call's whole
-/// output for links each time (Leo, a chat of 28,408 background shells: "dam this is slow as shit on
+/// output for links each time (Leo, a chat of 28,408 background shells: "dam this is really slow on
 /// the sesion info"). A call is never edited in place (direct.ts `mergeToolItem` makes a new one).
 function toolSourceFinds(item: Tool): readonly SourceFind[] {
   if (item.status !== "completed" || (item.exitCode ?? 0) !== 0) return NONE;
@@ -339,12 +390,14 @@ function sources(rows: readonly AcpmuxRow[], pullRequests: readonly SummaryPullR
   };
   // Match canonical GitHub links after removing query and fragment suffixes. Keep a separate
   // identity set so an issue-form link for a PR the chat changed cannot resurrect it as a Source.
-  const knownPullRequests = new Map(pullRequests.map((pr) => [`${pr.repo.toLowerCase()}#${pr.number}`, pr]));
-  const changedIdentities = new Set(
-    pullRequests
-      .filter((pr) => (pr.changed || pr.opened) && pr.kind !== "issue")
-      .map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`),
-  );
+  const knownPullRequests = new Map<string, (typeof pullRequests)[number]>();
+  const changedIdentities = new Set<string>();
+  for (let i = 0; i < pullRequests.length; i += 1) {
+    const pr = pullRequests[i]!;
+    const identity = `${pr.repo.toLowerCase()}#${pr.number}`;
+    knownPullRequests.set(identity, pr);
+    if ((pr.changed || pr.opened) && pr.kind !== "issue") changedIdentities.add(identity);
+  }
   const addFind = (find: SourceFind, order: number) => {
     if ("source" in find) return add(find.source, order);
     const { owner, repo, path, number } = find.github;
@@ -393,16 +446,18 @@ export const sessionPullRequests = (rows: readonly AcpmuxRow[]) =>
 /// in a background task row when the call is not in the transcript.
 const backgroundEnds = (
   row: AcpmuxRow,
-): { toolCallId: string; command: string; state: SummaryBackgroundTask["state"] }[] =>
-  row.backgroundTask
-    ? [row.backgroundTask]
-    : row.kind === "activity"
-      ? (row.items ?? []).flatMap(({ tool }) =>
-          tool?.background && tool.background.state !== "running"
-            ? [{ toolCallId: tool.id, command: tool.command ?? tool.title, state: tool.background.state }]
-            : [],
-        )
-      : [];
+): { toolCallId: string; command: string; state: SummaryBackgroundTask["state"] }[] => {
+  if (row.backgroundTask) return [row.backgroundTask];
+  if (row.kind !== "activity" || !row.items?.length) return [];
+  const out: { toolCallId: string; command: string; state: SummaryBackgroundTask["state"] }[] = [];
+  for (let i = 0; i < row.items.length; i += 1) {
+    const tool = row.items[i]!.tool;
+    if (tool?.background && tool.background.state !== "running") {
+      out.push({ toolCallId: tool.id, command: tool.command ?? tool.title, state: tool.background.state });
+    }
+  }
+  return out;
+};
 
 /// Shell calls only: a subagent's Agent call can run in the background too.
 const backgroundShell = (tool: Tool) =>
@@ -415,8 +470,14 @@ function backgroundTasksFrom(shells: readonly Tool[], ends: readonly BackgroundE
   const ended = new Map(ends.map((end) => [end.toolCallId, end.state] as const));
   const launched = shells.map((tool): SummaryBackgroundTask => ({
     id: tool.id,
-    command: field(input(tool).command) ?? tool.title,
-    ...(field(input(tool).description) ? { description: field(input(tool).description) } : {}),
+    ...(() => {
+      const fields = input(tool);
+      const description = field(fields.description);
+      return {
+        command: field(fields.command) ?? tool.title,
+        ...(description ? { description } : {}),
+      };
+    })(),
     state: ended.get(tool.id) ?? (tool.status === "failed" ? "failed" : "running"),
     ...(tool.startedAt !== undefined ? { startedAt: tool.startedAt } : {}),
   }));

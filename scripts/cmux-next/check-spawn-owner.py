@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 
 CRATES_DIR = "cmux-tui/crates"
 OWNERS = {"cmux-process", "cmux-scope"}
@@ -107,21 +108,47 @@ def product_text(text: str) -> str:
     return _TEST_MODULES.product_text(text)
 
 
+_SPAWN_CONTEXT_B = (b"tokio::", b"task::", b"thread::", b"process::")
+
+
 def matching_lines(text: str) -> list[tuple[int, str]]:
-    text = product_text(text)
+    if "spawn" not in text:
+        return []
+    if "tokio::" not in text and "task::" not in text and "thread::" not in text and "process::" not in text:
+        return []
+    if "#[cfg(" in text:
+        text = product_text(text)
     patterns = [TASK_SPAWN]
-    if SPAWN_IMPORT.search(text):
+    if ("tokio::" in text or "std::thread::" in text) and SPAWN_IMPORT.search(text):
         patterns.append(BARE_SPAWN)
-    if RAW_COMMAND.search(text):
+    if "process::" in text and "Command" in text and RAW_COMMAND.search(text):
         patterns.append(PROCESS_SPAWN)
     found = []
     for number, line in enumerate(text.split("\n"), 1):
-        if COMMENT.match(line) or "spawn" not in line:
+        if "spawn" not in line or COMMENT.match(line):
             continue
         code = line.split("//", 1)[0]
         if any(p.search(code) for p in patterns):
             found.append((number, line.rstrip()))
     return found
+
+
+def _scan_spawn_chunk(paths: list[str]) -> tuple[set[str], set[str], list[tuple[str, list[tuple[int, str]]]]]:
+    rtm = load_test_modules()
+    local_tm = rtm.TestModules()
+    cands: list[tuple[str, list[tuple[int, str]]]] = []
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        local_tm.add_file(path, raw)
+        if TRIGGER in raw and any(ctx in raw for ctx in _SPAWN_CONTEXT_B):
+            found = matching_lines(raw.decode("utf-8", errors="replace"))
+            if found:
+                cands.append((path, found))
+    return local_tm.files, local_tm.folders, cands
 
 
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
@@ -130,8 +157,9 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
     if not os.path.isdir(base):
         return hits
     # One read per file: the files that name a spawn wait until every `#[cfg(test)] mod name;` is known.
-    test_modules = load_test_modules().TestModules()
-    candidates: list[tuple[str, bytes]] = []
+    rtm = load_test_modules()
+    test_modules = rtm.TestModules()
+    work: list[str] = []
     for crate in sorted(os.listdir(base)):
         if crate in OWNERS:
             continue
@@ -142,22 +170,46 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 if not name.endswith(".rs"):
                     continue
                 path = os.path.join(dirpath, name)
-                raw = b""
-                if not test_modules.contains(path):
-                    try:
-                        with open(path, "rb") as f:
-                            raw = f.read()
-                    except OSError:
-                        continue
-                test_modules.add_file(path, raw)
-                if TRIGGER in raw:
-                    candidates.append((path, raw))
-    for path, raw in candidates:
+                if rtm.is_test_name(name):
+                    test_modules.add_file(path, b"")
+                else:
+                    work.append(path)
+    candidates: list[tuple[str, list[tuple[int, str]]]] = []
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_spawn_chunk", None) is _scan_spawn_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for files, folders, cands in pool.map(_scan_spawn_chunk, chunks):
+                    test_modules.files.update(files)
+                    for folder in folders:
+                        test_modules._add_folder(folder)
+                    candidates.extend(cands)
+            work = []
+        except (OSError, ValueError):
+            pass
+    if work:
+        files, folders, cands = _scan_spawn_chunk(work)
+        test_modules.files.update(files)
+        for folder in folders:
+            test_modules._add_folder(folder)
+        candidates.extend(cands)
+    root_prefix = root.rstrip(os.sep) + os.sep
+    plen = len(root_prefix)
+    for path, found in candidates:
         if test_modules.contains(path):
             continue
-        found = matching_lines(raw.decode("utf-8", errors="replace"))
-        if found:
-            hits[os.path.relpath(path, root).replace(os.sep, "/")] = found
+        rel = path[plen:].replace(os.sep, "/") if path.startswith(root_prefix) else os.path.relpath(path, root).replace(os.sep, "/")
+        hits[rel] = found
     return hits
 
 
@@ -217,6 +269,13 @@ def hidden_in_base(root: str, ref: str, path: str) -> int:
     return max(0, len(matching_lines(text)) - len(matching_lines(text[:cut.start()] if cut else text)))
 
 
+def note(msg: str) -> None:
+    """A judgment that passes (a carried or recorded row): an Actions notice under GITHUB_ACTIONS, so
+    scripts/ci/new_red_only.sh, which drops `::notice` lines, never reads it as a failure the base lacks
+    (#75167: a split's carry note was the one "new" line against a base red for other reasons)."""
+    print(f"::notice title=check-spawn-owner::{msg}" if os.environ.get("GITHUB_ACTIONS") else msg)
+
+
 def judge_against_base(rows: dict[str, int], base: dict[str, int] | None, ref: str,
                        moved: dict[str, str] | None = None, root: str = ".") -> int:
     """1 when the baseline has a row above the base's copy, or one the base had not (a new file's
@@ -235,17 +294,17 @@ def judge_against_base(rows: dict[str, int], base: dict[str, int] | None, ref: s
         moved_from = moved.get(path)
         if base_count is None and moved_from in base and moved_from not in rows:
             base_count = base[moved_from]
-            print(f"check-spawn-owner: {BASELINE} carries {moved_from} -> {path} at {count} "
+            note(f"check-spawn-owner: {BASELINE} carries {moved_from} -> {path} at {count} "
                   f"(base {ref}: {base_count})")
         elif base_count is None and left.get(moved_from, 0) > 0:
             base_count = min(count, left[moved_from])
             left[moved_from] -= base_count
-            print(f"check-spawn-owner: {BASELINE} carries {base_count} of {moved_from}'s base row "
+            note(f"check-spawn-owner: {BASELINE} carries {base_count} of {moved_from}'s base row "
                   f"{base[moved_from]} -> {path} (split; {moved_from} now {rows[moved_from]})")
         if count > (base_count or 0) and count <= (base_count or 0) + hidden_in_base(root, ref, path):
             # Debt the base's own file already held, which the old reading missed (a mid-file inline test
             # module hid everything after it): recorded, not added.
-            print(f"check-spawn-owner: {BASELINE} records {path} at {count}: the old reading missed that "
+            note(f"check-spawn-owner: {BASELINE} records {path} at {count}: the old reading missed that "
                   f"many in {ref}'s own copy (base row {(base_count or 0)})")
         elif count > (base_count or 0):
             status = 1

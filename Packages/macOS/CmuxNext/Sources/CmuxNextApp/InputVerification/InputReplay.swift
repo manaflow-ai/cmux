@@ -127,8 +127,9 @@ nonisolated enum InputReplay {
         switch event {
         case "start": return .start
         case "opened": return record.link.flatMap { link in record.attempt.map { .opened(link, attempt: $0) } }
-        case "openFailed": return record.attempt.map { .openFailed(attempt: $0) }
+        case "openFailed", "openRefused": return record.attempt.map { event == "openFailed" ? TerminalAttachMachine<Int>.Event.openFailed(attempt: $0) : .openRefused(attempt: $0) }
         case "replay": return record.link.map { .replayDelivered($0) }
+        case "sustained": return record.link.map { .sustained($0) }
         case "input":
             chunk &+= 1
             return .input(Data(repeating: chunk, count: record.bytes))

@@ -125,10 +125,11 @@ pub(super) fn row_change(ev: &HubEvent) -> Option<(RowKey, bool)> {
         if rec.dir != "peer" || rec.kind == PEER_PERMISSION_PENDING {
             return None;
         }
-        let key = RowKey::Peer { peer: remote.peer.clone(), mux: ev.session_id.clone() };
+        let key =
+            RowKey::Peer { peer: remote.peer.clone(), mux: ev.session_id.as_str().to_owned() };
         return Some((key, rec.kind == "purged"));
     }
-    let own = || RowKey::Own(ev.session_id.clone());
+    let own = || RowKey::Own(ev.session_id.as_str().to_owned());
     if rec.dir == super::cold_archive::COLD_CHANGED {
         return Some((own(), false));
     }
@@ -147,7 +148,7 @@ pub(super) fn row_change(ev: &HubEvent) -> Option<(RowKey, bool)> {
 /// (`Events::tell_row`): `server::deliver` sends it as `session_changed` of kind `row`.
 pub(super) fn row_event(session: &str) -> HubEvent {
     HubEvent {
-        session_id: session.to_owned(),
+        session_id: session.into(),
         record: Arc::new(EventRecord {
             seq: 0,
             at: now_ms(),
@@ -240,6 +241,20 @@ impl Hub {
                         || m.lineage.as_ref().is_some_and(|l| l.root == id)
                 })
         });
+        self.session_came_with(session, waited_on);
+    }
+
+    /// A session read from the store, as at start: every closed row is built again, with no walk
+    /// of the others. [`Self::session_came`]'s walk is one per fork; a fixture that puts 110,000
+    /// chats in through it walked them all for each (the usage gate's god fixture never served,
+    /// and the quality report's v2 gates ran out of time behind it).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn session_loaded(&self, session: &Session) {
+        self.session_came_with(session, true);
+    }
+
+    fn session_came_with(&self, session: &Session, waited_on: bool) {
+        let id = session.id.as_str();
         if waited_on {
             self.events.all_rows_stale();
         } else if let Some(parent) = session
@@ -389,7 +404,7 @@ impl Hub {
     #[cfg(test)]
     fn mux_event_for_test(chat: &str, kind: &str) -> HubEvent {
         HubEvent {
-            session_id: chat.to_owned(),
+            session_id: chat.into(),
             record: Arc::new(EventRecord {
                 seq: 0,
                 at: now_ms(),

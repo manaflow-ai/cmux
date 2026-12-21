@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxAgentBrands
 import CmuxMobileDesign
 import SwiftUI
@@ -31,7 +32,7 @@ public enum AgentAvatarMark {
         case "gemini": "sparkles"
         case "opencode": "curlybraces"
         case "terminal": "terminal"
-        default: "sparkle"
+        default: CmuxSymbol.agent
         }
     }
 
@@ -75,8 +76,8 @@ public enum AgentAvatarMark {
 
     @MainActor private static func render(harness: String, side: CGFloat, scale: CGFloat) -> Rendered {
         guard let spec = Self.spec(harness: harness, side: side) else {
-            let symbol = UIImage(systemName: fallbackSymbol(harness),
-                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: side * symbolShare, weight: .medium))
+            let symbol = CmuxSymbol.image(fallbackSymbol(harness),
+                                 configuration: UIImage.SymbolConfiguration(pointSize: side * symbolShare, weight: .medium))
             return Rendered(fill: .cmuxMobileSurfaceRaised, light: symbol, dark: symbol, isMark: false)
         }
         let format = UIGraphicsImageRendererFormat.preferred()
@@ -119,7 +120,7 @@ public struct AgentAvatar: View {
                     .background(Color(red: Double((tint.rgb >> 16) & 0xFF) / 255, green: Double((tint.rgb >> 8) & 0xFF) / 255,
                                       blue: Double(tint.rgb & 0xFF) / 255).opacity(tint.opacity), in: .circle)
             } else {
-                Image(systemName: AgentAvatarMark.fallbackSymbol(harness))
+                Image(symbol: AgentAvatarMark.fallbackSymbol(harness))
                     .font(.system(size: side * AgentAvatarMark.symbolShare, weight: .medium))
                     .frame(width: side, height: side)
                     .background(Color.cmuxMobileSurfaceRaised, in: .circle)
@@ -128,3 +129,4 @@ public struct AgentAvatar: View {
         .accessibilityHidden(true)
     }
 }
+#endif

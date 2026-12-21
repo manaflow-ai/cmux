@@ -54,7 +54,7 @@ usage:
       [--max-age-hours 12]
       [--audit-percent 10] -> `base_red=true|false` and `base_run=<url>` lines on stdout (for $GITHUB_OUTPUT)
 Environment: GITHUB_REPOSITORY, GH_TOKEN (actions: read), GH_TOKEN_FALLBACK (optional, actions: read: read with it
-once GH_TOKEN is refused with a 403 or 429), GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_EVENT_NAME.
+once GH_TOKEN is refused with a 401, 403 or 429), GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_EVENT_NAME.
 """
 from __future__ import annotations
 
@@ -85,12 +85,16 @@ DECIDED = {"success": False, "failure": True}
 
 
 class Refused(RuntimeError):
-    """A 403 or 429: this token's quota (or its rights) refused the read; another token may still be let in."""
+    """A 401, 403 or 429: this token is bad, out of quota or without the right; another token may still be let in.
+
+    401 is here since 2026-12-09: cmux#78558's pull request run (48386417719) sent secrets.BASE_RED_READ_TOKEN as
+    GH_TOKEN, GitHub answered 401 (a revoked or expired token), and the read gave up without trying github.token,
+    which pr-pipeline.yml passes as GH_TOKEN_FALLBACK for exactly this."""
 
 
 def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time.sleep):
     """GET PATH as JSON: a timeout, a dropped connection or a 5xx is tried again (READ_TRIES tries, each at
-    most READ_S, all inside DEADLINE); a 403 or 429 raises Refused at once, so token_reader moves to the next token
+    most READ_S, all inside DEADLINE); a 401, 403 or 429 raises Refused at once, so token_reader moves to the next token
     instead of spending the deadline on a spent quota; any other status, or the last try's failure, raises."""
     req = urllib.request.Request(f"{API}{path}", headers={
         "Accept": "application/vnd.github+json",
@@ -112,7 +116,7 @@ def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time
         except (OSError, http.client.HTTPException) as err:  # RequestTimeout and URLError are OSErrors
             last = f"{type(err).__name__}: {err}"
             continue
-        if status in (403, 429):
+        if status in (401, 403, 429):
             from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
             raise Refused(f"GET {path}: HTTP {status} ({refusal(body, headers)})")
         if status in RETRY_STATUSES:
@@ -125,7 +129,7 @@ def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time
 
 
 def token_reader(tokens: list[str], deadline: deadline_http.Deadline, get=get_json):
-    """A read that moves to the next token when one is refused (403/429), and keeps it for the reads after.
+    """A read that moves to the next token when one is refused (401/403/429), and keeps it for the reads after.
 
     The workflow's GITHUB_TOKEN shares one hourly quota with every job of the repository: on 2026-11-24 18-19Z it
     answered 403 to 4 of 6 generated-files decides, so each ran the 20-60 min job the base already had red. The

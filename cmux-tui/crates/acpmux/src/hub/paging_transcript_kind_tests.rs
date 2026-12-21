@@ -31,6 +31,17 @@ fn queue_edits_are_transcript_records() {
     }
 }
 
+/// A restart can reject a correction while its pane is offline.
+#[test]
+fn an_incomplete_correction_reaches_transcript_pages_and_live_subscribers() {
+    let mut rec = mux("prompt_refused");
+    rec.msg = json!({"promptId":"again","errorCode":"correction_incomplete","steerSeq":8});
+    let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
+    assert!(transcript.matches_live(&rec));
+    assert!(!transcript.surely_skips(b"mux", b"prompt_refused"));
+    assert!(transcript.matches(&rec));
+}
+
 /// A chat client reads a subagent nothing will end any more as stopped
 /// when the agent process behind the chat went away or started again.
 #[test]
@@ -47,6 +58,59 @@ fn an_unenforced_policy_is_a_transcript_record() {
     assert!(is_transcript(&mux("policy_unenforced")));
     let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
     assert!(!transcript.surely_skips(b"mux", b"policy_unenforced"));
+}
+
+/// A raw harness line is left out of a transcript page unparsed, whatever its harness, and no
+/// transcript record has its shape (`is_raw_harness_kind`).
+#[test]
+fn raw_harness_lines_are_never_transcript_records() {
+    let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
+    for kind in [
+        "codex.response",
+        "codex.turn/diff/updated",
+        "codex.hook/started",
+        "claude.assistant",
+        "claude.system.init",
+        "zed9.response",
+    ] {
+        assert!(is_raw_harness_kind(kind.as_bytes()), "{kind}");
+        assert!(transcript.surely_skips(b"in", kind.as_bytes()), "{kind}");
+        // Even one an agent sent as an update is left out, so the skip drops nothing a
+        // page would keep.
+        let rec = EventRecord {
+            seq: 1,
+            at: 0,
+            dir: "in".into(),
+            kind: kind.into(),
+            msg: json!({"method": method::SESSION_UPDATE, "params": {"sessionId": "s", "update": {"sessionUpdate": kind}}}),
+            host_seq: None,
+        };
+        assert!(!transcript.matches(&rec), "{kind}");
+    }
+    let updates = [
+        "user_message_chunk",
+        "agent_message_chunk",
+        "agent_thought_chunk",
+        "tool_call",
+        "tool_call_update",
+        "plan",
+        "session_info_update",
+        "subagent_spawned",
+        "subagent_state_update",
+        "subagent_progress",
+        "background_task_update",
+        "compaction",
+        "task_progress",
+    ];
+    for kind in updates.iter().chain(TRANSCRIPT_MUX_KINDS) {
+        assert!(!is_raw_harness_kind(kind.as_bytes()), "{kind} looks like a raw harness line");
+    }
+    for kind in updates {
+        assert!(!transcript.surely_skips(b"in", kind.as_bytes()), "{kind}");
+    }
+    for kind in ["", ".x", "codex.", "Codex.response", "agent_message_chunk.replay"] {
+        assert!(!is_raw_harness_kind(kind.as_bytes()), "{kind:?}");
+    }
 }
 
 /// A suggested next prompt reaches a `transcript` stream live, but no page holds it: pages

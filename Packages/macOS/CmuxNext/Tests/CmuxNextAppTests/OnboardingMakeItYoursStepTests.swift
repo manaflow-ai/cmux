@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 import CmuxNextPages
@@ -31,14 +32,14 @@ import Testing
         }
     }
 
-    private static func until(_ condition: () -> Bool) async {
+    static func until(_ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
     }
 
-    private func clicked(_ event: TimeInterval) -> PageCallContext {
+    func clicked(_ event: TimeInterval) -> PageCallContext {
         PageCallContext(page: "cmux.onboarding", userGesture: true, gestureEvent: event)
     }
 
@@ -92,6 +93,8 @@ import Testing
         #expect(step.setBackground(nil))
         #expect(source.applied.map(\.new.background).compactMap { $0 }.last == "hokusai-great-wave")
         #expect(source.current.background == nil)
+        #expect(source.current.material == nil)
+        #expect(source.current.opacity == nil)
     }
 
     /// Skip (and Escape) keeps the person's settings: every pick the window made live is put back in
@@ -259,7 +262,7 @@ import Testing
     }
 
     /// A settings owner over a temporary cmux.json holding `text`, counting its publishes.
-    private func countedSettings(_ text: String) async throws -> (SettingsController, CountingWriter, URL) {
+    func countedSettings(_ text: String) async throws -> (SettingsController, CountingWriter, URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-make-yours-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appending(path: "cmux.json")
@@ -553,23 +556,5 @@ import Testing
         #expect(offered.first?.id == "daily")
         #expect(offered.allSatisfy { $0.preview?.hasPrefix("data:image/png;base64,") == true })
         #expect(offered.dropFirst().allSatisfy { !$0.name.isEmpty })
-    }
-
-    /// Once per install and only on a first run: an upgrade marks it and never shows it.
-    @Test func theStepShowsOnceOnAFirstRunAndNeverOnAnUpgrade() async throws {
-        var shown: [OnboardingModel.Step] = []
-        let presenter = OnboardingWindowPresenter(makeModel: { OnboardingModel(services: MockOnboardingServices(), step: $0, choices: Source()) },
-                                                  activeLook: nil, present: { shown.append($0.model.step) })
-        let upgraded = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: false, defaults: upgraded)
-        #expect(shown.isEmpty && upgraded.bool(forKey: OnboardingWindowPresenter.makeItYoursShownKey))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: upgraded)
-        #expect(shown.isEmpty, "a later launch that looks like a first run still skips it")
-
-        let fresh = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours])
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours], "once per install")
     }
 }

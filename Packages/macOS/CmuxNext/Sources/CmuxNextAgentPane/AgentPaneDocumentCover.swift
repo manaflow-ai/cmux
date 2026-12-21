@@ -4,7 +4,7 @@ import CmuxNextWakeups
 /// What a chat that already drew shows while its page gets a new document: its last frame, until the new
 /// document reports its first paint (`pane.painted`).
 ///
-/// Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that compLETELY
+/// Leo, 2026-11-22 06:44Z: "also wow idk why there was some sort of situation just now that compLETELY
 /// blanked out this agent chat + the update notes", then 06:47Z: "i just saw the entire thing flash and then
 /// re-render and then shift as it loaded in and expanded then collapsed tool calls". A web override reloaded
 /// every chat at once, app health reloaded pages and ended their renderer, and under load each new document
@@ -14,7 +14,7 @@ import CmuxNextWakeups
 /// health's reload and renderer restart, a crash retry, a web content process or Chromium renderer that
 /// ended.
 ///
-/// The picture is the page's own (``AgentPaneView/pageImage()``), taken when its document first draws, a
+/// The picture is the page's own (``AgentPaneView/pageImage(for:)``), taken when its document first draws, a
 /// moment after the person's last click or key in it, and once more when a reload is asked for while the old
 /// document still draws. With no picture of its size and look, the pane shows its loading state (page
 /// background and the busy mark), never an unpainted page.
@@ -39,7 +39,7 @@ public final class AgentPaneDocumentCover {
         public let picture: Bool
     }
 
-    /// The page's last frame, as ``AgentPaneView/pageImage()`` drew it.
+    /// The page's last frame, as ``AgentPaneView/pageImage(for:)`` drew it.
     struct Frame {
         let image: NSImage
         let size: CGSize
@@ -73,7 +73,7 @@ public final class AgentPaneDocumentCover {
     var giveUpsKept = 0
     public private(set) var blankReveals = 0
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    /// Takes the page's picture; nil uses ``AgentPaneView/pageImage()`` (tests set it).
+    /// Takes the page's picture; nil uses ``AgentPaneView/pageImage(for:)`` (tests set it).
     var takePicture: (@MainActor (AgentPaneView) async -> NSImage?)?
     private(set) var capturing = false
     /// A capture a moment after the page drew or the person touched it.
@@ -101,7 +101,7 @@ public final class AgentPaneDocumentCover {
 
     /// The picture for a cover of `size` in `appearance`, if the last frame was drawn that way.
     func picture(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
-        guard let frame, frame.size == size, frame.appearance == appearance else { return nil }
+        guard let frame, AgentPagePicture.sameSize(frame.size, size), frame.appearance == appearance else { return nil }
         return frame.image
     }
 
@@ -121,7 +121,7 @@ public final class AgentPaneDocumentCover {
     @discardableResult
     func captureEnded(_ image: NSImage?, size: CGSize, appearance: NSAppearance.Name?, serial: Int) -> Bool {
         capturing = false
-        guard let image, serial == documents, image.size == size, size.width > 0, size.height > 0 else { return false }
+        guard let image, serial == documents, AgentPagePicture.sameSize(image.size, size), size.width > 0, size.height > 0 else { return false }
         frame = Frame(image: image, size: size, appearance: appearance, uptime: now())
         return true
     }
@@ -174,6 +174,36 @@ public final class AgentPaneDocumentCover {
 
     /// The picture no longer fits (the pane resized): the loading state stands in.
     func droppedPicture() { showsPicture = false }
+
+    /// Draws `picture` at 1:1 whole backing scale from top-left so half-point panes never stretch or shift on swap.
+    func drawPicture(_ picture: NSImage?, scale: CGFloat) {
+        guard let picture else { view.layer?.contents = nil; return }
+        AgentPagePicture.draw(picture, at: nil, in: view, scale: scale)
+        pictureShown()
+        view.hideMark()
+    }
+
+    /// Follows `place`, dropping the picture when the size changes by more than half a point.
+    func layOut(_ place: NSRect, in host: NSView) {
+        guard isShown, view.superview === host else { return }
+        if !AgentPagePicture.sameSize(view.frame.size, place.size), showsPicture {
+            view.layer?.contents = nil
+            droppedPicture()
+            view.showMarkLater()
+        }
+        view.frame = place
+    }
+
+    /// Keeps a shown cover synced with theme/appearance switches, dropping a picture from the other look.
+    func applyTheme(color: NSColor, appearance: NSAppearance.Name?, in host: NSView) {
+        guard isShown, view.superview === host else { return }
+        view.paint(color)
+        if showsPicture, frame?.appearance != appearance {
+            view.layer?.contents = nil
+            droppedPicture()
+            view.showMarkLater()
+        }
+    }
 
     /// The cover went; returns the recovery when the new document painted.
     @discardableResult

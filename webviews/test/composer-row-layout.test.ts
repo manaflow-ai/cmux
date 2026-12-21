@@ -5,8 +5,9 @@
 // `agent-pane.composer-row` entry at a narrow, a normal and a wide pane:
 //   - the controls are two clusters: + model access on the left, mic and Send (or Stop) on the
 //     right; the row's free space sits only between the two;
-//   - the effort is the model button's own label, "Opus 5.5  Medium" (Leo 2026-10-20), never a
-//     chip of its own, and it is never cut either;
+//   - the effort is its own chip right after the model's, the level alone (Aziz, 2026-12-15: match
+//     the iPhone composer's model and effort pickers; Leo 2026-10-20 had one "Opus 5.5  Medium"
+//     button), and it is never cut either;
 //   - the row is compact and calm (hq#1957 item 15 compact row): the left cluster's controls sit
 //     4 to 12 px apart (composer-row-rhythm.test.ts: one gap per group); no ring or spinner; one lock at
 //     most; no granted-permission status chip; Stop has Send's footprint and a square glyph of 9
@@ -42,7 +43,7 @@ type Row = {
   locks: number;
   /** Whether the granted-permission status chip sits in the row. */
   status: boolean;
-  /** Whether an effort chip of its own is drawn anywhere (none since Leo 2026-10-20). */
+  /** Whether the model button names a level itself (none since Aziz, 2026-12-15: the effort chip does). */
   effortChip: boolean;
   /** Send or Stop, whichever shows, and Stop's glyph. */
   send: Rect | undefined;
@@ -88,8 +89,10 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
     left.sort((a, b) => a.rect.left - b.rect.left);
     // A label is cut when its text overflows its box, or when it is laid out outside its chip
     // (wrapped away) or not drawn while the chip still is.
+    // The chips sit in the quiet row under the box (ComposerFoot.tsx), a bar of their own.
+    const chipsRow = bar.closest(".acpmux-composer") ?? document;
     const label = (chip: string, text: string, item: string) => {
-      const button = bar.querySelector(chip);
+      const button = chipsRow.querySelector(chip);
       if (!visible(button)) return undefined;
       const span = button.querySelector(text);
       const shown =
@@ -102,7 +105,7 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
         span.getBoundingClientRect().bottom <= button.getBoundingClientRect().bottom + 0.5 &&
         span.getBoundingClientRect().width > 0;
       const overflow = shown && span.scrollWidth > span.clientWidth + 0.5;
-      const host = bar.querySelector(item) ?? button;
+      const host = chipsRow.querySelector(item) ?? button;
       const min = parseFloat(getComputedStyle(host).minWidth) || 0;
       // The width the whole label would take back: an ellipsis's overflow, or a label dropped
       // for its icon with the gap beside it.
@@ -140,9 +143,9 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
           ".acpmux-model",
         ),
         effort: label(
-          MODEL_PICKER,
-          '.acpmux-model-detail[data-fit-forms~="full"]:not(.acpmux-fit-label)',
-          ".acpmux-model",
+          ".acpmux-effort .acpmux-picker-button",
+          ':scope > span[data-fit-forms~="full"], :scope > span:only-child',
+          ".acpmux-effort",
         ),
         access: label(".acpmux-access-trigger", ".acpmux-mode-text", ".acpmux-access"),
       },
@@ -154,7 +157,9 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       // A lock's shackle path: the row draws none (the mode menu no longer holds grants).
       locks: bar.querySelectorAll('svg path[d^="M5.5 7V5.6"]').length,
       status: bar.querySelector(".acpmux-permission-status") !== null,
-      effortChip: document.querySelector(".acpmux-effort") !== null,
+      effortChip: [...chipsRow.querySelectorAll(".acpmux-model .acpmux-model-detail")].some(
+        (detail) => detail.getClientRects().length > 0 && getComputedStyle(detail).visibility === "visible",
+      ),
       send: bar.querySelector(".acpmux-send:not(.acpmux-cancel)")
         ? rect(bar.querySelector(".acpmux-send:not(.acpmux-cancel)")!)
         : undefined,
@@ -222,7 +227,10 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
     const page = await browser!.newPage({ viewport: { width, height: 300 } });
     await page.goto(stageURL(variant));
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-    await page.locator(".acpmux-model .acpmux-model-detail:visible").first().waitFor();
+    await page
+      .locator(".acpmux-model .acpmux-model-detail:visible, .acpmux-effort .acpmux-picker-button:visible")
+      .first()
+      .waitFor();
     await page.evaluate(() => document.fonts.ready);
     if (draft) {
       await page.locator(".acpmux-composer-prompt [contenteditable]").click();
@@ -247,8 +255,9 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
           if (gap > barGap + 0.5)
             problems.push(`${Math.round(gap)} px gap between ${names[index - 1]} and ${names[index]}`);
         }
-        // The effort rides the model button: no control of its own (Leo 2026-10-20).
-        if (measured.effortChip) problems.push("an effort chip of its own is drawn");
+        // The level is the effort chip's alone: the model button names none.
+        if (measured.effortChip) problems.push("the model button names a level");
+        if (!labels.effort) problems.push("no effort chip after the model");
         // The row's free space sits between the clusters: the trailing one starts after the left ends.
         if (right.left < left.at(-1)!.rect.right + barGap - 0.5)
           problems.push(
@@ -299,7 +308,12 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       const page = await browser!.newPage({ viewport: { width: 720, height } });
       await page.goto(stageURL("queued"));
       await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-      await page.locator(".acpmux-composer-foot .acpmux-model .acpmux-model-detail:visible").first().waitFor();
+      await page
+        .locator(
+          ".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible",
+        )
+        .first()
+        .waitFor();
       const drawn = await page.evaluate(
         ({ MAIN_DOCK }) => {
           const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
@@ -335,7 +349,7 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       expect(drawn.transcriptRoom).toBeGreaterThanOrEqual(64);
     });
 
-  // Leo 2026-10-21: "WE HAVE TOO MUCH FUCKING STUPID SPACE AT THE BOTTOM COMPAREDE TO CLAUDE CODE".
+  // Leo 2026-10-21: "We have too much stupid space at the bottom comparede to claude code".
   // Claude Code leaves about 8 px under its quiet row; the row's own 10 px margin is the room under
   // it (Leo 2026-10-20: never on the window's edge), with no composer padding added below that.
   for (const variant of ["claude-auto", "queued"])
@@ -343,7 +357,12 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
       const page = await browser!.newPage({ viewport: { width: 720, height: 600 } });
       await page.goto(stageURL(variant));
       await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-      await page.locator(".acpmux-composer-foot .acpmux-model .acpmux-model-detail:visible").first().waitFor();
+      await page
+        .locator(
+          ".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible",
+        )
+        .first()
+        .waitFor();
       const under = await page.evaluate(() => {
         const main = document.querySelector(".acpmux-main")!.getBoundingClientRect();
         const foot = document.querySelector(".acpmux-composer-foot")!.getBoundingClientRect();
@@ -360,7 +379,12 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
     const page = await browser!.newPage({ viewport: { width: 720, height: 600 } });
     await page.goto(stageURL("claude-auto"));
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-    await page.locator(".acpmux-composer-foot .acpmux-model .acpmux-model-detail:visible").first().waitFor();
+    await page
+      .locator(
+        ".acpmux-composer-foot :is(.acpmux-model .acpmux-model-detail, .acpmux-effort .acpmux-picker-button):visible",
+      )
+      .first()
+      .waitFor();
     const padding = await page.evaluate(() => {
       const composer = () => getComputedStyle(document.querySelector(".acpmux-dock > .acpmux-composer")!);
       const floating = composer().paddingBottom;
@@ -373,7 +397,7 @@ await requireBrowserLane("composer-row-layout.test.ts", async () => {
 
   for (const width of [420, 720, 1100])
     test(`at ${width} px Stop takes Send's slot as a plain glyph in the secondary text color`, async () => {
-      // One send control (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS"): no Send until there is
+      // One send control (Leo 2026-10-31: "The two send buttons"): no Send until there is
       // a draft, so the idle row Stop is held against has a prompt typed; there Send comes before
       // the mic, which keeps the right edge (Claude desktop's ↵). While a turn runs with an empty
       // prompt, Stop stands in that same slot.

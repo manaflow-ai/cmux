@@ -75,7 +75,11 @@ fn notices_cost(hub: &Hub, peer: &Peer, rows: usize) -> Duration {
             hub.apply_peer_notice(
                 &peer.name,
                 peer.generation,
-                PeerNotice::SessionChanged { session: changed, kind: "status".into(), seq: 0 },
+                PeerNotice::SessionChanged {
+                    session: std::sync::Arc::new(changed),
+                    kind: "status".into(),
+                    seq: 0,
+                },
             );
         }
         assert!(!hub.peer_ask_counts(&peer.name, &id, &json!({"personInstance": "nobody"})));
@@ -254,7 +258,7 @@ fn lane2_update_resend_bench() {
                     &peer.name,
                     peer.generation,
                     PeerNotice::SessionChanged {
-                        session: changed,
+                        session: std::sync::Arc::new(changed),
                         kind: "status".into(),
                         seq: n as u64,
                     },

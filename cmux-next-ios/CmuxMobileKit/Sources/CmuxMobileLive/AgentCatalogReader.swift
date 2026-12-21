@@ -9,7 +9,9 @@ extension AgentCatalog {
     ///
     /// As the Mac's New Agent Chat: terminal harnesses (they run in a terminal tab) are not chat agents;
     /// a launcher that can't run (`unavailable`) is Unavailable with its reason, a failed probe alone is
-    /// not. A phone also never starts the families acpmux refuses to a remote connection.
+    /// not. Every other agent, Codex and opencode included, and every option it reports are offered
+    /// as on the Mac: the phone hides none (T45, Aziz: "Everything should be allowed by
+    /// default"). The Mac decides each start and shows its refusal as it comes.
     public init(harnesses reply: JSONValue, models: JSONValue? = nil) {
         guard case .object(let entries)? = reply["harnesses"] else {
             self.init(harnesses: [])
@@ -39,35 +41,14 @@ extension AgentCatalog {
             // acpmux `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
             if case .bool(true)? = entry["pickerHidden"] { continue }
             let family = entry["family"]?.stringValue ?? id
-            // acpmux also refuses a profile whose command runs Codex or opencode under
-            // another family name (`web_modes.rs` `refused_families`).
-            let runsRefused = (entry["argv"]?.arrayValue ?? []).compactMap(\.stringValue).contains { arg in
-                let name = (arg as NSString).lastPathComponent.lowercased()
-                return Self.refusedFamilies.contains { name.hasPrefix($0) } || arg.contains("codex-acp")
-            }
-            // A Mac that says what a phone may start (acpmux `remote`) decides it: the Codex
-            // bridge starts in its asking mode. An older Mac keeps the family rule.
-            let remote = entry["remote"]
-            let reason: String? = if case .bool(let startable)? = remote?["startable"] {
-                startable ? Self.launcherReason(entry["unavailable"])
-                    : remote?["reason"]?.stringValue.map { "Not available from here: \($0)" } ?? Self.refusedReason
-            } else if Self.refusedFamilies.contains(family) || runsRefused {
-                Self.refusedReason
-            } else {
-                Self.launcherReason(entry["unavailable"])
-            }
+            let reason = Self.launcherReason(entry["unavailable"])
             let start = entry["start"]?["model"]?.stringValue ?? entry["model"]?.stringValue
             // What its chats report (acpmux `reported`): mode names, and its options.
             let reported = entry["reported"]
             let reportedOptions = reported?["configOptions"]?.arrayValue ?? []
-            // The effort option names the levels whatever a phone may set; the other options are
-            // offered only when the Mac says a remote device may set them (`remoteSettable`, the
-            // remote guard's rule: Fast mode is not, so a pill for it would do nothing).
+            // The effort option names the levels; every other option the agent reports (Fast mode
+            // too) gets its own picker, as on the Mac.
             let options = reportedOptions.compactMap(Self.configChoice)
-            let settable = Set(reportedOptions.compactMap { option -> String? in
-                guard case .bool(true)? = option["remoteSettable"] else { return nil }
-                return option["id"]?.stringValue
-            })
             let modes = (reported?["modes"]?.arrayValue ?? []).compactMap { mode -> AgentSettingChoice? in
                 guard let id = mode["id"]?.stringValue, !id.isEmpty else { return nil }
                 return AgentSettingChoice(id: id, name: mode["name"]?.stringValue ?? AgentSettingChoice.name(for: id),
@@ -77,11 +58,10 @@ extension AgentCatalog {
                 id: id, name: Self.displayName(id: id, family: family, entry: entry), family: family,
                 isDefault: id == defaultID, unavailableReason: reason,
                 models: modelLists[id] ?? [], defaultModel: start,
-                askingModes: (remote?["modes"]?.arrayValue ?? []).compactMap(\.stringValue),
                 startEffort: entry["start"]?["effort"]?.stringValue,
                 reportedModes: modes,
                 effortOption: options.first(where: \.isEffort),
-                configOptions: options.filter { settable.contains($0.id) && Self.isOwnOption($0, family: family, hasModes: !modes.isEmpty) }
+                configOptions: options.filter { Self.isOwnOption($0, family: family, hasModes: !modes.isEmpty) }
             ))
         }
         // The Mac's default first, then by name (the catalog is keyed, so unordered).
@@ -89,7 +69,17 @@ extension AgentCatalog {
             if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
-        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]))
+        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]),
+                  newChatTrio: Self.newChatTrio(reply["newChatTrio"]))
+    }
+
+    /// acpmux `newChatTrio` (`[String]`, 0-3 harness ids, most used first): nil when the Mac did not
+    /// send one (an older daemon), empty when it says show none.
+    static func newChatTrio(_ value: JSONValue?) -> [String]? {
+        guard let rows = value?.arrayValue else { return nil }
+        var ids: [String] = []
+        for id in rows.compactMap(\.stringValue) where !id.isEmpty && !ids.contains(id) { ids.append(id) }
+        return Array(ids.prefix(3))
     }
 
     /// One reported config option (ACP `configOptions[]`: a `select` with its choices, flat or in
@@ -122,7 +112,8 @@ extension AgentCatalog {
         return !["session-recap", "prompt-suggestions"].contains(option.id)
     }
 
-    /// acpmux `lastPicks` (`{lastAgent?, global?: {harness, model}, folders: [{folder, harness, model}]}`).
+    /// acpmux `lastPicks` (`{lastAgent?, global?: {harness, model}, folders: [{folder, harness, model}],
+    /// harnesses?: [{harness, model}], startedFolder?, modes?: [{harness, mode}]}`).
     static func lastPicks(_ value: JSONValue?) -> AgentLastPicks? {
         guard let value, case .object = value else { return nil }
         func pick(_ v: JSONValue?) -> AgentLastPicks.Pick? {
@@ -133,8 +124,23 @@ extension AgentCatalog {
         for row in value["folders"]?.arrayValue ?? [] {
             if let folder = row["folder"]?.stringValue, let p = pick(row) { folders[folder] = p }
         }
-        let picks = AgentLastPicks(lastAgent: value["lastAgent"]?.stringValue, global: pick(value["global"]), folders: folders)
-        return picks.lastAgent == nil && picks.global == nil && picks.folders.isEmpty ? nil : picks
+        var harnesses: [String: String] = [:]
+        for row in value["harnesses"]?.arrayValue ?? [] {
+            if let p = pick(row), let model = p.model, !model.isEmpty { harnesses[p.harness] = model }
+        }
+        var modes: [String: String] = [:]
+        for row in value["modes"]?.arrayValue ?? [] {
+            if let harness = row["harness"]?.stringValue, let mode = row["mode"]?.stringValue, !harness.isEmpty, !mode.isEmpty {
+                modes[harness] = mode
+            }
+        }
+        let started = value["startedFolder"]?.stringValue.flatMap { $0.hasPrefix("/") ? $0 : nil }
+        let picks = AgentLastPicks(
+            lastAgent: value["lastAgent"]?.stringValue, global: pick(value["global"]), folders: folders, harnesses: harnesses,
+            startedFolder: started, modes: modes
+        )
+        return picks.lastAgent == nil && picks.global == nil && picks.folders.isEmpty && picks.harnesses.isEmpty
+            && picks.startedFolder == nil && picks.modes.isEmpty ? nil : picks
     }
 
     static func launcherReason(_ value: JSONValue?) -> String? {

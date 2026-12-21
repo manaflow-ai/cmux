@@ -18,7 +18,7 @@ struct Fixture {
 
 async fn fixture() -> Fixture {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["/usr/bin/env", "FAKE_CLAUDE_STEER=1", "python3", fake]}},
         "defaultHarness": "fake",
@@ -451,7 +451,7 @@ async fn a_digest_steered_past_the_cap_waits_for_the_next_turn() {
     });
     let (hub, session) = (f.hub.clone(), f.session.clone());
     let steered = tokio::spawn(async move {
-        hub.steer_queued(&session, run, "test", "inbox-digest-x", false, false).await
+        hub.steer_queued(&session, run, "test", ("inbox-digest-x", "queue-x"), false, false).await
     });
     let deadline = tokio::time::Instant::now() + WAIT;
     while !f.session.queue().iter().any(|q| q.prompt_id == "inbox-digest-x") {
@@ -491,8 +491,8 @@ async fn an_adopted_turns_timer_counts_from_the_turns_start() {
 
 /// Another agent's message the inbox holds under the cap (`inbox.rs`: the person's prompt waits,
 /// so no inbox notice steers in, and past the cap none does) waits for the turn too: the timer
-/// sends the notice at the cap. It names its class: an unclassified one is an FYI (#48040), which
-/// asks for no notice (`past_the_cap_an_fyi_waits_and_asks_for_no_notice`).
+/// sends the notice at the cap. An explicit FYI asks for no notice
+/// (`past_the_cap_an_fyi_waits_and_asks_for_no_notice`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_inbox_message_held_under_the_cap_gets_the_notice_at_the_cap() {
     let mut f = fixture().await;

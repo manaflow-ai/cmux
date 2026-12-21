@@ -144,6 +144,75 @@ fn a_one_shot_call_runs_on_one_worker_not_one_per_core() {
     }
     // The word rule still wins: a stdio MCP server keeps its two.
     assert_eq!(workers_of(&["forum-mcp"]), Some(MCP_WORKERS));
+    // Short-lived client/metadata commands also run on one worker instead of one per core.
+    for args in [
+        &["daemon", "status"][..],
+        &["daemon", "handoff-check"],
+        &["capabilities"],
+        &["models"],
+        &["harnesses"],
+        &["cancel", "worker"],
+        &["gh-read", "repos/o/r/pulls/1"],
+    ] {
+        assert_eq!(workers_of(args), Some(ONE_SHOT_WORKERS), "{args:?}");
+    }
+}
+
+#[test]
+fn bare_version_fast_path_and_help_detection_match_clap() {
+    assert!(is_bare_version_call(&os(&["--version"])));
+    assert!(is_bare_version_call(&os(&["-V"])));
+    assert!(!is_bare_version_call(&os(&[])));
+    assert!(!is_bare_version_call(&os(&["ls", "--version"])));
+    assert!(!is_bare_version_call(&os(&["--json", "--version"])));
+
+    // Exact parity between fast-path output and clap's DisplayVersion formatting.
+    let expected = format!("acpmux {}\n", crate::hub::version_line());
+    let rendered = Cli::command().name("acpmux").render_version();
+    assert_eq!(rendered, expected);
+
+    // Help detection triggers once before `--` and ignores flags after `--`.
+    assert!(wants_help(&os(&["acpmux", "--help"]), 1));
+    assert!(wants_help(&os(&["acpmux", "ls", "-h"]), 1));
+    assert!(wants_help(&os(&["acpmux", "help", "ls"]), 1));
+    assert!(!wants_help(&os(&["acpmux", "ls"]), 1));
+    assert!(!wants_help(&os(&["acpmux", "send", "w", "--", "--help"]), 1));
+}
+
+/// The client bound kind each command line runs with (`one_shot_kind`), parsed as `main` does.
+fn kind_of(args: &[&str]) -> Option<crate::client_deadline::Kind> {
+    let args = os(args);
+    std::thread::Builder::new()
+        .stack_size(WORKER_STACK_BYTES)
+        .spawn(move || {
+            use clap::Parser as _;
+            let mut argv = vec![OsString::from("acpmux")];
+            argv.extend(args.iter().cloned());
+            let cli = Cli::try_parse_from(argv).unwrap();
+            cli.command.map(flatten).as_ref().and_then(crate::cli::one_shot::one_shot_kind)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// A `gh-read` a script runs never stands as the waiter that SIGTERMs a stalled daemon: it is
+/// bounded like a write, so past the bound it reports the daemon not answering instead
+/// (`daemon/connect.rs` `wait_on_holder`). 2026-12-06: one did, and every GUI chat dropped.
+#[test]
+fn a_github_call_never_replaces_a_stalled_daemon() {
+    use crate::client_deadline::Kind;
+    assert_eq!(kind_of(&["gh-read", "repos/o/r/pulls/1"]), Some(Kind::Write));
+    let fresh = ["gh-read", "repos/o/r/actions/runs/1", "--fresh", "30"];
+    assert_eq!(kind_of(&fresh), Some(Kind::Write));
+    let json = ["--json", "gh-read", "repos/o/r/pulls/1", "--fresh", "0"];
+    assert_eq!(kind_of(&json), Some(Kind::Write));
+    // Unchanged: reads stay reads, and a start or the terminal UI stays unbounded.
+    assert_eq!(kind_of(&["ls"]), Some(Kind::Read));
+    assert_eq!(kind_of(&["send", "worker", "hello"]), Some(Kind::Write));
+    for args in [&["daemon", "run"][..], &[], &["--json"], &["attach", "worker"]] {
+        assert_eq!(kind_of(args), None, "{args:?}");
+    }
 }
 
 #[test]

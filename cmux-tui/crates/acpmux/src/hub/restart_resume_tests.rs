@@ -26,6 +26,36 @@ fn cut_turn(delays: Option<Vec<u64>>, done: usize) -> (std::path::PathBuf, Arc<H
     (root, hub, session)
 }
 
+#[tokio::test]
+async fn only_the_chief_owns_restart_recovery_for_its_turns() {
+    for (home, role, expired, cut, expect_resume) in [
+        (true, "turn", false, Cut::Restart, false),
+        (true, "turn", false, Cut::Move, true),
+        (true, "turn", true, Cut::Restart, true),
+        (true, "compactor", false, Cut::Restart, true),
+        (false, "turn", false, Cut::Restart, true),
+    ] {
+        let (root, hub, session) = cut_turn(None, 0);
+        session.edit_meta_for_test(|meta| {
+            let tag = |text: &str| crate::store::Tag {
+                value: text.into(),
+                expires_at: expired.then_some(1),
+            };
+            if home {
+                meta.tags.insert("cmux.chief".into(), tag("home"));
+            }
+            meta.tags.insert("cmux.chief.role".into(), tag(role));
+        });
+        let next = hub.log_continuation(&session, "t1", cut);
+        let scheduled =
+            hub.events("c1", 0, 1000).unwrap().iter().any(|e| e.kind == "auto_resume_scheduled");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(next.is_some(), expect_resume, "{home} {role} {expired}");
+        assert_eq!(scheduled, expect_resume);
+    }
+}
+
 /// Why the chat logged `auto_resume_exhausted`, if it did.
 fn exhausted(hub: &Hub) -> Vec<Value> {
     hub.events("c1", 0, 10_000)
@@ -784,4 +814,268 @@ fn replayed_terminal_tool_update_closes_the_call() {
     let (tools, omitted) = unfinished_tools(&records);
     assert!(tools.is_empty());
     assert_eq!(omitted, ToolOmission::None);
+}
+
+/// A restart's continuation of a Local turn keeps who sent it (`phone_sender.rs`): the phone
+/// served as the app its turn or a steer into it names, so the continuation runs as the app only
+/// while that phone's Full access holds; the Mac app's own turn stays the Mac app's. A phone
+/// removed since the record that named it, though paired again under its name, is not its sender.
+#[tokio::test]
+async fn a_restart_continuation_keeps_the_phone_that_sent_the_cut_turn() {
+    let cases = [
+        ("phone", json!("phone-iphone"), None, false),
+        ("mac", Value::Null, None, false),
+        ("steered", Value::Null, Some(json!("phone-iphone")), false),
+        ("repaired", json!("phone-iphone"), None, true),
+    ];
+    for (tag, device, steer, repaired) in cases {
+        let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+        let (phone, _) = hub.pairing.issue_phone("phone-iphone").unwrap();
+        let started = json!({"turnId": "t2", "promptId": "p2", "control": "local",
+            "trustGate": false, "device": device});
+        hub.append(&session, "mux", "turn_started", started);
+        hub.append(&session, "in", "user_message", json!({"turnId": "t2", "text": "do it"}));
+        if let Some(phone) = steer {
+            let steered = json!({"turnId": "t2", "text": "and this", "steer": true,
+                "phoneAsApp": phone});
+            hub.append(&session, "in", "user_message", steered);
+        }
+        if repaired {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            hub.pairing.revoke(&phone.id).unwrap();
+            drop(hub.pairing.issue_phone("phone-iphone").unwrap());
+        }
+        let id = hub.log_restart_continuation(&session, "t2").expect(tag);
+        let events = hub.events("c1", 0, 10_000).unwrap();
+        let queued = events.iter().find(|e| e.kind == "queued" && e.msg["promptId"] == id);
+        let queued = queued.unwrap_or_else(|| panic!("{tag}: {events:?}"));
+        // As a restart reads the continuation back.
+        let sender = hub.restored_phone(&queued.msg, Control::Local, queued.at);
+        let ended = hub.phone_as_app_ended(Control::Local, sender.as_deref()).is_some();
+        let msg = &queued.msg;
+        match tag {
+            "mac" => assert_eq!((sender, ended), (None, false), "{tag}: {msg}"),
+            "repaired" => assert!(ended, "{tag}: the phone paired again sent it: {msg}"),
+            _ => assert_eq!((sender, ended), (Some(phone.id), false), "{tag}: {msg}"),
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn a_delivered_text_yield_cannot_replay_after_losing_both_host_and_daemon() {
+    for (target, seq, expect) in
+        [("t1", Some(9), false), ("other", Some(9), true), ("t1", None, true)]
+    {
+        let (root, hub, session) = cut_turn(None, 0);
+        hub.append_logged(
+            &session,
+            "out",
+            "session/cancel",
+            json!({"params":{"_meta":{"acpmux":{"yieldedTurn":target}}}}),
+            seq,
+        );
+        let next = hub.log_continuation(&session, "t1", Cut::Restart);
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(next.is_some(), expect, "{target} {seq:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_steer_cannot_return_in_the_parent_continuation() {
+    let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+    for name in ["retracted-command", "retained-command"] {
+        hub.append(&session,"mux","user_message",json!({"turnId":"t1","promptId":name,"steer":true,"text":name,"images":[{"id":format!("image-{name}")}]}));
+    }
+    hub.append(&session, "mux", "prompt_stop_requested", json!({"promptId":"retracted-command"}));
+    assert!(hub.log_restart_continuation(&session, "t1").is_some());
+    let events = hub.events("c1", 0, 100_000).unwrap();
+    let restored = events.iter().find(|e| e.kind == "queued").unwrap().msg.to_string();
+    assert!(
+        restored.contains("do the thing") && restored.contains("retained-command"),
+        "{restored}"
+    );
+    assert!(!restored.contains("retracted-command"), "{restored}");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_requeued_steer_cannot_return_in_the_parent_continuation() {
+    let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+    for name in ["retracted-command", "retained-command"] {
+        hub.append(&session,"mux","user_message",json!({"turnId":"t1","promptId":name,"steer":true,"text":name,"images":[{"id":format!("image-{name}")}]}));
+    }
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({"promptId":"retracted-command","turnId":"new-turn","recoveredSteerSeq":31}),
+    );
+    assert!(hub.log_restart_continuation(&session, "t1").is_some());
+    let events = hub.events("c1", 0, 100_000).unwrap();
+    let restored = events
+        .iter()
+        .find(|e| e.kind == "queued" && e.msg["promptId"] != "retracted-command")
+        .unwrap()
+        .msg
+        .to_string();
+    assert!(
+        restored.contains("do the thing") && restored.contains("retained-command"),
+        "{restored}"
+    );
+    assert!(!restored.contains("retracted-command"), "{restored}");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn dead_host_recovers_only_the_refused_steer_after_a_yield() {
+    for extension in [false, true] {
+        for closed in [false, true] {
+            for state in ["refused", "read", "stopped", "withdrawn", "restarted"] {
+                let (root, hub, session) = cut_turn(None, 0);
+                hub.append(&session,"mux","user_message",json!({"turnId":"t1","promptId":"correction","steer":true,"client":"acpmux","control":"local","text":"use the new plan"}));
+                let method =
+                    if extension { crate::protocol::SESSION_STEERING } else { "session/prompt" };
+                hub.append_logged(
+                    &session,
+                    "out",
+                    method,
+                    json!({"id":17,"params":{"_meta":{"steer":true,"promptId":"correction"}}}),
+                    Some(8),
+                );
+                hub.append_logged(
+                    &session,
+                    "out",
+                    "session/cancel",
+                    json!({"params":{"_meta":{"acpmux":{"yieldedTurn":"t1"}}}}),
+                    Some(9),
+                );
+                if closed {
+                    hub.append(&session,"mux","turn_result",json!({"turnId":"t1","stopReason":"cancelled","textYield":true,"stopCause":"requested"}));
+                }
+                match state {
+                    "stopped" => {
+                        hub.append(&session, "mux", "turn_stop_requested", json!({"turnId":"t1"}));
+                    }
+                    "withdrawn" => {
+                        hub.append(
+                            &session,
+                            "mux",
+                            "prompt_stop_requested",
+                            json!({"promptId":"correction"}),
+                        );
+                    }
+                    "restarted" => {
+                        hub.append(
+                            &session,
+                            "mux",
+                            "host_started",
+                            json!({"incarnation":"another"}),
+                        );
+                    }
+                    _ => {}
+                }
+                let answer = if state == "read" {
+                    json!({"id":17,"result":{"outcome":"injected","stopReason":"steered"}})
+                } else if extension {
+                    json!({"id":17,"result":{"outcome":"promptRequired"}})
+                } else {
+                    json!({"id":17,"error":{"message":crate::claude_stdio::STEER_NO_TURN,"code":-32602}})
+                };
+                hub.append_logged(&session, "in", "response", answer, Some(10));
+                for pass in 1..=2 {
+                    session.recovery_pending.store(true, std::sync::atomic::Ordering::SeqCst);
+                    assert!(hub.recover_pending(&session, None));
+                    let events = hub.events("c1", 0, 1_000_000).unwrap();
+                    if !closed {
+                        let first = events
+                            .iter()
+                            .find(|e| e.kind == "turn_result" && e.msg["turnId"] == "t1")
+                            .unwrap();
+                        assert_eq!(first.msg["stopReason"], "cancelled", "state={state}");
+                        assert_eq!(first.msg["status"], "cancelled");
+                    }
+                    let entries = events.iter().filter(|e| e.kind == "queued").collect::<Vec<_>>();
+                    assert_eq!(
+                        entries.len(),
+                        usize::from(state == "refused"),
+                        "extension={extension} closed={closed} state={state} pass={pass}: {entries:?}"
+                    );
+                    if let Some(row) = entries.first() {
+                        assert_eq!(row.msg["promptId"], "correction");
+                        assert!(row.msg.to_string().contains("use the new plan"));
+                        assert!(!row.msg.to_string().contains("do the thing"));
+                    }
+                }
+                hub.shutdown_all().await;
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn restart_keeps_the_steer_after_a_queue_wrapper_transport_failure() {
+    let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+    hub.append(&session,"mux","user_message",json!({"turnId":"t1","promptId":"edit","steer":true,"text":"hold publication","images":[{"id":"edit-img"}]}));
+    hub.append(
+        &session,
+        "mux",
+        "prompt_refused",
+        json!({"turnId":"queue","promptId":"edit","error":"agent process closed"}),
+    );
+    assert!(hub.log_restart_continuation(&session, "t1").is_some());
+    let events = hub.events("c1", 0, 1000).unwrap();
+    let retry = events.iter().find(|e| e.kind == "queued").unwrap().msg.to_string();
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(retry.contains("hold publication") && retry.contains("edit-img"), "{retry}");
+}
+
+#[tokio::test]
+async fn a_prior_withdrawal_does_not_cancel_a_new_turn_or_its_carried_input() {
+    for carried in [false, true] {
+        let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+        let old = hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"turnId":"t1","promptId":"reused","steer":true,"text":"old words"}),
+        );
+        hub.append(
+            &session,
+            "mux",
+            "steer_withdrawn",
+            json!({"turnId":"t1","promptId":"reused","steerSeq":old.seq}),
+        );
+        let mut next = json!({"turnId":"t2","promptId":"reused","trustGate":true});
+        if carried {
+            hub.append(
+                &session,
+                "mux",
+                "user_message",
+                json!({"turnId":"t1","promptId":"reused","steer":true,"text":"new words"}),
+            );
+            next["carried"] = json!({"fromTurnId":"t1","promptIds":["reused"]});
+        } else {
+            hub.append(
+                &session,
+                "mux",
+                "user_message",
+                json!({"turnId":"t2","promptId":"reused","text":"new words"}),
+            );
+        }
+        hub.append(&session, "mux", "turn_started", next);
+        let retry = hub.log_restart_continuation(&session, "t2");
+        let events = hub.events("c1", 0, 1000).unwrap();
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(retry.is_some(), "carried={carried}");
+        let queued = events.iter().find(|e| e.kind == "queued").unwrap().msg.to_string();
+        assert!(!queued.contains("old words") && queued.contains("new words"), "{queued}");
+    }
 }

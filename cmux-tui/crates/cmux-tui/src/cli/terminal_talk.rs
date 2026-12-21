@@ -9,7 +9,7 @@
 //! - `cmux terminal <t> send --text <msg> [--wait idle|prompt|none]
 //!   [--timeout 5m] [--settle 3s] [--force]`: type the message, press
 //!   Enter, wait, and print only what the terminal printed after the
-//!   message (send.rs, reply.rs). `--pattern <regex>` also ends the wait
+//!   message (send.rs, reply.rs; an unknown `term_` id that was closed says so: closed_target.rs). `--pattern <regex>` also ends the wait
 //!   when output after the message's echo matches; `--exit-with-status`
 //!   exits with the typed command's status (OSC 133 `D`).
 //! - `cmux terminal <t> run [OPTIONS] -- <command...>`: `send --wait prompt
@@ -19,6 +19,7 @@
 //! The MCP tools `agents_terminal_list` and `agents_terminal_send`
 //! (mcp/terminal_talk_tools.rs) run the same code.
 
+mod closed_target;
 pub(in crate::cli) mod reply;
 pub(in crate::cli) mod roster;
 pub(in crate::cli) mod roster_names;

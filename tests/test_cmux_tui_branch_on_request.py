@@ -15,15 +15,15 @@ Run: python3 tests/test_cmux_tui_branch_on_request.py
 from __future__ import annotations
 
 import importlib.util
+import sys
 import os
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("sup", ROOT / "scripts/ci/cmux_tui_superseded_push.py")
-sup = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sup)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import cmux_tui_superseded_push as sup  # noqa: E402
 
 SHA = "a" * 40
 REF = "refs/heads/fix/some-pr"
@@ -78,6 +78,17 @@ class BranchOnRequest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CMUX_TUI_BRANCH_ON_REQUEST": "1"}):
             for ref in ("refs/heads/main", "refs/heads/feat-cmux-next"):
                 self.assertFalse(sup.verdict("push", ref, SHA, "", "")[0])
+
+    def test_a_release_candidate_push_is_kept_even_when_the_lookup_is_rate_limited(self) -> None:
+        # Run 48672197751 (rc/v2.0.0): the cmux-next lookup answered 403 and the RC push was superseded, so its
+        # nightly waited 50 min for a universal manifest nobody built.
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "CMUX_TUI_BRANCH_ON_REQUEST": "1"}), \
+                mock.patch.object(sup, "branch_head", return_value=SHA), \
+                mock.patch.object(sup, "asks_for_daemon_tests", return_value=False), \
+                mock.patch.object(sup, "api", return_value=(403, {})):
+            stale, reason = sup.verdict("push", "refs/heads/rc/v2.0.0", SHA, "", "")
+        self.assertFalse(stale)
+        self.assertIn("release candidate", reason)
 
     def test_workflow_passes_the_switch_to_every_gate_and_hot_verify_asks(self) -> None:
         wf = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text()
@@ -171,7 +182,7 @@ class TreeAskStep(unittest.TestCase):
             summary = Path(d, "summary")
             env = {"PATH": f"{bin_}:/usr/bin:/bin", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "PR": "7",
                    "HEAD_SHA": self.HEAD, "KEY": "k", "LOOK_DISPATCH": dispatch, "GITHUB_STEP_SUMMARY": str(summary)}
-            r = subprocess.run(["bash", "-c", self.script()], env=env, capture_output=True, text=True)
+            r = subprocess.run(["bash", "-c", self.script()], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             calls = log.read_text().splitlines() if log.exists() else []
             return r.returncode, calls, r.stdout + r.stderr
 

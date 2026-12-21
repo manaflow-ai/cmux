@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Manaflow, Inc.
 # SPDX-License-Identifier: GPL-3.0-or-later
+# reads-submodule: ghostty-next (toolchains.json ghostty_sources; scripts/ci/shell_guards_reading_changes.py initializes it)
 """Notices for the Rust and Zig standard libraries that bundled binaries link.
 
   toolchain_notices.py check-repo [--repo DIR]   texts match toolchains.json;
@@ -54,10 +55,12 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import zlib
 from typing import List, Optional
 
 HERE = Path(__file__).resolve().parent
@@ -227,17 +230,70 @@ def repo_problems(manifest: Manifest, root: Path) -> List[str]:
 # Bundle ---------------------------------------------------------------------------
 
 
+def _target_matches(dest: Path, target: Path, text: Text) -> bool:
+    if not target.is_file() or target.is_symlink():
+        return False
+    # Never follow a symlink in any parent component under dest.
+    cur = target.parent
+    while cur != dest and cur != cur.parent:
+        if cur.is_symlink():
+            return False
+        cur = cur.parent
+    try:
+        data = target.read_bytes()
+        if text.COMPRESSED:
+            data = gzip.decompress(data)
+    except (OSError, EOFError, zlib.error):
+        return False
+    return hashlib.sha256(data).hexdigest() == text.sha256
+
+
+def _prune_unexpected(dest: Path, expected_rel: set) -> None:
+    expected_dirs = set()
+    for rel in expected_rel:
+        parent = Path(rel).parent
+        while str(parent) not in ("", "."):
+            expected_dirs.add(parent.as_posix())
+            parent = parent.parent
+    for root, dirs, files in os.walk(dest, topdown=False, followlinks=False):
+        root_path = Path(root)
+        for name in files:
+            p = root_path / name
+            rel = p.relative_to(dest).as_posix()
+            if rel not in expected_rel or p.is_symlink():
+                p.unlink()
+        for name in dirs:
+            p = root_path / name
+            rel = p.relative_to(dest).as_posix()
+            if p.is_symlink():
+                p.unlink()
+            elif rel not in expected_dirs:
+                shutil.rmtree(p)
+
+
 def install(manifest: Manifest, resources: Path) -> Path:
-    """Copy every stored text to <resources>/toolchain-licenses (replaced);
+    """Copy every stored text to <resources>/toolchain-licenses (pruning stale
+    entries and reusing unchanged notices so warm builds skip gzip -9);
     Rust texts go in gzip-compressed as <file>.gz."""
     problems = text_problems(manifest)
     if problems:
         raise ManifestError("; ".join(problems))
     dest = resources / Path(manifest.bundle_dir).name
-    if dest.exists():
-        shutil.rmtree(dest)
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        dest.unlink()
+    expected_rel = {Path(text.bundled_file).as_posix() for text in manifest.texts()}
+    if dest.is_dir():
+        _prune_unexpected(dest, expected_rel)
+    else:
+        dest.mkdir(parents=True, exist_ok=True)
     for text in manifest.texts():
         target = dest / text.bundled_file
+        if _target_matches(dest, target, text):
+            continue
+        if target.is_symlink() or (target.exists() and not target.is_dir()):
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(text.bundled_bytes())
     return dest

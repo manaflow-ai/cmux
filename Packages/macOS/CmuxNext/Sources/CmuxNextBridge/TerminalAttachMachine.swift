@@ -11,6 +11,7 @@ public import Foundation
 /// stream ended / attach failed ─▶ disconnected ─event or retry─▶ reattaching
 /// any ─processExited─▶ exited        any ─close─▶ closed
 /// exited ─processRevived─▶ reattaching
+/// attaching / reattaching ─attach refused: no such terminal─▶ gone
 /// ```
 ///
 /// A view is never closed because its stream ended or an attach failed: it
@@ -29,7 +30,8 @@ public import Foundation
 /// attach is in flight is kept: if that attach fails, the next one opens at once. A terminal whose
 /// process ended is `exited` and never re-attaches on a view event; only the
 /// daemon reporting the terminal running again (`processRevived`) re-attaches
-/// it, because a dead report can be transient (R41).
+/// it, because a dead report can be transient (R41). A terminal the daemon says no longer exists
+/// (`openRefused`) is `gone`: no view event re-attaches it, only the App's `reconnect` or `processRevived`.
 ///
 /// Rules the reducer enforces, whatever order events arrive in:
 /// - Input typed before the replay (first attach or reattach) is queued and
@@ -49,24 +51,6 @@ public import Foundation
 /// Effects must be applied in the order returned, and batches in the order
 /// the reducer produced them (``TerminalAttachDriver`` does both).
 public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Sendable {
-    /// Consecutive attaches that may fail to reach `live` before giving up.
-    public static var maxAttempts: Int { 8 }
-    /// Input held while attaching. Beyond it new input is dropped and counted.
-    public static var maxQueuedInputBytes: Int { 4 << 20 }
-    /// Self-started re-attaches in a row (about 90 s with the App's backoff)
-    /// before the view, still retrying, offers Retry: its status says the
-    /// attach failed and that a click or key re-attaches now.
-    public static var quietReconnects: Int { 8 }
-    /// The backoff step a restored view that has not gone live yet waits at
-    /// most (2 s with the App's backoff): it says "Restoring…", and only its
-    /// own retry or an event (a key, focus, the connection back) wakes it, so
-    /// it must not wait 30 s for an attach that would now work (#23029).
-    public static var restoreBackoffCap: Int { 3 }
-    /// ``quietReconnects`` for that view: about the same 90 s at its shorter backoff. Past it the
-    /// view offers Retry and backs off as any other, so a daemon that never answers is not asked
-    /// every 2 s for good.
-    public static var quietRestoreReconnects: Int { 45 }
-
     public private(set) var phase: Phase = .detached
     public private(set) var queuedInput: [Data] = []
     public private(set) var queuedInputBytes = 0
@@ -94,23 +78,27 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     public private(set) var exitAfterReplay = false
     /// A replay reached this view at least once.
     public private(set) var wentLive = false
-    /// Re-attaches the view started by itself since the last event.
+    /// Re-attaches the view started by itself since the last event or replay.
     public private(set) var autoReconnects = 0
+    /// Live links in a row that ended before they proved they hold (a replay proves only the attach):
+    /// the backoff floor and the overflow count, so a flapping link slows down and an overflow loop
+    /// stops at ``maxAttempts``. Cleared by ``Event/sustained(_:)`` or an event that re-attaches, not
+    /// by input (it carries the surface's answers to each replay's queries) or focus on a live view.
+    public private(set) var unprovenLiveDrops = 0
     /// Why the view last disconnected (the status of a re-attach an event cuts short).
     private var lastDisconnect: DisconnectReason = .attachFailed
     /// An event that re-attaches (the connection back, a key, focus) came while an attach was
     /// in flight: if that attach fails, the next one opens at once instead of after the backoff.
     private var reattachRequested = false
-    private let initialSize: CellSize
+    private let initialSize: CellSize?
+    private let claimsOnAttach: Bool
     private let untilLive: LinkStatus? // what the view says until its first replay: `restoring`, `starting` or nothing
     private var lastAttempt = 0
 
-    /// `restoring`: the view attaches to a terminal that already runs (a relaunch or a reopened tab);
-    /// `creating`: to one the daemon has not confirmed yet (a new split or tab). It says `restoring` or
-    /// `starting` until its first replay instead of nothing.
-    public init(initialSize: CellSize, visible: Bool = true, restoring: Bool = false, creating: Bool = false) {
-        self.initialSize = initialSize
-        self.visible = visible
+    /// `restoring`/`creating`: status until first replay. `targetSize`: when visible, seeds `desiredSize`.
+    public init(initialSize: CellSize?, targetSize: CellSize? = nil, visible: Bool = true, restoring: Bool = false, creating: Bool = false, claimsOnAttach: Bool = false) {
+        self.initialSize = initialSize; self.visible = visible; self.claimsOnAttach = claimsOnAttach
+        if visible, let targetSize { self.desiredSize = targetSize }
         untilLive = creating ? .starting : restoring ? .restoring : nil
     }
 
@@ -123,20 +111,14 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         return queuedInput
     }
 
-    /// The link input goes to right now, if any.
-    public var liveLink: Link? {
-        if case .live(let link) = phase { return link }
-        return nil
-    }
-
-    public var isClosed: Bool { phase == .closed }
-
     public mutating func reduce(_ event: Event) -> [Effect] {
         switch event {
         case .start: start()
         case .opened(let link, let attempt): opened(link, attempt: attempt)
         case .openFailed(let attempt): openFailed(attempt: attempt)
+        case .openRefused(let attempt): openRefused(attempt: attempt)
         case .replayDelivered(let link): replayDelivered(link)
+        case .sustained(let link): sustained(link)
         case .input(let data): input(data)
         case .resize(let size): resize(size)
         case .visibility(let visible): setVisible(visible)
@@ -144,7 +126,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         case .takeOver(let setLatest): takeOver(setLatest: setLatest)
         case .gridAnnounced(let link, let size): gridAnnounced(link, size: size)
         case .ended(let link, let reason): ended(link, reason: reason)
-        case .reconnect: reconnect()
+        case .reconnect: reconnectByApp()
         case .processExited: processExited()
         case .processRevived: processRevived()
         case .close: close()
@@ -179,6 +161,20 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         return disconnect(.attachFailed, after: pending)
     }
 
+    /// The daemon has no such terminal: nothing to wait for or retry, and no terminal for the keys typed meanwhile.
+    private mutating func openRefused(attempt: Int) -> [Effect] {
+        guard let pending = pendingAttach, pending.attempt == attempt, pending.link == nil else { return [] }
+        if exitAfterReplay { phase = .detached; return processExited() }
+        reattachRequested = false
+        return end(as: .gone, detaching: nil) + announce(.disconnected(.terminalClosed, reconnecting: false))
+    }
+
+    /// The App says the terminal or the connection is back: a `gone` view asks once more, as a disconnected one does.
+    private mutating func reconnectByApp() -> [Effect] {
+        if phase == .gone { phase = .disconnected(Disconnected(reason: .terminalClosed, failedReconnects: 0)) }
+        return reconnect()
+    }
+
     private mutating func replayDelivered(_ link: Link) -> [Effect] {
         guard let pending = pendingAttach, pending.link == link else { return [] }
         if exitAfterReplay {
@@ -187,10 +183,11 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         }
         phase = .live(link)
         wentLive = true
+        // Ends a run of failed attaches (#79277); drops of unproven live links still count.
+        autoReconnects = 0
         reattachRequested = false
-        // The attach itself reported the size it opened with.
         reportedSize = pending.size
-        claimed = false
+        claimed = claimsOnAttach && visible && pending.size != nil && pending.size == announcedSize && pending.size == desiredSize
         var effects = announce(.connected)
         // Hidden while it attached (a background tab, a re-attach while parked): the size its attach
         // reported does not count toward the grid.
@@ -205,13 +202,18 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         return effects
     }
 
+    private mutating func sustained(_ link: Link) -> [Effect] {
+        if liveLink == link { unprovenLiveDrops = 0 }
+        return []
+    }
+
     private mutating func input(_ data: Data) -> [Effect] {
         guard !data.isEmpty else { return [] }
         switch phase {
         case .live(let link):
             // Geometry first, so the program sees this view's width before the key.
             return reclaim() + [.send(link, data)]
-        case .closed, .exited:
+        case .closed, .exited, .gone:
             droppedInputBytes += data.count
             return []
         case .detached, .attaching, .reattaching, .disconnected:
@@ -221,9 +223,8 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
             }
             queuedInput.append(data)
             queuedInputBytes += data.count
-            // A key press in a disconnected view re-attaches; the keys go
-            // after the replay.
-            return reconnect()
+            // A key press in a disconnected view re-attaches; the keys go after the replay.
+            return reconnect(clearsDrops: false)
         }
     }
 
@@ -296,12 +297,14 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         let failures: Int
         switch phase {
         case .live(let live):
+            guard live == link else { return [] }
             current = live
-            failures = 0
+            failures = unprovenLiveDrops // not 0: a pane that keeps falling behind stops at `maxAttempts`
+            unprovenLiveDrops += 1
         case .attaching(let pending), .reattaching(let pending):
             current = pending.link
             failures = pending.failures
-        case .detached, .disconnected, .exited, .closed:
+        case .detached, .disconnected, .exited, .gone, .closed:
             return []
         }
         guard current == link else { return [] }
@@ -332,10 +335,10 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     /// connection back) opens at once and restarts its backoff;
     /// it also cuts short a self-started re-attach still waiting out its
     /// backoff (that attempt's late open is then detached as superseded).
-    /// A self-started one waits the backoff for the larger of the failed
-    /// re-attaches and the self-started ones before it, so a link that goes
-    /// live and drops again and again still slows down to the capped wait.
-    private mutating func reconnect(byEvent: Bool = true) -> [Effect] {
+    /// A self-started one waits the backoff for the largest of the failed
+    /// re-attaches, the self-started ones and ``unprovenLiveDrops``, so a link that
+    /// goes live and drops again and again still slows down to the capped wait.
+    private mutating func reconnect(byEvent: Bool = true, clearsDrops: Bool = true) -> [Effect] {
         let reason: DisconnectReason
         let failed: Int
         switch phase {
@@ -353,12 +356,13 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
             return []
         }
         if byEvent { autoReconnects = 0 }
+        if byEvent, clearsDrops { unprovenLiveDrops = 0 }
         reattachRequested = false
         let stillRestoring = untilLive == .restoring && !wentLive
-        var wait = byEvent ? 0 : max(failed, autoReconnects - 1)
+        var wait = byEvent ? 0 : max(failed, autoReconnects - 1, unprovenLiveDrops - 1)
         if stillRestoring, autoReconnects <= Self.quietRestoreReconnects { wait = min(wait, Self.restoreBackoffCap) }
         lastAttempt += 1
-        var pending = Pending(attempt: lastAttempt, failures: 1, size: desiredSize ?? initialSize, link: nil,
+        var pending = Pending(attempt: lastAttempt, failures: 1, size: visible ? (desiredSize ?? initialSize) : nil, link: nil,
                               reconnects: byEvent ? 0 : failed)
         pending.waitsBackoff = wait > 0
         phase = .reattaching(pending)
@@ -367,7 +371,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
             ? .open(attempt: pending.attempt, size: pending.size)
             : .openAfterBackoff(attempt: pending.attempt, size: pending.size, failedReconnects: wait)
         let quiet = stillRestoring ? Self.quietRestoreReconnects : Self.quietReconnects
-        let status: LinkStatus = if !byEvent, autoReconnects > quiet {
+        let status: LinkStatus = if !byEvent, max(autoReconnects, unprovenLiveDrops) > quiet {
             .disconnected(reason, reconnecting: false)
         } else if let untilLive, !wentLive {
             untilLive
@@ -397,7 +401,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
     private mutating func processExited() -> [Effect] {
         let link: Link?
         switch phase {
-        case .exited, .closed: return []
+        case .exited, .gone, .closed: return []
         case .live(let live): link = live
         case .attaching, .reattaching:
             // Let the pending replay show the last screen first.
@@ -405,12 +409,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
             return []
         case .detached, .disconnected: link = nil
         }
-        phase = .exited
-        droppedInputBytes += queuedInputBytes
-        queuedInput = []
-        queuedInputBytes = 0
-        claimed = false; reportedSize = nil; echoesDue = []; announcedSize = nil; hiddenOn = nil
-        return (link.map { [Effect.detach($0)] } ?? []) + announce(.exited)
+        return end(as: .exited, detaching: link) + announce(.exited)
     }
 
     /// The daemon reports the terminal running after it reported it dead.
@@ -426,8 +425,8 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
             exitAfterReplay = false
             phase = .disconnected(Disconnected(reason: .streamEnded, failedReconnects: 0))
             return reconnect()
-        case .disconnected:
-            return reconnect()
+        case .disconnected, .gone:
+            return reconnectByApp()
         case .detached, .live, .closed:
             return []
         }
@@ -443,7 +442,7 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         switch phase {
         case .closed:
             return []
-        case .detached, .disconnected, .exited:
+        case .detached, .disconnected, .exited, .gone:
             return terminate(detaching: nil)
         case .live(let link):
             return terminate(detaching: link)
@@ -455,16 +454,9 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
 
     // MARK: Helpers
 
-    private var pendingAttach: Pending? {
-        switch phase {
-        case .attaching(let pending), .reattaching(let pending): pending
-        default: nil
-        }
-    }
-
     private mutating func newPending(failures: Int) -> Pending {
         lastAttempt += 1
-        return Pending(attempt: lastAttempt, failures: failures, size: desiredSize ?? initialSize, link: nil)
+        return Pending(attempt: lastAttempt, failures: failures, size: visible ? (desiredSize ?? initialSize) : nil, link: nil)
     }
 
     private mutating func setPending(_ pending: Pending) {
@@ -485,12 +477,15 @@ public nonisolated struct TerminalAttachMachine<Link: Hashable & Sendable>: Send
         return [.claim(link, size)]
     }
 
-    private mutating func terminate(detaching link: Link?) -> [Effect] {
-        phase = .closed
+    private mutating func terminate(detaching link: Link?) -> [Effect] { end(as: .closed, detaching: link) + [.finish] }
+
+    /// The attachment is over as `ended` (exited, gone, closed): queued input is dropped and counted, `link` detached.
+    private mutating func end(as ended: Phase, detaching link: Link?) -> [Effect] {
+        phase = ended
         droppedInputBytes += queuedInputBytes
         queuedInput = []
         queuedInputBytes = 0
         claimed = false; reportedSize = nil; echoesDue = []; announcedSize = nil; hiddenOn = nil
-        return (link.map { [Effect.detach($0)] } ?? []) + [.finish]
+        return link.map { [Effect.detach($0)] } ?? []
     }
 }

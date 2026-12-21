@@ -64,7 +64,7 @@ pub(crate) async fn run(cmd: ShareHostCmd, json_out: bool) -> Result<()> {
         ShareHostCmd::Status => {
             let status = status().await;
             if json_out {
-                crate::cli::output::print_json(&status);
+                crate::output::print_json(&status);
             } else {
                 print_status(&status);
             }
@@ -85,7 +85,7 @@ pub(crate) async fn run(cmd: ShareHostCmd, json_out: bool) -> Result<()> {
             let link = ScreenLink { device, display, name: name.as_deref(), control };
             let sharing = status.get("sharing").and_then(Value::as_bool);
             if json_out {
-                crate::cli::output::print_json(&serde_json::json!({
+                crate::output::print_json(&serde_json::json!({
                     "schema": "acpmux.share-host.link/1",
                     "device": device,
                     "display": display,
@@ -106,7 +106,7 @@ pub(crate) async fn run(cmd: ShareHostCmd, json_out: bool) -> Result<()> {
             let shared = matches!(cmd, ShareHostCmd::On);
             set_shared(shared).await?;
             if json_out {
-                crate::cli::output::print_json(&serde_json::json!({"sharing": shared}));
+                crate::output::print_json(&serde_json::json!({"sharing": shared}));
             } else {
                 println!("Sharing this Mac's screen is {}.", if shared { "on" } else { "off" });
             }
@@ -118,7 +118,7 @@ pub(crate) async fn run(cmd: ShareHostCmd, json_out: bool) -> Result<()> {
         | ShareHostCmd::Move { .. } => {
             let (verb, answer) = verb(cmd).await?;
             if json_out {
-                crate::cli::output::print_json(&answer);
+                crate::output::print_json(&answer);
             } else {
                 print_verb(verb, &answer);
             }

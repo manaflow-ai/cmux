@@ -12,10 +12,16 @@ mod answer_after_reattach;
 mod carried_hold;
 #[path = "agent_host/claude_record.rs"]
 mod claude_record;
+#[path = "agent_host/codex_pool_keeper.rs"]
+mod codex_pool_keeper;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
+#[path = "agent_host/interrupt_text.rs"]
+mod interrupt_text;
 #[path = "agent_host/managed_suggestions.rs"]
 mod managed_suggestions;
+#[path = "agent_host/mcp_leftovers.rs"]
+mod mcp_leftovers;
 #[path = "agent_host/orphan_exit.rs"]
 mod orphan_exit;
 #[path = "agent_host/reattach_once.rs"]
@@ -63,11 +69,13 @@ fn spec(dir: &Path, session: &str) -> SpawnSpec {
         translator: None,
         codex_bridge: false,
         codex_prompt_suggestions: false,
+        codex_broker_cache: None,
         socket: agent_host::socket_path(&hosts, session),
         hosts_dir: hosts,
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
         cwd_pin: None,
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: None,
         holder: None,
         copilot_scratch: None,
@@ -1069,6 +1077,7 @@ async fn a_fenced_line_to_a_protocol_1_host_is_not_counted_written() {
     let owner = match link::connect_with_max(record.clone(), 0, 1).await.unwrap() {
         Connect::Ready(link, adopted) => {
             assert_eq!(adopted.version, 1);
+            assert!(!link.write_receipts);
             link
         }
         Connect::Incompatible { .. } => panic!("a protocol-1 controller was refused"),

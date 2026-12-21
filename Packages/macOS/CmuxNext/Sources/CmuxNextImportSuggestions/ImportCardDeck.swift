@@ -47,7 +47,7 @@ public nonisolated struct ImportCardDeck: Sendable {
 
     func app(_ finding: ImportFinding) -> String? {
         if let browser = finding.browser { return apps[finding.id] ?? browser.bundleIDs.first }
-        return apps[finding.id]
+        return apps[finding.id] ?? finding.bundleID
     }
 
     func facts(_ finding: ImportFinding) -> String {
@@ -64,9 +64,14 @@ public nonisolated struct ImportCardDeck: Sendable {
             guard let count = finding.count else { return "" }
             return finding.offersNothingNew ? ImportSuggestionStrings.classicAllHere : ImportSuggestionStrings.workspaces(count)
         case .conductor: return ImportSuggestionStrings.workspaces(finding.count ?? 0)
-        case .autoCloud: return ImportSuggestionStrings.checkouts(finding.count ?? 0)
         case .iterm2: return ImportSuggestionStrings.profiles(finding.count ?? 0)
         case .ghostty: return ImportSuggestionStrings.inUse
+        case .cmuxInstall:
+            guard let counts = finding.install else { return "" }
+            var parts: [String] = []
+            if counts.add + counts.steps > 0 { parts.append(ImportSuggestionStrings.installNew(counts.add + counts.steps)) }
+            if counts.differs > 0 { parts.append(ImportSuggestionStrings.installDiffer(counts.differs)) }
+            return parts.joined(separator: " · ")
         }
     }
 
@@ -80,9 +85,9 @@ public nonisolated struct ImportCardDeck: Sendable {
         case .codex: return ImportSuggestionStrings.codex
         case .cmuxClassic: return finding.offersNothingNew ? ImportSuggestionStrings.classicAgain : ImportSuggestionStrings.classic
         case .conductor: return ImportSuggestionStrings.conductor
-        case .autoCloud: return ImportSuggestionStrings.autoCloud
         case .iterm2: return ImportSuggestionStrings.iterm2
         case .ghostty: return ImportSuggestionStrings.ghostty
+        case .cmuxInstall: return ImportSuggestionStrings.install(finding.name)
         }
     }
 
@@ -92,10 +97,9 @@ public nonisolated struct ImportCardDeck: Sendable {
         case .browser: .init(.start, ImportSuggestionStrings.importButton)
         case .claudeCode, .codex: .init(.start, ImportSuggestionStrings.showChats)
         case .cmuxClassic, .conductor: .init(.start, ImportSuggestionStrings.importWorkspaces)
-        // Review: the native plan preview asks before anything moves.
-        case .autoCloud: .init(.start, ImportSuggestionStrings.review)
         case .iterm2: .init(.start, ImportSuggestionStrings.importColors)
         case .ghostty: .init(.open, ImportSuggestionStrings.openConfig)
+        case .cmuxInstall: .init(.start, ImportSuggestionStrings.importButton)
         }
     }
 
@@ -110,6 +114,12 @@ public nonisolated struct ImportCardDeck: Sendable {
             state = .info
         }
         if finding.kind == .browser, finding.access == .ready { secondary.append(.init(.more, ImportSuggestionStrings.more)) }
+        // Another cmux install: Import only adds (nothing to add, no Import); Replace Differing… is its own,
+        // confirmed step (`ImportSuggestionsCenter.askReplace`).
+        if let counts = finding.install {
+            if !counts.adds { primary = nil }
+            if counts.differs > 0 { secondary.append(.init(.replace, ImportSuggestionStrings.replaceButton)) }
+        }
         if dismissed {
             secondary.append(.init(.restore, ImportSuggestionStrings.showAgain))
         } else if finding.access != .inUse {
@@ -129,7 +139,7 @@ public nonisolated struct ImportCardDeck: Sendable {
     }
 
     func card(for job: ImportJob, finding: ImportFinding?) -> ImportCard {
-        let name = finding?.name ?? job.browser?.displayName ?? job.kind.displayName
+        let name = finding?.name ?? job.sourceName ?? job.browser?.displayName ?? job.kind.displayName
         let title = job.site.map { ImportSuggestionStrings.requestTitle(browser: name, site: $0) } ?? name
         let factsText = finding.map { self.facts($0) } ?? ""
         let benefitText = job.site.map { ImportSuggestionStrings.request(site: $0) } ?? finding.map { self.benefit($0) } ?? ""
@@ -166,10 +176,13 @@ public nonisolated struct ImportCardDeck: Sendable {
             case .cmuxClassic: card.primary = finding != nil ? .init(.start, ImportSuggestionStrings.importAgain) : nil
             // Again while Conductor's data is here; its ledger adopts nothing twice.
             case .conductor: card.primary = finding != nil ? .init(.start, ImportSuggestionStrings.importAgain) : nil
-            // Moved projects stay recorded in `cmux migrate`'s ledger; a new checkout brings the card back.
-            case .browser, .ghostty, .autoCloud: card.primary = nil
+            case .browser, .ghostty, .cmuxInstall: card.primary = nil
             }
             card.secondary = [.init(.hide, ImportSuggestionStrings.done)]
+            // An import that kept this build's differing values offers Replace Differing… after it.
+            if job.kind == .cmuxInstall, job.replace != true, (finding?.install?.differs ?? 0) > 0 {
+                card.secondary.insert(.init(.replace, ImportSuggestionStrings.replaceButton), at: 0)
+            }
         }
         return card
     }
@@ -183,8 +196,8 @@ public nonisolated struct ImportCardDeck: Sendable {
             if job.opened == 0 { return ImportSuggestionStrings.done }
             return job.opened.map(ImportSuggestionStrings.importedSessions) ?? ImportSuggestionStrings.doneClassic
         case .conductor: return ImportSuggestionStrings.doneConductor
-        case .autoCloud: return job.opened.map(ImportSuggestionStrings.movedProjects) ?? ImportSuggestionStrings.done
         case .ghostty: return ImportSuggestionStrings.doneNothing
+        case .cmuxInstall: return job.replace == true ? ImportSuggestionStrings.doneInstallReplaced : ImportSuggestionStrings.doneInstall
         case .browser:
             var parts: [String] = []
             if job.counts.history > 0 { parts.append(ImportSuggestionStrings.pages(job.counts.history)) }
@@ -206,7 +219,7 @@ extension ImportSourceKind {
         case .iterm2: "iTerm2"
         case .cmuxClassic: "cmux Classic"
         case .conductor: "Conductor"
-        case .autoCloud: "AutoCloud"
+        case .cmuxInstall: "cmux"
         }
     }
 }

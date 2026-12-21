@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/stop-app-instances.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/stop-app-instances.sh"
+source "$SCRIPT_DIR/lib/stop-app-instances.sh"
 
 APP_NAME="cmux STAGING"
 BUNDLE_ID="com.cmuxterm.app.staging"
@@ -212,6 +213,15 @@ fi
 # A staging app never claims http/https at Default rank (Resources/Info.plist;
 # tests/test_web_url_handler_rank.py). Every bundle id here is a staging one.
 XCODEBUILD_ARGS+=(CMUX_WEB_URL_HANDLER_RANK=Alternate)
+if [[ -f "$SCRIPT_DIR/cmux-next/lib/swift-size-opt.sh" ]]; then
+  # Match reload.sh --release, Nightly, RC, and Release (-Osize with hot targets at -O)
+  # so Staging Release builds share Xcode compilation cache keys across channels.
+  # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+  source "$SCRIPT_DIR/cmux-next/lib/swift-size-opt.sh"
+  while IFS= read -r _size_opt_arg; do
+    XCODEBUILD_ARGS+=("$_size_opt_arg")
+  done < <(swift_size_opt_xcodebuild_args)
+fi
 XCODEBUILD_ARGS+=(build)
 
 # The Release configuration bundles the pinned cmux-tui by default and fails
@@ -220,9 +230,21 @@ XCODEBUILD_ARGS+=(build)
 # reload.sh --release does), fetched before the build (public URL, sha256-checked).
 export CMUX_NEXT_TUI_MODE="${CMUX_NEXT_TUI_MODE:-tree}"
 if [[ -z "${CMUX_NEXT_TUI_BIN:-}" && "$CMUX_NEXT_TUI_MODE" != deferred ]]; then
-  "$(dirname "${BASH_SOURCE[0]}")/cmux-next/pin-cmux-tui.sh" fetch
+  "$SCRIPT_DIR/cmux-next/pin-cmux-tui.sh" fetch
 fi
-xcodebuild "${XCODEBUILD_ARGS[@]}"
+# Scrub volatile non-build session/terminal/SSH variables (matching reload.sh) so
+# SwiftPM does not bust its compiled manifest cache across sessions or tabs.
+if command -v python3 >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/lib/xcodebuild_env.py" ]]; then
+  python3 -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import xcodebuild_env
+clean_env = xcodebuild_env.scrub_xcodebuild_env(os.environ)
+os.execvpe(sys.argv[2], sys.argv[2:], clean_env)
+' "$SCRIPT_DIR/lib" xcodebuild "${XCODEBUILD_ARGS[@]}"
+else
+  xcodebuild "${XCODEBUILD_ARGS[@]}"
+fi
 
 FALLBACK_APP_NAME="$BASE_APP_NAME"
 SEARCH_APP_NAME="$APP_NAME"
@@ -277,6 +299,8 @@ if [[ -f "$INFO_PLIST" ]]; then
     || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $APP_NAME" "$INFO_PLIST"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST" 2>/dev/null \
     || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$INFO_PLIST"
+  /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${BUNDLE_ID}/Chromium" "$INFO_PLIST" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${BUNDLE_ID}/Chromium" "$INFO_PLIST"
 
   # Record the staging build's own control socket in LSEnvironment and the
   # markers. The app picks its socket from its bundle id (LaunchIdentity), so

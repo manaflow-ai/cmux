@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn profile_models_cannot_reintroduce_disabled_or_refused_options() {
+    let mut models = vec![json!({"id":"cloud/one"}), json!({"id":"local/two"})];
+    let disabled = ["local/two".to_owned()];
+    drop_disabled(&mut models, &disabled);
+    assert_eq!(models, [json!({"id":"cloud/one"})]);
+    let mut refused = std::collections::HashMap::new();
+    assert!(!allows_profile_models("opencode", &disabled, &refused));
+    assert!(!allows_profile_models("pi", &[], &refused));
+    refused.insert(("pi".into(), "local/two".into()), "unsupported".into());
+    assert!(allows_profile_models("opencode", &[], &refused));
+    refused.insert(("opencode".into(), "local/two".into()), "unsupported".into());
+    assert!(!allows_profile_models("opencode", &[], &refused));
+}
+
+#[test]
 fn harness_picker_order_survives_catalog_order_and_aliases() {
     let models = vec![
         json!({"id": "release-b", "aliases": ["b"]}),
@@ -169,4 +184,168 @@ fn a_later_dated_variant_is_not_a_newer_release() {
     assert_eq!(release_line("openai/gpt-6.2-sol"), "gpt-sol");
     assert_eq!(release_line("gpt-6.1-sol-healthcare"), "gpt-sol-healthcare");
     assert_eq!(release_line("gpt-5.6"), "gpt");
+}
+
+/// #74405: Gemini CLI 0.72's menu labels `gemini-3.1-pro-preview-customtools` with the raw id
+/// "gemini-3.1-pro-preview", and the picker showed that raw id beside display names. A row
+/// labelled with a catalog model's id is that model: its catalog name and metadata, under the
+/// CLI's own id (what picking it runs), the catalog id an alias; no second row for it.
+#[test]
+fn a_menu_row_labelled_with_a_catalog_id_takes_that_models_name() {
+    let catalog = gemini_catalog(true);
+    let curated = &catalog.harnesses[0];
+    let menu: Vec<(String, String)> = [
+        ("auto", "Auto"),
+        ("gemini-3.1-pro-preview-customtools", "gemini-3.1-pro-preview"),
+        ("gemini-2.5-pro", "gemini-2.5-pro"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+    .to_vec();
+    let models = offered(&HarnessKind::Acp, Some(curated), &catalog, &menu, false);
+    let row = models
+        .iter()
+        .find(|m| m["id"] == "gemini-3.1-pro-preview-customtools")
+        .unwrap_or_else(|| panic!("{models:?}"));
+    assert_eq!(row["name"], "Gemini 3.1 Pro Preview", "{row}");
+    assert_eq!(row["curated"], true, "{row}");
+    assert_eq!(row["aliases"], json!(["gemini-3.1-pro-preview"]), "{row}");
+    assert!(!models.iter().any(|m| m["id"] == "gemini-3.1-pro-preview"), "{models:?}");
+    assert_eq!(models.iter().filter(|m| m["name"] == "Gemini 3.1 Pro Preview").count(), 1);
+    // A row listed by its own id keeps its catalog name too.
+    assert!(models.iter().any(|m| m["id"] == "gemini-2.5-pro" && m["name"] == "Gemini 2.5 Pro"));
+    assert_eq!(
+        picker_models(&menu, &models),
+        ["auto", "gemini-3.1-pro-preview-customtools", "gemini-2.5-pro"].map(str::to_owned)
+    );
+    // The menu names 3.1 Pro: only Neon is newer than it.
+    assert_eq!(newer_than_menu(curated, &catalog, &menu), ["gemini-4-neon"]);
+}
+
+/// #74405: deprecated Gemini 4 Argon led Gemini CLI's menu as "newer than its menu": a harness
+/// that runs any model id never has a deprecated catalog model promoted ahead of its own choices.
+#[test]
+fn a_deprecated_model_never_leads_a_menu_that_runs_any_model() {
+    let catalog = crate::catalog::schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1, "generatedAt": "2026-12-04T00:00:00.000Z", "source": "live",
+            "harnesses": [{
+                "id": "gemini", "name": "Gemini CLI", "brand": "gemini", "families": ["gemini"],
+                "modelSource": "catalog", "runsAnyModel": true,
+                "models": [
+                    {"id": "gemini-4-neon", "ref": "google/gemini-4-neon", "name": "Gemini 4 Neon", "shortName": "4 Neon"},
+                    {"id": "gemini-4-argon", "ref": "google/gemini-4-argon", "name": "Gemini 4 Argon", "shortName": "4 Argon", "status": "deprecated"},
+                    {"id": "gemini-3.1-pro-preview", "ref": "google/gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro Preview", "shortName": "3.1 Pro Preview"}
+                ]
+            }],
+            "models": {
+                "google/gemini-4-neon": {"name": "Gemini 4 Neon", "releaseDate": "2026-11-18"},
+                "google/gemini-4-argon": {"name": "Gemini 4 Argon", "releaseDate": "2026-10-13"},
+                "google/gemini-3.1-pro-preview": {"name": "Gemini 3.1 Pro Preview", "releaseDate": "2026-02-19"}
+            },
+            "providers": {"google": {"name": "Google"}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let curated = &catalog.harnesses[0];
+    let menu = vec![("gemini-3.1-pro-preview".to_owned(), "gemini-3.1-pro-preview".to_owned())];
+    assert_eq!(newer_than_menu(curated, &catalog, &menu), ["gemini-4-neon"]);
+    // Still offered, for the full list's Legacy section.
+    let models = offered(&HarnessKind::Acp, Some(curated), &catalog, &menu, false);
+    assert!(models.iter().any(|m| m["id"] == "gemini-4-argon"), "{models:?}");
+}
+
+/// Cursor's ACP list names each model by its bare slug, its id carrying the variant it runs
+/// (cursor-agent 2026.12.10, signed in, 2026-12-14: `claude-opus-5-5[context=300k,effort=medium,
+/// fast=false]` named "claude-opus-5-5"), so the picker showed "claude-opus-5-5". A slug the
+/// catalog knows (under any provider) reads by the catalog's name; the id the agent takes stays.
+#[test]
+fn a_reported_slug_name_reads_by_the_catalogs_name_and_keeps_its_id() {
+    let catalog = crate::catalog::schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1, "generatedAt": "2026-12-14T00:00:00.000Z", "source": "live",
+            "harnesses": [{
+                "id": "cursor", "name": "Cursor", "brand": "cursor", "families": ["cursor"],
+                "modelSource": "probe", "models": []
+            }],
+            "models": {
+                "anthropic/claude-opus-5-5": {"name": "Claude Opus 5.5"},
+                "opencode/claude-opus-5-5": {"name": "Claude Opus 5.5"},
+                "xai/grok-4.7": {"name": "Grok 4.7"}
+            },
+            "providers": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let reported = [
+        ("default[]", "Auto"),
+        ("claude-opus-5-5[context=300k,effort=medium,fast=false]", "claude-opus-5-5"),
+        ("grok-4.7[context=256k,reasoning_effort=high,fast=true]", "grok-4.7"),
+        ("composer-2.5[fast=true]", "composer-2.5"),
+        ("claude-opus-5-5-thinking", "Opus 5.5 Thinking"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()));
+    let rows = offered(&HarnessKind::Acp, None, &catalog, &reported, false);
+    let shown: Vec<(&str, &str)> =
+        rows.iter().map(|r| (r["id"].as_str().unwrap(), r["name"].as_str().unwrap())).collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("default[]", "Auto"),
+            ("claude-opus-5-5[context=300k,effort=medium,fast=false]", "Claude Opus 5.5"),
+            ("grok-4.7[context=256k,reasoning_effort=high,fast=true]", "Grok 4.7"),
+            // No catalog entry: the agent's own name stays.
+            ("composer-2.5[fast=true]", "composer-2.5"),
+            // A name the agent wrote itself is never replaced.
+            ("claude-opus-5-5-thinking", "Opus 5.5 Thinking"),
+        ]
+    );
+}
+
+#[test]
+fn unprobed_catalog_fallback_omits_specialized_subline_variants_and_keeps_reported_ones() {
+    let catalog = crate::catalog::schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "generatedAt": "2026-12-07T00:00:00.000Z",
+            "source": "live",
+            "harnesses": [{
+                "id": "codex",
+                "name": "Codex",
+                "brand": "openai",
+                "families": ["codex"],
+                "modelSource": "catalog",
+                "defaultModel": "model-2-a",
+                "models": [
+                    {"id": "model-1-a-specialized", "ref": "provider/model-1-a-specialized", "name": "Model 1 A Specialized", "shortName": "Model 1 A Specialized"},
+                    {"id": "model-2-a-specialized", "ref": "provider/model-2-a-specialized", "name": "Model 2 A Specialized", "shortName": "Model 2 A Specialized"},
+                    {"id": "model-2-a", "ref": "provider/model-2-a", "name": "Model 2 A", "shortName": "Model 2 A"},
+                    {"id": "model-1-a", "ref": "provider/model-1-a", "name": "Model 1 A", "shortName": "Model 1 A"}
+                ]
+            }],
+            "models": {
+                "provider/model-1-a-specialized": {"name": "Model 1 A Specialized", "family": "model-a", "releaseDate": "2026-11-24"},
+                "provider/model-2-a-specialized": {"name": "Model 2 A Specialized", "family": "model-a", "releaseDate": "2026-11-24"},
+                "provider/model-2-a": {"name": "Model 2 A", "family": "model-a", "releaseDate": "2026-11-17"},
+                "provider/model-1-a": {"name": "Model 1 A", "family": "model-a", "releaseDate": "2026-09-29"}
+            },
+            "providers": {"provider": {"name": "Provider"}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let curated = &catalog.harnesses[0];
+    let unprobed = offered(&HarnessKind::Acp, Some(curated), &catalog, &[], false);
+    let unprobed_ids: Vec<&str> = unprobed.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert_eq!(unprobed_ids, ["model-2-a", "model-1-a"]);
+
+    // If the harness itself reports a specialized variant, it is still offered.
+    let reported = vec![
+        ("model-2-a".to_owned(), "Model 2 A".to_owned()),
+        ("model-2-a-specialized".to_owned(), "Model 2 A Specialized".to_owned()),
+    ];
+    let probed = offered(&HarnessKind::Acp, Some(curated), &catalog, &reported, true);
+    let probed_ids: Vec<&str> = probed.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert!(probed_ids.contains(&"model-2-a-specialized"), "{probed_ids:?}");
 }

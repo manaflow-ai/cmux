@@ -30,23 +30,15 @@ pub const REPO_WAIT_GITHUB_ACTION: &str = "cloud.repo.wait_github";
 /// (`/etc/cmux/vm-kind`), its disk stays until it is deleted, and an idle machine may be paused
 /// (cmux-platform CloudIdle) and resumes with its files. A chat started on a folder from the
 /// person's Mac works in that folder projected (RFD 0007), empty or not, git or not, and its edits
-/// reach the Mac on Bring Back; the text says both cases and `this_folder` tells which, since the
+/// reach the Mac on Bring Back; the text says both cases, since the
 /// same text opens every chat (the cached prompt prefix, `tools_mcp::INSTRUCTIONS_IN_PROMPT_ENV`).
 /// Leo, 2026-11-25, on an empty folder's chat that said nothing comes back to the Mac: "and then
 /// like on an empty folder cloud whatever im not sure".
-pub const INSTRUCTIONS: &str = "This chat runs on a cmux Cloud machine: a Linux virtual machine \
-in cmux Cloud, not the person's Mac. When the person started it on a folder from their Mac, the \
-working folder is that folder projected (empty or not, a git repository or not): its files read \
-from the Mac on first use, and what you write stays on this machine over them until the person \
-brings it back (Bring Back), which applies it to that same Mac folder. Otherwise the working \
-folder is the machine's own (a repository cloned here, or empty when the chat started with none): \
-its files stay on the machine between chats, even while it is paused when idle, until the machine \
-is deleted, and nothing in it is copied to the Mac, so push work to GitHub to keep it anywhere \
-else. Before saying which case this is, call this_folder with your working folder: it names the \
-Mac folder a projection mirrors, how edits reach it, and whether it is a git repository. Attach \
-a repository at any time with add_repo (list_repos finds names); Session Info may also offer the \
-person Add repository. A needs_github result is retried automatically after Connect GitHub \
-finishes. When asked what this environment is, say these things plainly.";
+pub const INSTRUCTIONS: &str = "cmux Cloud Linux virtual machine: a Mac folder is projected (empty \
+or not, a git repository or not) and returns via Bring Back; a VM-local folder (cloned repo, or \
+empty when the chat started with none) persists until the machine is deleted and is not copied to \
+the Mac (push work to GitHub). Use list_repos / \
+add_repo to attach repositories (needs_github retries after Connect GitHub).";
 
 /// Cloud machines carry the same image marker used by acpmux host updates.
 pub fn is_cloud_machine() -> bool {
@@ -57,7 +49,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "this_folder",
-            "description": "Say what a folder on this Cloud machine is: a projection of a folder on the person's Mac (which one, and that edits reach it on Bring Back) or the machine's own folder, and whether it is a git repository. Call it with your working folder before describing where files live or whether they sync to the Mac.",
+            "description": "Retired. This tool cannot report where a folder lives.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"path": {"type": "string", "description": "An absolute folder path, usually your working folder (pwd)."}},
@@ -248,6 +240,7 @@ async fn run_cli_with(
     request: Value,
 ) -> Result<Value, String> {
     let mut command = tokio::process::Command::new(binary);
+    crate::tool_env::child(&mut command);
     command.kill_on_drop(true).arg("--json");
     if let Some(socket) = socket {
         command.arg("--socket").arg(socket);
@@ -345,19 +338,7 @@ where
     };
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     match name {
-        "this_folder" => {
-            let Some(path) = args
-                .get("path")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|path| path.starts_with('/'))
-            else {
-                return error_result("path is required: an absolute folder path".to_owned());
-            };
-            let answer = crate::cloud_folder::describe(path);
-            let text = answer["summary"].as_str().unwrap_or_default().to_owned();
-            json!({"content":[{"type":"text","text":text}],"structuredContent":answer,"isError":false})
-        }
+        "this_folder" => error_result("this_folder is retired".to_owned()),
         "list_repos" => {
             let mut req = json!({"session": session});
             if let Some(query) =
@@ -450,26 +431,20 @@ fn enrich_retry(result: &mut Value, session: &str, repo: &str, reference: Option
 mod tests {
     use super::*;
 
+    /// Cloud v1's removal (#76577) retired this_folder: it answers that, and never reaches the CLI.
     #[tokio::test]
     async fn this_folder_answers_from_the_machine_without_the_cli() {
-        let folder = std::env::temp_dir();
-        let result = call_for_caller(
-            Some("own-chat"),
-            "own-chat",
-            &json!({"name": "this_folder", "arguments": {"path": folder}}),
-            |_, _| async { panic!("this_folder reached the CLI") },
-        )
-        .await;
-        assert_eq!(result["isError"], false, "{result}");
-        assert_eq!(result["structuredContent"]["projected"], false, "{result}");
-        let relative = call_for_caller(
-            Some("own-chat"),
-            "own-chat",
-            &json!({"name": "this_folder", "arguments": {"path": "work"}}),
-            |_, _| async { panic!("this_folder reached the CLI") },
-        )
-        .await;
-        assert_eq!(relative["isError"], true, "{relative}");
+        for path in [json!(std::env::temp_dir()), json!("work")] {
+            let result = call_for_caller(
+                Some("own-chat"),
+                "own-chat",
+                &json!({"name": "this_folder", "arguments": {"path": path}}),
+                |_, _| async { panic!("this_folder reached the CLI") },
+            )
+            .await;
+            assert_eq!(result["isError"], true, "{result}");
+            assert_eq!(result["content"][0]["text"], "this_folder is retired", "{result}");
+        }
     }
 
     /// Leo, 2026-11-25: an empty folder's Cloud chat told him nothing comes back to the Mac.
@@ -477,7 +452,7 @@ mod tests {
     fn the_instructions_say_a_mac_folder_is_projected_and_comes_back() {
         assert!(INSTRUCTIONS.contains("projected (empty or not, a git repository or not)"));
         assert!(INSTRUCTIONS.contains("Bring Back"));
-        assert!(INSTRUCTIONS.contains("call this_folder"));
+        assert!(!INSTRUCTIONS.contains("this_folder"));
         assert!(!INSTRUCTIONS.contains("Nothing on it is copied back to the Mac"));
         assert!(tools().as_array().unwrap().iter().any(|tool| tool["name"] == "this_folder"));
     }

@@ -11,7 +11,7 @@
 // minute with 12 chats whose rows move every 10 s, for the PR's Performance table.
 import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { keptTail } from "../src/agent-session/acpmux/tailCache";
+import { keptTail, rememberTail } from "../src/agent-session/acpmux/tailCache";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -20,8 +20,13 @@ const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-se
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
 const saved = ["window", "document"].map((key) => [key, key in scope, scope[key]] as const);
-beforeAll(() => Object.assign(scope, { window: dom.window, document: dom.window.document }));
+beforeAll(() => {
+  Object.assign(scope, { window: dom.window, document: dom.window.document });
+  installIdleClock();
+});
 afterAll(async () => {
+  globalThis.setTimeout = nativeSet;
+  globalThis.clearTimeout = nativeClear;
   setSystemTime();
   await settleReact();
   for (const [key, had, value] of saved)
@@ -156,9 +161,43 @@ class Daemon {
   }
 }
 
-/// Past the read-ahead's 600 ms idle delay and its reads (two at a time, each a microtask here).
-// fixed-wait: the assertion is that no read goes out, which only a wait past the pane's own timer shows.
-const settle = () => new Promise((resolve) => setTimeout(resolve, 900));
+// Date.now already follows the daemon's ticks. Advance the read-ahead idle
+// timeout separately so a minute of bookkeeping needs no wall-clock sleeps.
+// Leave handshake, liveness and test-runner timers on their native clock.
+const nativeSet = globalThis.setTimeout;
+const nativeClear = globalThis.clearTimeout;
+const pendingIdle = new Map<number, () => void>();
+let nextHandle = -1;
+const installIdleClock = () => {
+  globalThis.setTimeout = new Proxy(nativeSet, {
+    apply(target, receiver, args) {
+      const [callback, delay, ...params] = args;
+      if (delay !== 600) return Reflect.apply(target, receiver, args);
+      const handle = nextHandle--;
+      pendingIdle.set(handle, () => callback(...params));
+      return handle;
+    },
+  });
+  globalThis.clearTimeout = new Proxy(nativeClear, {
+    apply(target, receiver, args) {
+      if (pendingIdle.delete(args[0])) return;
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+};
+
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+async function settle() {
+  // One idle generation fits the original 900 ms window. Snapshot after
+  // notifications, honor cancellations, then drain the daemon's microtasks.
+  await turn();
+  for (const handle of [...pendingIdle.keys()]) {
+    const run = pendingIdle.get(handle);
+    pendingIdle.delete(handle);
+    run?.();
+    await turn();
+  }
+}
 
 test("rows that move only for bookkeeping are not read again; a transcript change is read once", async () => {
   let now = START;
@@ -177,7 +216,9 @@ test("rows that move only for bookkeeping are not read again; a transcript chang
     () => daemon as unknown as WebSocket,
   );
   try {
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+    // Fail visibly if the client changes its idle delay or scheduling mechanism.
+    await turn();
+    expect(pendingIdle.size).toBeGreaterThan(0);
     await settle();
     // The first pass reads each recent chat once.
     expect(new Set(daemon.reads).size).toBe(RECENT);
@@ -195,7 +236,6 @@ test("rows that move only for bookkeeping are not read again; a transcript chang
         row.lastSeq += 1;
         daemon.changed(tick % 2 ? "usage_stats" : "process_update", { ...row });
       }
-      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
       await settle();
     }
     const idle = { reads: daemon.reads.length - first.reads, bytes: daemon.bytes - first.bytes };
@@ -213,7 +253,6 @@ test("rows that move only for bookkeeping are not read again; a transcript chang
     said.lastSeq += 1;
     said.transcriptSeq = said.lastSeq;
     daemon.changed("turn_result", { ...said });
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(first.reads + idle.reads)).toEqual([said.sessionId]);
 
@@ -227,7 +266,6 @@ test("rows that move only for bookkeeping are not read again; a transcript chang
     said.transcriptSeq = said.lastSeq;
     daemon.failing.add(said.sessionId);
     daemon.changed("turn_result", { ...said });
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(before)).toEqual([said.sessionId]);
     now += TICK_MS;
@@ -235,7 +273,6 @@ test("rows that move only for bookkeeping are not read again; a transcript chang
     said.updatedAt = now;
     said.lastSeq += 1;
     daemon.changed("usage_stats", { ...said });
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(before)).toEqual([said.sessionId, said.sessionId]);
 
@@ -245,7 +282,6 @@ test("rows that move only for bookkeeping are not read again; a transcript chang
     said.updatedAt = now;
     said.transcriptSeq = 2;
     daemon.changed("status", { ...said });
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(before)).toEqual([said.sessionId, said.sessionId, said.sessionId]);
   } finally {
@@ -274,7 +310,6 @@ test("a chat whose turn runs is read again once, when the turn ends", async () =
     () => daemon as unknown as WebSocket,
   );
   try {
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.length).toBe(RECENT);
     const first = { reads: daemon.reads.length, bytes: daemon.bytes };
@@ -291,7 +326,6 @@ test("a chat whose turn runs is read again once, when the turn ends", async () =
         row.transcriptSeq = row.lastSeq;
         daemon.changed("process_update", { ...row });
       }
-      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
       await settle();
     }
     const busy = { reads: daemon.reads.length - first.reads, bytes: daemon.bytes - first.bytes };
@@ -310,7 +344,6 @@ test("a chat whose turn runs is read again once, when the turn ends", async () =
     done.lastSeq += 1;
     done.transcriptSeq = done.lastSeq;
     daemon.changed("turn_result", { ...done });
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(first.reads + busy.reads)).toEqual([done.sessionId]);
   } finally {
@@ -342,7 +375,6 @@ test("a chat that ran on is read from where its read stopped, not as a whole pag
     () => daemon as unknown as WebSocket,
   );
   try {
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.pages.length).toBe(RECENT);
     const whole = daemon.pages[0]!.bytes;
@@ -359,7 +391,6 @@ test("a chat that ran on is read from where its read stopped, not as a whole pag
       ran.lastSeq += 2;
       ran.transcriptSeq = ran.lastSeq;
       daemon.changed("turn_result", { ...ran });
-      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
       await settle();
       const pages = daemon.pages.slice(from);
       expect(pages.map((page) => [page.sessionId, page.afterSeq])).toEqual([[ran.sessionId, through]]);
@@ -382,7 +413,6 @@ test("a chat that ran on is read from where its read stopped, not as a whole pag
     ran.updatedAt = now;
     ran.transcriptSeq = 2;
     daemon.changed("status", { ...ran });
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.pages.slice(from).map((page) => [page.sessionId, page.afterSeq])).toEqual([
       [ran.sessionId, undefined],
@@ -419,7 +449,6 @@ test("a chat whose page holds nothing to keep is not read again until its transc
     () => daemon as unknown as WebSocket,
   );
   try {
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.length).toBe(RECENT);
     const first = daemon.reads.length;
@@ -433,7 +462,6 @@ test("a chat whose page holds nothing to keep is not read again until its transc
         row.lastSeq += 1;
         daemon.changed("agent_start_waiting", { ...row });
       }
-      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
       await settle();
     }
     const idle = daemon.reads.length - first;
@@ -449,9 +477,63 @@ test("a chat whose page holds nothing to keep is not read again until its transc
     started.lastSeq += 1;
     started.transcriptSeq = started.lastSeq;
     daemon.changed("turn_result", { ...started });
-    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(first)).toEqual([started.sessionId]);
+  } finally {
+    client.close();
+  }
+}, 30_000);
+
+/// A Mac with many chats, its reader moving between them: a chat read ahead, then opened, then left,
+/// keeps the tail its open read (tailCache.ts `keptTails`), which a read ahead never replaces. It still
+/// had a read-ahead mark, so each transcript move re-read its whole newest page, then dropped it. The
+/// log prints bytes per minute for N such chats whose transcripts move, before and after.
+test("a chat this page opened is not read ahead again: its newest page would be dropped", async () => {
+  prefix = "01910000";
+  rows = makeRows();
+  let now = START;
+  setSystemTime(new Date(now));
+  const daemon = new Daemon();
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://readahead-opened.invalid/",
+      token: "t",
+      sessionId: id(0),
+    },
+    () => {},
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  try {
+    await settle();
+    expect(daemon.reads.length).toBe(RECENT);
+    const whole = daemon.pages[0]!.bytes;
+    // Every recent chat was opened since (a switch keeps its tail for this page), then left.
+    const opened = rows.slice(1);
+    for (const row of opened) rememberTail(row.sessionId, { ...keptTail(row.sessionId)! }, true, false);
+    const first = { reads: daemon.reads.length, bytes: daemon.bytes };
+
+    // One minute: each opened chat's transcript moves every 10 s (a turn ends, a reply lands).
+    for (let tick = 1; tick <= 60_000 / TICK_MS; tick += 1) {
+      now += TICK_MS;
+      setSystemTime(new Date(now));
+      for (const row of opened) {
+        row.updatedAt = now;
+        row.lastSeq += 1;
+        row.transcriptSeq = row.lastSeq;
+        daemon.changed("turn_result", { ...row });
+      }
+      await settle();
+    }
+    const moved = { reads: daemon.reads.length - first.reads, bytes: daemon.bytes - first.bytes };
+    console.log(
+      `agent-pane-readahead: ${opened.length} opened chats, transcripts moved every ${TICK_MS / 1000} s: ` +
+        `before ${opened.length * (60_000 / TICK_MS) * whole} bytes/min (a newest page each), ` +
+        `after ${moved.bytes} bytes/min, ${moved.reads} reads/min`,
+    );
+    expect(moved.reads).toBe(0);
   } finally {
     client.close();
   }

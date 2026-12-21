@@ -4,7 +4,8 @@
 //! operation's wire name is `cloud.` and one name of `cmux_cloud_api::CALLS`.
 //!
 //! Fields (spec/resource-operations-v2.json): `api` (the API's base URL), `auth`
-//! (`stack|owner|worker`), `access_token`, and optionally `refresh_token`, `team`, `app_version`,
+//! (`stack|owner|worker`), `access_token` (empty only for `cloud.owner.flags`, which the app
+//! reads signed out), and optionally `refresh_token`, `team`, `app_version`,
 //! `local_only`, `args` (the call's object) and `key_base64` (`cloud.owner.acpmux_keyed_start`'s
 //! person key, decoded into a buffer the request body owns and wipes). The daemon keeps no
 //! credential and grants none: the call runs with the request's own. Only a local socket client
@@ -73,6 +74,8 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerGithubCloneToken
             | Op::CloudOwnerSlack
             | Op::CloudOwnerSlackAwake
+            | Op::CloudOwnerAccount
+            | Op::CloudOwnerFlags
             | Op::CloudOwnerTurnCheckpoint
             | Op::CloudOwnerTurnRewind
             | Op::CloudOwnerTurns
@@ -101,6 +104,14 @@ pub(super) fn handle(
     if let Err(error) = super::resource_trust::trusted_local_resource_client(mux, client, operation)
     {
         return send_resource_response(writer, id, operation, Err(error));
+    }
+    if operation == Op::CloudMachineChiefStart && !crate::chief_policy::multiple_chiefs_enabled() {
+        return send_resource_response(
+            writer,
+            id,
+            operation,
+            Err(crate::chief_policy::disabled_error(operation)),
+        );
     }
     #[cfg(unix)]
     {
@@ -162,24 +173,10 @@ pub(super) fn team_policy_due(clock: &std::sync::atomic::AtomicU64, now: u64) ->
         .is_ok()
 }
 
-/// Whether `token` is an install token (`FeedInstallPrincipal.install(ofToken:)`: a JWT whose
-/// payload has an `inst` claim). `team.device.policy` answers for the install principal only.
+/// Whether `token` is an install token (cmux-cloud-api's, which `owner.account` refuses too).
+/// `team.device.policy` answers for the install principal only.
 #[cfg(unix)]
-pub(super) fn is_install_token(token: &str) -> bool {
-    use base64::Engine as _;
-    let mut parts = token.split('.');
-    let (Some(_), Some(payload), Some(_), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|claims| claims.get("inst").and_then(|inst| inst.as_str()).map(str::len))
-        .is_some_and(|len| len > 0)
-}
+pub(super) use cmux_cloud_api::is_install_token;
 
 /// The arguments of the daemon's own `owner.op` read of `team.device.policy`.
 #[cfg(unix)]
@@ -319,9 +316,11 @@ mod calls {
             .and_then(|auth| serde_json::from_value(auth).ok())
             .ok_or_else(|| invalid("auth", "auth is stack, owner or worker"))?;
         let api = text(fields, "api").ok_or_else(|| invalid("api", "api is the API's base URL"))?;
+        // Every call takes a credential but the feature flags', which the app reads signed out
+        // (first-launch onboarding is gated by them): an empty one sends no Authorization.
         let credential = text(fields, "access_token")
             .map(|token| token.trim().to_owned())
-            .filter(|token| !token.is_empty())
+            .filter(|token| !token.is_empty() || operation == ResourceOperation::CloudOwnerFlags)
             .ok_or_else(|| invalid("access_token", "access_token is required"))?;
         let args = match fields.get("args") {
             None | Some(Value::Null) => Map::new(),
@@ -334,15 +333,23 @@ mod calls {
                 .decode(encoded.as_bytes())
                 .map_err(|_| invalid("key_base64", "key_base64 is not base64"))?,
         );
+        let api_trimmed = api.trim().to_owned();
+        let cloud_backend = cmux_cloud_api::effective_cloud_backend(
+            text(fields, "cloud_backend").as_deref(),
+            &api_trimmed,
+            call,
+        )
+        .map(str::to_owned);
         let request = Request {
             call: call.to_owned(),
-            api: api.trim().to_owned(),
+            api: api_trimmed,
             auth,
             credential,
             refresh: text(fields, "refresh_token"),
             team: text(fields, "team"),
             app_version: text(fields, "app_version"),
             local_only: fields.get("local_only").and_then(Value::as_bool).unwrap_or(false),
+            cloud_backend,
             args,
         };
         Ok((request, key))
@@ -355,20 +362,10 @@ mod calls {
         request: &Request,
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
-        let result = if request.call.starts_with("runs.") {
-            // The daemon's own sandboxed Runs (cloud_runs.rs): whose Run it is comes from the app's
-            // signed-in account, never from this call; its credential is not used. Offloaded to
-            // Tokio's blocking pool so long synchronous runs never block async HTTP tasks.
-            let mux = Arc::clone(mux);
-            let call = request.call.clone();
-            let args = request.args.clone();
-            tokio::task::spawn_blocking(move || {
-                super::super::cloud_runs::engine(&mux).perform(&call, &args)
-            })
-            .await
-            .unwrap_or_else(|e| Err(Failure::Transport(e.to_string())))
+        let (result, diagnostics) = if request.call.starts_with("runs.") {
+            (Err(Failure::Transport("cloud.runs.* is retired".to_owned())), None)
         } else {
-            cmux_cloud_api::perform(request, key).await
+            cmux_cloud_api::perform_with_diagnostics(request, key).await
         };
         let result = result.and_then(|body| {
             let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
@@ -383,11 +380,24 @@ mod calls {
         match result {
             Ok(body) if operation.is_mutation() => {
                 let (_, generation) = mux.registry_identity();
-                Ok(json!({"value": body, "generation": generation, "revision": "0",
-                    "replayed": false}))
+                let mut reply = json!({"value": body, "generation": generation, "revision": "0",
+                    "replayed": false});
+                if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut reply) {
+                    object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
+                }
+                Ok(reply)
             }
-            Ok(body) => Ok(body),
-            Err(failure) => Err(refusal(operation, request, &failure)),
+            Ok(body) => match diagnostics {
+                Some(diagnostics) if request.cloud_backend.is_some() => Ok(json!({
+                    "__cmux_cloud_api_envelope": true,
+                    "value": body,
+                    "cloud_backend_diagnostics": diagnostics,
+                })),
+                _ => Ok(body),
+            },
+            Err(failure) => {
+                Err(refusal_with_diagnostics(operation, request, &failure, diagnostics.as_ref()))
+            }
         }
     }
 
@@ -396,17 +406,27 @@ mod calls {
         request: &Request,
         failure: &Failure,
     ) -> ResourceError {
+        refusal_with_diagnostics(operation, request, failure, None)
+    }
+
+    fn refusal_with_diagnostics(
+        operation: ResourceOperation,
+        request: &Request,
+        failure: &Failure,
+        diagnostics: Option<&cmux_cloud_api::CloudBackendDiagnostics>,
+    ) -> ResourceError {
         let refresh = request.refresh.as_deref().unwrap_or_default();
         let scrub =
             |text: &str| cmux_cloud_api::session::redact(text, refresh, &request.credential);
         let detail = scrub(&failure.json().to_string());
         let detail = serde_json::from_str::<Value>(&detail)
             .unwrap_or_else(|_| json!({"kind": failure.kind()}));
-        let mut error = ResourceError::operation_failed(
-            operation.wire_name(),
-            failure.kind(),
-            json!({"failure": detail}),
-        );
+        let mut extra = json!({"failure": detail});
+        if let (Some(diagnostics), Value::Object(object)) = (diagnostics, &mut extra) {
+            object.insert("cloud_backend_diagnostics".into(), json!(diagnostics));
+        }
+        let mut error =
+            ResourceError::operation_failed(operation.wire_name(), failure.kind(), extra);
         error.message = scrub(&failure.to_string());
         error
     }

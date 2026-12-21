@@ -77,7 +77,7 @@ pub(crate) const PEER_LAGGED: &str = "peer_lagged";
 /// (`purged`); None for a summary with no `sessionId`.
 fn remote_row_event(peer: &str, summary: impl Into<PeerRow>, kind: &str) -> Option<HubEvent> {
     let summary: PeerRow = summary.into();
-    let id = summary.session_id().map(str::to_owned)?;
+    let id = summary.session_id().map(SharedSessionId::from)?;
     Some(HubEvent {
         session_id: id,
         record: Arc::new(EventRecord {
@@ -570,6 +570,7 @@ impl Hub {
         // notice finds the peer gone (`server/channels.rs`).
         crate::server::channels::link_lost(self, &peer.name, peer.generation);
         self.presence.clear_remote(&peer.name);
+        self.peer_warmed(&peer.name);
         self.peer_states().removed(&peer.name, peer.generation, peer.link().last_seen);
         self.events.origin_tee(&peer.name, OriginState::Removed, crate::store::now_ms());
     }
@@ -719,17 +720,7 @@ impl Hub {
     /// This host's sessions whose agent runs (ready, running or waiting on a
     /// permission); a peer's are not counted (`acpmux peer status`).
     pub fn live_session_count(&self) -> usize {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .filter(|s| {
-                matches!(
-                    s.status(),
-                    SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting
-                )
-            })
-            .count()
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn peer_by_name(&self, name: &str) -> Option<Arc<crate::peer::Peer>> {
@@ -809,20 +800,6 @@ impl Hub {
         // Kept whole: the cache serves an attached chat's read with tools, and a census row
         // cuts it as it goes out (`without_summary_tools`, `PeerRow::listed`).
         super::views::set_composer_status(&mut summary, true);
-        summary
-    }
-
-    /// Census notices intentionally omit tools. Keep an already captured inventory in the
-    /// remote cache so `_acpmux/wait` and other per-session reads do not lose it on a change.
-    fn retain_summary_tools(mut summary: Value, previous: Option<&PeerRow>) -> Value {
-        if summary.get("tools").is_none()
-            && let Some(previous) = previous.filter(|p| p.has_tools())
-        {
-            // Only its tools are parsed, not the row.
-            for (key, value) in previous.tools() {
-                summary.set(key, value);
-            }
-        }
         summary
     }
 
@@ -1100,9 +1077,9 @@ impl Hub {
                             let id = receipt.qualified_id();
                             let previous = old.remove(&id);
                             let previous = previous.as_ref().map(|r| &r.summary);
-                            let summary =
-                                PeerRow::new(&Self::retain_summary_tools(summary, previous))
-                                    .keeping_time_breakdown(previous);
+                            let summary = PeerRow::new(&summary)
+                                .keeping_tools(previous)
+                                .keeping_time_breakdown(previous);
                             // A row back as it was before its link dropped keeps that row's
                             // text, which its outage's announcements share too.
                             let summary = match live.get(&id) {
@@ -1208,7 +1185,7 @@ impl Hub {
                         };
                         self.save_peer_cache(&peer, generation, false);
                         let _ = self.events.send_remote(HubEvent {
-                            session_id: mux_id.clone(),
+                            session_id: mux_id.as_str().into(),
                             record: Arc::new(EventRecord {
                                 seq,
                                 at: now_ms(),
@@ -1237,13 +1214,17 @@ impl Hub {
                     else {
                         return;
                     };
-                    {
+                    let listed = {
                         #[cfg(test)]
                         self.pause_after_peer_session_projection_for_test();
                         let mut map = self.remote_sessions.write();
-                        if !self.session_change_apply(&mut map, &mut change) {
+                        let Some(listed) = self.session_change_apply(&mut map, &mut change) else {
                             return;
-                        }
+                        };
+                        listed
+                    };
+                    if let Some((mux_id, created)) = listed {
+                        self.peer_snapshots.listed(&peer, vec![(mux_id, created)], false);
                     }
                     self.session_change_announce(change);
                 }
@@ -1269,7 +1250,7 @@ impl Hub {
                 {
                     let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id.to_owned(),
+                        session_id: id.into(),
                         record: Arc::new(EventRecord {
                             seq: 0,
                             at: now_ms(),
@@ -1301,7 +1282,7 @@ impl Hub {
                         .collect();
                     for id in ids {
                         let _ = self.events.send_remote(HubEvent {
-                            session_id: id,
+                            session_id: id.into(),
                             record: Arc::new(EventRecord {
                                 seq: 0,
                                 at: now_ms(),
@@ -1326,7 +1307,7 @@ impl Hub {
                     let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
                     let Some(last) = params.get("lastSeq").and_then(Value::as_u64) else { return };
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id.to_owned(),
+                        session_id: id.into(),
                         record: Arc::new(EventRecord {
                             seq: 0,
                             at: now_ms(),
@@ -1524,7 +1505,7 @@ impl Hub {
                         &record,
                     );
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id,
+                        session_id: id.into(),
                         record: Arc::new(record),
                         remote: Some(RemoteRef { peer: peer.clone(), summary }),
                         update_line: Default::default(),

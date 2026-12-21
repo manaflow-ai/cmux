@@ -18,16 +18,27 @@ struct HostSizePolicyEditor: View {
         switch model.load {
         case .loading:
             Section {
-                HStack(spacing: 10) {
+                CmuxMobileGutterRow {
                     CmuxSpinner()
+                } content: {
                     Text("Asking the Mac…").foregroundStyle(theme.colors.label2)
                 }
             }
         case .failed(let message):
             Section {
-                Text(message).foregroundStyle(theme.colors.label2)
-                Button("Try Again") { Task { await model.reload() } }
-                    .accessibilityIdentifier("sizing.retry")
+                // The settings pages' failed-load row: the reason, and Try Again beside it.
+                CmuxMobileGutterRow {
+                    SettingsIcon("exclamationmark.triangle").foregroundStyle(theme.colors.label2).accessibilityHidden(true)
+                } content: {
+                    HStack {
+                        Text(message).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                        Spacer(minLength: 8)
+                        Button("Try Again") { Task { await model.reload() } }
+                            .font(theme.type.rowTitle.weight(.medium))
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("sizing.retry")
+                    }
+                }
             }
         case .loaded(let info):
             loaded(info)
@@ -36,6 +47,7 @@ struct HostSizePolicyEditor: View {
 
     private func names(_ info: HostSizePolicyInfo) -> TerminalSizingPresentation {
         var names = presentation ?? TerminalSizingPresentation(state: nil, selfParticipant: nil, macParticipants: [], thisDeviceID: nil)
+        names.thisDeviceIsPad = CmuxMobileDevice.isPad
         names.macParticipants.formUnion(info.macParticipants)
         if names.thisDeviceID == nil { names.thisDeviceID = model.thisDeviceID }
         return names
@@ -80,7 +92,7 @@ struct HostSizePolicyEditor: View {
                             .font(theme.type.meta.monospacedDigit())
                             .foregroundStyle(theme.colors.label2)
                             .frame(minWidth: 18)
-                        Image(systemName: row.symbol).foregroundStyle(theme.colors.label2)
+                        SettingsIcon(row.symbol).foregroundStyle(theme.colors.label2)
                         Text(row.title)
                     }
                     .accessibilityIdentifier("sizing.order.\(index + 1)")
@@ -101,6 +113,7 @@ struct HostSizePolicyEditor: View {
 /// Settings → Terminal → Terminal Size When Shared: the phone's Macs.
 struct TerminalSizingMacsPage: View {
     let store: AppStore
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var macs: [MacDevice] {
         MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
@@ -111,17 +124,35 @@ struct TerminalSizingMacsPage: View {
             Section {
                 if macs.isEmpty, store.awaitsAccountData {
                     // The account's Macs are still on their way: not "No Macs.".
-                    CmuxSpinner(label: Text("Loading Macs…"))
+                    CmuxMobileGutterRow {
+                        CmuxSpinner()
+                    } content: {
+                        Text("Loading Macs…").foregroundStyle(theme.colors.label2)
+                    }
                 } else if macs.isEmpty {
-                    Text("No Macs.").foregroundStyle(theme.colors.label2)
+                    Text("No Macs.").foregroundStyle(theme.colors.label2).cmuxMobileTextColumn()
                 }
+                // Same-name Macs carry their ID tags, as on the Devices page.
+                let sameNames = MacNameDisambiguation(account: store.teams)
                 ForEach(macs) { mac in
                     NavigationLink(value: SettingsRoute.terminalSizingMac(mac.id)) {
-                        SettingsLabel("\(mac.name)", symbol: "laptopcomputer")
+                        HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                            SettingsIcon("laptopcomputer").foregroundStyle(theme.colors.label)
+                            // The tag under the name at accessibility sizes, as on Devices: beside it,
+                            // it would squeeze the name.
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                : AnyLayout(HStackLayout(spacing: 6))
+                            layout {
+                                UnbrokenText(mac.name).foregroundStyle(theme.colors.label)
+                                if let tag = sameNames.tag(for: mac.id) { MacNameTag(tag) }
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             } footer: {
-                Text("How a terminal is sized when this iPhone and other devices show it at once. Each Mac keeps its own setting.")
+                Text("How a terminal is sized when this \(CmuxMobileDevice.name) and other devices show it at once. Each Mac keeps its own setting.")
             }
         }
         .settingsPage("Terminal Size When Shared")
@@ -169,7 +200,8 @@ public struct TerminalConnectedDevicesSheet: View {
 
     private var presentation: TerminalSizingPresentation {
         TerminalSizingPresentation(state: live.state, selfParticipant: live.selfParticipant,
-                                   macParticipants: model.info?.macParticipants ?? [], thisDeviceID: model.thisDeviceID)
+                                   macParticipants: model.info?.macParticipants ?? [], thisDeviceID: model.thisDeviceID,
+                                   thisDeviceIsPad: CmuxMobileDevice.isPad)
     }
 
     public var body: some View {
@@ -193,7 +225,7 @@ public struct TerminalConnectedDevicesSheet: View {
                     Section("Connected") {
                         ForEach(presentation.rows) { row in
                             HStack(spacing: 12) {
-                                Image(systemName: row.symbol).foregroundStyle(theme.colors.label2).frame(width: 22)
+                                SettingsIcon(row.symbol).foregroundStyle(theme.colors.label2)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(row.title)
                                     Text(row.detail).font(theme.type.meta.monospacedDigit()).foregroundStyle(theme.colors.label2)
@@ -211,6 +243,9 @@ public struct TerminalConnectedDevicesSheet: View {
                 HostSizePolicyEditor(model: model, presentation: presentation)
             }
             .listStyle(.insetGrouped)
+            .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
+            .scrollContentBackground(.hidden)
+            .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle("Connected Devices")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

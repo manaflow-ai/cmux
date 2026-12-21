@@ -21,22 +21,75 @@ export type MdBlock =
 export type MdListItem = { text: string; task?: boolean; checked?: boolean; children: MdBlock[] };
 
 const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const FENCE_OPEN_RE = /^\s*(`{3,})([^\s`]*)[^`]*$/;
+const HEADING_RE = /^(#{1,6})\s+(.*)$/;
+const HEADING_START_RE = /^(#{1,6})\s/;
+const HR_RE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const QUOTE_STRIP_RE = /^\s*>\s?/;
+const FOOTNOTE_CONT_RE = /^\s{2,}\S/;
+const DISPLAY_MATH_OPEN_RE = /^\s*\$\$(.*)$/;
+const TASK_RE = /^\[( |x|X)\]\s+(.*)$/;
+const LEADING_WS = /^\s*/;
+const ONLY_WS = /^\s*$/;
+const NON_WS = /\S/;
+const TRAILING_REF_HASH = /(?:^|[^\s#])#$/;
+const NOTE_REF_RE = /\[\^([\w-]+)\](?!:)/g;
+const REGEX_CLASS_ID_RE = /^\w-\w$/;
+const IMG_EXACT_RE = /^!\[([^\]]*)\]\((.+)\)$/;
+const LINK_TEXT_RE = /^\[([^\]]+)\]/;
+
+function firstNonWsIndex(line: string): number {
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 11 || code === 12 || code === 13 || code === 10) continue;
+    if (code >= 160) return NON_WS.exec(line)?.index ?? -1;
+    return i;
+  }
+  return -1;
+}
+
+function isBacktickFenceCloser(line: string, minTicks: number): boolean {
+  const start = firstNonWsIndex(line);
+  if (start < 0 || line.charCodeAt(start) !== 96) return false;
+  let i = start;
+  while (i < line.length && line.charCodeAt(i) === 96) i++;
+  if (i - start < minTicks) return false;
+  for (; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 11 || code === 12 || code === 13 || code === 10) continue;
+    if (code >= 160) return ONLY_WS.test(line.slice(i));
+    return false;
+  }
+  return true;
+}
 
 /// A paragraph's lines, each break kept, except one inside a reference: a line that ends with
 /// `repo#` and one that starts with its number are one `repo#N`, so it links and wraps whole.
 function joinParagraph(lines: string[]): string {
-  return lines.reduce((text, line) =>
-    /(?:^|[^\s#])#$/.test(text) && /^\d/.test(line) ? text + line : `${text}\n${line}`,
-  );
+  if (lines.length === 1) return lines[0]!;
+  let text = lines[0]!;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    const first = line.charCodeAt(0);
+    if (first >= 48 && first <= 57 && text.charCodeAt(text.length - 1) === 35 && TRAILING_REF_HASH.test(text)) {
+      text += line;
+    } else {
+      text += `\n${line}`;
+    }
+  }
+  return text;
 }
 
 /// Whether a line starts a list inside a paragraph. A numbered line does so only from 1, as
 /// CommonMark and GitHub read it: a reply wrapped as "the cards (cmux#\n29613) and the fix" kept
 /// its text, where reading "29613)" as a list's number drew it bold over "and" (Leo 2026-10-31:
-/// "WTF HAPPENED WITH THIS" / "F***ING TEXT????").
+/// "What happened with this" / "TEXT????").
 function interruptsParagraph(line: string): boolean {
   const m = LIST_RE.exec(line);
-  return Boolean(m && (!/\d/.test(m[2]!) || parseInt(m[2]!, 10) === 1));
+  if (!m) return false;
+  const marker = m[2]!;
+  const c0 = marker.charCodeAt(0);
+  return c0 < 48 || c0 > 57 || parseInt(marker, 10) === 1;
 }
 
 /// A table's delimiter row (`|---|---|`, `| :-- | --: |`, `---|---`).
@@ -44,6 +97,14 @@ const TABLE_DELIMITER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 /// A table row's cells. An escaped pipe (`\|`) is a literal one inside its cell, not a column break.
 function tableCells(line: string): string[] {
+  if (!line.includes("\\")) {
+    let trimmed = line.trim();
+    if (trimmed.charCodeAt(0) === 124) trimmed = trimmed.slice(1);
+    if (trimmed.length > 0 && trimmed.charCodeAt(trimmed.length - 1) === 124) trimmed = trimmed.slice(0, -1);
+    const parts = trimmed.split("|");
+    for (let i = 0; i < parts.length; i++) parts[i] = parts[i]!.trim();
+    return parts;
+  }
   return line
     .trim()
     .replace(/^\|/, "")
@@ -79,7 +140,9 @@ const FOOTNOTE_DEF = /^\[\^([\w-]+)\]:\s*(.*)$/;
 /// tildes too, at most three spaces of indent, no backtick in a backtick fence's info string), as a
 /// sent prompt's are, so its code is what send reads as code.
 export function parseMarkdown(src: string, options: { messageAt?: number; commonmark?: boolean } = {}): MdBlock[] {
-  const lines = normalizeMath(src.replace(/\r\n?/g, "\n").split("\n"));
+  const normalized = src.includes("\r") ? src.replace(/\r\n?/g, "\n") : src;
+  const rawLines = normalized.split("\n");
+  const lines = normalized.includes("\\[") ? normalizeMath(rawLines) : rawLines;
   const blocks = parseLines(lines, 0, options.commonmark === true);
   return options.messageAt === undefined ? blocks : decorateBlocks(blocks, options.messageAt);
 }
@@ -122,16 +185,18 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
   const out: MdBlock[] = [];
   let i = 0;
   while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
+    const line = lines[i]!;
+    const first = firstNonWsIndex(line);
+    if (first < 0) {
       i++;
       continue;
     }
-    const opening = commonmark ? fenceOpening(line) : undefined;
+    const ch = line.charCodeAt(first);
+    const opening = commonmark && (ch === 96 || ch === 126) ? fenceOpening(line) : undefined;
     if (opening) {
       const body: string[] = [];
       i++;
-      while (i < lines.length && !closesFence(lines[i], opening.mark)) body.push(lines[i++]);
+      while (i < lines.length && !closesFence(lines[i]!, opening.mark)) body.push(lines[i++]!);
       const open = i >= lines.length;
       i++;
       out.push({
@@ -144,12 +209,12 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
     }
     // A fence is three or more backticks and closes on a line of at least as many (a reply that
     // quotes Markdown opens with four to show its own three).
-    const fence = commonmark ? null : line.match(/^\s*(`{3,})([^\s`]*)[^`]*$/);
+    const fence = !commonmark && ch === 96 ? FENCE_OPEN_RE.exec(line) : null;
     if (fence) {
       const body: string[] = [];
-      const closer = new RegExp(`^\\s*\`{${fence[1]!.length},}\\s*$`);
+      const minTicks = fence[1]!.length;
       i++;
-      while (i < lines.length && !closer.test(lines[i])) body.push(lines[i++]);
+      while (i < lines.length && !isBacktickFenceCloser(lines[i]!, minTicks)) body.push(lines[i++]!);
       const open = i >= lines.length;
       i++;
       out.push({
@@ -160,50 +225,58 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
       });
       continue;
     }
-    const display = displayMath(lines, i);
+    const display = ch === 36 && line.charCodeAt(first + 1) === 36 ? displayMath(lines, i) : null;
     if (display) {
       out.push({ type: "math", tex: display.tex });
       i = display.next;
       continue;
     }
-    const note = line.match(FOOTNOTE_DEF);
+    const note = first === 0 && ch === 91 && line.charCodeAt(1) === 94 ? FOOTNOTE_DEF.exec(line) : null;
     if (note) {
       // Lines indented under the definition continue it.
       const text = [note[2]!];
       i++;
-      while (i < lines.length && /^\s{2,}\S/.test(lines[i]!)) text.push(lines[i++]!.trim());
+      while (i < lines.length && FOOTNOTE_CONT_RE.test(lines[i]!)) text.push(lines[i++]!.trim());
       out.push({ type: "footnote", id: note[1]!, text: text.join(" ").trim() });
       continue;
     }
-    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    const h = first === 0 && ch === 35 ? HEADING_RE.exec(line) : null;
     if (h) {
-      out.push({ type: "heading", level: h[1].length as 1 | 2 | 3 | 4 | 5 | 6, text: h[2] });
+      out.push({ type: "heading", level: h[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, text: h[2]! });
       i++;
       continue;
     }
-    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+    if ((ch === 45 || ch === 42 || ch === 95) && HR_RE.test(line)) {
       out.push({ type: "hr" });
       i++;
       continue;
     }
-    if (/^\s*>/.test(line)) {
+    if (ch === 62) {
       const body: string[] = [];
-      while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ""));
+      while (i < lines.length) {
+        const quoteLine = lines[i]!;
+        const qFirst = firstNonWsIndex(quoteLine);
+        if (qFirst < 0 || quoteLine.charCodeAt(qFirst) !== 62) break;
+        body.push(quoteLine.replace(QUOTE_STRIP_RE, ""));
+        i++;
+      }
       out.push({ type: "blockquote", children: nested(body, depth + 1, commonmark) });
       continue;
     }
     if (tableStarts(lines, i)) {
       const header = tableCells(line);
-      const align = tableCells(lines[i + 1]).map<Align>((c) =>
+      const align = tableCells(lines[i + 1]!).map<Align>((c) =>
         c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : null,
       );
       i += 2;
       const rows: string[][] = [];
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(tableCells(lines[i++]));
+      while (i < lines.length && lines[i]!.includes("|") && firstNonWsIndex(lines[i]!) >= 0) {
+        rows.push(tableCells(lines[i++]!));
+      }
       out.push({ type: "table", align, header, rows });
       continue;
     }
-    if (LIST_RE.test(line)) {
+    if ((ch === 45 || ch === 42 || ch === 43 || (ch >= 48 && ch <= 57)) && LIST_RE.test(line)) {
       const [block, next] = parseList(lines, i, depth, commonmark);
       out.push(block);
       i = next;
@@ -211,19 +284,27 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
     }
     // The first line is the paragraph's even when it opens like a block that did not parse
     // (a lone `$$`, a half-streamed fence), so the parser always advances.
-    const para: string[] = [lines[i++].trim()];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^(#{1,6})\s/.test(lines[i]) &&
-      !FOOTNOTE_DEF.test(lines[i]) &&
-      (commonmark ? !fenceOpening(lines[i]) : fenceStep(0, lines[i]) === 0) &&
-      !/^\s*\$\$/.test(lines[i]) &&
-      !/^\s*>/.test(lines[i]) &&
-      !interruptsParagraph(lines[i]) &&
-      !(lines[i + 1]?.includes("|") && tableStarts(lines, i))
-    )
-      para.push(lines[i++].trim());
+    const para: string[] = [lines[i++]!.trim()];
+    while (i < lines.length) {
+      const nextLine = lines[i]!;
+      const nFirst = firstNonWsIndex(nextLine);
+      if (nFirst < 0) break;
+      const nch = nextLine.charCodeAt(nFirst);
+      if (nFirst === 0 && nch === 35 && HEADING_START_RE.test(nextLine)) break;
+      if (nFirst === 0 && nch === 91 && nextLine.charCodeAt(1) === 94 && FOOTNOTE_DEF.test(nextLine)) break;
+      if (
+        commonmark
+          ? (nch === 96 || nch === 126) && Boolean(fenceOpening(nextLine))
+          : nch === 96 && fenceStep(0, nextLine) !== 0
+      )
+        break;
+      if (nch === 36 && nextLine.charCodeAt(nFirst + 1) === 36) break;
+      if (nch === 62) break;
+      if ((nch === 45 || nch === 42 || nch === 43 || (nch >= 48 && nch <= 57)) && interruptsParagraph(nextLine)) break;
+      if (lines[i + 1]?.includes("|") && tableStarts(lines, i)) break;
+      para.push(nextLine.trim());
+      i++;
+    }
     out.push({ type: "paragraph", text: joinParagraph(para) });
   }
   return out;
@@ -234,7 +315,7 @@ function parseLines(lines: string[], depth = 0, commonmark = false): MdBlock[] {
 /// with more text after its closing `$$` is a paragraph (the equation draws inline), and an
 /// opener that never closes is too.
 function displayMath(lines: string[], start: number): { tex: string; next: number } | null {
-  const open = lines[start]!.match(/^\s*\$\$(.*)$/);
+  const open = DISPLAY_MATH_OPEN_RE.exec(lines[start]!);
   if (!open) return null;
   const rest = open[1]!;
   const closeIndex = rest.indexOf("$$");
@@ -258,8 +339,17 @@ function displayMath(lines: string[], start: number): { tex: string; next: numbe
   return null;
 }
 
-function indentOf(l: string) {
-  return l.match(/^\s*/)![0].replace(/\t/g, "    ").length;
+function indentOf(l: string): number {
+  let indent = 0;
+  for (let i = 0; i < l.length; i++) {
+    const code = l.charCodeAt(i);
+    if (code === 32) indent += 1;
+    else if (code === 9) indent += 4;
+    else if (code === 11 || code === 12 || code === 13 || code === 10) indent += 1;
+    else if (code >= 160) return l.match(LEADING_WS)![0].replace(/\t/g, "    ").length;
+    else break;
+  }
+  return indent;
 }
 
 /// The blocks of lines nested `depth` levels down, or their text as one paragraph at the cap.
@@ -289,22 +379,38 @@ function parseList(lines: string[], start: number, depth: number, commonmark = f
       }
       break;
     }
-    const m = l.match(LIST_RE);
+    const m = LIST_RE.exec(l);
     const ind = indentOf(l);
-    if (m && ind === base && /\d/.test(m[2]) === ordered) {
-      let text = m[3];
-      const task = text.match(/^\[( |x|X)\]\s+(.*)$/);
+    if (m && ind === base && (m[2]!.charCodeAt(0) >= 48 && m[2]!.charCodeAt(0) <= 57) === ordered) {
+      const text = m[3]!;
+      const task = text.charCodeAt(0) === 91 ? TASK_RE.exec(text) : null;
       const item: MdListItem = task
         ? { text: task[2], task: true, checked: task[1] !== " ", children: [] }
         : { text, children: [] };
       i++;
-      // Nested content: lines indented deeper than the marker.
+      // Nested content: lines indented deeper than the marker, keeping blank lines when the next
+      // non-blank line is still indented under this item (e.g. spaced sub-bullets or fenced code).
       const inner: string[] = [];
-      while (i < lines.length && lines[i].trim() && indentOf(lines[i]) > base) inner.push(lines[i++]);
+      while (i < lines.length) {
+        if (lines[i]!.trim()) {
+          if (indentOf(lines[i]!) > base) {
+            inner.push(lines[i++]!);
+            continue;
+          }
+          break;
+        }
+        let next = i + 1;
+        while (next < lines.length && !lines[next]!.trim()) next++;
+        if (next < lines.length && indentOf(lines[next]!) > base) {
+          while (i < next) inner.push(lines[i++]!);
+          continue;
+        }
+        break;
+      }
       if (inner.length) {
-        const strip = Math.min(...inner.map(indentOf));
+        const strip = Math.min(...inner.filter((n) => n.trim()).map(indentOf));
         item.children = nested(
-          inner.map((n) => n.slice(strip)),
+          inner.map((n) => (n.trim() ? n.slice(strip) : "")),
           depth + 1,
           commonmark,
         );
@@ -333,9 +439,14 @@ const CODE_SPANS = /(`+)[^`]*?\1/g;
 const FENCE_LINE = /^\s*```/gm;
 
 function noteIds(prose: string, ids: string[]): string[] {
-  for (const match of prose.matchAll(/\[\^([\w-]+)\](?!:)/g)) {
+  const seen = ids.length > 0 ? new Set(ids) : new Set<string>();
+  NOTE_REF_RE.lastIndex = 0;
+  for (let match = NOTE_REF_RE.exec(prose); match; match = NOTE_REF_RE.exec(prose)) {
     const id = match[1]!;
-    if (!/^\w-\w$/.test(id) && !ids.includes(id)) ids.push(id);
+    if (!REGEX_CLASS_ID_RE.test(id) && !seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
   }
   return ids;
 }
@@ -430,7 +541,7 @@ export function linkKind(href: string): "github" | "citation" | "file" | "web" {
 // `$(cmd)` stay text; no backtick inside, so "$5 or `$PATH`" does too), explicit `\(…\)`, a backslash escape (`\$`, `\*`) that
 // draws its character, and a footnote reference (`[^id]`).
 export const INLINE_RE =
-  /(`[^`]+`)|(\*\*[^*]+\*\*)|(~~[^~]+~~)|((?<![\w*])\*[^*\s][^*]*\*(?![\w*])|(?<![\w_])_[^_\s][^_]*_(?![\w_]))|(!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+\)|\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\))|(\n)|(\$\$(?!\s[A-Za-z\s'’,.;:!?"()-]*\$\$|[A-Za-z\s'’,.;:!?"()-]*\s\$\$)[^$\n]+?\$\$)|(?<![\\$])(\$(?![({])(?=[^\s$])(?:\\.|[^$\\\n`])*?[^\s\\`$]\$(?![A-Za-z0-9])|\\\(.+?\\\))|(\\[\\`*_{}[\]()#+\-.!$|~<>])|(\[\^[\w-]+\](?!:))/g;
+  /(`[^`]+`)|(\*\*(?!\s)(?:[^*\\]|\\.|\*(?!\*))+?(?:\*(?=\*\*))?\*\*)|(~~(?!\s)(?:[^~\\]|\\.|~(?!~))+?(?<!\s)~~)|((?<![\w*])\*(?![*\s])(?:[^*\\]|\\.|\*\*(?!\s)(?:[^*\\]|\\.)+?\*\*)+?(?<!\s)\*(?![\w*])|(?<![\w_])_(?![_\s])(?:[^_\\]|\\.)+?(?<!\s)_(?![\w_]))|(!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+\)|\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\))|(\n|<[bB][rR]\s*\/?>)|(\$\$(?!\s[A-Za-z\s'’,.;:!?"()-]*\$\$|[A-Za-z\s'’,.;:!?"()-]*\s\$\$)[^$\n]+?\$\$)|(?<![\\$])(\$(?![({])(?=[^\s$])(?:\\.|[^$\\\n`])*?[^\s\\`$]\$(?![A-Za-z0-9])|\\\(.+?\\\))|(\\[\\`*_{}[\]()#+\-.!$|~<>])|(\[\^[\w-]+\](?!:))/g;
 
 /// The data URL images `renderInline(source)` draws, in order: the same pattern, the same
 /// recursion into bold, italic, strikethrough and link text (so code never counts), the same
@@ -440,6 +551,7 @@ export function inlineImages(
   overBudget: ReadonlySet<string> = new Set(),
   outerRefs: string[] = [],
 ): { src: string; alt: string }[] {
+  if (!source.includes("![")) return [];
   const found: string[] = [];
   const text = capDataUrls(source, found);
   const refs = found.length ? found : outerRefs;
@@ -450,10 +562,10 @@ export function inlineImages(
     if (m[2] || m[3]) out.push(...inner(t.slice(2, -2)));
     else if (m[4]) out.push(...inner(t.slice(1, -1)));
     else if (m[5]?.startsWith("!")) {
-      const [, alt = "", written = ""] = t.match(/^!\[([^\]]*)\]\((.+)\)$/) ?? [];
+      const [, alt = "", written = ""] = IMG_EXACT_RE.exec(t) ?? [];
       const src = written.startsWith(DATA_REF) ? (refs[Number(written.slice(DATA_REF.length))] ?? "") : written;
       if (INLINE_IMAGE.test(src) && src.length <= MAX_DATA_URL_LENGTH && !overBudget.has(src)) out.push({ src, alt });
-    } else if (m[5]) out.push(...inner(t.match(/^\[([^\]]+)\]/)?.[1] ?? ""));
+    } else if (m[5]) out.push(...inner(LINK_TEXT_RE.exec(t)?.[1] ?? ""));
   }
   return out;
 }
