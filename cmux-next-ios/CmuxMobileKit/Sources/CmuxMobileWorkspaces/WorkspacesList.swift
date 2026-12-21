@@ -113,6 +113,8 @@ public struct WorkspacesList: View {
     @State private var listPages = 0..<1
     /// Developer switch `workspaces.paging`: `off` shows every workspace at once.
     @AppStorage("devswitch.workspaces.paging") private var pagingSwitch = ""
+    /// The Metal list (`WorkspacesMetalList`): read here so a flip applies live.
+    @AppStorage("devswitch.workspaces.metal") private var metalSwitch = ""
     @State private var closingFrame: CGRect = .zero
     /// The reveal request this list already answered (one back from the workspace's page).
     @State private var revealedRequest: Int?
@@ -660,8 +662,15 @@ public struct WorkspacesList: View {
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
-        WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
-                             membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+        Group {
+            if metalSwitch == "on" || WorkspacesMetalList.isOn {
+                WorkspacesMetalCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, metal: metalActions,
+                                          control: listControl, membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+            } else {
+                WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
+                                     membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
+            }
+        }
             // Under the bars, as the Feed's list: UIKit insets the content by them. Under the
             // keyboard too: the list's bottom inset follows it (`WorkspacesListController.setBottomRoom`),
             // so the keyboard never resizes the list (a resize in its spring drew the rows 164 pt up
@@ -965,8 +974,30 @@ public struct WorkspacesList: View {
             page: { pages in host.showListPages(pages) },
             pageOfRow: { row in host.listPage(ofRow: row) },
             modelForPages: { pages in host.listModel(forPages: pages) },
-            motion: store.listMotion
+            motion: store.listMotion,
+            canDrag: { section, item in host.canDragRow(section, item) },
+            drop: { item, gap, answered in host.dropRow(item, gap, answered: answered) }
         )
+    }
+
+    /// Drag to reorder (cmux-next-ios/docs/workspace-drag-reorder.md): a row of Pinned or of the list
+    /// lifts while the list shows the Mac's order as it is (no search, Group by None) and its Mac
+    /// takes moves. Needs You is sorted by status, and a Mac's folded rows are not linked.
+    private func canDragRow(_ section: String, _ item: WorkspacesListItem) -> Bool {
+        guard case let .row(model) = item, section == "pinned" || section == "recent", query.isEmpty, grouping == .none,
+              inbox.isMacOrder, store.pendingWorkspaceIDs.contains(model.workspace.id) == false else { return false }
+        // Pinned moves its band rows only: a member pinned inside its group moves with its group.
+        if section == "pinned", !model.workspace.isPinned { return false }
+        let workspace = store.workspaces.first { $0.id == model.workspace.id } ?? model.workspace
+        return creator.canDrag(workspace)
+    }
+
+    private func dropRow(_ item: WorkspacesListItem, _ gap: WorkspaceDropGap, answered: @escaping @MainActor (Bool) -> Void) {
+        guard case let .row(model) = item, let workspace = store.workspaces.first(where: { $0.id == model.workspace.id }) else {
+            answered(false)
+            return
+        }
+        creator.drop(workspace, at: gap, answered: answered)
     }
 
     private func content(_ item: WorkspacesListItem) -> AnyView {
@@ -1228,6 +1259,8 @@ public struct WorkspacesList: View {
     func confirmDeleteGroup(_ target: GroupTarget) { deletingGroup = target }
 
     func startRename(_ ws: Workspace) {
+        // The Metal list renames in place.
+        if listControl.beginInlineRename(WorkspacesListModel.rowID(ws.id)) { return }
         renameText = ws.title
         renaming = ws
     }
@@ -2343,16 +2376,7 @@ struct WorkspaceRow: View {
     }
 
     private var spoken: String {
-        var parts = [workspace.title]
-        if workspace.isPinnedAnywhere { parts.append("pinned") }
-        if workspace.isArchived { parts.append("archived") }
-        if let color = WorkspaceColor(stored: workspace.colorHex) { parts.append(color.title) }
-        let line = StatusLine.words(workspace, status: status, macName: macName)
-        parts.append(contentsOf: line)
-        if workspace.hasActivityTime, status != .creating {
-            parts.append(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).spoken(for: workspace.lastActivityAt))
-        }
-        return parts.joined(separator: ", ")
+        Self.spoken(workspace, status: status, macName: macName, now: SurfaceMinuteClock.workspaces.now)
     }
 }
 

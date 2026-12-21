@@ -123,6 +123,8 @@ public struct ListRowAccessibility: Sendable {
     public var isExpanded: Bool
     /// A header (VoiceOver's headings rotor).
     public var isHeading: Bool
+    /// The element's accessibility identifier (UI tests find rows by it); nil: none.
+    public var identifier: String?
 
     public init(label: String, value: String? = nil, hint: String? = nil, actions: [String] = [],
                 rotors: [String] = [], isExpandable: Bool = false, isExpanded: Bool = false, isHeading: Bool = false) {
