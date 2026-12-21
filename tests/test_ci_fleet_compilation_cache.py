@@ -637,5 +637,23 @@ class FleetCacheTests(unittest.TestCase):
         )
 
 
+    def test_release_compile_fleet_cas_unifies_prefix_mapping_and_batch_guard(self):
+        """release-compile-fleet-cas.sh must emit the same prefix-mapping and Xcode 27.2
+        batch-mode guard as fleet-compilation-cache.sh so fill-next-release and PR Release
+        checks share path-portable CAS keys with Nightly and Release builds."""
+        script = (ROOT / "scripts/cmux-next/release-compile-fleet-cas.sh").read_text()
+        for expected in (
+            "SWIFT_ENABLE_PREFIX_MAPPING=YES",
+            "CLANG_ENABLE_PREFIX_MAPPING=YES",
+            "SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+            "CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+            "SWIFT_OTHER_PREFIX_MAPPINGS=",
+            "CLANG_OTHER_PREFIX_MAPPINGS=",
+            "CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO",
+            "CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES",
+        ):
+            self.assertIn(expected, script)
+
+
 if __name__ == "__main__":
     unittest.main()

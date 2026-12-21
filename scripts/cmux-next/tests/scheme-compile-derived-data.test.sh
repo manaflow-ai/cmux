@@ -144,6 +144,12 @@ SC_ARG="$cas_dd" run CMUX_NEXT_COMPILATION_CACHE=1 CMUX_NEXT_SWIFT_COMPILATION_M
 [[ -e "$cas_dd/CompilationCache.noindex/v1.1/data" && -e "$cas_dd/SourcePackages/checkouts/pkg" ]] \
   || fail "the cache or the package checkouts were removed"
 grep -Eq 'COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=(3221225472|10737418240)' "$TMP/args" || fail "no cache settings: $(cat "$TMP/args")"
+for want in SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES \
+  SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+  COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
+  "SWIFT_OTHER_PREFIX_MAPPINGS=" "CLANG_OTHER_PREFIX_MAPPINGS="; do
+  grep -Fq -- "$want" "$TMP/args" || fail "scheme cache missing $want: $(cat "$TMP/args")"
+done
 # Disk-aware CAS limit sizing: >= 60 GiB free uses 10 GiB (20 GiB bound); < 60 GiB uses 3 GiB (6 GiB bound).
 mkdir -p "$TMP/df-low" "$TMP/df-high"
 cat > "$TMP/df-low/df" <<'EOF'
