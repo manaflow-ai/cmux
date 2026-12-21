@@ -23,6 +23,8 @@ public final class TranscriptDocument {
     private var prefetchToken: UInt64 = 0
     /// Bumped each time an item is replaced in place (a prefetch of its old text must not land).
     private var revisions: [Int32: UInt32] = [:]
+    /// The time layout reads (ms since 1970; a test sets its own).
+    public var clock: () -> Double = { Date().timeIntervalSince1970 * 1000 }
 
     /// Counters a bench reads.
     public private(set) var stats = Stats()
@@ -211,7 +213,9 @@ public final class TranscriptDocument {
         if let laid = cache[index] { return (laid, 0) }
         let started = CFAbsoluteTimeGetCurrent()
         let (block, item) = snapshot(index)
-        let laid = presenter.layout(block, item: item, context: context(for: block))
+        var timed = context(for: block)
+        timed.now = clock()
+        let laid = presenter.layout(block, item: item, context: timed)
         stats.syncLayouts += 1
         stats.syncLayoutMs += (CFAbsoluteTimeGetCurrent() - started) * 1000
         cache[index] = laid
@@ -220,6 +224,21 @@ public final class TranscriptDocument {
     }
 
     public func cachedBlock(_ index: Int) -> LaidBlock? { cache[index] }
+
+    /// Drops the layouts in `range` whose words went stale (``LaidBlock/changesAt``: a message's age), so the frame
+    /// lays them out again with the time now. Their heights stay until then. Whether any went.
+    @discardableResult
+    public func expire(_ range: Range<Int>) -> Bool {
+        var now: Double?
+        var any = false
+        for index in range {
+            guard let changes = cache[index]?.changesAt else { continue }
+            let time = now ?? clock()
+            now = time
+            if changes <= time { markStale(index); any = true }
+        }
+        return any
+    }
 
     /// Lays out `indices` (those not yet laid out) on the background queue, then calls `apply` on the main thread
     /// with each landed block's index and height change. A newer prefetch supersedes an older one.
@@ -239,9 +258,12 @@ public final class TranscriptDocument {
         tokenLock.unlock()
         let epoch = epoch
         let presenter = presenter
+        let now = clock()
         let jobs = wanted.map { index -> (Int, Block, TranscriptItem, BlockLayoutContext) in
             let (block, item) = snapshot(index)
-            return (index, block, item, context(for: blocks[index]))
+            var timed = context(for: blocks[index])
+            timed.now = now
+            return (index, block, item, timed)
         }
         let originals = wanted.map { blocks[$0] }
         let revisionsAtStart = wanted.map { revisions[blocks[$0].item] ?? 0 }
@@ -366,6 +388,8 @@ public final class TranscriptDocument {
     public func displayText(_ index: Int) -> String {
         if let laid = cache[index] { return laid.text }
         let (block, item) = snapshot(index)
-        return presenter.layout(block, item: item, context: context(for: blocks[index])).text
+        var timed = context(for: blocks[index])
+        timed.now = clock()
+        return presenter.layout(block, item: item, context: timed).text
     }
 }

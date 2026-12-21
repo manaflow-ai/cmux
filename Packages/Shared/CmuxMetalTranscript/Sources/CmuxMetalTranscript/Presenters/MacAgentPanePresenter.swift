@@ -209,11 +209,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
 
     func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
                 imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
-                imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear) -> LaidBlock {
+                imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear,
+                changesAt: Double? = nil) -> LaidBlock {
         LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text), icons: icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
                   imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills,
-                  imageOutline: imageOutline)
+                  imageOutline: imageOutline, changesAt: changesAt)
     }
 
     /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.

@@ -76,13 +76,24 @@ public final class TranscriptViewport {
     /// Runs `edit`, the reader's own (a disclosure they pressed on item `id`), keeping that item's row where it was on
     /// screen, as a web page keeps the row a reader clicks: what opens under it grows down, and the view follows the
     /// bottom after only if it is still there (verify 558bb23: a fold opened at the bottom moved its row up 64-130).
+    /// Closed at the end, what went pulls the rows above down and the view stays at the bottom (React's bottom stack).
     public func keeping(itemID id: String?, _ edit: () -> Void) {
         let row = { (id: String) in self.document.items.firstIndex { $0.id == id }.map { self.document.firstBlock(ofItem: $0) } }
         guard let id, let before = row(id) else { edit(); return }
         let screen = document.top(of: before) - offset
         edit()
         guard let after = row(id) else { return }
-        setOffset(document.top(of: after) - screen, byReader: true)
+        let top = document.top(of: after) - screen
+        // Whether the view is still at the bottom is read off laid-out heights, not estimates: from the row to just
+        // past the view's foot, what the next frame draws anyway. A replaced row's estimate can be far under its
+        // height (the chat's last footer, which holds the pane's bottom room), so opening the last turn's fold at the
+        // end read as still at the bottom, and the next frame's layout pinned the row 41 up (verify 627660d).
+        var index = after
+        while index < document.blockCount, document.top(of: index) < top + height + bottomSlack {
+            _ = document.laidBlock(index)
+            index += 1
+        }
+        setOffset(top, byReader: true)
     }
 
     /// The block at the top of the viewport (the reading anchor).
@@ -155,6 +166,10 @@ public final class TranscriptViewport {
     /// The blocks the last frame drew (VoiceOver, hit tests between frames).
     public private(set) var lastFrameVisible: [VisibleBlock] = []
 
+    /// When the words of a block the last frame drew go stale (ms since 1970, ``LaidBlock/changesAt``): the host
+    /// draws again then, as the page's one label clock wakes at the next minute a label's words change.
+    public var nextChange: Double? { lastFrameVisible.compactMap(\.block.changesAt).min() }
+
     /// One visible block of a frame: its layout and its top relative to the viewport's top.
     public struct VisibleBlock {
         public let index: Int
@@ -168,6 +183,8 @@ public final class TranscriptViewport {
     public func frame() -> (blocks: [VisibleBlock], syncLayouts: Int) {
         guard document.blockCount > 0, height > 0 else { lastFrameVisible = []; return ([], 0) }
         var syncLayouts = 0
+        // Words that read the time (a message's age) are laid out again once they went stale.
+        document.expire(document.blockRange(in: offset, height: height))
         // Layout changes heights, which changes what is visible: settle (estimates are close, so 1-3 passes).
         for _ in 0..<6 {
             let anchor = anchorBlock

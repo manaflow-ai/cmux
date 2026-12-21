@@ -15,6 +15,8 @@ public final class MetalTranscriptNSView: NSView {
     private let metalLayer = CAMetalLayer()
     private var link: CADisplayLink?
     private var idleTicks = 0
+    /// One wake at the next time a drawn block's words go stale (a message's age), and when (ms since 1970).
+    private var wordsWake: (timer: Timer, at: Double)?
     // Pointer state (MetalTranscriptView+macOSInput.swift).
     var mouseDownPoint: CGPoint?
     /// Where the pointer is during a selection drag, in view coordinates (the display link autoscrolls from it).
@@ -83,12 +85,33 @@ public final class MetalTranscriptNSView: NSView {
         if let pointer = dragPointer { surface.autoscroll(pointer: pointer, frameSeconds: link.targetTimestamp - link.timestamp) }
         if surface.drawIfNeeded(layer: metalLayer, showsIndicator: true) {
             idleTicks = 0
+            wakeForWords()
         } else {
             idleTicks += 1
             // Nothing changed for a few frames: stop waking up (an idle transcript costs no CPU).
             // A tick handler (the bench) still needs every frame, drawn or not.
             if idleTicks > 4, onTick == nil { link.isPaused = true }
         }
+    }
+
+    /// Draws again when a drawn block's words go stale (``TranscriptViewport/nextChange``: a message's age), as the
+    /// page's label clock wakes at the next minute a label's words change. One timer, moved when that time moves.
+    private func wakeForWords() {
+        let next = surface.viewport.nextChange.flatMap { $0.isFinite ? $0 : nil }
+        guard next != wordsWake?.at else { return }
+        wordsWake?.timer.invalidate()
+        wordsWake = nil
+        guard let next else { return }
+        // It holds the view until it fires or the view leaves its window (``viewDidMoveToWindow()``).
+        let timer = Timer(fireAt: Date(timeIntervalSince1970: next / 1000), interval: 0, target: self,
+                          selector: #selector(wordsWent), userInfo: nil, repeats: false)
+        RunLoop.main.add(timer, forMode: .common)
+        wordsWake = (timer, next)
+    }
+
+    @objc private func wordsWent() {
+        wordsWake = nil
+        setNeedsRedraw()
     }
 
     /// The display's refresh interval as of the last tick (the bench reads it).
@@ -103,6 +126,8 @@ public final class MetalTranscriptNSView: NSView {
         if window == nil {
             link?.invalidate()
             link = nil
+            wordsWake?.timer.invalidate()
+            wordsWake = nil
         } else {
             updateScale()
             setNeedsRedraw()

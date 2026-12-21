@@ -19,11 +19,15 @@ extension MacAgentPanePresenter {
         let mid = top + 16, open = MacAgentPaneMarks.isOpen(item)
         // Pointed at, the message's age (`.cv-received__hover`'s MessageTime: 12 px muted, its end 16 in from the
         // column's; verify 558bb23 7c "18 minutes ago"). Hidden at rest but still holding its room, as `opacity: 0`.
-        var age: TextLayout?
+        var age: TextLayout?, changesAt: Double?
         if fields.count > 4, let at = Double(fields[4]) {
+            // The page's label clock (clock.ts `clockTime`): the wall clock's minute, laid out again at the next
+            // minute the words change (``nextMessageAge(at:now:)``), so a line pointed at hours later reads its age
+            // then, not the one it had when first drawn (verify 627660d: "4 hours ago" at 5 h 3 min).
+            let minute = (context.now / 60_000).rounded(.down) * 60_000
+            changesAt = Self.nextMessageAge(at: at, now: minute)
             var words = DisplayBuilder()
-            words.append(Self.messageAge(at: at, now: Date().timeIntervalSince1970 * 1000), font: caption,
-                         color: MacColor.muted.index)
+            words.append(Self.messageAge(at: at, now: minute), font: caption, color: MacColor.muted.index)
             let laid = TextLayoutEngine.layout(words, fonts: context.fonts, left: 0, top: mid - 9, width: 100_000,
                                                lineHeight: .fixed(18), wrap: false)
             age = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - 16 - laid.maxLineWidth, top: mid - 9,
@@ -67,7 +71,25 @@ extension MacAgentPanePresenter {
         let controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.maxX + 4 - (col.left - 4), height: 28),
                                       action: "toggle", label: shown ? "\(name) \(first)" : name, radius: 6)]
         return finish(text, height: top + 32, rects: [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)],
-                      icons: icons, controls: controls)
+                      icons: icons, controls: controls, changesAt: changesAt)
+    }
+
+    /// The first wall-clock minute at which ``messageAge(at:now:locale:)`` reads otherwise (relativeTime.ts
+    /// `nextMessageAge`): the next whole unit, or the day it turns a date; once a date, the new year (when its year
+    /// shows), never for an earlier year's. At least a minute on.
+    public static func nextMessageAge(at: Double, now: Double, calendar: Calendar = .current) -> Double {
+        guard at.isFinite else { return .infinity }
+        let age = max(0, now - at), week = 7 * 86_400_000.0
+        if age >= week {
+            let year = { (ms: Double) in calendar.component(.year, from: Date(timeIntervalSince1970: ms / 1000)) }
+            let (target, current) = (year(at), year(now))
+            guard target >= current else { return .infinity }
+            let start = calendar.date(from: DateComponents(year: target == current ? current + 1 : target, month: 1, day: 1))
+            return start.map { $0.timeIntervalSince1970 * 1000 } ?? .infinity
+        }
+        let size = ([86_400.0, 3_600, 60].first { age >= $0 * 1000 } ?? 60) * 1000
+        let change = min(at + ((age / size).rounded(.down) + 1) * size, at + week)
+        return max(now + 60_000, (change / 60_000).rounded(.up) * 60_000)
     }
 
     /// A message's age as the pane writes it (relativeTime.ts `messageAge`): "just now" under a minute, then whole
