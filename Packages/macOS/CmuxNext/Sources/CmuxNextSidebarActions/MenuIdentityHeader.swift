@@ -1,6 +1,6 @@
-import AppKit
-import CmuxNextActions
-import CmuxNextDesign
+public import AppKit
+public import CmuxNextActions
+public import CmuxNextDesign
 
 /// The top of the workspace, group and space right-click menus, as in Chrome's tab-group menu (Leo 2026-10-20: "why are
 /// the right-click things not like Chrome?"): the name in a field you can edit in place, then the colors as one row of
