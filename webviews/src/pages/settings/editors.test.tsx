@@ -222,6 +222,7 @@ describe("editors", () => {
   test("Appearance lets a light interface keep a dark Dock icon", async () => {
     page = await renderPage({ path: "/settings/appearance", mock: { values: { "appearance.mode": "light" } } });
     const row = rowElement(page.container, "app.appIcon");
+    expect(row.textContent).toContain("Follow macOS or choose a fixed Dock icon.");
     expect(row.closest("[data-group]")?.getAttribute("data-group")).toBe("appearance.theme");
     const picker = row.querySelector('[data-app-icon-picker][role="radiogroup"]')!;
     expect(row.querySelector("select")).toBeNull();

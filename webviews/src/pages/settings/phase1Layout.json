@@ -484,7 +484,7 @@
             {
               "key": "app.appIcon",
               "title": "App icon",
-              "summary": "Follow macOS or use a light or dark Dock icon."
+              "summary": "Follow macOS or choose a fixed Dock icon."
             },
             {
               "key": "appearance.theme",
