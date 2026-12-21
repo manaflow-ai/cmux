@@ -42,7 +42,19 @@ def layer_images(layer: dict) -> list[str]:
 
 
 class AppIconWiringTests(unittest.TestCase):
+    def test_mac_dock_overrides_are_available_in_every_build(self) -> None:
+        # NSImage(named:) must work independently of which app icon actool picked.
+        catalog = ROOT / "Assets.xcassets"
+        for badge in BADGED:
+            image_set = catalog / (badge.replace("-", "") + ".imageset")
+            image = json.loads((image_set / "Contents.json").read_text())["images"][0]
+            self.assertEqual((image_set / image["filename"]).read_bytes(),
+                             (catalog / f"{badge}.appiconset/512.png").read_bytes(), badge)
+        self.assertEqual((catalog / "AppIconLight.imageset/AppIconLight.png").read_bytes(),
+                         (APPICONSET / "512@2x.png").read_bytes())
+
     def test_mac_picker_includes_every_iphone_composer_style(self) -> None:
+        # The Mac also keeps the original release channel artwork after the shared choices.
         source = json.loads((ROOT / "schemas/settings/source/appearance.json").read_text())
         choices = next(row["choices"] for group in source["lists"] for row in group["rows"]
                        if row["key"] == "app.appIcon")
