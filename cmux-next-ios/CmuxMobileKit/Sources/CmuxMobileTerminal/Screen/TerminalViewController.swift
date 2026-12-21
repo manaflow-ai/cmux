@@ -4198,14 +4198,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// the page has been placed since.
     private var pageOutranFrame = false
 
-    /// How far up the scroll view's content is drawn from where UIKit has it (`TerminalTopBounce`).
+    /// How far a bounce past the oldest row is drawn.
+    private let topBounce = TerminalTopBounce()
+    /// How far up the scroll view's content is drawn from where UIKit has it (`topBounce`).
     private var topBounceLift: CGFloat = 0
 
     /// A bounce past the oldest row is drawn no further than `TerminalTopBounce` lets it: everything in
     /// the scroll view moves up by the rest. UIKit keeps the offset and its bounce.
     private func applyTopBounce() {
         let overshoot = -(scrollView.contentOffset.y + scrollView.contentInset.top)
-        let lift = model.isTUI ? 0 : TerminalTopBounce.lift(overshoot, band: topBounceBand)
+        let lift = model.isTUI ? 0 : topBounce.lift(overshoot, band: topBounceBand)
         // (The way back to none is never skipped: a rest is drawn where UIKit has the page.)
         guard lift != topBounceLift, abs(lift - topBounceLift) > 0.01 || lift == 0 else { return }
         topBounceLift = lift
@@ -4230,8 +4232,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let top = scrollView.contentInset.top
         let overshoot = -(offset + top)
         guard topBounceLift > 0, overshoot > 0 else { return offset + moved }
-        let shown = TerminalTopBounce.shown(overshoot, band: topBounceBand) - moved
-        return -top - TerminalTopBounce.overshoot(shown: shown, band: topBounceBand)
+        let shown = topBounce.shown(overshoot, band: topBounceBand) - moved
+        return -top - topBounce.overshoot(shown: shown, band: topBounceBand)
     }
 
     /// A point of the scroll view (a touch) as the point of its content drawn there.

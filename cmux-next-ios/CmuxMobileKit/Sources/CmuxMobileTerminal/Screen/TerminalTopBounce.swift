@@ -12,33 +12,38 @@ import CoreGraphics
 /// rows are drawn from the edge is bounded. Up to `free` of the band the rows are where UIKit has
 /// them; past it they approach `limit` of the band and never reach it, with no step in speed where
 /// the two meet.
-public enum TerminalTopBounce {
+public struct TerminalTopBounce: Sendable {
     /// The share of the band a bounce covers as UIKit moves it.
-    public static let free: CGFloat = 0.25
+    public var free: CGFloat
     /// The share of the band the oldest row never passes.
-    public static let limit: CGFloat = 0.45
+    public var limit: CGFloat
+
+    public init(free: CGFloat = 0.25, limit: CGFloat = 0.45) {
+        self.free = free
+        self.limit = limit
+    }
 
     /// Points below the band's top the oldest row is drawn at, for a page `overshoot` points past it.
-    public static func shown(_ overshoot: CGFloat, band: CGFloat) -> CGFloat {
+    public func shown(_ overshoot: CGFloat, band: CGFloat) -> CGFloat {
         guard overshoot > 0, band > 0 else { return max(0, overshoot) }
-        let free = band * Self.free
+        let free = band * self.free
         guard overshoot > free else { return overshoot }
-        let room = band * (Self.limit - Self.free)
+        let room = band * (limit - self.free)
         let past = overshoot - free
         return free + room * past / (past + room)
     }
 
     /// How far up the rows are drawn from where UIKit has them.
-    public static func lift(_ overshoot: CGFloat, band: CGFloat) -> CGFloat {
+    public func lift(_ overshoot: CGFloat, band: CGFloat) -> CGFloat {
         max(0, overshoot - shown(overshoot, band: band))
     }
 
     /// The overshoot that draws the oldest row `shown` points below the band's top: `shown`'s inverse
     /// (negative where that row is above the top).
-    public static func overshoot(shown: CGFloat, band: CGFloat) -> CGFloat {
-        let free = band * Self.free
+    public func overshoot(shown: CGFloat, band: CGFloat) -> CGFloat {
+        let free = band * self.free
         guard band > 0, shown > free else { return shown }
-        let room = band * (Self.limit - Self.free)
+        let room = band * (limit - self.free)
         let past = min(shown - free, room * 0.999)
         return free + room * past / (room - past)
     }
