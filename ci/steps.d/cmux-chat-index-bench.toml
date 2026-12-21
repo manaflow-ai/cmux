@@ -7,6 +7,7 @@ tier = "push"
 land_gate = true
 pr_scope = false
 alone = true
+reads_diff = false
 timeout = 900
 title = "Chat index at-scale budgets"
 about = "cargo test --locked --release -p cmux-chat-index --test scale_stress at_scale_budgets"
@@ -14,8 +15,15 @@ needs = ["rust"]
 inputs = [
   "ci/steps.d/cmux-chat-index-bench.toml",
   "cmux-tui/crates/cmux-chat-index/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
   "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"
@@ -23,6 +31,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 source "$root/scripts/ci/cargo-mem-env.sh"
 export CARGO_TERM_COLOR=never CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CMUX_GHOSTTY_SRC=""
+export CARGO_INCREMENTAL=0
 export TMPDIR="$work"
 cd "$root/cmux-tui"
 cargo test --locked --release -p cmux-chat-index --test scale_stress -- \

@@ -1,6 +1,6 @@
 //! A Chief memory probe must not run a whole coding agent, even when
 //! its configured text endpoint is unavailable.
-mod common;
+use crate::common;
 
 use common::{default_script, slots};
 use optchat_chief::acpmux::{Acpmux, AgentEvent, AgentPort, Family};

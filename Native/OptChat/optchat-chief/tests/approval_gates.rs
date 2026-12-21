@@ -7,7 +7,7 @@
 //! are allowed, every other local effect is refused, with no card and no
 //! question. Children spawned under such a turn take the same floor.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

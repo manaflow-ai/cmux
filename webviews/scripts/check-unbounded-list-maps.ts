@@ -18,6 +18,7 @@ import {
 const MAP_HINT = /\.(?:\s*map\b|\s*\/[/*])|\\u/;
 const DATA_LIST_HINT =
   /(?:reports|entries|items|rows|lines|sessions|chats|workspaces|messages|events|results|logins|passwords|passkeys|files|tasks|requests|threads|members|history|runs|notifications|turns|commits|records|conversations|channels|artifacts|bookmarks|logs|stashes|notes|comments|cookies|sites|downloads|agents|jobs|prs|issues)\b|\\/i;
+import { changedWebviewsFiles, filterBaselineForFiles } from "./changed-files-scope.mjs";
 import { cleanFiles } from "./clean-files.mjs";
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
@@ -280,16 +281,44 @@ const SKIP_DIRS = new Set([
   "__tests__",
 ]);
 
+const GLOBAL_INPUTS = [
+  "webviews/scripts/check-unbounded-list-maps.ts",
+  "webviews/scripts/unbounded-list-maps-baseline.tsv",
+  "webviews/scripts/oxcAstWalk.ts",
+  "webviews/scripts/clean-files.mjs",
+  "webviews/scripts/ratchet-shrink.mjs",
+  "webviews/package.json",
+  "webviews/bun.lock",
+];
+
+function isProductTsxName(name: string): boolean {
+  return (
+    name.endsWith(".tsx") &&
+    !/[._](?:test|spec|gallery|stories|experiment|designs?|demo)\.tsx$/i.test(name) &&
+    !/Designs?\.tsx$/.test(name)
+  );
+}
+
+/** Under `CMUX_WEB_LINT_CHANGED_FILES`, return only changed product `.tsx` files, or null for a full scan. */
+export function changedUnboundedListMapFiles(listPath: string | undefined): string[] | null {
+  const changed = changedWebviewsFiles(listPath, GLOBAL_INPUTS);
+  if (changed === null) return null;
+  return changed
+    .filter((rel) => {
+      if (!rel.startsWith("src/")) return false;
+      const parts = rel.split("/");
+      if (parts.slice(1, -1).some((dir) => SKIP_DIRS.has(dir))) return false;
+      return isProductTsxName(parts.at(-1) ?? "");
+    })
+    .map((rel) => path.join(root, rel));
+}
+
 function collectSourceFiles(directory: string, out: string[] = []): string[] {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name)) collectSourceFiles(file, out);
-    } else if (
-      entry.name.endsWith(".tsx") &&
-      !/[._](?:test|spec|gallery|stories|experiment|designs?|demo)\.tsx$/i.test(entry.name) &&
-      !/Designs?\.tsx$/.test(entry.name)
-    ) {
+    } else if (isProductTsxName(entry.name)) {
       out.push(file);
     }
   }
@@ -323,10 +352,20 @@ export function scanSources(
 export async function scanSourcesAsync(
   directory = path.join(root, "src"),
   cache?: ReturnType<typeof cleanFiles>,
+  scopedFiles?: readonly string[] | null,
 ): Promise<Map<string, string[]>> {
-  if (cache) return scanSources(directory, cache);
-  const files = collectSourceFiles(directory);
-  const chunks = await runInBoundedWorkers("unbounded-list-maps", fileURLToPath(import.meta.url), files, (slice) =>
+  const files = scopedFiles ?? collectSourceFiles(directory);
+  if (files.length === 0) return new Map();
+  if (cache) {
+    const found = new Map<string, string[]>();
+    for (const file of files) {
+      const source = readFileSync(file, "utf8");
+      const maps = cache.run(path.relative(root, file), source, () => findUnboundedListMaps(file, source));
+      if (maps.length) found.set(path.relative(root, file), maps);
+    }
+    return found;
+  }
+  const chunks = await runInBoundedWorkers("unbounded-list-maps", fileURLToPath(import.meta.url), [...files], (slice) =>
     scanSlice(slice),
   );
   const found = new Map<string, string[]>();
@@ -340,6 +379,10 @@ if (!isMainThread && (workerData as Wave26WorkerData<string> | null)?.__wave26Wo
   const { items } = workerData as Wave26WorkerData<string>;
   parentPort!.postMessage(scanSlice(items));
 } else if (isMainThread && import.meta.main) {
+  const listMode = process.argv.includes("--list");
+  const updateBaseline = process.argv.includes("--update-baseline");
+  const scopedFiles =
+    listMode || updateBaseline ? null : changedUnboundedListMapFiles(process.env.CMUX_WEB_LINT_CHANGED_FILES);
   // createSourceFile parses one TSX buffer without resolving imports. Share clean
   // parses with the comparison checkout, but always apply each tree's own ratchet.
   const receipt = process.env.CMUX_LIST_MAPS_RECEIPT;
@@ -360,15 +403,23 @@ if (!isMainThread && (workerData as Wave26WorkerData<string> | null)?.__wave26Wo
         process.env.CMUX_WEB_RULE_SHADOW !== "false",
       )
     : undefined;
-  const found = await scanSourcesAsync(path.join(root, "src"), cache);
+  const found = await scanSourcesAsync(path.join(root, "src"), cache, scopedFiles);
   cache?.finish();
   const counts = new Map([...found].map(([file, maps]) => [file, maps.length]));
-  const { grew, shrank } = compareToBaseline(found, readBaseline(), (file) => existsSync(path.join(root, file)));
-  if (process.argv.includes("--list")) {
+  const fullBaseline = readBaseline();
+  const baseline =
+    scopedFiles !== null
+      ? filterBaselineForFiles(
+          fullBaseline,
+          new Set(scopedFiles.map((file) => path.relative(root, file).replaceAll("\\", "/"))),
+        )
+      : fullBaseline;
+  const { grew, shrank } = compareToBaseline(found, baseline, (file) => existsSync(path.join(root, file)));
+  if (listMode) {
     for (const maps of found.values()) console.log(maps.join("\n"));
     process.exit(0);
   }
-  if (process.argv.includes("--update-baseline")) {
+  if (updateBaseline) {
     if (grew.length && existsSync(baselinePath)) {
       console.error("check-unbounded-list-maps: refusing to raise the baseline; draw the list through VirtualList:");
       console.error(grew.join("\n"));
@@ -391,5 +442,10 @@ if (!isMainThread && (workerData as Wave26WorkerData<string> | null)?.__wave26Wo
     console.error(shrank.join("\n"));
   }
   if (grew.length || shrinkVerdict("check-unbounded-list-maps", shrank)) process.exitCode = 1;
-  else console.log(`Unbounded list maps checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
+  else if (scopedFiles !== null) {
+    console.log(
+      `Unbounded list maps checked (scoped: ${scopedFiles.length} file(s), ${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`,
+    );
+  } else
+    console.log(`Unbounded list maps checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

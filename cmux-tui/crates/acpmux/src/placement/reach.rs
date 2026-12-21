@@ -35,6 +35,18 @@ pub const FILE: &str = "unreachable-hosts.json";
 /// The most hosts the file keeps; the oldest go first.
 pub const MAX_HOSTS: usize = 256;
 
+/// Whether `row` is a hub-listed peer whose address-book heartbeat (`lastSeen`) is fresh within
+/// [`STALE_MS`]: its pulled health cache stops refreshing after `HubHealth::INTEREST_MS`, so a
+/// stale `healthAt` with zero failed asks triggers a background refresh rather than meaning the
+/// peer is unreachable.
+fn hub_heartbeat_fresh(row: &Value, now: u64) -> bool {
+    row.get("via").and_then(Value::as_str) == Some("hub")
+        && row
+            .get("lastSeen")
+            .and_then(Value::as_u64)
+            .is_some_and(|seen| seen > 0 && now.saturating_sub(seen) <= STALE_MS)
+}
+
 /// Why a peer row's own fields say it cannot be reached at `now`, or `None`.
 pub fn row_unreachable(row: &Value, now: u64) -> Option<String> {
     let at = row.get("healthAt").and_then(Value::as_u64);
@@ -49,13 +61,14 @@ pub fn row_unreachable(row: &Value, now: u64) -> Option<String> {
     }
     let at = at?;
     let age = now.saturating_sub(at);
-    (age > STALE_MS).then(|| {
-        format!(
-            "unreachable: its last health reading is {} min old, past the {} min a live link keeps (`acpmux machine pick` refreshes hub readings as they come due)",
-            age / 60_000,
-            STALE_MS / 60_000
-        )
-    })
+    if age <= STALE_MS || hub_heartbeat_fresh(row, now) {
+        return None;
+    }
+    Some(format!(
+        "unreachable: its last health reading is {} min old, past the {} min a live link keeps (`acpmux machine pick` refreshes hub readings as they come due)",
+        age / 60_000,
+        STALE_MS / 60_000
+    ))
 }
 
 /// The `kind` of an entry a refused session start recorded ([`Failures::record_refused`]).

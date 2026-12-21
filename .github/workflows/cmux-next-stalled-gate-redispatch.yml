@@ -28,7 +28,8 @@ jobs:
     permissions:
       actions: write
       contents: read
-    if: ${{ github.repository == 'manaflow-ai/cmux' && (vars.CI_STALLED_GATE || '1') != '0' }}
+    # Native-timer cutover switch: set repo variable CMUX_NEXT_STALLED_GATE_REDISPATCH_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.CMUX_NEXT_STALLED_GATE_REDISPATCH_GHA_OFF != 'true') && (github.repository == 'manaflow-ai/cmux' && (vars.CI_STALLED_GATE || '1') != '0') }}
     runs-on: mac-gateway # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     timeout-minutes: 5
     env:

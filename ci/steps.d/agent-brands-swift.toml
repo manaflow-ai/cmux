@@ -3,6 +3,8 @@
 # (alongside agent-brands-drift in ci/steps.toml) so the step-table mac job runs it directly.
 [step.agent-brands-swift]
 job = "mac"
+# reads_diff = false: pure-tree SwiftPM build of CmuxAgentBrands (no local path deps outside inputs); never reads git diff or HEAD^1.
+reads_diff = false
 pr_scope = false
 timeout = 900
 title = "Agent brand icons Swift package build"
@@ -18,6 +20,7 @@ inputs = [
   ".xcode-version",
   ".github/workflows/agent-brands.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 env_file="$(mktemp)"

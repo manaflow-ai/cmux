@@ -13,8 +13,7 @@
 
 #![allow(dead_code)]
 
-#[path = "../wire_common/mod.rs"]
-pub mod wire_common;
+pub(crate) use crate::wire_common;
 
 #[allow(unused_imports)]
 pub use wire_common::{WireFake, host, snap, vm};

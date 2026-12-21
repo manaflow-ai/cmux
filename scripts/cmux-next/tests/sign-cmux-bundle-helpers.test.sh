@@ -81,4 +81,22 @@ grep -q 'cmux-server-helper' "$TMP/stable.log" && fail "stable signed a removed 
 grep -q -- '/libexec/cmux-extra-helper$' "$TMP/stable.log" || fail "stable did not sign the other libexec helper"
 grep -q -- '/RemoteLayerSample/cmux-remote-layer-sample$' "$TMP/stable.log" || fail "stable did not sign the sample helper"
 
+# 3. Sample helper toolchain LC_RPATH stripping runs before Developer ID codesign.
+cat > "$TMP/tools/strip-rpaths" <<'EOF'
+#!/usr/bin/env bash
+printf 'strip %s
+' "$*" >> "$CODESIGN_LOG"
+EOF
+chmod +x "$TMP/tools/strip-rpaths"
+APP="$TMP/nightly-strip/cmux NIGHTLY.app"
+make_app "$APP" com.cmuxterm.app.nightly
+CODESIGN_LOG="$TMP/strip.log" CMUX_CODESIGN_TOOL="$TMP/tools/codesign" CMUX_FILE_TOOL="$TMP/tools/file" \
+  CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL="$TMP/tools/strip-rpaths" \
+  "$ROOT/scripts/sign-cmux-bundle-helpers.sh" "$APP" "$ROOT/cmux-helper.entitlements" "Developer ID Application: Test (TEAMID1234)" >/dev/null \
+  || fail "signing with strip-rpaths failed"
+strip_ln=$(grep -n "^strip .*/Library/RemoteLayerSample/cmux-remote-layer-sample$" "$TMP/strip.log" | head -1 | cut -d: -f1)
+sign_ln=$(grep -n -- "--identifier cmux-remote-layer-sample .*/Library/RemoteLayerSample/cmux-remote-layer-sample$" "$TMP/strip.log" | head -1 | cut -d: -f1)
+[[ -n "$strip_ln" && -n "$sign_ln" && "$strip_ln" -lt "$sign_ln" ]] \
+  || fail "expected strip-rpaths before sample codesign: $(cat "$TMP/strip.log")"
+
 echo "sign-cmux-bundle-helpers tests: ok"

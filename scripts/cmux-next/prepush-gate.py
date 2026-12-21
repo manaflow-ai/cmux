@@ -199,6 +199,7 @@ import argparse
 import ast
 import collections
 import concurrent.futures
+import ctypes
 import contextlib
 import fcntl
 import hashlib
@@ -423,6 +424,16 @@ CARGO_MANIFEST_CHECK = "Cargo manifests parse (Cargo.toml)"
 CARGO_MANIFEST_HINT = ("Fix the manifest: a key may appear once per table (a duplicate dependency line is the usual "
                        "cause), then push. Cargo cannot load a Cargo.toml that does not parse, so no crate of its "
                        "workspace builds and no skip reason passes it.")
+# Hand-typed motion-scale literals in webviews TS/TSX scripts (e.g. `cachedLagMs = 120`, `{ atMs: 120 }`, `"180ms"`):
+# check:design-tokens fails PRs in CI 10+ minutes later with zero baseline allowance. Pure Python on git blobs (<50 ms).
+WEBVIEWS_MOTION_LITERALS_FILE = "webviews_motion_literals.py"
+WEBVIEWS_MOTION_LITERALS_CHECK = "Webviews script motion literals (check:design-tokens)"
+WEBVIEWS_MOTION_LITERALS_HINT = (
+    "Import motion durations/curves from `webviews/src/motion/scale.generated.ts` "
+    "(`MOTION_MS.quick/micro/standard/large`, `MOTION_EASE_OUT`, `MOTION_SETTLE`) or mark a "
+    "non-motion timer with `// motion-allow: <reason>` on the same or preceding line. "
+    "Verify locally: `cd webviews && bun scripts/check-design-tokens.ts --files <file>`."
+)
 WORKFLOW_HINT = ("Fix the workflow: quote a value that holds `: ` or ` #` (description: \"a: b\"), then push. GitHub "
                  "cannot load a workflow that does not parse and runs none of its jobs, so no skip reason passes it.")
 # Ruby's Psych (libyaml), the parser a Mac without PyYAML still has: it parses only, it builds no objects.
@@ -1119,6 +1130,58 @@ def ensure_tool(lock: Path, tool: str) -> Path:
 
 # ---------------------------------------------------------------- trees
 
+_DARWIN_CLONEFILE = None
+_DARWIN_CLONEFILE_CHECKED = False
+
+
+def _clone_tree(src: Path, dst: Path) -> bool:
+    """Copy-on-write clone directory SRC to DST via APFS clonefile(2) on macOS; False elsewhere or on error."""
+    global _DARWIN_CLONEFILE, _DARWIN_CLONEFILE_CHECKED
+    if sys.platform != "darwin":
+        return False
+    if not _DARWIN_CLONEFILE_CHECKED:
+        _DARWIN_CLONEFILE_CHECKED = True
+        try:
+            libc = ctypes.CDLL("libc.dylib")
+            fn = libc.clonefile
+            fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+            fn.restype = ctypes.c_int
+            _DARWIN_CLONEFILE = fn
+        except (OSError, AttributeError):
+            _DARWIN_CLONEFILE = None
+    if _DARWIN_CLONEFILE is None:
+        return False
+    return _DARWIN_CLONEFILE(os.fsencode(src), os.fsencode(dst), 0) == 0
+
+
+def _index_tree(dest: Path, present_oids: dict[str, str], env: dict[str, str],
+                object_format: str, objects: Path) -> None:
+    """Initialize a scratch git index in dest pointing at the repo's object store."""
+    subprocess.run(["git", "init", "-q", f"--object-format={object_format}", str(dest)],
+                   check=True, env=env, capture_output=True)
+    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
+
+    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
+    # so Git does not reread, hash and compress every file into the scratch repository.
+    present = sorted(present_oids)
+    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
+                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
+    if ignored.returncode not in (0, 1):
+        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
+    excluded = set(ignored.stdout.split(b"\0"))
+    entries = []
+    for path in present:
+        name = os.fsencode(path)
+        if name in excluded:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        oid = present_oids[path]
+        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
+    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
+    if result.returncode != 0:
+        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
+
+
 def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True) -> None:
     """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs."""
     paths = sorted(files)
@@ -1127,12 +1190,16 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
         blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths], ids=object_ids if index else None)
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    made_dirs: set[Path] = set()
     for path in paths:
         blob = blobs[f"{files[path]}:{path}"]
         if blob is None:
             continue  # missing at this rev (added or deleted file)
         target = dest / path
-        target.parent.mkdir(parents=True, exist_ok=True)
+        parent = target.parent
+        if parent not in made_dirs:
+            parent.mkdir(parents=True, exist_ok=True)
+            made_dirs.add(parent)
         target.write_bytes(blob)
         if path.endswith(".sh"):
             target.chmod(0o755)
@@ -1145,29 +1212,9 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     object_format, object_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
     objects = (repo / os.fsdecode(object_dir.rstrip(b"\n"))).resolve()
-    subprocess.run(["git", "init", "-q", f"--object-format={object_format.decode()}", str(dest)],
-                   check=True, env=env, capture_output=True)
-    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
-
-    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
-    # so Git does not reread, hash and compress every file into the scratch repository.
-    present = [path for path in paths if f"{files[path]}:{path}" in object_ids]
-    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
-                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
-    if ignored.returncode not in (0, 1):
-        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
-    excluded = set(ignored.stdout.split(b"\0"))
-    entries = []
-    for path in present:
-        name = os.fsencode(path)
-        if name in excluded:
-            continue
-        mode = "100755" if path.endswith(".sh") else "100644"
-        oid = object_ids[f"{files[path]}:{path}"]
-        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
-    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
-    if result.returncode != 0:
-        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
+    present_oids = {path: object_ids[f"{files[path]}:{path}"]
+                    for path in paths if f"{files[path]}:{path}" in object_ids}
+    _index_tree(dest, present_oids, env, object_format.decode(), objects)
 
 
 def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
@@ -1175,13 +1222,119 @@ def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def ls_tree_blobs(repo: Path, rev: str, prefix: str) -> dict[str, str]:
+    """{path: blob_oid} for every blob under PREFIX at REV (trees only: no lazy fetch)."""
+    quiet = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    listing = git_batch.run(repo, ["ls-tree", "-r", "-z", rev, "--", prefix], env=quiet)
+    if listing.returncode != 0:
+        raise CannotDecide(f"prepush-gate: git ls-tree failed: {listing.stderr.decode(errors='replace').strip()}")
+    found: dict[str, str] = {}
+    for entry in listing.stdout.split(b"\0"):
+        meta, _, name = entry.partition(b"\t")
+        fields = meta.split()
+        if len(fields) == 3 and fields[1] == b"blob":
+            found[name.decode("utf-8", "surrogateescape")] = fields[2].decode()
+    return found
+
+
+def _ls_tree_prefixes(paths: set[str]) -> list[str] | None:
+    """Compact directory prefixes covering PATHS so `git ls-tree -r` skips unrelated subtrees of large repos."""
+    for depth in (3, 2, 1):
+        prefixes = sorted({"/".join(p.split("/")[:depth]) for p in paths})
+        if len(prefixes) <= 16:
+            return prefixes
+    return None
+
+
+def _resolve_blob_oids(repo: Path, by_rev: dict[str, set[str]]) -> dict[str, str | None]:
+    """{rev:path -> blob_oid or None} from tree listings only (GIT_NO_LAZY_FETCH=1), run in parallel across revs."""
+    quiet = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+
+    def one(rev: str, paths: set[str]) -> dict[str, str | None]:
+        if not paths:
+            return {}
+        if len(paths) < git_batch.RESOLVE_MIN_SPECS:
+            args = ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", "--end-of-options", rev, "--", *sorted(paths)]
+        else:
+            prefixes = _ls_tree_prefixes(paths)
+            args = (["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev, "--", *prefixes]
+                    if prefixes else ["ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev])
+        listing = git_batch.run(repo, args, env=quiet)
+        if listing.returncode != 0:
+            return {}  # leave unresolved: cat-file will query these specs directly
+        found: dict[str, str] = {}
+        for entry in listing.stdout.split(b"\0"):
+            meta, _, name = entry.partition(b"\t")
+            fields = meta.split()
+            if len(fields) == 3 and fields[1] == b"blob":
+                path = name.decode("utf-8", "surrogateescape")
+                if path in paths:
+                    found[path] = fields[2].decode()
+        return {f"{rev}:{path}": found.get(path) for path in paths}
+
+    items = [(rev, paths) for rev, paths in by_rev.items() if paths]
+    if not items:
+        return {}
+    oids: dict[str, str | None] = {}
+    if len(items) == 1:
+        oids.update(one(*items[0]))
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(items), 4)) as pool:
+            for part in pool.map(lambda kv: one(*kv), items):
+                oids.update(part)
+    return oids
+
+
+def _cat_file_resolved(repo: Path, specs: list[str], queries: dict[str, str],
+                       ids: dict[str, str] | None = None) -> dict[str, bytes | None]:
+    """Read SPECS in one git cat-file --batch using already-resolved {spec: blob_oid} QUERIES, skipping
+    git_batch.resolve_specs()'s full-repo ls-tree while preserving partial-clone prefetch behavior."""
+    if not specs:
+        return {}
+    remote = git_batch.promisor_remote(repo)
+    if remote is None:
+        return git_batch._cat_file_batch(repo, specs, None, ids, set(), queries)
+    if not git_batch.honors_no_lazy_fetch():
+        known = [queries[s] for s in specs if s in queries]
+        if known:
+            git_batch.fetch_missing_ids(repo, remote, known)
+        unresolved = [s for s in specs if s not in queries]
+        if unresolved:
+            git_batch.fetch_blobs(repo, remote, unresolved, only_missing=True)
+        return git_batch._cat_file_batch(repo, specs, None, ids, set(), queries)
+    missing: set[str] = set()
+    quiet = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    try:
+        found = git_batch._cat_file_batch(repo, specs, quiet, ids, missing, queries)
+    except git_batch.GitError:
+        return git_batch._cat_file_batch(repo, specs, None, ids, set(), queries)
+    if missing:
+        again = [s for s in specs if s in missing]
+        miss_oids = [queries[s] for s in again if s in queries]
+        if miss_oids:
+            git_batch.fetch_ids(repo, remote, miss_oids)
+        miss_specs = [s for s in again if s not in queries]
+        if miss_specs:
+            git_batch.fetch_blobs(repo, remote, miss_specs)
+        found.update(git_batch._cat_file_batch(repo, again, None, ids, set(), queries))
+    return found
+
+
 def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path,
                 trusted_scripts: Path | None = None, index: bool = True) -> tuple[Path, Path]:
     # The check scripts and their data sit at the top of scripts/cmux-next (plus lint/); its test,
     # release and harness subfolders are not read by any check and would only slow the copy.
-    scripts = [] if trusted_scripts else [p for p in ls_tree(repo, head, SCRIPTS + "/")
-                                          if "/" not in p[len(SCRIPTS) + 1:] or p.startswith(SCRIPTS + "/lint/")]
-    base_data = set(ls_tree(repo, base, SCRIPTS + "/")) if scripts else set()
+    head_scripts_blobs: dict[str, str] = {}
+    base_scripts_blobs: dict[str, str] = {}
+    if trusted_scripts is None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_h = pool.submit(ls_tree_blobs, repo, head, SCRIPTS + "/")
+            f_b = pool.submit(ls_tree_blobs, repo, base, SCRIPTS + "/")
+            head_scripts_blobs = f_h.result()
+            base_scripts_blobs = f_b.result()
+    scripts = [p for p in head_scripts_blobs
+               if "/" not in p[len(SCRIPTS) + 1:] or p.startswith(SCRIPTS + "/lint/")]
+    base_data = set(base_scripts_blobs)
     moved = baseline_moves(repo, base, head, trusted_scripts) if trusted_scripts else {}
     if trusted_scripts:
         # The hook never takes check code from the push: an install without the masker the push's head has
@@ -1191,19 +1344,189 @@ def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path
         if missing:
             raise CannotDecide(f"prepush-gate: {STALE_INSTALL} (it has no {', '.join(Path(p).name for p in missing)}).")
 
-    def materialize(side: str, rev: str) -> tuple[Path, list[str]]:
-        files = {p: head for p in scripts}  # the check code is the head's on both sides
-        for p in scripts:
-            if p.endswith(DATA_SUFFIXES) and side == "base":
-                files[p] = base if p in base_data else head  # each side's own baselines
-        for p in CONTEXT:
-            files[p] = rev
-        for p in CHECK_CODE if trusted_scripts is None else ():
-            files[p] = head  # a hook run reads the installed copy's, beside the checks (below)
-        for p in changed:
-            files[p] = rev
-        dest = work / side
-        write_tree(repo, dest, files, index)
+    base_files = {p: head for p in scripts}  # the check code is the head's on both sides
+    head_files = {p: head for p in scripts}
+    for p in scripts:
+        if p.endswith(DATA_SUFFIXES):
+            base_files[p] = base if p in base_data else head  # each side's own baselines
+    for p in CONTEXT:
+        base_files[p] = base
+        head_files[p] = head
+    for p in CHECK_CODE if trusted_scripts is None else ():
+        base_files[p] = head  # a hook run reads the installed copy's, beside the checks (below)
+        head_files[p] = head
+    for p in changed:
+        base_files[p] = base
+        head_files[p] = head
+
+    # Resolve blob OIDs from tree listings so each unique blob SHA across base and head is read from
+    # git cat-file --batch at most once, and identical (path, blob_oid, mode) files are shared (APFS CoW
+    # clonefile on macOS, or os.link with copy fallback elsewhere).
+    known_oids: dict[str, str | None] = {}
+    remaining_by_rev: dict[str, set[str]] = {}
+    scripts_prefix = SCRIPTS + "/"
+    for files in (head_files, base_files):
+        for path, rev in files.items():
+            spec = f"{rev}:{path}"
+            if spec in known_oids:
+                continue
+            if trusted_scripts is None and path.startswith(scripts_prefix):
+                if rev == head:
+                    known_oids[spec] = head_scripts_blobs.get(path)
+                    continue
+                if rev == base:
+                    known_oids[spec] = base_scripts_blobs.get(path)
+                    continue
+            remaining_by_rev.setdefault(rev, set()).add(path)
+    if remaining_by_rev:
+        known_oids.update(_resolve_blob_oids(repo, remaining_by_rev))
+
+    oid_to_spec: dict[str, str] = {}
+    unique_specs: list[str] = []
+    queries: dict[str, str] = {}
+    unresolved_seen: set[str] = set()
+    # Visit head_files first so shared blobs use head:path as their representative spec.
+    for files in (head_files, base_files):
+        for path in sorted(files):
+            spec = f"{files[path]}:{path}"
+            if spec in known_oids:
+                oid = known_oids[spec]
+                if oid is None:
+                    continue
+                if oid not in oid_to_spec:
+                    oid_to_spec[oid] = spec
+                    unique_specs.append(spec)
+                    queries[spec] = oid
+            elif spec not in unresolved_seen:
+                unresolved_seen.add(spec)
+                unique_specs.append(spec)
+
+    fetched_oids: dict[str, str] = {}
+    try:
+        blobs = _cat_file_resolved(repo, unique_specs, queries, ids=fetched_oids)
+    except git_batch.GitError as error:
+        raise CannotDecide(f"prepush-gate: {error}")
+
+    def lookup(spec: str) -> tuple[bytes | None, str | None]:
+        if spec in known_oids:
+            oid = known_oids[spec]
+            if oid is None:
+                return None, None
+            rep = oid_to_spec[oid]
+            blob = blobs[rep]
+            return (blob, fetched_oids.get(rep, oid)) if blob is not None else (None, None)
+        blob = blobs[spec]
+        return (blob, fetched_oids.get(spec)) if blob is not None else (None, None)
+
+    head_dest = work / "head"
+    base_dest = work / "base"
+    head_items: list[tuple[str, bytes, str, str | None]] = []
+    head_meta: dict[str, tuple[str | None, str]] = {}
+    head_present_oids: dict[str, str] = {}
+    for path in sorted(head_files):
+        blob, oid = lookup(f"{head_files[path]}:{path}")
+        if blob is None:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        head_items.append((path, blob, mode, oid))
+        head_meta[path] = (oid, mode)
+        if oid is not None:
+            head_present_oids[path] = oid
+
+    base_items: list[tuple[str, bytes, str, str | None]] = []
+    base_present_oids: dict[str, str] = {}
+    for path in sorted(base_files):
+        blob, oid = lookup(f"{base_files[path]}:{path}")
+        if blob is None:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        base_items.append((path, blob, mode, oid))
+        if oid is not None:
+            base_present_oids[path] = oid
+
+    def mkdir_parents(root: Path, items: list[tuple[str, bytes, str, str | None]]) -> None:
+        root.mkdir(parents=True, exist_ok=True)
+        for parent in sorted({os.path.dirname(p) for p, _, _, _ in items}):
+            if parent:
+                (root / parent).mkdir(parents=True, exist_ok=True)
+
+    def write_chunk(root: Path, chunk: list[tuple[str, bytes, str, str | None]]) -> None:
+        for path, blob, mode, _ in chunk:
+            target = root / path
+            target.write_bytes(blob)
+            if mode == "100755":
+                target.chmod(0o755)
+
+    mkdir_parents(head_dest, head_items)
+    workers = min(8, max(1, (os.cpu_count() or 2)))
+    if len(head_items) >= 256 and workers > 1:
+        step = (len(head_items) + workers - 1) // workers
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda c: write_chunk(head_dest, c),
+                          [head_items[i:i + step] for i in range(0, len(head_items), step)]))
+    else:
+        write_chunk(head_dest, head_items)
+
+    # Prefer APFS CoW directory clone on macOS (one syscall, independent CoW inodes), then patch only
+    # the base-vs-head delta; elsewhere hardlink identical (path, oid, mode) files with copy fallback.
+    if _clone_tree(head_dest, base_dest):
+        base_paths = {path for path, _, _, _ in base_items}
+        for path in head_meta:
+            if path not in base_paths:
+                (base_dest / path).unlink(missing_ok=True)
+        delta = [item for item in base_items
+                 if head_meta.get(item[0]) != (item[3], item[2]) or item[3] is None]
+        if delta:
+            mkdir_parents(base_dest, delta)
+            for path, blob, mode, _ in delta:
+                target = base_dest / path
+                target.unlink(missing_ok=True)
+                target.write_bytes(blob)
+                if mode == "100755":
+                    target.chmod(0o755)
+    else:
+        mkdir_parents(base_dest, base_items)
+
+        def materialize_base_chunk(chunk: list[tuple[str, bytes, str, str | None]]) -> None:
+            for path, blob, mode, oid in chunk:
+                target = base_dest / path
+                # Never hardlink under SCRIPTS when trusted_scripts is set: copytree + baseline rewrites
+                # mutate dest/SCRIPTS in place, and a shared inode would leak head mutations into base.
+                can_link = not (trusted_scripts is not None and (path == SCRIPTS or path.startswith(scripts_prefix)))
+                if can_link and oid is not None and head_meta.get(path) == (oid, mode):
+                    try:
+                        os.link(head_dest / path, target)
+                        continue
+                    except OSError:
+                        pass
+                target.write_bytes(blob)
+                if mode == "100755":
+                    target.chmod(0o755)
+
+        if len(base_items) >= 256 and workers > 1:
+            step = (len(base_items) + workers - 1) // workers
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(materialize_base_chunk,
+                              [base_items[i:i + step] for i in range(0, len(base_items), step)]))
+        else:
+            materialize_base_chunk(base_items)
+
+    for dest in (base_dest, head_dest):
+        (dest / PKG / "Sources").mkdir(parents=True, exist_ok=True)
+        (dest / PKG / "Tests").mkdir(parents=True, exist_ok=True)
+
+    env: dict[str, str] = {}
+    object_format = ""
+    objects = Path()
+    if index:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        raw_format, raw_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
+        object_format = raw_format.decode()
+        objects = (repo / os.fsdecode(raw_dir.rstrip(b"\n"))).resolve()
+
+    def finish(side: str, dest: Path, rev: str, present_oids: dict[str, str]) -> list[str]:
+        if index:
+            _index_tree(dest, present_oids, env, object_format, objects)
         notes: list[str] = []
         if trusted_scripts:
             shutil.copytree(trusted_scripts, dest / SCRIPTS, dirs_exist_ok=True)
@@ -1219,13 +1542,13 @@ def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path
                 if carried:
                     notes.append("prepush-gate: Crash safety reads these hits as moved with their files, not new:\n  "
                                  + "\n  ".join(carried))
-        return dest, notes
+        return notes
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        f_base = pool.submit(materialize, "base", base)
-        f_head = pool.submit(materialize, "head", head)
-        base_dest, base_notes = f_base.result()
-        head_dest, head_notes = f_head.result()
+        f_base = pool.submit(finish, "base", base_dest, base, base_present_oids)
+        f_head = pool.submit(finish, "head", head_dest, head, head_present_oids)
+        base_notes = f_base.result()
+        head_notes = f_head.result()
     for note in base_notes + head_notes:
         log(note)
     return base_dest, head_dest
@@ -3377,6 +3700,61 @@ def actionlint_syntax(actionlint: str, path: str, text: str) -> set[str] | None:
     return found
 
 
+def load_webviews_motion_literals(trusted_scripts: Path | None):
+    """webviews_motion_literals.py: the installed reviewed copy for the hook, else this checkout's."""
+    if trusted_scripts is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        try:
+            import webviews_motion_literals  # noqa: PLC0415
+            return webviews_motion_literals
+        except ImportError:
+            return None
+    script = trusted_scripts / WEBVIEWS_MOTION_LITERALS_FILE
+    if not script.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("cmux_next_trusted_webviews_motion_literals", script)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def webviews_motion_literal_problems(repo: Path, base: str, head: str,
+                                     trusted_scripts: Path | None = None,
+                                     restrict: set[str] | None = None) -> list[Finding]:
+    """`file:line: motion-literal (...) value` for each new hand-typed motion-scale literal BASE..HEAD adds in
+    webviews/src or webviews/test TS/TSX files. Git objects only, <50 ms, zero node_modules dependency."""
+    names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=("webviews/src/", "webviews/test/"))
+    if not names:
+        return []
+    wml = load_webviews_motion_literals(trusted_scripts)
+    if wml is None:
+        return []
+    files = sorted(n for n in names if wml.is_scannable_webviews_script(n) and (restrict is None or n in restrict))
+    if not files:
+        return []
+    scale_blob = blob_at(repo, head, wml.SCALE_JSON_REL) or blob_at(repo, base, wml.SCALE_JSON_REL)
+    scale = wml.load_scale_from_text(scale_blob.decode("utf-8", "replace") if scale_blob else None)
+    found: list[Finding] = []
+    for path in files:
+        head_blob = blob_at(repo, head, path)
+        if head_blob is None:
+            continue
+        base_blob = blob_at(repo, base, path)
+        hits = wml.diff_script_motion_literals(
+            path,
+            head_blob.decode("utf-8", "replace"),
+            base_blob.decode("utf-8", "replace") if base_blob is not None else None,
+            scale,
+        )
+        found.extend(Finding(hit.format(), "\t".join(hit.key())) for hit in hits)
+    return found
+
+
 def cargo_manifest_problems(repo: Path, base: str, head: str, restrict: set[str] | None = None) -> list[str]:
     """`file: problem` for each Cargo.toml BASE..HEAD changes that HEAD leaves unparsable as TOML.
 
@@ -4096,6 +4474,11 @@ def _gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool
         unparsable = cargo_manifest_problems(repo, base, head, restrict)
         if unparsable:
             reserved.append((CARGO_MANIFEST_CHECK, unparsable))
+    # Every run, CI's too: git objects only (<50 ms), catches check:design-tokens motion-literal failures pre-push.
+    if (only is None or "webviews-motion-literals" in only) and want(WEBVIEWS_MOTION_LITERALS_CHECK):
+        motion_literals = webviews_motion_literal_problems(repo, base, head, trusted_scripts, restrict)
+        if motion_literals:
+            reserved.append((WEBVIEWS_MOTION_LITERALS_CHECK, motion_literals))
     # Every run, CI's too: git objects only, under a second, and only when the range adds a file.
     if (only is None or "generated-files" in only) and want(GENERATED_CHECK):
         generated = new_generated_files(repo, base, head, trusted_scripts)
@@ -5115,7 +5498,8 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
                                        "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
-                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings")
+                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings,"
+                                       "webviews-motion-literals")
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--defer-ci-layers", action="store_true",
                         help="the hook on a loaded host: leave the checks the PR's fast-gates job runs (scanners, "
@@ -5336,6 +5720,8 @@ def _main(argv: list[str] | None = None) -> int:
         print(WORKFLOW_HINT)
     if any(name == CARGO_MANIFEST_CHECK for name, _ in found_any):
         print(CARGO_MANIFEST_HINT)
+    if any(name == WEBVIEWS_MOTION_LITERALS_CHECK for name, _ in found_any):
+        print(WEBVIEWS_MOTION_LITERALS_HINT)
     if any(name == REDEFINITION_CHECK for name, _ in found_any):
         print(REDEFINITION_HINT)
     print(HOW_TO_FIX)

@@ -71,6 +71,10 @@ def _strip_comments(text: str) -> str:
 
 
 def _strip_line_comment(line: str) -> str:
+    if "//" not in line:
+        return line
+    if '"' not in line:
+        return line[: line.index("//")]
     in_string = False
     index = 0
     while index < len(line):
@@ -370,17 +374,30 @@ def read_ops(paths: list[Path]) -> dict[str, Op]:
 _FN = r"pub\s+fn\s+{name}\s*(?:<[^>]*>)?\(\s*(?:\w+\s*:\s*([^,)]+?)\s*,?\s*)?\)\s*->\s*([^{{]+?)\s*(?:where\b|\{{)"
 
 
-def read_function(src: Path, module: str, name: str) -> tuple[str | None, str, str]:
-    """(the one argument's Rust type or None, the return type, the file's module) of `pub fn NAME` in the crate."""
-    found: list[tuple[str | None, str, str]] = []
-    pattern = re.compile(_FN.format(name=re.escape(name)), re.S)
+def stripped_crate_files(src: Path) -> list[tuple[str, str]]:
+    """Pre-read and comment-strip every non-test `.rs` file under `src`: `[(module, stripped_text), ...]`."""
+    out: list[tuple[str, str]] = []
     for path in sorted(src.rglob("*.rs")):
         if path.name.endswith("_tests.rs"):
             continue
-        text = _strip_comments(path.read_text(encoding="utf-8"))
+        out.append((module_of(path, src), _strip_comments(path.read_text(encoding="utf-8"))))
+    return out
+
+
+def read_function(
+    src: Path,
+    module: str,
+    name: str,
+    stripped_files: list[tuple[str, str]] | None = None,
+) -> tuple[str | None, str, str]:
+    """(the one argument's Rust type or None, the return type, the file's module) of `pub fn NAME` in the crate."""
+    found: list[tuple[str | None, str, str]] = []
+    pattern = re.compile(_FN.format(name=re.escape(name)), re.S)
+    files = stripped_crate_files(src) if stripped_files is None else stripped_files
+    for file_module, text in files:
         for match in pattern.finditer(text):
             argument = _normalize_type(match.group(1)) if match.group(1) else None
-            found.append((argument, _normalize_type(match.group(2)), module_of(path, src)))
+            found.append((argument, _normalize_type(match.group(2)), file_module))
     wanted = module.replace("::", "_")
     # A dispatch module can be an import's last segment (`tabs::{self, panes}`): `panes` is the `tabs_panes` file.
     own = [entry for entry in found if entry[2] == wanted or entry[2].endswith(f"_{wanted}")]
