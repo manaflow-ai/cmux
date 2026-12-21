@@ -180,6 +180,12 @@ impl Rpc {
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Value {
+        let v = self.reply(method, params).await;
+        assert!(v.get("error").is_none(), "{method} failed: {v}");
+        v["result"].clone()
+    }
+
+    async fn reply(&mut self, method: &str, params: Value) -> Value {
         let id = self.send(method, params).await;
         loop {
             let line = tokio::time::timeout(Duration::from_secs(30), self.lines.next_line())
@@ -189,8 +195,7 @@ impl Rpc {
                 .expect("daemon closed the socket");
             let v: Value = serde_json::from_str(&line).unwrap();
             if v.get("id") == Some(&json!(id)) {
-                assert!(v.get("error").is_none(), "{method} failed: {v}");
-                return v["result"].clone();
+                return v;
             }
         }
     }
@@ -241,23 +246,52 @@ fn fake_agy() -> &'static str {
 }
 
 fn agy_daemon(tag: &str) -> Daemon {
+    steering_daemon(tag, "1")
+}
+
+fn agy_daemon_with_env(tag: &str, extra_env: &[(&str, &str)]) -> Daemon {
+    configured_daemon_with_env(tag, "1", false, extra_env)
+}
+
+fn steering_daemon(tag: &str, mode: &str) -> Daemon {
+    configured_daemon(tag, mode, false)
+}
+
+fn configured_daemon(tag: &str, mode: &str, reachable: bool) -> Daemon {
+    configured_daemon_with_env(tag, mode, reachable, &[])
+}
+
+fn configured_daemon_with_env(
+    tag: &str,
+    mode: &str,
+    reachable: bool,
+    extra_env: &[(&str, &str)],
+) -> Daemon {
     let mut daemon = Daemon::with_env(tag, "approve-all", &[]);
     daemon.sigterm();
     let record = daemon.home.join("agy-record");
-    let logs = daemon.home.join("agy-logs");
-    let argv = vec![
+    let logs = daemon.home.join(".gemini/antigravity-cli/log");
+    let mut argv = vec![
         "/usr/bin/env".to_owned(),
         format!("FAKE_AGY_RECORD={}", record.display()),
         format!("FAKE_AGY_LOGS={}", logs.display()),
-        "FAKE_AGY_NO_LOG=1".to_owned(),
-        "FAKE_AGY_STEER=1".to_owned(),
-        "python3".to_owned(),
-        fake_agy().to_owned(),
+        format!("FAKE_AGY_NO_LOG={}", if reachable { 0 } else { 1 }),
+        format!("FAKE_AGY_FAIL_SECOND_MAIN_ONLY={}", u8::from(reachable)),
+        format!("FAKE_AGY_STEER={mode}"),
     ];
+    for (k, v) in extra_env {
+        argv.push(format!("{k}={v}"));
+    }
+    argv.push("python3".to_owned());
+    argv.push(fake_agy().to_owned());
+    let mut profile = json!({"argv":argv});
+    if reachable {
+        profile["env"] = json!({"HOME":daemon.home});
+    }
     std::fs::write(
         daemon.home.join("config.json"),
         json!({
-            "harnesses": {"fakeagy": {"argv": argv}},
+            "harnesses": {"fakeagy": profile},
             "defaultHarness": "fakeagy",
             "permissionPolicy": "approve-all"
         })
@@ -307,7 +341,7 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
     let mut base = daemon.rpc().await;
     base.send(
         "session/prompt",
-        json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}],"_meta":{"acpmux":{"promptId":"p-opening"}}}),
     )
     .await;
     daemon.wait_event(&session, "base prompt working", |e| work_tool(e, "work-1"));
@@ -347,8 +381,30 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
         "adoption ended the Antigravity turn early while steer-one was still in flight: {early_ends:#?}"
     );
 
+    // The restored opening turn is visible, but the host is already
+    // working on steer-one. A delayed Stop for "go" must not touch it.
+    let mut control = daemon.rpc().await;
+    let stop = control
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":"p-opening"}}}),
+        )
+        .await;
+    assert_eq!(stop["error"]["code"], -32030, "{stop}");
+    assert!(
+        !daemon
+            .events(&session)
+            .iter()
+            .any(|e| e["kind"] == "prompt_stop_requested" || e["kind"] == "stopping")
+    );
+
     // Wait for steer-one's work tool so the turn is in its steerable tool phase before steer-two.
     daemon.wait_event(&session, "steer-one working", |e| work_tool(e, "work-2"));
+    let stale=control.reply("session/prompt",json!({
+          "sessionId":session,"prompt":[{"type":"text","text":"do not deliver me"}],
+          "_meta":{"acpmux":{"steer":true,"steerOnly":true,"promptId":"stale","ifRunningPromptId":"p-opening"}}
+    })).await;
+    assert_eq!(stale["error"]["data"]["reason"], "steer.unavailable", "{stale}");
     // Send a finishing steer: fake_agy resolves steer-one and streams the final reply on steer-two.
     let mut steer2 = daemon.rpc().await;
     steer2
@@ -556,4 +612,210 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
         vec!["p-steer-to-1", "p-steer-to-2"],
         "graceful takeover must preserve adopted steer promptId and emit steer_read once per handoff"
     );
+}
+
+/// Default mid-stream steer (`_meta.acpmux.steer: true`, no `sendNow`) over daemon RPC must steer
+/// immediately into `agy acp` (no `queued` event) while keeping the in-flight streaming sentence in
+/// one unbroken `reply_segment` and deferring `steer_read` until `cuts_reply`.
+#[tokio::test]
+async fn antigravity_default_mid_stream_steer_steers_and_keeps_reply_unbroken() {
+    let daemon = agy_daemon_with_env(
+        "agy-midstream-steer",
+        &[("FAKE_AGY_STREAM_MODE", "midstream_handoff")],
+    );
+    let session = new_session(&daemon).await;
+
+    let mut base = daemon.rpc().await;
+    base.send(
+        "session/prompt",
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
+    )
+    .await;
+    daemon.wait_event(&session, "first streaming chunk", |e| {
+        e["kind"] == "agent_message_chunk"
+            && e["msg"]
+                .pointer("/params/update/content/text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("0 µs guest CPU over"))
+    });
+
+    let mut steer = daemon.rpc().await;
+    steer
+        .send(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{"type": "text", "text": "Annotation 1"}],
+                "_meta": {"acpmux": {"steer": true, "promptId": "p-midstream-steer"}}
+            }),
+        )
+        .await;
+    let ended = wait_turn_result(&daemon, &session);
+    assert_eq!(ended.len(), 1, "expected a single turn_result: {ended:#?}");
+    assert_eq!(ended[0]["msg"]["status"], "completed", "{:#?}", ended[0]);
+
+    let queued = kind_events(&daemon, &session, "queued");
+    assert!(queued.is_empty(), "default mid-stream steer must not queue: {queued:#?}");
+
+    let events = daemon.events(&session);
+    let chunks: Vec<(u64, String)> = events
+        .iter()
+        .filter(|e| e["dir"] == "in" && e["kind"] == "agent_message_chunk")
+        .map(|e| {
+            let seq = e["seq"].as_u64().unwrap();
+            let seg = e["msg"]
+                .pointer("/params/_meta/acpmux/segment")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            (seq, seg)
+        })
+        .collect();
+    let steer_reads: Vec<(u64, String)> = kind_events(&daemon, &session, "steer_read")
+        .into_iter()
+        .map(|e| {
+            (e["seq"].as_u64().unwrap(), e["msg"]["promptId"].as_str().unwrap_or("").to_owned())
+        })
+        .collect();
+    assert_eq!(chunks.len(), 3, "expected 2 pre-cut chunks + 1 post-cut chunk: {chunks:#?}");
+    assert_eq!(
+        chunks[0].1, chunks[1].1,
+        "in-flight sentence tail must keep the same reply_segment: {chunks:#?}"
+    );
+    assert_ne!(chunks[1].1, chunks[2].1, "post-cut steer reply must start a fresh reply_segment");
+    assert_eq!(steer_reads.len(), 1, "expected one deferred steer_read: {steer_reads:#?}");
+    assert_eq!(steer_reads[0].1, "p-midstream-steer");
+    assert!(
+        chunks[1].0 < steer_reads[0].0 && steer_reads[0].0 < chunks[2].0,
+        "deferred steer_read must land after sentence tail and before steer reply: {chunks:#?} {steer_reads:#?}"
+    );
+}
+
+#[tokio::test]
+async fn guarded_yield_reaches_the_latest_antigravity_prompt() {
+    yield_after_handoff(false).await;
+}
+
+#[tokio::test]
+async fn guarded_yield_reaches_the_latest_antigravity_prompt_on_adoption() {
+    yield_after_handoff(true).await;
+}
+
+async fn yield_after_handoff(restart: bool) {
+    // A tool in flight is deliberately not a safe yield point. Model
+    // streaming text and an explicit steer while that reply is open.
+    let mut daemon = steering_daemon(if restart { "agy-yield-re" } else { "agy-yield" }, "text");
+    let working = |e: &Value| {
+        e["kind"] == "agent_message_chunk"
+            && e["msg"].pointer("/params/update/content/text").and_then(Value::as_str)
+                == Some("working")
+    };
+    let session = new_session(&daemon).await;
+    let mut base = daemon.rpc().await;
+    base.send(
+        "session/prompt",
+        json!({"sessionId":session,"prompt":[{"type":"text","text":"go"}]}),
+    )
+    .await;
+    daemon.wait_event(&session, "initial reply", working);
+    let mut steer = daemon.rpc().await;
+    steer
+        .send(
+            "session/prompt",
+            json!({"sessionId":session,"prompt":[{"type":"text","text":"new direction"}],
+        "_meta":{"acpmux":{"steer":true,"steerOnly":true,"promptId":"p-yield"}}}),
+        )
+        .await;
+    let early = daemon.wait_event(&session, "initial response", |e| {
+        e["dir"] == "in"
+            && e["kind"] == "response"
+            && e["msg"].pointer("/result/stopReason").and_then(Value::as_str) == Some("end_turn")
+    });
+    daemon.wait_event(&session, "replacement reply", |e| {
+        working(e) && e["seq"].as_u64() > early["seq"].as_u64()
+    });
+    if restart {
+        daemon.sigkill();
+        drop((base, steer));
+        daemon.start();
+        daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
+        until_turn_restored(&daemon, &session).await;
+    }
+    let mut agent = daemon.rpc().await;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let info = agent.call("_acpmux/info", json!({"sessionId":session})).await;
+        let reply = agent
+            .reply(
+                "session/cancel",
+                json!({"sessionId":session,
+            "_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}}),
+            )
+            .await;
+        if reply.get("error").is_none() {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(Instant::now() < deadline, "latest text could not yield: {reply}");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let results = wait_turn_result(&daemon, &session);
+    assert_eq!(results.len(), 1, "{results:?}");
+    let ends = kind_events(&daemon, &session, "turn_end");
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(ends[0].to_string().contains("cancelled"), "{ends:?}");
+}
+
+#[tokio::test]
+async fn a_recovered_stop_never_cascades_on_antigravity_after_crash() {
+    stop_across_crash(true).await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_never_cascades_when_main_only_is_unavailable() {
+    stop_across_crash(false).await;
+}
+
+async fn stop_across_crash(reachable: bool) {
+    let mut daemon =
+        configured_daemon(if reachable { "agy-main-crash" } else { "agy-no-main" }, "1", reachable);
+    let session = new_session(&daemon).await;
+    let mut base = daemon.rpc().await;
+    base.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"run"}],"_meta":{"acpmux":{"promptId":"p-exact"}}})).await;
+    daemon.wait_event(&session, "working", |e| work_tool(e, "work-1"));
+    let mut client = daemon.rpc().await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let reply = client
+            .reply(
+                "session/cancel",
+                json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":"p-exact"}}}),
+            )
+            .await;
+        if reply["result"]["accepted"] == true {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    daemon.sigkill();
+    drop((base, client));
+    daemon.start();
+    daemon.wait_event(&session, "adoption", |e| e["kind"] == "host_adopted");
+    until_turn_restored(&daemon, &session).await;
+    let mut control = daemon.rpc().await;
+    control.call("session/cancel", json!({"sessionId":session})).await;
+    let results = wait_turn_result(&daemon, &session);
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(results[0].to_string().contains("cancelled"), "{results:?}");
+    let record = daemon.home.join("agy-record");
+    let writes =
+        if record.exists() { std::fs::read_to_string(record).unwrap() } else { String::new() };
+    assert_eq!(writes.lines().count(), usize::from(reachable), "{writes}");
+    assert!(writes.lines().all(|line| line.starts_with("main_only ")), "{writes}");
+    assert!(
+        !daemon.events(&session).iter().any(|e| e["dir"] == "out" && e["kind"] == "session/cancel")
+    );
+    control.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
