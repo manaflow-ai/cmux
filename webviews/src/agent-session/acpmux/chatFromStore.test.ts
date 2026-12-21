@@ -9,7 +9,6 @@ import { afterAll, beforeAll, expect, test, beforeEach } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { hasStreamingReply } from "./followUpMode";
 import type { AcpmuxRow } from "./model";
 import { HOLD_KINDS } from "./rows/holdKinds";
 import { resetChatRowsReceiver, listenForChatRows } from "./rows/receiver";
@@ -870,7 +869,6 @@ test("step-boundary usage_update on a hold clears streaming on open store rows a
       }),
     ]);
     await settle(() => rows.some((row) => row.id === "row-2"));
-    expect(hasStreamingReply(rows)).toBe(true);
     expect(rows.find((row) => row.id === "row-2")?.streaming).toBe(true);
 
     // Antigravity turnUsage clears streaming on the open store assistant row.
@@ -887,7 +885,6 @@ test("step-boundary usage_update on a hold clears streaming on open store rows a
       1797725002000,
     );
     await settle(() => rows.find((row) => row.id === "row-2")?.streaming === false);
-    expect(hasStreamingReply(rows)).toBe(false);
 
     // Unchanged renders keep referential identity on the settled row.
     const settledRow = rows.find((row) => row.id === "row-2");
@@ -904,7 +901,6 @@ test("step-boundary usage_update on a hold clears streaming on open store rows a
       }),
     ]);
     await settle(() => rows.find((row) => row.id === "row-2")?.streaming === true);
-    expect(hasStreamingReply(rows)).toBe(true);
     expect(rows.find((row) => row.id === "row-2")?.text).toBe("Launching Wave 60B. Wave 60B reported back.");
 
     // Call-scoped usage_update (_meta.acpmux.call) also clears streaming.
@@ -921,7 +917,6 @@ test("step-boundary usage_update on a hold clears streaming on open store rows a
       1797725004000,
     );
     await settle(() => rows.find((row) => row.id === "row-2")?.streaming === false);
-    expect(hasStreamingReply(rows)).toBe(false);
   } finally {
     client.close?.();
     resetChatRowsReceiver();
@@ -1023,7 +1018,6 @@ test("step-boundary usage_update arriving on hold before the first store window 
     ]);
     await settle(() => rows.some((row) => row.id === "row-2"));
     expect(rows.find((row) => row.id === "row-2")?.streaming).toBe(false);
-    expect(hasStreamingReply(rows)).toBe(false);
 
     // Late chunk still resumes streaming: true.
     feed([
@@ -1035,7 +1029,6 @@ test("step-boundary usage_update arriving on hold before the first store window 
       }),
     ]);
     await settle(() => rows.find((row) => row.id === "row-2")?.streaming === true);
-    expect(hasStreamingReply(rows)).toBe(true);
   } finally {
     client.close?.();
     resetChatRowsReceiver();

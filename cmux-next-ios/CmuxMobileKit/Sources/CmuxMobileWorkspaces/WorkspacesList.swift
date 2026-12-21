@@ -276,12 +276,14 @@ public struct WorkspacesList: View {
             // Browse Folders…: the first-use alert and the folder browser (their own modifier, which
             // reads only `creator.folders`).
             .modifier(MacFolderPrompts(folders: creator.folders,
-                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
+                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder },
+                                       choose: { path, macID in creator.taskDraft.chooseFolder(path, on: macID) }) { path, macID, agent in
                 create(agent ? .agent("") : .terminal, directory: path, on: macID)
             })
             .navigationTitle(MobileNavigationText.workspaces)
             .background { WorkspacesToolbarHost(host: self) }
-            // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
+            // New Workspace and new task: the compose button and the inline composer beside it above
+            // the tab bar (one line, the button's height), and the room the rows leave under them.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
             .overlay { WorkspaceComposeHost(host: self) }
             // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
@@ -1557,6 +1559,11 @@ public struct WorkspacesList: View {
             create(start, directory: directory, on: target?.id)
         }
         .equatable()
+    }
+
+    /// New task, inline (`InlineTaskComposer`): the composer bar beside the compose button.
+    func inlineComposer(composeOpen: Bool, expanded: Binding<Bool>) -> some View {
+        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded)
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).

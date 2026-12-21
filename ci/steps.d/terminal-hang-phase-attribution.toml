@@ -1,0 +1,48 @@
+# Terminal hang diagnostics phase attribution and Sentry telemetry privacy suites on macOS.
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/terminal-hang-diagnostics.yml
+# (alongside terminal-hang-release-gate in ci/steps.toml) so the step-table mac job runs it directly.
+[step.terminal-hang-phase-attribution]
+job = "mac"
+pr_scope = false
+timeout = 900
+title = "Terminal hang diagnostics (phase attribution)"
+about = "swift test for CMUXMobileCore TerminalWorkIntervalTests and CmuxSentryTelemetry attribution/privacy suites against package and shipping SDK pins"
+inputs = [
+  "ci/steps.d/terminal-hang-phase-attribution.toml",
+  "Packages/Shared/CMUXMobileCore/**",
+  "Packages/Shared/CmuxSentryTelemetry/**",
+  "cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+  "scripts/select-ci-xcode.sh",
+  "scripts/ci/xcode-pins.txt",
+  ".xcode-version",
+  "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
+  ".github/workflows/terminal-hang-diagnostics.yml",
+]
+run = '''
+set -euo pipefail
+env_file="$(mktemp)"
+resolved_orig="$(mktemp)"
+cp Packages/Shared/CmuxSentryTelemetry/Package.resolved "$resolved_orig"
+cleanup() {
+  cp "$resolved_orig" Packages/Shared/CmuxSentryTelemetry/Package.resolved 2>/dev/null || true
+  rm -f "$env_file" "$resolved_orig"
+}
+trap cleanup EXIT
+GITHUB_ENV="$env_file" ./scripts/select-ci-xcode.sh
+# shellcheck disable=SC1090
+set -a && source "$env_file" && set +a
+swift test --package-path Packages/Shared/CMUXMobileCore --filter TerminalWorkIntervalTests
+python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/Shared/CmuxSentryTelemetry || true
+swift test --package-path Packages/Shared/CmuxSentryTelemetry --force-resolved-versions --filter 'TerminalWorkSentryContextTests|SentryEventScrubberTests|SeededSecretTests|TransportSentryReporterTests'
+python3 - <<'PY'
+import json
+from pathlib import Path
+app = json.loads(Path("cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved").read_text())
+path = Path("Packages/Shared/CmuxSentryTelemetry/Package.resolved")
+package = json.loads(path.read_text())
+package["pins"] = [next(pin for pin in app["pins"] if pin["identity"] == "sentry-cocoa")]
+path.write_text(json.dumps(package, indent=2) + "\n")
+PY
+python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/Shared/CmuxSentryTelemetry || true
+swift test --package-path Packages/Shared/CmuxSentryTelemetry --force-resolved-versions --filter 'TerminalWorkSentryContextTests|SentryEventScrubberTests|SeededSecretTests|TransportSentryReporterTests'
+'''

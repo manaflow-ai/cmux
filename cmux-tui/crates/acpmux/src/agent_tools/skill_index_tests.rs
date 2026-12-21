@@ -30,12 +30,9 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-computer-use",
             "cmux-customization",
             "cmux-iphone-use",
-            "cmux-live",
-            "cmux-ui-preview",
             "cmux-native-pane",
             "cmux-rich-output",
             "agents",
-            "cmux-quota",
             "cmux-sudo"
         ]
     );
@@ -51,12 +48,9 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-browser",
             "cmux-customization",
             "cmux-iphone-use",
-            "cmux-live",
-            "cmux-ui-preview",
             "cmux-native-pane",
             "cmux-rich-output",
-            "agents",
-            "cmux-quota"
+            "agents"
         ],
         "no computer use or secrets server, no cmux-computer-use or cmux-sudo"
     );

@@ -3,6 +3,54 @@
 use super::*;
 
 impl Hub {
+    /// A timed-out first replay may have left a hidden input without a
+    /// receipt. Publish uncertainty only after the full drain. Re-read
+    /// the durable result before allowing the old host to be retired.
+    pub(in crate::hub::hosts) async fn check_drained_replay(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        incarnation: String,
+    ) -> bool {
+        let first = incarnation.clone();
+        let Ok(work) = self
+            .read_whole_log(session, move |hub, s| {
+                hub.catch_up(s);
+                hub.fold_open_work(s, &first, Fold::Resume { settled: None }).0
+            })
+            .await
+        else {
+            return false;
+        };
+        if work.receipts_unproven {
+            return false;
+        }
+        // A second read may discover a request and its refusal that had
+        // no receiver in the first replay. Settle the exact input once
+        // and check the durable state again before retiring this host.
+        let mut attempted = work.settle_private_steers(self, session);
+        for super::super::open_work::LateSteer(_, prompt, logged, native) in
+            work.late_steers.values()
+        {
+            if let Some(answer) = logged
+                && let Some(&(seq, _)) = work.private_steers.get(prompt)
+            {
+                self.recovered_answer(session, Some(prompt), answer, !*native, Some(seq));
+                attempted = true;
+            }
+        }
+        if !attempted {
+            return work.can_end_replayed_host();
+        }
+        self.read_whole_log(session, move |hub, s| {
+            hub.catch_up(s);
+            hub.fold_open_work(s, &incarnation, Fold::Resume { settled: None })
+                .0
+                .can_end_replayed_host()
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     pub(in crate::hub::hosts) fn recovery_work(
         &self,
         session: &Session,

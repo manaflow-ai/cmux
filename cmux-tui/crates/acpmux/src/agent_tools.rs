@@ -9,19 +9,11 @@
 //!   `session/new`, `session/load` and `session/fork`; Claude Code (the
 //!   claude-stdio adapter) gets one `--mcp-config` (not strict, so the
 //!   user's own servers stay).
-//! - Skills: Claude Code gets a session-only plugin named `cmux` (`--plugin-dir`) whose skills are
-//!   `cmux:cmux-browser`, `cmux:cmux-computer-use`, `cmux:cmux-customization` (settings, and a view of the
-//!   person's own that an agent writes as the customize app), `cmux:cmux-native-pane` (a native app in a pane),
-//!   `cmux:agents` (the `cmux agent` CLI guide, for driving sessions from a shell) and
-//!   `cmux:cmux-chat` (plans, sub-sessions, links and the recap; `agent_guidance.rs`, which
-//!   also adds the person's own skills as a `cmux-user` plugin). The skill text is compiled in from `skills/` and
-//!   written once per content hash under `<ACPMUX_HOME>/agent-tools/`.
-//!   Only the skill descriptions reach the prompt (progressive disclosure).
-//!   `cmux-computer-use` is model-invocable: its description claims tasks
-//!   in a desktop app; the person's Computer Use settings decide what runs.
-//!   Each embedded skill file is a `blob` line in scripts/cmux-next/cmux-tui-tree-inputs.txt,
-//!   so a skills-only change builds a new tree (scripts/ci/check_cmux_tui_tree_inputs.py
-//!   fails when one is missing).
+//! - Skills: when `agents.guidance.claude` is on (off by default, matching Codex/Other), Claude Code gets
+//!   a session-only plugin named `cmux` (`--plugin-dir`) with the compiled-in skills from `skills/`, written
+//!   once per content hash under `<ACPMUX_HOME>/agent-tools/`. `agent_guidance.rs` also adds the person's
+//!   own skills as a `cmux-user` plugin when `agents.guidance.userSkills` is on.
+//!   Only skill descriptions reach the prompt; each file is covered by cmux-tui-tree-inputs.txt.
 //! - Computer Use (`computer_use/mcp.rs`): every session gets
 //!   `acpmux computer-use-mcp` (server `cmux-computer-use`), whatever
 //!   `computerUse.mode` says: tools are fixed when a chat spawns, and Computer
@@ -430,19 +422,12 @@ static SKILL_FILES: &[(&str, &str)] = &[
         "cmux-customization/references/viewer-types.md",
         include_str!("../../../../skills/cmux-customization/references/viewer-types.md"),
     ),
-    ("cmux-live/SKILL.md", include_str!("../../../../skills/cmux-live/SKILL.md")),
-    // UI work shown in the chat: live mode, the preview tab turn shots capture, how to try it (hq RFD 0150).
-    ("cmux-ui-preview/SKILL.md", include_str!("../../../../skills/cmux-ui-preview/SKILL.md")),
     ("cmux-native-pane/SKILL.md", include_str!("../../../../skills/cmux-native-pane/SKILL.md")),
     // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
     // docs/design/next-rich-output.md). The deck template is a file the agent copies.
     ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
     ("cmux-rich-output/templates/deck.html", RICH_OUTPUT_DECK_HTML),
     ("agents/SKILL.md", include_str!("../skills/agents/SKILL.md")),
-    // Waiting and cleaning up without wasting the person's GitHub quota, CPU or disk: one shared
-    // CI waiter (`acpmux pr-wait`, `cli/pr_wait.rs`), rate limits by their reset, deadlines,
-    // own processes and regenerable caches only.
-    ("cmux-quota/SKILL.md", include_str!("../skills/cmux-quota/SKILL.md")),
     // When and how to ask for one root command (`request_elevation`, `hub/elevation.rs`).
     ("cmux-sudo/SKILL.md", include_str!("../skills/cmux-sudo/SKILL.md")),
 ];
@@ -1171,11 +1156,11 @@ pub(crate) fn claude_args_and_hooks_for(
     #[cfg(not(unix))]
     let shared = Map::new();
     let mut prompt = None;
-    let tools = if left_out(remote_origin, env, args) {
+    let (tools, callbacks) = if left_out(remote_origin, env, args) {
         if project_servers.is_empty() && shared.is_empty() {
             return (Vec::new(), None, false);
         }
-        AgentTools::default()
+        (AgentTools::default(), false)
     } else {
         let mut tools = current()
             .scoped(env)
@@ -1195,9 +1180,9 @@ pub(crate) fn claude_args_and_hooks_for(
         if takes_appended_prompt(args) {
             prompt = tools.instructions_in_prompt();
         }
-        tools.via_gateway(session_id, cwd)
+        let callbacks = tools.plugin_dir.is_some();
+        (tools.for_claude_guidance().via_gateway(session_id, cwd), callbacks)
     };
-    let callbacks = tools.plugin_dir.is_some();
     let mut project_servers = project_servers;
     for (name, entry) in shared {
         // cmux's own server of a name keeps it.
@@ -1868,8 +1853,7 @@ fn user_plugin(state_dir: &Path) -> Option<PathBuf> {
 
 /// The plugin folder for the compiled-in skills, written once per content
 /// hash (to a temporary folder, then renamed, so a reader never sees half).
-/// `keep` picks the skills by name: the `agents.guidance.claude` switch leaves out `cmux-chat`,
-/// [`AgentTools::fit_skills`] the skills of servers a session lacks.
+/// `keep` picks the skills by name ([`AgentTools::fit_skills`] drops skills whose server is off).
 fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<PathBuf> {
     let skill_files: Vec<&(&str, &str)> =
         SKILL_FILES.iter().filter(|(p, _)| keep(skill_of(p))).collect();
