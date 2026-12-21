@@ -215,12 +215,18 @@ struct ClassicMigrationTests {
         _ = try await launch(mac, answer: .unanswered) { services in
             services.onboarding.importClassicSettings = { throw CocoaError(.fileReadNoPermission) }
             await #expect(throws: CocoaError.self) { try await Self.relaunch(services) }
+            let interrupted = try mac.readLedger()
+            #expect(interrupted.state == "inProgress")
             let names = Self.read(services).names
             for name in Self.classicNames { #expect(names.filter { $0 == name }.count == 1) }
 
             services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
             let retried = try await Self.relaunch(services)
             #expect(mac.settingsImportCalls == 1 && retried.opened.isEmpty)
+            let completed = try mac.readLedger()
+            #expect(completed.state == "completed")
+            let next = try await Self.relaunch(services)
+            #expect(next.opened.isEmpty && mac.settingsImportCalls == 1)
             #expect(Self.read(services).names.sorted() == names.sorted())
         }
     }

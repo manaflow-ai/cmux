@@ -209,8 +209,11 @@ enum ClassicImportStrings {
         if summary.settingsOnly { return settingsComplete }
         let stayed = (summary.leftCloudVMs ? [cloudVMsStay] : []) + (summary.leftSSH ? [sshStays] : [])
             + (summary.leftSSHScrollback ? [sshScrollbackStays] : []) + (summary.leftTabs ? [tabsStay] : [])
-        let opened = summary.opened > 0 ? [summary.besideOwn ? importedBelow : imported] : summary.alreadyHere > 0 ? [allHere] : stayed.isEmpty ? [nothingSaved] : []
-        return (opened + stayed).joined(separator: " ")
+        if summary.opened > 0 {
+            return ([summary.besideOwn ? importedBelow : imported] + stayed).joined(separator: " ")
+        }
+        if !stayed.isEmpty { return stayed.joined(separator: " ") }
+        return summary.alreadyHere > 0 ? allHere : nothingSaved
     }
 
     @MainActor static func toast(_ message: String, in window: NSWindow?, importAgain: (() -> Void)? = nil) {

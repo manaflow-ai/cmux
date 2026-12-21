@@ -379,6 +379,11 @@ if [[ ${#arch_list[@]} -eq 1 ]]; then
     target_dir="$(fleet_rust_target_dir "acpmux$profile_suffix" "$target" "$source_root/cmux-tui")"
     mkdir -p "$target_dir"
   fi
+  if [[ -f "$source_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$source_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
   echo "==> building acpmux ($source_mode $source_commit, $target)"
   (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
     --locked --release --package "$acpmux_pkg" ${acpmux_bin_args[@]+"${acpmux_bin_args[@]}"} --target "$target" \
@@ -404,6 +409,11 @@ else
     mkdir -p "$target_dir" "$zig_cache"
     slice="$target_dir/$target/release/$acpmux_pkg"
     built_slices+=("$slice")
+    if [[ -f "$source_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+      # shellcheck source=lib/rust-cache-env.sh
+      source "$source_root/scripts/cmux-next/lib/rust-cache-env.sh"
+      cmux_next_rust_cache_env
+    fi
     echo "==> building acpmux ($source_mode $source_commit, $target) [parallel]"
     (
       rc=0

@@ -3,6 +3,8 @@
 # step-table mac job runs it directly when the package or Xcode pins change.
 [step.cmux-vnc]
 job = "mac"
+# reads_diff = false: pure-tree SwiftPM tests of CmuxVNC (CmuxEgress local path dep included in inputs); never reads git diff or HEAD^1.
+reads_diff = false
 pr_scope = false
 timeout = 900
 title = "CmuxVNC Apple integration tests"
@@ -10,6 +12,7 @@ about = "swift test --package-path Packages/Shared/CmuxVNC --filter CmuxVNCInteg
 inputs = [
   "ci/steps.d/cmux-vnc.toml",
   "Packages/Shared/CmuxVNC/**",
+  "Packages/Shared/CmuxEgress/**", # SwiftPM local path dep
   "scripts/select-ci-xcode.sh",
   "scripts/ci/xcode-pins.txt",
   ".xcode-version",
