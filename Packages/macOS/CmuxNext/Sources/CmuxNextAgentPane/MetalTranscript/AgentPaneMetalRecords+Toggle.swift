@@ -5,7 +5,7 @@ import Foundation
 /// The reader opening and closing rows in place (``AgentPaneMetalRecords``): a fold, a tool row, an edit card, a
 /// message's line or an inbox group. A row shown only under another (`parents`) is a stub while any row over it is
 /// closed, so each open or close is a replace of the rows it shows or hides and the reader keeps their place.
-extension AgentPaneMetalRecords {
+nonisolated extension AgentPaneMetalRecords {
     /// `child` shows only while `parent` (and every row over it) is open.
     mutating func nest(_ child: String, under parent: String) {
         guard parents[child] == nil else { return }
