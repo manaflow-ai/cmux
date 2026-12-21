@@ -100,25 +100,22 @@ export function Timeline({
     () => intl.DateTimeFormat(strings.language, { weekday: "long", month: "long", day: "numeric" }),
     [strings.language],
   );
-  const sized = useMemo(
-    () => {
-      // A reverse loop, not findLastIndex: the webviews lib target is below es2023.
-      let latestMessage = -1;
-      for (let index = rows.length - 1; index >= 0; index -= 1) {
-        if (rows[index]!.kind === "message") {
-          latestMessage = index;
-          break;
-        }
+  const sized = useMemo(() => {
+    // A reverse loop, not findLastIndex: the webviews lib target is below es2023.
+    let latestMessage = -1;
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      if (rows[index]!.kind === "message") {
+        latestMessage = index;
+        break;
       }
-      return rows.map((row, index) => ({
-        key: row.key,
-        estimate: estimate(row),
-        unread: row.kind === "message" && row.message.author !== me,
-        latest: index === latestMessage,
-      }));
-    },
-    [rows, me],
-  );
+    }
+    return rows.map((row, index) => ({
+      key: row.key,
+      estimate: estimate(row),
+      unread: row.kind === "message" && row.message.author !== me,
+      latest: index === latestMessage,
+    }));
+  }, [rows, me]);
   // Destructured: `scroller` alone is the ref; the rest are plain render values.
   const { items, total, scroller, measure, onScroll, behind, unreadCount, jumpToLatest } = useTimelineWindow(
     sized,
@@ -150,9 +147,7 @@ export function Timeline({
         onClick={jumpToLatest}
       >
         <HomeIconDown />
-        {unreadCount > 0 && (
-          <span className="hc-jump-latest-count">{unreadCount > 999 ? "999+" : unreadCount}</span>
-        )}
+        {unreadCount > 0 && <span className="hc-jump-latest-count">{unreadCount > 999 ? "999+" : unreadCount}</span>}
       </button>
       <div
         ref={scroller}
