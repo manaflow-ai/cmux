@@ -18,6 +18,7 @@ import { resumedRun } from "./resumeState";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
 import { keptPrefix, noteKeptPrefix, PrefixFlatCache, keptWith } from "../conversation/prefixFlatMap";
 import type { SilentTurn } from "../conversation/silentTurns";
+import { intl } from "../../../ui/intl";
 
 /// One running thing in the tray: a subagent (nested ones moved in under their parent), a
 /// background command, or a chat the agent started.
@@ -68,28 +69,40 @@ export function trayItems(
 ): TrayItem[] {
   const retries = childRetries(sessions);
   // A run a Resume started shows as the row it continues (resumeState.ts), once.
-  const known = new Map(agents.map((agent) => [agent.id, agent]));
-  const live = agents
-    .filter((agent) => !resumedRun(agent, known))
+  const known = new Map<string, Subagent>();
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    known.set(agent.id, agent);
+  }
+  const live: Subagent[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (resumedRun(agent, known)) continue;
     // One acpmux retries is about to run again: it shows with the running ones, turn or not. A
     // sub-session's retry is on its own session row: its line carries it, to read "Retrying (2/4)".
-    .flatMap((agent) => {
-      if (agent.state === "running" && (working || agent.background === true)) return [agent];
-      // Stopped to wait on background work of its own: still live, its report still to come.
-      if (awaitsOwnWork(agent)) return [agent];
-      const retry = retries(agent);
-      return retry ? [agent.retry ? agent : { ...agent, retry }] : [];
-    })
-    .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+    if ((agent.state === "running" && (working || agent.background === true)) || awaitsOwnWork(agent)) {
+      live.push(agent);
+      continue;
+    }
+    const retry = retries(agent);
+    if (retry) live.push(agent.retry ? agent : { ...agent, retry });
+  }
+  if (live.length > 1) {
+    const collator = intl.Collator();
+    live.sort((a, b) => a.startedAt - b.startedAt || collator.compare(a.id, b.id));
+  }
   const items: TrayItem[] = nestAgents(live).map(({ agent, depth }) => ({ kind: "agent", id: agent.id, agent, depth }));
-  const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  for (const command of commands)
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i]!;
     if (command.state === "running" && (working || command.processId !== undefined)) {
-      const owner = command.subagent === undefined ? undefined : byId.get(command.subagent);
+      const owner = command.subagent === undefined ? undefined : known.get(command.subagent);
       items.push({ kind: "command", id: command.id, command, ...(owner ? { owner } : {}) });
     }
-  for (const session of sessions)
+  }
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
     if (session.subsession && liveSession(session)) items.push({ kind: "session", id: session.sessionId, session });
+  }
   return newestFirst(items);
 }
 
@@ -98,20 +111,32 @@ export function trayItems(
 /// in oldest order"). A nested subagent keeps its place under its parent: a parent and its subtree
 /// move as one, by the parent's start. Those with no start time go last, in their list order.
 function newestFirst(items: readonly TrayItem[]): TrayItem[] {
+  if (items.length <= 1) return [...items];
   const groups: { start: number; index: number; items: TrayItem[] }[] = [];
-  for (const item of items) {
-    const last = groups.at(-1);
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const last = groups.length > 0 ? groups[groups.length - 1] : undefined;
     if (last && item.kind === "agent" && item.depth > 0) last.items.push(item);
     else groups.push({ start: itemStart(item) ?? Number.NEGATIVE_INFINITY, index: groups.length, items: [item] });
   }
   groups.sort((a, b) => b.start - a.start || a.index - b.index);
-  return groups.flatMap((group) => group.items);
+  const out: TrayItem[] = [];
+  for (let i = 0; i < groups.length; i += 1) {
+    const groupItems = groups[i]!.items;
+    for (let j = 0; j < groupItems.length; j += 1) out.push(groupItems[j]!);
+  }
+  return out;
 }
 
 /// The retry acpmux waits to run for `agent`, if any: a sub-session's is on its own session row
 /// (retryState.ts ``subagentRetry``), found among the chats this one started.
 function childRetries(sessions: readonly StartedSession[]): (agent: Subagent) => RetryState | undefined {
-  const byId = new Map(sessions.map((session) => [session.sessionId, session]));
+  if (sessions.length === 0) return (agent) => retrying(agent, undefined);
+  const byId = new Map<string, StartedSession>();
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
+    byId.set(session.sessionId, session);
+  }
   return (agent) => retrying(agent, agent.child ? byId.get(agent.child) : undefined);
 }
 
@@ -137,15 +162,25 @@ export const chatHatShows = (view: {
 /// (their end is not known here), those with no creation time last.
 export function finishedTrayItems(agents: readonly Subagent[], sessions: readonly StartedSession[]): TrayItem[] {
   const retries = childRetries(sessions);
-  const known = new Map(agents.map((agent) => [agent.id, agent]));
-  const ended = agents.filter(
-    (agent) => agent.state !== "running" && !awaitsOwnWork(agent) && !retries(agent) && !resumedRun(agent, known),
-  );
+  const known = new Map<string, Subagent>();
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    known.set(agent.id, agent);
+  }
+  const ended: Subagent[] = [];
+  const ids = new Set<string>();
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (agent.state !== "running" && !awaitsOwnWork(agent) && !retries(agent) && !resumedRun(agent, known)) {
+      ended.push(agent);
+      ids.add(agent.id);
+    }
+  }
   // Each subtree's latest end, in one pass over a parent-to-children map (a loop is cut where it
   // meets an agent already on the path).
-  const ids = new Set(ended.map((agent) => agent.id));
   const children = new Map<string, Subagent[]>();
-  for (const agent of ended) {
+  for (let i = 0; i < ended.length; i += 1) {
+    const agent = ended[i]!;
     if (agent.parent === null || !ids.has(agent.parent)) continue;
     const under = children.get(agent.parent);
     if (under) under.push(agent);
@@ -154,32 +189,48 @@ export function finishedTrayItems(agents: readonly Subagent[], sessions: readonl
   const latest = new Map<string, number>();
   const visiting = new Set<string>();
   const subtreeEnd = (agent: Subagent): number => {
-    const known = latest.get(agent.id);
-    if (known !== undefined) return known;
+    const cached = latest.get(agent.id);
+    if (cached !== undefined) return cached;
     let end = agent.endedAt ?? agent.startedAt;
     if (visiting.has(agent.id)) return end;
     visiting.add(agent.id);
-    for (const child of children.get(agent.id) ?? []) end = Math.max(end, subtreeEnd(child));
+    const kids = children.get(agent.id);
+    if (kids) {
+      for (let i = 0; i < kids.length; i += 1) end = Math.max(end, subtreeEnd(kids[i]!));
+    }
     visiting.delete(agent.id);
     latest.set(agent.id, end);
     return end;
   };
-  for (const agent of ended) subtreeEnd(agent);
-  ended.sort((a, b) => latest.get(b.id)! - latest.get(a.id)! || b.startedAt - a.startedAt || a.id.localeCompare(b.id));
+  for (let i = 0; i < ended.length; i += 1) subtreeEnd(ended[i]!);
+  if (ended.length > 1) {
+    const collator = intl.Collator();
+    ended.sort(
+      (a, b) => latest.get(b.id)! - latest.get(a.id)! || b.startedAt - a.startedAt || collator.compare(a.id, b.id),
+    );
+  }
   const items: TrayItem[] = nestAgents(ended).map(({ agent, depth }) => ({
     kind: "agent",
     id: agent.id,
     agent,
     depth,
   }));
-  const chats = sessions
-    .filter((session) => session.subsession && !liveSession(session))
-    .sort((a, b) =>
+  const chats: StartedSession[] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
+    if (session.subsession && !liveSession(session)) chats.push(session);
+  }
+  if (chats.length > 1) {
+    chats.sort((a, b) =>
       a.createdAt === undefined || b.createdAt === undefined
         ? Number(a.createdAt === undefined) - Number(b.createdAt === undefined)
         : b.createdAt - a.createdAt,
     );
-  for (const session of chats) items.push({ kind: "session", id: session.sessionId, session });
+  }
+  for (let i = 0; i < chats.length; i += 1) {
+    const session = chats[i]!;
+    items.push({ kind: "session", id: session.sessionId, session });
+  }
   return items;
 }
 
@@ -546,7 +597,9 @@ export function withSubagentLines(
           let at = index + 1;
           while (at < rows.length && (isSubagentGroup(rows[at]!) || rows[at]!.at <= replyAt)) at += 1;
           const line = replyLine(agent, reply, replyAt, cache, made, inBackground);
-          before.set(at, [...(before.get(at) ?? []), line]);
+          const pending = before.get(at);
+          if (pending) pending.push(line);
+          else before.set(at, [line]);
         }
       }
       // One waiting on background work of its own has not finished: its line waits for its report.
@@ -561,7 +614,9 @@ export function withSubagentLines(
         reported.set(origin, { ...agent, endedAt });
       }
       const line = doneLine(agent, endedAt, cache, made, inBackground);
-      before.set(at, [...(before.get(at) ?? []), line]);
+      const pending = before.get(at);
+      if (pending) pending.push(line);
+      else before.set(at, [line]);
     }
   }
   reportPass.items.forEach((origin, at) => {
@@ -571,18 +626,25 @@ export function withSubagentLines(
       changed.set(index, (row) => [reportLine(row, agent, reports.get(origin) === index, cache, made)]);
     }
   });
-  const marks = [...new Set([...changed.keys(), ...before.keys()])].sort((a, b) => a - b);
+  const marks: number[] = [];
+  for (const key of changed.keys()) marks.push(key);
+  for (const key of before.keys()) if (!changed.has(key)) marks.push(key);
+  marks.sort((a, b) => a - b);
+  let collator: Intl.Collator | undefined;
   // What each mark draws: the done lines that go before it, then its row as drawn (or as it is).
   const drawn = marks.map((mark): readonly AcpmuxRow[] => {
-    const lines =
-      before
-        .get(mark)
-        ?.sort(
-          (a, b) =>
-            a.at - b.at ||
-            (a.kind === SUBAGENT_DONE ? 1 : 0) - (b.kind === SUBAGENT_DONE ? 1 : 0) ||
-            a.id.localeCompare(b.id),
-        ) ?? NO_ROWS;
+    const list = before.get(mark);
+    if (list && list.length > 1) {
+      collator ??= intl.Collator();
+      const cmp = collator;
+      list.sort(
+        (a, b) =>
+          a.at - b.at ||
+          (a.kind === SUBAGENT_DONE ? 1 : 0) - (b.kind === SUBAGENT_DONE ? 1 : 0) ||
+          cmp.compare(a.id, b.id),
+      );
+    }
+    const lines: readonly AcpmuxRow[] = list ?? NO_ROWS;
     if (mark >= rows.length) return lines;
     const draw = changed.get(mark);
     return [...lines, ...(draw ? draw(rows[mark]!) : [rows[mark]!])];

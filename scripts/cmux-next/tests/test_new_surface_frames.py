@@ -11,11 +11,13 @@ import argparse
 import contextlib
 import io
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -61,7 +63,92 @@ def take(pictures, capture="screencapturekit", spans=None, before=2, at_zero=Fal
             "mean_interval_ms": STEP, "strip_intermediate": 0.0, "lead_ms": 120.0, **fields}
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class OneKeyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is OneKeyTests:
+            _ensure_fork_pool()
+
+    @_fork_case("OneKeyTests")
     def test_a_first_frame_that_is_the_last_picture_has_no_change_after_it(self):
         got = nsf.one_key(take([(NEW, ROW_NEW)] * 240), "n", asked_hz=120)
         self.assertEqual(got["invalid"], [])
@@ -71,6 +158,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual(got["pictures"], {"before": "frame-001.png", "last": "frame-242.png", "tab": "frame-003.png",
                                            "content_first": "frame-003.png", "content_final": "frame-003.png", "final": "frame-003.png"})
 
+    @_fork_case("OneKeyTests")
     def test_each_frame_that_changes_after_the_first_content_is_listed_with_its_regions(self):
         # Frame 3: the page, not yet as it stays. Frame 4: the page as it stays, the sidebar still old. Frame 5: all.
         pictures = [(OLD, ROW_OLD)] * 2 + [((0.3, 0.05), ROW_OLD), (NEW, ROW_OLD)] + [(NEW, ROW_NEW)] * 236
@@ -83,6 +171,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual(got["regions"]["content"]["between_frames"], 1)
         self.assertEqual(got["pictures"]["changed_0"], "frame-006.png")
 
+    @_fork_case("OneKeyTests")
     def test_a_content_first_frame_that_is_not_the_last_picture_is_not_final(self):
         # No LATER frame is off the last picture in these two, so `changes_after_content` is 0 in both. The
         # content_first frame itself is off it: the page half drawn in it, or the sidebar still old in it.
@@ -99,11 +188,13 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual((whole["content_first"]["frame"], whole["content_first_is_last_picture"], whole["first_is_final"]),
                          (3, True, True))
 
+    @_fork_case("OneKeyTests")
     def test_a_blank_frame_is_not_the_first_content(self):
         pictures = [dict(content=(0.9, 0.9), outside=ROW_NEW, blank=True)] + [(NEW, ROW_NEW)] * 239
         got = nsf.one_key(take(pictures), "n", asked_hz=120)
         self.assertEqual((got["content_first"]["frame"], got["blank_frames"], got["tab"]["frame"]), (2, 1, 1))
 
+    @_fork_case("OneKeyTests")
     def test_a_second_key_is_counted_from_the_time_at_which_it_was_due(self):
         # The first key's page and row are on the screen at 100 ms; the second key's row comes 3 frames after it.
         half = (0.01, 0.01)  # one new row of two: unlike before, unlike the last picture
@@ -114,6 +205,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual((got["tab"]["frame"], got["tab"]["ms"], got["final"]["frame"]), (3, 25, 3))
         self.assertEqual((got["changes_after_content"], got["after_content"][0]["state"]), (1, {"content": "final", "outside": "between"}))
 
+    @_fork_case("OneKeyTests")
     def test_a_caret_is_named_and_is_no_change(self):
         caret = (0.3, 0.0003)
         pictures = ([(NEW, ROW_NEW)] * 60 + [(caret, ROW_NEW)] * 60) * 2
@@ -121,31 +213,37 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual(got["blinks"], [{"region": "content", "period_ms": 1000, "share": 0.0003, "phases": 4}])
         self.assertEqual((got["first_is_final"], got["changes_after_content"], got["invalid"]), (True, 0, []))
 
+    @_fork_case("OneKeyTests")
     def test_a_small_change_that_stays_is_not_a_caret(self):
         pictures = [((0.3, 0.0003), ROW_NEW)] * 100 + [(NEW, ROW_NEW)] * 140
         got = nsf.one_key(take(pictures), "n", asked_hz=120)
         self.assertEqual(got["blinks"], [])
         self.assertEqual((got["content_first"]["frame"], got["content_final"]["frame"], got["changes_after_content"]), (1, 101, 99))
 
+    @_fork_case("OneKeyTests")
     def test_frames_from_one_window_are_invalid(self):
         got = nsf.one_key(take([(NEW, ROW_NEW)] * 240, capture="window_list"), "n")
         self.assertEqual([reason.split(":")[0] for reason in got["invalid"]], ["capture"])
 
+    @_fork_case("OneKeyTests")
     def test_a_take_that_ends_before_one_second_after_the_first_content_is_invalid(self):
         got = nsf.one_key(take([(OLD, ROW_OLD)] * 150 + [(NEW, ROW_NEW)] * 90), "n", asked_hz=120)
         self.assertEqual(got["content_first"]["frame"], 151)
         self.assertEqual(got["invalid"], ["frames: the take ended before 1 s after content_first (742 ms after it)"])
 
+    @_fork_case("OneKeyTests")
     def test_a_region_that_changes_at_the_end_of_the_take_has_no_final_frame(self):
         got = nsf.one_key(take([(NEW, ROW_NEW)] * 200 + [((0.3, 0.05), ROW_NEW)] * 39 + [(NEW, ROW_NEW)]), "n", asked_hz=120)
         self.assertEqual((got["final"], got["content_final"]), (None, None))
         self.assertEqual(got["invalid"], ["frames: content still changed at the recording's last frame"])
 
+    @_fork_case("OneKeyTests")
     def test_a_take_with_no_content_is_invalid(self):
         got = nsf.one_key(take([(STILL, ROW_NEW)] * 240), "n", asked_hz=120)
         self.assertEqual((got["content_first"], [reason.split(":")[0] for reason in got["invalid"]]), (None, ["content"]))
         self.assertEqual((got["first_is_final"], got["changes_after_content"]), (False, None))
 
+    @_fork_case("OneKeyTests")
     def test_the_tab_of_a_new_tab_is_read_from_the_strip_or_said_to_be_unknown(self):
         steady = [(NEW, STILL)] * 240
         self.assertEqual(nsf.one_key(take(steady), "t")["tab_source"], "derived: the strip changed in one step with the content")
@@ -158,6 +256,7 @@ class OneKeyTests(unittest.TestCase):
         got = nsf.one_key(take(with_strip), "t")
         self.assertEqual((got["tab"]["frame"], got["tab_source"], got["final"]["frame"], got["changes_after_content"]), (3, "the rows' strip numbers", 3, 1))
 
+    @_fork_case("OneKeyTests")
     def test_a_strip_that_the_rows_do_not_carry_and_that_moved_is_a_change_after_the_first_content(self):
         # A build whose rows carry no strip numbers. Its reply counts 24 frames after the key in which the strip is at
         # neither picture, and the page is whole in frame 4. The 3 rows before that frame and that frame itself can be
@@ -172,6 +271,7 @@ class OneKeyTests(unittest.TestCase):
                          ({"strip": "between"}, 20, None))
         self.assertNotIn(None, got["pictures"].values())
 
+    @_fork_case("OneKeyTests")
     def test_a_strip_that_moved_for_no_more_frames_than_came_to_the_first_content_leaves_first_is_final_not_known(self):
         # 2 frames of the strip at neither picture, 3 rows before the first content: each of the 2 can be before it.
         pictures = [(OLD, STILL)] * 3 + [(NEW, STILL)] * 237
@@ -179,6 +279,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual((got.get("whole_window"), got["changes_after_content"], got["first_is_final"], got["final"], got["invalid"]),
                          (False, 0, None, None, []))
 
+    @_fork_case("OneKeyTests")
     def test_the_first_keys_strip_frames_of_a_gap_row_are_not_changes_after_the_second_key(self):
         # No strip numbers, 2 keys 100 ms apart. After the first Cmd-T the strip has 1 new tab: it is at neither picture (no
         # new tab before, 2 at the end) in each frame up to the second key. The reply counts those frames; no judged row is one.
@@ -188,6 +289,7 @@ class OneKeyTests(unittest.TestCase):
         got = nsf.one_key(take([(NEW, STILL)] * 252, strip_intermediate=20.0), "t", gap_ms=100, asked_hz=120)
         self.assertEqual((got["changes_after_content"], got["first_is_final"]), (7, False))
 
+    @_fork_case("OneKeyTests")
     def test_a_case_and_its_line_name_the_zero_of_its_rows(self):
         marks = nsf.one_key(take([(NEW, ROW_NEW)] * 240), "n", asked_hz=120)
         sent = nsf.one_key(take([(NEW, ROW_NEW)] * 240, before_send_ms=4.0, at_zero=True), "n", asked_hz=120)
@@ -199,6 +301,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual(both.get("zero"), sorted([nsf.ZERO, ZERO_SENT]))
         self.assertIn("; ROWS OF 2 ZEROS (their times are not one table): ", nsf.cell(both))
 
+    @_fork_case("OneKeyTests")
     def test_a_frame_with_the_page_new_and_the_strip_old_is_a_change_with_its_frame(self):
         # No strip numbers. The reply's rows say `desync` in the first 3 frames: the page is there, the strip is the old one.
         pictures = [dict(content=NEW, outside=STILL, desync=True)] * 3 + [(NEW, STILL)] * 237
@@ -208,11 +311,13 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual(got["after_content"], [{"frames": [2, 3], "ms": [17, 25], "count": 2, "file": "frame-004.png",
                                                  "state": {"content": "final", "outside": "final", "strip": "before"}}])
 
+    @_fork_case("OneKeyTests")
     def test_the_whole_window_is_seen_with_the_strips_numbers_or_when_the_strip_changed_in_one_step_with_the_content(self):
         with_strip = nsf.one_key(take([dict(content=NEW, outside=STILL, strip=(0.2, 0))] * 240), "t", asked_hz=120)
         in_one_step = nsf.one_key(take([(NEW, STILL)] * 240), "t", asked_hz=120)
         self.assertEqual([(got.get("whole_window"), got["first_is_final"]) for got in (with_strip, in_one_step)], [(True, True)] * 2)
 
+    @_fork_case("OneKeyTests")
     def test_a_case_says_in_how_many_rows_the_whole_window_is_seen(self):
         seen = nsf.one_key(take([(NEW, STILL)] * 240), "t", asked_hz=120)
         hidden = nsf.one_key(take([(NEW, STILL)] * 240, strip_intermediate=24.0), "t", asked_hz=120)
@@ -220,6 +325,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual((summary.get("whole_window"), summary["first_is_final"]), (1, 1))
         self.assertIn("whole window seen 1/2", nsf.cell(summary))
 
+    @_fork_case("OneKeyTests")
     def test_a_frame_number_is_the_displays_also_when_frames_were_not_delivered(self):
         pictures = [(OLD, ROW_OLD), None, None, None, None, (NEW, ROW_NEW)] + [(NEW, ROW_NEW)] * 234
         got = nsf.one_key(take(pictures), "n", asked_hz=120)
@@ -230,6 +336,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual(got["invalid"], ["no-row: 4 of the 6 frames from the key to content_first have no row (frames 2, 3, 4, 5; the "
                                           "longest step between rows 42 ms): content_first can be at most 33.3 ms early"])
 
+    @_fork_case("OneKeyTests")
     def test_a_frame_number_counts_the_frames_before_the_first_row(self):
         # No row for the first 5 frames of the display after the key; the first row has the page.
         got = nsf.one_key(take([None] * 5 + [(NEW, ROW_NEW)] * 235), "n", asked_hz=120)
@@ -240,12 +347,14 @@ class OneKeyTests(unittest.TestCase):
                                                    "longest_gap_ms": 50.0, "early_ms_at_most": 41.7})
         self.assertEqual([reason.split(":")[0] for reason in got["invalid"]], ["no-row"])
 
+    @_fork_case("OneKeyTests")
     def test_a_frame_with_no_row_after_the_first_content_makes_first_is_final_not_known(self):
         got = nsf.one_key(take([(NEW, ROW_NEW)] * 10 + [None] + [(NEW, ROW_NEW)] * 229), "n", asked_hz=120)
         self.assertEqual((got["first_is_final"], got["frames_not_seen_from_content"], got["changes_after_content"]), (None, 1, 0))
         self.assertEqual(nsf.summarize([got])["first_is_final"], 0)
         self.assertEqual(nsf.summarize([got])["first_is_final_not_known"], 1)
 
+    @_fork_case("OneKeyTests")
     def test_the_refresh_is_the_rows_own_when_the_asked_rate_is_not_theirs(self):
         rows = take([(NEW, ROW_NEW)] * 240)
         got = nsf.one_key(rows, "n", asked_hz=60)
@@ -253,6 +362,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertAlmostEqual(got["refresh_ms"], STEP, delta=0.05)  # the rows' times are whole ms
         self.assertEqual((got["content_first"]["frame"], got["frames_not_delivered"]), (1, 0))
 
+    @_fork_case("OneKeyTests")
     def test_rows_that_come_slower_than_the_asked_display_are_invalid(self):
         # A recorder that gives each second frame of a 120 Hz display. The frame time stays the display's, so the
         # page's row is frame 2 and frame 1 has no row: the first frame is no number. (The part that moves is this
@@ -268,6 +378,7 @@ class OneKeyTests(unittest.TestCase):
         self.assertAlmostEqual(got["refresh_measured_ms"], 2 * STEP, delta=0.1)
         self.assertEqual(nsf.one_key(rows, "n")["invalid"], [])  # no asked rate: the rows' own step, with no sign
 
+    @_fork_case("OneKeyTests")
     def test_the_zero_is_the_start_of_the_keys_own_work(self):
         # The app's reply: its zero is the END of the key's work, so `cmdN.start` began 33 ms before it, and its rows
         # start at the last frame before that zero. The page is in the frame 42 ms after the reply's zero.
@@ -287,11 +398,13 @@ class OneKeyTests(unittest.TestCase):
         at_zero = nsf.one_key(take([(OLD, ROW_OLD)] * 4 + [(NEW, ROW_NEW)] * 236, before=1), "n", asked_hz=120)
         self.assertEqual((at_zero["key_work_ms"], at_zero["content_first"]["frame"], at_zero["content_first"]["ms"]), (0.0, 5, 42))
 
+    @_fork_case("OneKeyTests")
     def test_the_zero_of_a_new_tab_is_its_earliest_opening_mark(self):
         marks = [{"name": "newTab.open", "ms": -3.0}, {"name": "newTab.take", "ms": -9.0}, {"name": "cmdN.start", "ms": -50.0}]
         got = nsf.one_key(take([(NEW, STILL)] * 240, spans=marks, at_zero=True), "t", asked_hz=120)
         self.assertEqual((got["key_work_ms"], got["invalid"]), (9.0, []))
 
+    @_fork_case("OneKeyTests")
     def test_a_second_key_is_counted_from_its_due_time_after_the_first_keys_zero(self):
         # The first key's work took 30 ms: the second key was due 100 ms after the first key, 70 ms after the reply's zero.
         marks = [{"name": "cmdN.start", "ms": -30.0}, {"name": "cmdN.start", "ms": 100.0}]
@@ -299,10 +412,12 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual((got["key_work_ms"], got["invalid"]), (30.0, []))
         self.assertEqual(got["content_first"], {"frame": 1, "ms": 5.0, "file": "frame-011.png"})
 
+    @_fork_case("OneKeyTests")
     def test_a_reply_with_no_opening_mark_has_no_zero(self):
         got = nsf.one_key(take([(NEW, ROW_NEW)] * 240, spans=[{"name": "newTab.open", "ms": 0.0}]), "n", asked_hz=120)
         self.assertEqual((got["key_work_ms"], got["zero"], [reason.split(":")[0] for reason in got["invalid"]]), (None, None, ["zero"]))
 
+    @_fork_case("OneKeyTests")
     def test_the_zero_is_the_time_the_key_went_in_when_the_reply_says_it(self):
         # The reply says that the key went in 40 ms before its zero; `cmdN.start` began 7 ms after the key went in.
         # The page is in the frame 42 ms after the reply's zero: 82 ms after the key, not 75 ms after the mark.
@@ -323,6 +438,7 @@ class OneKeyTests(unittest.TestCase):
             old = nsf.one_key({**reply, "before_send_ms": value}, "n", asked_hz=120)
             self.assertEqual((old["key_work_ms"], old["zero"]), (33.0, nsf.ZERO), value)
 
+    @_fork_case("OneKeyTests")
     def test_a_region_that_goes_back_to_the_picture_before_the_key_is_invalid(self):
         # Frame 2: a terminal's cursor changes 0.02 % of the content area. Frames 3 to 19: as before the key. Frame 20: the page.
         pictures = [(OLD, ROW_OLD), ((0.0002, 0.3), ROW_OLD)] + [(OLD, ROW_OLD)] * 17 + [(NEW, ROW_NEW)] * 221
@@ -332,6 +448,7 @@ class OneKeyTests(unittest.TestCase):
                                           "change at frame 2: that change was not the key's"])
         self.assertEqual(nsf.one_key(take([(NEW, ROW_NEW)] * 240), "n", asked_hz=120)["content_first_vs_before"], 0.3)
 
+    @_fork_case("OneKeyTests")
     def test_one_small_change_that_goes_away_is_a_change_and_not_a_caret(self):
         # 3 phases: at the last picture, off it for 500 ms, at it again. A caret has 4 phases at least.
         pictures = [(NEW, ROW_NEW)] * 100 + [((0.3, 0.0003), ROW_NEW)] * 60 + [(NEW, ROW_NEW)] * 80
@@ -340,6 +457,12 @@ class OneKeyTests(unittest.TestCase):
 
 
 class OpenedSinceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is OpenedSinceTests:
+            _ensure_fork_pool()
+
+    @_fork_case("OpenedSinceTests")
     def test_new_records_are_counted_also_when_the_apps_list_is_full(self):
         full = [{"spare": True, "ms": float(n)} for n in range(64)]
         self.assertEqual(nsf.opened_since(full[:3], full[:5]), 2)
@@ -350,11 +473,18 @@ class OpenedSinceTests(unittest.TestCase):
 
 
 class InputProofTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is InputProofTests:
+            _ensure_fork_pool()
+
     MARKS = [{"name": "cmdN.start", "ms": 0.0}, {"name": "newTab.open", "ms": 2.0}, {"name": "cmdN.start", "ms": 103.0}]
 
+    @_fork_case("InputProofTests")
     def test_two_keys_two_openings(self):
         self.assertEqual(nsf.input_proof("n", 2, 2, 2, self.MARKS), ([], [0.0, 103.0]))
 
+    @_fork_case("InputProofTests")
     def test_one_wrong_count_is_a_fault(self):
         # The records are a fact by kind (RecordsByKindTests): only a count that 2 keys cannot make is a fault.
         self.assertEqual(nsf.input_proof("n", 2, 1, 2, self.MARKS)[0], [])
@@ -508,7 +638,14 @@ def options(folder, **changed):
 
 
 class ScreenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ScreenTests:
+            _ensure_fork_pool()
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.folder = tempfile.mkdtemp(prefix="new-surface-screen-test-")
         self.addCleanup(lambda: __import__("shutil").rmtree(self.folder, ignore_errors=True))
 
@@ -523,6 +660,7 @@ class ScreenTests(unittest.TestCase):
             return {"asked_more": count, "live_shells": live, "maker_exit": 0, "maker_said_made": count, "seed_s": 0.0}
         return make
 
+    @_fork_case("ScreenTests")
     def test_each_case_has_its_rows_its_numbers_and_its_pictures(self):
         app = FakeApp(self.folder, [(NEW, ROW_NEW)] * 240)
         report, closed = self.run_mode(app, gaps="0,100", screen_tgz=os.path.join(self.folder, "kept.tgz"))
@@ -544,6 +682,7 @@ class ScreenTests(unittest.TestCase):
         self.assertNotIn("new-surface-screen/cmd-n-idle-1-content_first-frame-003.png", names)  # --keep-keys 1, no change
         self.assertEqual(json.loads(Path(self.folder, "report.json").read_text())["display_hz_asked"], 120.0)
 
+    @_fork_case("ScreenTests")
     def test_a_run_with_no_asked_display_rate_has_no_valid_row(self):
         # With no asked rate the frame time is the median step of the recording's rows, and a frame with no row
         # directly before the page is then not seen: the same pictures that are valid at an asked rate are not valid.
@@ -577,6 +716,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual([(case.get("first_frame_no_row", "no such fact"), case["recorder_lost"], case.get("no_row_not_known_rows"))
                           for case in saved.values()], [(None, None, 1)] * 2)
 
+    @_fork_case("ScreenTests")
     def test_the_line_of_a_row_with_no_asked_display_rate_says_not_known_for_the_second_keys_frames_too(self):
         span = {"frames": 3, "rows": 3, "no_row": 0, "no_row_frames": [], "longest_gap_ms": 9.0, "early_ms_at_most": 0.0}
         row = {"gap_ms": 100.0, "invalid": [], "first_frame_span": span,
@@ -594,6 +734,7 @@ class ScreenTests(unittest.TestCase):
                          " no_row_to_content_first=not known early_ms_at_most=not known (the asked display rate is not proved) "
                          "second_first=[3, 25] after_mark_ms=21 second_no_row=not known second_early_ms_at_most=not known moving_at_the_mark=False")
 
+    @_fork_case("ScreenTests")
     def test_a_given_display_rate_that_is_not_a_finite_number_above_0_stops_at_the_modes_arguments(self):
         self.assertTrue(hasattr(new_surface_screen, "given_rate"), "new_surface_screen.py has no `given_rate`: `--display-hz` takes any number")
         parser = argparse.ArgumentParser()
@@ -607,6 +748,7 @@ class ScreenTests(unittest.TestCase):
                 self.assertEqual(stop.exception.code, 2)
                 self.assertIn(f"argument --display-hz: {bad}: --display-hz takes a finite number above 0", said.getvalue())
 
+    @_fork_case("ScreenTests")
     def test_the_driver_with_a_given_display_rate_that_is_no_rate_stops_before_its_first_case(self):
         # The driver itself, as the entry starts it: the stop is at its arguments, so before a launch, a socket and a
         # case. An error line, an exit code that is not 0, and no line of a run.
@@ -618,6 +760,7 @@ class ScreenTests(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr[-400:])
                 self.assertIn(f"error: argument --display-hz: {bad}: --display-hz takes a finite number above 0", done.stderr)
 
+    @_fork_case("ScreenTests")
     def test_the_entry_refuses_a_display_rate_that_is_not_a_number_above_0_before_its_build(self):
         # By a run of the entry's own check (its `if` to its `fi`) in bash: the entry whole needs a Mac build.
         entry = Path(new_surface_screen.__file__).resolve().parent.parent / "measure" / "instant-new-surfaces.sh"
@@ -656,6 +799,7 @@ class ScreenTests(unittest.TestCase):
             self.assertEqual(checked(other, locale=name), (2, "", f"instant-new-surfaces: --screen: --vdisplay={other} is not a rate in Hz above 0"), name)
             self.assertEqual(checked("59.94", locale=name), (0, "went on\n", ""), name)
 
+    @_fork_case("ScreenTests")
     def test_the_mode_itself_takes_no_value_that_is_not_a_finite_number_above_0_as_a_rate(self):
         # An options object that no argument check made (a caller that is not the driver): the mode's own guard.
         for rate in (float("inf"), float("-inf"), float("nan"), 0, -120.0):
@@ -664,6 +808,7 @@ class ScreenTests(unittest.TestCase):
             self.assertEqual(report["rows"][0]["invalid"], [nsf.NO_RATE], rate)
             self.assertIsNone(report["display_hz_asked"], rate)
 
+    @_fork_case("ScreenTests")
     def test_a_run_whose_rows_prove_that_the_asked_rate_is_too_low_has_no_valid_row_and_no_count(self):
         # The made rows of a 120 Hz display, through the mode with 60 asked: Rule 1 does not see frame 2.
         said = io.StringIO()
@@ -687,6 +832,7 @@ class ScreenTests(unittest.TestCase):
         saved = json.loads(Path(self.folder, "report.json").read_text())["cases"]["cmd-n/idle"]
         self.assertEqual((saved.get("first_frame_no_row", "no such fact"), saved["recorder_lost"], saved.get("no_row_not_known_rows")), (None, None, 1))
 
+    @_fork_case("ScreenTests")
     def test_the_rows_line_and_the_head_say_the_margin_of_the_asked_rate(self):
         # Rows of a 120 Hz display with 104 asked: 8 steps take 66 ms, which is 0.858 of 8 asked frame times (76.9 ms).
         # That is above the limit 0.85 and below 0.88: the row keeps its other reasons only, and the head says it.
@@ -718,6 +864,7 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(report["head"][at - 1].startswith("rows lost to the recorder ("), report["head"])
         self.assertEqual(report["head"][at + 1:], report["settings"]["lines"])
 
+    @_fork_case("ScreenTests")
     def test_the_asked_display_rate_gets_to_the_reader_of_a_key(self):
         # Frame 2 has no row and the page is in frame 3; after it the recorder gives a row for each third frame of the
         # display. Only the asked rate's frame time sees frame 2: by the rows' own median step (25 ms) the page's
@@ -728,6 +875,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((row["refresh_ms"], row["content_first"]["frame"]), (round(STEP, 3), 3))
         self.assertEqual([reason.split(":")[0] for reason in row["invalid"]], ["no-row"])
 
+    @_fork_case("ScreenTests")
     def test_a_key_that_opened_nothing_is_an_invalid_row(self):
         report, _ = self.run_mode(FakeApp(self.folder, [(NEW, ROW_NEW)] * 240, opens=1), keys="n", gaps="100", runs=1)
         # The proof is the count of workspaces (and the marks); 1 record for 2 Cmd-N is a fact and no fault.
@@ -735,6 +883,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(report["rows"][0]["opening_records"]["keys_with_no_record"], 1)
         self.assertEqual((report["cases"]["cmd-n/100 ms after a key"]["valid"], report["cases"]["cmd-n/100 ms after a key"]["invalid"]), (0, ["input"]))
 
+    @_fork_case("ScreenTests")
     def test_a_page_in_another_engine_is_an_invalid_row(self):
         report, _ = self.run_mode(FakeApp(self.folder, [(NEW, ROW_NEW)] * 240, engine="webkit"), keys="t", runs=1)
         self.assertEqual(report["rows"][0]["invalid"], ["engine: the page ran in webkit, cef was asked"])
@@ -747,14 +896,17 @@ class ScreenTests(unittest.TestCase):
         report, _ = self.run_mode(app, **{"runs": 3, **changed})
         return app, report
 
+    @_fork_case("ScreenTests")
     def test_after_a_timeout_reply_no_key_goes_in_before_the_apps_call_is_at_its_end(self):
         app, _ = self.late(3)
         self.assertEqual(app.overlaps, 0)  # a key in that time shares the app's one list of marks with the old call
 
+    @_fork_case("ScreenTests")
     def test_the_folder_of_a_call_that_goes_on_stays_until_the_call_is_at_its_end(self):
         app, _ = self.late(3)
         self.assertIs(app.folder_at_the_end, True)  # the app still writes its frames into it
 
+    @_fork_case("ScreenTests")
     def test_a_timeout_reply_ends_its_case_and_the_next_case_has_its_rows(self):
         app, report = self.late(3)
         first, second = report["cases"]["cmd-n/idle"], report["cases"]["cmd-t/idle"]
@@ -765,6 +917,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((app.strips, report.get("stopped")), (4, None))
         self.assertEqual((app.tabs, app.workspaces), (1, 3))  # the late call's new workspace is closed again
 
+    @_fork_case("ScreenTests")
     def test_a_call_that_does_not_end_stops_the_run(self):
         app, report = self.late(None)
         self.assertEqual(app.strips, 1)  # no later key: each later row would share the marks and the processor
@@ -773,12 +926,14 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(report.get("stopped"), "after cmd-n-idle-0: the app's frame_strip call did not end in 240 pauses of 0.5 s: no later recording")
         self.assertEqual(json.loads(Path(self.folder, "report.json").read_text()).get("stopped"), report.get("stopped"))
 
+    @_fork_case("ScreenTests")
     def test_the_tool_sends_no_more_cmd_w_than_the_keys_that_it_sent(self):
         app = FakeApp(self.folder, [(NEW, ROW_NEW)] * 240)
         app.late, app.ends_in, app.others = {1}, 3, 1
         _, closed = self.run_mode(app, keys="n", runs=1)
         self.assertEqual(closed, [1])  # the workspace that another actor opened while the call went on is not the tool's to close
 
+    @_fork_case("ScreenTests")
     def test_an_old_last_file_in_a_rows_folder_is_not_the_end_of_a_call(self):
         # A run that died left its row's folder with its last file (the driver's --out has a fixed default).
         old = Path(self.folder, "cmd-n-idle-0")
@@ -787,6 +942,7 @@ class ScreenTests(unittest.TestCase):
         app, report = self.late(3)
         self.assertEqual((report["rows"][0].get("call_went_on"), app.overlaps), ({"ended": True, "pauses": 3}, 0))
 
+    @_fork_case("ScreenTests")
     def test_a_stopped_run_has_an_exit_code_that_is_not_zero_and_its_last_line_says_stopped(self):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
@@ -794,6 +950,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(report.get("exit_code"), 3)
         self.assertIn("STOPPED after cmd-n-idle-0", said.getvalue().strip().splitlines()[-1])
 
+    @_fork_case("ScreenTests")
     def test_a_run_that_was_not_stopped_has_the_exit_code_zero(self):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
@@ -801,6 +958,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(report.get("exit_code"), 0)
         self.assertNotIn("STOPPED", said.getvalue())
 
+    @_fork_case("ScreenTests")
     def test_an_error_reply_of_a_call_that_does_not_go_on_keeps_its_case_and_closes_nothing(self):
         app = FakeApp(self.folder, [(NEW, ROW_NEW)] * 240)
         app.refused = {1}
@@ -810,6 +968,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(report["rows"][0]["invalid"], ['frame_strip: "no window"'])
         self.assertEqual((closed, app.tabs, app.workspaces), ([1, 1], 1, 3))  # no key went in: no Cmd-W for that row
 
+    @_fork_case("ScreenTests")
     def test_the_session_is_made_to_the_asked_size_and_a_smaller_one_makes_each_row_invalid(self):
         app = FakeApp(self.folder, [(NEW, ROW_NEW)] * 240)
         report, _ = self.run_mode(app, keys="t", runs=1, workspaces=400, live_shells=12)
@@ -820,6 +979,7 @@ class ScreenTests(unittest.TestCase):
                                            sleep=lambda _: None, make_session=lambda *_: {"maker_exit": 1}).run()
         self.assertEqual(report["rows"][0]["invalid"], ["session: 400 workspaces asked, the app lists 3"])
 
+    @_fork_case("ScreenTests")
     def test_a_row_counts_its_openings_when_the_apps_list_of_records_is_full(self):
         app = FakeApp(self.folder, [(NEW, ROW_NEW)] * 240)
         app.openings = [{"spare": True, "ms": float(n)} for n in range(64)]
@@ -829,6 +989,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual([row["spare"] for row in report["rows"]], [[True], [True, True]])
         self.assertEqual(len(app.openings), 64)
 
+    @_fork_case("ScreenTests")
     def test_the_marks_of_a_row_count_from_the_rows_zero(self):
         app = FakeApp(self.folder, [(NEW, ROW_NEW)] * 252, work=30.0)
         report, _ = self.run_mode(app, keys="n", gaps="100", runs=1)
@@ -837,6 +998,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((row["key_work_ms"], row["opening_marks_ms"], row["second_key_late_ms"], row["invalid"]), (30.0, [0.0, 130.0], 30.0, []))
         self.assertEqual(report["cases"]["cmd-n/100 ms after a key"]["key_work_ms"], {"p50": 30.0, "max": 30.0})
 
+    @_fork_case("ScreenTests")
     def test_a_later_key_of_a_reply_with_its_send_time_is_due_from_the_time_the_first_key_went_in(self):
         # The first key went in 35 ms before the reply's zero, its mark began 5 ms after that. The second key's
         # timer counts from the time the first key went in: its opening begins 100 ms after it, and is not late.
@@ -846,6 +1008,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((row["key_work_ms"], row["zero"], row["opening_marks_ms"], row["second_key_late_ms"], row["invalid"]),
                          (35.0, ZERO_SENT, [5.0, 100.0], 0.0, []))
 
+    @_fork_case("ScreenTests")
     def test_a_row_whose_first_content_frame_is_not_the_last_picture_keeps_its_pictures_and_says_so(self):
         # No frame AFTER the first content is off the last picture, so `changes_after_content` is 0. The first content
         # frame itself is off it (the sidebar still old in it): the row is not first-is-final, and a person must see it.
@@ -868,6 +1031,7 @@ class ScreenTests(unittest.TestCase):
             report, _ = self.run_mode(FakeApp(self.folder, [(NEW, ROW_NEW)] * 240), keys="n", runs=1, keep_keys=0)
         self.assertEqual((report["rows"][0].get("kept_pictures"), "first_is_final=True" in said.getvalue()), (None, True))
 
+    @_fork_case("ScreenTests")
     def test_a_rows_line_says_that_the_strip_is_not_seen_and_the_row_keeps_its_pictures(self):
         # A build whose rows carry no strip numbers; the strip moved for 24 frames and the page is whole in frame 4.
         app = FakeApp(self.folder, [(OLD, STILL)] * 3 + [(NEW, STILL)] * 237)
@@ -882,6 +1046,7 @@ class ScreenTests(unittest.TestCase):
         self.assertIn("whole window seen 0/1", said.getvalue())
         self.assertEqual(sorted(row["kept_pictures"]), ["before", "content_final", "content_first", "last"])
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_moves_the_tags_saved_state_aside(self):
         root = os.path.join(self.folder, "tags", "screen-test-tag")
         os.makedirs(os.path.join(root, "tui"))
@@ -917,22 +1082,26 @@ class ScreenTests(unittest.TestCase):
                 refusal = str(stop.code)
         return refusal, ended, not os.path.exists(root)
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_ends_nothing_for_a_path_that_is_no_tagged_bundle(self):
         refusal, ended, moved = self.fresh_session_of("some-folder", [])
         self.assertEqual((ended, moved), ([], False))
         self.assertIn("expected a `cmux DEV <tag>.app` bundle", refusal)
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_ends_nothing_while_an_app_of_the_bundle_runs(self):
         refusal, ended, moved = self.fresh_session_of("cmux DEV screen-test-tag.app", [4242])
         self.assertEqual((ended, moved), ([], False))
         self.assertIn("tag-in-use", refusal)
         self.assertIn("pid 4242", refusal)
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_ends_nothing_for_a_bundle_of_another_tag(self):
         refusal, ended, moved = self.fresh_session_of("cmux DEV other.app", [])
         self.assertEqual((ended, moved), ([], False))
         self.assertIn("is not the tag of cmux DEV other.app (other)", refusal)
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_ends_the_bundles_left_processes_when_no_app_of_it_runs(self):
         refusal, ended, moved = self.fresh_session_of("cmux DEV screen-test-tag.app", [])
         self.assertEqual((refusal, ended, moved), (None, [os.path.realpath(os.path.join(self.folder, "cmux DEV screen-test-tag.app"))], True))
@@ -981,6 +1150,7 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(asked and all(command[0] == "ps" for command in asked), asked)
         return refusal, ended, not os.path.exists(root)
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_sees_an_app_that_runs_from_the_path_as_given_through_a_link(self):
         bundle = "cmux DEV screen-test-tag.app"
         given = os.path.join(self.folder, "link", bundle)
@@ -989,6 +1159,7 @@ class ScreenTests(unittest.TestCase):
         self.assertIn("tag-in-use", refusal or "no refusal")
         self.assertIn("pid 4242", refusal)
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_sees_an_app_that_runs_from_the_real_path(self):
         bundle = "cmux DEV screen-test-tag.app"
         real = os.path.realpath(os.path.join(self.folder, "real", bundle))
@@ -996,6 +1167,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((ended, moved), ([], False))
         self.assertIn("pid 4242", refusal or "no refusal")
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_sees_an_app_that_runs_from_the_real_path_with_no_private_before_it(self):
         # A Mac's real path of `/var/...` and `/tmp/...` begins with `/private`, and a process can list either.
         bundle = "cmux DEV screen-test-tag.app"
@@ -1005,12 +1177,14 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual((ended, moved), ([], False))
         self.assertIn("pid 4242", refusal or "no refusal")
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_with_no_app_of_the_bundle_in_the_process_list_ends_its_left_processes(self):
         # The list has a daemon of ANOTHER bundle and this test's own process from below the bundle: neither is an app of it.
         bundle = "cmux DEV screen-test-tag.app"
         refusal, ended, moved = self.fresh_session_by_ps(os.path.join(self.folder, "link", bundle), runs_from=None)
         self.assertEqual((refusal, ended, moved), (None, [os.path.realpath(os.path.join(self.folder, "real", bundle))], True))
 
+    @_fork_case("ScreenTests")
     def test_a_fresh_session_moves_the_state_of_the_bundles_tag_for_a_tag_that_is_written_another_way(self):
         # `--tag "Screen Test Tag"` and the bundle `cmux DEV Screen Test Tag.app` are the tag `screen-test-tag`: its
         # state is under that name, not under the words as typed.
@@ -1025,14 +1199,21 @@ PART = (0.3, 0.05)  # the page, not yet as it stays
 
 
 class FirstFrameSpanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is FirstFrameSpanTests:
+            _ensure_fork_pool()
+
     """A first frame is a number only when each frame of the display from the key to it has a row."""
 
+    @_fork_case("FirstFrameSpanTests")
     def test_a_first_frame_with_a_row_for_each_frame_before_it_has_its_span_and_is_valid(self):
         got = nsf.one_key(take([(OLD, ROW_OLD)] * 2 + [(NEW, ROW_NEW)] * 238), "n", asked_hz=120)
         self.assertEqual((got["content_first"]["frame"], got["invalid"]), (3, []))
         self.assertEqual(got.get("first_frame_span"), {"frames": 3, "rows": 3, "no_row": 0, "no_row_frames": [],
                                                        "longest_gap_ms": 9.0, "early_ms_at_most": 0.0})
 
+    @_fork_case("FirstFrameSpanTests")
     def test_a_frame_with_no_row_directly_before_the_first_content_makes_the_row_invalid_and_says_how_early_it_can_be(self):
         # Frame 2 has no row. The page is in frame 3's row: it can have come in frame 2, one frame time earlier.
         got = nsf.one_key(take([(OLD, ROW_OLD), None] + [(NEW, ROW_NEW)] * 238), "n", asked_hz=120)
@@ -1042,6 +1223,7 @@ class FirstFrameSpanTests(unittest.TestCase):
         self.assertEqual(got["invalid"], ["no-row: 1 of the 3 frames from the key to content_first have no row (frames 2; the longest "
                                           "step between rows 17 ms): content_first can be at most 8.3 ms early"])
 
+    @_fork_case("FirstFrameSpanTests")
     def test_a_frame_with_no_row_before_a_row_that_shows_the_old_picture_leaves_the_time_proved_and_a_partial_state_not_seen(self):
         # Frame 1 has no row; frame 2's row still shows the picture before the key, so the page's first frame is not
         # frame 1. The time is proved. What frame 1 showed is not: a page that came and went is not seen.
@@ -1054,6 +1236,7 @@ class FirstFrameSpanTests(unittest.TestCase):
         direct = nsf.one_key(take([(OLD, ROW_OLD), None] + [(NEW, ROW_NEW)] * 238), "n", asked_hz=120)
         self.assertEqual((whole.get("partial_state_not_seen", "no such field"), direct.get("partial_state_not_seen", "no such field")), (0, 1))
 
+    @_fork_case("FirstFrameSpanTests")
     def test_a_frame_with_no_row_before_a_row_that_is_not_the_old_picture_can_hide_the_page(self):
         # Frame 2 has no row and frame 3's row is blank: not the page, and not the old picture. No row of the old
         # picture is between frame 2 and the page's row (frame 4), so the page can have come in frame 2.
@@ -1079,6 +1262,7 @@ class FirstFrameSpanTests(unittest.TestCase):
         span = after.get("first_frame_span") or {}
         self.assertEqual((after["content_first"]["frame"], span.get("no_row_frames"), span.get("early_ms_at_most")), (4, [3], 8.3))
 
+    @_fork_case("FirstFrameSpanTests")
     def test_the_still_part_of_a_recording_is_not_judged_by_the_step_of_its_rows(self):
         # A row for each of the first 8 frames (the page comes in frame 3 and is whole in frame 4); in the still part
         # after them the recorder gives a row for each third frame of the display.
@@ -1090,6 +1274,7 @@ class FirstFrameSpanTests(unittest.TestCase):
         self.assertAlmostEqual(got["refresh_measured_ms"], 3 * STEP, delta=0.6)
         self.assertEqual((got["frames_not_delivered"], got["frames_after_key"], got["take_ms"]), (156, 86, 2017))
 
+    @_fork_case("FirstFrameSpanTests")
     def test_rows_that_come_slower_than_the_display_in_the_part_that_moves_are_invalid(self):
         # A row for each SECOND frame of the display while the page comes (frames 2 to 10), then a row for each frame.
         pictures = [None, (OLD, ROW_OLD), None, (OLD, ROW_OLD), None, (PART, ROW_NEW), None, (PART, ROW_NEW), None] + [(NEW, ROW_NEW)] * 231
@@ -1099,10 +1284,12 @@ class FirstFrameSpanTests(unittest.TestCase):
         self.assertAlmostEqual(got.get("refresh_moving_ms") or 0, 2 * STEP, delta=0.6)
         self.assertEqual(got["first_frame_span"]["no_row_frames"], [1, 3, 5])
 
+    @_fork_case("FirstFrameSpanTests")
     def test_a_row_keeps_the_time_of_each_of_its_rows(self):
         got = nsf.one_key(take([(NEW, ROW_NEW)] * 3 + [None] + [(NEW, ROW_NEW)] * 236), "n", asked_hz=120)
         self.assertEqual(((got.get("rows_ms") or [])[:4], len(got.get("rows_ms") or [])), ([8, 17, 25, 42], 239))
 
+    @_fork_case("FirstFrameSpanTests")
     def test_a_case_says_the_frames_with_no_row_of_each_of_its_rows_also_of_the_invalid_ones(self):
         good = nsf.one_key(take([(OLD, ROW_OLD)] * 2 + [(NEW, ROW_NEW)] * 238), "n", asked_hz=120)
         holed = nsf.one_key(take([(OLD, ROW_OLD), None] + [(NEW, ROW_NEW)] * 238), "n", asked_hz=120)
@@ -1141,12 +1328,19 @@ def kinds(got):
 
 
 class AskedRateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is AskedRateTests:
+            _ensure_fork_pool()
+
     """An asked rate that is lower than the display's makes Rule 1 blind: the rows say that the rate is too low."""
 
+    @_fork_case("AskedRateTests")
     def test_the_made_rows_are_invalid_by_no_row_at_the_displays_own_rate(self):
         got = nsf.one_key(take(JUDGED_AT_120), "n", asked_hz=120)
         self.assertEqual((kinds(got), got["content_first"]["frame"], got["first_frame_span"]["no_row_frames"]), (["no-row"], 3, [2]))
 
+    @_fork_case("AskedRateTests")
     def test_rows_of_a_120_hz_display_with_60_asked_have_the_display_reason(self):
         # 60 asked: the frame time is the asked one (16.667 ms), the page's row is then frame 2 and no frame has no row.
         got = nsf.one_key(take(HIDDEN_AT_120), "n", asked_hz=60)
@@ -1154,11 +1348,13 @@ class AskedRateTests(unittest.TestCase):
         self.assertEqual(kinds(got), ["display"])
         self.assertIn("8 steps one after the other", got["invalid"][0])
 
+    @_fork_case("AskedRateTests")
     def test_rows_of_a_120_hz_display_with_45_asked_have_the_display_reason(self):
         got = nsf.one_key(take(HIDDEN_AT_120), "n", asked_hz=45)
         self.assertEqual((got["refresh_ms"], got["content_first"]["frame"], got["first_frame_span"]["no_row"]), (22.222, 2, 0))
         self.assertEqual(kinds(got), ["display"])
 
+    @_fork_case("AskedRateTests")
     def test_an_asked_rate_that_the_rows_own_step_takes_the_place_of_has_the_display_reason(self):
         # 30 and 1 asked: the rows come faster than the asked rate by more than 15 %, so the frame time is the rows' own
         # median step (the still part's: 3 frame times of the display).
@@ -1167,6 +1363,7 @@ class AskedRateTests(unittest.TestCase):
             self.assertEqual(got["refresh_ms"], got["refresh_measured_ms"], rate)
             self.assertEqual(kinds(got), ["display"], rate)
 
+    @_fork_case("AskedRateTests")
     def test_a_frame_time_that_is_not_the_asked_one_has_the_display_reason_also_when_the_sum_of_8_steps_passes(self):
         # Steps of 4, 4 and 17 ms by turns: the median step is 4 ms, so the frame time is the rows' own (not the asked
         # 8.33 ms), and the smallest sum of 8 steps is 58 ms = 0.87 of 8 asked frame times, which the sum's rule passes.
@@ -1180,6 +1377,7 @@ class AskedRateTests(unittest.TestCase):
         self.assertIn("display", kinds(got))
         self.assertIn("the frame time is the rows' own median step", next(reason for reason in got["invalid"] if reason.startswith("display")))
 
+    @_fork_case("AskedRateTests")
     def test_a_recording_with_too_few_rows_to_judge_the_asked_rate_is_invalid(self):
         # The rule needs 8 steps one after the other: 9 rows in the whole recording (2 of them are before the key).
         self.assertEqual(getattr(nsf, "RATE_STEPS", None), 8)
@@ -1191,6 +1389,7 @@ class AskedRateTests(unittest.TestCase):
         self.assertEqual(enough["frames_after_key"], 7)
         self.assertNotIn("display", kinds(enough))
 
+    @_fork_case("AskedRateTests")
     def test_single_short_steps_of_a_recording_at_the_right_rate_are_no_fault(self):
         # A row's time has a jitter of some ms (the rows' times are whole ms): a recording at the display's own rate
         # has steps of 4 and 5 ms, each next to a long one. The time of 8 steps one after the other stays near 8 frames.
@@ -1204,6 +1403,7 @@ class AskedRateTests(unittest.TestCase):
         got = nsf.one_key(reply, "n", asked_hz=120)
         self.assertEqual((got["invalid"], got["content_first"]["frame"]), ([], 3))
 
+    @_fork_case("AskedRateTests")
     def test_each_row_has_the_smallest_time_of_8_steps_as_a_share_of_8_asked_frame_times(self):
         # The row has the number that the rule judges, valid or not: each take so shows its own margin to the limit.
         def share(reply, rate):
@@ -1219,6 +1419,7 @@ class AskedRateTests(unittest.TestCase):
         self.assertIsNone(nsf.one_key(good, "n").get("rate_share", "no such fact"))
         self.assertIsNone(nsf.one_key(take([(OLD, ROW_OLD)] + [(NEW, ROW_NEW)] * 5), "n", asked_hz=120).get("rate_share", "no such fact"))
 
+    @_fork_case("AskedRateTests")
     def test_a_take_whose_valid_rows_have_a_small_margin_to_the_limit_says_so_in_one_sentence(self):
         self.assertTrue(hasattr(nsf, "rate_margin_sentence"), "new_surface_frames.py has no `rate_margin_sentence`")
         rows = [{"invalid": [], "rate_share": 0.87, "label": "cmd-t-idle-0"}, {"invalid": ["no-row: 1 of"], "rate_share": 0.86, "label": "cmd-t-idle-1"},
@@ -1232,6 +1433,7 @@ class AskedRateTests(unittest.TestCase):
         self.assertIsNone(nsf.rate_margin_sentence([rows[1], rows[2], rows[3], {"invalid": [], "rate_share": 0.88}]))
         self.assertIsNone(nsf.rate_margin_sentence([]))
 
+    @_fork_case("AskedRateTests")
     def test_a_rate_that_is_not_a_finite_number_above_0_is_no_asked_rate_for_the_reader(self):
         self.assertTrue(hasattr(nsf, "asked_rate"), "new_surface_frames.py has no `asked_rate`: the mode and the reader have 2 rules")
         self.assertEqual([nsf.asked_rate(rate) for rate in (120, 59.94, 0, -120.0, float("inf"), float("-inf"), float("nan"), None, True, "120")],
@@ -1242,6 +1444,7 @@ class AskedRateTests(unittest.TestCase):
         except OverflowError as error:
             self.fail(f"asked_rate(10 ** 400) raised OverflowError: {error}")
 
+    @_fork_case("AskedRateTests")
     def test_the_head_does_not_count_the_rows_lost_to_the_recorder_of_a_case_with_a_display_reason(self):
         # No asked rate: the count of rows with a frame with no row is not known, and `0 of 1` reads as `none lost`.
         blind = nsf.summarize([{"invalid": [nsf.NO_RATE]}])
@@ -1264,6 +1467,7 @@ class AskedRateTests(unittest.TestCase):
         self.assertEqual((seen["first_frame_no_row"]["rows"], seen["recorder_lost"], seen.get("no_row_not_known_rows")),
                          (1, {"rows": 0, "of": 1, "not_known": 0, "no_row": 0, "refresh": 0}, 0))
 
+    @_fork_case("AskedRateTests")
     def test_a_case_with_rows_of_both_kinds_says_how_many_are_not_known_and_counts_the_others(self):
         low = nsf.one_key(take(HIDDEN_AT_120), "n", asked_hz=60)  # `display`: its counts are not known
         lost = nsf.one_key(take(JUDGED_AT_120), "n", asked_hz=120)  # `no-row`: a row that the recorder lost
@@ -1286,6 +1490,7 @@ class AskedRateTests(unittest.TestCase):
         self.assertIn("cmd-n/idle not known (the asked display rate is not proved)", nsf.recorder_sentence({"cmd-n/idle": older}))
         self.assertIn("; frames with no row from the key to content_first: not known (the asked display rate is not proved); tab ", nsf.cell(older))
 
+    @_fork_case("AskedRateTests")
     def test_a_display_reason_that_is_not_the_first_reason_of_a_row_makes_its_counts_not_known(self):
         self.assertEqual(nsf.rate_not_known(["no-row: 1 of the 3 frames have no row", "display: 8 steps one after the other"]),
                          "the asked display rate is not proved")
@@ -1295,6 +1500,7 @@ class AskedRateTests(unittest.TestCase):
         got = nsf.one_key(take(HIDDEN_AT_120), "n", asked_hz=120)
         self.assertEqual((kinds(got), nsf.rate_not_known(got["invalid"])), (["no-row", "display"], "the asked display rate is not proved"))
 
+    @_fork_case("AskedRateTests")
     def test_the_invalid_decision_has_its_limit_at_0_85_of_8_asked_frame_times(self):
         # A row for each frame of a 120 Hz display: 8 steps take 66 ms at the least (the rows' times are whole ms).
         # 102 asked: 66 ms of 78.43 ms = 0.841, INVALID. 103 asked: 66 ms of 77.67 ms = 0.8497, and the judged number
@@ -1305,6 +1511,7 @@ class AskedRateTests(unittest.TestCase):
         at = nsf.one_key(take(EACH_FRAME), "n", asked_hz=103)
         self.assertEqual((at.get("rate_share"), at["invalid"], at["refresh_ms"]), (0.85, [], 9.709))
 
+    @_fork_case("AskedRateTests")
     def test_the_limit_is_one_number_for_the_decision_the_frame_time_and_the_words(self):
         # With another limit each of its 3 uses follows: at 0.4, a row for each frame of a 120 Hz display with 60 asked
         # (0.495) passes the decision, keeps the asked frame time and has 8 steps at the asked rate.
@@ -1323,6 +1530,7 @@ class AskedRateTests(unittest.TestCase):
                 self.assertIn(f"display: the rows come faster than the asked rate {said}, so the frame time is the rows' own",
                               "; ".join(got["invalid"]), share)
 
+    @_fork_case("AskedRateTests")
     def test_a_recording_with_no_8_steps_at_the_asked_rate_is_not_judged_and_is_invalid(self):
         # A 120 Hz display with 60 asked, the page hidden in frame 2. The recorder gives some rows one after the
         # other and then a row for each third frame: the smallest sum of 8 steps is then a sum of long and short
@@ -1363,6 +1571,7 @@ class AskedRateTests(unittest.TestCase):
         # 8 rows at the rate (7 steps) and a ninth row 3 frames later: not 8 steps at the rate.
         self.assertFalse(nsf.rate_on_grid(take([(OLD, ROW_OLD)] + [(NEW, ROW_NEW)] * 5 + [None, None, (NEW, ROW_NEW)])["frames"], STEP))
 
+    @_fork_case("AskedRateTests")
     def test_the_room_of_rows_at_the_asked_rate_is_1_2_asked_frame_times_between_the_earliest_and_the_latest_row(self):
         # 9 rows, one each 10 ms, and the fifth one late: the latest row less the earliest one, against a row for each
         # asked frame time, is that row's delay. The room is (1 - 0.85) * 8 = 1.2 asked frame times, so 12 ms here.
@@ -1372,6 +1581,7 @@ class AskedRateTests(unittest.TestCase):
         # The room is between the earliest and the latest row: one row 7 ms early and one 7 ms late are 14 ms.
         self.assertFalse(nsf.rate_on_grid([{"ms": 10 * index + {2: -7, 6: 7}.get(index, 0)} for index in range(9)], 10))
 
+    @_fork_case("AskedRateTests")
     def test_what_the_check_of_the_asked_rate_does_not_find_is_said_in_the_head_and_is_true_by_made_rows(self):
         self.assertTrue(hasattr(nsf, "rate_limit_sentence"), "new_surface_frames.py has no `rate_limit_sentence`")
         self.assertEqual(nsf.rate_limit_sentence(120.0),
@@ -1411,12 +1621,18 @@ class AskedRateTests(unittest.TestCase):
 
 
 class SecondFirstTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is SecondFirstTests:
+            _ensure_fork_pool()
+
     """The second key's own first frame, from that key's own opening mark."""
     MARKS = [{"name": "cmdN.start", "ms": 0.0}, {"name": "cmdN.start", "ms": 104.0}]
     # The first key's page and row are on the screen from frame 4 of the recording; the second key was due at
     # 100 ms, its mark began 4 ms after that, and its row is in the third frame after its due time.
     PICTURES = [(OLD, ROW_OLD)] * 3 + [(NEW, HALF)] * 11 + [(NEW, ROW_NEW)] * 240
 
+    @_fork_case("SecondFirstTests")
     def test_the_second_keys_first_frame_is_the_first_row_after_its_mark_with_the_tabs_region_unlike_the_row_before(self):
         got = nsf.one_key(take(self.PICTURES, spans=self.MARKS), "n", gap_ms=100, asked_hz=120)
         self.assertEqual(got["invalid"], [])
@@ -1427,6 +1643,7 @@ class SecondFirstTests(unittest.TestCase):
         self.assertEqual(got["pictures"].get("second_first"), "frame-017.png")
         self.assertEqual(nsf.summarize([got]).get("second_first"), {"frame": {"p50": 3, "max": 3}, "ms": {"p50": 25, "max": 25}})
 
+    @_fork_case("SecondFirstTests")
     def test_a_frame_with_no_row_before_the_second_keys_first_frame_makes_the_row_invalid(self):
         pictures = list(self.PICTURES)
         pictures[13] = None  # the second frame after the second key's due time has no row
@@ -1437,6 +1654,7 @@ class SecondFirstTests(unittest.TestCase):
         self.assertEqual(got["invalid"], ["no-row: 1 of the 3 frames from the second key's mark to second_first have no row (frames 2; "
                                           "the longest step between rows 17 ms): second_first can be at most 8.3 ms early"])
 
+    @_fork_case("SecondFirstTests")
     def test_a_frame_with_no_row_before_a_row_in_which_the_tabs_region_did_not_move_leaves_the_second_keys_time_proved(self):
         # The second key's row comes in the FOURTH frame after its due time. The second frame has no row, and the third
         # frame's row has the region as the first frame's: the second key's change was not in the frame with no row.
@@ -1448,6 +1666,7 @@ class SecondFirstTests(unittest.TestCase):
                                                                          "longest_gap_ms": 17.0, "early_ms_at_most": 0.0}))
         self.assertEqual(got["invalid"], [])
 
+    @_fork_case("SecondFirstTests")
     def test_a_row_says_why_it_has_no_second_first(self):
         one = nsf.one_key(take([(NEW, ROW_NEW)] * 240), "n", asked_hz=120)
         self.assertEqual((one.get("second_first", 0), one.get("second_first_source")), (None, "one key"))
@@ -1462,6 +1681,7 @@ class SecondFirstTests(unittest.TestCase):
         self.assertEqual((still.get("second_first", 0), still.get("second_first_source")),
                          (None, "not known: no row after the second key's `cmdN.start` mark has the outside region unlike the row before it"))
 
+    @_fork_case("SecondFirstTests")
     def test_a_region_that_still_moves_at_the_second_keys_mark_is_said(self):
         # The first key's tab grows in the strip for 20 frames: the strip is unlike the row before it in each row at
         # the second key's mark (103 ms) too, so the first row after the mark is only the earliest one that can be its.
@@ -1474,10 +1694,16 @@ class SecondFirstTests(unittest.TestCase):
 
 
 class RecordsByKindTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is RecordsByKindTests:
+            _ensure_fork_pool()
+
     """The app's opening records are a fact by kind; the proof of the input is its marks and its count of tabs or workspaces."""
     N1, N2 = [{"name": "cmdN.start", "ms": 0.0}], [{"name": "cmdN.start", "ms": 0.0}, {"name": "cmdN.start", "ms": 103.0}]
     T1, T2 = [{"name": "newTab.open", "ms": 0.0}], [{"name": "newTab.open", "ms": 0.0}, {"name": "newTab.open", "ms": 104.0}]
 
+    @_fork_case("RecordsByKindTests")
     def test_the_four_kinds_of_rows_of_a_take_are_each_a_proved_input(self):
         # (key, keys sent, the new records' spare flags, the marks): a Cmd-N that took the workspace reserved at idle makes
         # no record; a second Cmd-N with no reservation makes one; a Cmd-T of a spare one; a Cmd-T of a cold page two.
@@ -1486,6 +1712,7 @@ class RecordsByKindTests(unittest.TestCase):
             with self.subTest(key=key, keys=keys, spare=spare):
                 self.assertEqual(nsf.input_proof(key, keys, len(spare), keys, marks)[0], [])
 
+    @_fork_case("RecordsByKindTests")
     def test_the_records_of_a_row_are_a_fact_by_kind(self):
         fact = getattr(nsf, "records_fact", lambda *_: "the reader has no fact about the records")
         self.assertEqual(fact("n", 1, []), {"count": 0, "spare": [], "possible": [0, 2], "keys_with_no_record": 1})
@@ -1493,20 +1720,29 @@ class RecordsByKindTests(unittest.TestCase):
         self.assertEqual(fact("t", 1, [True]), {"count": 1, "spare": [True], "possible": [1, 2], "more_than_the_keys": 0})
         self.assertEqual(fact("t", 2, [True, False, False]), {"count": 3, "spare": [True, False, False], "possible": [2, 4], "more_than_the_keys": 1})
 
+    @_fork_case("RecordsByKindTests")
     def test_a_count_of_records_that_the_keys_cannot_make_is_a_fault(self):
         self.assertEqual(nsf.input_proof("t", 2, 1, 2, self.T2)[0], ["input: 2 keys sent, the app recorded 1 openings (2 to 4 are possible for Cmd-T)"])
         self.assertEqual(nsf.input_proof("t", 1, 3, 1, self.T1)[0], ["input: 1 keys sent, the app recorded 3 openings (1 to 2 are possible for Cmd-T)"])
         self.assertEqual(nsf.input_proof("n", 1, 3, 1, self.N1)[0], ["input: 1 keys sent, the app recorded 3 openings (0 to 2 are possible for Cmd-N)"])
 
+    @_fork_case("RecordsByKindTests")
     def test_the_marks_and_the_count_stay_the_proof(self):
         self.assertEqual(nsf.input_proof("n", 2, 0, 1, self.N2)[0], ["input: 2 keys sent, 1 more workspaces after them"])
         self.assertEqual(nsf.input_proof("t", 2, 2, 2, self.T1)[0], ["input: 2 keys sent, 1 `newTab.open` marks"])
 
 
 class ScreenRowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ScreenRowTests:
+            _ensure_fork_pool()
+
     """The mode's rows and printed lines with the frames that have no row, the second key's frame and the records."""
 
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.folder = tempfile.mkdtemp(prefix="new-surface-screen-test-")
         self.addCleanup(lambda: __import__("shutil").rmtree(self.folder, ignore_errors=True))
 
@@ -1521,6 +1757,7 @@ class ScreenRowTests(unittest.TestCase):
             report = screen.run()
         return report, said.getvalue()
 
+    @_fork_case("ScreenRowTests")
     def test_a_cmd_n_that_makes_no_record_is_a_valid_row_and_the_row_has_the_fact(self):
         app = FakeApp(self.folder, [(NEW, ROW_NEW)] * 252)
         app.records = []  # each Cmd-N took a workspace that the app reserved at idle
@@ -1531,6 +1768,7 @@ class ScreenRowTests(unittest.TestCase):
                           {"count": 0, "spare": [], "possible": [0, 4], "keys_with_no_record": 2}])
         self.assertEqual([" records=[]" in line for line in said.splitlines() if "-ROW cmd-n-" in line], [True, True])
 
+    @_fork_case("ScreenRowTests")
     def test_a_cmd_t_of_a_cold_page_makes_two_records_and_is_a_valid_row(self):
         app = FakeApp(self.folder, [(NEW, STILL)] * 252)
         app.records = [True, False, False]
@@ -1538,6 +1776,7 @@ class ScreenRowTests(unittest.TestCase):
         self.assertEqual((report["rows"][0]["invalid"], (report["rows"][0].get("opening_records") or {}).get("more_than_the_keys")), ([], 1))
         self.assertIn(" records=[true, false, false]", said)
 
+    @_fork_case("ScreenRowTests")
     def test_a_rows_line_says_the_frames_with_no_row_and_how_early_its_first_frame_can_be(self):
         report, said = self.run_mode(FakeApp(self.folder, [(OLD, ROW_OLD), None] + [(NEW, ROW_NEW)] * 238), keys="n", runs=1)
         line = next(line for line in said.splitlines() if "-ROW cmd-n-idle-0" in line)
@@ -1551,6 +1790,7 @@ class ScreenRowTests(unittest.TestCase):
         self.assertIn(" no_row_to_content_first=0/3 longest_gap_ms=9 early_ms_at_most=0", said)
         self.assertNotIn("partial state", next(line for line in said.splitlines() if "-ROW cmd-n-idle-0" in line))
 
+    @_fork_case("ScreenRowTests")
     def test_a_rows_line_says_that_a_partial_state_is_not_seen_when_its_time_is_proved(self):
         # Frame 1 has no row and frame 2's row shows the old picture: a valid row, with the count and the words.
         report, said = self.run_mode(FakeApp(self.folder, [None, (OLD, ROW_OLD)] + [(NEW, ROW_NEW)] * 238), keys="n", runs=1)
@@ -1564,6 +1804,7 @@ class ScreenRowTests(unittest.TestCase):
         self.assertEqual(report["rows"][0]["invalid"], [])
         self.assertIn(" second_no_row=1/4 second_early_ms_at_most=0 second key's partial state: not seen in 1 frames moving_at_the_mark=False", said)
 
+    @_fork_case("ScreenRowTests")
     def test_a_row_of_two_keys_says_the_second_keys_own_first_frame_and_keeps_its_picture(self):
         app = FakeApp(self.folder, [(OLD, ROW_OLD)] * 3 + [(NEW, HALF)] * 11 + [(NEW, ROW_NEW)] * 240)
         report, said = self.run_mode(app, keys="n", gaps="100", runs=1)
@@ -1574,11 +1815,15 @@ class ScreenRowTests(unittest.TestCase):
         still, said = self.run_mode(FakeApp(self.folder, [(NEW, ROW_NEW)] * 252), keys="n", gaps="100", runs=1)
         self.assertIn(" second_first=none", said)
 
+    @_fork_case("ScreenRowTests")
     def test_a_launch_that_is_not_a_clean_one_makes_each_row_invalid(self):
         fault = "launch: run.json says `recovery` true: the launch follows a crash"
         report, said = self.run_mode(FakeApp(self.folder, [(NEW, ROW_NEW)] * 240), launch_fault=fault, keys="n,t", runs=1)
         self.assertEqual([row["invalid"] for row in report["rows"]], [[fault], [fault]])
         self.assertEqual([case["invalid"] for case in report["cases"].values()], [["launch"], ["launch"]])
+
+
+_FORK_CLASSES.update({"OneKeyTests": OneKeyTests, "OpenedSinceTests": OpenedSinceTests, "InputProofTests": InputProofTests, "ScreenTests": ScreenTests, "FirstFrameSpanTests": FirstFrameSpanTests, "AskedRateTests": AskedRateTests, "SecondFirstTests": SecondFirstTests, "RecordsByKindTests": RecordsByKindTests, "ScreenRowTests": ScreenRowTests})
 
 
 if __name__ == "__main__":

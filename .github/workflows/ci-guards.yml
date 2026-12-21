@@ -2144,6 +2144,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_no_phone_only_refusals.py
 
+      - name: Every Mac prompt a phone can trigger is answered from the phone or listed as a gap
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_phone_answers_mac_prompts.py
+
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_warm_checkout_bounded.py

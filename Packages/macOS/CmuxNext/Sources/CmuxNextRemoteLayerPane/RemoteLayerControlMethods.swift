@@ -28,7 +28,17 @@ public struct RemoteLayerControlMethods {
             .async("remoteLayer.open") { call in
                 let params = call.params.mapValues(\.foundationObject)
                 let source: RemoteLayerHelperSource?
-                do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
+                if let helper = params["helper"] as? String {
+                    // A helper by name (Settings > Helper Apps, the palette's Open Helper…): the sample or an added
+                    // one. Its admission below is the same as its path's.
+                    let arguments = (params["args"] as? [Any])?.compactMap { $0 as? String } ?? []
+                    guard let named = await RemoteLayerPanes.source(helper: helper, approvals: panes.approvals, appBundle: appBundle,
+                                                                    arguments: arguments)
+                    else { return try answer(["error": "no helper \(helper)", "code": "not_found"]) }
+                    source = named
+                } else {
+                    do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
+                }
                 // Before the card: the person is not asked about a tab with no place now (a `pane` no workspace has).
                 try await placed(target, call)
                 var admitted = Admission()
@@ -50,6 +60,10 @@ public struct RemoteLayerControlMethods {
             }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.list") { _ in
                 try answer(["helpers": await panes.approvals.all().map(RemoteLayerHelperApprovals.json)])
+            },
+            // The helpers `remoteLayer.open {helper}` opens by name: the sample this build carries, then the added ones.
+            .async("remoteLayer.helpers.openable") { _ in
+                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle)])
             },
             .async("remoteLayer.helpers.remove") { call in
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }

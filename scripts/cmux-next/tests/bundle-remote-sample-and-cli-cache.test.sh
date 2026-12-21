@@ -27,16 +27,18 @@ fi
 echo "xcrun \$*" >>"$log"
 scratch=""
 arch="arm64"
+cfg="debug"
 while [[ \$# -gt 0 ]]; do
   case "\$1" in
+    -c) cfg="\$2"; shift 2 ;;
     --scratch-path) scratch="\$2"; shift 2 ;;
     --arch) arch="\$2"; shift 2 ;;
     *) shift ;;
   esac
 done
-mkdir -p "\$scratch/\$arch-apple-macosx/debug"
-printf '#!/bin/sh\necho sample\n' >"\$scratch/\$arch-apple-macosx/debug/cmux-remote-layer-sample"
-chmod +x "\$scratch/\$arch-apple-macosx/debug/cmux-remote-layer-sample"
+mkdir -p "\$scratch/\$arch-apple-macosx/\$cfg"
+printf '#!/bin/sh\necho sample\n' >"\$scratch/\$arch-apple-macosx/\$cfg/cmux-remote-layer-sample"
+chmod +x "\$scratch/\$arch-apple-macosx/\$cfg/cmux-remote-layer-sample"
 EOF
 
 cat >"$tmp/bin/codesign" <<EOF
@@ -61,7 +63,7 @@ run_sample() {
   : >"$log"
   env TARGET_BUILD_DIR="$tmp/build" WRAPPER_NAME="cmux.app" TARGET_TEMP_DIR="$tmp/temp" \
     SRCROOT="$fixture" CONFIGURATION="${SAMPLE_CFG:-Debug}" \
-    PRODUCT_BUNDLE_IDENTIFIER="com.cmuxterm.app.debug" ARCHS=arm64 \
+    PRODUCT_BUNDLE_IDENTIFIER="${SAMPLE_BUNDLE_ID:-com.cmuxterm.app.debug}" ARCHS=arm64 \
     EXPANDED_CODE_SIGN_IDENTITY="${SAMPLE_ID:-AppleDev}" \
     CMUX_REMOTE_LAYER_SAMPLE_ALLOW_NON_DARWIN=1 \
     CMUX_XCRUN="$tmp/bin/xcrun" CMUX_CODESIGN="$tmp/bin/codesign" \
@@ -104,8 +106,21 @@ SAMPLE_ID="DeveloperID" run_sample
 assert_count xcrun 1 "sample missing output"
 assert_count codesign 1 "sample missing output"
 
-# 1f. Release skip removes destination and clears input key.
-SAMPLE_CFG="Release" SAMPLE_ID="DeveloperID" run_sample
+# 1f. A Release build (Nightly, RC, stable) bundles it too, built with SwiftPM's release configuration, and its
+# bundle id does not matter: a Nightly user has the sample to open.
+SAMPLE_CFG="Release" SAMPLE_ID="DeveloperID" SAMPLE_BUNDLE_ID="com.cmuxterm.app.nightly" run_sample
+assert_count xcrun 1 "sample release"
+assert_count codesign 1 "sample release"
+grep -q -- "-c release" "$log" || { echo "FAIL [sample release]: not built with -c release" >&2; cat "$log" >&2; exit 1; }
+[[ -x "$tmp/build/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample" ]]
+
+# 1g. Switching back to Debug rebuilds (the configuration is part of the input key).
+SAMPLE_ID="DeveloperID" run_sample
+assert_count xcrun 1 "sample config change"
+grep -q -- "-c debug" "$log"
+
+# 1h. CMUX_NEXT_SKIP_REMOTE_LAYER_SAMPLE=1 removes destination and clears input key.
+CMUX_NEXT_SKIP_REMOTE_LAYER_SAMPLE=1 run_sample
 [[ ! -e "$tmp/build/cmux.app/Contents/Library/RemoteLayerSample" ]]
 [[ ! -e "$tmp/temp/remote-layer-sample.input-key" ]]
 

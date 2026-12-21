@@ -3,6 +3,39 @@
 
 use super::*;
 
+/// A relay forwards the original prompt without constructing an inbox
+/// item. Keep any explicit topic on its durable provenance before a hold,
+/// queue or steer. A reply already bound to a thread stays there.
+pub(in crate::hub) fn bind_relay_thread(session: &Session, opts: &mut PromptOptions) {
+    let Some(thread) = opts.thread.as_deref() else { return };
+    if !chief_relay(&session.meta()) {
+        return;
+    }
+    if let Some(p) = opts.provenance.as_mut().and_then(Value::as_object_mut) {
+        p.entry("threadId").or_insert_with(|| json!(thread));
+    }
+}
+
+/// Whether the chat's agent can read its inbox: it has cmux's tools (`inbox_read`), as its agent
+/// was launched (`hub/tools.rs`), or will be by this daemon. Not one of a remote origin, nor any
+/// while the daemon-wide switch turns the tools off (`agent_tools::SWITCH_ENV`).
+pub(in crate::hub) fn reads_inbox(session: &Session) -> bool {
+    let switch = std::env::var_os(crate::agent_tools::SWITCH_ENV);
+    let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+    !meta.remote_origin
+        && !chief_relay(&meta)
+        && switch.is_none_or(|v| v != "0")
+        && session.launched_with_tools.load(Ordering::SeqCst) != 2
+}
+
+/// The Chief ACP adapter forwards to Home. It cannot use the relay
+/// session's inbox tools. Forward each original prompt with its own
+/// sender, class and thread, even when a previous turn already ran.
+pub(in crate::hub) fn chief_relay(meta: &crate::store::SessionMeta) -> bool {
+    meta.family.as_deref() == Some(crate::config::CHIEF_FAMILY)
+        || meta.harness == crate::config::CHIEF_PROFILE
+}
+
 /// The longest wait between tries of notices refused in a row ([`refused_retry_at`]).
 pub const REFUSED_RETRY_MAX_MS: u64 = 60 * 60 * 1000;
 
@@ -109,10 +142,17 @@ impl Hub {
         if controls(&session.meta(), sender_session(provenance).as_deref()) {
             return Route::Plain;
         }
-        // Whether the sender named the class, read before an unclassed message files as an FYI:
-        // only that default FYI wakes on a wait (`notice_waited`).
+        // Plain sends use the same action default as the queue. Tool notices and broker
+        // forwards keep their quiet default, including retried program notifications.
+        // Keep the sender's choice separate for notice_waited.
         let given = class.is_some();
-        let class = default_notice_class(class);
+        let class = if crate::prompt_provenance::is_notice(provenance)
+            || crate::prompt_provenance::relay_of(provenance).is_some()
+        {
+            default_notice_class(class)
+        } else {
+            class.unwrap_or(PromptClass::Result)
+        };
         Route::Inbox(agent, class, given)
     }
 
@@ -808,8 +848,8 @@ fn delivered(prompt_id: &str, held: bool) -> Value {
 /// (`prompt_provenance::waited`), which wakes the chat whatever its class (`wakes_as`). An FYI
 /// its sender named (`--class fyi`) never does: its sender said it wakes nobody, and a resend
 /// from a peer's outbox or an ssh carry does not change that. Those were 124 of 252 co-owner
-/// notes a day on one lane host, each waking an idle chat for nothing. An unclassed message,
-/// filed as an FYI by default, still wakes when it waited (#55196): it may be a question.
+/// notes a day on one lane host, each waking an idle chat for nothing. An unclassed agent send
+/// still wakes when it waited for the peer (#55196).
 pub(super) fn notice_waited(class: PromptClass, given: bool, provenance: Option<&Value>) -> bool {
     crate::prompt_provenance::waited(provenance) && !(given && class == PromptClass::Fyi)
 }
@@ -838,4 +878,109 @@ pub(super) fn take_superseded(inbox: &mut Inbox, key: &str, sender: &str, by: &s
         inbox.settled.notify_waiters();
     }
     gone
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod relay_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn plain_agent_sends_and_background_notices_have_distinct_defaults() {
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let meta = json!({"schema": crate::store::META_SCHEMA, "id": "receiver", "name": "receiver",
+            "harness": "fake", "cwd": "/tmp", "status": "idle", "turnCount": 3,
+            "createdAt": 1, "updatedAt": 2});
+        let session = hub.insert_test_session(serde_json::from_value(meta).unwrap());
+        let blocks = [json!({"type": "text", "text": "update"})];
+        let sender = crate::prompt_provenance::session_message("sender", "sender", &session.id);
+        let tool = crate::prompt_provenance::notice(
+            &json!({"sender":"job","severity":"info"}),
+            &session.id,
+        );
+        let mut program = crate::prompt_provenance::named_sender("reports", &session.id);
+        program.set("fromRelay", json!({"by":"lane-gh","machine":"worker","session":"job"}));
+        program.set(crate::prompt_provenance::WAITED, json!(true));
+        for (from, default) in [
+            (&sender, PromptClass::Result),
+            (&tool, PromptClass::Fyi),
+            (&program, PromptClass::Fyi),
+        ] {
+            for declared in std::iter::once(None).chain(PromptClass::ALL.map(Some)) {
+                let route = hub.inbox_route(
+                    &session,
+                    "p",
+                    &blocks,
+                    Control::Local,
+                    false,
+                    declared,
+                    Some(from),
+                    Some("sender"),
+                    true,
+                );
+                let Route::Inbox(_, class, given) = route else { panic!("expected inbox") };
+                assert_eq!(class, declared.unwrap_or(default));
+                assert_eq!(given, declared.is_some());
+            }
+        }
+        hub.shutdown_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_chief_relay_preserves_a_plain_senders_identity_instead_of_opening_an_inbox() {
+        for (profile, family) in
+            [("chief", Some("chief")), ("chief", None), ("team-chief", Some("chief"))]
+        {
+            let mut cfg = crate::config::Config::default();
+            cfg.store.mode = crate::config::StoreMode::Memory;
+            let store =
+                crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+            let meta = json!({"schema":crate::store::META_SCHEMA,"id":"owner-relay","name":"custom",
+        "harness":profile,"family":family,"cwd":"/tmp","status":"idle","turnCount":3,"createdAt":1,"updatedAt":2});
+            let hub = Hub::new(cfg, store);
+            let session = hub.insert_test_session(serde_json::from_value(meta).unwrap());
+            let words = [json!({"type":"text","text":"a result for the owner"})];
+            let from = crate::prompt_provenance::session_message("worker", "worker", &session.id);
+            let route = hub.inbox_route(
+                &session,
+                "p-1",
+                &words,
+                Control::Local,
+                false,
+                Some(PromptClass::Block),
+                Some(&from),
+                Some("worker"),
+                true,
+            );
+            assert!(matches!(route, Route::Plain), "{profile} cannot read the terminal inbox");
+            let mut opts = PromptOptions {
+                agent: Some("alias".into()),
+                provenance: Some(from),
+                thread: Some("topic:release".into()),
+                ..Default::default()
+            };
+            bind_relay_thread(&session, &mut opts);
+            assert_eq!(opts.provenance.as_ref().unwrap()["threadId"], "topic:release");
+            opts.thread = Some("pr:17".into());
+            bind_relay_thread(&session, &mut opts);
+            assert_eq!(opts.provenance.as_ref().unwrap()["threadId"], "topic:release");
+            *hub.surge_inbox.lock().unwrap() = Some(true);
+            for count in 0..4 {
+                assert!(
+                    hub.hold_surge_message(
+                        &session,
+                        &format!("burst-{count}"),
+                        "worker",
+                        &words,
+                        &opts
+                    )
+                    .unwrap()
+                    .is_none()
+                );
+            }
+            hub.shutdown_all().await;
+        }
+    }
 }

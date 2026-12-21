@@ -6,6 +6,7 @@ import "../shared/desktop";
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import { MockTasksProvider } from "./mockProvider";
@@ -78,4 +79,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "tasks") mountTasksPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "tasks") {
+  void holdFirstPaint(mountTasksPage(root).start());
+}

@@ -31,7 +31,7 @@ cmux-encode = { path = "../cmux-encode" }
 cmux-rd-link = { path = "../cmux-rd-link", features = ["net"], optional = true }
 cmux-wg = { path = "../cmux-wg" }
 getrandom = "0.3"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"
 # The bench decoder only (OpenH264 from source never ships in the host).

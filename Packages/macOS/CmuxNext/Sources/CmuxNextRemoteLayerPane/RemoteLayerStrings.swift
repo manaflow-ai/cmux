@@ -11,6 +11,8 @@ nonisolated enum RemoteLayerStrings {
     static var didNotConnect: String {
         t("remoteLayer.didNotConnect", "it never connected to cmux; it may not support cmux panes")
     }
+    /// The sample helper's name in Settings > Helper Apps and the palette's Open Helper….
+    static var sampleName: String { t("remoteLayer.sample.name", "Sample Helper") }
     static var tabTitle: String { t("remoteLayer.tab.title", "Helper") }
     static var emptyTitle: String { t("remoteLayer.empty.title", "No helper") }
     static var emptyDetail: String { t("remoteLayer.empty.detail", "Choose a helper app to show its window in this pane.") }

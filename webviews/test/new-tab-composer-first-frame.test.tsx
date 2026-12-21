@@ -170,10 +170,13 @@ async function render(summary: Summary, emptyCatalog = false) {
   });
 }
 
-/// The model button's effort and the access chip, in order, as kind and label.
+/// The effort and the access chip, in order, as kind and label. Effort is its own chip after the model
+/// (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers), else the model button's detail.
 const chips = () =>
   [
-    ...host.querySelectorAll<HTMLElement>(".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label), .acpmux-mode"),
+    ...host.querySelectorAll<HTMLElement>(
+      ".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label), .acpmux-effort .acpmux-picker-button, .acpmux-mode",
+    ),
   ].map((chip) =>
     chip.classList.contains("acpmux-mode")
       ? { kind: "mode", label: (chip.querySelector(".acpmux-picker-button")?.textContent ?? "").trim() }
@@ -192,8 +195,8 @@ test("a new chat paints its last effort and its kept start mode on the first fra
   expect(earlier.map((chip) => chip.kind)).toEqual(["effort", "mode"]);
   expect(earlier.every((chip) => chip.label.length > 0)).toBe(true);
   expect(earlier[0]!.label).toBe("High");
-  // One model control: no effort chip beside it.
-  expect(host.querySelector(".acpmux-effort")).toBeNull();
+  // The model button names the model alone: its level is the effort chip's.
+  expect(host.querySelector(".acpmux-model .acpmux-model-detail")).toBeNull();
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();

@@ -23,8 +23,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
+import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 TESTS = Path("Packages/macOS/CmuxNext/Tests")
@@ -54,13 +57,20 @@ def gated_commands(repo: Path) -> dict[str, str]:
     return gated
 
 
-def findings(repo: Path) -> list[str]:
-    gated = gated_commands(repo)
-    out = []
-    for path in sorted((repo / TESTS).rglob("*.swift")):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        if "identify" not in text:
+_GATED_COMMANDS: dict[str, str] = {}
+
+
+def _scan_fixture_caps_chunk(chunk: list[tuple[str, str]]) -> list[str]:
+    gated = _GATED_COMMANDS
+    out: list[str] = []
+    for full, rel in chunk:
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        if b"identify" not in raw:
             continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         advertised = set(CAPABILITY.findall(text))
         for literal in LITERAL.finditer(text):
             body = literal.group(2)
@@ -72,10 +82,55 @@ def findings(repo: Path) -> list[str]:
             for command in sorted(answered - allowed):
                 capability = gated.get(command)
                 if capability and capability not in advertised:
-                    out.append(f"{path.relative_to(repo)}:{line}: the stand-in daemon answers `{command}` but never "
+                    out.append(f"{rel}:{line}: the stand-in daemon answers `{command}` but never "
                                f"advertises `{capability}`, which the app's generated request needs before it "
                                f"sends it: add it to the stand-in's identify capabilities (or mark "
                                f"`# fixture-capability-unadvertised: {command}` when the refusal is the test)")
+    return out
+
+
+def findings(repo: Path) -> list[str]:
+    global _GATED_COMMANDS
+    gated = gated_commands(repo)
+    tests_dir = repo / TESTS
+    work: list[tuple[str, str]] = []
+    if tests_dir.is_dir():
+        repo_str = str(repo)
+        repo_prefix = repo_str.rstrip(os.sep) + os.sep
+        prefix_len = len(repo_prefix)
+        for dirpath, _, filenames in os.walk(str(tests_dir)):
+            for name in filenames:
+                if name.endswith(".swift"):
+                    full = os.path.join(dirpath, name)
+                    rel = full[prefix_len:] if full.startswith(repo_prefix) else os.path.relpath(full, repo_str)
+                    work.append((full, rel))
+        work.sort(key=lambda item: item[1].split(os.sep))
+    workers = min(os.cpu_count() or 1, 8)
+    _GATED_COMMANDS = gated
+    try:
+        if (
+            len(work) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_fixture_caps_chunk", None) is _scan_fixture_caps_chunk
+        ):
+            chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_fixture_caps_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_fixture_caps_chunk(work)]
+        else:
+            parts = [_scan_fixture_caps_chunk(work)]
+    finally:
+        _GATED_COMMANDS = {}
+    out: list[str] = []
+    for part in parts:
+        out.extend(part)
     return out
 
 

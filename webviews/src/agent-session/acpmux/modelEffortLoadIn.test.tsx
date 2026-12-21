@@ -116,6 +116,23 @@ function snapshot(sessionId: string, effort?: string, harness = "claude"): Acpmu
   } as AcpmuxSnapshot;
 }
 type Face = { model: string; effort: string; compact: string };
+/// The chip's model and level: the effort chip after the model's (Aziz, 2026-12-15: match the iPhone
+/// composer's model and effort pickers), else the model button's own detail where it still draws one.
+function faceOf(container: HTMLElement): Face {
+  const chip = container.querySelector<HTMLElement>(".acpmux-effort .acpmux-picker-button");
+  return {
+    model: container.querySelector(".acpmux-model-name")?.textContent?.trim() ?? "",
+    effort:
+      chip?.textContent?.trim() ??
+      container.querySelector('.acpmux-model-detail[data-fit-forms^="full"]')?.textContent?.trim() ??
+      "",
+    compact:
+      (chip
+        ? chip.querySelector('[data-fit-part="effort"][data-fit-forms~="short"]')
+        : container.querySelector('.acpmux-model-detail[data-fit-forms="short"]')
+      )?.getAttribute("data-label") ?? "",
+  };
+}
 async function frames(makeSnapshots: () => AcpmuxSnapshot[], rememberedEffort = "medium"): Promise<Face[]> {
   const container = installDom();
   seedLastPicks({ global: { harness: "claude", model: MODEL }, folders: [] });
@@ -136,12 +153,7 @@ async function frames(makeSnapshots: () => AcpmuxSnapshot[], rememberedEffort = 
         />,
       ),
     );
-    result.push({
-      model: container.querySelector(".acpmux-model-name")?.textContent?.trim() ?? "",
-      effort: container.querySelector('.acpmux-model-detail[data-fit-forms^="full"]')?.textContent?.trim() ?? "",
-      compact:
-        container.querySelector('.acpmux-model-detail[data-fit-forms="short"]')?.getAttribute("data-label") ?? "",
-    });
+    result.push(faceOf(container));
   }
   return result;
 }

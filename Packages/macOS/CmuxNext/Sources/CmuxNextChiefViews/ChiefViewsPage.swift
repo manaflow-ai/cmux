@@ -1,6 +1,5 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 public import CmuxNextDesign
 public import Foundation
 import CmuxNextAgentActivity
@@ -17,10 +16,13 @@ extension PageDescriptor {
 /// What the gallery needs from the app: where the agents are and how to show one. The app passes
 /// its machines and its navigation; nothing here holds an app object.
 public struct ChiefViewsHost {
+    /// A workspace's machine identity and lazy display-name reader for the Chief view gallery and backdrop glow.
+    /// `name` is evaluated inside each workspace's observation so list reads do not subscribe to machine labels.
+    public typealias Machine = (id: String, isLocal: Bool, name: @MainActor () -> String?)
     /// Every workspace on every machine (`MachineRegistry.allWorkspaces`).
-    var workspaces: @MainActor () -> [(WorkspaceModel, DaemonService)]
-    /// A remote machine's display name.
-    var machineName: @MainActor (DaemonService) -> String?
+    var workspaces: @MainActor () -> [(WorkspaceModel, Machine)]
+    /// Localized refusal when a page invokes a person-only op without a click or key.
+    var personOnlyMessage: @MainActor () -> String
     /// Reveals an acpmux chat by session id (the `cmux://session/<id>` path).
     var openChat: @MainActor (String) throws -> Void
     /// Reveals a terminal tab by its id; false when it is gone.
@@ -31,13 +33,13 @@ public struct ChiefViewsHost {
     /// alive as long as the app keeps this host.
     var agentGlow: AgentGlowReader?
 
-    public init(workspaces: @escaping @MainActor () -> [(WorkspaceModel, DaemonService)],
-                machineName: @escaping @MainActor (DaemonService) -> String?,
+    public init(workspaces: @escaping @MainActor () -> [(WorkspaceModel, ChiefViewsHost.Machine)],
+                personOnlyMessage: @escaping @MainActor () -> String,
                 openChat: @escaping @MainActor (String) throws -> Void,
                 revealTab: @escaping @MainActor (String) -> Bool,
                 openURL: @escaping @MainActor (URL) -> Void) {
         self.workspaces = workspaces
-        self.machineName = machineName
+        self.personOnlyMessage = personOnlyMessage
         self.openChat = openChat
         self.revealTab = revealTab
         self.openURL = openURL
@@ -80,10 +82,8 @@ extension ChiefViewsPageProvider.Host {
     /// The app's host: its lanes and tabs, the network, this app's defaults.
     static func live(_ app: ChiefViewsHost) -> Self {
         Self(
-            agents: {
-                ChiefViewsAgent.current(lanes: .shared, workspaces: app.workspaces(), machineName: app.machineName)
-            },
-            agentsFeed: { ChiefViewsAgentsFeed(lanes: .shared, workspaces: app.workspaces, machineName: app.machineName) },
+            agents: { ChiefViewsAgent.current(lanes: .shared, workspaces: app.workspaces()) },
+            agentsFeed: { ChiefViewsAgentsFeed(lanes: .shared, workspaces: app.workspaces) },
             fetch: ChiefViewsPageProvider.liveFetch,
             defaults: .standard,
             environment: ProcessInfo.processInfo.environment,
@@ -94,7 +94,8 @@ extension ChiefViewsPageProvider.Host {
                 case .terminal: guard app.revealTab(id) else { throw ActionFailure(message: ChiefViewsStrings.gone) }
                 }
             },
-            openURL: app.openURL)
+            openURL: app.openURL,
+            personOnlyMessage: app.personOnlyMessage)
     }
 }
 
