@@ -151,10 +151,10 @@ final class WorkspacesMetalSnapshotBuilder {
         case .row:
             return ListRow(id: id, kind: WorkspacesMetalKind.row.rawValue, content: content,
                            isDraggable: draggableSections.contains(section))
-        case let .group(header):
-            // A drop on its middle goes into the group (the Mac's header band).
+        case .group:
+            // A drop on its middle goes into the group (the Mac's header band; an archived group too: it stays archived).
             return ListRow(id: id, kind: WorkspacesMetalKind.group.rawValue, content: content, isDraggable: false,
-                           acceptsInto: section == "recent" && !header.group.isArchivedOrNil)
+                           acceptsInto: section == "recent")
         case .title:
             return ListRow(id: id, kind: WorkspacesMetalKind.title.rawValue, content: content, isDraggable: false)
         case .folder:
@@ -259,7 +259,4 @@ enum WorkspacesMetalActionName {
     }
 }
 
-private extension MacWorkspaceGroup {
-    var isArchivedOrNil: Bool { isArchived == true }
-}
 #endif
