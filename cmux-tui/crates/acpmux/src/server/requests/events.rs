@@ -26,6 +26,10 @@ pub(super) fn handle(
     params: &Value,
     caller: Option<&str>,
 ) -> Result<Value, RpcError> {
+    if let Some(incoming_epoch) = params.get("ownershipEpoch").and_then(Value::as_u64) {
+        hub.validate_ownership_epoch(incoming_epoch)
+            .map_err(crate::hub::migration_fence::StaleEpochError::into_rpc_error)?;
+    }
     let s = hub.resolve(session_key(params)?)?;
     if m == method::MUX_ATTACHMENT {
         let id =
@@ -115,6 +119,73 @@ pub(super) fn handle(
             }));
         };
         after = seen;
+    }
+    if let Some(after_hash) = str_param(params, "afterHash") {
+        if since_seen || before.is_some() || turns.is_some() || prompt_index || turn_opener {
+            return Err(RpcError::invalid_params(
+                "afterHash cannot be combined with sinceSeen, beforeSeq, turns, promptIndex, or turnOpener",
+            ));
+        }
+        let cursor = crate::hub::migration_fence::DeltaSyncCursor {
+            after_seq: after,
+            after_hash: after_hash.to_owned(),
+        };
+        let delta = hub
+            .delta_events(&s.id, &cursor)
+            .map_err(|e| RpcError::internal(format!("delta events failed: {e}")))?;
+        let log_stamp = hub.page_log_stamp(&s.id);
+        let epoch = hub.ownership_epoch();
+        let (ev_out, has_more, last_seq, through, status, extra_k, extra_v, head_hash) = match delta
+        {
+            crate::hub::migration_fence::DeltaResult::InSync { head_seq, head_hash } => {
+                (Vec::new(), false, head_seq, head_seq, "in_sync", None, Value::Null, head_hash)
+            }
+            crate::hub::migration_fence::DeltaResult::Delta {
+                from_seq,
+                mut events,
+                head_seq,
+                head_hash,
+            } => {
+                let has_more = events.len() > limit;
+                if has_more {
+                    events.truncate(limit);
+                }
+                let through = if has_more { newest_seq(&events) } else { head_seq };
+                (
+                    values(&s.id, events),
+                    has_more,
+                    head_seq,
+                    through,
+                    "delta",
+                    Some("fromSeq"),
+                    json!(from_seq),
+                    head_hash,
+                )
+            }
+            crate::hub::migration_fence::DeltaResult::ResetRequired {
+                reason,
+                head_seq,
+                head_hash,
+            } => (
+                Vec::new(),
+                false,
+                head_seq,
+                0,
+                "reset_required",
+                Some("resetReason"),
+                json!(reason.as_str()),
+                head_hash,
+            ),
+        };
+        let mut reply = json!({
+            "events": ev_out, "hasMore": has_more, "lastSeq": last_seq, "pageThrough": through,
+            "createdAt": created, "logStamp": log_stamp, "deltaStatus": status,
+            "headHash": head_hash, "ownershipEpoch": epoch,
+        });
+        if let (Some(k), Some(obj)) = (extra_k, reply.as_object_mut()) {
+            obj.insert(k.to_owned(), extra_v);
+        }
+        return Ok(reply);
     }
     if after > last {
         return Err(RpcError::invalid_params(format!(

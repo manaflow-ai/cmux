@@ -95,4 +95,4 @@ windows-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }

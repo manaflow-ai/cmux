@@ -1,4 +1,4 @@
-import CmuxNextBridge
+import CmuxNextCompat
 import CoreGraphics
 import Testing
 

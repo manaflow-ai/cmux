@@ -105,9 +105,21 @@ final class ShellModel {
         case .chief: chiefPath.count
         case .workspaces: workspacesSplit ? 0 : workspacesPath.count
         case .feed: feedPath.count
-        case .settings: settingsPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: workspacesSplit)
         case .search: 0
         }
+    }
+
+    /// Settings' pushed pages. In the wide layout (``workspacesSplit`` follows it) the path's first
+    /// route is the page beside the list (`SettingsScreen`'s split), not a push.
+    static func settingsDepth(_ path: [SettingsRoute], split: Bool) -> Int {
+        split ? max(path.count - 1, 0) : path.count
+    }
+
+    /// Settings' path once its tab is tapped again: back to the root, or in the wide layout back to
+    /// the page beside the list, which stays chosen.
+    static func settingsRoot(_ path: [SettingsRoute], split: Bool) -> [SettingsRoute] {
+        split ? Array(path.prefix(1)) : []
     }
 
     func popToRoot(of tab: RootTab) {
@@ -115,7 +127,9 @@ final class ShellModel {
         case .chief: if !chiefPath.isEmpty { chiefPath = NavigationPath() }
         case .workspaces: if !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
         case .feed: if !feedPath.isEmpty { feedPath.removeAll() }
-        case .settings: if !settingsPath.isEmpty { settingsPath.removeAll() }
+        case .settings:
+            let root = Self.settingsRoot(settingsPath, split: workspacesSplit)
+            if settingsPath != root { settingsPath = root }
         case .search: break
         }
     }
@@ -967,7 +981,7 @@ final class ShellModel {
         case .chief: chiefPath.count
         case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
-        case .settings: settingsPath.count
+        case .settings: Self.settingsDepth(settingsPath, split: split)
         // Never selected (``openWorkspacesSearch()``).
         case .search: 0
         }

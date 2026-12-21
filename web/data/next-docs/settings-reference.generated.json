@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 900,
+  "count": 901,
   "sections": [
     {
       "id": "general",
@@ -3292,6 +3292,24 @@
           "kind": "choice_or_number",
           "default": 800,
           "group": "Agent Chat"
+        },
+        {
+          "key": "app.appIcon",
+          "title": "App icon",
+          "help": "Follow macOS or choose a fixed Dock icon.",
+          "kind": "choice",
+          "default": "automatic",
+          "group": "App Theme",
+          "values": [
+            "automatic",
+            "light",
+            "dark",
+            "mono",
+            "tinted",
+            "tintedDark",
+            "clear",
+            "clearDark"
+          ]
         },
         {
           "key": "app.uiScale",
