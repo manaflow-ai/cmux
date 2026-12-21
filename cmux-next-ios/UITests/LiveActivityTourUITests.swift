@@ -53,13 +53,8 @@ final class LiveActivityTourUITests: XCTestCase {
             XCUIDevice.shared.press(.home)
             sleep(3)
             capture("island-compact-several", appearance)
-            // iOS draws the minimal presentation only beside another app's activity: a Clock timer.
-            if startClockTimer() {
-                XCUIDevice.shared.press(.home)
-                sleep(3)
-                capture("island-minimal-beside-timer", appearance)
-                stopClockTimer()
-            }
+            // iOS draws the minimal presentation only beside another app's activity; the simulator
+            // has no app that starts one (no Clock), so minimal is not captured here.
             openNotificationCenter()
             capture("lock-several", appearance)
             closeNotificationCenter()
@@ -143,29 +138,6 @@ final class LiveActivityTourUITests: XCTestCase {
         let allows = springboard.buttons.matching(identifier: "Allow").allElementsBoundByIndex
         allows.max { $0.frame.minY < $1.frame.minY }?.tap()
         sleep(2)
-    }
-
-    @MainActor
-    private func startClockTimer() -> Bool {
-        let clock = XCUIApplication(bundleIdentifier: "com.apple.mobiletimer")
-        clock.launch()
-        let timers = clock.buttons["Timers"].firstMatch
-        guard timers.waitForExistence(timeout: 8) else { return false }
-        timers.tap()
-        let start = clock.buttons["Start"].firstMatch
-        guard start.waitForExistence(timeout: 5) else { return false }
-        start.tap()
-        sleep(1)
-        return true
-    }
-
-    @MainActor
-    private func stopClockTimer() {
-        let clock = XCUIApplication(bundleIdentifier: "com.apple.mobiletimer")
-        clock.activate()
-        let cancel = clock.buttons["Cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 5) { cancel.tap() }
-        clock.terminate()
     }
 
     @MainActor
