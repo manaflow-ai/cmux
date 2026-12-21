@@ -103,7 +103,7 @@ struct SidebarMetalRenderParityTests {
     }
 
     /// The scroll view's visible list as its layers draw it, top row first.
-    static func layers(_ run: Run, into ctx: CGContext, scale: CGFloat) {
+    static func layers(_ run: SidebarMetalDragParityTests.Run, into ctx: CGContext, scale: CGFloat) {
         let clip = run.scroll.contentView
         guard let layer = run.list.layer else { return }
         ctx.saveGState()
@@ -116,13 +116,13 @@ struct SidebarMetalRenderParityTests {
         ctx.restoreGState()
     }
 
-    static func size(_ run: Run) -> (width: Int, height: Int, scale: CGFloat) {
+    static func size(_ run: SidebarMetalDragParityTests.Run) -> (width: Int, height: Int, scale: CGFloat) {
         let scale = run.window.backingScaleFactor
         let clip = run.scroll.contentView.bounds.size
         return (Int(clip.width * scale), Int(clip.height * scale), scale)
     }
 
-    static func views(_ run: Run) -> CGImage? {
+    static func views(_ run: SidebarMetalDragParityTests.Run) -> CGImage? {
         let (width, height, scale) = size(run)
         guard let ctx = context(width, height) else { return nil }
         layers(run, into: ctx, scale: scale)
@@ -130,7 +130,7 @@ struct SidebarMetalRenderParityTests {
     }
 
     /// The Metal frame, with the list's own layers (rows hidden; the card, the field, the gap) over it.
-    static func metal(_ run: Run) -> CGImage? {
+    static func metal(_ run: SidebarMetalDragParityTests.Run) -> CGImage? {
         guard let metal = run.list.metal, let frame = metal.view.surface.renderImage() else { return nil }
         let (width, height, scale) = size(run)
         guard let ctx = context(width, height) else { return nil }
