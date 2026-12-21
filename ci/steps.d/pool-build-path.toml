@@ -12,6 +12,9 @@ timeout = 900
 title = "app FFI workspace compiles (pool build path)"
 about = "cargo check --locked --workspace --all-targets in cmux-tui/crates/cmux-app-ffi"
 needs = ["rust"]
+# reads_diff = false: pure cargo check on the cmux-app-ffi workspace tree, never the diff.
+reads_diff = false
+ignore = ["cmux-tui/crates/**/*.md"]
 inputs = [
   "ci/steps.d/pool-build-path.toml",
   "cmux-tui/bindings/rust/**",

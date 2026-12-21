@@ -1,6 +1,8 @@
 [step.fixture-daemon-capabilities]
 job = "linux"
 timeout = 120
+# reads_diff = false: checks stand-in daemons against sdk-schema/bindings on the tree, never the diff.
+reads_diff = false
 title = "Test stand-in daemons advertise what their commands need"
 about = "every stand-in daemon in the cmux-next Swift tests advertises the capability each generated request it answers requires, so the app does not refuse to send it (LayoutSizeCommandsTests, #69977)"
 inputs = [
