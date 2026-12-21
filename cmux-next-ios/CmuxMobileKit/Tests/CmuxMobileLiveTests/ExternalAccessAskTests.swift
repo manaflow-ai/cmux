@@ -39,7 +39,7 @@ import Testing
         #expect(external.explanation(macName: nil).first == "Allow cmux to access Documents on your Mac")
         #expect(request.options.map(\.id) == ["allow_once", "reject_once"], "answered from the phone as any ask")
 
-        let fullDisk = try #require(self.request(ask(
+        let fullDisk = try #require(request(ask(
             #"{"kind":"full_disk_access","target":"/Users/you/Library/Mail/x","operation":"read_text_file","platform":"macos"}"#))?.externalAccess)
         #expect(fullDisk.access == .fullDisk)
         #expect(fullDisk.explanation(macName: "Studio").prefix(2) == [

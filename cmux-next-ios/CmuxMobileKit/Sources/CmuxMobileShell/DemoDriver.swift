@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-relink", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "inline-composer", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "instant-send", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "chief-pushed", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames).union(chiefWithoutMacNames).union(workspaceSubtitleNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-relink", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "instant-send", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "chief-pushed", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames).union(chiefWithoutMacNames).union(workspaceSubtitleNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -367,7 +367,6 @@ struct DemoDriver {
         case "terminal-bench": await terminalBench()
         case "approve": await approve()
         case "workspace-new": await workspaceNew()
-        case "inline-composer": await inlineComposer()
         case "connect-mac": await connectMac()
         case "connect-mac-no-account":
             shell.store.accountMacCount = 0
@@ -1705,7 +1704,7 @@ final class DemoStartScript {
         if let session = bound[summary.id] { return session }
         let tab = summary.id
         let harness = summary.harness
-        var hooks = StartOnSendAgentSource.Hooks(
+        let hooks = StartOnSendAgentSource.Hooks(
             startWith: { [self] _, start in
                 starts[tab] = start
                 try await Task.sleep(for: pause)
@@ -1729,8 +1728,6 @@ final class DemoStartScript {
                 return true
             },
             choices: choices(harness: harness))
-        // As the live app's: the composer's folder chip chooses the folder before the first message.
-        hooks.choosesFolder = true
         let source = StartOnSendAgentSource(summary: summary, macName: "MacBook Pro", supported: script != "older", hooks: hooks)
         if script == "stay-offline" { source.macWaits = 400 }
         return source

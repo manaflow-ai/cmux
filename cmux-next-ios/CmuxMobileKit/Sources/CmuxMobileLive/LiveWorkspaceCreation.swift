@@ -1771,15 +1771,11 @@ extension LiveWorkspaceCreationBackend {
     /// then the agent the Mac's tab names; with none the daemon starts the Mac's default agent, as
     /// the Mac's own first send does. `cwd` is what the phone knows of the tab's folder otherwise.
     public func startAppTab(tabID: String, macID: String, cwd: String?, homeConfirmed: Bool = false,
-                            picks: AgentChatStart = AgentChatStart(), choice: AgentHarnessChoice? = nil,
-                            chosenFolder: String? = nil) async throws -> AppTabStartResult {
+                            picks: AgentChatStart = AgentChatStart(), choice: AgentHarnessChoice? = nil) async throws -> AppTabStartResult {
         guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return .offline }
         if Self.predatesAppTabStart(daemonCapabilities(macID)) { return .unsupported }
         let pending = pendingTabStarts[tabID]
-        // A folder the person chose in the chat's folder chip first, then the tab's own.
-        // `~/…` (as the phone shows a folder) resolves under the Mac's home, as New Agent Chat's does.
-        let chosen = Self.macFolder(chosenFolder, known: Set((sync.tree?.directories ?? [:]).values))
-        let folder = chosen ?? pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
+        let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
         // The Mac's own record of the tab's agent, never the phone's stand-in name for a tab with
         // none ("agent", DaemonTree), which no harness is called.
         let tabHarness = sync.tree?.agentTabs[tabID]?.harness

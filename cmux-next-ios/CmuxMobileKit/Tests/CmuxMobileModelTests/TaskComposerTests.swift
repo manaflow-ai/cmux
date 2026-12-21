@@ -66,34 +66,6 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", directory: "~")) == nil)
     }
 
-    /// Settings > Composer > New tasks start: an agent chat by default, kept across launches under
-    /// the key the Workspaces composer reads.
-    @Test func newTasksStartAnAgentChatUnlessSettingsSayTerminal() throws {
-        let suite = "newTaskLaunch.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
-        #expect(settings.newTaskLaunch == .chat)
-        settings.newTaskLaunch = .terminal
-        #expect(defaults.string(forKey: SettingsStore.newTaskLaunchKey) == "terminal")
-        #expect(SettingsStore(defaults: defaults).newTaskLaunch == .terminal)
-    }
-
-    /// Browse Folders… from the composer's folder chip: a folder the Mac has no workspace in is
-    /// the task's folder; another Mac drops it (a folder is one Mac's), back to that Mac's default.
-    @Test func aBrowsedFolderIsTheTasksUntilAnotherMacIsChosen() {
-        let (_, creator, _) = make()
-        var draft = TaskDraft(prompt: "go")
-        draft.chooseFolder("/Users/me/Developer/elsewhere", on: "mac-studio")
-        #expect(!creator.taskFolders(on: "mac-studio").contains("/Users/me/Developer/elsewhere"))
-        #expect(creator.taskFolder(for: draft, on: "mac-studio") == "/Users/me/Developer/elsewhere")
-        #expect(creator.taskFolder(for: draft, on: "mac-mini") != "/Users/me/Developer/elsewhere")
-        draft.chooseMac("mac-mini")
-        #expect(draft.directory == nil)
-        draft.chooseMac("mac-studio")
-        #expect(creator.taskFolder(for: draft, on: "mac-studio").map(WorkspaceCreator.isProjectFolder) == true)
-    }
-
     @Test func startMakesOneOpenedWorkspaceWithTheTaskAndClearsThePrompt() async throws {
         let (store, creator, backend) = make()
         let image = TaskImage(data: Data([0x89, 0x50, 0x4E, 0x47] + Array(repeating: 0, count: 12)))

@@ -52,7 +52,7 @@ import Testing
     @Test func aRefusedTaskKeepsItsOwnWords() {
         let lost = WorkspaceCreationError("daemon channel closed", kind: .lostConnection, retrySafe: true)
         #expect(WorkspaceCreationNotice.make(mac: mac, message: lost.message, error: lost, taskPlace: .composer).title
-            == "Couldn't start the task on \(mac). It's back in the composer.")
+            == "Couldn't start the task on \(mac). It's back in New Task.")
         #expect(WorkspaceCreationNotice.make(mac: mac, message: lost.message, error: lost, taskPlace: .mayHaveStarted).title
             == "The task may have started on \(mac). Check its workspaces before starting it again.")
     }

@@ -1,9 +1,8 @@
 import XCTest
 
-/// The agent chat composer's pickers: the model button, whose menu holds the harness with its
-/// models (Claude > the model, as the Mac nests them) and Mode, and the effort chip beside it (its
-/// own menu of levels, as the Workspaces list's inline composer). One shot per state in light and
-/// dark (see `UIStateCapture.swift`), including a large text size.
+/// The agent chat composer's picker: one button whose menu holds three nested submenus, the
+/// harness with its models (Claude > the model, as the Mac nests them), Mode and Effort. One shot
+/// per state in light and dark (see `UIStateCapture.swift`), including a large text size.
 final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let chat = ["-cmux-mobile-demo", "disclosure-chat"]
@@ -35,22 +34,6 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
         ])
     }
 
-    /// Opens the effort chip's menu.
-    @MainActor
-    private static func openEffort(_ app: XCUIApplication) -> String? {
-        C.tap(app.buttons["agentChat.composer.effort"].firstMatch, "effort chip")
-    }
-
-    /// Picks the level `name` (its row may be marked "(Default)").
-    @MainActor
-    private static func pickEffort(_ app: XCUIApplication, _ name: String) -> String? {
-        C.steps([
-            { openEffort(app) },
-            { C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch, name) },
-            { C.pause(0.8); return nil },
-        ])
-    }
-
     @MainActor
     private static func pick(_ app: XCUIApplication, _ submenu: String, _ item: String) -> String? {
         C.steps([
@@ -74,15 +57,15 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "mode-submenu", args: Self.chat, settle: 6) { app in
                 C.steps([{ Self.openComposer(app) }, { Self.openSubmenu(app, "Mode") }])
             },
-            Scene(group: g, id: "effort-menu", args: Self.chat, settle: 6) { app in
-                C.steps([{ Self.openComposer(app) }, { Self.openEffort(app) }])
+            Scene(group: g, id: "effort-submenu", args: Self.chat, settle: 6) { app in
+                C.steps([{ Self.openComposer(app) }, { Self.openSubmenu(app, "Effort") }])
             },
             Scene(group: g, id: "after-picks-sonnet-plan-high", args: Self.chat, settle: 6) { app in
                 C.steps([
                     { Self.openComposer(app) },
                     { Self.pick(app, "Claude", "Sonnet 5.5") },
                     { Self.pick(app, "Mode", "Plan") },
-                    { Self.pickEffort(app, "High") },
+                    { Self.pick(app, "Effort", "High") },
                 ])
             },
             Scene(group: g, id: "after-picks-menu", args: Self.chat, settle: 6) { app in
@@ -90,7 +73,7 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
                     { Self.openComposer(app) },
                     { Self.pick(app, "Claude", "Sonnet 5.5") },
                     { Self.pick(app, "Mode", "Plan") },
-                    { Self.pickEffort(app, "High") },
+                    { Self.pick(app, "Effort", "High") },
                     { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "picker button") },
                 ])
             },
@@ -98,8 +81,8 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "large-text-menu", args: Self.chat + Self.largeText, settle: 6) { app in
                 C.steps([{ Self.openComposer(app) }, { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "picker button") }])
             },
-            Scene(group: g, id: "large-text-effort-menu", args: Self.chat + Self.largeText, settle: 6) { app in
-                C.steps([{ Self.openComposer(app) }, { Self.openEffort(app) }])
+            Scene(group: g, id: "large-text-effort-submenu", args: Self.chat + Self.largeText, settle: 6) { app in
+                C.steps([{ Self.openComposer(app) }, { Self.openSubmenu(app, "Effort") }])
             },
         ])
     }

@@ -148,15 +148,12 @@ export function narrowProblems(document: Document): string[] {
     const model = value.closest(".acpmux-model");
     return !model || pickers.some((button) => model.contains(button));
   };
-  // The effort is its own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
-  // effort pickers), or the model button's detail where no chip draws it: it may shrink to its short
-  // name, never go, and the chip never shows empty.
+  // The effort is the model button's detail ("Opus 5.5  Medium", Leo 2026-10-20): it may shrink to
+  // its short name, never go.
   for (const button of pickers) {
     const details = [...button.querySelectorAll(".acpmux-model-detail")];
     if (details.length && !details.some(visible)) problems.push("the model button's effort is hidden");
   }
-  for (const chip of document.querySelectorAll(".acpmux-effort .acpmux-picker-button"))
-    if (visible(chip) && ![...chip.querySelectorAll("*")].some(visible)) problems.push("the effort chip is empty");
   // A wide pane collapses nothing: the model and its effort show in full (a size container that
   // measured a wide composer as narrow would hide them, Lawrence 2026-10-14 "lost effort"). At 600 px
   // the controls still share the row, so the model name and effort may end in an ellipsis there.

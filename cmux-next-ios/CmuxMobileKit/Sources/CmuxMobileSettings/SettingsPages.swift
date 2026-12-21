@@ -435,18 +435,6 @@ struct ComposerPage: View {
                 // The Mac's Toggle Prompt Queueing: Send steers either way, as the Mac's Return does.
                 Text("Send steers the running turn. With Queue, a long press on Send can queue a message for after the turn; with Steer, that steers too.")
             }
-            Section {
-                Picker(selection: $settings.newTaskLaunch) {
-                    Text("Agent chat").tag(TaskLaunch.chat)
-                    Text("Terminal").tag(TaskLaunch.terminal)
-                } label: {
-                    SettingsLabel("New tasks start")
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.composer.newTaskLaunch")
-            } footer: {
-                Text("The composer at the bottom of Workspaces starts an agent chat, or the agent's command line in a terminal.")
-            }
         }
         .settingsPage("Composer")
     }
