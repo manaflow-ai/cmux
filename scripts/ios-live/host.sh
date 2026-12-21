@@ -318,7 +318,7 @@ submodule_at_gitlink() {
   have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
   [[ "$have" == "$want" ]] && return 0
   echo "ios-live: $sub is at ${have:0:12} after git submodule update, its gitlink is ${want:0:12}; fetching it by name" >&2
-  git -C "$sub" cat-file -e "$want^{commit}" 2>/dev/null \
+  commit_here "$sub" "$want" >/dev/null \
     || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch --no-recurse-submodules -q --depth 1 origin "$want" \
     || { echo "ios-live: could not fetch ${want:0:12} into $sub" >&2; return 1; }
   git -C "$sub" checkout -q --detach "$want" || { echo "ios-live: could not check out ${want:0:12} in $sub" >&2; return 1; }
@@ -751,6 +751,16 @@ print("busy " + ",".join(busy) if busy else "age %d" % max(0, time.time() - os.l
   rm -f "$lock" || die "could not remove the stale $lock"
   echo "ios-live: removed the stale $lock (${seen#age } s old, no git process in $src)" >&2
 }
+# commit_here DIR REF: REF's commit sha in DIR from the objects DIR already has; it never fetches. In a partial clone a
+# plain `rev-parse "$sha^{commit}"` (or `cat-file -e`, or `show $sha:path`) of a commit it lacks makes git fetch it from
+# the promisor remote with no haves, so every commit and tree behind it too: aws-m4pro-7 (2026-12), whose ios-live src
+# is a blobless clone of GitHub with no full mirror to borrow from, sat in that fetch (about 869k objects) for over
+# 35 min on two `ios-live test --ref SHA` runs and a `pair up SHA`, once for 10h46m. A miss is fetched by name
+# instead (checkout below), a fetch that sends this clone's commits as haves and so brings only what is new.
+commit_here() {
+  GIT_NO_LAZY_FETCH=1 git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null
+}
+
 # src_at SHA: $src's HEAD is SHA, or the caller stops. What a receipt (state.json base) names is read from the tree.
 src_at() {
   local have
@@ -791,13 +801,13 @@ checkout() {
         || echo "ios-live: could not fetch $branch's tip ${gh_tip:0:12} from GitHub; building this checkout's origin/$branch, which may lag" >&2
     fi
   fi
-  if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
+  if ! sha="$(commit_here "$src" "$ref")"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
-    git -C "$src" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 \
+    commit_here "$src" "$ref" >/dev/null \
       || [[ "$(git -C "$src" remote get-url origin)" == "$repo_url" ]] \
       || git -C "$src" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
-    sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
+    sha="$(commit_here "$src" "$ref")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
   fi
   git -C "$src" checkout -q --detach -f "$sha" || die "git checkout of ${sha:0:12} in $src failed; nothing was built"
   # Build products inside the tree survive: the FFI and the generated project.
@@ -2619,7 +2629,7 @@ except Exception: print(0)' "$root/state.json")" ;;
     owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
     has_live_code && [[ "$(state_get build_kind)" == live-code ]] || die "the running app is not a live code build: use swap"
     live_base="$(state_get base)"
-    want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+    want="$(commit_here "$src" "$ref" || true)"
     [[ "$want" == "$live_base" ]] || die "your base ${ref:0:12} is not the running app's ${live_base:0:12}: swap once (or rebase onto it), then swift"
     t0=$(now_ms)
     live_patch_apply "$patch"
@@ -2800,7 +2810,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
   phone-patch)  # phone-patch OWNER BASE PATCH: compile the patch's Swift files for the phone build, unsigned, into phone/stage
     owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
     phone_base="$(state_get phone_base)"; [[ -n "$phone_base" && -f "$root/phone/xcodebuild.log" ]] || die "no phone build here: ios-live phone build"
-    want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+    want="$(commit_here "$src" "$ref" || true)"
     [[ "$want" == "$phone_base" ]] || die "your base ${ref:0:12} is not the phone build's ${phone_base:0:12}: ios-live phone build again"
     checkout "$phone_base" "$patch" >/dev/null
     files=()
@@ -3198,7 +3208,7 @@ print(mine.max { width($0) < width($1) }?[kCGWindowNumber as String] as? Int ?? 
     mdir="$(dirname "$self")"; mpy="$mdir/measure-slots.py"; sha="$(basename "$mdir")"
     if [[ ! -s "$mpy" ]]; then
       p="$sha:scripts/ios-live/measure-slots.py"
-      { git -C "$mirror" show "$p" 2>/dev/null || git -C "$base_root/src" show "$p" 2>/dev/null \
+      { GIT_NO_LAZY_FETCH=1 git -C "$mirror" show "$p" 2>/dev/null || GIT_NO_LAZY_FETCH=1 git -C "$base_root/src" show "$p" 2>/dev/null \
           || git -C "$base_root/hostsh.git" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" 2>/dev/null \
           && git -C "$base_root/hostsh.git" show "$p" 2>/dev/null; } >"$mpy.tmp" && [[ -s "$mpy.tmp" ]] && mv "$mpy.tmp" "$mpy" \
         || { rm -f "$mpy.tmp"; die "no measure-slots.py at ${sha:0:12} (push it)"; }
