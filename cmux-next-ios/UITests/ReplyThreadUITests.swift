@@ -26,11 +26,9 @@ final class ReplyThreadUITests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 10), "my \"🙌 thanks\" reply\n\(app.debugDescription)")
         XCTAssertFalse(reply.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Read")).firstMatch.exists,
                        "no status under my reply in the main transcript")
-        // Its quote of Chief's message opens the thread.
-        let quote = reply.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Claude finished the TabsKit")).firstMatch
-        XCTAssertTrue(quote.waitForExistence(timeout: 5), "the quote above my reply\n\(reply.debugDescription)")
-        quote.tap()
-
+        // Right under the message it answers it draws no quote (thread blocks, 2026-11-04), so a
+        // swipe on it opens the thread.
+        swipeToReply(reply, from: 0.72)
         let thread = app.otherElements["conversation.replyThread"]
         XCTAssertTrue(thread.waitForExistence(timeout: 5), "the reply thread opens")
         // In the thread my reply is the last message: Messages shows its status there.
@@ -54,8 +52,8 @@ final class ReplyThreadUITests: XCTestCase {
         attach(app, "sent")
     }
 
-    /// Lawrence, 2026-12-20, a recording on an iPhone Duo: he swiped Chief's second message, itself
-    /// a reply in a thread, typed and sent, and the thread never showed what he sent. The mock's
+    /// Lawrence, 2026-12-20, a recording on an iPhone Duo: they swiped Chief's second message, itself
+    /// a reply in a thread, typed and sent, and the thread never showed what they sent. The mock's
     /// history has the same shape: Chief's "Started Claude…" answers my request inline, and here I
     /// answer that answer, twice.
     @MainActor
@@ -71,9 +69,7 @@ final class ReplyThreadUITests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
             let answer = app.cells["conversation.message.msg_local_5"]
             reveal(answer, above: field, in: app)
-            let start = answer.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 150, dy: 0)),
-                        withVelocity: .default, thenHoldForDuration: 0.1)
+            swipeToReply(answer, from: 0.3)
             let thread = app.otherElements["conversation.replyThread"]
             XCTAssertTrue(thread.waitForExistence(timeout: 5), "the reply thread opens\n\(app.debugDescription)")
             for text in ["Nested reply one", "Nested reply two"] {
@@ -89,6 +85,14 @@ final class ReplyThreadUITests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    /// A right swipe that starts on the row's bubble, `x` across the row.
+    @MainActor
+    private func swipeToReply(_ cell: XCUIElement, from x: CGFloat) {
+        let start = cell.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 150, dy: 0)),
+                    withVelocity: .default, thenHoldForDuration: 0.1)
     }
 
     /// Scrolls the transcript back until `cell` is on screen above the composer.
