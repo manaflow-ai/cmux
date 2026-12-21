@@ -25,6 +25,47 @@ use std::path::{Path, PathBuf};
 /// started without the app; schemas/chief-cmux-target/vectors.json).
 pub const OWNER_KEY: &str = "CMUX_CHIEF_OWNER_SOCKET";
 
+/// The host knows its owner even when a replacement acpmux was
+/// launched under another app's XDG_RUNTIME_DIR or TMPDIR. Publish the
+/// link while holding host.lock, in this Chief's private optchat folder.
+#[cfg(unix)]
+pub(crate) fn publish_owner(root: &Path, owner: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::MetadataExt;
+    let private = std::fs::symlink_metadata(root)?;
+    if !private.is_dir() || private.mode() & 0o077 != 0 {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "Chief owner directory must be private",
+        ));
+    }
+    let link = root.join("owner.sock");
+    if !owner.is_absolute() || owner == link {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "invalid Chief owner socket",
+        ));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&link) {
+        if !meta.is_symlink() {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                "Chief owner link is not a symlink",
+            ));
+        }
+        if std::fs::read_link(&link)? == owner {
+            return Ok(());
+        }
+    }
+    let temp = root.join(format!("owner.sock.{}.tmp", std::process::id()));
+    std::os::unix::fs::symlink(owner, &temp)?;
+    if let Err(e) = std::fs::rename(&temp, &link) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// The CLI a `cmux` shim (dev reload or Homebrew) runs, as in the app's own
 /// terminals: a login shell puts the shims ahead of the bundled CLI again.
 pub const BUNDLED_CLI_KEY: &str = "CMUX_BUNDLED_CLI_PATH";
@@ -120,7 +161,44 @@ pub fn path_with_first(path: &str, first: Option<&Path>) -> String {
 pub fn pinned_subset(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     PINNED_KEYS
         .iter()
-        .chain(["CMUX_SOCKET_PATH", APP_DAEMON_KEY].iter())
+        .chain(["CMUX_SOCKET_PATH", APP_DAEMON_KEY, REMOTE_APP_KEY].iter())
         .filter_map(|key| env.get(*key).map(|v| ((*key).to_owned(), v.clone())))
         .collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    #[test]
+    fn private_owner_link_follows_only_this_hosts_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("optchat");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = root.join("owner.sock");
+        for name in ["a.sock", "b.sock"] {
+            let owner = dir.path().join(name);
+            let listener = UnixListener::bind(&owner).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            for _ in 0..2 {
+                publish_owner(&root, &owner).unwrap();
+            }
+            let _client = UnixStream::connect(&link).unwrap();
+            listener.accept().unwrap();
+            assert_eq!(std::fs::read_link(&link).unwrap(), owner);
+        }
+        assert!(publish_owner(&root, &link).is_err());
+        assert!(publish_owner(&root, Path::new("relative.sock")).is_err());
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, b"keep").unwrap();
+        assert!(publish_owner(&root, &dir.path().join("new")).is_err());
+        assert_eq!(std::fs::read(&link).unwrap(), b"keep");
+        std::fs::remove_file(&link).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(publish_owner(&root, &dir.path().join("new")).is_err());
+        assert!(!link.is_symlink());
+    }
 }

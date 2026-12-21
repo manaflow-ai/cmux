@@ -30,7 +30,7 @@ ONE_SHOT_LABEL = "cmux-need-secret-nightly"
 
 
 def fat_runner_expression() -> str:
-    jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
     for job in jobs.values():
         for step in job.get("steps", []):
             value = (step.get("env") or {}).get("LINUX_FAT_RUNNER")
@@ -54,7 +54,7 @@ def caller_fat_runner(job: str, pools_linux_32: str, variable: str, overflow: st
 
     OVERFLOW and OVERFLOW_L are vars.CI_OVERFLOW_LINUX and vars.CI_OVERFLOW_LINUX_L, which the pool writer sets once the
     owned Linux pool serves past its bound."""
-    jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
     given = route(jobs[job]["with"].get("linux_fat_runner", "${{ '' }}"), {
         "vars.RUNNER_POOLS.linux_32": pools_linux_32,
         "vars.CI_OVERFLOW_LINUX": overflow, "vars.CI_OVERFLOW_LINUX_L": overflow_l,
@@ -78,7 +78,7 @@ class FatLegsNeverOneShot(unittest.TestCase):
         # nightly_runner input omitted rc/** and rc-dry/**, so a push on an RC branch set
         # nightly_runner=false and LINUX_FAT_RUNNER='', sending the shipped fat-LTO musl
         # leg onto a 2.2 GiB elastic cmux-linux runner where the 24 GiB check failed.
-        jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
         for job in ALL_NIGHTLY_RUNNER_CALLERS:
             expr = jobs[job]["with"]["nightly_runner"]
             for ref in ("refs/heads/rc/v2.0.0", "refs/heads/rc-dry/intel-check"):

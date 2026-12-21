@@ -12,6 +12,8 @@ timeout = 1200
 title = "iOS terminal: key-to-echo p95 budget on the link"
 about = "link_stream_bench echo-flood, paced and saturated rows, median of 3 runs: key-to-echo p95 under 15 ms and 30 ms, no echo missing"
 needs = ["rust"]
+# reads_diff = false: builds and benchmarks link_stream_bench from the matched crate/lockfile tree, never the diff.
+reads_diff = false
 inputs = [
   "ci/steps.toml",
   "ci/steps.d/ios-link-echo-budget.toml",

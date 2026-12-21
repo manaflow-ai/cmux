@@ -527,6 +527,59 @@ fn a_try_on_says_its_time_and_reverts_at_the_first_look_after_it() {
     assert_eq!(none.code, "customize.nothing_to_try");
 }
 
+/// `cmux customize keep` and `cmux customize revert` settle a timed PR code
+/// try-on (`try pr:N --minutes M`) just like a profile try-on.
+#[test]
+fn keep_and_revert_settle_a_code_try_on() {
+    use cmux_customize::library::code::{CodeKind, CodeLayer, LAYER_MANIFEST};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("config")).unwrap();
+    fs::write(dir.path().join("config/cmux-next.json"), "{}\n").unwrap();
+    let customize = Customize::open(Roots::under(dir.path()));
+    let web = format!("{:064x}", 86737u64);
+    let layer_dir = customize.layer_dir(&web);
+    fs::create_dir_all(&layer_dir).unwrap();
+    fs::write(layer_dir.join(LAYER_MANIFEST), r#"{"commit":"abc","abi":1}"#).unwrap();
+    let layer = CodeLayer {
+        kind: CodeKind::Pr,
+        repo: "manaflow-ai/cmux".into(),
+        source: String::new(),
+        pr: 86737,
+        title: "test pr".into(),
+        head: "a".repeat(40),
+        base: "b".repeat(40),
+        web,
+        abi: Some(1),
+        needs_build: vec![],
+        note: String::new(),
+    };
+    let run =
+        |request: Request, now: u64| execute(&customize, request, "cli", now, &super::ask::NoChat);
+
+    customize.library_use_code(layer.clone(), vec![], "cli", 1_000).unwrap();
+    customize.library_try_until("pr-86737", 1_000 + 15 * 60_000, "cli", 1_000).unwrap();
+    assert!(dir.path().join("config/web-dev.json").exists());
+
+    // Revert turns pr-86737 off and cleans up web-dev.json.
+    let reverted = run(Request::Revert, 2_000).ok().unwrap();
+    assert_eq!(reverted.json()["code"], json!(["pr-86737"]));
+    assert!(reverted.human(2_000).contains("reverted: pr-86737 is off"));
+    assert!(!customize.library().unwrap().entries.iter().any(|e| e.name == "pr-86737" && e.on));
+
+    // Try again, then Keep clears the timer and leaves pr-86737 on.
+    customize.library_use_code(layer, vec![], "cli", 3_000).unwrap();
+    customize.library_try_until("pr-86737", 3_000 + 15 * 60_000, "cli", 3_000).unwrap();
+    let kept = run(Request::Keep, 4_000).ok().unwrap();
+    assert_eq!(kept.json()["code"], json!(["pr-86737"]));
+    assert!(kept.human(4_000).contains("kept: pr-86737 stays on"));
+    let entry =
+        customize.library().unwrap().entries.into_iter().find(|e| e.name == "pr-86737").unwrap();
+    assert!(entry.on);
+    assert_eq!(entry.until_ms, None);
+}
+
 #[test]
 fn schema_lists_what_can_change_and_needs_no_store() {
     use super::SchemaFormat;

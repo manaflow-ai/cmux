@@ -8,6 +8,26 @@ use crate::{JOBS, NODE, PLACEHOLDER, VIEW};
 pub trait Store {
     /// Kind and whole text of message `i` (which exists).
     fn message(&self, i: u64) -> (Kind, String);
+    /// The role alone is enough to choose which recent, unfinished lines
+    /// to show. Stores can avoid copying a large tool result for that check.
+    fn message_kind(&self, i: u64) -> Kind {
+        self.message(i).0
+    }
+    /// Most recent human messages in a view, newest first. A host with
+    /// conversation keys can find these without fetching long tool bodies.
+    fn recent_people(&self, parts: &[NodeId], count: usize) -> Vec<NodeId> {
+        parts
+            .iter()
+            .rev()
+            .copied()
+            .filter(|id| {
+                (id.start()..id.end())
+                    .rev()
+                    .any(|i| self.message_kind(i) == Kind::User)
+            })
+            .take(count)
+            .collect()
+    }
     /// Text of a built node.
     fn node(&self, id: NodeId) -> Option<String>;
     /// Byte size of a built node's text. A store that keeps sizes apart
@@ -112,6 +132,10 @@ fn more_due(t: u64, a: NodeId, b: NodeId) -> bool {
 /// ahead; the reference client as many as it runs, `JOBS`).
 pub const AHEAD: usize = JOBS;
 
+/// Bound work on the first pump after a restart. A live log then checks
+/// only appended messages. The ordinary queue still visits every older row.
+pub(crate) const RECENT_SCAN: u64 = 1024;
+
 /// One chat's memory state. Single writer: one `Memory` per chat.
 ///
 /// A node is built when its index is below its level's `low` (every node
@@ -148,12 +172,19 @@ pub struct Memory {
     /// Nodes found not to fit in `NODE` bytes free: they need a model call,
     /// so their source is not read again.
     not_free: HashSet<NodeId>,
+    /// Exclusive end of the tail already checked for free leaves.
+    checked_tail: u64,
     /// Nodes with a model call running.
     busy: HashSet<NodeId>,
     /// Busy nodes that wait for a late retry (the host's stuck wait): not restarted, and
     /// not counted against `JOBS`, so a run of stuck nodes never holds every slot.
     parked: HashSet<NodeId>,
+    /// Resume after this parked node on the next bounded admission. Without
+    /// rotation the oldest failed node reclaims its slot at every retry.
+    resume_after: Option<NodeId>,
     budget: usize,
+    /// Live admissions since the last import when just one slot is shared.
+    live_streak: u8,
     /// Imported messages (section 10), as sorted disjoint `[from, to)`
     /// ranges of ids. The reference client keeps them on their own side: a
     /// node's side is its last message's, each side has its own AHEAD and
@@ -184,8 +215,11 @@ impl Memory {
             compact_merging: false,
             ready: BTreeSet::new(),
             not_free: HashSet::new(),
+            checked_tail: 0,
             busy: HashSet::new(),
             parked: HashSet::new(),
+            resume_after: None,
+            live_streak: 0,
             budget,
             imported: Vec::new(),
         }
@@ -334,7 +368,7 @@ impl Memory {
     }
 
     /// Size of a built node: from memory, else (lazy) from the store.
-    fn size(&self, id: NodeId, store: &dyn Store) -> Option<usize> {
+    pub(crate) fn size(&self, id: NodeId, store: &dyn Store) -> Option<usize> {
         self.frontier
             .get(&id)
             .or_else(|| self.sizes.get(&id))
@@ -576,10 +610,43 @@ impl Memory {
     /// unbuilt messages from `low[0]` on, and `ready`; the tree is never
     /// scanned.
     pub fn pump(&mut self, store: &dyn Store) -> Vec<Work> {
+        self.pump_limited(store, 2 * JOBS)
+    }
+
+    /// Apply the host's total worker budget before it builds any prompts or
+    /// starts threads. Shrinking the budget never cancels in-flight calls.
+    pub fn pump_limited(&mut self, store: &dyn Store, limit: usize) -> Vec<Work> {
+        let limit = limit.clamp(1, 2 * JOBS);
         let mut out = Vec::new();
         // Free nodes built in this call: the host stores them only after it returns,
         // and a free parent built in the same call reads its children from here.
         let mut fresh: HashMap<NodeId, String> = HashMap::new();
+        // The model queue can be full for hours. A literal leaf has no dependencies,
+        // so it need not wait behind AHEAD long calls or compete for a model slot.
+        // Leave the normal window to the ordered pump below. Use build() here too:
+        // the frontier, both view sizes and all newly ready parents stay consistent.
+        let low = self.low.first().copied().unwrap_or(0);
+        let start = self
+            .checked_tail
+            .max(self.t.saturating_sub(RECENT_SCAN))
+            .max(low.saturating_add(AHEAD as u64));
+        for i in start..self.t {
+            let id = NodeId::new(0, i);
+            if self.is_imported(i) || self.is_built(id) || self.busy.contains(&id) {
+                continue;
+            }
+            let free = free_text(id, store, &fresh);
+            if store.failed() {
+                self.checked_tail = i;
+                return out;
+            }
+            if let Some(text) = free {
+                self.build(id, text.len());
+                fresh.insert(id, text.clone());
+                out.push(Work::Free { node: id, text });
+            }
+        }
+        self.checked_tail = self.t;
         'again: loop {
             let mut candidates = Vec::new();
             // Each side (the chat's own messages, the imported ones) has its
@@ -622,9 +689,49 @@ impl Memory {
             for id in self.busy.difference(&self.parked) {
                 running[self.imported_side(*id) as usize] += 1;
             }
-            candidates.sort_by_key(|id| {
+            // When both queues are backlogged, leave a quarter (at least one)
+            // for imported history. A lone side can use the full host budget.
+            // Budget sleepers separately by kind. Otherwise a few broken
+            // merges can hold every worker forever, even for new messages.
+            let mut occupied = [0usize; 2];
+            if limit < 2 * JOBS {
+                for node in &self.busy {
+                    occupied[usize::from(node.l > 0)] += 1;
+                }
+            }
+            // Merges can occupy at most the first half. A backlog of
+            // messages can borrow the unused half while a leaf sleeps.
+            let admitted = |count: [usize; 2], node: NodeId| {
+                if node.l == 0 {
+                    count[0] + count[1].min(limit) < 2 * limit
+                } else {
+                    count[1] < limit && count[0] + count[1] < 2 * limit
+                }
+            };
+            let mut waiting = [false; 2];
+            for id in &candidates {
+                if !self.busy.contains(id) && admitted(occupied, *id) {
+                    waiting[self.imported_side(*id) as usize] = true;
+                }
+            }
+            let caps = if limit < 2 * JOBS && waiting == [true, true] {
+                let imports = if limit == 1 {
+                    usize::from(self.live_streak >= 3)
+                } else {
+                    (limit / 4).max(1)
+                };
+                [limit - imports, imports]
+            } else {
+                [JOBS; 2]
+            };
+            let position = |id: NodeId| {
                 let ctx = if id.l == 0 { id.i } else { id.end() };
                 (ctx, std::cmp::Reverse(id.l))
+            };
+            let after = self.resume_after.filter(|_| limit < 2 * JOBS).map(position);
+            candidates.sort_by_key(|id| {
+                let key = position(*id);
+                (after.is_some_and(|cursor| key <= cursor), key)
             });
             for id in candidates {
                 if self.busy.contains(&id) {
@@ -647,8 +754,19 @@ impl Memory {
                 // is none, so free nodes are built even with JOBS running.
                 // Each side has its own JOBS, as in the reference client.
                 let side = self.imported_side(id) as usize;
-                if running[side] < JOBS {
+                let kind = usize::from(id.l > 0);
+                if admitted(occupied, id)
+                    && running[side] < JOBS.min(caps[side])
+                    && running[0] + running[1] < limit
+                {
+                    self.resume_after = None;
+                    occupied[kind] += 1;
                     running[side] += 1;
+                    self.live_streak = if limit == 1 && side == 0 && waiting[1] {
+                        self.live_streak.saturating_add(1)
+                    } else {
+                        0
+                    };
                     self.busy.insert(id);
                     out.push(Work::Model { node: id });
                 }
@@ -790,6 +908,7 @@ impl Memory {
     pub fn park(&mut self, node: NodeId) {
         if self.busy.contains(&node) {
             self.parked.insert(node);
+            self.resume_after = Some(node);
         }
     }
 
@@ -875,7 +994,32 @@ fn free_text(id: NodeId, store: &dyn Store, fresh: &HashMap<NodeId, String>) -> 
     let text = match id.children() {
         None => {
             let (kind, text) = store.message(id.i);
-            format!("{}: {}", kind.as_str(), text)
+            let prefix = format!("{}: ", kind.as_str());
+            if prefix.len() + text.len() <= NODE {
+                return Some(prefix + &text);
+            }
+            if kind != Kind::Echo {
+                return None;
+            }
+            // Build logs often repeat one status line hundreds of times. Count
+            // adjacent, byte-identical lines only. Preserve every distinct line
+            // and its order, or use the ordinary model path. Zoom stays verbatim.
+            let mut result = prefix;
+            let mut lines = text.split_inclusive('\n').peekable();
+            while let Some(line) = lines.next() {
+                let mut count = 1;
+                while lines.next_if_eq(&line).is_some() {
+                    count += 1;
+                }
+                if count > 1 {
+                    result.push_str(&format!("[{count} identical lines] "));
+                }
+                if result.len() + line.len() > NODE {
+                    return None;
+                }
+                result.push_str(line);
+            }
+            result
         }
         Some((a, b)) => format!("{}\n{}", node(a)?, node(b)?),
     };

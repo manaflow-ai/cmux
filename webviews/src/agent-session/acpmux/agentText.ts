@@ -67,51 +67,85 @@ const NOT_NAMES = new Set([
   "experience",
 ]);
 
+// Single pure-ASCII multiline prefilter that matches a superset of every line any signal regex
+// below can match. Scanning the whole region in one regex pass skips non-matching lines without
+// splitting or running all 9 regexes per line.
+const CANDIDATE_LINE =
+  /(?:^|\n)(?:[ \t\r\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*(?:(?:\*\*)?(?:from|message from|reply from|handoff from|report from|update from)[ \t\r\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|trace-id:|co-authored-by:|(?:agent session|author-agent|agent-id):|review \(|verdict[ \t\r\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*:|\[message \d|#{1,4}[ \t\r\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*handoff\b)|Sent-by: )|generated (?:with|by) /gi;
+
+function addSignal(found: AgentText, signal: string) {
+  if (!found.signals.includes(signal)) found.signals.push(signal);
+}
+
+function setFrom(found: AgentText, name: string) {
+  found.from ??= name.trim();
+}
+
+function scanChunk(chunk: string, found: AgentText) {
+  if (!chunk) return;
+  CANDIDATE_LINE.lastIndex = 0;
+  let lastLineEnd = -1;
+  let match: RegExpExecArray | null;
+  while ((match = CANDIDATE_LINE.exec(chunk)) !== null) {
+    // If match starts on the `\n` separator before the line, advance past it to the line start.
+    const pos = chunk.charCodeAt(match.index) === 10 ? match.index + 1 : match.index;
+    const prevNl = chunk.lastIndexOf("\n", pos);
+    const lineStart = prevNl < 0 ? 0 : prevNl + 1;
+    const nextNl = chunk.indexOf("\n", pos);
+    const lineEnd = nextNl < 0 ? chunk.length : nextNl;
+    if (lineEnd > lastLineEnd) {
+      scan(chunk.slice(lineStart, lineEnd), found);
+      lastLineEnd = lineEnd;
+    }
+    // Advance past this line (leaving the `\n` at `lineEnd` available for the next `(?:^|\n)` match).
+    if (CANDIDATE_LINE.lastIndex < lineEnd) CANDIDATE_LINE.lastIndex = lineEnd;
+  }
+}
+
 /// The signals in `text`, reading only its head and tail, so a megabyte paste costs what a page does.
 export function agentText(text: string): AgentText {
   const found: AgentText = { signals: [] };
-  const head = text.length > HEAD_CHARS + TAIL_CHARS ? text.slice(0, HEAD_CHARS) : text;
-  // The tail from its first whole line on.
-  const tail =
-    text.length > HEAD_CHARS + TAIL_CHARS ? text.slice(text.length - TAIL_CHARS).replace(/^[^\n]*\n?/, "") : "";
-  for (const line of [...head.split("\n"), ...(tail ? tail.split("\n") : [])]) scan(line, found);
+  if (text.length > HEAD_CHARS + TAIL_CHARS) {
+    scanChunk(text.slice(0, HEAD_CHARS), found);
+    // The tail from its first whole line on.
+    const nl = text.indexOf("\n", text.length - TAIL_CHARS);
+    if (nl >= 0 && nl + 1 < text.length) {
+      scanChunk(text.slice(nl + 1), found);
+    }
+  } else {
+    scanChunk(text, found);
+  }
   return found;
 }
 
 function scan(line: string, found: AgentText) {
-  const add = (signal: string) => {
-    if (!found.signals.includes(signal)) found.signals.push(signal);
-  };
-  const named = (name: string) => {
-    found.from ??= name.trim();
-  };
   const header = HEADER.exec(line)?.[1]?.trim();
   if (header) {
     const lower = header.toLowerCase();
     if (!NOT_NAMES.has(lower.split(/\s+/)[0] ?? "") && !NOT_NAMES.has(lower)) {
-      add("header");
-      named(header);
+      addSignal(found, "header");
+      setFrom(found, header);
     }
   }
-  if (TRACE_ID.test(line)) add("trace");
+  if (TRACE_ID.test(line)) addSignal(found, "trace");
   const generated = GENERATED.exec(line)?.[1];
   if (generated) {
-    add("generated");
-    named(generated);
+    addSignal(found, "generated");
+    setFrom(found, generated);
   }
-  if (CO_AUTHOR.test(line)) add("coauthor");
-  if (SESSION_LINE.test(line)) add("session");
-  if (RECEIPT.test(line)) add("receipt");
+  if (CO_AUTHOR.test(line)) addSignal(found, "coauthor");
+  if (SESSION_LINE.test(line)) addSignal(found, "session");
+  if (RECEIPT.test(line)) addSignal(found, "receipt");
   const batch = BATCH_LINE.exec(line)?.[1];
   if (batch) {
-    add("relayed");
-    named(batch);
+    addSignal(found, "relayed");
+    setFrom(found, batch);
   }
-  if (HANDOFF.test(line)) add("handoff");
+  if (HANDOFF.test(line)) addSignal(found, "handoff");
   if (SENT_BY_ANY.test(line)) {
-    add("sent-by");
+    addSignal(found, "sent-by");
     const sender = SENT_BY.exec(line)?.[1];
-    if (sender) named(sender);
+    if (sender) setFrom(found, sender);
   }
 }
 

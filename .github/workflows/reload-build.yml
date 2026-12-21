@@ -479,9 +479,10 @@ jobs:
 
           resolved_file="cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
           source_sha="$(git rev-parse HEAD)"
-          # Cache entries are immutable. A run-scoped save key plus a stable
-          # source prefix lets a cold retry publish a newer repaired entry.
-          cache_run_key="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Bound shared cache writes to one SPM entry per Package.resolved hash and at most one
+          # DerivedData entry per UTC day (tracked-source mtime normalization handles incremental
+          # recompilation across commits), avoiding per-run churn in the 10 GB Actions cache store.
+          cache_day="$(date -u +%Y%m%d)"
           spm_prefix="reload-build-macos-spm-v2-${xcode_key}-${workspace_key}-"
           # DerivedData contains ONLY_ACTIVE_ARCH products and object files;
           # never restore those across OS/architecture changes.
@@ -491,8 +492,8 @@ jobs:
             resolved_hash="$(shasum -a 256 "$resolved_file" | awk '{ print $1 }')"
             spm_cache_enabled=true
             spm_key_base="${spm_prefix}${resolved_hash}"
-            spm_key="${spm_key_base}-run-${cache_run_key}"
-            spm_source_prefix="${spm_key_base}-run-"
+            spm_key="${spm_key_base}"
+            spm_source_prefix="${spm_key_base}"
           else
             echo "::warning::$resolved_file absent in source ref; disabling the SPM cache"
             spm_cache_enabled=false
@@ -500,7 +501,7 @@ jobs:
             spm_key=""
             spm_source_prefix=""
           fi
-          derived_data_key_base="${derived_prefix}commit-${source_sha}"
+          derived_data_key_base="${derived_prefix}day-${cache_day}"
 
           {
             echo "xcode_key=$xcode_key"
@@ -516,8 +517,8 @@ jobs:
             # Xcode re-resolves only the packages that changed.
             echo "spm_fallback_prefix=$spm_prefix"
             echo "derived_data_key_base=$derived_data_key_base"
-            echo "derived_data_key=${derived_data_key_base}-run-${cache_run_key}"
-            echo "derived_data_source_prefix=${derived_data_key_base}-run-"
+            echo "derived_data_key=${derived_data_key_base}"
+            echo "derived_data_source_prefix=${derived_data_key_base}"
             # Newest entry from any commit or branch with the same Xcode, runner
             # OS/arch, and checkout path. Safe to adopt: tracked-source mtimes are
             # derived from blob ids below, so every file that differs from the
@@ -1062,12 +1063,12 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Start DerivedData cache save timer
-        if: ${{ success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true') }}
+        if: ${{ (success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true')) && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         id: derived_data_save_start
         run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Save DerivedData cache
-        if: ${{ success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true') }}
+        if: ${{ (success() && inputs.platform == 'macos' && (steps.derived_data_restore.outputs.exact_hit != 'true' || steps.build_macos.outputs.cache_retry == 'true')) && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         id: save_derived_data
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5

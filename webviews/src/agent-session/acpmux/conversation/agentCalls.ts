@@ -64,28 +64,41 @@ export function agentCallSubagent(session: string | undefined, callId: string): 
 
 /// Claude Code's Agent result: the report, then a trailer of its own (the agentId a SendMessage
 /// names, the worktree it used, and a `<usage>` block). The trailer is never the report.
+const USAGE_BLOCK = /<usage>([\s\S]*?)<\/usage>/u;
+const TRAILING_USAGE_BLOCK = /<usage>[\s\S]*?<\/usage>\s*$/u;
+const USAGE_DURATION_MS = /\bduration_ms:\s*(\d+)/u;
+const USAGE_TOOL_USES = /\btool_uses:\s*(\d+)/u;
+const USAGE_TOTAL_TOKENS = /\btotal_tokens:\s*(\d+)/u;
+
 export function splitReport(output: string): {
   report?: string;
   usage: Pick<AgentCall, "durationMs" | "toolUses" | "tokens">;
 } {
   const usage: Pick<AgentCall, "durationMs" | "toolUses" | "tokens"> = {};
-  const block = /<usage>([\s\S]*?)<\/usage>/u.exec(output);
-  if (block) {
-    const field = (name: string) => {
-      const value = new RegExp(`\\b${name}:\\s*(\\d+)`, "u").exec(block[1]!)?.[1];
-      return value === undefined ? undefined : Number(value);
-    };
-    const durationMs = field("duration_ms");
-    const toolUses = field("tool_uses");
-    const tokens = field("total_tokens");
-    if (durationMs !== undefined) usage.durationMs = durationMs;
-    if (toolUses !== undefined) usage.toolUses = toolUses;
-    if (tokens !== undefined) usage.tokens = tokens;
+  let body = output;
+  if (output.includes("<usage>")) {
+    const block = USAGE_BLOCK.exec(output);
+    if (block) {
+      const inner = block[1]!;
+      const durationMs = USAGE_DURATION_MS.exec(inner)?.[1];
+      const toolUses = USAGE_TOOL_USES.exec(inner)?.[1];
+      const tokens = USAGE_TOTAL_TOKENS.exec(inner)?.[1];
+      if (durationMs !== undefined) usage.durationMs = Number(durationMs);
+      if (toolUses !== undefined) usage.toolUses = Number(toolUses);
+      if (tokens !== undefined) usage.tokens = Number(tokens);
+    }
+    body = output.replace(TRAILING_USAGE_BLOCK, "");
   }
   // Only the trailing lines are the trailer: a report that itself says `agentId: …` keeps it.
-  const lines = output.replace(/<usage>[\s\S]*?<\/usage>\s*$/u, "").split("\n");
-  while (lines.length && (!lines.at(-1)!.trim() || TRAILER.test(lines.at(-1)!))) lines.pop();
-  const report = lines.join("\n").trim();
+  let end = body.length;
+  while (end > 0) {
+    const nl = body.lastIndexOf("\n", end - 1);
+    const lineStart = nl < 0 ? 0 : nl + 1;
+    const line = body.slice(lineStart, end);
+    if (line.trim() && !TRAILER.test(line)) break;
+    end = nl < 0 ? 0 : nl;
+  }
+  const report = body.slice(0, end).trim();
   return { ...(report ? { report } : {}), usage };
 }
 
@@ -93,6 +106,15 @@ const TRAILER = /^\s*(?:agentId|worktreePath|worktreeBranch):\s/u;
 
 function parse(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
+  if (!summary.includes("prompt") && !summary.includes("\\u")) return undefined;
+  let i = 0;
+  const len = summary.length;
+  while (i < len) {
+    const c = summary.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    i += 1;
+  }
+  if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
   try {
     const value: unknown = JSON.parse(summary);
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -101,10 +123,14 @@ function parse(summary: string | undefined): Record<string, unknown> | undefined
   }
 }
 
-const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+const text = (value: unknown) => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+};
 
-const firstLine = (value: string) =>
-  value
-    .split("\n", 1)[0]!
-    .replace(/^#+\s*/u, "")
-    .trim();
+const firstLine = (value: string) => {
+  const nl = value.indexOf("\n");
+  const head = nl < 0 ? value : value.slice(0, nl);
+  return head.replace(/^#+\s*/u, "").trim();
+};

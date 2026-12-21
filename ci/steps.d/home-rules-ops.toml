@@ -12,4 +12,6 @@ inputs = [
   "scripts/cmux-next/check-home-rules-ops.py",
 ]
 pr_scope = false
+# reads_diff = false: checks Swift calls against cmux-home-rules ops on the tree, never the diff.
+reads_diff = false
 run = "python3 scripts/cmux-next/check-home-rules-ops.py --self-test && python3 scripts/cmux-next/check-home-rules-ops.py"

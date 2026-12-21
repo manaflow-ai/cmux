@@ -19,8 +19,8 @@ anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 bytes.workspace = true
-cmux-egress.workspace = true
-cmux-remote-protocol.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false }
 cmux-scope.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true

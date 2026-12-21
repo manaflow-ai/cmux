@@ -168,7 +168,7 @@ pub(super) struct Orphan {
     pub(super) unwritten: usize,
     /// The ACP `mcpServers` the controller last opened a session with: the census counts them as
     /// the harness's own.
-    given_servers: Option<Value>,
+    pub(super) given_servers: Option<Value>,
 }
 
 impl Orphan {
@@ -493,6 +493,38 @@ fn poll_agy_probes(
 }
 
 impl State {
+    /// Note the processes under this host before its harness group is
+    /// ended, while the harness still parents what it moved out of it.
+    pub(super) fn note_under(&mut self) {
+        for p in super::super::tree::host_descendants(&self.under_roots()) {
+            if !self.under.contains(&p) {
+                self.under.push(p);
+            }
+        }
+    }
+
+    /// Where the processes under this host's harness hang: this host, and a replacement host's
+    /// harness, which is not its child (`custody.rs`).
+    fn under_roots(&self) -> Vec<(u32, Option<u32>)> {
+        // Becoming a subreaper must not make an unrelated, deliberately
+        // detached server ours to kill. Snapshot only the live harness
+        // subtree. A reparented process still in the harness group is
+        // already covered by the group signal.
+        #[cfg(target_os = "linux")]
+        if let Some(pid) = self.record.harness_pid
+            && super::descendants::holds(pid)
+        {
+            return vec![(std::process::id(), Some(pid))];
+        }
+        let mut roots = vec![(std::process::id(), None)];
+        if self.holder.as_ref().is_some_and(|h| h.adopt.is_some())
+            && let Some(pid) = self.record.harness_pid
+        {
+            roots.push((pid, None));
+        }
+        roots
+    }
+
     /// End the harness group: SIGTERM, then SIGKILL after `grace` (`ControllerFrame::Terminate`).
     /// The exit entry is the sign that it ended.
     pub(super) async fn terminate_group(&mut self, grace: std::time::Duration) {
@@ -500,9 +532,10 @@ impl State {
             self.pgid.filter(|_| self.leader_alive.load(std::sync::atomic::Ordering::SeqCst))
         {
             let roots = self.under_roots();
-            self.under =
-                blocking_or_inline(TREE_READ_WAIT, move || super::super::tree::descendants(&roots))
-                    .await;
+            self.under = blocking_or_inline(TREE_READ_WAIT, move || {
+                super::super::tree::host_descendants(&roots)
+            })
+            .await;
             // SAFETY: the harness leads this process group.
             unsafe { libc::killpg(pg, libc::SIGTERM) };
             let alive = self.leader_alive.clone();

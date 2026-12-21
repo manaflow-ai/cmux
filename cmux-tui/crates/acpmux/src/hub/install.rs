@@ -264,6 +264,12 @@ impl Hub {
         // adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
             || super::steer_end::steers_unadvertised(meta.agent_info.as_ref());
+        // Older builds saved the external adapter's flag as permission to send a second prompt.
+        if super::steer_end::steer_wire(meta.agent_info.as_ref())
+            == super::steer_end::SteerWire::Queue
+        {
+            meta.steering = false;
+        }
         // A chat saved before synthetic full access existed (e.g. an older or hibernated
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
@@ -396,6 +402,7 @@ impl Hub {
             closing: AtomicBool::new(false),
             stops: AtomicU64::new(0),
             cancels: AtomicU64::new(0),
+            cancel_scopes: Default::default(),
             claim_runs: StdMutex::new(Default::default()),
             prefetch: StdMutex::new(None),
             start_retry_wake: Notify::new(),
@@ -413,6 +420,7 @@ impl Hub {
             cancel_delivered: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
             stop_cause: StdMutex::new(None),
+            last_text_yield: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),
             taps: AtomicU64::new(0),
@@ -450,7 +458,9 @@ impl Hub {
             alive_logged_at: 0.into(),
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
+            restoring_tools: StdMutex::new(None),
             unclosed_tools: StdMutex::new(Default::default()),
+            interrupt_after: StdMutex::new(None),
             loaded_replay: StdMutex::new(None),
             terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),

@@ -23,7 +23,16 @@ function cached<T>(kind: string, locales: unknown, options: unknown, make: () =>
     cache = new Map();
     epoch = now;
   }
-  const key = `${kind}\u0000${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options ?? null)}`;
+  // Fast path: default and string-locale formatters without options skip both JSON.stringify calls.
+  // Disjoint prefixes (no \u0000 vs \u0000s: vs \u0000j:) guarantee zero key collisions.
+  const key =
+    options === undefined
+      ? locales === undefined
+        ? kind
+        : typeof locales === "string"
+          ? `${kind}\u0000s:${locales}`
+          : `${kind}\u0000j:${JSON.stringify(locales)}\u0000null`
+      : `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
   let found = cache.get(key) as T | undefined;
   if (found === undefined) {
     found = make();

@@ -44,7 +44,7 @@ LANES = ("refs/heads/lane/fix-thing", "refs/heads/scratch/probe", "refs/heads/pe
 
 
 def jobs() -> dict:
-    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
 
 
 def step(job: dict, step_id: str) -> dict:

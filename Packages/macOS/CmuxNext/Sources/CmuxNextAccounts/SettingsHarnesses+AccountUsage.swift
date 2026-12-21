@@ -4,9 +4,18 @@ import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 
+/// Settings > Agents > Harnesses: each account's 5-hour and weekly usage at rest (Leo, 2026-11-05:
+/// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
+/// at rest"). Read when the page refreshes, never on a timer: one `_acpmux/account/usage` per
+/// signed-in Codex, Claude or Antigravity account, all at once. A Claude account's numbers are
+/// Anthropic's usage read for that login (the same numbers Claude Code's `/usage` shows).
+///
 /// One account/usage request. Claude's id is reusable, so a different login at the same id
 /// must be able to start its own read and invalidate the old one.
 nonisolated struct AccountUsageRead: Equatable, Sendable {
+    /// Signed-in Codex, Claude and Antigravity logins have plan limits; API keys have none.
+    static let families: Set<String> = ["codex", "claude", "antigravity"]
+
     let id: String
     let isClaude: Bool
     private let home: String?
@@ -14,7 +23,7 @@ nonisolated struct AccountUsageRead: Equatable, Sendable {
     private let service: String?
 
     init?(_ account: SettingsProviderAccount) {
-        guard account.signedIn, !account.key, ["codex", "claude"].contains(account.family) else { return nil }
+        guard account.signedIn, !account.key, Self.families.contains(account.family) else { return nil }
         id = account.id
         isClaude = account.family == "claude"
         home = isClaude ? account.home : nil
@@ -60,7 +69,13 @@ nonisolated struct AccountUsageRead: Equatable, Sendable {
 }
 
 extension SettingsHarnesses {
+    /// Native login ids for older daemons that omit them from `_acpmux/accounts`.
     nonisolated static let nativeUsageIds = ["antigravity-login"]
+
+    /// The ids whose usage the page asks for: signed-in Codex, Claude and Antigravity logins.
+    nonisolated static func usageAccounts(_ accounts: [SettingsProviderAccount]) -> [String] {
+        accounts.compactMap(AccountUsageRead.init).map(\.id)
+    }
 
     func replaceAccounts(with next: [SettingsProviderAccount]?) {
         let incoming = Dictionary((next ?? []).compactMap(AccountUsageRead.init).map { ($0.id, $0) },
@@ -76,7 +91,9 @@ extension SettingsHarnesses {
     /// Read each login once. A Claude disk snapshot is keyed only by id, so never paint it
     /// while waiting for the login's own response. Other providers keep the fast first paint.
     func readAccountUsage(_ environment: AcpmuxEnvironment, generation mine: Int) async {
-        let reads = (accounts ?? []).compactMap(AccountUsageRead.init) + Self.nativeUsageIds.map(AccountUsageRead.init(native:))
+        let rows = accounts ?? []
+        let natives = Self.nativeUsageIds.filter { id in !rows.contains { $0.id == id } }
+        let reads = rows.compactMap(AccountUsageRead.init) + natives.map(AccountUsageRead.init(native:))
         let start = reads.filter { usageReading[$0.id] == nil }
         for read in start {
             usageReading[read.id] = mine

@@ -20,77 +20,137 @@ Usage: check-swift-duplicate-types.py [--root DIR] [FILE ...]
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
+import threading
 from collections import defaultdict
 from pathlib import Path
 
 
 
+_STRIP_TOK = re.compile(r'//|/\*|#*"')
+_BLOCK_COMMENT_TOK = re.compile(r"/\*|\*/")
+_PLAIN_STR_TOK = re.compile(r'["\\\n]')
+_NON_NL = re.compile(r"[^\n]+")
+
+
+def _blank(text: str) -> str:
+    if "\n" not in text:
+        return " " * len(text)
+    return _NON_NL.sub(lambda m: " " * len(m.group(0)), text)
+
+
 def strip(source: str) -> str:
     """`source` with comments and string literals blanked (newlines kept), so braces and words
     in them are not read as code. Interpolated code inside a string is blanked too."""
+    if "//" not in source and "/*" not in source and '"' not in source:
+        return source
     out: list[str] = []
+    last = 0
     i, n = 0, len(source)
-
-    def blank(text: str) -> str:
-        return "".join("\n" if c == "\n" else " " for c in text)
-
     while i < n:
-        c = source[i]
-        if source.startswith("//", i):
-            j = source.find("\n", i)
+        match = _STRIP_TOK.search(source, i)
+        if match is None:
+            break
+        pos = match.start()
+        tok = match.group(0)
+        if pos > last:
+            out.append(source[last:pos])
+        if tok == "//":
+            j = source.find("\n", pos + 2)
             j = n if j < 0 else j
-            out.append(blank(source[i:j]))
-            i = j
-        elif source.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if source.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif source.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            out.append(blank(source[i:j]))
-            i = j
-        elif c == '"' or (c == "#" and re.match(r'#+"', source[i:])):
-            hashes = len(re.match(r"#*", source[i:]).group(0))
-            start = i
-            i += hashes
+            out.append(" " * (j - pos))
+            last = i = j
+        elif tok == "/*":
+            depth, j = 1, pos + 2
+            while depth:
+                bm = _BLOCK_COMMENT_TOK.search(source, j)
+                if bm is None:
+                    j = n
+                    break
+                depth += 1 if bm.group(0) == "/*" else -1
+                j = bm.end()
+            out.append(_blank(source[pos:j]))
+            last = i = j
+        else:
+            hashes = len(tok) - 1
+            start = pos
+            i = pos + hashes
             multi = source.startswith('"""', i)
             quote = '"""' if multi else '"'
             i += len(quote)
             close = quote + "#" * hashes
             escape = "\\" + "#" * hashes
-            while i < n:
-                if source.startswith(escape + "(", i):
-                    # Interpolation: skip to its closing parenthesis, strings inside included.
-                    i += len(escape) + 1
-                    depth = 1
-                    while i < n and depth:
-                        if source[i] == '"':
-                            k = i + 1
-                            while k < n and source[k] != '"':
-                                k += 2 if source[k] == "\\" else 1
-                            i = k + 1
-                            continue
-                        depth += {"(": 1, ")": -1}.get(source[i], 0)
+            if hashes == 0 and not multi:
+                while i < n:
+                    sm = _PLAIN_STR_TOK.search(source, i)
+                    if sm is None:
+                        i = n
+                        break
+                    ch = sm.group(0)
+                    if ch == '"':
+                        i = sm.end()
+                        break
+                    if ch == "\n":
+                        i = sm.start()
+                        break
+                    if source.startswith("(", sm.end()):
+                        i = sm.end() + 1
+                        depth = 1
+                        while i < n and depth:
+                            if source[i] == '"':
+                                k = i + 1
+                                while k < n and source[k] != '"':
+                                    k += 2 if source[k] == "\\" else 1
+                                i = k + 1
+                                continue
+                            c = source[i]
+                            if c == "(":
+                                depth += 1
+                            elif c == ")":
+                                depth -= 1
+                            i += 1
+                    else:
+                        i = sm.end() + 1
+            else:
+                esc_interp = escape + "("
+                esc_len = len(escape)
+                close_len = len(close)
+                while i < n:
+                    if source.startswith(esc_interp, i):
+                        # Interpolation: skip to its closing parenthesis, strings inside included.
+                        i += esc_len + 1
+                        depth = 1
+                        while i < n and depth:
+                            if source[i] == '"':
+                                k = i + 1
+                                while k < n and source[k] != '"':
+                                    k += 2 if source[k] == "\\" else 1
+                                i = k + 1
+                                continue
+                            c = source[i]
+                            if c == "(":
+                                depth += 1
+                            elif c == ")":
+                                depth -= 1
+                            i += 1
+                    elif source.startswith(escape, i):
+                        i += esc_len + 1
+                    elif source.startswith(close, i):
+                        i += close_len
+                        break
+                    elif not multi and source[i] == "\n":
+                        break
+                    else:
                         i += 1
-                elif source.startswith(escape, i):
-                    i += len(escape) + 1
-                elif source.startswith(close, i):
-                    i += len(close)
-                    break
-                elif not multi and source[i] == "\n":
-                    break
-                else:
-                    i += 1
-            out.append(blank(source[start:i]))
-        else:
-            out.append(c)
-            i += 1
+            out.append(_blank(source[start:i]))
+            last = i
+    if last == 0:
+        return source
+    if last < n:
+        out.append(source[last:])
     return "".join(out)
 
 
@@ -103,11 +163,14 @@ HEADER = re.compile(
 )
 
 
+_OPENS_HERE_RE = re.compile(r"\s*(<[^{]*>)?\s*(:[^{]*)?\s*(where[^{]*)?\s*")
+_TYPE_DECL_KW_B = (b"struct", b"class", b"enum", b"actor", b"protocol", b"typealias")
+
+
 def _opens_here(pending: str, header: re.Match) -> bool:
     """Whether the brace after `pending` opens the body of `header` (generics, inheritance and a
     `where` clause may stand between)."""
-    tail = pending[header.end():]
-    return re.fullmatch(r"\s*(<[^{]*>)?\s*(:[^{]*)?\s*(where[^{]*)?\s*", tail) is not None
+    return _OPENS_HERE_RE.fullmatch(pending, header.end()) is not None
 
 
 def _full(parent: str, header: re.Match) -> str:
@@ -120,86 +183,130 @@ def _private(header: re.Match) -> bool:
     return any(mod.split("(")[0] in ("private", "fileprivate") for mod in header.group(1).split())
 
 
+_DECL_TOK = re.compile(r"[{};#]")
+_IF_DIRECTIVE = re.compile(r"#(if|elseif|else|endif)\b[^\n]*")
+_IMPORT_PREFIX = re.compile(r"\bimport\s+$")
+_WHERE_TAIL = re.compile(r"\bwhere\b([^{]*)$")
+_HEADER_KW = re.compile(r"\b(?:extension|class|struct|enum|actor|protocol|typealias)\b")
+
+
 def _declared(text: str):
     """Yields ((scope.Name, where, #if branches), line, private) for each type `text` (stripped)
     declares outside functions and closures."""
-    scopes: list[str | None] = []
+    scopes: list[str] = []
     wheres: list[str] = []
     conditions: list[str] = []
     if_texts: list[str] = []
+    local_depth = 0
     pending_start = 0
-    line_of = [0]
-    for idx, ch in enumerate(text):
-        if ch == "\n":
-            line_of.append(idx + 1)
+    last_line_pos = 0
+    last_line_no = 1
+    has_typealias = "typealias" in text
+    tok_search = _DECL_TOK.search
+    header_kw_search = _HEADER_KW.search
+    header_finditer = HEADER.finditer
+    import_prefix_search = _IMPORT_PREFIX.search
+    where_tail_search = _WHERE_TAIL.search
+    if_directive_match = _IF_DIRECTIVE.match
 
     def line_at(pos: int) -> int:
-        lo, hi = 0, len(line_of)
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if line_of[mid] <= pos:
-                lo = mid + 1
-            else:
-                hi = mid
-        return lo
+        nonlocal last_line_pos, last_line_no
+        if pos >= last_line_pos:
+            last_line_no += text.count("\n", last_line_pos, pos)
+            last_line_pos = pos
+            return last_line_no
+        return text.count("\n", 0, pos) + 1
 
-    def flush(start: int, end: int, boundary: str):
-        """The declarations in `text[start:end]`, the code before `boundary` (a brace, a
-        semicolon, an `#if` line or the end): every typealias, and the type whose body a `{`
-        opens. Pushes or pops the scope a brace opens or closes."""
-        pending = text[start:end]
-        local = any(scope is None for scope in scopes)
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = tok_search(text, pos)
+        if m is None:
+            break
+        at = m.start()
+        ch = text[at]
+        if ch == "#":
+            if at == 0 or text[at - 1] in "\n \t":
+                dm = if_directive_match(text, at)
+                if dm is not None:
+                    if local_depth == 0 and has_typealias:
+                        pending = text[pending_start:at]
+                        if "typealias" in pending:
+                            where_now = wheres[-1] if wheres else ""
+                            parent = ".".join(scopes)
+                            cond_t = tuple(conditions)
+                            for hm in header_finditer(pending):
+                                if hm.group(2) != "typealias" or import_prefix_search(pending, 0, hm.start(2)):
+                                    continue
+                                yield (_full(parent, hm), where_now, cond_t), line_at(pending_start + hm.start(3)), _private(hm)
+                    kind = dm.group(1)
+                    # A branch is named by its #if's condition and its place in it, so the same
+                    # branch in two files is one key (both compile together) and others are not.
+                    if kind == "if":
+                        if_texts.append(" ".join(dm.group(0).split()[1:]))
+                        conditions.append(f"{if_texts[-1]}#0")
+                    elif kind in ("elseif", "else") and conditions:
+                        branch = int(conditions[-1].rsplit("#", 1)[1]) + 1
+                        conditions[-1] = f"{if_texts[-1]}#{branch}"
+                    elif kind == "endif" and conditions:
+                        conditions.pop()
+                        if_texts.pop()
+                    pending_start = pos = dm.end()
+                    continue
+            pos = at + 1
+            continue
+
+        if local_depth > 0:
+            if ch == "{":
+                local_depth += 1
+            elif ch == "}":
+                local_depth -= 1
+            pending_start = pos = at + 1
+            continue
+
         where_now = wheres[-1] if wheres else ""
-        parent = ".".join(scope for scope in scopes if scope)
-        last = None
-        for m in HEADER.finditer(pending):
-            # `import struct Module.Name` (a scoped import) declares nothing.
-            if re.search(r"\bimport\s+$", pending[: m.start(2)]):
-                continue
-            last = m
-            if local or m.group(2) != "typealias":
-                continue
-            yield (_full(parent, m), where_now, tuple(conditions)), line_at(start + m.start(3)), _private(m)
-        opened = None
-        if boundary == "{" and last and not local and last.group(2) != "typealias" and _opens_here(pending, last):
-            where = re.search(r"\bwhere\b([^{]*)$", pending)
-            opened = (_full(parent, last), where.group(1).strip() if where else "")
-            if last.group(2) != "extension":
-                yield (opened[0], where_now, tuple(conditions)), line_at(start + last.start(3)), _private(last)
-        if boundary == "{":
-            scopes.append(opened[0] if opened else None)
-            wheres.append((opened[1] if opened else "") or where_now)
-        elif boundary == "}" and scopes:
+        opened: tuple[str, str] | None = None
+        is_open = ch == "{"
+        if is_open or has_typealias:
+            pending = text[pending_start:at]
+            if (is_open and header_kw_search(pending)) or (has_typealias and "typealias" in pending):
+                parent = ".".join(scopes)
+                cond_t = tuple(conditions)
+                last = None
+                for hm in header_finditer(pending):
+                    # `import struct Module.Name` (a scoped import) declares nothing.
+                    if import_prefix_search(pending, 0, hm.start(2)):
+                        continue
+                    last = hm
+                    if hm.group(2) != "typealias":
+                        continue
+                    yield (_full(parent, hm), where_now, cond_t), line_at(pending_start + hm.start(3)), _private(hm)
+                if is_open and last and last.group(2) != "typealias" and _opens_here(pending, last):
+                    where = where_tail_search(pending)
+                    opened = (_full(parent, last), where.group(1).strip() if where else "")
+                    if last.group(2) != "extension":
+                        yield (opened[0], where_now, cond_t), line_at(pending_start + last.start(3)), _private(last)
+        if is_open:
+            if opened is None:
+                local_depth = 1
+            else:
+                scopes.append(opened[0])
+                wheres.append(opened[1] or where_now)
+        elif ch == "}" and scopes:
             scopes.pop()
             wheres.pop()
+        pending_start = pos = at + 1
 
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == "#" and (i == 0 or text[i - 1] in "\n \t"):
-            m = re.match(r"#(if|elseif|else|endif)\b[^\n]*", text[i:])
-            if m:
-                yield from flush(pending_start, i, "")
-                kind = m.group(1)
-                # A branch is named by its #if's condition and its place in it, so the same
-                # branch in two files is one key (both compile together) and others are not.
-                if kind == "if":
-                    if_texts.append(" ".join(m.group(0).split()[1:]))
-                    conditions.append(f"{if_texts[-1]}#0")
-                elif kind in ("elseif", "else") and conditions:
-                    branch = int(conditions[-1].rsplit("#", 1)[1]) + 1
-                    conditions[-1] = f"{if_texts[-1]}#{branch}"
-                elif kind == "endif" and conditions:
-                    conditions.pop()
-                    if_texts.pop()
-                i += len(m.group(0))
-                pending_start = i
-                continue
-        if c in "{};":
-            yield from flush(pending_start, i, c)
-            pending_start = i + 1
-        i += 1
-    yield from flush(pending_start, n, "")
+    if local_depth == 0 and has_typealias and pending_start < n:
+        pending = text[pending_start:n]
+        if "typealias" in pending:
+            where_now = wheres[-1] if wheres else ""
+            parent = ".".join(scopes)
+            cond_t = tuple(conditions)
+            for hm in header_finditer(pending):
+                if hm.group(2) != "typealias" or import_prefix_search(pending, 0, hm.start(2)):
+                    continue
+                yield (_full(parent, hm), where_now, cond_t), line_at(pending_start + hm.start(3)), _private(hm)
 
 
 def modules(root: Path) -> dict[str, list[Path]]:
@@ -208,29 +315,61 @@ def modules(root: Path) -> dict[str, list[Path]]:
         capture_output=True, check=True,
     ).stdout.decode().split("\0")
     grouped: dict[str, list[Path]] = defaultdict(list)
-    for name in filter(None, files):
-        parts = Path(name).parts
-        if "Sources" not in parts:
+    root_prefix = str(root).rstrip(os.sep) + os.sep
+    for name in files:
+        if not name or "Sources/" not in name:
             continue
-        at = parts.index("Sources")
+        parts = name.split("/")
+        try:
+            at = parts.index("Sources")
+        except ValueError:
+            continue
         if at + 2 >= len(parts):  # a file directly in Sources/ names no target
             continue
-        grouped[str(Path(*parts[: at + 2]))].append(root / name)
+        grouped["/".join(parts[: at + 2])].append(Path(root_prefix + name))
     return grouped
 
 
 def duplicates(files: list[Path], root: Path | None = None):
     seen: dict[tuple, list[str]] = defaultdict(list)
+    root_prefix = (str(root).rstrip(os.sep) + os.sep) if root is not None else None
+    prefix_len = len(root_prefix) if root_prefix is not None else 0
     for path in files:
         try:
-            source = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            with open(path, "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
             continue
-        shown = path.relative_to(root) if root else path
+        # Only files containing a Swift type-declaration keyword can declare a non-extension type.
+        if not any(kw in raw_b for kw in _TYPE_DECL_KW_B):
+            continue
+        try:
+            source = raw_b.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\r" in source:
+            source = source.replace("\r\n", "\n").replace("\r", "\n")
+        if root_prefix is not None:
+            path_str = str(path)
+            shown: str | Path = path_str[prefix_len:] if path_str.startswith(root_prefix) else path.relative_to(root)
+        else:
+            shown = path
         for key, line, private in _declared(strip(source)):
             if not private:
                 seen[key].append(f"{shown}:{line}")
     return {key: places for key, places in seen.items() if len(places) > 1}
+
+
+def _duplicates_batch(
+    task: tuple[list[tuple[str, list[Path]]], Path | None],
+) -> list[tuple[str, dict[tuple, list[str]]]]:
+    batch, root = task
+    out: list[tuple[str, dict[tuple, list[str]]]] = []
+    for module, files in batch:
+        dups = duplicates(files, root)
+        if dups:
+            out.append((module, dups))
+    return out
 
 
 def main(argv: list[str]) -> int:
@@ -239,9 +378,41 @@ def main(argv: list[str]) -> int:
     parser.add_argument("files", nargs="*", type=Path)
     args = parser.parse_args(argv)
     groups = {"(files)": args.files} if args.files else modules(args.root)
+    root_arg = None if args.files else args.root
+    sorted_groups = sorted(groups.items())
+    total_files = sum(len(files) for _, files in sorted_groups)
+    workers = min(os.cpu_count() or 1, 8)
+    module_dups: list[tuple[str, dict[tuple, list[str]]]] = []
+    if (
+        total_files >= 256
+        and len(sorted_groups) >= 4
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_duplicates_batch", None) is _duplicates_batch
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            # Balance batches by file count so large modules don't straggle behind small ones.
+            buckets: list[list[tuple[str, list[Path]]]] = [[] for _ in range(workers * 2)]
+            bucket_sizes = [0] * (workers * 2)
+            for item in sorted(sorted_groups, key=lambda pair: -len(pair[1])):
+                idx = min(range(len(buckets)), key=bucket_sizes.__getitem__)
+                buckets[idx].append(item)
+                bucket_sizes[idx] += len(item[1])
+            tasks = [(b, root_arg) for b in buckets if b]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for res in pool.map(_duplicates_batch, tasks):
+                    module_dups.extend(res)
+            module_dups.sort(key=lambda pair: pair[0])
+        except (OSError, ValueError):
+            module_dups = _duplicates_batch((sorted_groups, root_arg))
+    else:
+        module_dups = _duplicates_batch((sorted_groups, root_arg))
     found = 0
-    for module, files in sorted(groups.items()):
-        for (name, where, _), places in sorted(duplicates(files, None if args.files else args.root).items()):
+    for module, dups in module_dups:
+        for (name, where, _), places in sorted(dups.items()):
             found += 1
             scope = f" where {where}" if where else ""
             print(f"{module}: {name}{scope} is declared {len(places)} times: {', '.join(places)}")

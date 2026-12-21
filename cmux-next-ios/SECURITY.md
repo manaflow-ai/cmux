@@ -58,7 +58,8 @@ What stays, and why:
 - **Consent the phone shows for itself.** Chief's AI consent, the informational alert on a
   Mac's folders' first use, and the phone's own per-Mac choice to use a Mac's sign-ins in its
   browser (`site-data`).
-- **Not phone policy.** macOS privacy (TCC, Full Disk Access: a phone never raises a macOS prompt),
+- **Not phone policy.** macOS privacy (TCC: a phone never raises a macOS prompt, and never has fewer
+  of the app's grants than the Mac app; "macOS privacy from an approved phone" below),
   the phone's own DNS-rebinding guard on `localhost`, secret redaction and sealing of what leaves
   the Mac for the push service, frame, memory and size caps that protect the processes, and
   refusals that apply to the Mac app's own connection too (peer changes, the GitHub broker,
@@ -75,6 +76,85 @@ What stays, and why:
 A new phone-only limit needs the owner's decision recorded in this file and a reasoned entry in the
 allowlist of `tests/test_no_phone_only_refusals.py`, which fails on any phone-only refusal it does
 not list.
+
+### Screen Sharing from an approved phone (2026-12-19)
+
+Aziz, 2026-12-19: no phone action may wait for someone to click on the Mac. Before this, a phone
+asking to see this Mac's screen, or moving from View to Full Control, got the Mac's "Allow / Allow
+Only This Time / Not Now" panel whenever the Mac had stored Ask or View Only for it (the panel's
+Allow on a View request stored View Only), and the phone waited up to five minutes, then read
+"Nobody answered".
+
+Now a request from a phone this Mac approved, with Full access on, is answered at once, with no
+panel: Allow Once (the device hub's Once) at the scope it asked for. Nothing is stored: a stored View
+Only stays View Only, and every request is decided again, so once the person turns Full access off,
+removes the phone or turns Allow iPhone Connections off, its next request asks. cmux-rd-core's
+`rd_hub_phone_request` (`rd_hub/phone.rs`) decides; the app's approval prompt
+(`MacScreenApprovalPrompt`) asks it before it shows anything, and reads the phone's Full access
+fresh for each request (a failed read is unknown, and asks).
+
+How the phone is matched: the device hub admits only devices of this Mac's own account and lists
+each one's platform. The phone's hub record and its pairing here hold different keys (the request's
+`viewerKeyFingerprint` matches nothing the pairing stores), so the Mac joins them by the name the
+phone gives both, compared whole and exactly. The hub list must be `ios`, exactly one of the
+account's hub devices may carry the name, and exactly one phone paired with this Mac may carry it.
+The pairing keeps 64 characters of a name and the hub never shortens one, so a longer name asks.
+
+Still asks, and why:
+
+- **Any doubt about which phone asks**: a name another of the account's hub devices also has, a
+  name two paired phones share, a name the hub's list does not show, or a renamed phone whose hub
+  and pairing names differ.
+- **A phone whose Full access the person turned off**, or whose Full access this Mac could not
+  read: that switch is the person's narrowing.
+- **A phone of the account this Mac never paired** (no paired phone of that name), and Allow iPhone
+  Connections off: pairing approval is the gate.
+- **A phone whose Mac Screen access the person set to Ask** in Settings > Devices, or while the
+  hub has not loaded this Mac's stored access (a pending request means Ask or View Only, so unknown
+  reads as Ask): their explicit choice. None still refuses on the hub, with no panel.
+- **Machines** (another Mac, a Linux or Windows desktop): T45 covers the phone, not machines.
+- **cmux Remote hosting with the app quit**: it does not read this Mac's phone pairings, so its banner still asks.
+
+Not a cmux prompt: the helper's macOS Screen Recording and Accessibility grants. Without Screen
+Recording this Mac's sharing goes off, and the phone's request is refused at once as "isn't sharing
+its screen".
+
+### macOS privacy from an approved phone (2026-12-19)
+
+Aziz, 2026-12-19: "the iOS app should have the same full access the Mac app has with regard to
+everything." What the phone does on this Mac runs where the Mac's own action runs, so macOS checks it
+against the same grants: a terminal's shell under the terminal daemon's holder, an agent under
+acpmux, a Chief turn under its owner, whoever started them. hostd's own reads and writes (the
+`folders` browser, `file` and `file-preview`, `upload`) run as the app's child, so the app's grants
+are theirs, as the Mac's Files pane's are.
+
+- **Never fewer of the app's grants.** A folder macOS guards (`acpmux/data/protected-folders.json`)
+  opens for the phone when the app holds that folder's own Files & Folders grant (Desktop,
+  Documents, Downloads; `/Volumes` with both the removable and the network volumes grants, as a
+  file server mounts there too; `/Network` and `/net` with the network one) or Full Disk Access.
+  iCloud Drive, other cloud storage, Pictures, Music, Movies and other apps' data open only with
+  Full Disk Access (macOS grants File Provider storage per provider). Before,
+  only Full Disk Access opened one, so a Mac that listed Documents showed it locked on the phone.
+  hostd reads the grant with `TCCAccessPreflight`, which never prompts (`folders.rs`, `tcc.rs`); a
+  missing symbol or any doubt reads as not granted.
+- **Never a prompt from a phone.** A folder the app may not open without asking is never touched
+  for the phone, a tab's folder and a Chat Folder too (before, those two skipped the check, so an
+  upload or preview there could raise a prompt on the Mac and hold the phone until someone clicked
+  it). An upload there completes in hostd's private uploads folder instead. A listing marks such a
+  folder locked with its kind (`locked_kind`) and the grant that would open it (`locked_service`);
+  a refused folder or file says `privacy` with the folder named; the phone names that grant and
+  the Mac.
+- **One place to grant it.** Settings > Mobile > Allow Everything Your iPhone Needs lists the
+  Desktop, Documents, Downloads, removable and network volumes grants with their state (read without prompting) and an Allow that asks macOS from the app,
+  at the person's own click.
+- **Every Mac prompt is accounted for.** `cmux-next-ios/verify/mac-prompts.json` lists every panel,
+  approval and confirmation in the Mac app's sources and how a phone gets past it;
+  `tests/test_phone_answers_mac_prompts.py` fails on a new one it does not list. Its `gap` rows are
+  the prompts a phone action can still wait on, each with its follow-up.
+
+Not changed: which identity the terminal daemon, its holders and acpmux run as in shipped builds
+(their own, or the app that first started them, as before); a phone's terminal and a Mac's share
+it, so they share its grants.
 
 ## A paired phone has the Mac app's own powers (2026-12-05)
 
@@ -1425,7 +1505,7 @@ actions send the lines below:
 
 | Phone action | Line it sends | Rule 2 notes |
 | --- | --- | --- |
-| New Agent Chat, New Agent Chat With… | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, mode, policy and folder, as the Mac's New Tab sends them), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential, which the Mac app issues for each phone it paired; removing the phone revokes it). With Full access on (the default) the phone has the Mac app's rights in it; with it off, the user's own Claude permission rules run in a turn it sends and acpmux's Web rules hold it (Leo, 2026-11-14: "chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
+| New Agent Chat | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, mode, policy and folder, as the Mac's New Tab sends them), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential, which the Mac app issues for each phone it paired; removing the phone revokes it). With Full access on (the default) the phone has the Mac app's rights in it; with it off, the user's own Claude permission rules run in a turn it sends and acpmux's Web rules hold it (Leo, 2026-11-14: "chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
 | Rename Tab… | `rename-surface {surface, name}` | The person's own tab; the name is text the daemon shows. |
 | Duplicate Tab | `new-tab {pane}` (folder chosen by hostd, `with_pane_folder`), `new-browser-tab {url, pane}` | Same as New Terminal and New Browser Tab. Agent chats have no duplicate. |
 | Drag to reorder tabs | `move-tab {surface, pane, index}` | Position only, within the person's workspaces. |

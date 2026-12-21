@@ -18,6 +18,7 @@ pub(super) fn supported(protection: &str) -> bool {
     }
 }
 
+#[cfg(any(feature = "full", test))]
 pub(super) fn seal(bytes: &[u8]) -> Result<(&'static str, Vec<u8>)> {
     #[cfg(windows)]
     {
