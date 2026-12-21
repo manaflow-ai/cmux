@@ -423,6 +423,16 @@ CARGO_MANIFEST_CHECK = "Cargo manifests parse (Cargo.toml)"
 CARGO_MANIFEST_HINT = ("Fix the manifest: a key may appear once per table (a duplicate dependency line is the usual "
                        "cause), then push. Cargo cannot load a Cargo.toml that does not parse, so no crate of its "
                        "workspace builds and no skip reason passes it.")
+# Hand-typed motion-scale literals in webviews TS/TSX scripts (e.g. `cachedLagMs = 120`, `{ atMs: 120 }`, `"180ms"`):
+# check:design-tokens fails PRs in CI 10+ minutes later with zero baseline allowance. Pure Python on git blobs (<50 ms).
+WEBVIEWS_MOTION_LITERALS_FILE = "webviews_motion_literals.py"
+WEBVIEWS_MOTION_LITERALS_CHECK = "Webviews script motion literals (check:design-tokens)"
+WEBVIEWS_MOTION_LITERALS_HINT = (
+    "Import motion durations/curves from `webviews/src/motion/scale.generated.ts` "
+    "(`MOTION_MS.quick/micro/standard/large`, `MOTION_EASE_OUT`, `MOTION_SETTLE`) or mark a "
+    "non-motion timer with `// motion-allow: <reason>` on the same or preceding line. "
+    "Verify locally: `cd webviews && bun scripts/check-design-tokens.ts --files <file>`."
+)
 WORKFLOW_HINT = ("Fix the workflow: quote a value that holds `: ` or ` #` (description: \"a: b\"), then push. GitHub "
                  "cannot load a workflow that does not parse and runs none of its jobs, so no skip reason passes it.")
 # Ruby's Psych (libyaml), the parser a Mac without PyYAML still has: it parses only, it builds no objects.
@@ -3377,6 +3387,61 @@ def actionlint_syntax(actionlint: str, path: str, text: str) -> set[str] | None:
     return found
 
 
+def load_webviews_motion_literals(trusted_scripts: Path | None):
+    """webviews_motion_literals.py: the installed reviewed copy for the hook, else this checkout's."""
+    if trusted_scripts is None:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        try:
+            import webviews_motion_literals  # noqa: PLC0415
+            return webviews_motion_literals
+        except ImportError:
+            return None
+    script = trusted_scripts / WEBVIEWS_MOTION_LITERALS_FILE
+    if not script.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("cmux_next_trusted_webviews_motion_literals", script)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def webviews_motion_literal_problems(repo: Path, base: str, head: str,
+                                     trusted_scripts: Path | None = None,
+                                     restrict: set[str] | None = None) -> list[Finding]:
+    """`file:line: motion-literal (...) value` for each new hand-typed motion-scale literal BASE..HEAD adds in
+    webviews/src or webviews/test TS/TSX files. Git objects only, <50 ms, zero node_modules dependency."""
+    names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=("webviews/src/", "webviews/test/"))
+    if not names:
+        return []
+    wml = load_webviews_motion_literals(trusted_scripts)
+    if wml is None:
+        return []
+    files = sorted(n for n in names if wml.is_scannable_webviews_script(n) and (restrict is None or n in restrict))
+    if not files:
+        return []
+    scale_blob = blob_at(repo, head, wml.SCALE_JSON_REL) or blob_at(repo, base, wml.SCALE_JSON_REL)
+    scale = wml.load_scale_from_text(scale_blob.decode("utf-8", "replace") if scale_blob else None)
+    found: list[Finding] = []
+    for path in files:
+        head_blob = blob_at(repo, head, path)
+        if head_blob is None:
+            continue
+        base_blob = blob_at(repo, base, path)
+        hits = wml.diff_script_motion_literals(
+            path,
+            head_blob.decode("utf-8", "replace"),
+            base_blob.decode("utf-8", "replace") if base_blob is not None else None,
+            scale,
+        )
+        found.extend(Finding(hit.format(), "\t".join(hit.key())) for hit in hits)
+    return found
+
+
 def cargo_manifest_problems(repo: Path, base: str, head: str, restrict: set[str] | None = None) -> list[str]:
     """`file: problem` for each Cargo.toml BASE..HEAD changes that HEAD leaves unparsable as TOML.
 
@@ -4096,6 +4161,11 @@ def _gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool
         unparsable = cargo_manifest_problems(repo, base, head, restrict)
         if unparsable:
             reserved.append((CARGO_MANIFEST_CHECK, unparsable))
+    # Every run, CI's too: git objects only (<50 ms), catches check:design-tokens motion-literal failures pre-push.
+    if (only is None or "webviews-motion-literals" in only) and want(WEBVIEWS_MOTION_LITERALS_CHECK):
+        motion_literals = webviews_motion_literal_problems(repo, base, head, trusted_scripts, restrict)
+        if motion_literals:
+            reserved.append((WEBVIEWS_MOTION_LITERALS_CHECK, motion_literals))
     # Every run, CI's too: git objects only, under a second, and only when the range adds a file.
     if (only is None or "generated-files" in only) and want(GENERATED_CHECK):
         generated = new_generated_files(repo, base, head, trusted_scripts)
@@ -5115,7 +5185,8 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
                                        "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
-                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings")
+                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings,"
+                                       "webviews-motion-literals")
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--defer-ci-layers", action="store_true",
                         help="the hook on a loaded host: leave the checks the PR's fast-gates job runs (scanners, "
@@ -5336,6 +5407,8 @@ def _main(argv: list[str] | None = None) -> int:
         print(WORKFLOW_HINT)
     if any(name == CARGO_MANIFEST_CHECK for name, _ in found_any):
         print(CARGO_MANIFEST_HINT)
+    if any(name == WEBVIEWS_MOTION_LITERALS_CHECK for name, _ in found_any):
+        print(WEBVIEWS_MOTION_LITERALS_HINT)
     if any(name == REDEFINITION_CHECK for name, _ in found_any):
         print(REDEFINITION_HINT)
     print(HOW_TO_FIX)

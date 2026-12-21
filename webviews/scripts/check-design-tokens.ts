@@ -28,8 +28,8 @@
  * a literal colour, duration or easing is refused even as a var() fallback or in a custom property, a
  * radius must be a token, and a TSX file holds no colour literal. A new visible element adds its files here.
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import {
@@ -50,7 +50,14 @@ import {
 import { fillKind, glassContextRules, targetsRequiredGlass, type Block } from "./check-glass-never-opaque";
 import { isIconSelector } from "./check-icon-scale";
 import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
-import { designTokens, normalizePxMs, propertyFamily, tokenFor, type TokenFamily } from "./design-token-values";
+import {
+  designTokens,
+  GLOBAL_TOKEN_SHEETS,
+  normalizePxMs,
+  propertyFamily,
+  tokenFor,
+  type TokenFamily,
+} from "./design-token-values";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
@@ -382,8 +389,9 @@ export function tokenOnlyFindings(rel: string, source: string, parsedBlocks?: Pa
 }
 
 /** All token-only findings; each is an error regardless of baseline. */
-export function findTokenOnlyViolations(): Finding[] {
-  return TOKEN_ONLY_FILES.flatMap((rel) => {
+export function findTokenOnlyViolations(scopedRel?: ReadonlySet<string>): Finding[] {
+  const targets = scopedRel ? TOKEN_ONLY_FILES.filter((rel) => scopedRel.has(rel)) : TOKEN_ONLY_FILES;
+  return targets.flatMap((rel) => {
     const path = join(SRC, rel);
     if (!existsSync(path))
       return [
@@ -453,10 +461,12 @@ function findingsForFile(file: string, parsedBlocks?: ParsedBlock[]): Finding[] 
   return findings;
 }
 
-function glassFindings(): Finding[] {
+function glassFindings(scopedCssRel?: ReadonlySet<string>): Finding[] {
+  if (scopedCssRel !== undefined && scopedCssRel.size === 0) return [];
   const blocks = glassContextRules(SRC) as Block[];
   const findings: Finding[] = [];
   for (const block of blocks) {
+    if (scopedCssRel && !scopedCssRel.has(block.file.replaceAll("\\", "/"))) continue;
     if (inReduce(block as unknown as ParsedBlock)) continue;
     const named = NAMED_GLASS.test(block.selector);
     const glass =
@@ -1081,7 +1091,153 @@ export function scriptMotionFindings(rel: string, source: string, sharedAst?: Pa
   return findings;
 }
 
-function collectDesignTokenFiles(): {
+function normalizeChangedPath(raw: string): string {
+  return raw
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/)+/, "");
+}
+
+function isExistingFile(candidate: string): boolean {
+  try {
+    return existsSync(candidate) && statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function resolveScopedFile(raw: string): string | undefined {
+  const norm = normalizeChangedPath(raw);
+  if (!norm) return undefined;
+  const candidates = norm.startsWith("webviews/")
+    ? [resolve(ROOT, norm.slice("webviews/".length)), resolve(ROOT, "..", norm), resolve(process.cwd(), norm)]
+    : [resolve(ROOT, norm), resolve(SRC, norm), resolve(process.cwd(), norm), resolve(ROOT, "..", norm)];
+  for (const candidate of candidates) {
+    if (isExistingFile(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+const GLOBAL_CHANGED_INPUTS = new Set([
+  "schemas/motion-scale/motion-scale.json",
+  "webviews/package.json",
+  "webviews/bun.lock",
+  "webviews/scripts/check-design-tokens.ts",
+  "webviews/scripts/design-token-values.ts",
+  "webviews/scripts/design-tokens-baseline.jsonl",
+  "webviews/scripts/check-glass-never-opaque.ts",
+  "webviews/scripts/check-icon-scale.ts",
+  "webviews/scripts/oxcAst.ts",
+  "webviews/scripts/ratchet-shrink.mjs",
+  ...GLOBAL_TOKEN_SHEETS.map((sheet) => `webviews/src/${sheet}`),
+]);
+
+/**
+ * Under the fast gates (`CMUX_WEB_LINT_CHANGED_FILES`, matching `check-stable-ref-reads.mjs`),
+ * scope PR checks to the changed files so untouched base-red sheets do not trigger false failures
+ * or a full base re-run. Falls back to full scan (`undefined`) if:
+ * - the list file is missing, a directory, or unreadable;
+ * - any checker, baseline, package/lockfile, schema, or global token sheet changed;
+ * - any file under `webviews/src/` or `webviews/test/` was deleted/renamed away (preserves
+ *   baseline shrink checks, `TOKEN_ONLY_FILES` checks, and deleted CSS sheets);
+ * - any `.css` file under `webviews/` changed (adding, editing, or removing a `--*:` custom
+ *   property can affect cross-sheet token-copy and glass resolution).
+ */
+export function changedFilesFromEnv(listPath: string | undefined): string[] | undefined {
+  if (!listPath) return undefined;
+  let rawText: string;
+  try {
+    rawText = readFileSync(listPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  const repoPaths = rawText.split("\n").map(normalizeChangedPath).filter(Boolean);
+  if (repoPaths.some((file) => GLOBAL_CHANGED_INPUTS.has(file))) return undefined;
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const rel of repoPaths) {
+    if (!rel.startsWith("webviews/")) continue;
+    const subRel = rel.slice("webviews/".length);
+    const abs = resolve(ROOT, subRel);
+    if (!isInDir(abs, ROOT)) return undefined;
+    // Any changed CSS sheet can add, edit, or remove custom properties or glass context rules.
+    if (rel.endsWith(".css")) return undefined;
+    const isCheckedTree = rel.startsWith("webviews/src/") || rel.startsWith("webviews/test/");
+    if (!isExistingFile(abs)) {
+      // A deleted or renamed-away file in src/ or test/ must run a full scan for baseline shrink & token-only checks.
+      if (isCheckedTree) return undefined;
+      continue;
+    }
+    if (!isCheckedTree || seen.has(abs)) continue;
+    seen.add(abs);
+    resolved.push(abs);
+  }
+  return resolved;
+}
+
+/** Resolve effective scoped files for CLI flags + env var (`--fix` and `--update-baseline` always ignore the env var). */
+export function resolveScopedFilesForCli(
+  cliArgs: readonly string[],
+  envListPath: string | undefined,
+): { explicitScoped: string[] | undefined; scopedFiles: string[] | undefined; updateBaseline: boolean; fix: boolean } {
+  const fix = cliArgs.includes("--fix");
+  const updateBaseline = cliArgs.includes("--update-baseline");
+  const explicitScoped = parseScopedFiles(cliArgs);
+  const scopedFiles = fix || updateBaseline ? undefined : (explicitScoped ?? changedFilesFromEnv(envListPath));
+  return { explicitScoped, scopedFiles, updateBaseline, fix };
+}
+
+/** Parse `--files <path...>` or `--files=a,b` from CLI args; returns undefined when not in scoped mode. */
+export function parseScopedFiles(argv: readonly string[]): string[] | undefined {
+  const raw: string[] = [];
+  let sawFlag = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--files") {
+      sawFlag = true;
+      for (let j = i + 1; j < argv.length && !argv[j]!.startsWith("--"); j++) {
+        raw.push(argv[j]!);
+        i = j;
+      }
+    } else if (arg.startsWith("--files=")) {
+      sawFlag = true;
+      for (const part of arg.slice("--files=".length).split(",")) {
+        if (part.trim()) raw.push(part.trim());
+      }
+    }
+  }
+  if (!sawFlag) return undefined;
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const path = resolveScopedFile(item);
+    if (path && !seen.has(path)) {
+      seen.add(path);
+      resolved.push(path);
+    }
+  }
+  return resolved;
+}
+
+/** Subset a full baseline map to rows whose file path is in `scopedRelPaths`. */
+export function filterBaselineForFiles(
+  baseline: Map<string, number>,
+  scopedRelPaths: ReadonlySet<string>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [id, count] of baseline) {
+    const file = id.split("\t", 1)[0]!.replaceAll("\\", "/");
+    if (scopedRelPaths.has(file)) out.set(id, count);
+  }
+  return out;
+}
+
+function isInDir(file: string, dir: string): boolean {
+  const rel = relative(dir, file);
+  return rel !== "" && !rel.startsWith("..") && !rel.startsWith("/") && !rel.startsWith("\\");
+}
+
+function collectDesignTokenFiles(scopedFiles?: readonly string[]): {
   css: string[];
   tsx: string[];
   testAndGallery: string[];
@@ -1092,6 +1248,28 @@ function collectDesignTokenFiles(): {
   const testAndGallery: string[] = [];
   const script: string[] = [];
   const collectCss = CSS_ROOTS.length === 1 && CSS_ROOTS[0] === ".";
+  const testDir = join(ROOT, "test");
+  if (scopedFiles !== undefined) {
+    for (const path of scopedFiles) {
+      const inSrc = isInDir(path, SRC);
+      const inTest = !inSrc && isInDir(path, testDir);
+      if (!inSrc && !inTest) continue;
+      const relParts = relative(inSrc ? SRC : testDir, path)
+        .replaceAll("\\", "/")
+        .split("/");
+      if (relParts.includes("node_modules") || relParts.includes("generated")) continue;
+      const name = basename(path);
+      if (inSrc && collectCss && name.endsWith(".css")) css.push(path);
+      if (inSrc && name.endsWith(".tsx") && !name.includes(".test.")) tsx.push(path);
+      if (/\.(?:test|gallery)\.tsx?$/.test(name) || /\.gallery\.[\w.]*tsx?$/.test(name)) {
+        testAndGallery.push(path);
+      }
+      if (/\.tsx?$/.test(name) && !SCRIPT_SKIP.test(path.replaceAll("\\", "/"))) {
+        script.push(path);
+      }
+    }
+    return { css, tsx, testAndGallery, script };
+  }
   const walkDir = (dir: string, inSrc: boolean) => {
     if (!existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -1114,7 +1292,7 @@ function collectDesignTokenFiles(): {
   walkDir(SRC, true);
   if (!collectCss) css.push(...cssFiles());
   else for (const name of ROOT_FILES) css.push(join(SRC, name));
-  walkDir(join(ROOT, "test"), false);
+  walkDir(testDir, false);
   return { css, tsx, testAndGallery, script };
 }
 
@@ -1241,8 +1419,10 @@ function scanDesignTokensTsBatch(batch: readonly IndexedItem<TsFileTask>[]): TsB
   return { tsxInline, tsCopies, scriptMotion };
 }
 
-export async function findDesignTokenViolationsAsync(): Promise<Finding[]> {
-  const { css, tsx, testAndGallery, script } = collectDesignTokenFiles();
+export async function findDesignTokenViolationsAsync(scopedFiles?: readonly string[]): Promise<Finding[]> {
+  const { css, tsx, testAndGallery, script } = collectDesignTokenFiles(scopedFiles);
+  const scopedCssRel =
+    scopedFiles !== undefined ? new Set(css.map((file) => relative(SRC, file).replaceAll("\\", "/"))) : undefined;
   const taskMap = new Map<string, TsFileTask>();
   const getTask = (file: string): TsFileTask => {
     let task = taskMap.get(file);
@@ -1284,7 +1464,7 @@ export async function findDesignTokenViolationsAsync(): Promise<Finding[]> {
       return blocks;
     };
     cssRatchet = css.flatMap((file) => findingsForFile(file, parseCss(file)));
-    glass = glassFindings();
+    glass = glassFindings(scopedCssRel);
     cssCopies = css.flatMap((file) => cssTokenCopies(file, parseCss(file)));
   } catch (err) {
     tsPromise.catch(() => {});
@@ -1640,29 +1820,52 @@ if (
 } else if (import.meta.main && process.argv.includes("--fix")) {
   fixAll();
 } else if (import.meta.main) {
-  const currentFindings = await findDesignTokenViolationsAsync();
-  const current = counts(currentFindings);
-  const baseline = loadBaseline();
-  if (process.argv.includes("--update-baseline")) {
-    try {
-      writeBaseline(current, baseline);
-      console.log(`Design token baseline updated: ${current.size} entries.`);
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  } else if (!baseline.size) {
-    console.error(
-      `Missing ${relative(ROOT, BASELINE)}; run bun scripts/check-design-tokens.ts --update-baseline once.`,
-    );
+  const cliArgs = process.argv.slice(2);
+  const { explicitScoped, scopedFiles, updateBaseline } = resolveScopedFilesForCli(
+    cliArgs,
+    process.env.CMUX_WEB_LINT_CHANGED_FILES,
+  );
+  if (explicitScoped !== undefined && updateBaseline) {
+    console.error("Cannot combine --files with --update-baseline; update baselines on the full tree.");
     process.exitCode = 1;
   } else {
-    // Token-only surfaces: every finding is an error; no baseline holds one.
-    const strict = findTokenOnlyViolations();
-    for (const finding of strict)
-      console.error(`token-only ${finding.file}:${finding.line} ${finding.property}: ${finding.value}`);
-    const errors = report(current, baseline, currentFindings) + strict.length;
-    if (!errors) console.log(`Design token ratchet passed: ${currentFindings.length} recorded violations.`);
-    process.exitCode = errors ? 1 : 0;
+    const currentFindings = await findDesignTokenViolationsAsync(scopedFiles);
+    const current = counts(currentFindings);
+    const fullBaseline = loadBaseline();
+    if (updateBaseline) {
+      try {
+        writeBaseline(current, fullBaseline);
+        console.log(`Design token baseline updated: ${current.size} entries.`);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
+      }
+    } else if (!fullBaseline.size) {
+      console.error(
+        `Missing ${relative(ROOT, BASELINE)}; run bun scripts/check-design-tokens.ts --update-baseline once.`,
+      );
+      process.exitCode = 1;
+    } else {
+      const scopedRelSet =
+        scopedFiles !== undefined
+          ? new Set(scopedFiles.map((file) => relative(SRC, file).replaceAll("\\", "/")))
+          : undefined;
+      const baseline = scopedRelSet ? filterBaselineForFiles(fullBaseline, scopedRelSet) : fullBaseline;
+      // Token-only surfaces: every finding is an error; no baseline holds one.
+      const strict = findTokenOnlyViolations(scopedRelSet);
+      for (const finding of strict)
+        console.error(`token-only ${finding.file}:${finding.line} ${finding.property}: ${finding.value}`);
+      const errors = report(current, baseline, currentFindings) + strict.length;
+      if (!errors) {
+        if (scopedFiles !== undefined) {
+          console.log(
+            `Design token ratchet passed (scoped: ${scopedFiles.length} file(s), ${currentFindings.length} recorded violations).`,
+          );
+        } else {
+          console.log(`Design token ratchet passed: ${currentFindings.length} recorded violations.`);
+        }
+      }
+      process.exitCode = errors ? 1 : 0;
+    }
   }
 }
