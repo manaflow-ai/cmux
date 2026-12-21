@@ -256,6 +256,49 @@ class SwiftLinuxPackagesListedCacheTests(unittest.TestCase):
                    "steps.fleet-suites.outcome": "skipped", "steps.key.outcome": "skipped"}
         self.assertIs(Expression(condition, context).evaluate(), False)
 
+    def test_listed_base_spill_leaves_time_for_the_rest_of_the_list(self):
+        fleet = next(step for step in self.steps() if step.get("id") == "fleet-suites")
+        # Replay the base job with a full list, then a small PR. The client records
+        # actual arguments, so the test exercises the shell's priority and clock.
+        for event, selected in [("push", "*"), ("pull_request", "Pkg0")]:
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                packages = root / "scripts/ci/swift-linux-packages.txt"
+                packages.parent.mkdir(parents=True)
+                packages.write_text("".join(f"Pkg{i} Target{i}\n" for i in range(36)))
+                (root / "ci-client.py").write_text(
+                    "import json, sys\n"
+                    "print(json.dumps(sys.argv[1:]))\n")
+                # The real step trusts the checkout for later commands. Keep that
+                # write in the temporary repo. The fixture uses no network or Git data.
+                env = {**os.environ, "RUNNER_TEMP": tmp, "CLIENT": tmp, "GITHUB_WORKSPACE": tmp,
+                       "GIT_CONFIG_GLOBAL": str(root / "gitconfig"),
+                       "EVENT_NAME": event, "HEAD_SHA": "a" * 40, "LISTED_ROWS": selected,
+                       "JOB_MINUTES": str(fleet["env"]["JOB_MINUTES"]),
+                       "GITHUB_STEP_SUMMARY": str(root / "summary")}
+                env.pop("JOB_STARTED_AT", None)
+                # The fake client returns immediately. Use the subprocess deadline
+                # on systems without GNU timeout. Skip its signal, grace and duration.
+                script = 'command -v timeout >/dev/null || timeout() { shift 5; "$@"; }\n' + fleet["run"]
+                result = subprocess.run(["bash", "-c", script], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                logs = list((root / "fleet-suites").glob("*.log"))
+                self.assertEqual(len(logs), 36 if event == "push" else 1)
+                for log in logs:
+                    args = json.loads(log.read_text())
+                    priority = args[args.index("--priority") + 1]
+                    spill = int(args[args.index("--spill-after") + 1])
+                    if event == "push":
+                        self.assertEqual(priority, "base-verdict")
+                        # Five waves at eight concurrent requests. Leave at least
+                        # the workflow's minimum run window in each wave.
+                        budget = int(args[args.index("--timeout") + 1])
+                        self.assertLessEqual((spill + 300) * 5, budget)
+                    else:
+                        self.assertEqual(priority, "pr")
+                        self.assertEqual(spill, 1800)
+
     def test_our_listed_suites_are_one_linux_then_mac_fleet_request_each(self):
         steps = self.steps()
         fetch = next(s for s in steps if s.get("id") == "fleet")

@@ -371,7 +371,7 @@ jobs:
           priority=pr
           [[ "${EVENT_NAME:-}" != pull_request* && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] && priority=base-verdict
           suite() {
-            local n="$1" dir="$2" targets="$3" status=0 left budget class="$priority"
+            local n="$1" dir="$2" targets="$3" status=0 left budget class="$priority" spill=1800
             left=$(( deadline - $(date +%s) ))
             if [ "$left" -lt 300 ]; then
               echo "not run: $((left > 0 ? left : 0)) s of the job's time left, too little for a suite" > "$RUNNER_TEMP/fleet-suites/$n.log"
@@ -379,12 +379,21 @@ jobs:
               return
             fi
             budget=$(( left < 2400 ? left : 2400 ))
+            # A full base list takes several waves through these slots. Waiting for Linux
+            # for half an hour in the first wave left later suites below the minimum run
+            # window. Budget the preference per wave, keeping the controller's minimum
+            # and the full run deadline. A Mac may take the same request after that.
+            if [ "$class" = base-verdict ]; then
+              spill=$((budget / waves - 300))
+              (( spill >= 30 )) || spill=30
+              (( spill <= 1800 )) || spill=1800
+            fi
             # timeout(1) bounds the queue wait plus the run as one; its SIGTERM makes the client cancel
             # the fleet step, so nothing keeps running after this job gives up on it.
             while :; do
               status=0
               timeout -s TERM -k 30 "$left" \
-                python3 "$CLIENT/ci-client.py" run --class light --kinds linux,mac --spill-after 1800 --priority "$class" \
+                python3 "$CLIENT/ci-client.py" run --class light --kinds linux,mac --spill-after "$spill" --priority "$class" \
                 --script scripts/ci/package-test-lane.sh --arg=suite --arg="$dir" --arg="$targets" \
                 --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
                 --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/fleet-suites/$n.log" 2>&1 || status=$?
@@ -401,14 +410,21 @@ jobs:
             [ "$status" != 124 ] || echo "cut at the job's deadline after $left s (queue wait plus run)" >> "$RUNNER_TEMP/fleet-suites/$n.log"
             printf '%s\t%s\t%s\n' "$status" "$dir" "$targets" > "$RUNNER_TEMP/fleet-suites/$n.exit"
           }
-          n=0
+          dirs=()
+          suites=()
           while read -r dir targets _; do
             case "$dir" in ''|'#'*) continue ;; esac
             [ "$LISTED_ROWS" = '*' ] || case " $LISTED_ROWS " in *" ${dir%/} "*) ;; *) continue ;; esac
-            n=$((n + 1))
-            while [ "$(jobs -rp | wc -l)" -ge 8 ]; do wait -n || true; done
-            suite "$n" "$dir" "$targets" &
+            dirs+=("$dir")
+            suites+=("$targets")
           done < scripts/ci/swift-linux-packages.txt
+          n=${#dirs[@]}
+          slots=8
+          waves=$(( (n + slots - 1) / slots ))
+          for ((i = 0; i < n; i++)); do
+            while [ "$(jobs -rp | wc -l)" -ge "$slots" ]; do wait -n || true; done
+            suite "$((i + 1))" "${dirs[i]}" "${suites[i]}" &
+          done
           wait
           status=0
           echo "| Package | Targets | Fleet result |" >> "$GITHUB_STEP_SUMMARY"
