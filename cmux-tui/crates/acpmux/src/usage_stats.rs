@@ -485,7 +485,7 @@ impl Tracker {
                 }
             }
         }
-        let (autocompact, autocompact_cap) = autocompact(source, window);
+        let (autocompact, autocompact_cap) = autocompact(source);
         // Codex's children are not in its rollout: the hub fills them in (`hub/usage_view.rs`).
         let live = (matches!(source.family.as_str(), "claude" | "antigravity") && complete)
             .then(|| self.subagents.values().filter(|s| s.live).count() as u64);
@@ -1172,16 +1172,18 @@ pub fn launcher(argv: &[String]) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Whether nothing the person set decides a Claude Code session's autocompact: no
-/// `--autocompact` in its argv, no `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or
-/// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` in its env, and no settings file (its own settings.json, a
-/// project's `.claude/settings.json` or `settings.local.json` in its folder or above) that names
-/// `autoCompactWindow` or either key in its `env`. acpmux then starts it with its own
-/// window when the settings name one (`harness_limits::claude_autocompact_window`). False when
-/// its argv is not this
-/// daemon's, or settings.json cannot be read.
+/// Whether nothing the person set decides a Claude Code session's autocompact window: no
+/// `--autocompact` in its argv, no `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its env, and no settings
+/// file (its own settings.json, a project's `.claude/settings.json` or `settings.local.json` in
+/// its folder or above) that names `autoCompactWindow` or that key in its `env`. acpmux then
+/// starts it with its own window when the settings name one
+/// (`harness_limits::claude_autocompact_window`). False when its argv is not this daemon's, or
+/// settings.json cannot be read.
+///
+/// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` names no window ([`autocompact`]), so it leaves the window
+/// unset.
 pub fn claude_autocompact_unset(source: &Source) -> bool {
-    const KEYS: [&str; 2] = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"];
+    const KEYS: [&str; 1] = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW"];
     let Some(argv) = source.argv.as_deref() else { return false };
     let env = |k: &str| source.env.get(k).cloned().or_else(|| std::env::var(k).ok());
     if flag(argv, "--autocompact").is_some() || KEYS.iter().any(|k| env(k).is_some()) {
@@ -1205,11 +1207,18 @@ pub fn claude_autocompact_unset(source: &Source) -> bool {
 
 /// Whether the harness's autocompact is capped, and at how many tokens when that is known.
 /// Claude Code: `--autocompact N`, else `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else
-/// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` of the window, else `autoCompactWindow` in its
-/// settings.json. Codex: `-c model_auto_compact_token_limit=N`, else that key in its
-/// config.toml. Unknown when its argv is not this daemon's, or a value or file that would
+/// `autoCompactWindow` in its settings.json. Codex: `-c model_auto_compact_token_limit=N`, else
+/// that key in its config.toml. Unknown when its argv is not this daemon's, or a value or file that would
 /// decide it cannot be read; `auto` and an absent setting are no cap.
-pub fn autocompact(source: &Source, window: Option<u64>) -> (Autocompact, Option<u64>) {
+///
+/// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is no cap. Claude Code 2.1.353 on `opus[1m]`, asked
+/// `get_context_usage` (its `/context`) with it at 10, 40, 50 and 90, answered `maxTokens`
+/// 1000000, `autoCompactThreshold` 967000 and `autocompactSource` `model-default` each time, as
+/// with nothing set; `--autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and `autoCompactWindow` at
+/// 400000 each answered 400000. acpmux read 40 as a 400K cap, and a chat's ring read "/ 400K" of
+/// a 1M model until its first `/context` answer (cmux feedback: "the chat view still caps the
+/// context window at 400K").
+pub fn autocompact(source: &Source) -> (Autocompact, Option<u64>) {
     let capped =
         |n: Option<u64>| n.map_or((Autocompact::Unknown, None), |n| (Autocompact::Capped, Some(n)));
     let value = |text: &str| match text.trim().trim_matches('"') {
@@ -1231,14 +1240,6 @@ pub fn autocompact(source: &Source, window: Option<u64>) -> (Autocompact, Option
             }
             if let Some(v) = env("CLAUDE_CODE_AUTO_COMPACT_WINDOW") {
                 return value(&v);
-            }
-            if let Some(pct) = env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE") {
-                return match pct.trim().parse::<f64>().ok().filter(|p| *p > 0.0 && *p < 100.0) {
-                    Some(pct) => {
-                        (Autocompact::Capped, window.map(|w| whole_tokens(w as f64 * pct / 100.0)))
-                    }
-                    None => (Autocompact::Unknown, None),
-                };
             }
             let Ok(settings) = read("settings.json") else { return (Autocompact::Unknown, None) };
             let Some(settings) = settings else { return (Autocompact::Uncapped, None) };

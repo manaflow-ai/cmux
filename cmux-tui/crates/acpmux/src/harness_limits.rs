@@ -202,11 +202,10 @@ pub fn claude_choice_unset(
     cwd: &std::path::Path,
     getenv: impl Fn(&str) -> Option<String>,
 ) -> bool {
-    let env =
-        ["CLAUDE_CONFIG_DIR", CLAUDE_AUTOCOMPACT_WINDOW_ENV, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"]
-            .into_iter()
-            .filter_map(|name| getenv(name).map(|value| (name.to_string(), value)))
-            .collect();
+    let env = ["CLAUDE_CONFIG_DIR", CLAUDE_AUTOCOMPACT_WINDOW_ENV]
+        .into_iter()
+        .filter_map(|name| getenv(name).map(|value| (name.to_string(), value)))
+        .collect();
     let source = crate::usage_stats::Source {
         family: "claude".into(),
         argv: Some(std::iter::once("claude".to_string()).chain(args.iter().cloned()).collect()),

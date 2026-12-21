@@ -14,9 +14,10 @@
 //! The terminal now takes the chat profile's value, read by the same loader acpmux uses
 //! ([`crate::config::profiles::load`] over [`ProfileSources::current`], then `config.json`). A
 //! launcher's draw ([`launcher_draw`]) is not the person's choice and yields to it; an
-//! `--autocompact` the person typed, their `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or
-//! `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, or `autoCompactWindow` in their settings, still wins
-//! ([`crate::usage_stats::claude_autocompact_unset`]).
+//! `--autocompact` the person typed, their `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or
+//! `autoCompactWindow` in their settings, still wins
+//! ([`crate::usage_stats::claude_autocompact_unset`]; `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` names no
+//! window, `usage_stats::autocompact`).
 
 use std::path::Path;
 

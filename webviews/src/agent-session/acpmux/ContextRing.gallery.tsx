@@ -265,7 +265,7 @@ export default componentEntry<Props>({
       },
     },
     "card-claude-reports-model-window": {
-      note: "Claude Code's /context names the model's 1M while acpmux read a 400K cap from the settings (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40, which Claude Code 2.1.353 does not apply here): Claude Code's report wins, so the ring reads 34% · 339.9K / 1M and no compaction line shows, as /context's own bars read.",
+      note: "Claude Code's /context names the model's 1M while acpmux's own reading says 400K (as acpmux read CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 before it stopped taking a percentage for a window): Claude Code's report wins, so the ring reads 34% · 339.9K / 1M and no compaction line shows, as /context's own bars read.",
       props: {
         ...compactingUsage({
           usage: { used: 339_900, size: 1_000_000 },

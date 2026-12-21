@@ -203,9 +203,9 @@ export type ContextUsage = NonNullable<Summary["usage"]> & {
  *  whichever setting decided it. acpmux's autocompact cap (`stats.autocompactCap`) is acpmux's
  *  reading of the same settings, used only until a report arrives; a report replaces it, so the
  *  ring, the card and Session Info's /context bars all read one window. A cap that disagrees with
- *  the report is not Claude's: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40` reads as a 400K cap to acpmux
- *  while Claude Code 2.1.353 still compacts a 1M model near 1M (cmux feedback, "the chat view
- *  still caps the context window at 400K").
+ *  the report is not Claude's (acpmux used to read `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40` as a
+ *  400K cap of a 1M model Claude Code 2.1.353 does not apply; it no longer does: cmux feedback,
+ *  "the chat view still caps the context window at 400K").
  *
  *  When that window is under the model's, the reading keeps the model's as `modelWindow` so the pane
  *  shows both ("339.9K / 400K", "compacts at 400K of the model's 1M"). */

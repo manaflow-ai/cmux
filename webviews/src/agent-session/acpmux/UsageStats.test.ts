@@ -42,8 +42,8 @@ test("Claude Code's /context window and its source are the reading, as /context 
 // The verifier's finding 3: the ring read 34% of 1M, then 85% of 400K once a breakdown came. Now
 // a report replaces acpmux's own reading of the settings, whichever is smaller.
 test("Claude Code's report replaces acpmux's cap, so one chat never reads two windows", () => {
-  // Claude Code compacts at the model's 1M though acpmux read a 400K cap
-  // (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40, which Claude Code 2.1.353 does not apply to this window).
+  // Claude Code compacts at the model's 1M though acpmux read a 400K cap (as it did of
+  // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 before it stopped reading a percentage as a window).
   expect(compactingUsage({ usage, usageStats: stats(), contextBreakdown: { maxTokens: 1_000_000 } })).toBe(usage);
   expect(
     compactingUsage({
@@ -116,4 +116,25 @@ test("no smaller cap keeps the model's window, the same object", () => {
   expect(compactingUsage({ usage, usageStats: stats({ autocompactCap: undefined }) })).toBe(usage);
   expect(compactingUsage({ usage })).toBe(usage);
   expect(compactingUsage({ usageStats: stats() })).toBeUndefined();
+});
+
+// Verifier round 2: before Claude Code's first /context answer, a chat whose only autocompact
+// setting is CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 read "/ 400K" of its 1M model. acpmux now sends
+// that chat as uncapped (usage_stats.rs `autocompact`, `a_pct_override_is_no_400k_cap_of_a_1m_window`),
+// so live and reopened readings stay on the model's window with no compaction line.
+test("before the first /context report, a percentage-override chat reads its model's 1M window", () => {
+  const uncapped = stats({ autocompact: "none", autocompactCap: undefined });
+  expect(compactingUsage({ usage, usageStats: uncapped })).toBe(usage);
+  expect(compactingUsage({ usageStats: { ...uncapped, contextTokens: 339_900, contextWindow: 1_000_000 } })).toEqual({
+    used: 339_900,
+    size: 1_000_000,
+  });
+  // The first report then names the same 1M window: no flip.
+  expect(
+    compactingUsage({
+      usage,
+      usageStats: uncapped,
+      contextBreakdown: { maxTokens: 1_000_000, autocompactSource: "model-default" },
+    }),
+  ).toBe(usage);
 });
