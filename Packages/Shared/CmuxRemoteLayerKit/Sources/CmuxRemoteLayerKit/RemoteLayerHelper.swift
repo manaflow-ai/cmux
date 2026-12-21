@@ -192,6 +192,35 @@ public final class RemoteLayerHelper {
         send(.title(.init(text: text)))
     }
 
+    /// The count on the helper's tab and on its row in Settings > Helper Apps (0: none), as set last: each pane that
+    /// connects gets it, so a badge set before ``run()`` or between panes is not lost.
+    public private(set) var badge = 0
+
+    /// Shows `count` on the helper's tab and on its row in Settings > Helper Apps; 0 or less clears it. Callable any
+    /// time, before ``run()`` too. cmux adds the counts of a helper's tabs for its row.
+    public func setBadge(_ count: Int) {
+        badge = max(count, 0)
+        send(.badge(.init(count: badge)))
+    }
+
+    /// Clears the badge: ``setBadge(_:)`` with 0.
+    public func clearBadge() {
+        setBadge(0)
+    }
+
+    /// Posts a notification through cmux, as `cmux notify` does: it marks the helper's tab unread, shows in cmux's
+    /// notifications and, as the person's notification settings say, as a banner; clicking it shows the tab. cmux
+    /// posts it only for a build the person uses (not one in Preview).
+    ///
+    /// - Returns: false when no pane is connected: nothing was sent, and nothing is kept for a later pane (a
+    ///   notification is about now).
+    @discardableResult
+    public func notify(title: String, body: String = "") -> Bool {
+        guard channel != nil else { return false }
+        send(.notify(.init(title: title, body: body)))
+        return true
+    }
+
     /// The view changed on its own, not from cmux's input or a layout pass (a timer fired, work finished, a menu
     /// opened): cmux gets the accessibility tree and the text state again, so VoiceOver and the keyboard see the
     /// change. Input and layout already do this; call it for the rest. Cheap to call often: it sends only what changed.
@@ -228,6 +257,7 @@ public final class RemoteLayerHelper {
         }
         channel.send(.ready(.init(pid: getpid(), name: name, fenceInbox: fenceInbox?.name)))
         if let title { channel.send(.title(.init(text: title))) }
+        if badge > 0 { channel.send(.badge(.init(count: badge))) }
         onConnection?(true)
     }
 

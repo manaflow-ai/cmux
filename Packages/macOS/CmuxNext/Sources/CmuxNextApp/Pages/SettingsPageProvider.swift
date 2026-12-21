@@ -36,6 +36,9 @@ final class SettingsPageProvider: PageProvider {
     /// Settings > Agents > Harnesses (cx-mg91, `SettingsHarnesses`): its state, and one gesture;
     /// nil in tests without an app.
     var harnessesState: (@MainActor () -> JSONValue)?
+    /// Settings > Extensions > Helper Apps: the helpers' badges, observed (`cmux.settings.helpers.changed`: the card
+    /// reads its list again when a count changes); nil in tests without an app.
+    var helperBadges: (@MainActor () -> JSONValue)?
     var harnessesRun: (@MainActor (JSONValue, PageCallContext?) async throws -> JSONValue)?
     /// Settings > Devices (the device hub): async state read, off-main snapshot watch, and gesture; nil in tests.
     var devicesState: (@MainActor () async -> JSONValue)?
@@ -370,6 +373,7 @@ final class SettingsPageProvider: PageProvider {
         }
         if stream == "cmux.settings.keys.changed", let keys { return try await keys.subscribe(stream, filter: filter, context: context, onEvent: onEvent) }
         if stream == "cmux.settings.harnesses.changed", let harnessesState { return Self.watch(harnessesState, onEvent: onEvent) }
+        if stream == "cmux.settings.helpers.changed", let helperBadges { return Self.watch(helperBadges, onEvent: onEvent) }
         if stream == "cmux.settings.models.changed", let models { return try await models.subscribe(stream, filter: filter, context: context, onEvent: onEvent) }
         if stream == "cmux.settings.host.changed", let hostSections { return SettingsHostSection.watch(hostSections, onEvent: onEvent) }
         guard stream == "cmux.settings.changed" else { throw PageError.unknownOp(stream) }

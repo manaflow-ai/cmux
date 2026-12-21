@@ -41,6 +41,7 @@ enum SampleMain {
             view.cmuxRow.connectionChanged()
         }
         view.cmuxRow.follow(helper.cmux)
+        view.attentionRow.follow(helper)
         view.onTitle = { helper.setTitle($0) }
         view.onContent = { helper.contentDidChange() }
         helper.run()
@@ -66,6 +67,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
     private let hoverZone = HoverZone()
     /// The access to cmux this helper has, and a button that uses it (SampleCmuxRow.swift).
     let cmuxRow = SampleCmuxRow()
+    /// Notify, Badge +1 and Clear Badge (SampleAttentionRow.swift).
+    let attentionRow = SampleAttentionRow()
     private let crash = NSButton(title: "Crash Helper", target: nil, action: nil)
     private let hang = NSButton(title: "Hang Helper", target: nil, action: nil)
     private let quit = NSButton(title: "Quit Helper", target: nil, action: nil)
@@ -110,6 +113,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         dropZone.log = { [weak self] in self?.log($0) }
         hoverZone.log = { [weak self] in self?.log($0) }
         cmuxRow.log = { [weak self] in self?.log($0) }
+        attentionRow.log = { [weak self] in self?.log($0) }
         textView.isRichText = false
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.string = (1...60).map { "Line \($0): scroll me with the trackpad or a wheel" }.joined(separator: "\n")
@@ -126,7 +130,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.borderType = .lineBorder
-        for view in [header, subtitle, field, button, checkbox, slider, popup, cmuxRow, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit] as [NSView] {
+        for view in [header, subtitle, field, button, checkbox, slider, popup, cmuxRow, attentionRow, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit] as [NSView] {
             addSubview(view)
         }
         log("sample helper pid \(getpid())")
@@ -174,7 +178,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
         slider.frame = NSRect(x: pad, y: 98, width: column, height: 24)
         popup.frame = NSRect(x: right, y: 96, width: min(120, column), height: 28)
         cmuxRow.frame = NSRect(x: pad, y: 130, width: w - pad * 2, height: 26)
-        let top: CGFloat = 164
+        attentionRow.frame = NSRect(x: pad, y: 162, width: w - pad * 2, height: 26)
+        let top: CGFloat = 196
         let statesRow: CGFloat = 28, statesGap: CGFloat = 16
         let row = max((bounds.height - top - statesRow - statesGap) * 0.42, 60)
         canvas.frame = NSRect(x: pad, y: top, width: column, height: row)

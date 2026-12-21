@@ -63,7 +63,7 @@ public struct RemoteLayerControlMethods {
             },
             // The helpers `remoteLayer.open {helper}` opens by name: the sample this build carries, then the added ones.
             .async("remoteLayer.helpers.openable") { _ in
-                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle)])
+                try answer(["helpers": await RemoteLayerPanes.openable(panes.approvals, appBundle: appBundle, badges: await badges(panes))])
             },
             .async("remoteLayer.helpers.remove") { call in
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
@@ -142,6 +142,9 @@ public struct RemoteLayerControlMethods {
             + "cmux: run `cmux helper tree` from a cmux terminal",
          "code": "outside_cmux"]
     }
+
+    /// The helpers' badges per path, read on the main actor, where the panes are.
+    @MainActor static func badges(_ panes: RemoteLayerPanes) -> [String: Int] { panes.badges.byPath }
 
     /// `remoteLayer.tree`'s reply, made on the main actor, where the panes are.
     @MainActor static func tree(_ panes: RemoteLayerPanes, _ call: ControlCall) throws -> JSONValue {

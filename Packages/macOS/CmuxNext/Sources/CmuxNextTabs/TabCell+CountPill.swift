@@ -45,6 +45,14 @@ enum TabCountPill {
         max(height(font: font), textWidth(text, font: font) + 2 * padding)
     }
 
+    /// The count `item`'s pill draws, nil for no pill: an agent chat's while `agentPills` (`experiments.agentBadges`) is
+    /// on, 0 included (it keeps its slot); else its content's badge (a helper app's) above 0.
+    static func count(of item: TabItem, agentPills: Bool) -> Int? {
+        if agentPills, let count = item.agentBadgeCount { return count }
+        if let count = item.contentBadgeCount, count > 0 { return count }
+        return nil
+    }
+
     /// The slot an agent tab reserves: the widest pill (`"99+"`), whatever the count is now.
     @MainActor static func slotWidth(font: NSFont) -> CGFloat {
         width("\(cap)+", font: font)
@@ -52,9 +60,12 @@ enum TabCountPill {
 }
 
 extension TabCell {
-    /// The experiment is on and this tab is an agent chat: it reserves the pill's slot.
+    /// The count the pill draws (``TabCountPill/count(of:agentPills:)``), nil for none.
+    var countPillCount: Int? { TabCountPill.count(of: item, agentPills: metrics.agentBadges.showsPills) }
+
+    /// The experiment is on and this tab is an agent chat, or its content set a badge: it reserves the pill's slot.
     var showsCountPill: Bool {
-        metrics.agentBadges.showsPills && item.agentBadgeCount != nil && !item.isPinned
+        countPillCount != nil && !item.isPinned
     }
 
     /// The pill draws where the unread dot would, in the trailing cluster of a tab that shows its title at rest
@@ -75,7 +86,7 @@ extension TabCell {
         guard showsCountPill else { removeCountPill(); return }
         let pill = makeCountPill()
         let before = TabCountPill.label(old ?? 0)
-        let after = TabCountPill.label(item.agentBadgeCount ?? 0)
+        let after = TabCountPill.label(countPillCount ?? 0)
         guard before != after else { return }
         // Going to 0, the old number stays drawn while it fades out.
         if let after { countPillText(pill)?.string = after }
@@ -103,7 +114,7 @@ extension TabCell {
             pill.opacity = 0
             return titleEnd
         }
-        let text = TabCountPill.label(item.agentBadgeCount ?? 0)
+        let text = TabCountPill.label(countPillCount ?? 0)
         if let text {
             let height = TabCountPill.height(font: font)
             let width = TabCountPill.width(text, font: font)
@@ -140,7 +151,7 @@ extension TabCell {
         label.alignmentMode = .center
         label.font = TabCountPill.font
         label.contentsScale = scale
-        label.string = TabCountPill.label(item.agentBadgeCount ?? 0) ?? ""
+        label.string = TabCountPill.label(countPillCount ?? 0) ?? ""
         pill.addSublayer(label)
         layer.insertSublayer(pill, below: titleLayer)
         countPillLayer = pill

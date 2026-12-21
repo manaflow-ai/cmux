@@ -45,6 +45,11 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case frame
     /// Asks cmux to show the person its card for an access level (RemoteLayerAccessRequestMessage.swift).
     case accessRequest(AccessRequest)
+    /// The count on the helper's tab and its Settings row; 0 clears it.
+    case badge(Badge)
+    /// A notification from the helper, posted as cmux posts its own (marks the tab unread, follows the person's
+    /// notification settings).
+    case notify(Notify)
 
     case unknown(String)
 }
@@ -84,6 +89,8 @@ extension RemoteLayerMessage {
         case .picture: "picture"
         case .frame: "frame"
         case .accessRequest: "accessRequest"
+        case .badge: "badge"
+        case .notify: "notify"
         case .unknown(let type): type
         }
     }
@@ -581,6 +588,22 @@ extension RemoteLayerMessage {
     public struct AccessibilityTree: Codable, Equatable, Sendable {
         public var nodes: [AccessibilityNode]
         public init(nodes: [AccessibilityNode]) { self.nodes = nodes }
+    }
+
+    /// The count on the helper's tab and on its row in Settings > Helper Apps; 0 (or less) shows none.
+    public struct Badge: Codable, Equatable, Sendable {
+        public var count: Int
+        public init(count: Int) { self.count = count }
+    }
+
+    /// A notification the helper posts: `title` and `body`, as `cmux notify` takes them.
+    public struct Notify: Codable, Equatable, Sendable {
+        public var title: String
+        public var body: String
+        public init(title: String, body: String = "") {
+            self.title = title
+            self.body = body
+        }
     }
 
     /// The tab's title.

@@ -13,14 +13,16 @@ extension RemoteLayerPanes {
     /// `remoteLayer.helpers.openable`'s rows: `{id, name, path, bundled}`, the sample first when its file is in
     /// `appBundle`, then each added helper as `remoteLayer.helpers.list` gives it. Off the main thread: it may read
     /// the Keychain.
-    @concurrent public nonisolated static func openable(_ approvals: RemoteLayerHelperApprovals, appBundle: URL) async -> [[String: Any]] {
+    /// `badges`: the count on each helper's tabs, added, by its path (``RemoteLayerBadges``); each row says its `badge` (0: none).
+    @concurrent public nonisolated static func openable(_ approvals: RemoteLayerHelperApprovals, appBundle: URL,
+                                                        badges: [String: Int] = [:]) async -> [[String: Any]] {
         var rows: [[String: Any]] = []
         let sample = sample(in: appBundle).path
         if FileManager.checked.isExecutableFile(atPath: sample) {
-            rows.append(["id": sampleID, "name": RemoteLayerStrings.sampleName, "path": sample, "bundled": true])
+            rows.append(["id": sampleID, "name": RemoteLayerStrings.sampleName, "path": sample, "bundled": true, "badge": badges[sample] ?? 0])
         }
         for entry in await approvals.all() {
-            rows.append(RemoteLayerHelperApprovals.json(entry).merging(["bundled": false]) { $1 })
+            rows.append(RemoteLayerHelperApprovals.json(entry).merging(["bundled": false, "badge": badges[entry.path] ?? 0]) { $1 })
         }
         return rows
     }

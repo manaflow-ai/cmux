@@ -32,6 +32,15 @@ import Testing
         #expect(helpers[0]["bundled"] == .bool(true))
     }
 
+    /// Each row's badge (its tabs' counts, added) reaches the card as the openable list says it.
+    @Test func eachRowCarriesItsBadge() async throws {
+        let badged: JSONValue = [["id": "cmux.sample", "name": "Sample Helper", "path": "/s", "bundled": true, "badge": 4]]
+        let answer = try await Self.part(answer: .value(["helpers": badged])).call(SettingsHelperApps.listOp, params: .object([:]),
+                                                                                    context: Self.settings)
+        let helpers = try #require(answer["helpers"]?.arrayValue)
+        #expect(helpers[0]["badge"] == .number(4))
+    }
+
     @Test func noRouterAnswersUnavailable() async throws {
         let answer = try await Self.part(answer: nil).call(SettingsHelperApps.listOp, params: .object([:]), context: Self.settings)
         #expect(answer["available"] == .bool(false))

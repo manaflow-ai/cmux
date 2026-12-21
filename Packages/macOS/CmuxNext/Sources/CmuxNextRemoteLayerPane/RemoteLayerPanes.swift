@@ -16,8 +16,13 @@ public final class RemoteLayerPanes {
     private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool, once: RemoteLayerHelperSigner?)] = [:]
     /// The person's word for one start of the helper of the tab `remoteLayer.open` opens now (``opening(once:_:)``).
     private var openingOnce: RemoteLayerHelperSigner?
-    /// A tab's title or icon changed (by its key).
+    /// A tab's title, icon or badge changed (by its key).
     public var onTabChange: ((String) -> Void)?
+    /// Tab `key`'s helper, named `name`, posted a notification (`title`, `body`): the App posts it as `cmux notify` does,
+    /// on the tab. A build in Preview posts none (``RemoteLayerPaneSession/onNotify``).
+    public var onNotify: ((_ key: String, _ name: String, _ title: String, _ body: String) -> Void)?
+    /// The badges of the helpers' tabs, added per helper (Settings > Helper Apps' rows), observed by the Settings page.
+    public let badges = RemoteLayerBadges()
     /// The id `cmux tab` commands know tab `key` by, its store tab's (the App's; nil for an app-only tab, whose key is
     /// its id, or before the daemon made it). `remoteLayer.state` prints it as `store_tab`, and every `tab` parameter
     /// takes it, so `cmux tab <store_tab> close` closes the tab `helper open` opened.
@@ -116,6 +121,14 @@ public final class RemoteLayerPanes {
                                              launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode),
                                              once: start?.once)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
+        session.onBadge = { [weak self] _ in
+            self?.countBadges()
+            self?.onTabChange?(key)
+        }
+        session.onNotify = { [weak self, weak session] title, body in
+            guard let self, let session else { return }
+            onNotify?(key, session.name, title, body)
+        }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in
             guard let self, let session else { return }
@@ -137,6 +150,25 @@ public final class RemoteLayerPanes {
         sessions[key]?.tabTitle ?? pending[key]?.source?.displayName ?? defaultTitle
     }
 
+    /// Tab `key`'s badge: the count its running helper set, nil for none.
+    public func badge(for key: String) -> Int? {
+        guard let count = sessions[key]?.badge, count > 0 else { return nil }
+        return count
+    }
+
+    /// The badges of all tabs, added per helper path (``RemoteLayerBadges``): again after each change or close.
+    func countBadges() {
+        badges.byPath = Self.badgesByPath(sessions.values.map { ($0.source?.launchPath, $0.badge) })
+    }
+
+    /// The badges per helper path, each tab's added; a helper reached by its socket (no path) and a 0 count have no row.
+    nonisolated static func badgesByPath(_ tabs: [(path: String?, badge: Int)]) -> [String: Int] {
+        tabs.reduce(into: [:]) { sums, tab in
+            guard let path = tab.path, tab.badge > 0 else { return }
+            sums[path, default: 0] += tab.badge
+        }
+    }
+
     public func route(for key: String) -> String? { (sessions[key]?.source ?? pending[key]?.source)?.route }
 
     public func title(forRoute route: String) -> String? { RemoteLayerHelperSource(route: route)?.displayName }
@@ -146,6 +178,7 @@ public final class RemoteLayerPanes {
         sessions.removeValue(forKey: key)?.close()
         pending.removeValue(forKey: key)
         icons.removeValue(forKey: key)
+        countBadges()
     }
 
     /// The tab `tab` names, by its key (`helper open`'s `tab`) or its store tab's id (`store_tab`, `cmux tab list`'s).

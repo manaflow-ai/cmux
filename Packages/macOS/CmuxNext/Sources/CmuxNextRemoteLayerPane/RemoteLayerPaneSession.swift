@@ -56,6 +56,14 @@ public final class RemoteLayerPaneSession {
     public let view: RemoteLayerPaneView
     /// The tab's title changed (the helper named itself or set a title).
     public var onTitle: ((String) -> Void)?
+    /// The count the running helper shows on its tab and its Settings row (``RemoteLayerMessage/Badge``), 0 for none.
+    /// It is the running helper's: it goes when the helper ends.
+    public private(set) var badge = 0
+    /// ``badge`` changed.
+    public var onBadge: ((Int) -> Void)?
+    /// The helper posted a notification (`title`, `body`): the app posts it as `cmux notify` does, on the tab. Never
+    /// called for a build in Preview (``preview``).
+    public var onNotify: ((_ title: String, _ body: String) -> Void)?
     /// A helper started or was reached, and its code is an app (``RemoteLayerHelperHandle/app``): its icon is the tab's.
     public var onApp: ((String) -> Void)?
     /// The person pressed Add or Show Once on the pane of a refused start (``Phase/blocked``): the app asks them on the
@@ -240,8 +248,16 @@ public final class RemoteLayerPaneSession {
         (sentSeq, ackedSeq, contextID) = (0, 0, 0)
         view.show(contextID: 0)
         setPreview(nil)
+        setBadge(0)
         access.ended()
         generation += 1
+    }
+
+    private func setBadge(_ count: Int) {
+        let count = max(count, 0)
+        guard count != badge else { return }
+        badge = count
+        onBadge?(count)
     }
 
     private func set(_ phase: Phase) {
@@ -294,6 +310,13 @@ public final class RemoteLayerPaneSession {
         case .picture(let picture): pictures.answered(picture, maxPixels: view.pixelSize)
         case .frame: view.helperCommitted()
         case .accessRequest(let request): access.onRequest?(request)
+        case .badge(let badge): setBadge(badge.count)
+        case .notify(let note):
+            // SECURITY: the person's approval of this build is what lets a helper speak in cmux's notifications, as it is
+            // what lets their input reach it: a build in Preview (not approved yet) posts nothing. No rate limit: an
+            // approved helper is the person's own app (PROTOCOL.md, "Notifications and badges").
+            guard preview == nil else { return }
+            onNotify?(note.title, note.body)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)

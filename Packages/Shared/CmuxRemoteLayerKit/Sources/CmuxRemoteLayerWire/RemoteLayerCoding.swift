@@ -37,6 +37,8 @@ extension RemoteLayerMessage: Codable {
         case "frame": self = .frame
         case "access": self = .access(try Access(from: decoder))
         case "accessRequest": self = .accessRequest(try AccessRequest(from: decoder))
+        case "badge": self = .badge(try Badge(from: decoder))
+        case "notify": self = .notify(try Notify(from: decoder))
         default: self = .unknown(type)
         }
     }
@@ -75,6 +77,8 @@ extension RemoteLayerMessage: Codable {
         case .picture(let p): try p.encode(to: encoder)
         case .access(let p): try p.encode(to: encoder)
         case .accessRequest(let p): try p.encode(to: encoder)
+        case .badge(let p): try p.encode(to: encoder)
+        case .notify(let p): try p.encode(to: encoder)
         case .quit, .frame, .unknown: break
         }
     }

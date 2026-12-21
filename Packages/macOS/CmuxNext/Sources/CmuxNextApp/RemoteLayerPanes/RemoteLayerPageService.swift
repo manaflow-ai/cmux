@@ -23,6 +23,10 @@ final class RemoteLayerPageService: InternalPageProvider {
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
                                  ownCode: .of(.main))
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
+        // A helper's notification goes the way `cmux notify` does, on its tab (PROTOCOL.md, "Notifications and badges").
+        panes.onNotify = { [weak services] key, name, title, body in
+            services?.notifications.postHelperNotification(key: key, name: name, title: title, body: body)
+        }
         // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
         panes.storeTabID = { [weak services] key in
             guard let services, let pane = services.paneController(showingTab: key),
@@ -44,6 +48,8 @@ final class RemoteLayerPageService: InternalPageProvider {
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
     func tabClosed(_ key: String) { panes.close(key); tabImages.removeValue(forKey: key) }
+
+    func badgeCount(for key: String) -> Int? { panes.badge(for: key) }
 
     func tabImage(for key: String) -> TabImage? {
         guard let image = panes.icon(for: key) else { tabImages.removeValue(forKey: key); return nil }
