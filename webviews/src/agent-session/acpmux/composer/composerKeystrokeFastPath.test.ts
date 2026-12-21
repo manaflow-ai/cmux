@@ -13,6 +13,7 @@ const { emojiTextBefore, emojiTriggerAt, mentionTriggerAt } = await importWithDo
 const { PromptText } = await importWithDom(() => import("./promptText"));
 const { deeplinkTokensPlugin } = await importWithDom(() => import("./deeplinkTokens"));
 const { deeplinkTitlesPlugin, TITLED_CLASS } = await importWithDom(() => import("./deeplinkTitles"));
+const { plainDocAgentText } = await importWithDom(() => import("../MarkdownField"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "Node", "Element", "getSelection", "MutationObserver"];
@@ -185,4 +186,86 @@ test("deeplinkTitlesPlugin skips querySelectorAll during plain typing and toggle
   } finally {
     view.destroy();
   }
+});
+
+test("plainDocAgentText matches remark unescaping for plain prompts, URLs and punctuation and falls back on formatted nodes", async () => {
+  const core = await import("@milkdown/kit/core");
+  const { escapeDefinitions } = await import("../quoteReply");
+  const remark = editor.action((ctx) => ctx.get(core.remarkCtx));
+  const serialize = editor.action((ctx) => ctx.get(core.serializerCtx));
+  const schema = parse("a").type.schema;
+
+  const clean = (markdown: string) =>
+    markdown
+      .replace(/\n+$/, "")
+      .replace(/^\u200b$/, "")
+      .replace(/(^|\n\n)<br \/>(?=\n\n|$)/g, "$1")
+      .replace(/^\n+|\n+$/g, "");
+  type MdNode = { type: string; value?: string; url?: string; children?: MdNode[] };
+  const asWritten = (node: MdNode): MdNode => {
+    if (node.type === "text") return { type: "html", value: node.value ?? "" };
+    if (node.type === "break") return { type: "html", value: "\n" };
+    if (node.type === "link") {
+      const only = node.children?.length === 1 ? node.children[0] : undefined;
+      if (
+        only?.type === "text" &&
+        node.url &&
+        [only.value, `http://${only.value}`, `mailto:${only.value}`].includes(node.url)
+      ) {
+        return { type: "html", value: only.value ?? "" };
+      }
+    }
+    if (!node.children) return node;
+    const children: MdNode[] = [];
+    for (const child of node.children.map(asWritten)) {
+      const last = children.at(-1);
+      if (child.type === "html" && last?.type === "html")
+        children[children.length - 1] = { ...last, value: `${last.value}${child.value}` };
+      else children.push(child);
+    }
+    return { ...node, children };
+  };
+  const remarkTyped = (markdown: string) => {
+    const parsed = remark.parse(markdown);
+    const safe = escapeDefinitions(markdown, parsed as unknown as MdNode);
+    const tree = remark.runSync(safe === markdown ? parsed : remark.parse(safe), safe) as unknown as MdNode;
+    return clean(String(remark.stringify(asWritten(tree) as unknown as Parameters<typeof remark.stringify>[0])));
+  };
+
+  const plainCases = [
+    "explain why new tab composer typing lags",
+    "https://github.com/manaflow-ai/cmux/pull",
+    "http://localhost:3000/foo?a=1&b=2&amp;c=3",
+    "hello ",
+    "foo_bar *baz* [1] (2) ~tilde~ `code` #hash >quote - item",
+    "1. ordered",
+    "user@example.com",
+    "line1\nline2",
+    "a\\b\\c",
+    "/Users/cmux/Projects/cmux",
+    "~/Projects/cmux",
+    "[ref]: https://example.com",
+    "emoji 🎉 and café and 日本語",
+  ];
+  for (const text of plainCases) {
+    const nodes: ProseNode[] = [];
+    text.split("\n").forEach((line, index) => {
+      if (index > 0) nodes.push(schema.nodes.hardbreak!.create());
+      if (line) nodes.push(schema.text(line));
+    });
+    const doc = schema.topNodeType.create(null, [schema.nodes.paragraph!.create(null, nodes)]);
+    const md = clean(serialize(doc));
+    const tail = /[ \t]+$/.exec(doc.lastChild?.textContent ?? "")?.[0] ?? "";
+    const promptMd = tail && !md.endsWith(tail) ? md + tail : md;
+    expect(plainDocAgentText(doc)).toBe(remarkTyped(promptMd));
+  }
+
+  // Formatted nodes (marks, code blocks) and edge-case whitespace fall back cleanly to remark.
+  expect(plainDocAgentText(parse("`code`"))).toBeUndefined();
+  expect(plainDocAgentText(parse("**bold**"))).toBeUndefined();
+  expect(plainDocAgentText(parse("```ts\nconst x = 1;\n```"))).toBeUndefined();
+  const leadingSpaceDoc = schema.topNodeType.create(null, [
+    schema.nodes.paragraph!.create(null, [schema.text("  leading")]),
+  ]);
+  expect(plainDocAgentText(leadingSpaceDoc)).toBeUndefined();
 });

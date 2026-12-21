@@ -665,7 +665,40 @@ function asWritten(node: MdNode): MdNode {
 /** The field's markdown with text as typed. The field's value escapes text (`\\[`, `http\\:`,
  * `\\*`) so it reads back identically; the agent gets the typed characters, and formatted nodes keep
  * their markdown syntax. */
+/** Fast path for `agentText` when the live ProseMirror document holds only unmarked plain
+ *  paragraphs (and optional non-trailing hardbreaks) with no leading spaces or spaces adjacent
+ *  to hardbreaks, avoiding a full remark parse + runSync + stringify on every keystroke. */
+export function plainDocAgentText(doc: ProseNode): string | undefined {
+  if (doc.childCount === 0) return "";
+  let result = "";
+  for (let i = 0; i < doc.childCount; i += 1) {
+    const block = doc.child(i);
+    if (block.type.name !== "paragraph" || block.content.size === 0) return undefined;
+    let out = "";
+    for (let j = 0; j < block.childCount; j += 1) {
+      const child = block.child(j);
+      if (child.isText) {
+        if (child.marks.length > 0) return undefined;
+        const text = child.text!;
+        if (text.includes("\r") || text.includes("\t") || text.includes("\u200b")) return undefined;
+        out += text;
+      } else if (child.type.name === "hardbreak") {
+        if (j === block.childCount - 1) return undefined;
+        out += "\n";
+      } else {
+        return undefined;
+      }
+    }
+    if (out.startsWith(" ") || out.includes(" \n") || out.includes("\n ")) return undefined;
+    const trimmed = out.replace(/ +$/, "");
+    if (!trimmed) return undefined;
+    result += i > 0 ? `\n\n${trimmed}` : trimmed;
+  }
+  return result;
+}
+
 function typedText(remark: RemarkParser, markdown: string): string {
+  if (!markdown) return "";
   // ProseMirror has no reference-definition node, so a serialized paragraph that looks like one is
   // literal text; protect it before inline-links can remove it on this second parse.
   const parsed = remark.parse(markdown);
@@ -1766,7 +1799,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 if (markdown === known.current) return;
                 known.current = markdown;
                 echoes.current.push(markdown);
-                if (echoes.current.length > 8) echoes.current.shift();
+                if (echoes.current.length > 64) echoes.current.shift();
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -2309,7 +2342,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           else if (standIn.current) standIn.current.textContent = markdown;
         },
         // Before the editor exists nothing was typed: the value is what came in.
-        agentText: (markdown) => (remark.current ? typedText(remark.current, markdown) : markdown),
+        agentText: (markdown) => {
+          if (!markdown) return "";
+          if (markdown === known.current && view.current) {
+            const fast = plainDocAgentText(view.current.state.doc);
+            if (fast !== undefined) return fast;
+          }
+          return remark.current ? typedText(remark.current, markdown) : markdown;
+        },
         format: (format, href) => {
           if (editor.current && view.current) applyFormat(editor.current, view.current, format, href);
         },
