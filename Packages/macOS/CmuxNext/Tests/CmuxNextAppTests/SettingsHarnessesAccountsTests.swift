@@ -153,6 +153,30 @@ import Testing
         #expect(SettingsHarnesses.usageAccounts(rows.compactMap(SettingsProviderAccount.init)) == ["codex-login", "claude-login", "antigravity-3"])
     }
 
+    /// Newer daemons list `antigravity-login` directly in `_acpmux/accounts`: read it once when
+    /// signed in (never duplicated via `nativeUsageIds`), skip it when signed out, and also read
+    /// signed-in isolated Antigravity accounts.
+    @Test func refreshReadsIsolatedAntigravityAccountsAndDeduplicatesNativeLogin() async throws {
+        let withSignedIn = try JSONSerialization.data(withJSONObject: ["accounts": [
+            ["id": "antigravity-login", "family": "antigravity", "name": "Antigravity", "signedIn": true, "enabled": true, "builtin": true],
+            ["id": "antigravity-3", "family": "antigravity", "name": "Antigravity 3", "signedIn": true, "enabled": true],
+            ["id": "antigravity-4", "family": "antigravity", "name": "Antigravity 4", "signedIn": false, "enabled": true],
+        ]])
+        let h1 = await make(reply: withSignedIn)
+        #expect(Self.usageAsks(h1.calls) == [
+            ["id": "antigravity-3"], ["id": "antigravity-3", "keptOnly": "true"],
+            ["id": "antigravity-login"], ["id": "antigravity-login", "keptOnly": "true"],
+        ])
+        let withSignedOut = try JSONSerialization.data(withJSONObject: ["accounts": [
+            ["id": "antigravity-login", "family": "antigravity", "name": "Antigravity", "signedIn": false, "enabled": true, "builtin": true],
+            ["id": "antigravity-3", "family": "antigravity", "name": "Antigravity 3", "signedIn": true, "enabled": true],
+        ]])
+        let h2 = await make(reply: withSignedOut)
+        #expect(Self.usageAsks(h2.calls) == [
+            ["id": "antigravity-3"], ["id": "antigravity-3", "keptOnly": "true"],
+        ])
+    }
+
     /// A refresh while an account's usage read runs starts no second one (the daemon caches only
     /// a finished read), and the running read still shows its answer when it ends.
     @Test func aRefreshDuringAUsageReadStartsNoSecondReadForThatAccount() async throws {

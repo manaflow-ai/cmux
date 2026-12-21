@@ -88,13 +88,10 @@ pub(super) fn suppress_browser_open(
                 LoginError::new(reason::FAILED, format!("make the sign-in's browser shim: {e}"))
             })?;
         }
-        let existing = cmd
-            .as_std()
-            .get_envs()
-            .filter(|(k, _)| *k == "PATH")
-            .last()
-            .and_then(|(_, v)| v.map(std::ffi::OsStr::to_os_string))
-            .or_else(|| std::env::var_os("PATH"));
+        let existing = match cmd.as_std().get_envs().filter(|(k, _)| *k == "PATH").last() {
+            Some((_, v)) => v.map(std::ffi::OsStr::to_os_string),
+            None => std::env::var_os("PATH"),
+        };
         let mut paths = vec![dir];
         if let Some(existing) = existing {
             paths.extend(std::env::split_paths(&existing));
@@ -147,6 +144,7 @@ mod browser_shim_tests {
         let m = Machine { root: root.path().to_path_buf(), home: home.clone() };
         let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
         cli.env.insert("HOME".into(), home.display().to_string());
+        cli.env.insert("GEMINI_HOME".into(), home.join(".gemini").display().to_string());
         cli.env.insert("PATH".into(), format!("{}:/usr/bin:/bin", fake_bin.display()));
 
         let started = start_in(&m, &cli, Agent::Antigravity, None, None).await.expect("started");

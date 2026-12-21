@@ -657,6 +657,15 @@ test("Account label input is hidden on Browser and CLI login, shown on API key a
   // API key tab: shows Account label input.
   await pickTab("key");
   expect(panel.querySelector('input[name="name"]')).not.toBeNull();
+  // Claude Setup token tab: shows Account label input; Browser tab hides it.
+  await act(async () => {
+    root!.render(<AddAccountPanel family="claude" add={async () => {}} onClose={() => {}} onAdded={() => {}} />);
+  });
+  const claudePanel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(claudePanel.querySelector('input[name="name"]')).toBeNull();
+  const tokenTab = claudePanel.querySelector<HTMLInputElement>('input[type="radio"][value="token"]')!;
+  await act(async () => tokenTab.click());
+  expect(claudePanel.querySelector('input[name="name"]')).not.toBeNull();
 });
 
 test("pageToOpen returns undefined when the CLI opens the sign-in page itself", async () => {

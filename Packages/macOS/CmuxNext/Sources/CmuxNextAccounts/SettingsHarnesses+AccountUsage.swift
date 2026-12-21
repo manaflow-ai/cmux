@@ -7,7 +7,7 @@ import Foundation
 /// Settings > Agents > Harnesses: each account's 5-hour and weekly usage at rest (Leo, 2026-11-05:
 /// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
 /// at rest"). Read when the page refreshes, never on a timer: one `_acpmux/account/usage` per
-/// signed-in Codex or Claude account, all at once. A Claude account answers the newest limits
+/// signed-in Codex, Claude or Antigravity account, all at once. A Claude account answers the newest limits
 /// its chats saved (Claude Code reports them only during a turn), so it starts nothing.
 extension SettingsHarnesses {
     /// Signed-in Codex, Claude and Antigravity logins (API keys have no plan limits), plus any
