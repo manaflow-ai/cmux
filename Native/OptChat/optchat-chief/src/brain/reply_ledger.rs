@@ -1072,6 +1072,24 @@ fn preview(text: &str) -> String {
     out
 }
 
+/// The owner can reject the original thread, the preview, or both.
+/// Accepted fallbacks still belong to that exact final answer.
+pub(super) fn same_delivery(key: &str, origin: &str) -> bool {
+    !origin.is_empty()
+        && matches!(
+            crate::pacing::delivery_origin(key).strip_prefix(origin),
+            Some("" | ":text" | ":top" | ":text:top" | ":top:text")
+        )
+}
+
+/// A send token embeds its originating turn and ends with a fingerprint.
+pub(super) fn source_turn<'a>(conversation: &str, key: &'a str) -> Option<&'a str> {
+    let (turn, _) = key
+        .strip_prefix(&format!("send-{conversation}-"))?
+        .rsplit_once('-')?;
+    (!turn.is_empty()).then_some(turn)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1102,22 +1120,4 @@ mod tests {
         assert!(t.contains("\"deploy it\""), "{t}");
         assert!(t.contains("4 times"), "{t}");
     }
-}
-
-/// The owner can reject the original thread, the preview, or both.
-/// Accepted fallbacks still belong to that exact final answer.
-pub(super) fn same_delivery(key: &str, origin: &str) -> bool {
-    !origin.is_empty()
-        && matches!(
-            crate::pacing::delivery_origin(key).strip_prefix(origin),
-            Some("" | ":text" | ":top" | ":text:top" | ":top:text")
-        )
-}
-
-/// A send token embeds its originating turn and ends with a fingerprint.
-pub(super) fn source_turn<'a>(conversation: &str, key: &'a str) -> Option<&'a str> {
-    let (turn, _) = key
-        .strip_prefix(&format!("send-{conversation}-"))?
-        .rsplit_once('-')?;
-    (!turn.is_empty()).then_some(turn)
 }

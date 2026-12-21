@@ -2189,10 +2189,9 @@ pub fn run_with_drafts(
             && !fold.saw_tool()
             && missing_page.get().is_none()
             && !fold.expects_carry()
+            && let Err(e) = agents.interrupt_text(&session, fold.seq())
         {
-            if let Err(e) = agents.interrupt_text(&session, fold.seq()) {
-                log(&format!("retiring expired text turn: {e}"))
-            }
+            log(&format!("retiring expired text turn: {e}"))
         }
         // An unadopted host can still be executing this command even
         // though the replacement daemon has the earlier log pages.

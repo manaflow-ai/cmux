@@ -865,15 +865,14 @@ impl TurnFold {
                     self.failover(to);
                 }
             }
-            ("mux", "steer_read") => {
+            ("mux", "steer_read")
                 if event
                     .msg
                     .get("promptId")
                     .and_then(Value::as_str)
-                    .is_some_and(|id| id.starts_with("optchat-steer:"))
-                {
-                    self.steer_read = self.talk_after.map(|_| self.items.len());
-                }
+                    .is_some_and(|id| id.starts_with("optchat-steer:")) =>
+            {
+                self.steer_read = self.talk_after.map(|_| self.items.len());
             }
             (_, "agent_message_chunk") => {
                 if let Some(content) = update.and_then(|u| u.get("content"))

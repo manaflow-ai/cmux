@@ -174,7 +174,7 @@ fn report_to_own_message(explicit: bool) {
             _ => None,
         })
         .collect();
-    assert_eq!(ids, [original.id.clone()]);
+    assert_eq!(ids, std::slice::from_ref(&original.id));
 }
 
 #[test]

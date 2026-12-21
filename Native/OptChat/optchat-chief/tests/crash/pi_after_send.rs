@@ -626,8 +626,7 @@ fn check_observed(route: &str) {
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert_eq!(posts[0].0, "pi-result-s1");
     let reason = optchat_chief::harness_gate::admit_profile(&catalog(), "unknown-harness")
-        .err()
-        .expect("unknown harness must be refused");
+        .expect_err("unknown harness must be refused");
     assert_eq!(posts[0].1, optchat_chief::harness_gate::refusal(&reason));
 }
 

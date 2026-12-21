@@ -284,7 +284,7 @@ impl Replay<'_> {
         if fold.scope.root != Some(self.admitted_at?) {
             return None;
         }
-        let target = fold.scope.carrying_to.as_deref().or_else(|| {
+        let target = fold.scope.carrying_to.as_deref().or({
             if fold.scope.closed {
                 None
             } else {

@@ -922,7 +922,7 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     // never purge a running journal before its last events can arrive.
     {
         let mut a = reconnected.inner.lock().unwrap();
-        assert_eq!(a.cancels, [session.clone()]);
+        assert_eq!(a.cancels, std::slice::from_ref(&session));
         assert!(a.ended.is_empty());
         let orphans = &restored.state().orphans;
         let stopped = orphans

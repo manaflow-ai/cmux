@@ -129,7 +129,7 @@ impl Brain {
                     entry.reopened.contains(id)
                         || (!same_final && answers_pending.contains(id))
                         || (!covered.contains(id)
-                            && !reply_to.as_ref().is_some_and(|p| p.message_id == *id))
+                            && reply_to.as_ref().is_none_or(|p| p.message_id != *id))
                 });
             }
         }

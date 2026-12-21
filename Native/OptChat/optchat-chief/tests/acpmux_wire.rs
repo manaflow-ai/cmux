@@ -1891,7 +1891,7 @@ fn check_exit_page(prompt: &str) {
             1
         );
         let receipts = (0..chat.status().messages)
-            .filter(|i| chat.message(*i as u64).unwrap().1 == "receipt QZ-318")
+            .filter(|i| chat.message(*i).unwrap().1 == "receipt QZ-318")
             .count();
         assert_eq!(receipts, 1);
         return;

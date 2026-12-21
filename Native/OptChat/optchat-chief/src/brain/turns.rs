@@ -1858,10 +1858,10 @@ impl Brain {
         }
         self.steer_due.take_if(|(_, turn)| turn == key);
         let outcome_done = outcome.done_draft.take();
-        if outcome.orphan.is_none() {
-            if let Some(session) = self.state.turn.as_ref().and_then(|t| t.session_id.as_ref()) {
-                self.state.pending_reuse.remove(session);
-            }
+        if outcome.orphan.is_none()
+            && let Some(session) = self.state.turn.as_ref().and_then(|t| t.session_id.as_ref())
+        {
+            self.state.pending_reuse.remove(session);
         }
         self.keep_turn_session(key, &mut outcome);
         if outcome.orphan.is_none()
