@@ -131,7 +131,7 @@ func bestShift(_ a: [UInt8], _ b: [UInt8], width: Int, height: Int) -> String {
 func printGlyphPens(_ presenter: GoldenRowPresenter, scale: CGFloat) {
     let line = ListTextLine.make(GoldenRowPresenter.text, font: presenter.font, maxWidth: GoldenRowPresenter.textWidth,
                                  fonts: ListFontRegistry())
-    let ours = line.glyphs.map { (Double(GoldenRowPresenter.textOrigin.x) + $0.x) * Double(scale) }
+    let ours = line.runs.flatMap(\.glyphs).map { (Double(GoldenRowPresenter.textOrigin.x) + $0.x) * Double(scale) }
     let attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): presenter.font]
     let full = CTLineCreateWithAttributedString(NSAttributedString(string: GoldenRowPresenter.text, attributes: attributes))
     let token = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
