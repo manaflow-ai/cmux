@@ -19,6 +19,8 @@ env:
 
 jobs:
   refresh:
+    # Native-timer cutover switch: set repo variable TRIAGE_RADAR_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.TRIAGE_RADAR_GHA_OFF != 'true') }}
     permissions:
       contents: read
       issues: write

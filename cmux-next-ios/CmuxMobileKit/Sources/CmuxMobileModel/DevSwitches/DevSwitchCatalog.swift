@@ -71,5 +71,7 @@ extension DevSwitches {
         .composeIcons,
         .composeGlyphs,
         .terminalKnob,
+        .tabsWorkspacesIcon,
+        .tabsChiefMark,
     ]
 }

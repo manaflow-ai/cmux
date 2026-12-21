@@ -1250,7 +1250,10 @@ extension LiveCoordinator {
     /// soon as the link serves, beside the list's read, once the Mac confirms the kept terminal
     /// is still on the tab's surface (`DaemonTerminalSession.fromKept`). Before, the session
     /// waited for the tree, which comes with the list's last page.
-    public func terminalSession(tabID: String, programName: String, macID: String? = nil) -> DaemonTerminalSession? {
+    ///
+    /// `preview`: a session that only draws the tab's card frame (`TerminalPreviewCapture`). It
+    /// never claims a size, and the tab is not kept as opened or its Mac dialled for it.
+    public func terminalSession(tabID: String, programName: String, macID: String? = nil, preview: Bool = false) -> DaemonTerminalSession? {
         guard let owner = session(tabID: tabID, macID: macID), let place = terminalPlace(tabID: tabID, owner: owner) else { return nil }
         let surface = place.surface
         // The daemon titles a shell tab with its folder; the composer says "Send to <program>".
@@ -1259,7 +1262,7 @@ extension LiveCoordinator {
         let terminalID = place.terminalID
         let account = userID
         // A tab opened from the list is kept for the next launch, which attaches it before the list.
-        keptTerminals.opened(place, tabID: tabID, account: account, macID: owner.macID, tree: owner.tree)
+        if !preview { keptTerminals.opened(place, tabID: tabID, account: account, macID: owner.macID, tree: owner.tree) }
         // Each open reads the Mac's session now, not the one this tab was made on: a
         // session closed and made again (a team reload) serves the same tab.
         let macID = owner.macID
@@ -1280,6 +1283,11 @@ extension LiveCoordinator {
             let channel = try await link.openInputChannel(service: "daemon", args: [:])
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }, fromKept: place.kept, generation: place.generation)
+        if preview {
+            terminal.makePreviewOnly()
+            terminal.macName = owner.name
+            return terminal
+        }
         if place.kept {
             // The Mac did not confirm it: the next launch does not try it again.
             terminal.onKeptStale = { [weak self] in self?.keptTerminals.forget(account: account, macID: macID, tabID: tabID) }
@@ -1375,18 +1383,28 @@ extension LiveCoordinator {
         return terminalPlace(tabID: tabID, owner: owner) != nil
     }
 
-    /// The Mac's screen of a terminal tab as plain text (`read-screen`, one
-    /// short-lived `daemon` channel), for the grid card of a tab not opened
-    /// in this launch (D5). Nil without a link or on any failure.
+    /// The Mac's screen of a terminal tab as plain text (`read-screen`), for the grid card of a
+    /// tab that has no frame of its page (D5). On the Mac's workspace list channel when it is
+    /// up (a `daemon` channel that stays open: the callers send one read at a time,
+    /// `TerminalCardScreenQueue`); before that list is up, on one short-lived channel as before
+    /// (every read opened its own). Nil without a link or on any failure. Never for a tab the
+    /// Mac parked: the read would start its shell (`WorkspaceTab.isParked`).
     public func terminalScreenText(tabID: String, macID: String? = nil) async -> String? {
-        guard let owner = session(tabID: tabID, macID: macID), let surface = owner.tree?.surfaces[tabID],
-              let link = owner.servedLink,
+        guard let owner = session(tabID: tabID, macID: macID), let surface = owner.tree?.surfaces[tabID] else { return nil }
+        if let shared = owner.workspaces.daemon {
+            return Self.screenText(try? await shared.request("read-screen", params: ["surface": surface]))
+        }
+        guard let link = owner.servedLink,
               let channel = try? await link.openChannel(service: "daemon", args: [:]) else { return nil }
         let client = DaemonClient(channel: channel)
         await client.start()
         defer { Task { await client.close() } }
-        guard let reply = try? await client.request("read-screen", params: ["surface": surface]),
-              let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+        return Self.screenText(try? await client.request("read-screen", params: ["surface": surface]))
+    }
+
+    /// The text of a `read-screen` reply; nil for a refusal or anything else.
+    nonisolated static func screenText(_ reply: Data?) -> String? {
+        guard let reply, let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
               object["ok"] as? Bool != false,
               let data = object["data"] as? [String: Any] else { return nil }
         return data["text"] as? String
@@ -1814,6 +1832,11 @@ extension LiveCoordinator {
               session.workspaces.daemon != nil, !session.workspacesLost,
               let data = store.macData[macID], case .cache = data.source else { return }
         store.handleMacData(.received(count: data.count), macID: macID)
+        // The kept channel can make a complete cached list live again without publishing a new
+        // tree. Clear the read marker here too, otherwise Workspaces stays in its Updating… state
+        // until the Mac sends another change. A partial list keeps the marker because
+        // `listWhole` still sees `showsFirstRows`.
+        noteListReading(session, false)
     }
 
     /// A Mac's terminal tabs say it is offline once its link has been down

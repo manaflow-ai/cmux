@@ -120,6 +120,7 @@ export default agentPaneEntry({
           summary(0.75, {
             id: "parity-turn-stopped",
             status: "cancelled",
+            stopCause: "person",
             durationMs: 15_000,
             toolCount: 1,
           }),

@@ -9,6 +9,7 @@ job with the trait is either derived into the list or must be classified by name
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 import sys
 from collections.abc import Iterable, Mapping
@@ -118,13 +119,18 @@ def _name_patterns(job: Mapping[str, Any], job_id: str) -> tuple[set[str], list[
     return values, patterns
 
 
+@lru_cache(maxsize=512)
+def _parsed_jobs(text: str) -> dict[str, dict[str, Any]]:
+    return workflow_jobs.jobs(text)
+
+
 def unresolved_name_jobs(workflow_texts: Mapping[str, str], contexts: Iterable[str]) -> set[tuple[str, str]]:
     """(workflow, job) for every job that reports a required context only if a name part nothing resolves takes
     a certain value (`name: ${{ inputs.check }}`, `name: ${{ needs.x.outputs.y || 'report' }}`)."""
     contexts = set(contexts)
     found = set()
     for workflow, text in workflow_texts.items():
-        for name, job in workflow_jobs.jobs(text).items():
+        for name, job in _parsed_jobs(text).items():
             values, patterns = _name_patterns(job, name)
             if not values & contexts and any(p.fullmatch(c) for p in patterns for c in contexts):
                 found.add((workflow, name))
@@ -143,13 +149,13 @@ def merge_gating_jobs(workflow_texts: Mapping[str, str], contexts: Iterable[str]
     # A called workflow job reports as "CALLER / CALLEE" (ci.yml web -> ci-web.yml Web status: "web / Web status").
     prefixes: dict[str, set[str]] = {}
     for text in workflow_texts.values():
-        for name, job in workflow_jobs.jobs(text).items():
+        for name, job in _parsed_jobs(text).items():
             uses = str(job.get("uses") or "")
             if uses.startswith("./.github/workflows/"):
                 caller, _ = _name_patterns(job, name)
                 prefixes.setdefault(uses.rsplit("/", 1)[-1], set()).update(caller or {name})
     for workflow, text in workflow_texts.items():
-        jobs = workflow_jobs.jobs(text)
+        jobs = _parsed_jobs(text)
         pending = []
         for name, job in jobs.items():
             values, patterns = _name_patterns(job, name)

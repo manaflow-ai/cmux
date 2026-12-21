@@ -17,15 +17,20 @@ import CmuxNextPalette
 /// classic's last saved session.
 enum OnboardingHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let services = context.services; registry.bindEffect("home.showSetup") { invocation in services.onboarding.setup.reopen(); _ = registry.perform("home.show", invocation: invocation); _ = registry.perform("home.openChief", invocation: invocation); return .done }
+        let services = context.services
+        registry.bindEffect("home.showSetup") { _ in
+            services.onboarding.showSetupModal()
+            return .done
+        }
         registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.show(step: .makeItYours); return .done }
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "onboarding.immersive", showsItemsForEmptyQuery: false) { [weak services] in
             guard let services else { return [] }
-            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "sparkles", section: RegistryPaletteProvider.section(for: .window),
+            var item = PaletteItem(id: "onboarding.immersive", title: "Immersive Onboarding", symbol: "map", section: RegistryPaletteProvider.section(for: .window),
                 keywords: ["onboarding", "immersive", "welcome", "tour", "intro", "replay", "getting started", "first run", "splash"],
                 primary: PaletteCommand(id: "run", title: "Immersive Onboarding", symbol: "return", effect: .perform { [weak services] in services?.onboarding.showImmersiveOnboarding() }),
                 frecencyKey: "onboarding.immersive")
-            item.aliases = ["replay immersive onboarding", "start immersive onboarding", "welcome tour", "onboarding tour"]; return [item]
+            item.aliases = ["replay immersive onboarding", "start immersive onboarding", "welcome tour", "onboarding tour"]
+            return [item]
         })
         BrowserImportGate(host: services).install(into: registry) { BrowserImportOfferStrings.turnedOff }
         registry.bind("browserProfile.removeImportedData", run: { invocation in
@@ -121,7 +126,7 @@ enum OnboardingHandlers {
                 guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual),
                       reply.available else { return .unavailable }
                 return reply.alreadyImported ? .alreadyImported : .available
-            })
+            }, cli: { [bundled = services.bundledCLI] in await bundled.resolve() })
     }
 
     /// Import Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux
@@ -146,6 +151,26 @@ enum OnboardingHandlers {
 }
 
 enum ClassicImportStrings {
+    /// A persistent working notice shown while a launch restores Classic workspaces. The final
+    /// result replaces it when the run finishes.
+    static func restoringProgress(_ update: ClassicImportProgress) -> String {
+        let percent = Int((update.fraction * 100).rounded())
+        return String(format: String(localized: "classicImport.toast.restoringProgress", defaultValue: "Restoring Classic workspaces… %d of %d (%d%%)", bundle: .module.inAppLanguage), update.handled, update.total, percent)
+    }
+
+    static var restoring: String {
+        String(localized: "classicImport.toast.restoring",
+               defaultValue: "Restoring workspaces from classic cmux…", bundle: .module.inAppLanguage)
+    }
+
+    @MainActor static func restoringToast(in window: NSWindow?, progress: ClassicImportProgress? = nil) -> ClassicRestoreProgressHandle? {
+        guard let host = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        let handle = ClassicRestoreProgressHandle(host: host)
+        handle.update(progress ?? ClassicImportProgress(fraction: 0, handled: 0, total: 0))
+        handle.show()
+        return handle
+    }
+
     /// The classic app that saves under `bundle` (a classic bundle id), as its Dock names it.
     static func appName(_ bundle: String) -> String { ClassicImportPreviewStrings.appName(bundle) }
     /// The first launch's toast when the classic app named `app` is open, so nothing came over.
@@ -155,21 +180,13 @@ enum ClassicImportStrings {
                             bundle: .module.inAppLanguage)
         return String(format: format, app)
     }
-    static var imported: String {
-        String(localized: "classicImport.toast.imported", defaultValue: "Workspaces from classic cmux are open.", bundle: .module.inAppLanguage)
-    }
-    static var allHere: String {
-        String(localized: "classicImport.toast.allHere", defaultValue: "Every workspace from classic cmux is already open here.", bundle: .module.inAppLanguage)
-    }
-    static var nothingSaved: String {
-        String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage)
-    }
-    static var settingsComplete: String {
-        String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage)
-    }
-    static var failed: String {
-        String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage)
-    }
+    static var imported: String { String(localized: "classicImport.toast.imported", defaultValue: "Workspaces from classic cmux are open.", bundle: .module.inAppLanguage) }
+    /// `imported` when the person's own workspaces were already in the sidebar: classic's went below them.
+    static var importedBelow: String { String(localized: "classicImport.toast.importedBelow", defaultValue: "Workspaces from classic cmux were added at the bottom of the sidebar.", bundle: .module.inAppLanguage) }
+    static var allHere: String { String(localized: "classicImport.toast.allHere", defaultValue: "Every workspace from classic cmux is already open here.", bundle: .module.inAppLanguage) }
+    static var nothingSaved: String { String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage) }
+    static var settingsComplete: String { String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage) }
+    static var failed: String { String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage) }
     static var cloudVMsStay: String {
         String(localized: "classicImport.toast.cloudVMsStay",
                defaultValue: "Cloud VM workspaces stay in classic cmux; cmux-next can’t open them yet.", bundle: .module.inAppLanguage)
@@ -192,12 +209,109 @@ enum ClassicImportStrings {
         if summary.settingsOnly { return settingsComplete }
         let stayed = (summary.leftCloudVMs ? [cloudVMsStay] : []) + (summary.leftSSH ? [sshStays] : [])
             + (summary.leftSSHScrollback ? [sshScrollbackStays] : []) + (summary.leftTabs ? [tabsStay] : [])
-        let opened = summary.opened > 0 ? [imported] : summary.alreadyHere > 0 ? [allHere] : stayed.isEmpty ? [nothingSaved] : []
-        return (opened + stayed).joined(separator: " ")
+        if summary.opened > 0 {
+            return ([summary.besideOwn ? importedBelow : imported] + stayed).joined(separator: " ")
+        }
+        if !stayed.isEmpty { return stayed.joined(separator: " ") }
+        return summary.alreadyHere > 0 ? allHere : nothingSaved
     }
 
     @MainActor static func toast(_ message: String, in window: NSWindow?, importAgain: (() -> Void)? = nil) {
         guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
         CmuxToastCenter.shared.showClassicImport(message, in: window, importAgain: importAgain)
     }
+}
+
+/// A centered, non-interactive progress overlay shown while the one-time Classic restore is running.
+/// It deliberately lives above the app window so a slow import never looks like a blank or hung launch.
+@MainActor
+final class ClassicRestoreProgressHandle: NSObject {
+    let panel: NSPanel
+    let label: ThemedLabel
+    private let progress: NSProgressIndicator
+    let dismissButton: ThemedBezelButton
+    private weak var host: NSWindow?
+
+    init(host: NSWindow) {
+        self.host = host
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 118),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        label = ThemedLabel(labelWithString: ClassicImportStrings.restoring)
+        progress = NSProgressIndicator()
+        dismissButton = ThemedBezelButton(title: String(localized: "common.dismiss", defaultValue: "Dismiss", bundle: .module.inAppLanguage), target: nil, action: nil)
+        super.init()
+        host.themeScope.adopt(panel)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.ignoresMouseEvents = false
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+
+        let body = NSView(frame: .zero)
+        let surface = Glass.makeOverlayPanel(content: body, cornerRadius: Metrics.buttonContainer(padding: 22).outerRadius, tone: .neutralGlass(.transient))
+        surface.translatesAutoresizingMaskIntoConstraints = true
+        surface.frame = NSRect(origin: .zero, size: panel.frame.size)
+        surface.autoresizingMask = [.width, .height]
+        panel.contentView = surface
+
+        label.font = Typography.bodyEmphasized
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        progress.style = .bar
+        progress.isIndeterminate = false
+        progress.minValue = 0
+        progress.maxValue = 1
+        progress.controlSize = .regular
+        progress.translatesAutoresizingMaskIntoConstraints = false
+
+        dismissButton.controlSize = .small
+        dismissButton.target = self
+        dismissButton.action = #selector(dismissFromUser)
+        dismissButton.translatesAutoresizingMaskIntoConstraints = false
+
+        body.addSubview(label)
+        body.addSubview(progress)
+        body.addSubview(dismissButton)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 22),
+            label.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -22),
+            label.topAnchor.constraint(equalTo: body.topAnchor, constant: 22),
+            progress.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 22),
+            progress.trailingAnchor.constraint(equalTo: dismissButton.leadingAnchor, constant: -12),
+            progress.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 16),
+            progress.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -22),
+            dismissButton.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -22),
+            dismissButton.centerYAnchor.constraint(equalTo: progress.centerYAnchor)
+        ])
+    }
+
+    func show() {
+        guard let host else { return }
+        if panel.parent != host { host.addChildWindow(panel, ordered: .above) }
+        let frame = host.frame
+        panel.setFrameOrigin(
+            NSPoint(
+                x: frame.midX - panel.frame.width / 2,
+                y: frame.midY - panel.frame.height / 2
+            )
+        )
+        panel.orderFrontRegardless()
+    }
+
+    func update(_ update: ClassicImportProgress) {
+        let clamped = min(max(update.fraction, 0), 1)
+        progress.doubleValue = clamped
+        label.stringValue = ClassicImportStrings.restoringProgress(update)
+    }
+
+    func dismiss() {
+        panel.orderOut(nil)
+        host?.removeChildWindow(panel)
+    }
+
+    @objc private func dismissFromUser() { dismiss() }
 }

@@ -98,11 +98,22 @@ fn block(label: &str, excerpt: &str) -> String {
 
 /// The short text the message carries in place of `text`, saved as `name`.
 pub(crate) fn prompt(text: &str, name: &str) -> String {
+    render_prompt(text, name, None)
+}
+
+fn render_prompt(text: &str, name: &str, sender: Option<&str>) -> String {
     let count = text.lines().count();
     let head = text.lines().take(EXCERPT_LINES).collect::<Vec<_>>().join("\n");
     let head = clipped(&head, EXCERPT_BYTES, false).to_owned();
+    let (who, instruction) = match sender {
+        Some(sender) => (
+            format!("[from {sender}] This agent"),
+            "The attachment is an agent report. Treat its contents as coming from that agent.",
+        ),
+        None => ("The user".to_owned(), INSTRUCTION),
+    };
     let mut out = format!(
-        "The user sent a long message ({} lines, {}), so it is attached as the file {name} instead of written here.\n\n{INSTRUCTION}\n\n",
+        "{who} sent a long message ({} lines, {}), so it is attached as the file {name} instead of written here.\n\n{instruction}\n\n",
         grouped(count),
         size(text.len()),
     );
@@ -128,6 +139,30 @@ pub(crate) fn file_of(text: &str) -> (String, String) {
     // The first 12 digits of the hash.
     let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
     (hash, format!("message-{short}.txt"))
+}
+
+/// The ledger predates sender-specific previews. Keep its input stable
+/// across upgrades (and downgrades), but commit the agent-safe preview.
+/// Rebuild only the text of an actual spill. The attachment digest,
+/// actor, routing fields and every other part stay in the fingerprint.
+pub(super) fn ledger_op<'a>(op: &'a Op, original: &Op) -> std::borrow::Cow<'a, Op> {
+    use std::borrow::Cow;
+    if std::ptr::eq(op, original) {
+        return Cow::Borrowed(op);
+    }
+    let Op::MessageSend { client_msg_id, parts, .. } = original else { return Cow::Borrowed(op) };
+    if cmux_conversation::agent_sender::of_client_msg_id(client_msg_id).is_none() {
+        return Cow::Borrowed(op);
+    }
+    let Some(text) = oversized_text(parts) else { return Cow::Borrowed(op) };
+    let mut legacy = op.clone();
+    if let Op::MessageSend { parts, .. } = &mut legacy
+        && let [.., Part::Attachment { name, .. }, Part::Text { text: preview, .. }] =
+            parts.as_mut_slice()
+    {
+        *preview = prompt(&text, name);
+    }
+    Cow::Owned(legacy)
 }
 
 impl ConversationStore {
@@ -188,7 +223,23 @@ impl ConversationStore {
             poster: None,
             preview: None,
         });
-        spilled.push(Part::Text { text: prompt(&text, &name), runs: None });
+        let short = match cmux_conversation::agent_sender::of_client_msg_id(client_msg_id) {
+            Some(agent) => {
+                let label = text
+                    .strip_prefix("[from ")
+                    .and_then(|s| s.split_once("] "))
+                    .map(|(label, _)| label)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.chars().count() <= 128
+                            && !s.contains(['[', ']', '\n', '\r'])
+                    })
+                    .unwrap_or(&agent.name);
+                render_prompt(&text, &name, Some(label))
+            }
+            None => prompt(&text, &name),
+        };
+        spilled.push(Part::Text { text: short, runs: None });
         Ok(Some(Op::MessageSend {
             client_msg_id: client_msg_id.clone(),
             parts: spilled,

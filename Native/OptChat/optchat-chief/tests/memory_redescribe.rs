@@ -5,7 +5,7 @@
 //! note is rewritten through the memory's change book (backup, journal), and
 //! every summary above the note is built again from the new words.
 
-mod common;
+use crate::common;
 
 use std::collections::VecDeque;
 use std::io::Cursor;

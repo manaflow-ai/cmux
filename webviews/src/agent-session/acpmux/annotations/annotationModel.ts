@@ -11,7 +11,11 @@
 import { useSyncExternalStore } from "react";
 import type { PasteRange } from "../conversation/promptCollapse";
 import { MAX_ANNOTATION_ATTACHMENTS } from "../../../annotations/attachmentLimits";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
+import type { UploadResult } from "../cloudUploads";
+import { isVideoName, parseVideoInfo } from "../composer/videoAttachments";
+
+const IMAGE_LINK_NAME = /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp|avif|svg)$/i;
 
 /** Where an annotation's text is: a reply row (`data-row-id`) and character offsets in its text. */
 export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
@@ -52,9 +56,15 @@ export type ResponseAnnotation = {
   attachments?: readonly AnnotationAttachment[];
 };
 
-/** A file on an annotation's comment: the composer attachment's own fields for an image, PDF or text. */
-export type AnnotationAttachment = Pick<ComposerAttachment, "id" | "name" | "mimeType" | "size" | "data" | "text"> & {
-  kind: "image" | "document" | "text";
+/** A file on an annotation's comment: the composer attachment's own fields for an image, PDF, text or media link. */
+export type AnnotationAttachment = Pick<
+  ComposerAttachment,
+  "id" | "name" | "mimeType" | "size" | "data" | "text" | "path" | "saved" | "originalPath" | "originalName" | "video"
+> & {
+  /** A `link` is a video (or fallback image) kept by its path, as the composer keeps it;
+   *  `poster` is a video's first frame (a small JPEG `data:` URL) for the editor's thumbnail. */
+  kind: "image" | "document" | "text" | "link";
+  poster?: string;
 };
 
 export { MAX_ANNOTATION_ATTACHMENTS };
@@ -67,9 +77,12 @@ export const MAX_ANNOTATION_ATTACHMENT_CHARS = 20 * 1024 * 1024;
  *  an annotation keeps, or the annotation was deleted while the file was read. */
 export type AttachmentRefusal = "limit" | "duplicate" | "size" | "unsupported" | "gone";
 
-/** The characters one file carries (its base64 bytes, or its text). */
-export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text">): number {
-  return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0);
+/** The characters one file carries (its base64 bytes, text, or video poster/frames). */
+export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text" | "poster" | "video">): number {
+  const videoChars = attachment.video
+    ? attachment.video.poster.length + attachment.video.frames.reduce((sum, frame) => sum + frame.data.length, 0)
+    : (attachment.poster?.length ?? 0);
+  return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0) + videoChars;
 }
 
 /** `attachments` as an annotation keeps them: image, PDF and text files with their content, at most
@@ -701,6 +714,10 @@ export type AnnotationComposer = {
   focusPrompt(): void;
   /** Whether the chat's agent takes images (`promptCapabilities.image`); a comment's picture is refused otherwise. */
   takesImages?(): boolean;
+  /** Where on this Mac picked, pasted or dropped files are (the composer's own lookup), for videos and fallback images. */
+  localPaths?(kind: DroppedKind, files: File[], gestureAt?: number): Promise<KnownPaths | undefined>;
+  /** Uploads files to the session's machine when no local path exists (e.g. Cloud/remote chats). */
+  upload?(files: File[]): Promise<UploadResult>;
 };
 const composers = new Map<string, AnnotationComposer>();
 export function setAnnotationComposer(session: string | undefined, composer: AnnotationComposer): () => void {
@@ -802,21 +819,57 @@ function attachmentsOf(value: unknown): { attachments?: AnnotationAttachment[] }
   return kept.length ? { attachments: kept } : {};
 }
 
-/** One file as an annotation keeps it, or undefined: an image or PDF with its base64 bytes, or a
- *  text file with its text; a name, a type and a size. */
+/** One file as an annotation keeps it, or undefined: an image or PDF with its base64 bytes, a
+ *  text file with its text, or a video/image link with its absolute path; a name, a type and a size. */
 function attachmentOf(value: unknown): AnnotationAttachment | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { id, kind, name, mimeType, size, data, text } = value as Record<string, unknown>;
+  const { id, kind, name, mimeType, size, data, text, path, saved, originalPath, originalName, video } =
+    value as Record<string, unknown>;
   if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof mimeType !== "string")
     return undefined;
   const bytes = typeof size === "number" && Number.isFinite(size) && size >= 0 ? size : 0;
-  if (kind === "image" || kind === "document") {
+  if (kind === "image") {
+    if (typeof data !== "string" || !data) return undefined;
+    const origPath = typeof originalPath === "string" && originalPath.startsWith("/") ? originalPath : undefined;
+    const origName = typeof originalName === "string" && originalName ? originalName : undefined;
+    return {
+      id,
+      kind,
+      name,
+      mimeType,
+      size: bytes,
+      data,
+      ...(origPath ? { originalPath: origPath } : {}),
+      ...(origPath && origName ? { originalName: origName } : {}),
+    };
+  }
+  if (kind === "document") {
     if (typeof data !== "string" || !data) return undefined;
     return { id, kind, name, mimeType, size: bytes, data };
   }
   if (kind === "text") {
     if (typeof text !== "string") return undefined;
     return { id, kind, name, mimeType, size: bytes, text };
+  }
+  if (kind === "link") {
+    if (typeof path !== "string" || !path.startsWith("/")) return undefined;
+    const isMedia =
+      isVideoName(path) || mimeType.startsWith("video/") || IMAGE_LINK_NAME.test(path) || mimeType.startsWith("image/");
+    if (!isMedia) return undefined;
+    const parsedVideo = parseVideoInfo(video);
+    const rawPoster = (value as { poster?: unknown }).poster ?? parsedVideo?.poster;
+    const poster = typeof rawPoster === "string" && rawPoster.startsWith("data:image/") ? rawPoster : undefined;
+    return {
+      id,
+      kind,
+      name,
+      mimeType,
+      size: bytes,
+      path,
+      ...(saved === true ? { saved: true } : {}),
+      ...(parsedVideo ? { video: parsedVideo } : {}),
+      ...(poster ? { poster } : {}),
+    };
   }
   return undefined;
 }
@@ -1034,13 +1087,17 @@ export function untrackSentAnnotations(session: string | undefined, annotations:
   emitPending();
 }
 
-/** Marks a cited annotation answered, removing it from the running sequence. */
+/** Marks a cited annotation answered, removing it and any earlier uncited annotations before it from the running sequence. */
 export function markAnnotationAnswered(index: number, id?: string) {
   const annotation = sentAnnotation(index, id);
   if (!annotation) return;
   let changed = false;
   for (const [key, current] of pendingSent) {
-    const next = current.filter((item) => item.id !== annotation.id);
+    const answered = current.find((item) => item.id === annotation.id);
+    if (!answered) continue;
+    // Prune both the cited annotation and any earlier uncited items in this session's sequence
+    // so an uncited #1/#2 never pins every subsequent single annotation to #3 forever.
+    const next = current.filter((item) => item.number > answered.number);
     if (next.length !== current.length) {
       changed = true;
       if (next.length) pendingSent.set(key, next);

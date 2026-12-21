@@ -4,7 +4,7 @@
 //! box as `reply_to`, the inbox turns the peer's messages into notes, and a
 //! note wakes an idle Chief like a subagent's report.
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

@@ -1,0 +1,15 @@
+{
+  "id": "terminal-third-party-keyboard",
+  "title": "A tap on a terminal brings the person's own keyboard (Wispr Flow, Gboard), as chats and the composer do, not Apple's",
+  "source": ["regression:terminal-third-party-keyboard"],
+  "kit": ["CmuxMobileTerminalTests/TerminalThirdPartyKeyboardTests", "CmuxMobileShellTests/KeyboardExtensionsAllowedTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView+TextInput.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Input/TerminalInputRouter.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Notifications.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/KeyboardExtensionsAllowedTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalThirdPartyKeyboardTests.swift"
+  ]
+}

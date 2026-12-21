@@ -169,6 +169,8 @@ export class EditorStore {
   private recovered: string | null = null;
   /** Where the cursor goes once the file is in the view (the config's `reveal`, an early command). */
   private pendingReveal: RevealPosition | null = null;
+  /** Run once the first screen is in (`firstScreen`). */
+  private readonly firstScreenWaiters: (() => void)[] = [];
   private readonly reporter;
 
   constructor(
@@ -203,6 +205,29 @@ export class EditorStore {
     // Text not on disk holds the page against app health's repair reloads (pageHealth.ts).
     if ("status" in patch) markUnsavedEdits(this.state.status !== "saved");
     for (const listener of this.listeners) listener();
+    this.noteFirstScreen();
+  }
+
+  /**
+   * Settles once the page's first screen is in: the file in Monaco, or a state that shows no file (the
+   * empty state, a file that did not open, no link to the app). The page holds its first frame report on it
+   * (`holdFirstPaint`): its pane keeps the tab before it until that report, so the frame the page is shown
+   * with is the file rather than "Loading…" over a blank editor.
+   */
+  firstScreen(): Promise<void> {
+    if (this.firstScreenIn()) return Promise.resolve();
+    return new Promise((resolve) => this.firstScreenWaiters.push(resolve));
+  }
+
+  /** A loaded file waits for Monaco (`attachView`); any other phase shows as it is. */
+  private firstScreenIn(): boolean {
+    const { phase } = this.state;
+    return phase !== "loading" && (phase !== "ready" || this.view !== null);
+  }
+
+  private noteFirstScreen(): void {
+    if (this.firstScreenWaiters.length === 0 || !this.firstScreenIn()) return;
+    for (const waiter of this.firstScreenWaiters.splice(0)) waiter();
   }
 
   /** The host reports the owner link: back up while the page is disconnected, it reads again (a
@@ -349,6 +374,7 @@ export class EditorStore {
     if (!view) return;
     const pending = this.pending;
     if (pending) this.show(pending);
+    this.noteFirstScreen();
   }
 
   /** The host re-sent part of the look; the rest stays. Applied in place, never by reloading. */

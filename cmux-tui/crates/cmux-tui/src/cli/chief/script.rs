@@ -701,6 +701,10 @@ fn send(session: &mut Session, request: &Request, json: bool) -> Outcome {
     if !body.trim().is_empty() {
         parts.push(json!({"type": "text", "text": body}));
     }
+    // An agent's `cmux chief send` is that agent's message, not the owner's:
+    // under acpmux and in any coding agent's terminal (`caller.rs`).
+    session.sender =
+        super::caller::current(request.sender_name.as_deref(), request.class.as_deref(), None);
     if let Some(when) = &request.at {
         return super::scheduled::schedule(
             session,
@@ -716,10 +720,6 @@ fn send(session: &mut Session, request: &Request, json: bool) -> Outcome {
         // The stream opens first, so no reply can come before it.
         session.reopen(WAIT_TAIL).map_err(|e| session.failed(e))?;
     }
-    // An agent's `cmux chief send` is that agent's message, not the owner's:
-    // under acpmux and in any coding agent's terminal (`caller.rs`).
-    session.sender =
-        super::caller::current(request.sender_name.as_deref(), request.class.as_deref(), None);
     let (seq, id) = session
         .send_parts(parts, reply_to, thread_root.as_deref())
         .map_err(|e| session.failed(e))?;

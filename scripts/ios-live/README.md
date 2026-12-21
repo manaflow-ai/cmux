@@ -29,6 +29,7 @@ scripts/ios-live/ios-live pair tap X Y | tap --label TEXT | tap --id ID   # HID 
 scripts/ios-live/ios-live pair swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]   # a drag in points, COUNT times PAUSE s apart
 scripts/ios-live/ios-live pair type TEXT | tree | video [SECONDS]
 scripts/ios-live/ios-live pair termlog [SECONDS]   # the phone app's terminal log lines (attach, replay, resize, older rows)
+scripts/ios-live/ios-live pair relaunch            # the phone app launched again (every terminal's first open, with no new build)
 scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
 scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
 ```

@@ -15,6 +15,7 @@ back) in the same change; that row is then skipped. Adding a row: the pattern mu
   python3 -I scripts/cmux-next/check-removed-ui.py [--root DIR] [--list FILE] [--json]
 """
 import argparse
+import io
 import json
 import os
 import re
@@ -50,7 +51,28 @@ def load(path):
             problems.append(f"row {i}: duplicate id {row['id']}")
         seen.add(row["id"])
         try:
-            row["_re"] = re.compile(row["pattern"])
+            compiled = re.compile(row["pattern"])
+            row["_re"] = compiled
+            row["_re_ml"] = (
+                re.compile(row["pattern"], compiled.flags | re.M)
+                if "\\A" not in row["pattern"] and "\\Z" not in row["pattern"]
+                else None
+            )
+            pat_s = row["pattern"]
+            # ASCII-safe bytes prefilter only when raw un-normalized bytes (CRLF, multi-byte UTF-8) cannot diverge.
+            if (
+                pat_s.isascii()
+                and row["_re_ml"] is not None
+                and not any(
+                    tok in pat_s
+                    for tok in ("\\w", "\\W", "\\d", "\\D", "\\s", "\\S", "\\B", "(?u", "^", "$")
+                )
+                and not re.search(r"(?<!\\)(?:\\\\)*\.", pat_s)
+                and not ("[^" in pat_s and "{" in pat_s)
+            ):
+                row["_re_b"] = re.compile(pat_s.encode("ascii"), (compiled.flags & ~re.U) | re.M)
+            else:
+                row["_re_b"] = None
         except re.error as e:
             problems.append(f"{row['id']}: bad pattern: {e}")
     return rows, problems
@@ -61,17 +83,117 @@ def tracked(root, paths):
     return [p for p in out.stdout.decode().split("\0") if p and p.endswith(TEXT_EXT) and not SKIP.search(p)]
 
 
+def _line_hits(rel, text, pat):
+    found = []
+    for n, line in enumerate(io.StringIO(text), 1):
+        if pat.search(line):
+            found.append((rel, n, line.strip()[:160]))
+    return found
+
+
 def hits(root, row):
     found = []
+    pat = row["_re"]
+    pat_ml = row.get("_re_ml")
+    pat_b = row.get("_re_b")
     for rel in tracked(root, row["paths"]):
+        full = os.path.join(root, rel)
         try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-                for n, line in enumerate(f, 1):
-                    if row["_re"].search(line):
-                        found.append((rel, n, line.strip()[:160]))
+            with open(full, "rb") as f:
+                raw = f.read()
         except FileNotFoundError:  # sparse checkout
             continue
+        if pat_b is not None and pat_b.search(raw) is None:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if pat_ml is not None and pat_ml.search(text) is None:
+            continue
+        found.extend(_line_hits(rel, text, pat))
     return found
+
+
+def _batch_hits(root, active_rows):
+    """Single git ls-files + single binary read per file across all active rows."""
+    if not active_rows:
+        return {}
+    # Use one git ls-files call over the union of all row paths when every path is a plain path (no git magic).
+    all_paths = []
+    seen_p = set()
+    plain = True
+    for row in active_rows:
+        for p in row["paths"]:
+            if any(ch in p for ch in "*?[:") or p.startswith((":", "./")) or ".." in p.split("/"):
+                plain = False
+            if p not in seen_p:
+                seen_p.add(p)
+                all_paths.append(p)
+    row_files = []
+    if plain:
+        union_files = tracked(root, all_paths)
+        for row in active_rows:
+            norm_prefixes = tuple(p.rstrip("/") for p in row["paths"])
+            matched = []
+            for rel in union_files:
+                for pref in norm_prefixes:
+                    if not pref or pref == "." or rel == pref or rel.startswith(pref + "/"):
+                        matched.append(rel)
+                        break
+            row_files.append(matched)
+    else:
+        t_cache = {}
+        for row in active_rows:
+            key = tuple(row["paths"])
+            if key not in t_cache:
+                t_cache[key] = tracked(root, row["paths"])
+            row_files.append(t_cache[key])
+
+    # Map each unique file to the active row indices that inspect it.
+    file_to_rows = {}
+    for idx, rels in enumerate(row_files):
+        for rel in rels:
+            file_to_rows.setdefault(rel, []).append(idx)
+
+    # Combined bytes regex for rows with ASCII-safe bytes patterns (single C scan per file).
+    all_bytes_safe = all(row.get("_re_b") is not None for row in active_rows)
+    combined_b = None
+    if all_bytes_safe and len(active_rows) > 1:
+        try:
+            combined_b = re.compile(
+                b"|".join(b"(?:" + row["pattern"].encode("ascii") + b")" for row in active_rows),
+                re.M,
+            )
+            # Only use combined_b if all rows share the same ignorecase/flags (default 0).
+            if any(row["_re"].flags & ~re.U for row in active_rows):
+                combined_b = None
+        except re.error:
+            combined_b = None
+
+    results = {row["id"]: [] for row in active_rows}
+    for rel, row_idxs in file_to_rows.items():
+        try:
+            with open(os.path.join(root, rel), "rb") as f:
+                raw = f.read()
+        except FileNotFoundError:  # sparse checkout
+            continue
+        if combined_b is not None and combined_b.search(raw) is None:
+            continue
+        text = None
+        for idx in row_idxs:
+            row = active_rows[idx]
+            pat_b = row.get("_re_b")
+            if pat_b is not None and pat_b.search(raw) is None:
+                continue
+            if text is None:
+                text = raw.decode("utf-8", errors="replace")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
+            pat_ml = row.get("_re_ml")
+            if pat_ml is not None and pat_ml.search(text) is None:
+                continue
+            results[row["id"]].extend(_line_hits(rel, text, row["_re"]))
+    return results
 
 
 def main(argv=None):
@@ -87,15 +209,18 @@ def main(argv=None):
     if problems:
         return 1
     back = []
-    checked = 0
+    active_rows = []
     for row in rows:
         if a.check_row and row["id"] != a.check_row:
             continue
         if row.get("restored"):
             print(f"skip {row['id']}: restored ({row['restored']})")
             continue
-        checked += 1
-        for rel, n, text in hits(a.root, row):
+        active_rows.append(row)
+    checked = len(active_rows)
+    found_by_id = _batch_hits(a.root, active_rows)
+    for row in active_rows:
+        for rel, n, text in found_by_id.get(row["id"], ()):
             back.append({"id": row["id"], "file": rel, "line": n, "text": text})
             print(
                 f"::error file={rel},line={n},title=Removed UI is back: {row['id']}::"

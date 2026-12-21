@@ -70,19 +70,72 @@ export function curatedSections<T extends CuratedModel>(
 ): { latest: T[]; older: T[] } {
   if (!top) return sections;
   const all = [...sections.latest, ...sections.older];
+  if (all.length === 0 || top.length === 0) return sections;
+
+  const byIdOrRelease = new Map<string, T>();
+  const byBracketPrefix = new Map<string, number[]>();
+  const byDotPrefix = new Map<string, number[]>();
+  for (let i = 0; i < all.length; i += 1) {
+    const choice = all[i]!;
+    if (!byIdOrRelease.has(choice.id)) byIdOrRelease.set(choice.id, choice);
+    if (choice.release !== undefined && !byIdOrRelease.has(choice.release)) byIdOrRelease.set(choice.release, choice);
+    for (let pos = choice.id.indexOf("["); pos >= 0; pos = choice.id.indexOf("[", pos + 1)) {
+      const prefix = choice.id.slice(0, pos);
+      const list = byBracketPrefix.get(prefix);
+      if (list) list.push(i);
+      else byBracketPrefix.set(prefix, [i]);
+    }
+    for (let pos = choice.name.indexOf(" · "); pos >= 0; pos = choice.name.indexOf(" · ", pos + 3)) {
+      const prefix = choice.name.slice(0, pos);
+      const list = byDotPrefix.get(prefix);
+      if (list) list.push(i);
+      else byDotPrefix.set(prefix, [i]);
+    }
+  }
+
   const latest: T[] = [];
+  const latestSet = new Set<T>();
+  const add = (choice: T) => {
+    if (!latestSet.has(choice)) {
+      latestSet.add(choice);
+      latest.push(choice);
+    }
+  };
   for (const id of top) {
-    const model = all.find((choice) => choice.id === id || choice.release === id);
+    const model = byIdOrRelease.get(id);
     if (!model) continue;
-    const variants = all.filter(
-      (choice) => choice !== model && (choice.id.startsWith(`${id}[`) || choice.name.startsWith(`${model.name} · `)),
-    );
-    for (const choice of [model, ...variants]) if (!latest.includes(choice)) latest.push(choice);
+    add(model);
+    const a = byBracketPrefix.get(id);
+    const b = byDotPrefix.get(model.name);
+    if (a && b) {
+      let ia = 0;
+      let ib = 0;
+      while (ia < a.length || ib < b.length) {
+        let idx: number;
+        if (ib >= b.length || (ia < a.length && a[ia]! < b[ib]!)) {
+          idx = a[ia++]!;
+        } else if (ia >= a.length || b[ib]! < a[ia]!) {
+          idx = b[ib++]!;
+        } else {
+          idx = a[ia++]!;
+          ib += 1;
+        }
+        const choice = all[idx]!;
+        if (choice !== model) add(choice);
+      }
+    } else if (a || b) {
+      const list = (a ?? b)!;
+      for (let i = 0; i < list.length; i += 1) {
+        const choice = all[list[i]!]!;
+        if (choice !== model) add(choice);
+      }
+    }
   }
   if (latest.length === 0) return sections;
   // A live menu that names older versions too (Claude Code through a gateway lists Opus 4.8 beside
   // Opus 5.5) keeps each line's newest on top; the rest fold under More models.
   const folded = olderInMenu(latest);
   const shown = latest.filter((choice) => !folded.has(choice));
-  return { latest: shown, older: all.filter((choice) => !shown.includes(choice)) };
+  const shownSet = new Set<T>(shown);
+  return { latest: shown, older: all.filter((choice) => !shownSet.has(choice)) };
 }

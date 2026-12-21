@@ -62,24 +62,43 @@ function shown(path: string, cwd: string | undefined): string {
 
 /// The paths `text` points to, outside fenced code blocks: its Markdown links' and its inline code
 /// paths.
+const POINTED_FENCE_RE = /^\s{0,3}(?:```|~~~)/;
+const POINTED_LINK_RE = /\[[^\]\n]*\]\(([^)\s]+)\)/g;
+const POINTED_CODE_RE = /`([^`\n]+)`/g;
+const BARE_FILE_RE = /^[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,8}$/;
+
 function pointedPaths(text: string): string[] {
+  if (text.indexOf("[") < 0 && text.indexOf("`") < 0) return [];
   const targets: string[] = [];
   let fenced = false;
-  for (const line of text.split("\n")) {
-    if (/^\s{0,3}(```|~~~)/.test(line)) {
+  const len = text.length;
+  for (let start = 0; start <= len;) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(start, end);
+    start = nl < 0 ? len + 1 : nl + 1;
+    if ((line.indexOf("```") >= 0 || line.indexOf("~~~") >= 0) && POINTED_FENCE_RE.test(line)) {
       fenced = !fenced;
       continue;
     }
     if (fenced) continue;
-    for (const match of line.matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/g)) {
-      const path = linkPath(match[1]!);
-      if (path) targets.push(path);
+    if (line.indexOf("[") >= 0 && line.indexOf("](") >= 0) {
+      POINTED_LINK_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = POINTED_LINK_RE.exec(line)) !== null) {
+        const path = linkPath(match[1]!);
+        if (path) targets.push(path);
+      }
     }
-    for (const match of line.matchAll(/`([^`\n]+)`/g)) {
-      const code = match[1]!.trim();
-      // A bare file name (`test-file.pdf`) is the chat's folder's, as the reply means it.
-      const path = codePath(code) ?? (/^[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,8}$/.test(code) ? code : undefined);
-      if (path) targets.push(path);
+    if (line.indexOf("`") >= 0) {
+      POINTED_CODE_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = POINTED_CODE_RE.exec(line)) !== null) {
+        const code = match[1]!.trim();
+        // A bare file name (`test-file.pdf`) is the chat's folder's, as the reply means it.
+        const path = codePath(code) ?? (BARE_FILE_RE.test(code) ? code : undefined);
+        if (path) targets.push(path);
+      }
     }
   }
   return targets;

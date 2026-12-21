@@ -70,13 +70,16 @@ extension WindowRules {
 
 extension WindowRules.OwnerFacts {
     /// `recordedWindow`: this app's window the item's record names; `recordedOpen`: whether the
-    /// registry knows it open (nil: unknown); `workspaceWindow`: the window listing its workspace.
-    public init(kind: ClosedItem.Kind, local: Bool, recordedWindow: String?, recordedOpen: Bool?, workspaceWindow: String?) {
+    /// registry knows it open (nil: unknown); `workspaceWindow`: the window listing its workspace;
+    /// `shownHere`: the window Cmd-Shift-T is pressed in shows its live workspace.
+    public init(kind: ClosedItem.Kind, local: Bool, recordedWindow: String?, recordedOpen: Bool?, workspaceWindow: String?,
+                shownHere: Bool = false) {
         self.kind = kind.rawValue
         self.local = local
         self.recordedWindow = recordedWindow
         self.recordedOpen = recordedOpen
         self.workspaceWindow = workspaceWindow
+        self.shownHere = shownHere
     }
 }
 

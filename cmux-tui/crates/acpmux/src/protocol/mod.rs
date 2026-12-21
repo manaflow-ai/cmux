@@ -24,6 +24,8 @@ pub mod range;
 pub mod session;
 pub mod signature;
 pub mod sync;
+/// Outbound extension for Codex and OpenCode. Never a client-callable hub method.
+pub(crate) const SESSION_STEERING: &str = "_session/steering";
 /// The `_meta.acpmux` field of `session/new` that asks for a mode that asks the person
 /// (`hub/require_asking.rs`).
 pub const REQUIRE_ASKING_FIELD: &str = "requireAsking";
@@ -682,6 +684,9 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_WEB_TOKEN_ROTATE, Request),
         untyped(method::MUX_RELOAD_CONFIG, Request),
         untyped(method::MUX_SCHEMA, Request),
+        untyped(crate::api::API_LIST, Request),
+        untyped(crate::api::API_DESCRIBE, Request),
+        untyped(crate::api::API_LLMS, Request),
         // The result is this IR document (`ir()`), left open: its own
         // schema would describe itself.
         request::<ProtocolParams, Value>(method::MUX_PROTOCOL),

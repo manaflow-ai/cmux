@@ -121,19 +121,31 @@ def missing(commits: list[str]) -> list[str]:
     return [c for c in commits if git("cat-file", "-e", f"{c}^{{commit}}") is None]
 
 
+def _fetch_waits() -> tuple[float, ...]:
+    raw = os.environ.get("CMUX_COMMIT_AUTHORS_FETCH_WAITS", "").strip()
+    if not raw:
+        return FETCH_WAITS
+    try:
+        waits = tuple(float(part) for part in raw.split(",") if part.strip())
+    except ValueError:
+        return FETCH_WAITS
+    return waits if waits and all(0.0 <= w <= 60.0 for w in waits) else FETCH_WAITS
+
+
 def fetch(commits: list[str]) -> str | None:
     """Fetch what the checkout lacks; None once every commit is here, else git's last error line.
 
     The linux job runs its steps side by side in one checkout, so a fetch can find another git's lock and fail at
     once: it is tried three times."""
     err = ""
-    for wait in (0, *FETCH_WAITS):
+    for wait in (0, *_fetch_waits()):
         want = missing(commits)
         if not want:
             return None
-        time.sleep(wait)
+        if wait > 0:
+            time.sleep(wait)
         res = subprocess.run(["git", "fetch", "--no-recurse-submodules", "-q", "--no-tags", *fetch_depth(), "origin",
-                              *want], capture_output=True, text=True)
+                              *want], capture_output=True, text=True, timeout=60)
         err = first_error(res)
     return None if not missing(commits) else err
 

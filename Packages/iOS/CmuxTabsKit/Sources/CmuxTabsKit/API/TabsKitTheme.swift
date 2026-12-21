@@ -37,6 +37,11 @@ public struct TabsKitTheme: Sendable {
         /// The one hue: progress line and the Done button (Safari's #0088FF;
         /// cmux uses its highlight blue).
         public var accent = Colors.pair(0x0869CB, 0x0869CB)
+        /// Select Tabs: a selected card's mark and outline, and the check drawn on the mark. Nil:
+        /// the accent. A host whose accent is a quiet neutral sets a pair that stands out from
+        /// the grid's wallpaper and from a page of either brightness.
+        public var selectionFill: Color? = nil
+        public var selectionGlyph = Color.white
 
         public init() {}
 

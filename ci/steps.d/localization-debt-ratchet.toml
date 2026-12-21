@@ -14,6 +14,8 @@ inputs = [
   "scripts/cmux-next/string_catalogs.py",
 ]
 pr_scope = false
+# reuse = false: reads HEAD^1 baseline and .xcstrings catalogs, which step_key does not hash.
+reuse = false
 run = '''
 args=()
 base_baseline="$(mktemp)"

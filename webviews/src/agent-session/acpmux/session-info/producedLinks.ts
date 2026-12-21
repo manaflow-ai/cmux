@@ -48,6 +48,21 @@ type Finding =
 const REPO = String.raw`([\w-][\w.-]*\/[\w.-]+?)`;
 const PR_URL = new RegExp(String.raw`https:\/\/github\.com\/${REPO}\/pull\/(\d+)`, "g");
 const ISSUE_URL = new RegExp(String.raw`https:\/\/github\.com\/${REPO}\/issues\/(\d+)`, "g");
+const PR_URL_ANCHORED = new RegExp(`^${PR_URL.source}`);
+const ISSUE_URL_ANCHORED = new RegExp(`^${ISSUE_URL.source}`);
+const PR_URL_SINGLE = new RegExp(PR_URL.source);
+const ISSUE_URL_SINGLE = new RegExp(ISSUE_URL.source);
+const POSITIVE_RE = /^[1-9]\d*$/;
+const REPO_RE = /^[\w-][\w.-]*\/[\w.-]+$/;
+const SHA_RE = /^[0-9a-f]{7,40}$/i;
+const MERGE_REF_RE = /^([\w-][\w.-]*\/[\w.-]+)#(\d+)$/;
+const MERGE_NUM_RE = /^#?(\d+)$/;
+const GIT_PUSH_RE = /\bgit\s+(?:-C\s+\S+\s+)?push\b/;
+const REPLY_VERB_RE = /\b(?:opened|filed|merged|landed)\b/i;
+const FENCE_STRIP_RE = new RegExp("```[\\s\\S]*?(?:```|$)", "g");
+const REPLY_URL_RE = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)$/;
+const REPLY_PR_PREFIX_RE = /^PR/i;
+const REPLY_NUM_RE = /(\d+)$/;
 const GITHUB_TOOL = /github/i;
 /// `lane-gh call TOOL OWNER/REPO 'JSON'` (a lane VM's broker), its JSON quoted as the shell has it.
 const LANE_CALL =
@@ -70,25 +85,35 @@ const SAID =
   /\b(opened|filed|merged|landed)\s+((?:the\s+)?PR\s+|issue\s+)?\[?(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+|[\w-][\w.-]*\/[\w.-]+#\d+|(?:PR\s*)?#\d+)/gi;
 
 const succeeded = (tool: Tool) => tool.status === "completed" && (tool.exitCode ?? 0) === 0;
+function firstNonWsCode(text: string): number {
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) return c;
+  }
+  return -1;
+}
+
 const parse = (text: string | undefined): unknown => {
+  if (!text || firstNonWsCode(text) !== 123) return undefined;
   try {
-    return JSON.parse(text ?? "");
+    return JSON.parse(text);
   } catch {
     return undefined;
   }
 };
+const EMPTY_RECORD: Record<string, unknown> = {};
 const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : EMPTY_RECORD;
 const positive = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value > 0
     ? value
-    : typeof value === "string" && /^[1-9]\d*$/.test(value)
+    : typeof value === "string" && POSITIVE_RE.test(value)
       ? Number(value)
       : undefined;
 const repoOf = (value: unknown): string | undefined =>
-  typeof value === "string" && /^[\w-][\w.-]*\/[\w.-]+$/.test(value) ? value : undefined;
+  typeof value === "string" && REPO_RE.test(value) ? value : undefined;
 const shaOf = (value: unknown): string | undefined =>
-  typeof value === "string" && /^[0-9a-f]{7,40}$/i.test(value) ? value.toLowerCase() : undefined;
+  typeof value === "string" && SHA_RE.test(value) ? value.toLowerCase() : undefined;
 
 /// A broker or MCP answer that says it failed (`{"ok": false}`, an `error`).
 function refused(output: string | undefined): boolean {
@@ -97,15 +122,26 @@ function refused(output: string | undefined): boolean {
 }
 
 /// The page a create call printed: its `html_url`, else the first link of `pattern`'s kind.
-function printed(output: string | undefined, pattern: RegExp, kind: "pullRequest" | "issue"): Finding[] {
+function printed(
+  output: string | undefined,
+  anchored: RegExp,
+  single: RegExp,
+  kind: "pullRequest" | "issue",
+): Finding[] {
   const answer = record(parse(output));
   const data = record(answer.data ?? answer);
-  for (const value of [data.html_url, data.url]) {
-    if (typeof value !== "string") continue;
-    const match = new RegExp(`^${pattern.source}`).exec(value);
+  const htmlUrl = data.html_url;
+  if (typeof htmlUrl === "string") {
+    const match = anchored.exec(htmlUrl);
     if (match) return [{ kind, repo: match[1]!, number: Number(match[2]) }];
   }
-  const match = new RegExp(pattern.source).exec(output ?? "");
+  const url = data.url;
+  if (typeof url === "string") {
+    const match = anchored.exec(url);
+    if (match) return [{ kind, repo: match[1]!, number: Number(match[2]) }];
+  }
+  if (!output) return [];
+  const match = single.exec(output);
   return match ? [{ kind, repo: match[1]!, number: Number(match[2]) }] : [];
 }
 
@@ -114,8 +150,8 @@ function githubTool(name: string, repo: string | undefined, args: unknown, outpu
   if (refused(output)) return [];
   const input = record(args);
   const where = repo ?? repoOf(input.repo);
-  if (name === "pr_create") return printed(output, PR_URL, "pullRequest");
-  if (name === "issue_create") return printed(output, ISSUE_URL, "issue");
+  if (name === "pr_create") return printed(output, PR_URL_ANCHORED, PR_URL_SINGLE, "pullRequest");
+  if (name === "issue_create") return printed(output, ISSUE_URL_ANCHORED, ISSUE_URL_SINGLE, "issue");
   if (name === "land") {
     const number = positive(input.number);
     return where && number ? [{ kind: "pullRequest", repo: where, number, merged: true }] : [];
@@ -139,11 +175,11 @@ function mergeTarget(rest: string): Finding | undefined {
       if (!word.includes("=") && !SWITCHES.has(word)) index++;
       continue;
     }
-    const url = new RegExp(`^${PR_URL.source}`).exec(word);
+    const url = PR_URL_ANCHORED.exec(word);
     if (url) return { kind: "pullRequest", repo: url[1]!, number: Number(url[2]), merged: true };
-    const ref = /^([\w-][\w.-]*\/[\w.-]+)#(\d+)$/.exec(word);
+    const ref = MERGE_REF_RE.exec(word);
     if (ref) return { kind: "pullRequest", repo: ref[1]!, number: Number(ref[2]), merged: true };
-    const number = /^#?(\d+)$/.exec(word)?.[1];
+    const number = MERGE_NUM_RE.exec(word)?.[1];
     if (!number) return undefined;
     return repoFlag
       ? { kind: "pullRequest", repo: repoFlag, number: Number(number), merged: true }
@@ -153,20 +189,31 @@ function mergeTarget(rest: string): Finding | undefined {
 }
 
 /// What one shell call produced.
+const UNESCAPE_RE = /\\(.)/g;
+
 function shellFindings(command: string, output: string | undefined): Finding[] {
+  const hasGh = command.includes("gh");
+  const hasPush = Boolean(output) && command.includes("push");
+  if (!hasGh && !hasPush) return [];
   const found: Finding[] = [];
   // The broker's calls, read from the command as written: their JSON is quoted data to the scan below.
-  for (const match of command.matchAll(LANE_CALL))
-    found.push(...githubTool(match[1]!, match[2]!, parse(match[3] ?? match[4]?.replace(/\\(.)/g, "$1")), output));
-  // Bodies and titles are data, not the command: a PR body names other PRs.
-  const plain = pullRequestSourceCommand(command);
-  if (PR_CREATE.test(plain)) found.push(...printed(output, PR_URL, "pullRequest"));
-  if (ISSUE_CREATE.test(plain)) found.push(...printed(output, ISSUE_URL, "issue"));
-  for (const match of plain.matchAll(MERGE)) {
-    const target = mergeTarget(match[1] ?? "");
-    if (target) found.push(target);
+  if (hasGh && command.includes("lane-gh")) {
+    for (const match of command.matchAll(LANE_CALL))
+      found.push(...githubTool(match[1]!, match[2]!, parse(match[3] ?? match[4]?.replace(UNESCAPE_RE, "$1")), output));
   }
-  if (/\bgit\s+(?:-C\s+\S+\s+)?push\b/.test(command) && output) {
+  // Bodies and titles are data, not the command: a PR body names other PRs.
+  if (hasGh) {
+    const plain = pullRequestSourceCommand(command);
+    if (PR_CREATE.test(plain)) found.push(...printed(output, PR_URL_ANCHORED, PR_URL_SINGLE, "pullRequest"));
+    if (ISSUE_CREATE.test(plain)) found.push(...printed(output, ISSUE_URL_ANCHORED, ISSUE_URL_SINGLE, "issue"));
+    if (plain.includes("merge")) {
+      for (const match of plain.matchAll(MERGE)) {
+        const target = mergeTarget(match[1] ?? "");
+        if (target) found.push(target);
+      }
+    }
+  }
+  if (hasPush && GIT_PUSH_RE.test(command) && output) {
     const repo = PUSHED_TO.exec(output)?.[1];
     if (repo) for (const match of output.matchAll(PUSHED)) found.push({ kind: "commit", repo, sha: match[1]! });
   }
@@ -183,33 +230,42 @@ function toolFindings(tool: Tool): Finding[] {
 
 /// A reply's own claims ("Opened https://github.com/o/r/pull/12", "merged #37845").
 function replyFindings(text: string): Finding[] {
-  if (!/\b(?:opened|filed|merged|landed)\b/i.test(text)) return [];
+  if (!REPLY_VERB_RE.test(text)) return [];
   const found: Finding[] = [];
-  for (const match of text.replace(/```[\s\S]*?(?:```|$)/g, " ").matchAll(SAID)) {
+  const cleaned = text.includes("```") ? text.replace(FENCE_STRIP_RE, " ") : text;
+  for (const match of cleaned.matchAll(SAID)) {
     const verb = match[1]!.toLowerCase();
     // "Opened PR #12": the word before the target says what it is, as a target that starts with PR does.
     const named = match[2]?.trim().toLowerCase();
     const target = match[3]!;
-    const merged = verb === "merged" || verb === "landed" ? { merged: true as const } : {};
-    const url = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)$/.exec(target);
+    const isMerged = verb === "merged" || verb === "landed";
+    const url = REPLY_URL_RE.exec(target);
     if (url) {
       const pr = url[2] === "pull";
-      found.push({ kind: pr ? "pullRequest" : "issue", repo: url[1]!, number: Number(url[3]), ...(pr ? merged : {}) });
+      found.push(
+        pr && isMerged
+          ? { kind: "pullRequest", repo: url[1]!, number: Number(url[3]), merged: true }
+          : { kind: pr ? "pullRequest" : "issue", repo: url[1]!, number: Number(url[3]) },
+      );
       continue;
     }
-    const ref = /^([\w-][\w.-]*\/[\w.-]+)#(\d+)$/.exec(target);
+    const ref = MERGE_REF_RE.exec(target);
     const pr =
-      verb !== "filed" && (verb !== "opened" || named?.endsWith("pr") || /^PR/i.test(target) || !!merged.merged);
-    if (ref)
-      found.push({
-        kind: verb === "filed" ? "issue" : pr ? "pullRequest" : "either",
-        repo: ref[1]!,
-        number: Number(ref[2]),
-        ...merged,
-      });
-    else {
-      const number = Number(/(\d+)$/.exec(target)![1]);
-      found.push({ kind: pr ? "pullRequestIn" : "eitherIn", number, ...merged });
+      verb !== "filed" && (verb !== "opened" || named?.endsWith("pr") || REPLY_PR_PREFIX_RE.test(target) || isMerged);
+    if (ref) {
+      const refKind = verb === "filed" ? "issue" : pr ? "pullRequest" : "either";
+      found.push(
+        isMerged
+          ? { kind: refKind, repo: ref[1]!, number: Number(ref[2]), merged: true }
+          : { kind: refKind, repo: ref[1]!, number: Number(ref[2]) },
+      );
+    } else {
+      const number = Number(REPLY_NUM_RE.exec(target)![1]);
+      found.push(
+        isMerged
+          ? { kind: pr ? "pullRequestIn" : "eitherIn", number, merged: true }
+          : { kind: pr ? "pullRequestIn" : "eitherIn", number },
+      );
     }
   }
   return found;

@@ -118,7 +118,7 @@ struct DaemonRecoveryNoticeTests {
         let shown = await Self.eventually { !toasts.toasts(in: window).isEmpty }
         let toast = try #require(toasts.toasts(in: window).first, "no notice after the daemon died (shown: \(shown))")
         #expect(toast.id == DaemonRecoveryNotice.toastID)
-        #expect(toast.message == DaemonRecoveryStrings.diskFull, "the notice does not name the full disk: \(toast.message)")
+        #expect(toast.message == DaemonRecoveryStrings.diskFull(using: service.recovery.refusalCopy), "the notice does not name the full disk: \(toast.message)")
         #expect(toast.action?.title == DaemonRecoveryStrings.restart)
         // The detail is the launcher's raw failure (the stand-in's own text, not a localized string).
         #expect(toast.detail?.contains("server.spawn_failed") == true, "the notice has not the raw failure: \(toast.detail ?? "none")")

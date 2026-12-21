@@ -146,7 +146,8 @@ export function measureNewTabEdges(): NewTabEdges {
   inks["access label"] = color(q(".nt-foot .acpmux-mode-text"));
   inks["access glyph"] = color(shield);
   inks["model label"] = color(q(".nt-foot .acpmux-model-name"));
-  const effort = q(".nt-foot .acpmux-model-detail");
+  // The level's own chip after the model (Aziz, 2026-12-15), else the model button's detail.
+  const effort = q(".nt-foot .acpmux-effort .acpmux-picker-button > span") ?? q(".nt-foot .acpmux-model-detail");
   if (effort && text(effort)) inks["model effort"] = color(effort);
   return {
     inks,

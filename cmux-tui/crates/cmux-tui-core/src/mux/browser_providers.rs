@@ -146,6 +146,8 @@ impl Mux {
                                     thread_surface.is_dead()
                                         || weak_mux.upgrade().is_none_or(|mux| {
                                             mux.shutting_down.load(Ordering::Acquire)
+                                                // The frontend took it (`unhosted_browsers`).
+                                                || mux.is_frontend_browser_surface(&thread_surface)
                                         })
                                 };
                                 let lease =

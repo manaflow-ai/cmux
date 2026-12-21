@@ -139,6 +139,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     anchorNow,
     placeNow,
     inViewNow,
+    onScreenNow,
   } = props;
   useCountedRender("transcript");
   // Each render pass on its own, as the shipped list counts it: a pass React throws away is in this
@@ -405,6 +406,11 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
     fillRef(inViewNow, () => engine.inView());
     return () => fillRef(inViewNow, undefined);
   }, [engine, inViewNow]);
+  useEffect(() => {
+    if (!onScreenNow) return;
+    fillRef(onScreenNow, () => engine.inView());
+    return () => fillRef(onScreenNow, undefined);
+  }, [engine, onScreenNow]);
   useImperativeHandle(
     placeNow,
     () => (rowId: string | null) => (rowId === null ? engine.pin() : engine.scrollToRow(rowId)),
