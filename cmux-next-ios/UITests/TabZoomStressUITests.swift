@@ -130,6 +130,9 @@ final class TabZoomStressUITests: XCTestCase {
             if state != "page" { break }
         }
         attachLogs()
+        let straddled = pageTapsStraddlingTheZoom(at: page)
+        print("TABZOOM_PAGE_TAP straddled=\(straddled)")
+        XCTAssertGreaterThan(straddled, 0, "no page tap came down before the zoom and lifted after it began: the test drove nothing")
         XCTAssertEqual(keyboards, 0, "a tap on the page behind the tabs button brought the keyboard up over the grid")
         XCTAssertEqual(stuck, 0, "Done brought the page back")
     }
@@ -163,6 +166,47 @@ final class TabZoomStressUITests: XCTestCase {
         attachLogs()
     }
 
+    /// S's Tabs and Done from three open tabs in turn (the first terminal, the chat beside it, the
+    /// terminal again), 6 each: whether the zoom's cost follows the open tab or the time since
+    /// launch. The bench's S runs missed 8-14 frames a zoom from the first terminal's page in its
+    /// first minutes and 1-3 from the pages its card taps opened later (2026-12-21).
+    @MainActor func testStressOpenTab() { openTabStages() }
+    /// The same with S's shells still (no printing).
+    @MainActor func testStressOpenTabStillShells() { openTabStages(without: ["CMUX_MOBILE_TABS_STRESS_STREAM"]) }
+    /// The same with S's chats still (no turns running).
+    @MainActor func testStressOpenTabStillChats() { openTabStages(without: ["CMUX_MOBILE_TABS_STRESS_CHATS", "CMUX_MOBILE_LIST_STREAM"]) }
+    /// The same with no busy Mac.
+    @MainActor func testStressOpenTabNoFlood() { openTabStages(without: ["CMUX_MOBILE_TABS_STRESS_FLOOD"]) }
+
+    @MainActor private func openTabStages(without: [String] = []) {
+        withoutEnv = without
+        fixture = .stress
+        shape = "safari"
+        launch(appearance: "light")
+        defer { app.terminate() }
+        guard openStrip() else { return }
+        calibrate()
+        let pair = neighbourCards()
+        let names = ["terminal1", "chat2", "terminal1-again", "chat2-again"]
+        let opens: [CGPoint?] = [nil, pair.1, pair.0, pair.1]
+        for index in 0..<names.count {
+            let name = names[index]
+            if let card = opens[index] {
+                measure("T1", "tabs-to-open-\(name)", index, toOverview: true) { tap(tabsPoint) }
+                measure("T3", "open-\(name)", index, toOverview: false) { tap(card) }
+            }
+            for rep in 0..<6 {
+                measure("T1", "tabs-from-\(name)", rep, toOverview: true) { tap(tabsPoint) }
+                measure("T2", "done-to-\(name)", rep, toOverview: false) { tap(donePoint) }
+            }
+        }
+        let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
+        attachment.name = "tabzoom-open-tab"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        attachLogs()
+    }
+
     static let reps = 10
     static let coldWorkspaces = 12
 
@@ -178,6 +222,8 @@ final class TabZoomStressUITests: XCTestCase {
     private var fixture = Fixture.easy
     private var shape = ""
     private var lines: [String] = []
+    /// Fixture settings left out of this launch (`testStressOpenTab*`: which load makes S's zoom cost).
+    private var withoutEnv: [String] = []
     private var results: [Result] = []
     private var consumed = 0
     private var tabsPoint = CGPoint.zero
@@ -277,7 +323,11 @@ final class TabZoomStressUITests: XCTestCase {
             for rep in 0..<Self.reps {
                 measure("T1", "tabs-before-card", rep, toOverview: true) { tap(tabsPoint) }
                 if kind == "deep" { scrollGrid(flings: 6 + rep % 4) }
-                guard let card = pickCard(kind == "deep" ? nil : kind, avoid: nil, inactive: true) else {
+                // Another card than the open one; when the open tab's card is the only one of its kind
+                // on screen (M shows 4 of its 6 cards), that one (the tap zooms into it all the same).
+                let picked = pickCard(kind == "deep" ? nil : kind, avoid: nil, inactive: true)
+                    ?? (kind == "deep" ? nil : pickCard(kind, avoid: nil))
+                guard let card = picked else {
                     undriven("T3", kind.lowercased(), rep, "no \(kind) card on screen")
                     measure("T2", "done", rep, toOverview: false) { tap(donePoint) }
                     continue
@@ -356,6 +406,7 @@ final class TabZoomStressUITests: XCTestCase {
             env["CMUX_MOBILE_MOCK_STRIP_TABS"] = "6"
             env["CMUX_MOBILE_MOCK_COLD_TABS"] = "6"
         }
+        for key in withoutEnv { env[key] = nil }
         for (k, v) in env { app.launchEnvironment[k] = v }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance, "-devswitch.tabs.cardShape", shape]
@@ -520,11 +571,13 @@ final class TabZoomStressUITests: XCTestCase {
 
     /// A repetition the bench could not drive (no card to tap, a tap that did not reach the zoom):
     /// a `TABZOOM_BENCH_UNDRIVEN` line, which fails the run (`tab_zoom_stress_report.py`), not a skip.
+    @MainActor
     private func undriven(_ t: String, _ variant: String, _ rep: Int, _ why: String) {
         let line = "TABZOOM_BENCH_UNDRIVEN " + json(["fixture": fixture.rawValue, "shape": shape, "t": t, "variant": variant, "rep": rep,
                                                      "why": String(why.prefix(300))])
         print(line)
         lines.append(line)
+        shot("undriven-\(t)-\(variant)")
         XCTFail("\(t) \(variant) rep \(rep): \(why)")
     }
 
@@ -597,6 +650,29 @@ final class TabZoomStressUITests: XCTestCase {
     }
 
     static func touchLog(beside frames: URL) -> URL { frames.deletingLastPathComponent().appendingPathComponent("tabs-touches.jsonl") }
+
+    /// How many touches at `point` (the app's touch log, in points) came down while the zoom
+    /// rested on the page and lifted after it had begun: the taps that race the zoom's start.
+    @MainActor
+    private func pageTapsStraddlingTheZoom(at point: CGPoint) -> Int {
+        guard let frames = TabZoomFrameTimeUITests.logFile(),
+              let raw = try? String(contentsOf: Self.touchLog(beside: frames), encoding: .utf8) else { return 0 }
+        var downOnPage = false, count = 0
+        for line in raw.split(separator: "\n") {
+            guard let data = line.data(using: .utf8),
+                  let touch = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let x = touch["x"] as? Double, let y = touch["y"] as? Double,
+                  abs(x - Double(point.x)) < 2, abs(y - Double(point.y)) < 2 else { continue }
+            let zoom = touch["zoom"] as? String ?? ""
+            let resting = zoom.isEmpty || zoom.hasPrefix("page")
+            switch touch["touch"] as? String {
+            case "down": downOnPage = resting
+            case "up": if downOnPage, !resting { count += 1 }; downOnPage = false
+            default: break
+            }
+        }
+        return count
+    }
 
     /// When a second touch goes down (seconds after the first went down, `taps`) to land `after`
     /// seconds into a zoom started by a tap (toward the grid, or the page): the first tap lifts
@@ -678,13 +754,27 @@ final class TabZoomStressUITests: XCTestCase {
                 guard let t = tabs.filter({ $0.frame.contains(mid) }).min(by: { gap($0.frame) < gap($1.frame) }) else { continue }
                 title = t.title
             }
-            if let i = out.firstIndex(where: { $0.label == title }) {
+            // The open card's ✕ shows twice (its page's "Close <title>" over the grid card's own):
+            // one card. Cards are told apart by place, not title: new terminals are all "zsh".
+            if let i = out.firstIndex(where: { abs(($0.close?.x ?? -99) - c.frame.midX) < 4 && abs(($0.close?.y ?? -99) - c.frame.midY) < 4 }) {
+                if active { out[i].label = title }
                 out[i].active = out[i].active || active
                 continue
             }
             out.append(Card(label: title, point: point, close: CGPoint(x: c.frame.midX, y: c.frame.midY), active: active))
         }
-        print("TABZOOM_BENCH_CARDS " + out.map { "\($0.label)\($0.active ? "*" : "")@\(Int($0.point.x)),\(Int($0.point.y))" }.joined(separator: " "))
+        let line = "TABZOOM_BENCH_CARDS " + out.map { "\($0.label)\($0.active ? "*" : "")@\(Int($0.point.x)),\(Int($0.point.y))" }.joined(separator: " ")
+        print(line)
+        lines.append(line)
+        if !out.contains(where: { !$0.active }) {
+            // What the tree held when no card but the open one was read (the undriven T3 and T6 reps).
+            func rect(_ f: CGRect) -> String { "\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width))x\(Int(f.height))" }
+            let raw = "TABZOOM_BENCH_CARDS_RAW buttons=\(buttons.count) tabs=" + tabs.prefix(16).map { "\($0.title)@\(rect($0.frame))" }.joined(separator: "|")
+                + " closes=" + buttons.filter { $0.label == "Close" || $0.label.hasPrefix("Close ") }.prefix(16)
+                    .map { "\($0.label)#\($0.identifier)@\(rect($0.frame))" }.joined(separator: "|")
+            print(raw)
+            lines.append(raw)
+        }
         return out
     }
 
@@ -698,12 +788,13 @@ final class TabZoomStressUITests: XCTestCase {
         return all.min { abs($0.point.y - screen.height * 0.45) < abs($1.point.y - screen.height * 0.45) }
     }
 
-    /// A card's kind from its seeded title (`MockData.mockMixedTabs`): "Terminal N", "Web N", and a
-    /// chat titled by its task ("Fix the flaky test N"; its tab is "Chat N").
+    /// A card's kind from its title (`MockData.mockMixedTabs`): "Terminal N" (a new terminal is
+    /// "zsh"), a chat by its task ("Fix the flaky test N"; its tab is "Chat N"), and the rest web
+    /// pages ("Web N", or the page's title once it loaded: "Example Domain").
     static func kind(of title: String) -> String {
-        if title.hasPrefix("Terminal ") { return "Terminal" }
-        if title.hasPrefix("Web ") { return "Web" }
-        return "Chat"
+        if title.hasPrefix("Terminal ") || title == "zsh" { return "Terminal" }
+        if title.hasPrefix("Fix the flaky test") || title.hasPrefix("Chat ") { return "Chat" }
+        return "Web"
     }
 
     /// The first two cards of the grid's first row (Terminal 1 and Chat 2), read on the grid.
@@ -757,15 +848,19 @@ final class TabZoomStressUITests: XCTestCase {
         }
     }
 
-    /// Taps one right after the other, in one record: XCTest plays each touch as the one before it
-    /// lifts (each held 50 ms). The second comes down while the first tap's action is still on its
-    /// way to the screen.
+    /// Taps one right after the other, in one record: XCTest plays each path as the one before it
+    /// lifts (each held 50 ms; the idle time between paths is dropped), so the second comes down
+    /// while the first tap's action is still on its way to the screen. Paths that share an offset
+    /// play together, as fingers down at once (the first version: the "page tap" came down with
+    /// the tabs button and lifted before the zoom), and a path whose offset is the one before it's
+    /// lift came apart into stray touches (2026-12-21); 100 ms apart they play back to back.
     @MainActor
     private func tapsBackToBack(_ points: [CGPoint]) {
         guard let kit = AzizFlings.Kit(), let record = kit.record() else { return }
-        for point in points {
-            guard let path = kit.path(at: point, offset: AzizFlings.lead) else { continue }
-            kit.lift(path, at: AzizFlings.lead + 0.05)
+        for (index, point) in points.enumerated() {
+            let down = AzizFlings.lead + 0.1 * Double(index)
+            guard let path = kit.path(at: point, offset: down) else { continue }
+            kit.lift(path, at: down + 0.05)
             kit.add(path, to: record)
         }
         _ = kit.synthesize(record)
@@ -784,18 +879,15 @@ final class TabZoomStressUITests: XCTestCase {
         if !sent { print("TABZOOM_BENCH_NOTE the pinch was not sent") }
     }
 
-    /// A left fling on a card (swipe to close).
+    /// A left fling on a card (swipe to close): XCTest's own press-and-drag, 260 pt at 1,600 pt/s.
+    /// The synthesized path this replaced (its last move and its lift at one time) closed no card
+    /// in any repetition ("no log row", 2026-12-21).
     @MainActor
     private func swipeLeft(_ point: CGPoint) {
-        guard let kit = AzizFlings.Kit(), let record = kit.record(), let path = kit.path(at: point, offset: AzizFlings.lead) else { return }
-        let steps = 12
-        for step in 1...steps {
-            let f = CGFloat(step) / CGFloat(steps)
-            kit.move(path, to: CGPoint(x: point.x - 240 * f, y: point.y), at: AzizFlings.lead + 0.12 * Double(f))
-        }
-        kit.lift(path, at: AzizFlings.lead + 0.12)
-        kit.add(path, to: record)
-        _ = kit.synthesize(record)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: point.x, dy: point.y))
+        let end = origin.withOffset(CGVector(dx: point.x - 260, dy: point.y))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(1600), thenHoldForDuration: 0)
     }
 
     /// Flings the grid up (deeper) `flings` times and lets it rest.
