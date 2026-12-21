@@ -63,7 +63,7 @@ struct SSHLastShellExitTests {
         command = frame.get('cmd')
         if command == 'identify':
             reply(frame, {'app': 'cmux-tui', 'protocol': 12, 'generation': 'ssh-last-exit', 'session': 'ssh-machine',
-                          'capabilities': []})
+                          'capabilities': ['tab-restart-v1']})
         elif command == 'list-workspaces':
             reads += 1
             reply(frame, tree())
