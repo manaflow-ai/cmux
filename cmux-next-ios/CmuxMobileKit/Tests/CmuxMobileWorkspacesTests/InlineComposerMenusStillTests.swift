@@ -64,9 +64,10 @@ import UIKit
                 "the task's folder moved with the Mac's activity while the composer was open")
         // The Mac and folder row's own runs, to tell a rebuilt row from a menu rebuilt under it.
         let place = MenuBuildProbe.count("\(InlineTaskComposer.probe(creator)).place") - placeBefore
+        let seen = InlineComposerPlaceMenus.seen[InlineTaskComposer.probe(creator), default: []].suffix(3)
         for (name, count) in counts(creator) {
             #expect(count == before[name],
-                    "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work (the Mac and folder row ran \(place) more times)")
+                    "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work (the Mac and folder row ran \(place) more times; its last models: \(seen.joined(separator: " | ")))")
         }
     }
 

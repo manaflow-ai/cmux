@@ -279,9 +279,15 @@ struct InlineComposerPlaceMenus: View, Equatable {
         lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.probe == rhs.probe
     }
 
+    #if DEBUG
+    /// Each run's model, by probe (tests: what changed between two runs of the row).
+    static var seen: [String: [String]] = [:]
+    #endif
+
     var body: some View {
         #if DEBUG
         let _ = MenuBuildProbe.built("\(probe).place")
+        let _ = Self.seen[probe, default: []].append(String(describing: model))
         #endif
         // A plain row, not a horizontal scroll view: chips truncate their names instead.
         HStack(spacing: 8) {
