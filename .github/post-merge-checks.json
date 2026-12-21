@@ -447,6 +447,10 @@
     "cloudflare-relay.yml": {
       "kind": "publish",
       "why": "deploys the Cloudflare relay worker to staging on push to feat-cmux-next; its PR checks moved to ci/steps.d/cloudflare-relay.toml (#87521)"
+    },
+    "cas-replay.yml": {
+      "kind": "publish",
+      "why": "measures RFD 0166 W1/B1/U2/A1 scoreboard replay bytes against published artifacts on feat-cmux-next pushes; PR unit, workflow, and cmux-cas crate tests run in ci/steps.d/cas-replay-tests.toml (and W1 build/replay in ci/steps.d/cmux-cas-replay.toml)"
     }
   }
 }
