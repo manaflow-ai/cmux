@@ -53,14 +53,16 @@ final class InlineTaskComposerUITests: XCTestCase {
             let rest = cardFrame(app)
             XCTAssertLessThan(rest.height, 80, "the capsule holds one line at rest: \(rest)")
 
-            // Open again and start: send spins until the Mac makes the workspace, then it opens
-            // (Aziz, 2026-12-21: "open as soon as it's available").
+            // Open again and start: the bar collapses at once and says "Starting on <Mac>" where
+            // "Started" shows, then the workspace opens once the Mac makes it (Aziz, 2026-12-21).
             tapCapsule(app)
             XCTAssertTrue(send.waitForExistence(timeout: 5))
             settle()
             send.tap()
+            XCTAssertTrue(waitGone(send), "the composer collapsed on send")
+            XCTAssertTrue(app.descendants(matching: .any)["workspaces.inlineComposer.starting"].waitForExistence(timeout: 5),
+                          "the capsule says it is starting\n\(app.debugDescription)")
             shoot(app, "\(mode)-6a-creating")
-            XCTAssertTrue(waitGone(send), "the composer closed once the workspace was made")
             let list = app.navigationBars["Workspaces"]
             let left = NSPredicate(format: "exists == false")
             XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: left, evaluatedWith: list)], timeout: 10), .completed,

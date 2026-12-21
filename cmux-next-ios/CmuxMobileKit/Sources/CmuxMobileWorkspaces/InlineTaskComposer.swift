@@ -49,7 +49,11 @@ struct InlineTaskComposer: View {
     @State private var failure: String?
     /// "Started on <Mac>" in the capsule for a moment after a send.
     @State private var started: String?
+    /// "Starting on <Mac>" in the capsule, shimmering like a working row, while the awaited
+    /// workspace is made (Aziz, 2026-12-21: where "Started" shows, not a spinner in the open card).
+    @State private var starting: String?
     @State private var startedToken = 0
+    @State private var startedLabel = "Task started"
     // Attachments (the attach menu in the open card's bottom row).
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
@@ -202,7 +206,15 @@ struct InlineTaskComposer: View {
             }
             HStack(alignment: expanded ? .top : .center, spacing: 10) {
                 if !expanded { leadingMark }
-                field
+                if !expanded, let starting {
+                    ShimmerText(text: starting)
+                        .font(theme.type.body)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("workspaces.inlineComposer.starting")
+                } else {
+                    field
+                }
                 // At rest a draft's attachments still show, as a count beside its first line.
                 if !expanded, draft.images.count + draft.files.count > 0 {
                     Label("\(draft.images.count + draft.files.count)", systemImage: "paperclip")
@@ -283,9 +295,10 @@ struct InlineTaskComposer: View {
 
     /// The capsule's leading mark: the agent that would run the task, a check just after a start,
     /// a warning while a refused draft waits.
-    private enum LeadingMark: Hashable { case started, failed, agent(String?) }
+    private enum LeadingMark: Hashable { case starting, started, failed, agent(String?) }
 
     private var leadingMarkKind: LeadingMark {
+        if starting != nil { return .starting }
         if started != nil { return .started }
         if failure != nil { return .failed }
         return .agent(agentFamily)
@@ -306,6 +319,9 @@ struct InlineTaskComposer: View {
 
     @ViewBuilder private func leadingMarkImage(_ kind: LeadingMark) -> some View {
         switch kind {
+        case .starting:
+            ProgressView()
+                .controlSize(.small)
         case .started:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(Color.cmuxMobileSuccess)
@@ -599,8 +615,7 @@ struct InlineTaskComposer: View {
     }
 
     private func finishSending() {
-        var waits = false
-        defer { if !waits { sending = false } }
+        defer { sending = false }
         guard let catalog else {
             if case .failed(_, let message) = phase { fail(message) } else { fail("Couldn't load this Mac's agents.") }
             return
@@ -639,9 +654,15 @@ struct InlineTaskComposer: View {
         theme.haptics.impactLight()
         failure = nil
         if made.count == 1, let id = made.first?.id, creator.phases[id] == .pending {
-            // One workspace: the spinner stays until the Mac makes it, then it opens (`made`).
-            waits = true
+            // One workspace: the bar collapses at once and says "Starting on <Mac>" (shimmering)
+            // where "Started" will show; once the Mac makes it, it opens (`made`).
             awaiting = id
+            if focused { focused = false } else { expanded = false }
+            withAnimation(.cmuxMobileSmooth.unlessReduceMotion) {
+                started = nil
+                starting = where_.map { "Starting on \($0)" } ?? "Starting task"
+            }
+            startedLabel = where_.map { "Started on \($0)" } ?? "Task started"
             return
         }
         // The keyboard goes first; `onChange(of: focused)` collapses the card on the next turn, so
@@ -657,12 +678,15 @@ struct InlineTaskComposer: View {
         guard awaiting != nil, let phase, phase != .pending else { return }
         awaiting = nil
         sending = false
+        withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { starting = nil }
         switch phase {
         case .created(let realID):
-            if focused { focused = false } else { expanded = false }
+            flashStarted(startedLabel)
             if let workspace = creator.workspace(id: realID) { open(workspace) }
         case .failed(let message):
+            // Refused: the bar opens again on the draft the creator gave back, saying why.
             if creator.taskRefusal == nil { fail(message) }
+            expanded = true
         case .pending:
             break
         }
