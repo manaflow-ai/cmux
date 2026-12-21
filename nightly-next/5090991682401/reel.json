@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "build": "5090991682401",
+  "notes": "notes/5090991682401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86803,
+      "title": "Restore the Mac Dock icon choice in Appearance settings",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86803/hv-bd27a2c7f2d7-flow-after.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    }
+  ]
+}
