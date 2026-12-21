@@ -1,6 +1,6 @@
 {
   "id": "composer-overlay-accessibility-hits",
-  "title": "The Workspaces composer and compose button over the list leave its rows and Connect your Mac's steps reachable by accessibility (VoiceOver touch, isHittable); the compose button that steps aside for the open composer is out of accessibility",
+  "title": "The Workspaces composer and compose button over the list leave its rows and Connect your Mac's steps reachable by accessibility (VoiceOver touch, isHittable)",
   "source": [
     "regression:82027"
   ],

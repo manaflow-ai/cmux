@@ -52,9 +52,6 @@ struct WorkspaceComposeButton: View, Equatable {
     /// The panel opened (true) or closed (false): the list's `MenuSnapshot` keeps the model still
     /// while it is open (`WorkspaceComposeHost`), and the inline task composer beside it steps aside.
     var presented: (Bool) -> Void = { _ in }
-    /// The inline task composer is open and this button has stepped aside: out of accessibility
-    /// (`WorkspaceComposeHost`).
-    var steppedAside = false
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -62,7 +59,6 @@ struct WorkspaceComposeButton: View, Equatable {
         a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames && a.recents == b.recents
             && a.tap == b.tap && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
             && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders
-            && a.steppedAside == b.steppedAside
     }
 
     @State private var isOpen = false
@@ -251,10 +247,6 @@ struct WorkspaceComposeButton: View, Equatable {
         .accessibilityLabel(newWorkspaceTitle)
         .accessibilityHint(pillHint)
         .accessibilityIdentifier(open ? "workspaces.new.primary" : "workspaces.new")
-        // Stepped aside for the inline composer: out of accessibility here, on the pill inside the
-        // glass (hidden outside the glass, it stayed in the tree on iOS 27), never on the full-screen
-        // host, where any accessibility modifier takes the hit test for the whole list under it.
-        .accessibilityHidden(steppedAside)
     }
 
     private var pillHint: String {
@@ -1048,7 +1040,7 @@ struct WorkspaceComposeHost: View {
         ZStack {
             host.inlineComposer(composeOpen: composeOpen, expanded: $composing)
             MenuSnapshotHost(passesWhileOpen: { $0.target != $1.target }, read: { host.composeModel() }) { model, snapshot in
-                host.composeButton(model, steppedAside: composing) { open in
+                host.composeButton(model) { open in
                     snapshot.setPresented(open)
                     composeOpen = open
                 }
@@ -1056,11 +1048,10 @@ struct WorkspaceComposeHost: View {
             .opacity(composing ? 0 : 1)
             .scaleEffect(composing ? 0.6 : 1, anchor: .bottomTrailing)
             .allowsHitTesting(!composing)
-            // Hidden from accessibility inside the button (`steppedAside`), not here: the
-            // button fills the screen (its tap-outside catcher), and `.accessibilityHidden` on it, even
-            // false, made it answer every accessibility hit test over the list. VoiceOver could not touch
-            // the rows or Connect your Mac's steps under it, and their `isHittable` was false
-            // (ConnectMacStepsUITests). Touches still passed.
+            // No accessibility modifier here: this host fills the list (the button's tap-outside
+            // catcher), and `.accessibilityHidden(composing)` on it, even false, made it answer every
+            // accessibility hit test over the list. VoiceOver could not touch the rows or Connect your
+            // Mac's steps under it, and their `isHittable` was false (ConnectMacStepsUITests).
             .animation(InlineTaskComposer.morph, value: composing)
         }
     }
