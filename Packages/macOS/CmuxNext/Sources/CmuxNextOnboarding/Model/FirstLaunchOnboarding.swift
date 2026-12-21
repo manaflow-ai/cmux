@@ -185,11 +185,9 @@ public struct FirstLaunchOnboarding {
                                currentVersion: String? = nil, hasExistingInstall: Bool = false,
                                classicConfig: URL? = nil) -> Bool {
         if !returningV2(hasExistingInstall: hasExistingInstall) {
-            // Classic may have been closed with no windows. Match the configuration
-            // files the daemon offers even when there is no workspace to restore.
+            // Classic can leave cmux.json for the daemon to import even with no saved windows.
             if classicSessions.map({ Self.classicSessionExists(in: $0) }) == true ||
-                Self.hasSavedFile(classicConfig?.appending(path: "cmux.json")) ||
-                Self.hasSavedFile(classicConfig?.appending(path: "settings.json")) {
+                Self.hasSavedFile(classicConfig?.appending(path: "cmux.json")) {
                 recordClassicUpgrade()
             }
         }

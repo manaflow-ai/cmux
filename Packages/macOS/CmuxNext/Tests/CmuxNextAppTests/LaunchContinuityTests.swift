@@ -52,10 +52,17 @@ struct LaunchContinuityTests {
         }
     }
 
-    @Test(arguments: ["cmux.json", "settings.json"])
-    func settingsOnlyClassicGetsTheWelcomeOnce(file: String) throws {
+    @Test func unrelatedSettingsFileDoesNotStartClassicUpgrade() throws {
         try withProfile { defaults, folder in
-            try Data("{}".utf8).write(to: folder.appending(path: file))
+            try Data("{}".utf8).write(to: folder.appending(path: "settings.json"))
+            let fresh = launch(defaults, nil, config: folder)
+            #expect(!fresh.classicUpgrade && !fresh.showsClassicWelcome && fresh.setupModalOnboarding)
+        }
+    }
+
+    @Test func settingsOnlyClassicGetsTheWelcomeOnce() throws {
+        try withProfile { defaults, folder in
+            try Data("{}".utf8).write(to: folder.appending(path: "cmux.json"))
             let upgrade = launch(defaults, nil, config: folder)
             #expect(upgrade.showsClassicWelcome && !upgrade.immersiveOnboarding)
             let store = FirstLaunchOnboarding(defaults: defaults)
