@@ -75,6 +75,8 @@ mod journal_seal_cost;
 mod journal_vacuum_backlog;
 mod kitty_budget;
 mod kitty_reservation;
+#[cfg(unix)]
+mod last_exit_stream;
 mod layout_apply_focus;
 mod layout_race_fuzz;
 mod layout_sizes;

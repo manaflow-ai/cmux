@@ -19,6 +19,14 @@ extension DaemonService {
     public func logCommandFailure(_ label: String, error: any Error) {
         logger.error("\(CommandFailureDiagnostic(label: label, error: error).message, privacy: .public)")
     }
+
+    /// A command the daemon refused or failed: logged, and when it named a tab or workspace the
+    /// daemon already closed (Close or Restart of an SSH workspace whose last shell exited), the
+    /// mirror is behind and reads the tree again (`DaemonStore.noteGoneTarget`).
+    func commandFailed(_ label: String, error: any Error) {
+        logCommandFailure(label, error: error)
+        store.noteGoneTarget(error)
+    }
 }
 
 /// App-log context only: this text never chooses a notice or a command outcome.

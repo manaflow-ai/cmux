@@ -64,6 +64,9 @@ public struct WorkspaceClose {
                 _ = try await connection.closeWorkspace(key, ifEmpty: ifEmpty)
             }
         } catch where isAlreadyClosed(error) {
+            // Gone already: when this mirror still lists it (it missed the close, as an SSH
+            // machine's last-shell exit did), the tree is read again so the row goes.
+            if let daemon { await daemon.store.noteGoneTarget(error) }
             return
         } catch DaemonError.timedOut(_) where daemon != nil {
             if let daemon { try await unanswered([key], on: daemon, connection: connection) }
