@@ -111,7 +111,9 @@ enum BlockScanner {
             while offset < count {
                 let end = lineEnd(buffer, from: offset)
                 if emitted < foldLines {
-                    blocks.append(Block(item: itemIndex, kind: lineKind, start: Int32(offset), end: Int32(end)))
+                    // The first line is marked: a layout snapshot rebases every line's `start` to 0.
+                    blocks.append(Block(item: itemIndex, kind: lineKind, flags: emitted == 0 ? .firstInGroup : [],
+                                        start: Int32(offset), end: Int32(end)))
                     emitted += 1
                 } else {
                     folded += 1

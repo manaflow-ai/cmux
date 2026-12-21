@@ -202,8 +202,11 @@ struct AgentPaneMetalAgentTurnsTests {
         _ = wrapped.toggle("u1-details")
         document.setItems(wrapped.items)
         let details = try #require(document.items.firstIndex { $0.id == "u1-details" })
-        let line = try #require(document.blocks.indices.first { Int(document.blocks[$0].item) == details && document.blocks[$0].kind == .toolLine })
-        #expect(document.laidBlock(line).block.rects.first.map { $0.corners & 3 == 3 } == true)
+        // One card: the top edge on the first line only (verify 53d0b62 details: every line drew its own top edge).
+        let lines = document.blocks.indices.filter { Int(document.blocks[$0].item) == details && document.blocks[$0].kind == .toolLine }
+        #expect(lines.count > 2)
+        let tops = lines.map { document.laidBlock($0).block.rects.first.map { $0.corners & 3 == 3 } ?? false }
+        #expect(tops == [true] + Array(repeating: false, count: lines.count - 1))
         let card = try #require(wrapped.items.first { $0.id == "failure-3" })
         #expect(MacAgentPaneMarks.plainTitle(card.title).split(separator: Character(MacAgentPaneMarks.field),
                                                                 omittingEmptySubsequences: false).dropFirst(4).first ?? "" == "")
