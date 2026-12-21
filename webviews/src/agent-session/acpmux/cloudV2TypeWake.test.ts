@@ -45,6 +45,17 @@ test("each chat has its own window", () => {
   expect(asks).toEqual(["s1", "s2"]);
 });
 
+test("showing a chat asks once and shares the typing cooldown", () => {
+  const { asks, clock, wake } = fixture();
+  wake.shown("s1");
+  wake.shown("s1");
+  wake.typed("hello", "s1");
+  expect(asks).toEqual(["s1"]);
+  clock.at += CLOUD_V2_TYPE_WAKE_EVERY_MS;
+  wake.shown("s1");
+  expect(asks).toEqual(["s1", "s1"]);
+});
+
 test("an ask that fails, throws or cannot be made is silent and does not ask on every key", async () => {
   const rejected = fixture(() => Promise.reject(new Error("no route")));
   rejected.wake.typed("a", "s1");

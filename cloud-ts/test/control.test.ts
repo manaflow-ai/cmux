@@ -1,8 +1,27 @@
 import { expect, test } from "bun:test";
 import { compact } from "../server/control/src/db.ts";
+import type { MachineDriver } from "../server/control/src/drivers/types.ts";
 import { start } from "../server/control/src/main.ts";
 import { controlSuite } from "./control-suite.ts";
 import { removeDir, tempDir } from "./tmp.ts";
+
+function workloadTestDriver(onPause: () => void): MachineDriver {
+  return {
+    name: "workload-test",
+    capabilities: { pause: true, snapshot: true, resize: false, exec: false },
+    async create() {
+      return { providerId: "workload-test-provider" };
+    },
+    async pause() {
+      onPause();
+    },
+    async resume() {},
+    async snapshot() {
+      return { snapshotId: "workload-test-snapshot" };
+    },
+    async destroy() {},
+  };
+}
 
 // The shared suite on the Bun runtime. The edge runtime runs the same suite from
 // server/edge/test/edge.test.ts.
@@ -28,6 +47,76 @@ test("compact keeps the last seq of each merged run", () => {
   ]);
   expect(out.map((e) => e.seq)).toEqual([1, 3, 5]);
   expect(out[2]!.ev).toEqual({ t: "tool", id: "x", title: "Read", status: "done" });
+});
+
+test("an idle workload result from a replaced link cannot pause the machine", async () => {
+  const dataDir = tempDir("test-workload-link");
+  let pauses = 0;
+  const app = await start({
+    port: 0,
+    dataDir,
+    pool: {},
+    warmAgents: "",
+    idlePauseMs: 1_000,
+    development: false,
+    driver: () => workloadTestDriver(() => pauses++),
+    env: { ...process.env, CLOUD_TS_WARM: "", CLOUD_TS_LINK_PING_MS: "0" },
+  });
+  try {
+    const c = app.control;
+    const m = await c.createMachine({ size: "sm" });
+    const sentA: { op: string; reqId?: string }[] = [];
+    const linkA = c.onMachineOpen(m.id, (msg) => sentA.push(msg as { op: string; reqId?: string }));
+    c.onMachineMessage(m.id, linkA, { op: "hello", machineId: m.id, version: 1, warm: {}, workload: true });
+    c.machines.get(m.id)!.lastActiveAt = Date.now() - 10_000;
+    (c as unknown as { o: { workloadProbeMs?: number } }).o.workloadProbeMs = 20;
+
+    const sweep = (c as unknown as { pauseIdle: () => Promise<void> }).pauseIdle();
+    const request = sentA.find((msg) => msg.op === "workload")!;
+    expect(request.reqId).toBeDefined();
+
+    const linkB = c.onMachineOpen(m.id, () => {});
+    c.onMachineMessage(m.id, linkB, { op: "hello", machineId: m.id, version: 1, warm: {}, workload: true });
+    c.onMachineMessage(m.id, linkA, { op: "workload.result", reqId: request.reqId!, busy: false });
+
+    await sweep;
+    expect(pauses).toBe(0);
+    expect(c.getMachine(m.id)?.state).toBe("ready");
+  } finally {
+    app.stop();
+    removeDir(dataDir);
+  }
+});
+
+test("an idle workload probe send failure never pauses the machine", async () => {
+  const dataDir = tempDir("test-workload-send-failure");
+  let pauses = 0;
+  const app = await start({
+    port: 0,
+    dataDir,
+    pool: {},
+    warmAgents: "",
+    idlePauseMs: 1_000,
+    development: false,
+    driver: () => workloadTestDriver(() => pauses++),
+    env: { ...process.env, CLOUD_TS_WARM: "", CLOUD_TS_LINK_PING_MS: "0" },
+  });
+  try {
+    const c = app.control;
+    const m = await c.createMachine({ size: "sm" });
+    const link = c.onMachineOpen(m.id, (msg) => {
+      if (msg.op === "workload") throw new Error("link closed");
+    });
+    c.onMachineMessage(m.id, link, { op: "hello", machineId: m.id, version: 1, warm: {}, workload: true });
+    c.machines.get(m.id)!.lastActiveAt = Date.now() - 10_000;
+
+    await (c as unknown as { pauseIdle: () => Promise<void> }).pauseIdle();
+    expect(pauses).toBe(0);
+    expect(c.getMachine(m.id)?.state).toBe("ready");
+  } finally {
+    app.stop();
+    removeDir(dataDir);
+  }
 });
 
 test("a redialed machine is told the last session message taken, and one sent again is dropped", async () => {

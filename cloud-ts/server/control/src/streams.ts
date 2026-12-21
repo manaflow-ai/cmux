@@ -182,9 +182,21 @@ export class StreamHub {
     };
   }
 
+  /** Whether `machineId` currently has any open stream channel (e.g. a browser/port tunnel). */
+  hasStreams(machineId: string): boolean {
+    if ((this.byMachine.get(machineId)?.size ?? 0) > 0) return true;
+    if (!this.durable) return false;
+    this.table();
+    for (const r of this.ctx.sql.all<StoredPeer>("SELECT machine_id, mchan, client_id, cchan FROM stream_peers WHERE ns = ? AND machine_id = ?", this.ns, machineId)) {
+      if (this.revive(r)) return true;
+    }
+    return false;
+  }
+
   onMachineBin(machineId: string, payload: Uint8Array) {
     const peer = this.machinePeer(machineId, getChan(payload));
     if (!peer) return;
+    touch(this.ctx, machineId);
     if (peer.kind === "client") {
       setChan(payload, peer.cchan);
       peer.client.sendBin?.(this.ns, payload);
