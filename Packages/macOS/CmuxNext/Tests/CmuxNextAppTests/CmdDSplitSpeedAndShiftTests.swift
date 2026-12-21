@@ -73,7 +73,7 @@ struct CmdDSplitSpeedAndShiftTests {
         root.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
         let window = NSWindow(contentRect: root.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = root
-        root.driver.attach(to: window)
+        root.driver.attach(to: root)
         root.layoutSubtreeIfNeeded()
         root.syncWithModel()
         while root.advanceFrame(PaneMotionBench.frameBudget) {}
