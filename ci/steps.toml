@@ -3565,6 +3565,8 @@ PANIC_RATCHET_NAME_MERGES="$since" python3 .github/scripts/cmux-tui-clippy-chang
 # A red names the next step: memory_bisect.py --good BASE --bad HEAD finds the commit in a range.
 [step.memory-per-item]
 job = "linux"
+# Reads HEAD^1 (memory-gate-linux.sh base=$(git rev-parse HEAD^1)); verdict depends on base commit, never reuse across parents.
+reuse = false
 alone = true
 timeout = 3000
 title = "memory per hibernated item (acpmux + cmux-tui A/B)"
@@ -3606,6 +3608,8 @@ exit "$rc"
 # machine-protocol 26 s, hooks 28 s, server-core 12 s, cmux-sdk 49 s; nothing on a pull request that touches none.
 [step.cmux-next-daemon-crates]
 job = "linux"
+# reads_diff = false: pure-tree cargo tests of the small daemon crates plus test_ci_daemon_pr_crate_steps.py; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 360
 title = "cmux_next_ daemon tests of the small members"
@@ -3653,6 +3657,7 @@ inputs = [
   "cmux-tui/crates/cmux-server-core/src/pg/*",
   "cmux-tui/crates/cmux-server-core/src/units/*",
   "cmux-tui/crates/cmux-server-core/tests/*",
+  "cmux-tui/crates/cmux-server-core/tests/it/*",
   "cmux-tui/crates/cmux-server-core/tests/fixtures/*",
   "cmux-tui/crates/cmux-server-core/tests/fixtures/manifest/*",
   "cmux-tui/crates/cmux-tui-hooks/*",
@@ -4764,6 +4769,8 @@ bash scripts/ci/app-store-shelf-check.sh
 # #73009).
 [step.rust-notices]
 job = "linux"
+# reads_diff = false: pure-tree third-party notice generation (--tui-source tree) and cmux-rd license gate; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 # cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace,
 # and cmux-rd-host's own lock for its license gate (seconds once its crates are fetched).
@@ -5088,6 +5095,8 @@ python3 -I scripts/cmux-next/check-connection-notices.py --root "$PWD"
 
 [step.ios-kit-macos]
 job = "ios"
+# reads_diff = false: pure-tree CmuxMobileLinkFFI + CmuxMobileKit macOS swift test (ios_app_package_paths.py --check closes inputs; git diff --exit-code checks dirty working tree only).
+reads_diff = false
 # The kit's macOS swift test, which ios-kit ran before its simulator leg: pr-pipeline.yml's `ios macos` job runs it
 # (`--only ios-kit-macos`) beside the `ios` job, which runs every other ios step, so neither leg waits on the other.
 # ios-kit reads this job's verdict (scripts/ci/ios_macos_leg.py): a red macOS leg still skips the simulator and turns
