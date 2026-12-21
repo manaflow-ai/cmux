@@ -475,6 +475,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "needs-you-v1",
             "appearance-v1",
             "daemon-deflate-stream-v1",
+            "zstd-stream-v2",
             "browser-stream-v1",
             "browser-video-track-v1",
             "browser-preview-v1",
