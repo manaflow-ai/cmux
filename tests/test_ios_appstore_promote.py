@@ -252,6 +252,7 @@ class PromotionTests(unittest.TestCase):
         self.assertIn("workflow_dispatch", job["if"])
         self.assertIn("cmux-next-ios-appstore-$UPLOAD_RUN", text)
         self.assertIn("--operation \"$OPERATION\"", text)
+        self.assertIn("asc auth status --validate", text)
         self.assertNotIn("--admin", text)
         self.assertNotIn("release_when_approved", text)
         self.assertNotIn("asc_submit_review.sh", text)

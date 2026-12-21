@@ -125,6 +125,15 @@ jobs:
           } >> "$GITHUB_ENV"
           unset ASC_API_KEY_P8_BASE64
 
+      - name: Validate shared App Store Connect authentication
+        run: |
+          set -euo pipefail
+          asc auth status --validate --output json | python3 -I -c '
+          import json, sys
+          status = json.load(sys.stdin)
+          if not status.get("environmentCredentialsComplete") or status.get("credentials"):
+              raise SystemExit("Expected only the release environment App Store Connect credential")'
+
       - name: Verify, preview, submit, or release the exact build
         env:
           GH_TOKEN: ${{ github.token }}
