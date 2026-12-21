@@ -395,7 +395,7 @@ struct ChatComposer: View {
                 } else {
                     // The context meter is in Session Info (Aziz, 2026-12-17): the row is what a
                     // message goes with, and the controls that send it.
-                    if hasPicker, !pillOwnRow { pickers }
+                    if hasPicker, !pillOwnRow { pickers.padding(.leading, ComposerChip.plusGap) }
                     Spacer(minLength: 0)
                 }
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
@@ -952,8 +952,14 @@ enum ChatComposerMetrics {
 struct ComposerChip: ViewModifier {
     let lineLimit: Int
 
-    /// Space between the model and the effort picker: wide enough that the two read as two.
-    static let spacing: CGFloat = 14
+    /// Space between the model and the effort picker's targets: with each chip's 4 pt padding the
+    /// words sit 16 pt apart, as + sits from the model (`plusGap`). Aziz, 2026-12-21: the margins
+    /// around the model and effort labels felt off; they were 26 and 29 pt, against 7 pt between
+    /// each icon and its word, so the labels floated in holes.
+    static let spacing: CGFloat = 8
+    /// The row's spacing after + pulled in by this much for the pickers: + draws an 22 pt glyph in
+    /// a 44 pt target, so its 11 pt of empty target plus the row's 8 pt left the model 26 pt away.
+    static let plusGap: CGFloat = -7
 
     func body(content: Content) -> some View {
         content

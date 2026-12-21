@@ -40,6 +40,18 @@ import Testing
         #expect(glyph.target > ChatComposerMetrics.target)
     }
 
+    /// Aziz, 2026-12-21: the margins around the model and effort labels felt off (26 pt from + to
+    /// the model, 29 pt from the model to the effort, against 7 pt between each icon and its word).
+    /// The words now sit an even 16 pt from + and from each other.
+    @Test func pickerLabelsSitEvenlyAfterPlus() {
+        let glyph = ComposerGlyphs(scale: 1)
+        let chipPadding: CGFloat = 4
+        let plusToModel = (glyph.target - ChatComposerMetrics.plusSize) / 2 + 8 + ComposerChip.plusGap + chipPadding
+        let modelToEffort = chipPadding + ComposerChip.spacing + chipPadding
+        #expect(same(plusToModel, 16), "+ to the model: \(plusToModel)")
+        #expect(same(modelToEffort, 16), "the model to the effort: \(modelToEffort)")
+    }
+
     /// Equal to a hundredth of a point: the simulator run reported "23.0 == 23.0" failing on exact
     /// CGFloat equality.
     private func same(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
