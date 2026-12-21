@@ -4,6 +4,7 @@ package import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire
+import CmuxNextWakeups
 import QuartzCore
 
 /// An any-content pane: the helper's Core Animation context shown through a `CALayerHost` in cmux's own layer tree (it
@@ -12,7 +13,6 @@ import QuartzCore
 /// first. Over the picture, ``RemoteLayerStatusView`` shows the pane's states (empty, starting, not responding,
 /// ended or crashed).
 public final class RemoteLayerPaneView: NSView {
-    public var workspaceHidden: (NSView) -> Bool = { _ in false }
     weak var session: RemoteLayerPaneSession?
     /// The shown context, 0 while none.
     public private(set) var contextID: UInt32 = 0
@@ -296,7 +296,10 @@ public final class RemoteLayerPaneView: NSView {
         super.viewDidMoveToWindow()
         if followedWindow !== window {
             followedWindow?.unfollowKeyFamily(self)
+            if let followedWindow { FrameScheduler.unfollowSight(of: followedWindow, owner: self) }
             window?.followKeyFamily(self)
+            // Hiding the app, minimizing and covering the window all change its occlusion: the app's one observer.
+            if let window { FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.session?.reportVisibility() } }
             followedWindow = window
         }
         session?.reportVisibility()
@@ -396,4 +399,9 @@ extension RemoteLayerPaneView: PanePointerFollowing {
     public func panePointerEntered(with event: NSEvent) { pointerEntered(event) }
     public func panePointerMoved(with event: NSEvent) { mouseMoved(with: event) }
     public func panePointerExited(with event: NSEvent) { mouseExited(with: event) }
+}
+
+extension RemoteLayerPaneView: ParkingObserver {
+    /// A workspace above parked or came back without hiding: the helper hears the pane's visibility.
+    public func parkingDidChange() { session?.reportVisibility() }
 }

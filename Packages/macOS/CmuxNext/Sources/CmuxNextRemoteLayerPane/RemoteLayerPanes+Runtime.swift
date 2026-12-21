@@ -1,13 +1,14 @@
 import AppKit
+public import CmuxNextCompat
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
 import Foundation
 
 extension RemoteLayerPanes {
     /// Called after the control socket and daemon handover are installed.
-    public func controlReady() {
+    public func controlReady(presence: AppPresence) {
         guard !lifecycle.started else { return }
-        lifecycle.start(self)
+        lifecycle.start(self, presence: presence)
         // task-owner: one scan of the person's list at launch, cancelled logically by shutdown.
         Task { [weak self] in
             guard let self else { return }

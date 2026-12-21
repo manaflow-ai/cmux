@@ -3,55 +3,43 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxRemoteLayerWire
 
-/// One set of observers for the whole app. Sleep, a sleeping display and a
-/// switched-out login session can overlap. Only the final wake resumes work.
+/// The app's presence (``AppPresence``, one set of observers for the whole app) told to every helper. Sleep, a
+/// sleeping display and a switched-out login session can overlap: only the final wake resumes work. Whether a pane
+/// shows rides its window's occlusion (``RemoteLayerPaneView``), which hiding the app and minimizing change too.
 @MainActor
 final class RemoteLayerLifecycle {
-    private var observers: [MainActorObservation] = []
+    private var presence: AppPresence?
     private weak var panes: RemoteLayerPanes?
-    private var away = Set<Notification.Name>()
+    private var away = false
     private var active = false
     private var appearance: RemoteLayerMessage.Appearance?
     var started: Bool { panes != nil }
 
-    func start(_ panes: RemoteLayerPanes, app: NotificationCenter = .default,
-               workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+    func start(_ panes: RemoteLayerPanes, presence: AppPresence) {
         self.panes = panes
+        self.presence = presence
         active = NSApp?.isActive == true
+        away = presence.isAway
         updateAppearance()
-        for (name, value) in [(NSApplication.didBecomeActiveNotification, true),
-                              (NSApplication.didResignActiveNotification, false)] {
-            observers.append(MainActorObservation(name, center: app) { [weak self] in
-                guard let self, self.active != value else { return }
-                self.active = value
+        presence.subscribe(self) { [weak self, weak presence] event in
+            guard let self, let presence else { return }
+            switch event {
+            case .activated, .deactivated:
+                let value = event == .activated
+                guard active != value else { return }
+                active = value
                 self.panes?.notifyHelpers(.init(event: value ? .cmuxActive : .cmuxInactive))
-            })
-        }
-        for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification,
-                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
-                     NSWindow.didChangeOcclusionStateNotification] {
-            observers.append(MainActorObservation(name, center: app) { [weak panes] in
-                guard let panes else { return }
-                for session in panes.sessions.values { session.reportVisibility() }
-            })
-        }
-        for (leave, resume) in [(NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
-                                (NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification),
-                                (NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification)] {
-            observers.append(MainActorObservation(leave, center: workspace) { [weak self] in
-                guard let self, self.away.insert(leave).inserted, self.away.count == 1 else { return }
-                self.panes?.notifyHelpers(.init(event: .idle))
-            })
-            observers.append(MainActorObservation(resume, center: workspace) { [weak self] in
-                guard let self, self.away.remove(leave) != nil, self.away.isEmpty else { return }
-                self.panes?.notifyHelpers(.init(event: .resumed))
-            })
+            case .away, .back:
+                guard away != presence.isAway else { return }
+                away = presence.isAway
+                self.panes?.notifyHelpers(.init(event: away ? .idle : .resumed))
+            }
         }
     }
 
     func configure(_ runtime: RemoteLayerHelperRuntime) {
         runtime.active = active
-        runtime.idle = !away.isEmpty
+        runtime.idle = away
         runtime.initialAppearance = appearance
     }
 
@@ -78,7 +66,7 @@ extension RemoteLayerPaneSession {
         let reason: RemoteLayerMessage.SurfaceStateReason?
         if NSApp?.isHidden == true { reason = .appHidden }
         else if view.window?.isMiniaturized == true { reason = .windowMinimized }
-        else if view.window == nil || view.workspaceHidden(view) { reason = .workspaceSwitched }
+        else if view.window == nil || view.isParkedOrHasParkedAncestor { reason = .workspaceSwitched }
         else if view.isHiddenOrHasHiddenAncestor { reason = .tabSwitched }
         else if view.window?.occlusionState.contains(.visible) != true { reason = .occluded }
         else { reason = nil }

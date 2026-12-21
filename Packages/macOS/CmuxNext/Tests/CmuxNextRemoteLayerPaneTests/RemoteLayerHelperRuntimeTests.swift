@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextRemoteLayerPane
+import CmuxNextDesign
 import CmuxRemoteLayerWire
 import Testing
 
@@ -121,17 +122,21 @@ extension RemoteLayerHelperRuntimeTests {
         helper.send(.ready(.init(pid: 0, name: "Watch")))
         try await Stand.until { session.readySeen }
         let id = try #require(session.surfaceID)
+        // A parked workspace above the pane (WorkspaceContentView in the app) reads as a workspace switch.
+        let parking = ParkedWorkspace(frame: session.view.frame)
+        session.view.superview?.addSubview(parking)
+        parking.addSubview(session.view)
         session.setSurfaceState(.visible)
         session.view.isHidden = true
         session.reportVisibility()
         #expect(session.visibility?.reason == .tabSwitched)
-        session.view.workspaceHidden = { _ in true }
+        parking.isParkedOffScreen = true
         session.sendState(.focus(.init(focused: false)))
         #expect(session.visibility?.reason == .workspaceSwitched && session.surfaceHidden)
         session.view.setFrameSize(NSSize(width: 520, height: 300))
         session.sendGeometry(.init(width: 520, height: 300, screenX: 0, screenY: 0, scale: 1), sizeChanged: true, fenceSource: nil)
         session.view.setFrameSize(NSSize(width: 600, height: 320))
-        session.view.workspaceHidden = { _ in false }
+        parking.isParkedOffScreen = false
         session.view.isHidden = false
         session.setSurfaceState(.focused)
         func widths() -> [Double] {
@@ -153,4 +158,9 @@ extension RemoteLayerHelperRuntimeTests {
         #expect(reason == RemoteLayerStrings.legacyOneSurface)
         #expect(!reason.contains("legacyHelperSupportsOneSurface"))
     }
+}
+
+/// A workspace that parks without hiding (``ParkingContainer``).
+final class ParkedWorkspace: NSView, ParkingContainer {
+    var isParkedOffScreen = false
 }

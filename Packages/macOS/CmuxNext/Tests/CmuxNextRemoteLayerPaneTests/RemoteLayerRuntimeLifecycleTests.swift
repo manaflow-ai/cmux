@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextRemoteLayerPane
 import CmuxNextWakeupsTestSupport
+import CmuxNextCompat
 import CmuxRemoteLayerWire
 import Testing
 
@@ -54,7 +55,7 @@ struct RemoteLayerRuntimeLifecycleTests {
         let panes = RemoteLayerPanes()
         let app = NotificationCenter()
         let workspace = NotificationCenter()
-        panes.lifecycle.start(panes, app: app, workspace: workspace)
+        panes.lifecycle.start(panes, presence: AppPresence(app: app, workspace: workspace))
         app.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         let launcher = Stand.StandInLauncher()

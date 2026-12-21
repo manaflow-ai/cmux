@@ -21,7 +21,7 @@ final class FeedService {
     private let auth: CloudAuth
     /// Whether the app is active (`AppServices.appActiveSource`), for the owner's presence; never the global `NSApp`.
     private let appActive: @MainActor () -> Bool
-    private var observers: [MainActorObservation] = []
+    private var presence: AppPresence?
     private var tasks: [Task<Void, Never>] = []
     private let approvalHolds: CloudApprovalHolds?
 
@@ -31,13 +31,13 @@ final class FeedService {
         auth.configuration.ownerAPIBaseURL(environment: environment)
     }
 
-    init(auth: CloudAuth, local: DaemonService?, approvalHolds: CloudApprovalHolds? = nil, appActive: @escaping @MainActor () -> Bool) {
+    init(auth: CloudAuth, local: DaemonService?, approvalHolds: CloudApprovalHolds? = nil, presence: AppPresence? = nil, appActive: @escaping @MainActor () -> Bool) {
         (self.auth, self.approvalHolds, self.appActive) = (auth, approvalHolds, appActive)
         apiBaseURL = Self.apiBaseURL(auth: auth)
         daemon = FeedDaemonClient(connection: { [weak local] in local?.connection })
         guard let local else { return }
         follow(local)
-        observePresence()
+        if let presence { observe(presence) }
     }
 
     /// Hands the local daemon's `feed-view-changed` events to the client, and a new connection that
@@ -66,26 +66,13 @@ final class FeedService {
 
     /// Presence for the owner's push rule: active while the app is active and
     /// the screen is awake and unlocked; events only, no heartbeat.
-    private func observePresence() {
-        let app = NotificationCenter.default
-        let workspace = NSWorkspace.shared.notificationCenter
-        let update: @MainActor (Bool?) -> Void = { [weak self] forced in
+    private func observe(_ presence: AppPresence) {
+        self.presence = presence
+        presence.subscribe(self) { [weak self] event in
             guard let self else { return }
-            daemon.setPresence(active: forced ?? self.appActive())
+            let forced: Bool? = switch event { case .activated: true; case .deactivated, .away: false; case .back: nil }
+            daemon.setPresence(active: forced ?? appActive())
         }
-        func on(_ center: NotificationCenter, _ name: Notification.Name, _ forced: Bool?) -> MainActorObservation {
-            MainActorObservation(name, center: center) { update(forced) }
-        }
-        observers = [
-            on(app, NSApplication.didBecomeActiveNotification, true),
-            on(app, NSApplication.didResignActiveNotification, false),
-            on(workspace, NSWorkspace.screensDidSleepNotification, false),
-            on(workspace, NSWorkspace.sessionDidResignActiveNotification, false),
-            on(workspace, NSWorkspace.willSleepNotification, false),
-            on(workspace, NSWorkspace.didWakeNotification, nil),
-            on(workspace, NSWorkspace.screensDidWakeNotification, nil),
-            on(workspace, NSWorkspace.sessionDidBecomeActiveNotification, nil),
-        ]
     }
 
     /// The closed Cloud holds the owner already has (a launch, a reconnect).
@@ -131,7 +118,7 @@ final class FeedService {
     func stop() {
         tasks.forEach { $0.cancel() }
         tasks = []
-        observers = []
+        presence?.unsubscribe(self)
     }
 
     /// One call to the API Worker as the signed-in user (`v1/ops` or `v1/read`), in its personal team or
