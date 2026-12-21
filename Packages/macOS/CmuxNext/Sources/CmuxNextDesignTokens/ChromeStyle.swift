@@ -9,7 +9,7 @@ public import CoreGraphics
 /// - `flat`: No card, one color, edge to edge; a line only between panes; a hairline on the sidebar's edge.
 /// - `shell`: Quiet recessed outer shell wrapping every side of rounded content cards, with floating pill tabs.
 /// - `connected-tab-sheet`: Quiet recessed outer shell where the active tab connects down into the rounded content card with concave fillets.
-/// - `classic`: One rounded main pane with split dividers and a sidebar line on a shared background.
+/// - `classic`: Edge to edge with dividers; the sidebar and each pane's tab bar sit one quiet tone darker, and the selected tab opens into its pane.
 public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     case flat
     case shell
@@ -32,7 +32,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: false
         case .shell: true
         case .connectedTabSheet: true
-        case .classic: true
+        case .classic: false
         }
     }
 
@@ -93,6 +93,16 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .shell: false
         case .connectedTabSheet: false
         case .classic: false
+        }
+    }
+
+    /// The sidebar and each tab strip take one quiet tone darker than the content, with a hairline under the strip and the selected tab in the content's colour (`ChromeStripTone`).
+    public var stripTone: Bool {
+        switch self {
+        case .flat: false
+        case .shell: false
+        case .connectedTabSheet: false
+        case .classic: true
         }
     }
 

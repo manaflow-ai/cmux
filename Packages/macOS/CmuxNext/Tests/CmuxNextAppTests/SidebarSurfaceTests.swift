@@ -195,17 +195,22 @@ extension MainPaneGutterSuites {
         }
 
         /// Every window style draws the sidebar on one surface (`flat` and `classic` with a hairline on its edge;
-        /// `shell` and `connected-tab-sheet` without a straight sidebar line).
+        /// `shell` and `connected-tab-sheet` without a straight sidebar line). Classic's surface is its chrome tone,
+        /// one quiet step darker than the window (`ChromeStripTone`); every other style's is the window's own.
         @Test(arguments: ChromeStyle.allCases)
-        func everyWindowStyleDrawsTheSidebarOnTheWindowsColor(style: ChromeStyle) async {
+        func everyWindowStyleDrawsTheSidebarOnItsSurface(style: ChromeStyle) async {
             let saved = DesignSettingsHeld.Snapshot.take()
             defer { load(.object([:])); MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             load(appearance(["chromeStyle": .string(style.rawValue)]))
             let (window, root) = openRoot()
             defer { window.close() }
-            let surface = root.themeTokens.surfaceBackground.withAlpha(1)
+            let window_ = root.themeTokens.surfaceBackground.withAlpha(1)
+            let surface = style.stripTone ? ChromeStripTone.color(tokens: root.themeTokens) : window_
             await settle(root) { same(sidebarBackground(root), surface) }
-            #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), the window \(surface)")
+            #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), want \(surface)")
+            if style.stripTone {
+                #expect(surface.oklch.lightness < window_.oklch.lightness, "\(style): the sidebar tone is not darker than the window")
+            }
             if style == .flat || style == .classic {
                 #expect(Metrics.sidebarBorderWidth > 0, "\(style): the sidebar shows no edge line")
                 #expect(Metrics.sidebarBorderWidth <= 1, "\(style): the sidebar line is \(Metrics.sidebarBorderWidth) pt, not a hairline")

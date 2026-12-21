@@ -209,6 +209,8 @@ extension Metrics {
     public static var tabRowDividerStrength: CGFloat {
         // A look's `appearance.metrics.headerDivider` (Claude's hairline under its header) sets it outright.
         if let look = DesignSettings.shared.overrides[.headerDivider] { return look }
+        // Classic's tab bar is its own strip: a full hairline parts it from the content (`ChromeStyle.stripTone`).
+        if DesignSettings.shared.chromeStyle.stripTone { return 1 }
         guard ChromeTunables.tabRowDivider.value else { return 0 }
         return min(1, max(0, 1 - titleAreaShadeScale))
     }
