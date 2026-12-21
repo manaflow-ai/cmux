@@ -333,7 +333,8 @@ final class WindowManager {
                 let route = showSetup ? nil : services.onboarding.firstRunRoute(isFirstRun: isFirstRun)
                 // If the first-window callback missed the Classic welcome, show it
                 // before migration. The first progress update can take several seconds.
-                if showSetup, services.environment.showsClassicWelcome, !presentedClassicWelcome {
+                let canPresentWelcome = services.environment.relaunchBehind == nil
+                if showSetup, services.environment.showsClassicWelcome, canPresentWelcome, !presentedClassicWelcome {
                     services.onboarding.showSetupModal(upgradingClassic: true)
                     if services.onboarding.setupModalController?.isPresented == true {
                         presentedClassicWelcome = true
@@ -348,7 +349,7 @@ final class WindowManager {
                         // window is being ordered in. If that callback was missed,
                         // present it once after restore, without replaying a welcome
                         // the person already dismissed during this launch.
-                        if !presentedClassicWelcome {
+                        if canPresentWelcome, !presentedClassicWelcome {
                             services.onboarding.showSetupModal(upgradingClassic: true)
                             if services.onboarding.setupModalController?.isPresented == true {
                                 presentedClassicWelcome = true
@@ -503,8 +504,8 @@ final class WindowManager {
     private func presentClassicWelcomeIfNeeded(in controller: WindowController) {
         guard services.environment.showsClassicWelcome, !presentedClassicWelcome, ordersWindowsIn,
               !isIncognito(window: controller.state.id), let window = controller.window else { return }
-        presentedClassicWelcome = true
         services.onboarding.showSetupModal(in: window, upgradingClassic: true)
+        presentedClassicWelcome = services.onboarding.setupModalController?.isPresented == true
     }
 
     /// Prepare the first workspace off screen. The dedicated tour restores it on exit.
