@@ -72,6 +72,12 @@ export CARGO_TARGET_DIR="$out_root/cargo"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 
+if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
+
 # Each target's SDK comes from the selected Xcode, never an inherited SDKROOT or a Command Line
 # Tools xcode-select (its macOS SDK breaks any iOS dylib link: "building for 'iOS', but linking in
 # dylib ... MacOSX27.2.sdk"). Same rule as cmux-next-ios/rust/scripts/build-xcframework.sh.

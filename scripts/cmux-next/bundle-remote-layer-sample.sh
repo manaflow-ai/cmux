@@ -41,6 +41,7 @@ identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
 xcrun_bin="${CMUX_XCRUN:-/usr/bin/xcrun}"
 codesign_bin="${CMUX_CODESIGN:-/usr/bin/codesign}"
+strip_rpaths_tool="${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/strip-toolchain-rpaths.sh}"
 
 input_key="$(
   {
@@ -49,7 +50,7 @@ input_key="$(
       "$xcrun_bin" swift --version 2>&1 || true
     (
       cd "$package"
-      find . -type f -not -path './.build/*' -not -path './.swiftpm/*' -not -path './Tests/*' | LC_ALL=C sort |
+      find . -type f -not -path './.build/*' -not -path './.swiftpm/*' -not -path './Tests/*' -not -name '*.md' | LC_ALL=C sort |
       while IFS= read -r rel; do
         printf '%s %s\n' "$rel" "$(sha256_stdin < "$rel")"
       done
@@ -62,7 +63,7 @@ if [[ -x "$dest/cmux-remote-layer-sample" && -f "$stamp" && -f "$key_file" \
   exit 0
 fi
 
-rm -f "$key_file"
+rm -f "$key_file" "$stamp"
 # Xcode's build settings would steer SwiftPM (SDKROOT, the arch lists, CC): build in a clean environment.
 log="$scratch.log"
 mkdir -p "$scratch"
@@ -78,6 +79,13 @@ built="$scratch/$arch-apple-macosx/$swift_config/cmux-remote-layer-sample"
 rm -rf "$dest"
 mkdir -p "$dest"
 cp "$built" "$dest/cmux-remote-layer-sample"
+# SwiftPM release/debug builds can record the build host MetalToolchain / Xcode toolchain LC_RPATH
+# (e.g. .../MetalToolchain/mounts/<UUID>/Metal.xctoolchain/usr/lib/swift-6.2/macosx), which fails
+# scripts/verify-bundle-load-commands.sh during Nightly/RC/Release signed-app verification.
+if [[ -x "$strip_rpaths_tool" && ( -n "${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-}" || "$(uname -s)" == Darwin ) ]]; then
+  "$strip_rpaths_tool" "$dest/cmux-remote-layer-sample" ||
+    skip "could not strip toolchain rpaths from the sample helper"
+fi
 "$codesign_bin" --force --sign "$identity" --identifier cmux-remote-layer-sample --timestamp=none "$dest/cmux-remote-layer-sample" ||
   skip "could not sign the sample helper"
 mkdir -p "$(dirname "$stamp")"

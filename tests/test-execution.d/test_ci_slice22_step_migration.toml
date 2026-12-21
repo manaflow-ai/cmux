@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice22_step_migration.py"
+lane = "manual"
+reason = "YAML-Exodus Slice 22 verification test for swift-linux-targets PATH fix and swift-terminal-packages-linux, release-rails-unit, cloud-vm-guest-install-unit, and runnable-link-unit step migrations; run via cmux-ci test and local validation."

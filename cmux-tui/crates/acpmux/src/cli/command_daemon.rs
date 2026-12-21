@@ -49,6 +49,12 @@ pub struct DaemonRunArgs {
     /// then exits 1, never 75, so the unit keeps retrying.
     #[arg(long)]
     pub take_over: bool,
+    /// Cloud v3 guest VM mode: bind a Linux `AF_VSOCK` listener alongside the Unix socket.
+    #[arg(long)]
+    pub cloud_v3_guest: bool,
+    /// Bind a Linux `AF_VSOCK` guest listener on this port (or set `ACPMUX_VSOCK_PORT`).
+    #[arg(long, value_name = "PORT")]
+    pub vsock_port: Option<u32>,
     /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
     #[arg(long, hide = true)]
     pub handoff_lock_fd: Option<i32>,
@@ -61,6 +67,36 @@ pub struct DaemonRunArgs {
     /// A restart's exec in place: how many restarts this process came through.
     #[arg(long, hide = true)]
     pub handoff_count: Option<u32>,
+}
+
+impl DaemonRunArgs {
+    /// Restart handoff options when any handoff descriptor/count flag was passed.
+    pub(crate) fn handoff(&self) -> Option<crate::daemon::HandoffOptions> {
+        (self.handoff_lock_fd.is_some()
+            || self.handoff_unix_fd.is_some()
+            || self.handoff_ws_fd.is_some()
+            || self.handoff_count.is_some())
+        .then(|| crate::daemon::HandoffOptions {
+            lock_fd: self.handoff_lock_fd,
+            unix_fd: self.handoff_unix_fd,
+            ws_fd: self.handoff_ws_fd,
+            count: self.handoff_count.unwrap_or(0),
+        })
+    }
+
+    /// Validates and installs the `AF_VSOCK` guest transport config before starting the daemon.
+    pub(crate) fn configure_vsock(&self) -> anyhow::Result<()> {
+        let env_port = std::env::var(crate::vsock_listener::VSOCK_PORT_ENV).ok();
+        let cfg = crate::vsock_listener::resolve_port(
+            self.cloud_v3_guest,
+            self.vsock_port,
+            env_port.as_deref(),
+        )?
+        .map(crate::vsock_listener::VsockConfig::host_only)
+        .transpose()?;
+        crate::vsock_listener::configure(cfg);
+        Ok(())
+    }
 }
 
 #[derive(Subcommand)]
@@ -236,4 +272,24 @@ pub enum DaemonCmd {
         #[arg(long)]
         refresh: bool,
     },
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod vsock_cli_tests {
+    use crate::cli::command::{Cli, Command};
+    use crate::cli::command_daemon::DaemonCmd;
+    use clap::Parser as _;
+
+    #[test]
+    fn daemon_run_parses_cloud_v3_guest_and_vsock_port_flags() {
+        let parse = |argv: &[&str]| match Cli::try_parse_from(argv).unwrap().command {
+            Some(Command::Daemon(DaemonCmd::Run(a))) => (a.cloud_v3_guest, a.vsock_port),
+            _ => panic!("expected daemon run"),
+        };
+        assert_eq!(parse(&["acpmux", "daemon", "run", "--cloud-v3-guest"]), (true, None));
+        assert_eq!(
+            parse(&["acpmux", "daemon", "run", "--vsock-port", "5201"]),
+            (false, Some(5201))
+        );
+    }
 }

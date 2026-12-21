@@ -35,7 +35,9 @@ inputs = [
   ".github/workflows/session-move-tests.yml",
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 root="$PWD"

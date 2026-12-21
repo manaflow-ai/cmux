@@ -63,6 +63,7 @@ mod steer;
 mod transcript;
 mod turn_actions;
 mod turns;
+mod usage_limit_hold;
 mod wakes;
 mod watches;
 pub use reaction_wake::{JudgeAsk, ReactionJudge};
@@ -979,6 +980,7 @@ pub struct Brain {
     handled: u64,
     queue: VecDeque<Queued>,
     last_arrival: u64,
+    usage_limit_hold_arrival: u64,
     phase: Phase,
     agents_up: bool,
     /// The new link can be ready before the old worker reports its cut.
@@ -1403,6 +1405,7 @@ impl Brain {
             handled,
             queue: VecDeque::new(),
             last_arrival: 0,
+            usage_limit_hold_arrival: 0,
             phase: Phase::Idle,
             agents_up: false,
             reconnected_during_turn: false,

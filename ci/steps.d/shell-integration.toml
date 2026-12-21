@@ -17,6 +17,7 @@ inputs = [
   ".github/workflows/cmux-next-shell-integration.yml",
   "scripts/ci/apt-retry.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 if ! command -v zsh >/dev/null 2>&1 || ! command -v fish >/dev/null 2>&1; then

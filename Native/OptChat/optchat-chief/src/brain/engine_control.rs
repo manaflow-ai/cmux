@@ -265,6 +265,10 @@ impl Brain {
                 probe.push(h);
             }
         }
+        if self.clear_usage_limit_hold_if_engine_changed() {
+            self.maybe_start_turn();
+            self.prewarm_next_turn();
+        }
         self.engine_answer(&choice, &probe, &direct, harnesses)
     }
 
@@ -400,6 +404,7 @@ impl Brain {
             // The open-source brains (brain_home.rs): `{family: {state, reason?, harness?,
             // base_url?, fallback?}}`, so a picker shows which one runs and why one does not.
             "brains": self.settings.brains.root.as_deref().map(crate::brain_home::load_states).unwrap_or_default(),
+            "usage_limit_pause": self.state.usage_limit_hold,
         })
     }
 

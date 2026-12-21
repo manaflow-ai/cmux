@@ -26,6 +26,16 @@ inputs = [
 ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
-bash scripts/ci/ensure-swift.sh
+export CI_TOOLS="${CI_TOOLS:-${RUNNER_TEMP:-/tmp}/ci-tools}"
+mkdir -p "$CI_TOOLS"
+# ensure-swift.sh writes $bin to $GITHUB_PATH and echoes $bin as its last stdout line,
+# without symlinking into /usr/local/bin. Inside a single ci/run script $GITHUB_PATH is
+# not reloaded between lines, so prepend the printed bin directory to PATH explicitly.
+swift_bin="$(flock "$CI_TOOLS/swift-setup.lock" bash scripts/ci/ensure-swift.sh | tail -n 1)"
+[ -n "$swift_bin" ] && [ -x "$swift_bin/swift" ] || {
+  echo "error: scripts/ci/ensure-swift.sh did not print an executable Swift bin dir (got: ${swift_bin:-empty})" >&2
+  exit 1
+}
+export PATH="${swift_bin}:${PATH}"
 python3 scripts/ci/swift_linux_targets.py --verify
 '''

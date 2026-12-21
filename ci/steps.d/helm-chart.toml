@@ -16,6 +16,7 @@ inputs = [
   "ci/steps.d/helm-chart.toml",
   "deploy/helm/**",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
 HELM_VERSION="v3.16.3"
