@@ -145,9 +145,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     func leaveForList(_ request: ListRequest) {
         if let listBeside { listBeside(request) } else { exitAsked() }
     }
-    /// Live Build over this workspace while it is open, and the voice it talks with (LiveBuild/).
-    var liveBuild: LiveBuildModel?
-    @ObservationIgnored var liveBuildVoice: LiveBuildVoice?
+    /// Where Live Build opens (LiveBuild/). Weak: an open Live Build holds this source.
+    @ObservationIgnored weak var liveBuild: LiveBuildHost?
     @ObservationIgnored var surfaces: [String: AgentChatSurface] = [:]
     /// Each chat tab's composer draft, kept across rebuilds and launches (nil: not kept).
     @ObservationIgnored var drafts: ComposerDraftStore? = .shared

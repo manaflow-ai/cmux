@@ -50,7 +50,7 @@ private final class LiveBuildDemoFixture {
         let scene = value("-cmux-mobile-live-build") ?? "demo"
         let port = UInt16(value("-cmux-mobile-live-build-port") ?? "") ?? 38621
         let url = URL(string: "http://localhost:\(port)/")
-        let macName = "Aziz's MacBook Pro"
+        let macName = "MacBook Pro"
         let chat = WorkspaceTab(id: Self.chatID, kind: .agent, title: "Daybreak", harness: "claude")
         let app = WorkspaceTab(id: Self.appID, kind: .browser, title: "Daybreak", url: url)
         let opensLater = scene == "empty" || scene == "start"
@@ -105,7 +105,7 @@ private final class LiveBuildDemoFixture {
 private final class LiveBuildDemoAgent: AgentSessionSource {
     @ObservationIgnored let summary = AgentSessionSummary(
         id: LiveBuildDemoFixture.chatID, name: "Daybreak", harness: "claude", agentName: "Claude", cwd: "~/Development/daybreak",
-        workspaceTitle: "daybreak", macName: "Aziz's MacBook Pro", status: .ready, macID: LiveBuildDemoFixture.macID)
+        workspaceTitle: "daybreak", macName: "MacBook Pro", status: .ready, macID: LiveBuildDemoFixture.macID)
     var isOffline = false
     @ObservationIgnored private let asksFirst: Bool
     @ObservationIgnored private let edited: @MainActor () -> Void
@@ -224,6 +224,9 @@ private final class LiveBuildDemoServer: Sendable {
       const swap = () => document.querySelector('main').replaceWith(document.adoptNode(next.querySelector('main')));
       document.startViewTransition ? document.startViewTransition(swap) : swap();
     };
+    const loads = Number(sessionStorage.loads || 0) + 1;
+    sessionStorage.loads = loads;
+    document.querySelector('.loads').textContent = `Loads: ${loads}`;
     let total = 0;
     document.addEventListener('click', event => {
       const price = event.target.closest('[data-price]')?.dataset.price, order = document.querySelector('.order');
@@ -259,7 +262,8 @@ private final class LiveBuildDemoServer: Sendable {
         button:active{opacity:.6} button span{color:var(--quiet)}
         .order{position:fixed;left:16px;right:16px;bottom:16px;padding:17px;border-radius:999px;background:#b5432e;
           color:#fff;font-weight:600;text-align:center}
-        </style></head><body><main>\(hero)\(menu)\(order)</main></body></html>
+        .loads{position:absolute;top:0;width:1px;height:1px;margin:0;overflow:hidden;white-space:nowrap;opacity:.01}
+        </style></head><body><main>\(hero)\(menu)\(order)</main><p class="loads"></p></body></html>
         """
     }
 }

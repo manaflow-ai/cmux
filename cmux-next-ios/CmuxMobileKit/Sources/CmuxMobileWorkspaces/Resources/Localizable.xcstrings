@@ -127,6 +127,20 @@
         "ja": {"stringUnit": {"state": "needs_review", "value": "開く"}}
       }
     },
+    "liveBuild.answerInChat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Answer in Chat"}},
+        "de": {"stringUnit": {"state": "needs_review", "value": "Im Chat antworten"}},
+        "fr": {"stringUnit": {"state": "needs_review", "value": "Répondre dans le chat"}},
+        "ar": {"stringUnit": {"state": "needs_review", "value": "الرد في المحادثة"}},
+        "es": {"stringUnit": {"state": "needs_review", "value": "Responder en el chat"}},
+        "zh-Hant": {"stringUnit": {"state": "needs_review", "value": "在聊天中回答"}},
+        "zh-Hans": {"stringUnit": {"state": "needs_review", "value": "在聊天中回答"}},
+        "ko": {"stringUnit": {"state": "needs_review", "value": "채팅에서 답변"}},
+        "ja": {"stringUnit": {"state": "needs_review", "value": "チャットで回答"}}
+      }
+    },
     "liveBuild.offline": {
       "extractionState": "manual",
       "localizations": {

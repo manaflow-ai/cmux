@@ -25,16 +25,17 @@ struct LiveBuildScreen: View {
     enum Side: Hashable { case talk, app }
 
     var body: some View {
-        Group {
+        ZStack {
+            theme.colors.bg.color.ignoresSafeArea()
             if layoutClass == .wide { halves } else { single }
         }
-        .background(theme.colors.bg.color.ignoresSafeArea())
-        .onAppear { voice.start(model.voiceSource) }
-        .onDisappear { voice.stop() }
-        .onChange(of: model.source.workspace?.tabs.map(\.id)) { model.tabsChanged() }
-        .onChange(of: model.finishedEditTurn) { _, turn in
-            guard turn != nil else { return }
-            Task { await model.editFinished() }
+        .onChange(of: model.tabKeys) { model.tabsChanged() }
+        .onChange(of: model.finished) { old, new in
+            guard new.turn != nil else { return }
+            Task { await model.turnFinished(edited: new.edit != nil && new.edit != old.edit) }
+        }
+        .onChange(of: model.isLoading) { _, loading in
+            if !loading { Task { await model.loadFinished() } }
         }
     }
 
@@ -106,11 +107,11 @@ struct LiveBuildScreen: View {
     private func voicePane(compact: Bool) -> some View {
         VStack(spacing: 8) {
             if compact {
-                LiveBuildAgentLine(model: model)
+                LiveBuildAgentLine(model: model, close: close)
                 voice.pane(model.voiceSource, true, close)
             } else {
                 voice.pane(model.voiceSource, false, close)
-                LiveBuildAgentLine(model: model)
+                LiveBuildAgentLine(model: model, close: close)
             }
         }
         .padding(.bottom, 8)
@@ -143,28 +144,32 @@ struct LiveBuildScreen: View {
 /// never stalls on a card in the chat behind this screen.
 private struct LiveBuildAgentLine: View {
     let model: LiveBuildModel
+    let close: @MainActor () -> Void
 
     var body: some View {
         if model.isOffline {
             line(LiveBuildText.offline(model.source.macName), symbol: "wifi.slash")
-        } else if let failure = model.chat.clientError {
-            line(failure, symbol: "exclamationmark.triangle")
         } else if let request = model.chat.pendingPermission?.request {
             VStack(spacing: 10) {
                 Text(request.heading ?? request.toolCall.title)
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
-                HStack(spacing: 10) {
-                    ForEach([request.options.first { !$0.isAllow }, request.options.first { $0.isAllow }].compactMap(\.self)) { option in
-                        Button(option.phoneLabel) { model.chat.respond(to: request, option: option) }
-                            .cmuxMobileGlassButtonStyle(prominent: option.isAllow)
-                    }
-                }
+                // Why the last answer did not go, beside the choices, which stay.
+                if let failure = model.chat.clientError { line(failure, symbol: "exclamationmark.triangle") }
+                PermissionActionBar(request: request, approvingOptionID: model.chat.approvingOptionID,
+                                    respond: { model.chat.respond(to: request, option: $0) })
             }
             .padding(.horizontal, 20)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("liveBuild.permission")
+        } else if model.chat.pendingQuestion != nil || model.chat.pendingElevation != nil {
+            // Its card (choices, a password) is the chat's: go there.
+            Button(LiveBuildText.answerInChat, action: close)
+                .cmuxMobileGlassButtonStyle(prominent: true)
+                .accessibilityIdentifier("liveBuild.answerInChat")
+        } else if let failure = model.chat.clientError {
+            line(failure, symbol: "exclamationmark.triangle")
         } else if let work {
             HStack(spacing: 8) {
                 CmuxSpinner().controlSize(.small)

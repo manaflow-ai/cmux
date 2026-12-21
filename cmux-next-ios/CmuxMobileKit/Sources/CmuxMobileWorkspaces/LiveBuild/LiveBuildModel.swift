@@ -48,8 +48,16 @@ final class LiveBuildModel: Identifiable {
         self.source = source
         chat = source.chatStore(tab, workspace)
         voiceSource = AgentChatVoiceSource(store: chat)
-        known = Set(workspace.tabs.map(\.id))
+        known = Set(LiveBuildPreview.seen(workspace.tabs))
         shownID = LiveBuildPreview.pick(workspace.tabs, shown: nil, known: known)
+    }
+
+    /// What ``tabsChanged()`` depends on: a tab may be listed before its address.
+    var tabKeys: [TabKey] { (source.workspace?.tabs ?? []).map { TabKey(id: $0.id, kind: $0.kind, url: $0.url) } }
+    struct TabKey: Equatable {
+        var id: String
+        var kind: WorkspaceTab.Kind
+        var url: URL?
     }
 
     var tabs: [WorkspaceTab] { LiveBuildPreview.candidates(source.workspace?.tabs ?? []) }
@@ -66,7 +74,7 @@ final class LiveBuildModel: Identifiable {
     func tabsChanged() {
         let tabs = source.workspace?.tabs ?? []
         let next = LiveBuildPreview.pick(tabs, shown: shownID, known: known)
-        known.formUnion(tabs.map(\.id))
+        known.formUnion(LiveBuildPreview.seen(tabs))
         if next != shownID { shownID = next }
     }
 
@@ -95,23 +103,47 @@ final class LiveBuildModel: Identifiable {
 
     // MARK: The agent's work
 
-    /// The newest finished turn that changed files: when it moves on, the app has new code.
-    var finishedEditTurn: String? {
-        guard let turn = chat.turns.last, turn.status != .running, turn.hasEdits else { return nil }
-        return turn.id
+    /// The newest finished turn, and the newest that changed files: when the second moves on, the
+    /// app has new code. Not only the last turn: a queued prompt starts in the update that ends one.
+    var finished: Finished {
+        let done = chat.turns.lazy.reversed().filter { $0.status != .running }
+        return Finished(turn: done.first?.id, edit: done.first(where: \.hasEdits)?.id)
+    }
+    struct Finished: Equatable {
+        var turn: String?
+        var edit: String?
     }
 
-    /// The agent finished an edit. A page with its dev server's live update client already shows
-    /// it; any other page on this phone (a static server, a Mac file) loads again. A streamed page
-    /// or simulator is the Mac's own and follows the Mac.
-    func editFinished() async {
-        guard let tab = shownTab, tab.kind == .browser, let page = source.nativeBrowser(tab), page.problem == nil else {
-            // The server the page could not reach may be up now.
-            if let tab = shownTab, let page = source.nativeBrowser(tab), page.problem != nil { page.reloadOrStop() }
-            return
+    /// A page of this phone's own is loading.
+    var isLoading: Bool { shownPage?.isLoading == true }
+    /// The page that finished an edit while it loaded: its load may carry the old files.
+    @ObservationIgnored private var staleTabID: String?
+
+    private var shownPage: BrowserTabModel? {
+        shownTab.flatMap { $0.kind == .browser ? source.nativeBrowser($0) : nil }
+    }
+
+    /// The agent finished a turn. A page with its dev server's live update client already shows an
+    /// edit; any other page on this phone (a static server, a Mac file) loads again. A page that
+    /// could not be reached is tried after any turn: the agent may have started its server. A
+    /// streamed page or simulator is the Mac's own and follows the Mac.
+    func turnFinished(edited: Bool) async {
+        guard let tab = shownTab, let page = shownPage else { return }
+        if page.problem != nil {
+            page.reloadOrStop()
+        } else if edited {
+            if page.isLoading {
+                staleTabID = tab.id
+            } else if await !page.updatesItself(), shownPage === page, !page.isLoading {
+                page.reloadOrStop()
+            }
         }
-        guard await !page.updatesItself(), !page.isLoading else { return }
-        page.reloadOrStop()
+    }
+
+    func loadFinished() async {
+        guard let stale = staleTabID else { return }
+        staleTabID = nil
+        if stale == shownID { await turnFinished(edited: true) }
     }
 
     func reload() {
@@ -146,6 +178,7 @@ enum LiveBuildText {
         String(localized: "liveBuild.empty.message", defaultValue: "Ask the agent to start it and open it, or enter its address.", bundle: .module)
     }
     static var open: String { String(localized: "liveBuild.open", defaultValue: "Open", bundle: .module) }
+    static var answerInChat: String { String(localized: "liveBuild.answerInChat", defaultValue: "Answer in Chat", bundle: .module) }
     static func offline(_ mac: String) -> String {
         String(format: String(localized: "liveBuild.offline", defaultValue: "%@ is offline", bundle: .module), mac)
     }

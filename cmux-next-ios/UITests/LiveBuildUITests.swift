@@ -18,6 +18,7 @@ final class LiveBuildUITests: XCTestCase {
             pause(1)
             attach(app, "demo-\(step + 1)")
         }
+        XCTAssertTrue(page(app, "Loads: 1").exists, "every edit came in place: a reload would count\n\(app.debugDescription)")
         page(app, "Flat white").tap()
         XCTAssertTrue(page(app, "Order · $4.50").waitForExistence(timeout: 5), "the app takes taps")
         attach(app, "demo-ordered")

@@ -1,11 +1,13 @@
 {
   "id": "live-build",
-  "title": "Live Build: voice beside the app the agent builds. Spoken prompts change the page in place through the localhost forwarder, the tab the agent opens shows by itself, a permission is answered beside the voice, and each state (nothing running, loading, server down, Mac offline, voice failed, no key) says what to do",
+  "title": "Live Build: voice beside the app the agent builds. Spoken prompts change the page in place through the localhost forwarder, the tab the agent opens shows by itself, folding iPhone Duo keeps the screen and one voice session, a permission is answered beside the voice, and each state (nothing running, loading, server down, Mac offline, voice failed, no key) says what to do",
   "source": [
     "feature:live-build"
   ],
   "kit": [
-    "CmuxMobileWorkspacesTests/LiveBuildPreviewTests"
+    "CmuxMobileWorkspacesTests/LiveBuildPreviewTests",
+    "CmuxMobileWorkspacesTests/LiveBuildModelTests",
+    "CmuxMobileShellTests/WorkspacesSplitTests"
   ],
   "ui": [
     "LiveBuildUITests"

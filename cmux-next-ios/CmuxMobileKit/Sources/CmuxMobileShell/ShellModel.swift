@@ -62,6 +62,8 @@ final class ShellModel {
     /// The Mac filter Workspaces and Chief's Mac choice share (remembered per team).
     @ObservationIgnored let macFilter = MacFilter()
     let sidebar: SidebarModel
+    /// The open Live Build, kept through a fold (``WorkspacesScreen``).
+    @ObservationIgnored var liveBuild = LiveBuildHost(voice: .voiceMode)
     /// New workspaces: the linked Mac's daemon once live data starts; before
     /// that nothing can be created (the mock only in DEBUG mock mode).
     let creator: WorkspaceCreator

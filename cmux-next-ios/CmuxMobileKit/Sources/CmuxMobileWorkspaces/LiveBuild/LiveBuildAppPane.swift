@@ -2,6 +2,7 @@
 import CmuxMobileBrowserStream
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 
@@ -102,6 +103,9 @@ private struct LiveBuildAppPicker: View, Equatable {
     var body: some View {
         let current = choices.first { $0.id == shown }
         Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("liveBuild.picker")
+            #endif
             ForEach(choices) { choice in
                 Button { model.show(choice.id) } label: {
                     Label(choice.title, systemImage: choice.id == shown ? "checkmark" : choice.symbol)

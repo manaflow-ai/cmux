@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import CmuxMobileShell
+@testable import CmuxMobileWorkspaces
 
 #if os(iOS)
 import UIKit
@@ -176,6 +177,58 @@ import UIKit
         try await settle { !tabs.isTabBarHidden }
         #expect(!tabs.isTabBarHidden, "unfolded, the workspace is beside the list and the bar is back")
         #expect(shell.workspacesPath.count == 1, "the workspace stays open unfolded")
+    }
+
+    /// Live Build stays up through a fold and back, with one voice session: the container under it
+    /// is swapped and the workspace's page is built again, and neither ends it.
+    @Test func foldingAndUnfoldingKeepLiveBuild() async throws {
+        let shell = makeShell()
+        try openWorkspace(shell)
+        var started = 0, stopped = 0
+        shell.liveBuild = LiveBuildHost(voice: LiveBuildVoice(start: { _ in started += 1 }, stop: { stopped += 1 },
+                                                              pane: { _, _, _ in AnyView(Text(verbatim: "voice")) }))
+        let host = UIHostingController(rootView: ShellTabs(shell: shell))
+        func layout(_ wide: Bool) {
+            host.traitOverrides.horizontalSizeClass = wide ? .regular : .compact
+            host.traitOverrides.verticalSizeClass = .regular
+        }
+        layout(true)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func presented() -> UIViewController? {
+            var queue: [UIViewController] = [host]
+            while let next = queue.popLast() {
+                if let up = next.presentedViewController { return up }
+                queue.append(contentsOf: next.children)
+            }
+            return nil
+        }
+        func settle(until done: () -> Bool) async throws {
+            for _ in 0..<300 where !done() {
+                window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(10)) // test: lets SwiftUI's update and the cover's presentation run
+            }
+        }
+        try await settle { shell.workspacesSplit && !enforcers(in: host).isEmpty }
+        let workspace = try #require(shell.workspacesPath.last)
+        let chat = try #require(workspace.tabs.first { $0.kind == .agent })
+        shell.liveBuild.open(WorkspaceTabsSource(store: shell.store, workspaceID: workspace.id), tabID: chat.id)
+        try await settle { presented() != nil }
+        let cover = try #require(presented()), model = try #require(shell.liveBuild.model)
+        for wide in [false, true] {
+            layout(wide)
+            try await settle { shell.workspacesSplit == wide }
+            try await Task.sleep(for: .milliseconds(700)) // test: a dismissal would run in this time
+            #expect(presented() === cover, "wide \(wide): the same screen stays up")
+            #expect(shell.liveBuild.model === model)
+            #expect((started, stopped) == (1, 0), "wide \(wide): one voice session")
+        }
+        shell.liveBuild.close()
+        try await settle { !shell.liveBuild.coversPages }
+        #expect(!shell.liveBuild.coversPages, "the workspace has its pages back")
+        #expect(stopped == 1)
     }
 }
 #endif

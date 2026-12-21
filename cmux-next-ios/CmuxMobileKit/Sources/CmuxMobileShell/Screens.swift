@@ -100,6 +100,8 @@ struct WorkspacesScreen: View {
         let _ = ListApplyProbe.shared.count("ws.screen.body")
         #endif
         container
+            // Live Build: voice beside the app the agent builds; a fold swaps the container under it.
+            .modifier(LiveBuildCover(host: shell.liveBuild))
             // The close notice's time counts from when it can be read (a close in the background waits).
             .task(id: CloseNoticeClock(id: closeNotice?.id, readable: scenePhase != .background)) {
                 guard scenePhase != .background, let notice = closeNotice, let lifetime = notice.lifetime else { return }
@@ -294,7 +296,7 @@ struct WorkspacesScreen: View {
     private func workspace(_ ws: Workspace, splitDetail: WorkspaceSplitDetail?) -> some View {
         WorkspaceScreen(store: shell.store, workspaceID: ws.id, terminal: shell.terminalTabs, creator: shell.creator,
                         openWorkspace: { shell.show(workspace: $0) }, screenSharing: shell.screenSharing,
-                        splitDetail: splitDetail, liveBuildVoice: .voiceMode)
+                        splitDetail: splitDetail, liveBuild: shell.liveBuild)
     }
 
     private static var initialColumns: NavigationSplitViewVisibility {

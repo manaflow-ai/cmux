@@ -34,6 +34,9 @@ enum LiveBuildPreview {
         return apps.last?.id
     }
 
+    /// The tabs seen by now: one still blank is not, so it takes over when its address arrives.
+    static func seen(_ tabs: [WorkspaceTab]) -> [String] { candidates(tabs).filter(looksLikeTheApp).map(\.id) }
+
     /// The address typed in the empty state: `5173` and `:5173` are ports on the Mac.
     static func address(_ text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
