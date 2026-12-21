@@ -14,7 +14,8 @@ name: intro walk check
 
 on:
   pull_request:
-    branches: [feat-cmux-next]
+    # feat-cmux-next PRs run through ci/steps.d/intro-walk-check.toml (land_gate); main does not carry this check.
+    branches-ignore: [feat-cmux-next, main]
     types: [opened, synchronize, reopened]
     paths:
       - "webviews/src/pages/onboarding/**"

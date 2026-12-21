@@ -13,9 +13,18 @@ import sys
 import unittest
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci/_vendor"))
+    import yaml  # noqa: E402  (scripts/ci/_vendor/yaml)
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts/ci/_vendor"))
-import yaml  # noqa: E402  (scripts/ci/_vendor/yaml)
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 # `git clean` (or `git -C DIR clean`) with a force flag, at a command position; a comment line is skipped.
@@ -67,7 +76,7 @@ class OverlayNotCleaned(unittest.TestCase):
             text = wf.read_text(encoding="utf-8")
             if "ci-infra-" not in text or "clean" not in text:
                 continue
-            bad += offenders(yaml.safe_load(text) or {}, wf.name)
+            bad += offenders(_safe_load_yaml(text) or {}, wf.name)
         self.assertEqual(bad, [], "a git clean after the lay deletes the overlay's added files; clean before it:\n"
                          + "\n".join(bad))
 

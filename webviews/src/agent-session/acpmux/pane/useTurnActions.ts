@@ -654,7 +654,10 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             void callNative("chat.retryWith", { rowId, prompt, model }).catch(() => undefined),
         },
       }),
-    // The X beside an unread steer returns it to the composer for editing. Only Claude Code's adapter takes one back (acpmux `_acpmux/steer_withdraw`), under any family.
+    // The X beside an unread steer returns it to the composer for editing, and Send now stops the
+    // running step to read it immediately (`_acpmux/steer_withdraw`, `_acpmux/step_now`). Only
+    // Claude Code's adapter supports these (`backgroundsWork`), under any family.
+    canStepNow: takesSteersBack({ backgroundsWork: snapshot.summary?.backgroundsWork }, connected),
     ...(takesSteersBack({ backgroundsWork: snapshot.summary?.backgroundsWork }, connected) && {
       unsteer: (row: AcpmuxRow) =>
         takeBackSteer(row, {

@@ -29,6 +29,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 from nightly_workflow_text import nightly_text
@@ -39,8 +41,12 @@ BUNDLES = ROOT / "scripts" / "cmux-next" / "build-web-bundles.sh"
 INSPECTOR = "Native/OptChat/optchat-chief/inspector/index.html"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=1)
 def steps_by_name() -> tuple[list[str], dict[str, dict]]:
-    job = yaml.safe_load(nightly_text())["jobs"]["build-nightly-app"]
+    job = yaml.load(nightly_text(), Loader=_YAML_SAFE_LOADER)["jobs"]["build-nightly-app"]
     steps = job["steps"]
     names = [step.get("name", "") for step in steps]
     return names, {step.get("name", ""): step for step in steps}

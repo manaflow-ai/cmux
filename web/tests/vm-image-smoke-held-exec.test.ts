@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { runHeld } from "../scripts/cmux-vm-image/guest";
 import type { DetachedExecVm } from "../scripts/cmux-vm-image/detached-exec";
 import { runChild } from "./helpers/run-child";
@@ -29,7 +30,7 @@ function root(): string {
   roots.push(dir);
   return dir;
 }
-afterEach(() => {
+afterAll(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 

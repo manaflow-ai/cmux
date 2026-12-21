@@ -1,6 +1,6 @@
 ---
 name: cmux-custom-pane
-description: Build the user a custom pane in cmux, a small web app of their own (a dashboard, board, tracker or panel) that reads and drives cmux through cmux.call, opened beside the chat with hot reload; also edit one or submit it to the cmux App Store for review. Use when the user asks for a pane, panel, widget, dashboard or app inside cmux.
+description: Build the user a custom pane in cmux, a small web app of their own (a dashboard, board, tracker or panel) that reads and drives cmux through cmux.call, opened beside the chat with hot reload; also edit one or submit it to the cmux App Store for review. Use when the user asks for a pane, panel, widget, dashboard or web app inside cmux; a native macOS app (SwiftUI or AppKit) in a pane is cmux-native-pane instead.
 cmux-managed: true
 ---
 
@@ -11,6 +11,9 @@ cmux shows the page in a sandboxed web view; the page's only way out is
 `cmux.call(op, params)`, which the app supervisor decides under the app's
 grant. Saving a file reloads the open pane, so build it in small steps and
 let the user watch.
+
+A native macOS app (a SwiftUI or AppKit view) shown in a pane is not a custom
+pane: follow the cmux-native-pane skill for that.
 
 ## 1. Make the folder
 

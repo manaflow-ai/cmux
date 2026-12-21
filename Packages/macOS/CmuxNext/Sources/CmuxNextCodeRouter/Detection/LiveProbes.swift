@@ -1,5 +1,4 @@
 public import CmuxEgress
-import CmuxNextCloud
 public import Foundation
 import LocalAuthentication
 import Security
@@ -63,12 +62,30 @@ public struct HTTPServerProbe: LocalServerProbing {
         request.httpMethod = "GET"
         let session = session, prepared = request
         do {
-            let (_, response) = try await withDeadline(timeout, label: "probe \(url.host ?? "")") {
+            let (_, response) = try await Self.withDeadline(timeout) {
                 try await session.data(for: prepared)
             }
             return (response as? HTTPURLResponse).map { (200..<500).contains($0.statusCode) } ?? false
         } catch {
             return false
+        }
+    }
+
+    struct DeadlineExceeded: Error {}
+
+    /// Runs `operation`, cancelling it and throwing `DeadlineExceeded` when it outlives `duration`.
+    static func withDeadline<T: Sendable>(_ duration: Duration, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        // concurrency-allow: callers pass cancellation-aware work (URLSession)
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                // wakeup-allow: one-shot deadline (HTTP control-plane / loopback probe)
+                try await ContinuousClock().sleep(for: duration)
+                throw DeadlineExceeded()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw DeadlineExceeded() }
+            return first
         }
     }
 }

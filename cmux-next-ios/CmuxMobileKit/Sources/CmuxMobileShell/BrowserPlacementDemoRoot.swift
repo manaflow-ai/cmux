@@ -169,7 +169,6 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         directory.opener = { transport }
         let native = NativeBrowserTabs.unsaved()
         native.preference = { preference }
-        native.seedWindow = .zero
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
         native.mirrorAvailable = { [directory] _ in directory.isLive }
         native.readMacHTML = { url, _ in

@@ -7,7 +7,7 @@ fn answers_a_glyph_per_id_known_or_not() {
     let reply = handle(json!({"sessionIds": [id, "no-such-session", id]})).unwrap();
     let signatures = reply["signatures"].as_object().unwrap();
     assert_eq!(signatures.len(), 2, "one glyph per distinct id");
-    assert_eq!(signatures[id], serde_json::to_value(cmux_wallpaper::glyph(id)).unwrap());
+    assert_eq!(signatures[id], serde_json::to_value(cmux_wallpaper_signature::glyph(id)).unwrap());
     let g = &signatures["no-such-session"];
     assert!(g["seed"].is_number() && g["drift"].is_number());
     assert!(g["variant"].is_string() && g["accent"].as_str().unwrap().starts_with('#'));

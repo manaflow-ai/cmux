@@ -18,11 +18,19 @@ Run: python3 tests/test_ci_fleet_waits_fit_the_job.py
 """
 from __future__ import annotations
 
+import functools
 import re
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -66,10 +74,11 @@ def violations(workflow: dict) -> list[str]:
     return bad
 
 
+@functools.lru_cache(maxsize=1)
 def scan() -> dict[str, list[str]]:
     found = {}
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        bad = violations(yaml.safe_load(wf.read_text()) or {})
+        bad = violations(_safe_load_yaml(wf.read_text()) or {})
         if bad:
             found[wf.name] = bad
     return found
@@ -98,7 +107,7 @@ class FleetWaitsFitTheJob(unittest.TestCase):
         self.assertEqual(len(violations(wf)), 1)
 
     def test_swift_listed_suites_budget_from_the_job_clock(self):
-        wf = yaml.safe_load((WORKFLOWS / "swift-linux-packages.yml").read_text())
+        wf = _safe_load_yaml((WORKFLOWS / "swift-linux-packages.yml").read_text())
         # The Mac fallback is "mac-fallback-fleet" once it runs on the gateway (cmux#78568); "mac-fallback" before.
         fallback = next(j for j in ("mac-fallback-fleet", "mac-fallback") if j in wf["jobs"])
         for job, step_id in (("swift-linux-packages", "fleet-suites"), (fallback, None)):
@@ -123,7 +132,7 @@ class FleetWaitsFitTheJob(unittest.TestCase):
 
 class FfiSeedMacBuildsWarm(unittest.TestCase):
     def test_seed_mac_builds_in_a_warm_slot_with_room_for_one_cold_build(self):
-        mac = yaml.safe_load((WORKFLOWS / "ios-link-ffi-cache-seed.yml").read_text())["jobs"]["mac"]
+        mac = _safe_load_yaml((WORKFLOWS / "ios-link-ffi-cache-seed.yml").read_text())["jobs"]["mac"]
         self.assertGreaterEqual(mac["timeout-minutes"], 60)
         build = next(s for s in mac["steps"] if s.get("name") == "Build CmuxMobileLinkFFI.xcframework")
         self.assertIn("scripts/ci/ios_ffi_cache.py build", build["run"])

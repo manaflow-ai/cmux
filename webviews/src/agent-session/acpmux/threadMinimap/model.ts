@@ -1136,6 +1136,30 @@ export function turnScrollTop(turn: MinimapTurn, tops: RowTops): number {
   return Math.max(0, THREAD_PADDING_TOP + (tops(turn.index) ?? 0) - LANDING_OFFSET);
 }
 
+const PREVIEW_FENCE_RE = /^(?:```|~~~)/;
+const PREVIEW_RULE_RE = /^([-*_])\1{2,}$/;
+const PREVIEW_ITEM_RE = /^(?:[-*+]|\d+[.)])\s+(.*)$/;
+const PREVIEW_HEADING_RE = /^#{1,6}\s+(.*)$/;
+const PREVIEW_QUOTE_RE = /^>\s?/;
+const PREVIEW_LINK_RE = /!?\[([^\]]*)\]\([^)]*\)/g;
+const PREVIEW_EMPHASIS_RE = /(^|[^\w*])[*_]([^*_\s][^*_]*?)[*_](?=[^\w*]|$)/g;
+const PREVIEW_INLINE_TOKENS_RE = /(`+)(.*?)\1|(\*\*|__)(.+?)\3/g;
+
+function hasInlineSyntax(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 96 || code === 42 || code === 95 || code === 91) return true;
+  }
+  return false;
+}
+
+function stripInlinePlain(value: string): string {
+  let out = value;
+  if (out.indexOf("[") >= 0) out = out.replace(PREVIEW_LINK_RE, "$1");
+  if (out.indexOf("*") >= 0 || out.indexOf("_") >= 0) out = out.replace(PREVIEW_EMPHASIS_RE, "$1$2");
+  return out;
+}
+
 /// The start of a reply as blocks with bold/code spans; fenced code, heading marks and link targets drop.
 export function replyPreview(markdown: string, limits: PreviewLimits = PREVIEW): ReplyBlock[] {
   const { blocks: maxBlocks, chars: maxChars } = limits;
@@ -1147,67 +1171,80 @@ export function replyPreview(markdown: string, limits: PreviewLimits = PREVIEW):
     if (blocks.length >= maxBlocks || chars >= maxChars) return;
     const spans = inlineSpans(text.slice(0, maxChars - chars));
     if (!spans.length) return;
-    chars += spans.reduce((sum, span) => sum + span.text.length, 0);
+    for (let i = 0; i < spans.length; i += 1) chars += spans[i]!.text.length;
     blocks.push({ kind, spans });
   };
   const flush = () => {
-    if (paragraph.length) push("paragraph", paragraph.join(" "));
-    paragraph = [];
+    if (paragraph.length) {
+      push("paragraph", paragraph.length === 1 ? paragraph[0]! : paragraph.join(" "));
+      paragraph = [];
+    }
   };
   // A streaming reply previews on every token: stop once the preview is full and read line by line, not by splitting the whole reply.
-  for (let start = 0; start <= markdown.length;) {
+  const mdLen = markdown.length;
+  for (let start = 0; start <= mdLen;) {
     if (blocks.length >= maxBlocks || chars >= maxChars) break;
     const newline = markdown.indexOf("\n", start);
-    const end = newline < 0 ? markdown.length : newline;
+    const end = newline < 0 ? mdLen : newline;
     const line = markdown.slice(start, end).trim();
     start = end + 1;
-    if (/^(```|~~~)/.test(line)) {
+    const c0 = line.charCodeAt(0);
+    if ((c0 === 96 || c0 === 126) && PREVIEW_FENCE_RE.test(line)) {
       flush();
       fenced = !fenced;
       continue;
     }
     if (fenced) continue;
-    if (!line || /^([-*_])\1{2,}$/.test(line) || line.startsWith("|")) {
+    if (
+      !line ||
+      c0 === 124 ||
+      ((c0 === 45 || c0 === 42 || c0 === 95) && line.length >= 3 && PREVIEW_RULE_RE.test(line))
+    ) {
       flush();
       continue;
     }
-    const item = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (item) {
-      flush();
-      push("item", item[1]);
-      continue;
+    if (c0 === 45 || c0 === 42 || c0 === 43 || (c0 >= 48 && c0 <= 57)) {
+      const item = PREVIEW_ITEM_RE.exec(line);
+      if (item) {
+        flush();
+        push("item", item[1]!);
+        continue;
+      }
     }
-    const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    if (heading) {
-      flush();
-      push("paragraph", heading[1]);
-      continue;
+    if (c0 === 35) {
+      const heading = PREVIEW_HEADING_RE.exec(line);
+      if (heading) {
+        flush();
+        push("paragraph", heading[1]!);
+        continue;
+      }
     }
-    paragraph.push(line.replace(/^>\s?/, ""));
+    paragraph.push(c0 === 62 ? line.replace(PREVIEW_QUOTE_RE, "") : line);
   }
   flush();
   return blocks;
 }
 
 function inlineSpans(text: string): ReplySpan[] {
-  const plain = (value: string) =>
-    value.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|[^\w*])[*_]([^*_\s][^*_]*?)[*_](?=[^\w*]|$)/g, "$1$2");
+  if (!text) return [];
+  if (!hasInlineSyntax(text)) return [{ text, bold: false }];
   const spans: ReplySpan[] = [];
   const add = (value: string, bold: boolean, code = false) => {
-    const clean = code ? value : plain(value);
+    if (!value) return;
+    const clean = code ? value : stripInlinePlain(value);
     if (!clean) return;
-    const last = spans.at(-1);
-    if (last && last.bold === bold && !!last.code === code) last.text += clean;
-    else spans.push({ text: clean, bold, ...(code && { code: true }) });
+    const last = spans[spans.length - 1];
+    if (last && last.bold === bold && Boolean(last.code) === code) last.text += clean;
+    else spans.push(code ? { text: clean, bold, code: true } : { text: clean, bold });
   };
-  const tokens = /(`+)(.*?)\1|(\*\*|__)(.+?)\3/g;
+  PREVIEW_INLINE_TOKENS_RE.lastIndex = 0;
   let at = 0;
-  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
-    add(text.slice(at, match.index), false);
-    add(match[1] ? match[2] : match[4], !match[1], !!match[1]);
+  for (let match = PREVIEW_INLINE_TOKENS_RE.exec(text); match; match = PREVIEW_INLINE_TOKENS_RE.exec(text)) {
+    if (match.index > at) add(text.slice(at, match.index), false);
+    add(match[1] ? match[2]! : match[4]!, !match[1], Boolean(match[1]));
     at = match.index + match[0].length;
   }
-  add(text.slice(at), false);
+  if (at < text.length) add(text.slice(at), false);
   return spans;
 }
 

@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextDaemon
-import CmuxNextDesign
 public import Foundation
 import os
 
@@ -42,33 +41,32 @@ public struct AppInstallLink {
     }
 
     /// Runs the link through `bundled`, showing its progress, card and outcome in `window`.
-    public static func open(_ link: String, bundled: BundledExecutable, window: NSWindow?) {
-        show(AppInstallLinkStrings.reading, in: window, duration: timeout)
-        Task { await install(link, bundled: bundled, window: window) } // task-owner: none; two bounded CLI runs and one dialog
+    public static func open(_ link: String, bundled: BundledExecutable, window: NSWindow?,
+                            presentToast: @escaping @MainActor @Sendable (_ id: String, _ message: String, _ duration: Duration, _ window: NSWindow) -> Void,
+                            askConsent: @escaping @MainActor @Sendable (_ title: String, _ lines: [String], _ cancel: String, _ confirm: String, _ window: NSWindow?) async -> Bool) {
+        show(AppInstallLinkStrings.reading, in: window, duration: timeout, presentToast: presentToast)
+        Task { await install(link, bundled: bundled, window: window, presentToast: presentToast, askConsent: askConsent) } // task-owner: none; two bounded CLI runs and one dialog
     }
 
-    private static func install(_ link: String, bundled: BundledExecutable, window: NSWindow?) async {
+    private static func install(_ link: String, bundled: BundledExecutable, window: NSWindow?,
+                                presentToast: @escaping @MainActor @Sendable (String, String, Duration, NSWindow) -> Void,
+                                askConsent: @escaping @MainActor @Sendable (String, [String], String, String, NSWindow?) async -> Bool) async {
         guard let kind = URL(string: link).flatMap(Kind.init) else { return }
-        guard let cli = await bundled.resolve() else { return show(AppInstallLinkStrings.noCLI, in: window, duration: .seconds(12)) }
+        guard let cli = await bundled.resolve() else { return show(AppInstallLinkStrings.noCLI, in: window, duration: .seconds(12), presentToast: presentToast) }
         guard let first = await BundledCLIRun.run(cli, kind.link + [link, "--json"], timeout: timeout) else {
-            return show(AppInstallLinkStrings.failed(AppInstallLinkStrings.didNotFinish), in: window, duration: .seconds(12))
+            return show(AppInstallLinkStrings.failed(AppInstallLinkStrings.didNotFinish), in: window, duration: .seconds(12), presentToast: presentToast)
         }
-        if first.status == 0 { return show(await summary(first.stdout), in: window, duration: .seconds(8)) }
+        if first.status == 0 { return show(await summary(first.stdout), in: window, duration: .seconds(8), presentToast: presentToast) }
         guard let consent = await Consent.parse(first.stderr) else {
-            return show(AppInstallLinkStrings.failed(await reason(first)), in: window, duration: .seconds(12))
+            return show(AppInstallLinkStrings.failed(await reason(first)), in: window, duration: .seconds(12), presentToast: presentToast)
         }
-        let spec = CmuxDialogSpec(title: AppInstallLinkStrings.title, lines: consent.lines,
-                                  buttons: [.cancel(AppInstallLinkStrings.cancel),
-                                            CmuxDialogButton(id: "install", title: AppInstallLinkStrings.install, role: .default)],
-                                  identifier: "AppInstallLink.consent")
-        let answer = await CmuxDialogCenter.shared.present(spec, in: window.map { .window($0) } ?? .app)
-        guard answer.button == "install" else { return }
-        show(AppInstallLinkStrings.reading, in: window, duration: timeout)
+        guard await askConsent(AppInstallLinkStrings.title, consent.lines, AppInstallLinkStrings.cancel, AppInstallLinkStrings.install, window) else { return }
+        show(AppInstallLinkStrings.reading, in: window, duration: timeout, presentToast: presentToast)
         guard let second = await BundledCLIRun.run(cli, kind.install + [consent.reference, "--yes"], timeout: timeout) else {
-            return show(AppInstallLinkStrings.failed(AppInstallLinkStrings.didNotFinish), in: window, duration: .seconds(12))
+            return show(AppInstallLinkStrings.failed(AppInstallLinkStrings.didNotFinish), in: window, duration: .seconds(12), presentToast: presentToast)
         }
         let outcome = second.status == 0 ? await summary(second.stdout) : AppInstallLinkStrings.failed(await reason(second))
-        show(outcome, in: window, duration: .seconds(10))
+        show(outcome, in: window, duration: .seconds(10), presentToast: presentToast)
     }
 
     /// The CLI's `community.needs_consent` (`details.card`) or `setup.needs_consent` (`details.text`)
@@ -122,12 +120,13 @@ public struct AppInstallLink {
         return line
     }
 
-    private static func show(_ message: String, in window: NSWindow?, duration: Duration) {
+    private static func show(_ message: String, in window: NSWindow?, duration: Duration,
+                             presentToast: @MainActor (String, String, Duration, NSWindow) -> Void) {
         guard let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow else {
             Logger(subsystem: "com.cmuxterm.app.next", category: "app-install-link").info("install link: \(message, privacy: .public)")
             return
         }
-        _ = CmuxToastCenter.shared.show(CmuxToast(id: toastID, message: message, duration: duration), in: window)
+        presentToast(toastID, message, duration, window)
     }
 }
 

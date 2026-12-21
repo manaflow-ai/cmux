@@ -339,25 +339,9 @@ fn allowed(all: Value, allow: Option<&str>) -> Value {
     Value::Array(all.as_array().into_iter().flatten().filter(|t| keep(t)).cloned().collect())
 }
 
-/// The server's instructions for its discoverable tools.
-fn instructions(tools: &Value) -> Option<String> {
-    let mut parts = Vec::new();
-    if crate::mcp_hint::names(tools).any(|n| n == crate::github_status::TOOL) {
-        parts.push(crate::github_status::STEER);
-    }
-    if crate::mcp_hint::names(tools).any(|n| n == settings_ask::NAME) {
-        parts.push(settings_ask::STEER);
-    }
-    if crate::mcp_hint::names(tools).any(|n| goal::TOOLS.contains(&n)) {
-        parts.push(goal::STEER);
-    }
-    if crate::mcp_hint::names(tools).any(|n| n == history::NAME) {
-        parts.push(history::STEER);
-    }
-    if crate::mcp_hint::names(tools).any(|n| n == "watch_add") {
-        parts.push(watch::STEER);
-    }
-    (!parts.is_empty()).then(|| parts.join(" "))
+/// Behavioral tool steers were removed from server instructions; each tool schema carries its own description.
+fn instructions(_tools: &Value) -> Option<String> {
+    None
 }
 
 /// The instructions [`served`] gives with the env [`crate::tool_env`] reads: its tool allowlist

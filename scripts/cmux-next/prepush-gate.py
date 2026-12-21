@@ -1524,6 +1524,21 @@ def new_records(base_out: str, head_out: str, base_tree: Path, head_tree: Path,
     return fresh
 
 
+def run_fed(cmd: list[str], data: bytes | str, **kwargs) -> subprocess.CompletedProcess:
+    """subprocess.run(CMD, input=DATA, **KWARGS), with DATA read from a temporary file instead of a pipe.
+
+    2026-12-19: on a Mac whose kernel pipe memory is used up (a loaded host with many processes), every new pipe holds
+    512 bytes and cannot grow, yet select() still calls it writable. subprocess's communicate() then blocks in a
+    write to the child's stdin while the child blocks writing its full stdout, which nothing reads: a deadlock that
+    even run()'s timeout cannot end, since the check sits in the write. generated_files_guard.py's `cat-file --batch`
+    hung that way for 120 s on every push from one such Mac. A file has no such buffer: nothing here ever writes to
+    the child, and communicate() only reads."""
+    with tempfile.TemporaryFile() as fed:
+        fed.write(data.encode() if isinstance(data, str) else data)
+        fed.seek(0)
+        return subprocess.run(cmd, stdin=fed, **kwargs)
+
+
 def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
     """CMD's exit code and output, or 124 and "timed out" past TIMEOUT seconds, scaled for this host's load
     (loaded_timeout). EXTRA_ENV is added to CMD's environment only.
@@ -1791,7 +1806,7 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
         args = [str(binary), "--edition", edition, "--config-path", str(config), "--emit", "stdout"]
         source = (tree / path).read_bytes()
         try:
-            done = subprocess.run(args, cwd=scope, input=source, env=env, capture_output=True, timeout=loaded_timeout(60))
+            done = run_fed(args, source, cwd=scope, env=env, capture_output=True, timeout=loaded_timeout(60))
         except subprocess.TimeoutExpired:
             # It started and did not finish: no verdict on the file, not a pass (no rustfmt at all, below, warns).
             return f"rustfmt gave no verdict: timed out after 60s on {path}"
@@ -3333,7 +3348,7 @@ def yaml_problem(text: str) -> tuple[bool, str | None]:
     if ruby is None:
         return False, None
     try:
-        result = subprocess.run([ruby, "-e", RUBY_YAML_PARSE], input=text, text=True, capture_output=True, timeout=loaded_timeout(30))
+        result = run_fed([ruby, "-e", RUBY_YAML_PARSE], text, text=True, capture_output=True, timeout=loaded_timeout(30))
     except (OSError, subprocess.SubprocessError):
         return False, None
     if result.returncode == 0:
@@ -3348,8 +3363,8 @@ def actionlint_syntax(actionlint: str, path: str, text: str) -> set[str] | None:
 
     Its external linters are off (-shellcheck= -pyflakes=): syntax is what keeps GitHub from loading a workflow."""
     try:
-        result = subprocess.run([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
-                                 "-stdin-filename", path, "-"], input=text, text=True, capture_output=True, timeout=loaded_timeout(60))
+        result = run_fed([actionlint, "-no-color", "-oneline", "-shellcheck=", "-pyflakes=",
+                          "-stdin-filename", path, "-"], text, text=True, capture_output=True, timeout=loaded_timeout(60))
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode not in (0, 1):
@@ -4622,8 +4637,8 @@ def _blob_lines(repo: Path, rev: str, paths: list[str]) -> dict[str, int | None]
     """wc -l of each REV:PATH (None: no such blob), from one `git cat-file --batch` stream."""
     if not paths:
         return {}
-    proc = subprocess.run(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
-                          input="".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
+    proc = run_fed(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
+                   "".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
     out, at, found = proc.stdout, 0, {}
     for path in paths:
         end = out.index(b"\n", at)
