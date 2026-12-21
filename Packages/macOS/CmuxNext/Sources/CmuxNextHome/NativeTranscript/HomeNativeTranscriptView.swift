@@ -458,12 +458,12 @@ public final class HomeNativeTranscriptView: NSView {
     /// Whether ``paste(_:)`` has text, files or pictures for the message box.
     public var canPasteIntoPrimaryInput: Bool { transcript.canPasteIntoPrimaryInput }
 
-    /// Match the agent chat's base point size. Chief keeps its own zoom shortcuts
-    /// and a custom density can still scale Home independently.
+    /// Match the agent chat's point size: Chat Font Size times App Zoom (`app.uiScale`), as an agent page's
+    /// `pageZoom` draws it. Chief keeps its own zoom shortcuts and a custom density can still scale Home independently.
     static var chatScale: CGFloat {
         let design = DesignSettings.shared
         let base = design.chatFontSize / MessagesLabHomeView.bodyPointSize
-        return base * Typography.chatUserScale * Typography.homeChatDensityScale * design.chiefZoom
+        return base * design.uiScale * Typography.chatUserScale * Typography.homeChatDensityScale * design.chiefZoom
     }
 
     private func followTextSize() {
