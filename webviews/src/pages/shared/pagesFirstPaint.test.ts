@@ -114,35 +114,33 @@ test("AppsStore.start() subscribes to watch and page streams concurrently", asyn
   store.stop();
 });
 
-test("HistoryStore.start() starts initial entry reload without waiting for followChanges", async () => {
-  const ops: string[] = [];
-  let releaseChanges!: () => void;
+test("HistoryStore.start() subscribes to page streams and history changes in parallel before reloading", async () => {
+  const inFlight: string[] = [];
+  const calls: string[] = [];
+  const resolvers: Array<() => void> = [];
   const client: PageClient = {
     call<R>(op: string): Promise<R> {
-      ops.push(`call:${op}`);
+      calls.push(op);
       if (op === HistoryOps.list) return Promise.resolve({ entries: [], hasMore: false } as R);
       return Promise.resolve({} as R);
     },
     subscribe(stream: string) {
-      ops.push(`sub:${stream}`);
-      if (stream === HistoryOps.changed) {
-        return new Promise<() => void>((resolve) => {
-          releaseChanges = () => resolve(() => undefined);
-        });
-      }
-      return Promise.resolve(() => undefined);
+      inFlight.push(stream);
+      return new Promise<() => void>((resolve) => {
+        resolvers.push(() => resolve(() => undefined));
+      });
     },
     handle: () => () => undefined,
   };
 
   const store = new HistoryStore(client);
   const started = store.start();
-  for (let i = 0; i < 12; i++) await Promise.resolve();
-  // Entries read must already be dispatched while HistoryOps.changed subscription is still pending.
-  expect(ops).toContain(`sub:${HistoryOps.changed}`);
-  expect(ops).toContain(`call:${HistoryOps.list}`);
-  releaseChanges();
+  expect(inFlight).toContain(PAGE_CONNECTION);
+  expect(inFlight).toContain(HistoryOps.changed);
+  expect(calls).toEqual([]);
+  for (const resolve of resolvers) resolve();
   await started;
+  expect(calls).toContain(HistoryOps.list);
   store.stop();
 });
 

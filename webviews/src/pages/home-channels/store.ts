@@ -314,7 +314,7 @@ export class HomeChannelsStore {
             } else if (this.snapshot.connection === "offline") void this.reloadInbox();
           },
         }),
-        client.subscribe<HomeEventBatch>(HomeOps.events, (batch) => this.apply(batch)),
+        (async () => client.subscribe<HomeEventBatch>(HomeOps.events, (batch) => this.apply(batch)))(),
       ]);
       const streams = streamsResult.status === "fulfilled" ? streamsResult.value : undefined;
       const events = eventsResult.status === "fulfilled" ? eventsResult.value : undefined;

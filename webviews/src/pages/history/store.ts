@@ -166,24 +166,23 @@ export class HistoryStore {
     const alive = () => lifetime === this.lifetime;
     this.starting = true;
     try {
-      try {
-        const unpage = await subscribePageStreams(this.client, {
-          onConnection: (connected) => {
-            if (alive()) this.onConnection(connected, alive);
-          },
-        });
-        if (!alive()) {
-          unpage();
-          return;
-        }
-        this.unpage = unpage;
-      } catch (error) {
-        if (!alive()) return;
-        this.set(failure(error));
-      }
-      // The entries do not wait on the change stream: the list is the app's read model (its own log,
-      // every machine's commands), which can answer while the local daemon's stream is down.
-      if (alive()) await Promise.all([this.followChanges(alive), this.reload()]);
+      const pageStreams = subscribePageStreams(this.client, {
+        onConnection: (connected) => {
+          if (alive()) this.onConnection(connected, alive);
+        },
+      }).then(
+        (unpage) => {
+          if (alive()) this.unpage = unpage;
+          else unpage();
+        },
+        (error: unknown) => {
+          if (alive()) this.set(failure(error));
+        },
+      );
+      await Promise.all([pageStreams, this.followChanges(alive)]);
+      // The entries do not wait on the change stream succeeding: the list is the app's read model
+      // (its own log, every machine's commands), which can answer while the local daemon's stream is down.
+      if (alive()) await this.reload();
     } finally {
       if (alive()) this.starting = false;
     }
