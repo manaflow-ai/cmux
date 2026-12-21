@@ -159,7 +159,11 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
 }
 
 fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
-    use std::sync::{Arc, Mutex, mpsc};
+    carry_with_receipt(restart_first, false)
+}
+
+fn carry_with_receipt(restart_first: bool, duplicate: bool) -> (Harness, Vec<serde_json::Value>) {
+    use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
     let cfg = settings(dir.path());
     let owner = Arc::new(Mutex::new(Owner {
@@ -167,7 +171,7 @@ fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
         ..Owner::default()
     }));
     // Wait for the original answer to be processed, not merely queued.
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
     let mut h = Harness::configured(
         dir,
         default_script(),
@@ -204,6 +208,11 @@ fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
             .unwrap();
     }
     h.agents.append_events("s1", events);
+    if duplicate {
+        h.agents.inner.lock().unwrap().answer = Some(json!({
+            "stopReason":"end_turn","_meta":{"acpmux":{"duplicate":true,"status":"completed"}}
+        }));
+    }
     h.agents.hold(false);
     while rx.try_recv().is_err() {
         h.poll_step();
@@ -294,4 +303,32 @@ fn missing_carry(restart_first: bool, stop: bool) {
         assert_eq!(all.len(), 1);
         assert!(all[0].contains("confirm"), "{all:?}");
     }
+}
+
+#[test]
+fn a_tool_stop_of_a_live_carry_is_not_a_duplicate_cancel_of_the_first_prompt() {
+    use optchat_chief::brain::Input;
+    use std::sync::mpsc;
+
+    let (mut h, _) = carry_with_receipt(false, true);
+    let id = h.log().iter().position(|(kind, _)| kind == "user").unwrap() as u64;
+    let (reply, result) = mpsc::channel();
+    h.brain.step(Input::React {
+        id,
+        reaction: "like".to_string(),
+        reply,
+    });
+    result.try_recv().unwrap().unwrap();
+    let (reply, result) = mpsc::channel();
+    h.brain.step(Input::StopTurn { reply });
+    let outcome = result.try_recv().unwrap().unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
+    h.agents.wait_cancels(1);
+    h.agents.push_events("s1", vec![
+        json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"t2","stopReason":"cancelled"}}),
+        json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"t2","promptId":"optchat-steer:x:1","status":"cancelled","stopReason":"cancelled"}}),
+    ]);
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    assert_eq!(owner.runs.last().unwrap()["status"], "done");
 }

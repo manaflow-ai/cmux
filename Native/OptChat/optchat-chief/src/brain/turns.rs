@@ -1673,7 +1673,15 @@ impl Brain {
     }
 
     pub(super) fn turn_ended(&mut self, key: &str, mut outcome: TurnOutcome) {
-        if let Some(update) = self.completed_run.take_if(|u| u.turn == key) {
+        if let Some(mut update) = self.completed_run.take_if(|u| u.turn == key) {
+            // A refused steer can supersede a tool completion while
+            // waiting for its receipt. Keep the reusable session, but
+            // publish the interruption together with the turn decision.
+            if outcome.cancelled && self.stop_wanted {
+                update
+                    .run
+                    .insert("status".into(), serde_json::json!("cancelled"));
+            }
             self.turn_run(*update);
         }
         self.price_unpriced(&mut outcome);

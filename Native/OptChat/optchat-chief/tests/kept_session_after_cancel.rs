@@ -304,8 +304,9 @@ fn a_tool_stop_waiting_for_its_turn_end_still_yields_to_the_owners_stop() {
     owner_stop_in_mailbox(false);
 }
 
-fn owner_stop_in_mailbox(stop_first: bool) {
+fn worker_tool_completion() -> (Harness, Input) {
     let mut h = harness(endless_first_turn());
+    h.agents.inner.lock().unwrap().steering = false;
     running(&mut h, "thanks");
     let line = logged(&h, "user", "thanks")[0];
     let sp = spawner(&h);
@@ -321,23 +322,46 @@ fn owner_stop_in_mailbox(stop_first: bool) {
         let input = h.rx.recv_timeout(WAIT).unwrap();
         if matches!(&input,Input::Run(u) if u.run.get("status").and_then(Value::as_str).is_some_and(|s|matches!(s,"done"|"cancelled")))
         {
-            let (reply, answer) = std::sync::mpsc::channel();
-            let stop = Input::Stop { reply };
-            // Either order is possible, especially if TurnEnded is
-            // waiting for a steering receipt.
-            let queue = if stop_first {
-                [stop, input]
-            } else {
-                [input, stop]
-            };
-            for event in queue {
-                h.brain.step(event);
-            }
-            assert_eq!(answer.try_recv().unwrap()["stopped"], true);
-            break;
+            return (h, input);
         }
         h.brain.step(input);
     }
+}
+
+#[test]
+fn a_tool_stop_followed_by_a_refused_steer_is_superseded() {
+    let (mut h, input) = worker_tool_completion();
+    h.brain.step(input);
+    h.say("user_local", "wait, wrong repo");
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    let states: Vec<_> = owner
+        .runs
+        .iter()
+        .filter_map(|r| r["status"].as_str())
+        .filter(|s| matches!(*s, "done" | "failed" | "cancelled"))
+        .collect();
+    assert_eq!(states, ["cancelled", "done"], "{:?}", owner.runs);
+    let agent = h.agents.inner.lock().unwrap();
+    assert_eq!(agent.prompts.len(), 2);
+    assert_eq!(agent.prompt_sessions, ["s1", "s1"]);
+}
+
+fn owner_stop_in_mailbox(stop_first: bool) {
+    let (mut h, input) = worker_tool_completion();
+    let (reply, answer) = std::sync::mpsc::channel();
+    let stop = Input::Stop { reply };
+    // Either order is possible, especially if TurnEnded is
+    // waiting for a steering receipt.
+    let queue = if stop_first {
+        [stop, input]
+    } else {
+        [input, stop]
+    };
+    for event in queue {
+        h.brain.step(event);
+    }
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
     h.settle_posts();
     assert_run_end(&h, "cancelled");
     assert!(h.brain.state().kept_session.is_none());

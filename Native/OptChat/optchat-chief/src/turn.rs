@@ -1006,7 +1006,7 @@ pub fn run_with_drafts(
     // The prompt's answer was an error (even one after the fold ended on
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
-    let mut duplicate = false;
+    let mut duplicate_cancel = false;
     let mut unconfirmed = false;
     let mut handoff_until = None;
     let mut carry_by = None;
@@ -1188,10 +1188,13 @@ pub fn run_with_drafts(
             TurnSignal::Done(answer) => {
                 answered = true;
                 answer_failed = answer.is_err();
-                duplicate = answer.as_ref().is_ok_and(|a| {
-                    a.pointer("/_meta/acpmux/duplicate")
-                        .and_then(Value::as_bool)
-                        == Some(true)
+                // A completed duplicate can hand off to a live
+                // Claude continuation with a different prompt id.
+                duplicate_cancel = answer.as_ref().is_ok_and(|a| {
+                    a.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                        && a.pointer("/_meta/acpmux/duplicate")
+                            .and_then(Value::as_bool)
+                            == Some(true)
                 });
                 forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
                 totals = answer.as_ref().ok().and_then(answer_usage);
@@ -1312,7 +1315,7 @@ pub fn run_with_drafts(
     // cancel. Keep the cancellation but don't reuse or call it a success
     // without this prompt's terminal journal entry.
     answer_failed |= cancelled
-        && duplicate
+        && duplicate_cancel
         && fold.cancelled_prompt.as_deref() != Some(start.prompt_id.as_str());
     let resumable = cancelled && interrupt.keeps_session() && !forced_end;
     // The owner's Stop (or a denial, an engine change) ends the session even
