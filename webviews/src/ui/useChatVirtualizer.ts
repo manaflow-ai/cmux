@@ -407,7 +407,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         const index = instance.indexFromElement(element);
         // Only visible size changes need a placement render. Ignore ref measurements, unchanged
         // boxes and overscan. TanStack sends one change after the whole batch.
-        if (index >= instance.range.startIndex && index < instance.range.endIndex) {
+        if (index >= instance.range.startIndex && index <= instance.range.endIndex) {
           const item = instance.measurementsCache[index];
           const cachedSize = item && (instance.itemSizeCache.get(item.key) ?? item.size);
           if (item && size !== cachedSize) visibleSizeChange.current = true;
