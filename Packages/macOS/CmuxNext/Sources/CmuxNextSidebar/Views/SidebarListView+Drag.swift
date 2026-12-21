@@ -605,6 +605,7 @@ extension SidebarListViewComponents {
                 break
             }
         }
+        metal?.marksChanged()
         showLookRows(entering)
         // A row the look leaves out (a placeholder a gap replaces) fades where it is; the next apply recycles it.
         for (key, view) in rowViews where layout.row(for: key) == nil && !suppressed.contains(key) {

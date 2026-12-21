@@ -48,6 +48,8 @@ final class SidebarMetalList {
     /// The rows the drag hid at the last flush (`suppressed`, the card's riders): a row whose state changes off screen
     /// is laid out again too, or its cached drawing would show beside the card when autoscroll brings it in.
     private var lastHidden: Set<SidebarRowKey> = []
+    /// The held rows' hover and drop marks at the last flush (`rowMarks`).
+    private var lastMarks: [SidebarRowKey: UInt8] = [:]
     /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
     private(set) var realizesRows = false
     private var hasRows = false
@@ -169,6 +171,10 @@ final class SidebarMetalList {
         schedule()
     }
 
+    /// A drag's look painted its rows' marks (`showDragLook`): the held rows whose hover or drop fill changed lay out
+    /// again (`rowMarks`).
+    func marksChanged() { schedule() }
+
     /// A tunable the rows draw from changed (`SidebarTunablesWatch`): every row again.
     func lookChanged() {
         contentDirty = true
@@ -259,6 +265,10 @@ final class SidebarMetalList {
             ids.formUnion(engine.lastFrame.rows.map(\.id))
             for key in hidden.symmetricDifference(lastHidden) { ids.insert(SidebarMetalRow.id(key)) }
         }
+        let marks = rowMarks(list)
+        for (key, mark) in marks where lastMarks[key] != mark { ids.insert(SidebarMetalRow.id(key)) }
+        for key in lastMarks.keys where marks[key] == nil { ids.insert(SidebarMetalRow.id(key)) }
+        lastMarks = marks
         if reread, !all {
             if let changed = rereadRows(list) { ids.formUnion(changed) } else { all = true }
         }

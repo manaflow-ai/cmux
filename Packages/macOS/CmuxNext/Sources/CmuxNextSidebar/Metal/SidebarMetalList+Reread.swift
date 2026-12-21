@@ -34,8 +34,6 @@ extension SidebarMetalList {
         hasher.combine(SidebarTunables.multiViewOn)
         hasher.combine(list.showsFocusRing)
         hasher.combine(String(describing: list.focusedGroup))
-        hasher.combine(String(describing: list.drag?.target))
-        hasher.combine(String(describing: list.external?.proposal))
         let design = DesignSettings.shared
         hasher.combine(String(describing: design.attention))
         hasher.combine(String(describing: design.calmMode))
@@ -49,6 +47,26 @@ extension SidebarMetalList {
         hasher.combine(tree.statesRevision)
         hasher.combine(tree.pullRequestsRevision)
         return hasher.finalize()
+    }
+
+    /// The held rows' marks a gesture paints with no apply (`configure`): the hover pill, which a held drag turns off (1),
+    /// and the drop-target fill of a held drag's or a document's target (2). `flush` lays out the rows whose marks
+    /// changed, not every row: in the list inputs, each new drop target laid out every row on screen.
+    func rowMarks(_ list: SidebarListView) -> [SidebarRowKey: UInt8] {
+        var marks: [SidebarRowKey: UInt8] = [:]
+        if let hovered = list.hoveredKey, list.drag == nil { marks[hovered] = 1 }
+        guard list.drag != nil || list.external != nil else { return marks }
+        let layout = list.displayed
+        for row in layout.rows[held.rows.clamped(to: 0..<layout.rows.count)] {
+            let target = switch row.key {
+            case let .workspace(id):
+                list.external?.proposal == .intoWorkspace(id) || list.drag?.target == .ontoWorkspace(id) || list.standsForDropGroup(row)
+            case let .group(id): list.highlightsDropGroup(id)
+            default: false
+            }
+            if target { marks[row.key, default: 0] |= 2 }
+        }
+        return marks
     }
 
     /// The rows an apply changed the drawing of: the workspace rows drawn since whose inputs changed, and every held row

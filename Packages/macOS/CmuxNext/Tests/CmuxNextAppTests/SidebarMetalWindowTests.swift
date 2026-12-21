@@ -9,7 +9,8 @@ import Testing
 /// row at the y the layout gives it, and a scroll far off holds the rows there before the frame draws.
 ///
 /// Regression: the snapshot held all 5,000 rows and every group's line, rebuilt on every drag frame (main thread 17.8
-/// ms per frame at p95, today's views 1.7 ms; the list bench's n5000 drag on cmux23).
+/// ms per frame at p95, today's views 1.7 ms; the list bench's n5000 drag on cmux23). Then the list's own (hidden)
+/// lines were still made for every row, twice a drag frame (`lineWindow`).
 @MainActor @Suite(.serialized, .closesItsWindows, .enabled(if: MTLCreateSystemDefaultDevice() != nil, "the Metal list needs a GPU"))
 struct SidebarMetalWindowTests {
     typealias Run = SidebarMetalDragParityTests.Run
@@ -31,6 +32,10 @@ struct SidebarMetalWindowTests {
         let below = try run.row(.workspace(WorkspaceID("w1003")))
         try run.drag(.workspace(WorkspaceID("w1001"))) { card in below.y + below.height / 2 + 1 - card.maxY }
         try expectHeld(run, metal, "mid-drag")
+        // The list's own lines (hidden under Metal) are made for the rows near the visible ones, not for every row.
+        let cover = try #require(run.list.lineCover, "mid-drag: the drag look made the list's lines for every row")
+        #expect(cover.intersects(run.scroll.contentView.bounds) && cover.height < run.list.displayed.totalHeight / 4,
+                "mid-drag: the list's lines were made for \(cover), the list is \(run.list.displayed.totalHeight) tall")
         run.drop()
 
         let end = try #require(run.list.displayed.rows.last)

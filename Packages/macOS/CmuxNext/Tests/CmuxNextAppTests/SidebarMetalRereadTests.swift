@@ -1,4 +1,5 @@
 import AppKit
+import CmuxMetalListCore
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Metal
@@ -49,6 +50,29 @@ struct SidebarMetalRereadTests {
         #expect(renamed >= 1, "the renamed row did not lay out again")
         #expect(renamed <= visibleHeaders + 1, "a rename laid out \(renamed) of \(visible) rows (\(visibleHeaders) headers shown)")
         print("METALREREAD visible=\(visible) headers=\(visibleHeaders) unchanged=\(unchanged) renamed=\(renamed)")
+    }
+
+    /// A held drag over a header's middle: the header lays out again with its drop fill (its mark, `rowMarks`), and a
+    /// row the drag only moves keeps its drawing. Regression: the drop target was in the list-wide inputs, which only an
+    /// apply reads, so with rows that keep their drawing when they move the header never drew its fill mid-drag.
+    @Test func aDropTargetLaysOutTheRowItMarks() throws {
+        let run = Run(metal: true, height: 520)
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        metal.flush()
+        _ = metal.view.surface.renderImage()
+        func display(_ id: String) -> ListRowDisplay? { metal.view.engine.lastFrame.rows.first { $0.id == id }?.display }
+        let headerBefore = try #require(display("g:g"), "the g header is not drawn")
+        let otherBefore = try #require(display("w:w6"), "w6 is not drawn")
+
+        let header = try run.row(.group(GroupID("g")))
+        try run.drag(.workspace(WorkspaceID("w1"))) { card in header.y + header.height / 2 - card.midY }
+        _ = metal.view.surface.renderImage()
+        #expect(run.list.highlightsDropGroup(GroupID("g")), "the card over g's middle does not drop into g")
+        #expect(metal.rowMarks(run.list)[.group(GroupID("g"))] == 2, "g's drop fill is not among the Metal list's marks")
+        #expect(display("g:g") !== headerBefore, "the drop target's header kept the drawing it had with no fill")
+        #expect(display("w:w6") === otherBefore, "a row the drop target does not mark laid out again")
+        run.drop()
     }
 
     @Test func aListWideChangeLaysOutEveryRow() throws {

@@ -90,8 +90,15 @@ extension SidebarListViewComponents {
 
     /// Where the lines are made: the realization rect and one of its heights above and below it, so a scroll
     /// finds its lines already made; nil (the whole list) while the list has no realization rect.
+    ///
+    /// The Metal list realizes no rows (its realization rect is null) and hides these line views, drawing its own from
+    /// its held rows: its window is the visible rows' with their overscan, as today's list's is. Nil there made every
+    /// pass walk every row (two a frame in a drag: about 20% of the main thread in the n5000 drag profile).
     func lineWindow() -> NSRect? {
-        let realize = realizationRect()
+        var realize = realizationRect()
+        if realize.isNull, metal?.realizesRows == false, let clip = enclosingScrollView?.contentView, clip.bounds.height > 0 {
+            realize = clip.bounds.insetBy(dx: 0, dy: -SidebarStyle.overscan)
+        }
         return realize.isNull ? nil : realize.insetBy(dx: 0, dy: -realize.height)
     }
 
