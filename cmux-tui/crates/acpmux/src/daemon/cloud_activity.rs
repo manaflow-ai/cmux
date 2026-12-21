@@ -532,10 +532,12 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
         };
         if !path.exists() {
             // Agent restarted or socket disappeared: wait event-driven for it to return, then
-            // re-send our state immediately.
+            // re-send immediately; if the watch failed and the socket is still absent, pace at
+            // RENEW instead of spinning.
             tracker.unsent();
             agent_socket_appears(&path).await;
-            next_renew = tokio::time::Instant::now();
+            let now = tokio::time::Instant::now();
+            next_renew = if path.exists() { now } else { now + RENEW };
             continue;
         }
         // Read before the sessions: once settled, this look already sees adoption's sessions.
