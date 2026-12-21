@@ -20,7 +20,9 @@ import Testing
             began.store(true, ordering: .releasing)
             spin(for: duration)
         }
-        while !began.load(ordering: .acquiring) { await Task.yield() }
+        let waitDeadline23 = ContinuousClock.now + .seconds(60)
+        while !began.load(ordering: .acquiring), ContinuousClock.now < waitDeadline23 { await Task.yield() }
+        if !began.load(ordering: .acquiring) { Issue.record("timed out after 60 s waiting for: !began.load(ordering: .acquiring)") }
         return task
     }
 

@@ -12,7 +12,9 @@ import Testing
             sleep: { _ in await Task.yield() }
         )
         let store = AgentChatStore(source: mock)
-        while store.turns.count < 2 || store.turns.last?.status != .completed { await Task.yield() }
+        let waitDeadline15 = ContinuousClock.now + .seconds(60)
+        while store.turns.count < 2 || store.turns.last?.status != .completed, ContinuousClock.now < waitDeadline15 { await Task.yield() }
+        if store.turns.count < 2 || store.turns.last?.status != .completed { Issue.record("timed out after 60 s waiting for: store.turns.count < 2 || store.turns.last?.status != .completed") }
         return store
     }
 

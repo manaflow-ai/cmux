@@ -91,10 +91,12 @@ import Testing
         await Open.waitUntil { asks.all.count >= every.count }
         #expect(asks.all == every)
         var whole = false
-        while !whole {
+        let waitDeadline94 = ContinuousClock.now + .seconds(60)
+        while !whole, ContinuousClock.now < waitDeadline94 {
             whole = await cache.next(key, version: version, from: anchor) == .whole
             if !whole { try? await Task.sleep(for: .milliseconds(5)) } // test: polls the disk; the suite's time limit bounds it
         }
+        if !whole { Issue.record("timed out after 60 s waiting for: !whole") }
 
         // The reader scrolls up to the chat's start: every page comes off disk.
         var shown: [String] = []
@@ -128,10 +130,12 @@ import Testing
         let version = ChatPagesVersion(sessionID: "s1", stamp: 0, shape: AcpmuxSessionSource.pagesShape(hub))
         let anchor = (Self.turns - 2) * 5 + 1
         var whole = false
-        while !whole {
+        let waitDeadline131 = ContinuousClock.now + .seconds(60)
+        while !whole, ContinuousClock.now < waitDeadline131 {
             whole = await cache.next(key, version: version, from: anchor) == .whole
             if !whole { try? await Task.sleep(for: .milliseconds(5)) } // test: polls the disk; the suite's time limit bounds it
         }
+        if !whole { Issue.record("timed out after 60 s waiting for: !whole") }
         let askedAhead = asks.all.count
 
         let notice = #"{"sessionId":"s1","seq":\#(Self.turns * 5 + 1),"at":9,"dir":"mux","kind":"host_notice","msg":{"text":"Earlier history arrived.","source":"move"}}"#
@@ -144,10 +148,12 @@ import Testing
         #expect(asks.all.dropFirst(askedAhead).first == anchor)
         // And they are gone from this phone: a relaunch with no link shows none of them.
         var kept = await cache.bytesOnDisk()
-        while kept > 0 {
+        let waitDeadline147 = ContinuousClock.now + .seconds(60)
+        while kept > 0, ContinuousClock.now < waitDeadline147 {
             try? await Task.sleep(for: .milliseconds(5)) // test: polls the disk; the suite's time limit bounds it
             kept = await cache.bytesOnDisk()
         }
+        if kept > 0 { Issue.record("timed out after 60 s waiting for: kept > 0") }
         #expect(await cache.keptVersion(key, sessionID: "s1", shapes: AcpmuxSessionSource.pagesShapes) == nil)
     }
 
@@ -162,10 +168,12 @@ import Testing
     /// Waits until every page before `anchor` is on disk.
     static func whole(_ cache: AgentChatPageCache, _ key: String, _ version: ChatPagesVersion, below anchor: Int) async {
         var whole = false
-        while !whole {
+        let waitDeadline165 = ContinuousClock.now + .seconds(60)
+        while !whole, ContinuousClock.now < waitDeadline165 {
             whole = await cache.next(key, version: version, from: anchor) == .whole
             if !whole { try? await Task.sleep(for: .milliseconds(5)) } // test: polls the disk; the suite's time limit bounds it
         }
+        if !whole { Issue.record("timed out after 60 s waiting for: !whole") }
     }
 
     /// Scrolls up until the chat's start, or until `empties` asks in a row showed nothing: the
@@ -372,10 +380,12 @@ import Testing
             if run == 0 {
                 await Open.waitUntil { asks.all.count >= 19 }
                 var whole = false
-                while !whole {
+                let waitDeadline375 = ContinuousClock.now + .seconds(60)
+                while !whole, ContinuousClock.now < waitDeadline375 {
                     whole = await cache.next(key, version: version, from: anchor) == .whole
                     if !whole { try? await Task.sleep(for: .milliseconds(5)) } // test: polls the disk; the suite's time limit bounds it
                 }
+                if !whole { Issue.record("timed out after 60 s waiting for: !whole") }
             } else {
                 source.loadEarlierHistory()
                 let page = try #require(await Self.nextOlderPage(&events))

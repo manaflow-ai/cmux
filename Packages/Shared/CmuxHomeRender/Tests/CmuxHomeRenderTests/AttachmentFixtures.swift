@@ -111,7 +111,9 @@ enum TestVideo {
         writer.startWriting()
         writer.startSession(atSourceTime: .zero)
         for i in 0..<4 {
-            while !input.isReadyForMoreMediaData { await Task.yield() }
+            let waitDeadline114 = ContinuousClock.now + .seconds(60)
+            while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline114 { await Task.yield() }
+            if !input.isReadyForMoreMediaData { fatalError("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
             var buffer: CVPixelBuffer?
             if let pool = adaptor.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) }
             if let buffer { adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30)) }

@@ -100,7 +100,9 @@ import Testing
         var reads = 0
         store.readLinkReports = { reads += 1 }
         let follow = Task { await store.followLinkReports(every: .milliseconds(5)) }
-        while reads < 3 { try await Task.sleep(for: .milliseconds(5)) } // test: waits for the reads
+        let waitDeadline103 = ContinuousClock.now + .seconds(60)
+        while reads < 3, ContinuousClock.now < waitDeadline103 { try await Task.sleep(for: .milliseconds(5)) } // test: waits for the reads
+        if reads < 3 { Issue.record("timed out after 60 s waiting for: reads < 3") }
         follow.cancel()
         await follow.value
         let after = reads

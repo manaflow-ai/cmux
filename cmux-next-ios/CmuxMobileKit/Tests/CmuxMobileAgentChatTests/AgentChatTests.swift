@@ -139,9 +139,13 @@ import Testing
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        while store.turns.isEmpty { await Task.yield() }
+        let waitDeadline142 = ContinuousClock.now + .seconds(60)
+        while store.turns.isEmpty, ContinuousClock.now < waitDeadline142 { await Task.yield() }
+        if store.turns.isEmpty { Issue.record("timed out after 60 s waiting for: store.turns.isEmpty") }
         store.send(prompt: "go")
-        while store.pendingPermission == nil { await Task.yield() }
+        let waitDeadline144 = ContinuousClock.now + .seconds(60)
+        while store.pendingPermission == nil, ContinuousClock.now < waitDeadline144 { await Task.yield() }
+        if store.pendingPermission == nil { Issue.record("timed out after 60 s waiting for: store.pendingPermission == nil") }
         let permission = try #require(store.pendingPermission)
         store.clientError = "Approve this on your Mac. A phone can only decline."
         store.respond(to: permission.request, option: permission.request.options.last)
@@ -161,20 +165,28 @@ import Testing
             return mock
         }
         let codex = AgentChatStore(source: session("codex"))
-        while codex.turns.isEmpty { await Task.yield() }
+        let waitDeadline164 = ContinuousClock.now + .seconds(60)
+        while codex.turns.isEmpty, ContinuousClock.now < waitDeadline164 { await Task.yield() }
+        if codex.turns.isEmpty { Issue.record("timed out after 60 s waiting for: codex.turns.isEmpty") }
         // Everything replayed in one step: history done, the waiting turn up, its ask pending.
         #expect(codex.turns.dropLast().allSatisfy { $0.status == .completed })
         #expect(codex.turns.last?.prompt == "Resolve merge conflicts")
         let permission = try #require(codex.pendingPermission)
         codex.respond(to: permission.request, option: permission.request.options.first)
-        while codex.isRunning { await Task.yield() }
+        let waitDeadline170 = ContinuousClock.now + .seconds(60)
+        while codex.isRunning, ContinuousClock.now < waitDeadline170 { await Task.yield() }
+        if codex.isRunning { Issue.record("timed out after 60 s waiting for: codex.isRunning") }
         #expect(codex.turns.last?.status == .completed)
 
         let claude = AgentChatStore(source: session("claude"))
-        while claude.turns.isEmpty { await Task.yield() }
+        let waitDeadline174 = ContinuousClock.now + .seconds(60)
+        while claude.turns.isEmpty, ContinuousClock.now < waitDeadline174 { await Task.yield() }
+        if claude.turns.isEmpty { Issue.record("timed out after 60 s waiting for: claude.turns.isEmpty") }
         let question = try #require(claude.pendingQuestion)
         claude.answer(question, with: AgentQuestionAnswer(selections: ["default": .init(optionIDs: ["webrtc"])]))
-        while claude.isRunning { await Task.yield() }
+        let waitDeadline177 = ContinuousClock.now + .seconds(60)
+        while claude.isRunning, ContinuousClock.now < waitDeadline177 { await Task.yield() }
+        if claude.isRunning { Issue.record("timed out after 60 s waiting for: claude.isRunning") }
         #expect(claude.turns.last?.status == .completed)
     }
 
@@ -185,17 +197,25 @@ import Testing
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        while store.turns.isEmpty { await Task.yield() }
+        let waitDeadline188 = ContinuousClock.now + .seconds(60)
+        while store.turns.isEmpty, ContinuousClock.now < waitDeadline188 { await Task.yield() }
+        if store.turns.isEmpty { Issue.record("timed out after 60 s waiting for: store.turns.isEmpty") }
         store.send(prompt: "go")
-        while store.pendingPermission == nil { await Task.yield() }
+        let waitDeadline190 = ContinuousClock.now + .seconds(60)
+        while store.pendingPermission == nil, ContinuousClock.now < waitDeadline190 { await Task.yield() }
+        if store.pendingPermission == nil { Issue.record("timed out after 60 s waiting for: store.pendingPermission == nil") }
         let permission = try #require(store.pendingPermission)
         store.respond(to: permission.request, option: permission.request.options.first)
-        while store.pendingQuestion == nil { await Task.yield() }
+        let waitDeadline193 = ContinuousClock.now + .seconds(60)
+        while store.pendingQuestion == nil, ContinuousClock.now < waitDeadline193 { await Task.yield() }
+        if store.pendingQuestion == nil { Issue.record("timed out after 60 s waiting for: store.pendingQuestion == nil") }
         let question = try #require(store.pendingQuestion)
         store.answer(question, with: AgentQuestionAnswer(selections: [
             "default": .init(optionIDs: ["wireguard"]), "surfaces": .init(optionIDs: ["connection"]),
         ]))
-        while store.isRunning { await Task.yield() }
+        let waitDeadline198 = ContinuousClock.now + .seconds(60)
+        while store.isRunning, ContinuousClock.now < waitDeadline198 { await Task.yield() }
+        if store.isRunning { Issue.record("timed out after 60 s waiting for: store.isRunning") }
         let turn = try #require(store.turns.last)
         #expect(turn.status == .completed)
         #expect(turn.changeSet?.files.count == 3)

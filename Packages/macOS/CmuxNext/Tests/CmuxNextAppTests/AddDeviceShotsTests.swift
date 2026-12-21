@@ -31,7 +31,9 @@ import Testing
             case .loading:
                 fake.holdNext = true
                 Task { await model.begin() }
-                while fake.hold == nil { await Task.yield() }
+                let waitDeadline34 = ContinuousClock.now + .seconds(60)
+                while fake.hold == nil, ContinuousClock.now < waitDeadline34 { await Task.yield() }
+                if fake.hold == nil { Issue.record("timed out after 60 s waiting for: fake.hold == nil") }
             case .noNetwork:
                 fake.listing = AddDeviceFlowTests.listing(available: [], up: false)
                 await model.begin(way: .network)

@@ -182,6 +182,7 @@ import Testing
     /// Nothing more is asked of the Mac and nothing more changes in the store.
     static func settle(_ mac: ScriptedChiefMac, _ counts: Counts) async throws {
         var last = (-1, -1), quiet = 0
+        // bounded-by: counts quiet polls, ends on the count
         while quiet < 3 {
             try await Task.sleep(for: .milliseconds(60))
             let now = (mac.daemon.commands.count, counts.changes.count)

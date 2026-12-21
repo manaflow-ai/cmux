@@ -162,7 +162,9 @@ import Testing
 
         /// Waits until `count` updates are in flight.
         func waitHeld(_ count: Int) async {
-            while held.count < count { await Task.yield() }
+            let waitDeadline165 = ContinuousClock.now + .seconds(60)
+            while held.count < count, ContinuousClock.now < waitDeadline165 { await Task.yield() }
+            if held.count < count { Issue.record("timed out after 60 s waiting for: held.count < count") }
         }
         func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws { try record("no color \(group.id)") }
         func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws { try record("delete \(group.id)") }

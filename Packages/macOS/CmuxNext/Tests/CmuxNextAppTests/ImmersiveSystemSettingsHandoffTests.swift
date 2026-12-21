@@ -254,7 +254,9 @@ struct ImmersiveSystemSettingsHandoffTests {
         let task = Task {
             try await routed.runImport(ImportPlan(items: [.init(profile: chrome, kinds: [.cookies])])) { _ in }
         }
-        while services.importGate == nil { await Task.yield() }
+        let waitDeadline257 = ContinuousClock.now + .seconds(60)
+        while services.importGate == nil, ContinuousClock.now < waitDeadline257 { await Task.yield() }
+        if services.importGate == nil { Issue.record("timed out after 60 s waiting for: services.importGate == nil") }
         #expect(router.isAwaiting)
         #expect(router.isAwaiting(.passwordAuthorization))
         #expect(presenter.events == ["begin passwordAuthorization"])
@@ -304,7 +306,9 @@ struct ImmersiveSystemSettingsHandoffTests {
                 for await _ in gate.stream { break }
             }
         }
-        while !model.handoff.isAwaiting { await Task.yield() }
+        let waitDeadline307 = ContinuousClock.now + .seconds(60)
+        while !model.handoff.isAwaiting, ContinuousClock.now < waitDeadline307 { await Task.yield() }
+        if !model.handoff.isAwaiting { Issue.record("timed out after 60 s waiting for: !model.handoff.isAwaiting") }
 
         state.goTo(stage: .welcomeCard, playSound: false)
         #expect(state.stage == .importData, "cannot leave stage while an awaited prompt is open")
@@ -334,11 +338,15 @@ struct ImmersiveSystemSettingsHandoffTests {
 
         let model = OnboardingModel(services: services, step: .importData)
         model.importer.detect()
-        while model.importer.phase != .ready { await Task.yield() }
+        let waitDeadline337 = ContinuousClock.now + .seconds(60)
+        while model.importer.phase != .ready, ContinuousClock.now < waitDeadline337 { await Task.yield() }
+        if model.importer.phase != .ready { Issue.record("timed out after 60 s waiting for: model.importer.phase != .ready") }
 
         // Start import #1 (blocks at importGate).
         model.importer.start()
-        while services.importGate == nil { await Task.yield() }
+        let waitDeadline341 = ContinuousClock.now + .seconds(60)
+        while services.importGate == nil, ContinuousClock.now < waitDeadline341 { await Task.yield() }
+        if services.importGate == nil { Issue.record("timed out after 60 s waiting for: services.importGate == nil") }
         let staleGate = services.importGate
         services.importGate = nil
         #expect(model.importer.isImporting)
@@ -347,7 +355,9 @@ struct ImmersiveSystemSettingsHandoffTests {
         model.importer.cancel()
         #expect(model.importer.phase == .cancelled)
         model.importer.start()
-        while services.importGate == nil { await Task.yield() }
+        let waitDeadline350 = ContinuousClock.now + .seconds(60)
+        while services.importGate == nil, ContinuousClock.now < waitDeadline350 { await Task.yield() }
+        if services.importGate == nil { Issue.record("timed out after 60 s waiting for: services.importGate == nil") }
         let activeGate = services.importGate
         services.importGate = nil
         #expect(model.importer.isImporting)
@@ -359,7 +369,9 @@ struct ImmersiveSystemSettingsHandoffTests {
 
         // Finishing active #2 transitions cleanly to finished.
         activeGate?.resume()
-        while model.importer.isImporting { await Task.yield() }
+        let waitDeadline362 = ContinuousClock.now + .seconds(60)
+        while model.importer.isImporting, ContinuousClock.now < waitDeadline362 { await Task.yield() }
+        if model.importer.isImporting { Issue.record("timed out after 60 s waiting for: model.importer.isImporting") }
         #expect(model.importer.summary != nil)
     }
 

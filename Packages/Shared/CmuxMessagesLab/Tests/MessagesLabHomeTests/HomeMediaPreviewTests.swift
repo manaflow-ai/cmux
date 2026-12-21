@@ -58,7 +58,9 @@ import UniformTypeIdentifiers
         #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for frame in 0..<10 {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            let waitDeadline61 = ContinuousClock.now + .seconds(60)
+            while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline61 { try await Task.sleep(for: .milliseconds(5)) }
+            if !input.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
             var buffer: CVPixelBuffer?
             CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
             let pixels = try #require(buffer)

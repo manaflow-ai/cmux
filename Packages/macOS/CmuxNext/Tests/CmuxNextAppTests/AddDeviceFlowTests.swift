@@ -217,7 +217,9 @@ import Testing
         fake.holdNext = true
         let model = AddDeviceModel(services: fake.services())
         let begin = Task { await model.begin() }
-        while fake.hold == nil { await Task.yield() }
+        let waitDeadline220 = ContinuousClock.now + .seconds(60)
+        while fake.hold == nil, ContinuousClock.now < waitDeadline220 { await Task.yield() }
+        if fake.hold == nil { Issue.record("timed out after 60 s waiting for: fake.hold == nil") }
         model.choose(.code)
         fake.hold?.resume()
         await begin.value

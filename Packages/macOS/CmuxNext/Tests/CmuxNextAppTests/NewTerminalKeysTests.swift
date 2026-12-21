@@ -231,7 +231,9 @@ import Testing
         // The observation reads the store one time before it waits for a change: the listing below is then a change
         // that it hears, not its first value. The time limit of the test is the only bound of these two waits.
         let reads = store.reads
-        while store.reads == reads { await Task.yield() }
+        let waitDeadline234 = ContinuousClock.now + .seconds(60)
+        while store.reads == reads, ContinuousClock.now < waitDeadline234 { await Task.yield() }
+        if store.reads == reads { Issue.record("timed out after 60 s waiting for: store.reads == reads") }
         #expect(wakes.count == 0, "the hold woke before the store listed the tab")
         store.tab = "tab_9"
         await wakes.first()

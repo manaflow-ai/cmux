@@ -275,7 +275,9 @@ struct AgentPaneWebVideoClickFreeTests {
         let second = Task { @MainActor in Self.src(await Self.ask(pane, "media.load", ["src": clip, "auto": true])) }
         // The first download is held open while the second ask reaches the host (a second download
         // would start in these turns); a passing run never depends on how many it takes.
-        while held.started == 0 { await Task.yield() }
+        let waitDeadline278 = ContinuousClock.now + .seconds(60)
+        while held.started == 0, ContinuousClock.now < waitDeadline278 { await Task.yield() }
+        if held.started == 0 { Issue.record("timed out after 60 s waiting for: held.started == 0") }
         for _ in 0..<50 { await Task.yield() }
         held.open()
         let played = [await first.value, await second.value]

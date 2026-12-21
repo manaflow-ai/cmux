@@ -84,10 +84,12 @@ final class ManualTestClock: Clock, @unchecked Sendable {
     /// from now, so a test can target one short backoff sleep while longer
     /// phase deadlines are also parked.
     func waitUntilSleeper(dueWithin window: Duration) async {
-        while !hasSleeper(dueWithin: window) {
+        let waitDeadline87 = ContinuousClock.now + .seconds(60)
+        while !hasSleeper(dueWithin: window), ContinuousClock.now < waitDeadline87 {
             await waitUntilSleepers()
             await Task.yield()
         }
+        if !hasSleeper(dueWithin: window) { fatalError("timed out after 60 s waiting for: !hasSleeper(dueWithin: window)") }
     }
 
     private func hasSleeper(dueWithin window: Duration) -> Bool {

@@ -172,19 +172,25 @@ func makeMovie(at url: URL, width: Int, height: Int, frames: Int = 10, fps: Int3
         point.value = timedLocation as NSString
         let group = AVTimedMetadataGroup(items: [point], timeRange: CMTimeRange(start: .zero,
                                                                                 duration: CMTime(value: CMTimeValue(frames), timescale: fps)))
-        while !timedInput.isReadyForMoreMediaData { await Task.yield() }
+        let waitDeadline175 = ContinuousClock.now + .seconds(60)
+        while !timedInput.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline175 { await Task.yield() }
+        if !timedInput.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !timedInput.isReadyForMoreMediaData") }
         #expect(timedAdaptor.append(group))
         timedInput.markAsFinished()
     }
     if let subtitle, let textInput, let textFormat {
         let sample = try makeTextSample(subtitle, format: textFormat,
                                         duration: CMTime(value: CMTimeValue(frames), timescale: fps))
-        while !textInput.isReadyForMoreMediaData { await Task.yield() }
+        let waitDeadline182 = ContinuousClock.now + .seconds(60)
+        while !textInput.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline182 { await Task.yield() }
+        if !textInput.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !textInput.isReadyForMoreMediaData") }
         #expect(textInput.append(sample))
         textInput.markAsFinished()
     }
     for frame in 0..<frames {
-        while !input.isReadyForMoreMediaData { await Task.yield() }
+        let waitDeadline187 = ContinuousClock.now + .seconds(60)
+        while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline187 { await Task.yield() }
+        if !input.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
         let pixels = try #require(buffer)
