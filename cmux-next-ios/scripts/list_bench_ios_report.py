@@ -17,7 +17,10 @@ def num(value, digits=2):
         return ""
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    return f"{value:.{digits}f}".rstrip("0").rstrip(".") if isinstance(value, float) else str(value)
+    if not isinstance(value, float):
+        return str(value)
+    text = f"{value:.{digits}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def main():
