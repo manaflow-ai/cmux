@@ -145,18 +145,25 @@ pub(super) fn call_socket_with_diagnostics(
     request: &Request,
     key: &[u8],
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
-    let connect = || -> Result<(BufReader<std::os::unix::net::UnixStream>, ResourceOperation, Option<String>, Option<String>), Failure> {
-        let operation: ResourceOperation = serde_json::from_value(json!(format!("cloud.{}", request.call)))
-            .map_err(|_| Failure::Transport(format!("no cloud api call {:?}", request.call)))?;
-        let stream = cmux_tui_core::server::connect_session_socket(socket, derived)
-            .map_err(|e| Failure::Transport(format!("the cmux daemon could not be reached: {e}")))?;
+    let connect = || -> Result<_, Failure> {
+        let operation: ResourceOperation =
+            serde_json::from_value(json!(format!("cloud.{}", request.call)))
+                .map_err(|_| Failure::Transport(format!("no cloud api call {:?}", request.call)))?;
+        let stream =
+            cmux_tui_core::server::connect_session_socket(socket, derived).map_err(|e| {
+                Failure::Transport(format!("the cmux daemon could not be reached: {e}"))
+            })?;
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-        let _ = stream.set_read_timeout(Some(cmux_cloud_api::longest(request).saturating_add(REPLY_MARGIN)));
+        let _ = stream
+            .set_read_timeout(Some(cmux_cloud_api::longest(request).saturating_add(REPLY_MARGIN)));
         let mut reader = BufReader::new(stream);
         let credential = super::launch_credential::for_connection(&mut reader, socket);
         let idempotency_key = operation
             .is_mutation()
-            .then(|| super::wire::random_idempotency_key().map_err(|e| Failure::Transport(format!("cmux: {e}"))))
+            .then(|| {
+                super::wire::random_idempotency_key()
+                    .map_err(|e| Failure::Transport(format!("cmux: {e}")))
+            })
             .transpose()?;
         Ok((reader, operation, credential, idempotency_key))
     };
