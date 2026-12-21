@@ -43,7 +43,8 @@ jobs:
   actions-artifacts:
     name: Prune expired build artifacts
     # Only main's copy of this script gets a token that can delete artifacts.
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '37 * * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'actions-artifacts')) }}
+    # Native-timer cutover switch: set repo variable STORAGE_MAINTENANCE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STORAGE_MAINTENANCE_GHA_OFF != 'true') && ((github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '37 * * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'actions-artifacts'))) }}
     concurrency:
       group: actions-artifact-prune
       cancel-in-progress: false
@@ -83,7 +84,8 @@ jobs:
   r2-cache:
     name: Prune expired cache archives
     # The bucket credentials only ever run main's copy of this script.
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '23 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-cache')) }}
+    # Native-timer cutover switch: set repo variable STORAGE_MAINTENANCE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STORAGE_MAINTENANCE_GHA_OFF != 'true') && ((github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '23 5 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-cache'))) }}
     concurrency:
       group: r2-cache-prune
       cancel-in-progress: false
@@ -122,7 +124,8 @@ jobs:
   r2-binaries:
     name: Prune superseded branch builds
     # The bucket credentials only ever run main's copy of this script.
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '53 7 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-binaries')) }}
+    # Native-timer cutover switch: set repo variable STORAGE_MAINTENANCE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STORAGE_MAINTENANCE_GHA_OFF != 'true') && ((github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '53 7 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-binaries'))) }}
     concurrency:
       group: r2-binaries-prune
       cancel-in-progress: false
@@ -245,7 +248,8 @@ jobs:
 
   r2-census-binaries:
     name: Census (binaries)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    # Native-timer cutover switch: set repo variable STORAGE_MAINTENANCE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STORAGE_MAINTENANCE_GHA_OFF != 'true') && ((github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census'))) }}
     concurrency:
       group: r2-storage-census-binaries
       cancel-in-progress: false
@@ -293,7 +297,8 @@ jobs:
   r2-census-cef:
     environment: ci-cache-writer
     name: Census (cef)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    # Native-timer cutover switch: set repo variable STORAGE_MAINTENANCE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STORAGE_MAINTENANCE_GHA_OFF != 'true') && ((github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census'))) }}
     concurrency:
       group: r2-storage-census-cef
       cancel-in-progress: false
@@ -337,7 +342,8 @@ jobs:
 
   r2-census-ci-cache:
     name: Census (ci-cache)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    # Native-timer cutover switch: set repo variable STORAGE_MAINTENANCE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STORAGE_MAINTENANCE_GHA_OFF != 'true') && ((github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census'))) }}
     concurrency:
       group: r2-storage-census-ci-cache
       cancel-in-progress: false
@@ -382,7 +388,8 @@ jobs:
 
   pr-media:
     name: Prune obsolete pull request media
-    if: ${{ (github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'pr-media')) }}
+    # Native-timer cutover switch: set repo variable STORAGE_MAINTENANCE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.STORAGE_MAINTENANCE_GHA_OFF != 'true') && ((github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'pr-media'))) }}
     concurrency:
       group: pr-media-prune
       cancel-in-progress: false
