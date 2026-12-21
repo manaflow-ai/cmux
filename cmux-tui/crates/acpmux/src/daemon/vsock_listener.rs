@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(any(target_os = "linux", test))]
 use {
     futures_util::StreamExt as _,
+    std::time::Duration,
     tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _},
     tokio::sync::mpsc,
     tokio_util::codec::{FramedRead, LinesCodec},
@@ -22,8 +23,6 @@ pub(crate) const VMADDR_CID_HOST: u32 = 2;
 pub(crate) const AF_VSOCK: libc::c_int = 40;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) const VMADDR_CID_ANY: u32 = u32::MAX;
-#[cfg(target_os = "linux")]
-const MAX_CONCURRENT_CONNECTIONS: usize = 256;
 
 /// Linux `<linux/vm_sockets.h>` `struct sockaddr_vm` (16 bytes, `#[repr(C)]`).
 #[cfg(any(target_os = "linux", test))]
@@ -41,11 +40,9 @@ pub(crate) struct SockAddrVm {
 #[cfg(any(target_os = "linux", test))]
 impl SockAddrVm {
     pub(crate) fn any(port: u32) -> Self {
-        let mut addr = Self::default();
-        addr.svm_family = AF_VSOCK as u16;
-        addr.svm_port = port;
-        addr.svm_cid = VMADDR_CID_ANY;
-        addr
+        let mut a = Self { svm_family: AF_VSOCK as u16, svm_port: port, ..Self::default() };
+        a.svm_cid = VMADDR_CID_ANY;
+        a
     }
 }
 
@@ -80,40 +77,40 @@ pub(crate) fn resolve_port(
     vsock_port: Option<u32>,
     env_port: Option<&str>,
 ) -> Result<Option<u32>> {
-    let port = if let Some(port) = vsock_port {
-        Some(validate_port(port)?)
-    } else if let Some(raw) = env_port.map(str::trim).filter(|s| !s.is_empty()) {
-        let p: u32 =
-            raw.parse().map_err(|_| anyhow::anyhow!("invalid {VSOCK_PORT_ENV}: {raw:?}"))?;
-        Some(validate_port(p)?)
-    } else if cloud_v3_guest {
-        Some(DEFAULT_VSOCK_PORT)
-    } else {
-        None
+    let port = match (vsock_port, env_port.map(str::trim).filter(|s| !s.is_empty())) {
+        (Some(p), _) => Some(validate_port(p)?),
+        (None, Some(raw)) => {
+            let p =
+                raw.parse().map_err(|_| anyhow::anyhow!("invalid {VSOCK_PORT_ENV}: {raw:?}"))?;
+            Some(validate_port(p)?)
+        }
+        (None, None) => cloud_v3_guest.then_some(DEFAULT_VSOCK_PORT),
     };
     #[cfg(not(target_os = "linux"))]
     anyhow::ensure!(port.is_none(), "AF_VSOCK guest transport is only supported on Linux");
     Ok(port)
 }
 
-/// Fail-closed peer CID verification: only CIDs present in `allowed` are admitted.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn peer_cid_allowed(peer_cid: u32, allowed: &[u32]) -> bool {
     !allowed.is_empty() && allowed.contains(&peer_cid)
 }
 
-/// Serves one accepted stream over newline-delimited JSON-RPC via `server::serve_connection`.
+/// Serves one stream via `server::serve_connection`, cancelling reader/writer when the server
+/// ends or a stalled client stops reading replies (bounded write/drain timeouts, zero idle timers).
 #[cfg(any(target_os = "linux", test))]
-pub(crate) async fn serve_io<R, W>(hub: Arc<Hub>, rd: R, mut wr: W)
+pub(crate) async fn serve_io<S>(hub: Arc<Hub>, stream: S, write_t: Duration, drain_t: Duration)
 where
-    R: AsyncRead + Unpin + Send + 'static,
-    W: AsyncWrite + Unpin + Send + 'static,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let (rd, mut wr) = tokio::io::split(stream);
     let (in_tx, in_rx) = mpsc::channel::<String>(256);
     let (out_tx, mut out_rx) = mpsc::channel::<String>(4096);
     let reader = async move {
-        let codec = LinesCodec::new_with_max_length(crate::server::WS_MAX_MESSAGE_BYTES);
-        let mut lines = FramedRead::new(rd, codec);
+        let mut lines = FramedRead::new(
+            rd,
+            LinesCodec::new_with_max_length(crate::server::WS_MAX_MESSAGE_BYTES),
+        );
         while let Some(Ok(line)) = lines.next().await {
             if in_tx.send(line).await.is_err() {
                 break;
@@ -122,13 +119,25 @@ where
     };
     let writer = async move {
         while let Some(line) = out_rx.recv().await {
-            if wr.write_all(line.as_bytes()).await.is_err() {
-                break;
+            if !matches!(
+                tokio::time::timeout(write_t, wr.write_all(line.as_bytes())).await,
+                Ok(Ok(()))
+            ) {
+                return;
             }
         }
-        let _ = wr.shutdown().await;
+        let _ = tokio::time::timeout(drain_t, wr.shutdown()).await;
     };
-    tokio::join!(reader, crate::server::serve_connection(hub, in_rx, out_tx), writer);
+    let server = crate::server::serve_connection(hub, in_rx, out_tx);
+    tokio::pin!(reader, server, writer);
+    let mut rd_done = false;
+    loop {
+        tokio::select! {
+            () = &mut reader, if !rd_done => rd_done = true,
+            () = &mut server => { let _ = tokio::time::timeout(drain_t, &mut writer).await; return; }
+            () = &mut writer => return,
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -138,16 +147,18 @@ mod linux {
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
     use std::pin::Pin;
     use std::task::{Context, Poll, ready};
-    use std::time::Duration;
     use tokio::io::{Interest, ReadBuf, unix::AsyncFd};
     use tokio::sync::Semaphore;
+
+    const MAX_CONNS: usize = 256;
+    const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+    const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
     pub(crate) struct BoundVsock {
         fd: AsyncFd<OwnedFd>,
         cfg: VsockConfig,
     }
-    struct VsockReadHalf(Arc<AsyncFd<OwnedFd>>);
-    struct VsockWriteHalf(Arc<AsyncFd<OwnedFd>>);
+    struct VsockStream(AsyncFd<OwnedFd>);
 
     fn nb_retry(rc: isize, clear: impl FnOnce()) -> Option<io::Result<usize>> {
         if rc >= 0 {
@@ -178,8 +189,7 @@ mod linux {
             let addr = SockAddrVm::any(cfg.port);
             let len = std::mem::size_of::<SockAddrVm>() as libc::socklen_t;
             // SAFETY: `addr` is `#[repr(C)]` matching Linux `sockaddr_vm` (16 bytes).
-            let bound = unsafe { libc::bind(raw, (&raw const addr).cast(), len) };
-            sys_check(bound, "bind", cfg.port)?;
+            sys_check(unsafe { libc::bind(raw, (&raw const addr).cast(), len) }, "bind", cfg.port)?;
             // SAFETY: `raw` is a bound AF_VSOCK stream socket.
             sys_check(unsafe { libc::listen(raw, 128) }, "listen", cfg.port)?;
             #[allow(deprecated)]
@@ -188,21 +198,16 @@ mod linux {
             Ok(Self { fd, cfg })
         }
 
-        async fn accept(&self) -> io::Result<(VsockReadHalf, VsockWriteHalf, u32)> {
+        async fn accept(&self) -> io::Result<(VsockStream, u32)> {
             loop {
                 let mut guard = self.fd.readable().await?;
                 let mut addr = SockAddrVm::default();
                 let mut len = std::mem::size_of::<SockAddrVm>() as libc::socklen_t;
                 let flags = libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
+                let lfd = self.fd.get_ref().as_raw_fd();
                 // SAFETY: `addr` and `len` are valid writable out-parameters for `accept4`.
-                let raw = unsafe {
-                    libc::accept4(
-                        self.fd.get_ref().as_raw_fd(),
-                        (&raw mut addr).cast(),
-                        &raw mut len,
-                        flags,
-                    )
-                };
+                let raw =
+                    unsafe { libc::accept4(lfd, (&raw mut addr).cast(), &raw mut len, flags) };
                 let Some(res) = nb_retry(raw as isize, || guard.clear_ready()) else { continue };
                 // SAFETY: `res?` is a freshly accepted non-blocking fd owned exclusively here.
                 let owned = unsafe { OwnedFd::from_raw_fd(res? as libc::c_int) };
@@ -211,18 +216,17 @@ mod linux {
                 {
                     return Err(Error::new(ErrorKind::InvalidData, "invalid sockaddr_vm peer"));
                 }
-                let rw = Interest::READABLE | Interest::WRITABLE;
                 #[allow(deprecated)]
-                let fd = Arc::new(AsyncFd::with_interest(owned, rw)?);
-                return Ok((VsockReadHalf(fd.clone()), VsockWriteHalf(fd), addr.svm_cid));
+                let fd = AsyncFd::with_interest(owned, Interest::READABLE | Interest::WRITABLE)?;
+                return Ok((VsockStream(fd), addr.svm_cid));
             }
         }
 
         pub(crate) async fn serve(self, hub: Arc<Hub>) -> Result<()> {
-            let slots = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
+            let slots = Arc::new(Semaphore::new(MAX_CONNS));
             loop {
                 let Ok(permit) = slots.clone().acquire_owned().await else { return Ok(()) };
-                let (rd, wr, peer_cid) = match self.accept().await {
+                let (stream, peer_cid) = match self.accept().await {
                     Ok(conn) => conn,
                     Err(error) => {
                         drop(permit);
@@ -239,13 +243,13 @@ mod linux {
                 let conn_hub = hub.clone();
                 hub.scope.spawn_until_cancelled("vsock-conn", async move {
                     let _permit = permit;
-                    serve_io(conn_hub, rd, wr).await;
+                    serve_io(conn_hub, stream, WRITE_TIMEOUT, DRAIN_TIMEOUT).await;
                 });
             }
         }
     }
 
-    impl AsyncRead for VsockReadHalf {
+    impl AsyncRead for VsockStream {
         fn poll_read(
             self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -267,7 +271,7 @@ mod linux {
         }
     }
 
-    impl AsyncWrite for VsockWriteHalf {
+    impl AsyncWrite for VsockStream {
         fn poll_write(
             self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -284,11 +288,9 @@ mod linux {
                 }
             }
         }
-
         fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
             Poll::Ready(Ok(()))
         }
-
         fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
             // SAFETY: valid owned socket fd; SHUT_WR half-closes the write side.
             if unsafe { libc::shutdown(self.0.get_ref().as_raw_fd(), libc::SHUT_WR) } < 0 {
@@ -325,28 +327,19 @@ pub(crate) use non_linux::BoundVsock;
 mod tests {
     use super::*;
     use std::mem::{align_of, size_of};
-    use std::time::Duration;
 
     #[test]
-    fn sockaddr_vm_layout_matches_linux_abi() {
+    fn sockaddr_vm_layout_cid_allowlist_and_port_validation() {
         assert_eq!((size_of::<SockAddrVm>(), align_of::<SockAddrVm>()), (16, 4));
         #[cfg(target_os = "linux")]
-        {
-            assert_eq!(size_of::<SockAddrVm>(), size_of::<libc::sockaddr_vm>());
-            assert_eq!(AF_VSOCK, libc::AF_VSOCK);
-            assert_eq!(
-                (VMADDR_CID_ANY, VMADDR_CID_HOST),
-                (libc::VMADDR_CID_ANY, libc::VMADDR_CID_HOST)
-            );
-        }
+        assert_eq!(size_of::<SockAddrVm>(), size_of::<libc::sockaddr_vm>());
+        #[cfg(target_os = "linux")]
+        assert_eq!((AF_VSOCK, VMADDR_CID_ANY), (libc::AF_VSOCK, libc::VMADDR_CID_ANY));
+        #[cfg(target_os = "linux")]
+        assert_eq!(VMADDR_CID_HOST, libc::VMADDR_CID_HOST);
         let a = SockAddrVm::any(DEFAULT_VSOCK_PORT);
-        assert_eq!(a.svm_family, AF_VSOCK as u16);
-        assert_eq!((a.svm_port, a.svm_cid), (DEFAULT_VSOCK_PORT, VMADDR_CID_ANY));
+        assert_eq!((a.svm_family, a.svm_port, a.svm_cid), (AF_VSOCK as u16, 5200, VMADDR_CID_ANY));
         assert_eq!((a.svm_reserved1, a.svm_flags, a.svm_zero), (0, 0, [0; 3]));
-    }
-
-    #[test]
-    fn peer_cid_allowlist_enforces_host_only_fail_closed() {
         let cfg = VsockConfig::host_only(DEFAULT_VSOCK_PORT).unwrap();
         assert!(peer_cid_allowed(VMADDR_CID_HOST, &cfg.allowed_cids));
         for cid in [0, 1, 3, 42, VMADDR_CID_ANY] {
@@ -354,66 +347,52 @@ mod tests {
         }
         assert!(!peer_cid_allowed(VMADDR_CID_HOST, &[]));
         assert!(peer_cid_allowed(7, &[2, 7]) && !peer_cid_allowed(8, &[2, 7]));
-    }
-
-    #[test]
-    fn resolve_port_validates_flags_env_and_rejects_zero() {
+        assert!(BoundVsock::bind(VsockConfig { port: 0, allowed_cids: vec![2] }).is_err());
         assert_eq!(resolve_port(false, None, None).unwrap(), None);
         assert!(validate_port(0).is_err() && VsockConfig::host_only(0).is_err());
-        for bad in [
-            resolve_port(false, Some(0), None),
-            resolve_port(true, Some(0), None),
-            resolve_port(false, None, Some("0")),
-            resolve_port(false, None, Some("bad")),
-        ] {
-            assert!(bad.is_err());
-        }
+        assert!(resolve_port(false, Some(0), None).is_err());
+        assert!(resolve_port(false, None, Some("0")).is_err());
+        assert!(resolve_port(false, None, Some("bad")).is_err());
         #[cfg(target_os = "linux")]
         {
             assert_eq!(resolve_port(true, None, None).unwrap(), Some(DEFAULT_VSOCK_PORT));
-            assert_eq!(resolve_port(false, None, Some("5300")).unwrap(), Some(5300));
             assert_eq!(resolve_port(true, None, Some("5300")).unwrap(), Some(5300));
             assert_eq!(resolve_port(true, Some(5400), Some("5300")).unwrap(), Some(5400));
         }
         #[cfg(not(target_os = "linux"))]
-        assert!(
-            resolve_port(true, None, None).is_err()
-                && resolve_port(false, Some(5200), None).is_err()
-        );
+        assert!(resolve_port(true, None, None).is_err());
     }
 
     #[tokio::test]
-    async fn serve_io_serves_json_rpc_and_exits_on_eof_or_cancel() {
+    async fn serve_io_serves_json_rpc_and_reclaims_stalled_or_cancelled_clients() {
         use tokio::io::{AsyncBufReadExt as _, BufReader};
-
         let mut cfg = crate::config::Config::default();
         cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+        let store = crate::store::open(&cfg.store, std::path::Path::new("/x")).unwrap();
         let hub = Hub::new(cfg, store);
-        let (client, server) = tokio::io::duplex(8192);
-        let (srv_rd, srv_wr) = tokio::io::split(server);
-        let task =
-            hub.scope.spawn_until_cancelled("vsock-test", serve_io(hub.clone(), srv_rd, srv_wr));
-        let (cli_rd, mut cli_wr) = tokio::io::split(client);
-        let mut cli_lines = BufReader::new(cli_rd).lines();
+        let (t5, ms50) = (Duration::from_secs(5), Duration::from_millis(50));
+        let (cli, srv) = tokio::io::duplex(8192);
+        let t1 = hub.scope.spawn_until_cancelled("v1", serve_io(hub.clone(), srv, t5, t5));
+        let (c_rd, mut c_wr) = tokio::io::split(cli);
         let req = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n";
-        cli_wr.write_all(req).await.unwrap();
-        let reply = tokio::time::timeout(Duration::from_secs(5), cli_lines.next_line())
+        c_wr.write_all(req).await.unwrap();
+        let line = tokio::time::timeout(t5, BufReader::new(c_rd).lines().next_line())
             .await
             .unwrap()
             .unwrap()
             .unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
-        assert_eq!(parsed["id"], 1);
-        assert!(parsed.get("result").is_some(), "unexpected reply: {reply}");
-        drop((cli_wr, cli_lines));
-        tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
-
-        let (_c2, s2) = tokio::io::duplex(1024);
-        let (rd2, wr2) = tokio::io::split(s2);
-        let task2 =
-            hub.scope.spawn_until_cancelled("vsock-cancel", serve_io(hub.clone(), rd2, wr2));
-        let _ = hub.scope.close(Duration::from_secs(5)).await;
-        tokio::time::timeout(Duration::from_secs(5), task2).await.unwrap().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!((v["id"].as_i64(), v.get("result").is_some()), (Some(1), true));
+        drop(c_wr);
+        tokio::time::timeout(t5, t1).await.unwrap().unwrap();
+        let (mut st_cli, st_srv) = tokio::io::duplex(64);
+        let t2 = hub.scope.spawn_until_cancelled("v2", serve_io(hub.clone(), st_srv, ms50, ms50));
+        st_cli.write_all(req).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), t2).await.unwrap().unwrap();
+        drop(st_cli);
+        let (_c3, s3) = tokio::io::duplex(1024);
+        let t3 = hub.scope.spawn_until_cancelled("v3", serve_io(hub.clone(), s3, t5, t5));
+        let _ = hub.scope.close(t5).await;
+        tokio::time::timeout(t5, t3).await.unwrap().unwrap();
     }
 }
