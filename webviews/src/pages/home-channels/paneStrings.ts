@@ -9,8 +9,23 @@
 // load the whole subset, as a chunk of its own.
 import { paneLanguage, setPaneLanguage } from "../../agent-session/acpmux/i18n";
 
-if (!globalThis.__cmuxPaneStrings?.en) {
-  const subset = (await import("./generated/pane-strings.json")).default;
-  globalThis.__cmuxPaneStrings = { ...subset, ...globalThis.__cmuxPaneStrings };
+let loading: Promise<void> | undefined;
+
+/** Loads the pane-string subset when the shipped head scripts did not pre-install it. */
+export function ensurePaneStrings(): Promise<void> {
+  if (globalThis.__cmuxPaneStrings?.en) {
+    setPaneLanguage(paneLanguage());
+    return Promise.resolve();
+  }
+  loading ??= import("./generated/pane-strings.json").then((mod) => {
+    globalThis.__cmuxPaneStrings = { ...mod.default, ...globalThis.__cmuxPaneStrings };
+    setPaneLanguage(paneLanguage());
+  });
+  return loading;
 }
-setPaneLanguage(paneLanguage());
+
+if (globalThis.__cmuxPaneStrings?.en) {
+  setPaneLanguage(paneLanguage());
+} else {
+  void ensurePaneStrings();
+}
