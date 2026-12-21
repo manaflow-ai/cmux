@@ -57,7 +57,7 @@ public struct ShareRecentsStore: Sendable {
 /// destination shows once; agents and terminals by their latest activity, then title.
 public struct ShareDirectory: Sendable, Equatable {
     public enum Section: String, Sendable, Equatable, CaseIterable {
-        case recents, chief, agents, terminals
+        case chief, recents, agents, terminals
     }
 
     public struct Group: Sendable, Equatable, Identifiable {
@@ -74,9 +74,16 @@ public struct ShareDirectory: Sendable, Equatable {
         let matching = destinations.filter { $0.matches(trimmed) }
         var shown = Set<String>()
         var sections: [Group] = []
+        // Chief first, always: the share sheet's default destination (Aziz, 2026-12-21), never
+        // repeated under Recents.
+        let chiefs = matching.filter { $0.kind == .chief }
+        if !chiefs.isEmpty {
+            sections.append(Group(section: .chief, destinations: chiefs))
+            shown.formUnion(chiefs.map(\.id))
+        }
         if trimmed.isEmpty {
             let byID = Dictionary(matching.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let recent = recents.ids.compactMap { byID[$0] }
+            let recent = recents.ids.compactMap { byID[$0] }.filter { !shown.contains($0.id) }
             if !recent.isEmpty {
                 sections.append(Group(section: .recents, destinations: recent))
                 shown.formUnion(recent.map(\.id))
@@ -92,7 +99,7 @@ public struct ShareDirectory: Sendable, Equatable {
                 }
             }
         }
-        for (section, kind) in [(Section.chief, ShareDestination.Kind.chief), (.agents, .agent), (.terminals, .terminal)] {
+        for (section, kind) in [(Section.agents, ShareDestination.Kind.agent), (.terminals, .terminal)] {
             let list = ordered(kind)
             if !list.isEmpty { sections.append(Group(section: section, destinations: list)) }
         }

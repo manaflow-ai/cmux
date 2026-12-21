@@ -34,9 +34,28 @@ public struct ShareSnapshot: Codable, Sendable, Equatable {
     public var macs: [Mac]
     public var destinations: [ShareDestination]
     public var writtenAt: Date
+    /// The app's accent, so the sheet's send button is the app's (nil: the system's).
+    public var look: Look?
 
-    public init(account: Account, userID: String?, macs: [Mac], destinations: [ShareDestination], writtenAt: Date = Date()) {
+    /// The app's accent fill and the ink on it, as `#RRGGBB` for light and dark.
+    public struct Look: Codable, Sendable, Equatable {
+        public var accentLight: String
+        public var accentDark: String
+        public var onAccentLight: String
+        public var onAccentDark: String
+
+        public init(accentLight: String, accentDark: String, onAccentLight: String, onAccentDark: String) {
+            self.accentLight = accentLight
+            self.accentDark = accentDark
+            self.onAccentLight = onAccentLight
+            self.onAccentDark = onAccentDark
+        }
+    }
+
+    public init(account: Account, userID: String?, macs: [Mac], destinations: [ShareDestination], writtenAt: Date = Date(),
+                look: Look? = nil) {
         version = Self.version
+        self.look = look
         self.account = account
         self.userID = userID
         self.macs = macs

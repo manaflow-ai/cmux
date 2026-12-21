@@ -23,10 +23,13 @@ public struct ShareDestination: Codable, Sendable, Hashable, Identifiable {
     public var harness: String?
     /// When the chat or terminal last had activity, for the order.
     public var activityAt: Date?
+    /// Chief's avatar text (its monogram, as the app draws Chief: "C", initials or an emoji); nil
+    /// for the others.
+    public var avatar: String?
 
     public init(id: String, kind: Kind, title: String, workspaceTitle: String? = nil, macID: String? = nil,
                 macName: String? = nil, workspaceID: String? = nil, tabID: String? = nil, harness: String? = nil,
-                activityAt: Date? = nil) {
+                activityAt: Date? = nil, avatar: String? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -37,11 +40,12 @@ public struct ShareDestination: Codable, Sendable, Hashable, Identifiable {
         self.tabID = tabID
         self.harness = harness
         self.activityAt = activityAt
+        self.avatar = avatar
     }
 
     /// Chief: one destination, whichever Chief the app has (its Mac's, else Cloud).
-    public static func chief(macID: String? = nil, macName: String? = nil) -> ShareDestination {
-        ShareDestination(id: chiefID, kind: .chief, title: "Chief", macID: macID, macName: macName)
+    public static func chief(macID: String? = nil, macName: String? = nil, avatar: String? = nil) -> ShareDestination {
+        ShareDestination(id: chiefID, kind: .chief, title: "Chief", macID: macID, macName: macName, avatar: avatar)
     }
 
     public static let chiefID = "chief"

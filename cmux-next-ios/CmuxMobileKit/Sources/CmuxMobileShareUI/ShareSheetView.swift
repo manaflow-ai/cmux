@@ -24,7 +24,6 @@ public struct ShareSheetView: View {
                         Button(ShareStrings.cancel) { model.cancel() }
                             .accessibilityIdentifier("share.cancel")
                     }
-                    ToolbarItem(placement: .confirmationAction) { sendButton }
                 }
         }
     }
@@ -62,102 +61,272 @@ public struct ShareSheetView: View {
         }
     }
 
-    private var sendButton: some View {
-        Button {
-            messageFocused = false
-            Task { await model.send() }
-        } label: {
-            if model.phase == .sending {
-                CmuxSpinner(.inline)
-            } else {
-                Text(ShareStrings.send).fontWeight(.semibold)
-            }
-        }
-        .disabled(!model.canSend)
-        .accessibilityIdentifier("share.send")
-    }
-
+    /// Where it goes above; what is sent below, in the Workspaces list's composer card
+    /// (``ShareComposerCard``), riding the keyboard as that one does.
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !model.items.isEmpty {
-                    ShareAttachmentStrip(model: model)
-                }
-                messageField
                 // visible-only: at most three notices, one per kind.
                 ForEach(model.notices, id: \.self) { notice in
                     ShareNoticeRow(notice: notice)
-                }
-                if case .failed(let message) = model.phase {
-                    ShareNoticeRow(text: message, symbol: "exclamationmark.circle.fill", tint: .red)
                 }
                 ShareDestinationPicker(model: model)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
-            .padding(.bottom, 24)
+            .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
-    }
-
-    private var messageField: some View {
-        TextField(ShareStrings.messagePlaceholder, text: $model.text, axis: .vertical)
-            .lineLimit(1...6)
-            .font(.body)
-            .focused($messageFocused)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .accessibilityIdentifier("share.message")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ShareComposerCard(model: model, focused: $messageFocused)
+        }
     }
 }
 
-/// The shared items, as thumbnails in a row, each removable, with a count and size under them.
-struct ShareAttachmentStrip: View {
-    let model: ShareSheetModel
+/// The Workspaces list's inline composer, open (`InlineTaskComposer`, Aziz 2026-12-21: "the exact
+/// same UX used as the inline composer"): a glass card with the shared items on top, the message
+/// under them growing a line at a time, why a send failed under it, and the destination and the
+/// round send button in its bottom row. Its measures are the composer's
+/// (``ShareComposerMetrics``, pinned to `InlineTaskComposer`'s by `ShareComposerParityTests`).
+struct ShareComposerCard: View {
+    @Bindable var model: ShareSheetModel
+    var focused: FocusState<Bool>.Binding
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private typealias M = ShareComposerMetrics
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    // visible-only: the extension takes at most ShareLimits.maxItems (20) items.
-                    ForEach(model.items) { item in
-                        ShareThumbnail(item: item) { withAnimation(.snappy) { model.remove(item) } }
+        let shape = RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            if !model.items.isEmpty {
+                ShareAttachmentStrip(model: model, disabled: model.phase == .sending)
+                    .padding(.top, 8)
+            }
+            TextField(placeholder, text: $model.text, axis: .vertical)
+                .font(.body)
+                .foregroundStyle(Color(.label))
+                .lineLimit(1...M.maxLines)
+                .focused(focused)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .accessibilityIdentifier("share.message")
+            if case .failed(let message) = model.phase {
+                failureLine(message)
+            }
+            bottomRow
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipShape(shape)
+        .shareGlass(in: shape)
+        .contentShape(shape)
+        .shadow(color: .black.opacity(0.16), radius: 20, y: 6)
+        .frame(maxWidth: M.maxOpenWidth)
+        .padding(.horizontal, M.openSideMargin)
+        .padding(.bottom, 8)
+        .animation(reduceMotion ? nil : .snappy, value: model.items.map(\.id))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("share.composer")
+    }
+
+    private var placeholder: String {
+        model.selected.map { ShareStrings.messageTo($0.title) } ?? ShareStrings.messagePlaceholder
+    }
+
+    private func failureLine(_ text: String) -> some View {
+        Label { Text(text) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+            .font(.footnote)
+            .foregroundStyle(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+                    ? UIColor(red: 1, green: 0.27, blue: 0.23, alpha: 1) : UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 1) }))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .accessibilityIdentifier("share.failure")
+    }
+
+    /// Where it goes (a tap puts the keyboard away so the list shows) and send.
+    private var bottomRow: some View {
+        HStack(spacing: 2) {
+            Button { focused.wrappedValue = false } label: {
+                HStack(spacing: 6) {
+                    if let selected = model.selected {
+                        ShareDestinationIcon(destination: selected, side: 20)
+                        Text(selected.title).lineLimit(1)
                     }
                 }
-                .padding(.vertical, 4)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color(.secondaryLabel))
+                .padding(.horizontal, 6)
+                .frame(minHeight: M.target)
+                .contentShape(.rect)
             }
-            Text(model.summary)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("share.summary")
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(ShareStrings.sendTo), \(model.selected?.title ?? "")")
+            .accessibilityIdentifier("share.destinationChip")
+            Spacer(minLength: 0)
+            sendButton
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+    }
+
+    private var sendButton: some View {
+        let sending = model.phase == .sending
+        let ready = model.canSend
+        let look = ShareLook(model.snapshot.look)
+        return Button {
+            focused.wrappedValue = false
+            Task { await model.send() }
+        } label: {
+            ZStack {
+                if sending {
+                    CmuxSpinner(.inline, tint: look.onAccent)
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(ready ? look.onAccent : Color(.tertiaryLabel))
+                }
+            }
+            .frame(width: M.sendCircle, height: M.sendCircle)
+            .background(ready || sending ? look.accent : ShareLook.fill, in: Circle())
+            .padding((M.target - M.sendCircle) / 2)
+            .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .disabled(!ready)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: ready)
+        .accessibilityLabel(ShareStrings.send)
+        .accessibilityIdentifier("share.send")
+    }
+}
+
+/// The Workspaces composer's measures (`InlineTaskComposer`, `InlineComposerAttachmentStrip`,
+/// `ComposerFileChip`), so the two cards are one drawing.
+public enum ShareComposerMetrics {
+    public static let cardRadius: CGFloat = 22
+    public static let openSideMargin: CGFloat = 12
+    public static let maxOpenWidth: CGFloat = 640
+    public static let maxLines = 8
+    public static let sendCircle: CGFloat = 32
+    public static let target: CGFloat = 44
+    public static let photoSide: CGFloat = 100
+    public static let attachmentCorner: CGFloat = 16
+    public static let fileChipHeight: CGFloat = 60
+}
+
+/// The app's accent (written into the snapshot by the app), else the system's; and the
+/// composer's quiet fill (`cmuxMobileFill`).
+struct ShareLook {
+    let accent: Color
+    let onAccent: Color
+
+    init(_ look: ShareSnapshot.Look?) {
+        guard let look else {
+            accent = .accentColor
+            onAccent = .white
+            return
+        }
+        accent = Self.dynamic(light: look.accentLight, dark: look.accentDark) ?? .accentColor
+        onAccent = Self.dynamic(light: look.onAccentLight, dark: look.onAccentDark) ?? .white
+    }
+
+    static let fill = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.05) })
+
+    static func dynamic(light: String, dark: String) -> Color? {
+        guard let light = uiColor(light), let dark = uiColor(dark) else { return nil }
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    }
+
+    static func uiColor(_ hex: String) -> UIColor? {
+        let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                       blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+}
+
+extension View {
+    /// The composer card's glass (iOS 26), else a thin material with a hairline, as
+    /// `cmuxMobileGlassEffect` draws it.
+    @ViewBuilder func shareGlass<S: Shape>(in shape: S) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            background(.thinMaterial, in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.12), lineWidth: 0.5))
         }
     }
 }
 
-struct ShareThumbnail: View {
-    let item: ShareSheetItem
-    let remove: () -> Void
-    static let side: CGFloat = 76
+/// The shared items as the composer's strip draws a draft's: photos and videos as 100 pt
+/// tiles, files as the chat's file chip, each with its remove button inside it. Scrolls sideways.
+struct ShareAttachmentStrip: View {
+    let model: ShareSheetModel
+    let disabled: Bool
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            tile
-                .frame(width: Self.side, height: Self.side)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-            Button(action: remove) {
-                Image(systemName: "xmark.circle.fill")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.black.opacity(0.55))
-                    .font(.system(size: 20))
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // visible-only: the extension takes at most ShareLimits.maxItems (20) items.
+                ForEach(model.items) { item in
+                    let remove = { withAnimation(.snappy) { model.remove(item) } }
+                    if item.kind == .file, item.thumbnail == nil, item.state == .ready {
+                        ShareFileChip(item: item, disabled: disabled, remove: remove)
+                    } else {
+                        ShareThumbnail(item: item, disabled: disabled, remove: remove)
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .padding(3)
-            .accessibilityLabel(ShareStrings.removeItem)
+            .padding(.horizontal, 12)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(item.name)
+        .scrollClipDisabled()
+        .accessibilityLabel(model.summary)
+        .accessibilityIdentifier("share.attachments")
+    }
+}
+
+/// The composer's remove glyph (`ComposerAttachmentRemove`): drawn inside its attachment, a
+/// 44 pt target around it, on a dark disc over a photo.
+struct ShareRemoveButton: View {
+    let onPhoto: Bool
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(onPhoto ? Color.white : Color(.secondaryLabel))
+                .frame(width: 22, height: 22)
+                .background(onPhoto ? AnyShapeStyle(.black.opacity(0.55)) : AnyShapeStyle(Color(.tertiaryLabel).opacity(0.35)),
+                            in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(ShareStrings.removeItem)
+    }
+}
+
+/// A photo or video (or a file with a preview), as the composer's photo tile.
+struct ShareThumbnail: View {
+    let item: ShareSheetItem
+    let disabled: Bool
+    let remove: () -> Void
+    static let side = ShareComposerMetrics.photoSide
+
+    var body: some View {
+        tile
+            .frame(width: Self.side, height: Self.side)
+            .clipShape(RoundedRectangle(cornerRadius: ShareComposerMetrics.attachmentCorner, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                ShareRemoveButton(onPhoto: true, disabled: disabled, action: remove).padding(-5)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(item.name)
+            .accessibilityIdentifier("share.item")
     }
 
     @ViewBuilder private var tile: some View {
@@ -167,14 +336,9 @@ struct ShareThumbnail: View {
                 // the stack: the duration badge stays at the tile's corner instead of past its clip.
                 Color.clear.overlay { Image(uiImage: thumbnail).resizable().scaledToFill() }
             } else {
-                Color(.tertiarySystemFill)
+                ShareLook.fill
                 if item.kind == .file {
-                    VStack(spacing: 4) {
-                        Image(systemName: "doc.fill").font(.system(size: 24)).foregroundStyle(.secondary)
-                        Text((item.name as NSString).pathExtension.uppercased())
-                            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ShareFileTile(name: item.name).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             switch item.state {
@@ -195,17 +359,101 @@ struct ShareThumbnail: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(.black.opacity(0.5), in: Capsule())
-                    .padding(5)
+                    .padding(6)
                 } else if item.kind == .file, item.thumbnail != nil {
                     Text(item.name)
                         .font(.caption2.weight(.medium)).lineLimit(1)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5).padding(.vertical, 2)
                         .background(.black.opacity(0.5), in: Capsule())
-                        .padding(4)
+                        .padding(6)
                 }
             }
         }
+    }
+}
+
+/// A file with no preview, as the chat composer's file chip (`ComposerFileChip`): its kind's
+/// tile, its name over its kind and size, its remove button inside the trailing edge.
+struct ShareFileChip: View {
+    let item: ShareSheetItem
+    let disabled: Bool
+    let remove: () -> Void
+
+    var body: some View {
+        let kind = ShareFileKind(name: item.name)
+        HStack(spacing: 10) {
+            ShareFileTile(name: item.name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: item.name)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color(.label))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(verbatim: item.byteCount > 0
+                     ? "\(kind.label) · \(ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))" : kind.label)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: 140, alignment: .leading)
+            ShareRemoveButton(onPhoto: false, disabled: disabled, action: remove).padding(.horizontal, -8)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .frame(height: ShareComposerMetrics.fileChipHeight)
+        .background(ShareLook.fill, in: RoundedRectangle(cornerRadius: ShareComposerMetrics.attachmentCorner, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(item.name)
+        .accessibilityIdentifier("share.item")
+    }
+}
+
+/// A file kind as the chat composer draws it (`ComposerFileKind`): a color, a glyph and a short
+/// label ("PDF", "ZIP").
+public struct ShareFileKind: Equatable {
+    public let symbol: String
+    public let label: String
+    let red: Double, green: Double, blue: Double
+
+    public init(name: String) {
+        let ext = (name as NSString).pathExtension.lowercased()
+        let label = ext.isEmpty ? "FILE" : String(ext.uppercased().prefix(4))
+        switch ext {
+        case "pdf": (symbol, self.label, red, green, blue) = ("doc.richtext.fill", "PDF", 0.86, 0.24, 0.22)
+        case "mov", "mp4", "m4v": (symbol, self.label, red, green, blue) = ("play.fill", label, 0.42, 0.36, 0.90)
+        case "png", "jpg", "jpeg", "heic", "gif", "webp", "tiff", "svg":
+            (symbol, self.label, red, green, blue) = ("photo.fill", label, 0.16, 0.62, 0.48)
+        case "csv", "xls", "xlsx", "numbers", "tsv": (symbol, self.label, red, green, blue) = ("tablecells.fill", label, 0.18, 0.58, 0.30)
+        case "zip", "gz", "tar", "tgz", "7z", "rar", "xz": (symbol, self.label, red, green, blue) = ("archivebox.fill", label, 0.55, 0.47, 0.38)
+        case "swift", "rs", "ts", "tsx", "js", "jsx", "py", "go", "rb", "c", "h", "cpp", "m", "java", "kt",
+             "sh", "zsh", "json", "yaml", "yml", "toml", "html", "css", "sql", "zig":
+            (symbol, self.label, red, green, blue) = ("chevron.left.forwardslash.chevron.right", label, 0.20, 0.45, 0.92)
+        case "md", "txt", "rtf", "doc", "docx", "pages", "log": (symbol, self.label, red, green, blue) = ("doc.text.fill", label, 0.30, 0.52, 0.86)
+        default: (symbol, self.label, red, green, blue) = ("doc.fill", label, 0.47, 0.49, 0.54)
+        }
+    }
+
+    var color: Color { Color(red: red, green: green, blue: blue) }
+}
+
+/// The file kind's tile: a rounded square in its color, a white glyph over its label.
+struct ShareFileTile: View {
+    let name: String
+
+    var body: some View {
+        let kind = ShareFileKind(name: name)
+        VStack(spacing: 1) {
+            Image(systemName: kind.symbol).font(.system(size: 14, weight: .semibold))
+            Text(verbatim: kind.label)
+                .font(.system(size: 8, weight: .heavy, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(.white)
+        .frame(width: 40, height: 40)
+        .background(kind.color.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 
@@ -355,38 +603,75 @@ struct ShareRowButtonStyle: ButtonStyle {
     }
 }
 
-/// A destination's mark: Chief's, the agent's harness, or a terminal prompt, on a tinted circle.
+/// A destination's mark: Chief as the app draws Chief (its avatar on the contacts' monogram
+/// gradient, `ChiefAvatar`), the agent's harness, or a terminal prompt, on a tinted circle.
 struct ShareDestinationIcon: View {
     let destination: ShareDestination
+    var side: CGFloat = 34
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 34, height: 34)
-            .background(tint.gradient, in: Circle())
-            .accessibilityHidden(true)
+        Group {
+            if destination.kind == .chief {
+                ShareChiefMonogram(text: destination.avatar ?? "", side: side)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: side * 0.44, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: side, height: side)
+                    .background(tint.gradient, in: Circle())
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     private var symbol: String {
         switch destination.kind {
-        case .chief: "sparkles"
-        case .agent: "bubble.left.and.text.bubble.right.fill"
+        case .chief, .agent: "bubble.left.and.text.bubble.right.fill"
         case .terminal: "apple.terminal.fill"
         }
     }
 
     private var tint: Color {
-        switch destination.kind {
-        case .chief: .accentColor
-        case .agent:
-            switch destination.harness?.lowercased() {
-            case "claude": Color(red: 0.85, green: 0.47, blue: 0.34)
-            case "codex": Color(white: 0.2)
-            default: .indigo
-            }
-        case .terminal: Color(white: 0.38)
+        switch destination.harness?.lowercased() {
+        case "claude" where destination.kind == .agent: Color(red: 0.85, green: 0.47, blue: 0.34)
+        case "codex" where destination.kind == .agent: Color(white: 0.2)
+        case _ where destination.kind == .terminal: Color(white: 0.38)
+        default: .indigo
         }
+    }
+}
+
+/// Chief's monogram (`ChiefAvatar`, `Monogram`): its avatar text, white, on the muted slate
+/// gradient Messages draws a contact's initials on; "C" when Chief has none.
+public struct ShareChiefMonogram: View {
+    let text: String
+    let side: CGFloat
+
+    public init(text: String, side: CGFloat) {
+        self.text = text
+        self.side = side
+    }
+
+    public static let gradient = LinearGradient(
+        colors: [Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.33, green: 0.32, blue: 0.45, alpha: 1)
+                                                                        : UIColor(red: 0.66, green: 0.68, blue: 0.75, alpha: 1) }),
+                 Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.19, green: 0.18, blue: 0.27, alpha: 1)
+                                                                        : UIColor(red: 0.53, green: 0.55, blue: 0.62, alpha: 1) })],
+        startPoint: .top, endPoint: .bottom
+    )
+
+    public var body: some View {
+        let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        Circle()
+            .fill(Self.gradient)
+            .overlay {
+                Text(verbatim: shown.isEmpty ? "C" : shown)
+                    .font(.system(size: side * 0.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+            }
+            .frame(width: side, height: side)
     }
 }
 

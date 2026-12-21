@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileShare
 
-/// The destination picker: Recents first, then Chief, agents and terminals by their latest
+/// The destination picker: Chief first, then Recents, agents and terminals by their latest
 /// activity; search across title, workspace and Mac.
 @Suite struct ShareDirectoryTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -27,15 +27,28 @@ import Testing
         #expect(directory.sections[1].destinations.map(\.title) == ["Release notes", "Fix login flow"])
     }
 
+    /// Chief leads even when another destination was used last, and is never repeated in Recents
+    /// (Aziz, 2026-12-21: Chief is the first and default destination).
+    @Test func chiefLeadsAndIsNeverARecent() {
+        var recents = ShareRecents()
+        recents.record(ShareDestination.chiefID, at: now.addingTimeInterval(-20))
+        recents.record("agent:m1:w1:a", at: now)
+        let directory = ShareDirectory(destinations: destinations, recents: recents, query: "")
+        #expect(directory.sections.map(\.section) == [.chief, .recents, .agents, .terminals])
+        #expect(directory.sections[1].destinations.map(\.id) == ["agent:m1:w1:a"])
+        #expect(directory.all.first?.id == ShareDestination.chiefID)
+        #expect(directory.all.count == destinations.count, "each destination shows once")
+    }
+
     /// A recent destination shows in Recents alone, not again in its own section.
-    @Test func recentsComeFirstOnce() {
+    @Test func recentsComeAfterChiefOnce() {
         var recents = ShareRecents()
         recents.record("terminal:m2:w3:c", at: now.addingTimeInterval(-10))
         recents.record("agent:m1:w1:a", at: now)
         recents.record("gone:tab", at: now)
         let directory = ShareDirectory(destinations: destinations, recents: recents, query: "")
-        #expect(directory.sections.first?.section == .recents)
-        #expect(directory.sections.first?.destinations.map(\.id) == ["agent:m1:w1:a", "terminal:m2:w3:c"],
+        #expect(directory.sections.map(\.section).prefix(2) == [.chief, .recents])
+        #expect(directory.sections[1].destinations.map(\.id) == ["agent:m1:w1:a", "terminal:m2:w3:c"],
                 "a destination that no longer exists is skipped")
         #expect(directory.all.count == destinations.count, "each destination shows once")
         #expect(!directory.sections.map(\.section).contains(.terminals))
@@ -58,7 +71,7 @@ import Testing
         #expect(ShareDirectory(destinations: destinations, recents: recents, query: "codex").all.map(\.id) == ["agent:m1:w2:b"])
         #expect(ShareDirectory(destinations: destinations, recents: recents, query: "air").all.map(\.title) == ["zsh"])
         #expect(ShareDirectory(destinations: destinations, recents: recents, query: "nothing like it").isEmpty)
-        #expect(ShareDirectory(destinations: destinations, recents: recents, query: "a").sections.first?.section != .recents)
+        #expect(ShareDirectory(destinations: destinations, recents: recents, query: "a").sections.map(\.section).contains(.recents) == false)
     }
 
     @Test func detailNamesWorkspaceAndMac() {

@@ -9,6 +9,10 @@ public enum ShareStrings {
     static var messagePlaceholder: String {
         String(localized: "mobile.share.message.placeholder", defaultValue: "Add a message", bundle: .module)
     }
+    /// "Message Chief": the composer's placeholder names where it goes.
+    static func messageTo(_ name: String) -> String {
+        String(localized: "mobile.share.message.to", defaultValue: "Message \(name)", bundle: .module)
+    }
     static var search: String { String(localized: "mobile.share.search", defaultValue: "Search chats and terminals", bundle: .module) }
     static var sendTo: String { String(localized: "mobile.share.sendTo", defaultValue: "Send to", bundle: .module) }
     static var recents: String { String(localized: "mobile.share.section.recents", defaultValue: "Recents", bundle: .module) }

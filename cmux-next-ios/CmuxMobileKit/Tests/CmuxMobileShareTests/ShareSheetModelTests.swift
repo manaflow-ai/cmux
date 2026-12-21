@@ -37,12 +37,33 @@ import Testing
         #expect(ShareSheetModel(snapshot: noMac, recents: ShareRecents()).availability == .noMac)
     }
 
-    /// Sharing to the same chat again is one tap: the latest destination is already picked.
-    @Test func startsOnTheMostRecentDestination() {
+    /// Chief is the default destination, even after a share to another chat (Aziz, 2026-12-21:
+    /// "make this the first and default destination"); with no Chief, the latest one is picked.
+    @Test func startsOnChief() {
         var recents = ShareRecents()
         recents.record(terminal.id, at: now)
         let model = ShareSheetModel(snapshot: snapshot(), recents: recents, now: { now })
-        #expect(model.selected?.id == terminal.id)
+        #expect(model.selected?.id == ShareDestination.chiefID)
+        let noChief = ShareSnapshot(account: .ready, userID: "u1", macs: [.init(id: "m1", name: "Studio", isOnline: true)],
+                                    destinations: [agent, terminal], writtenAt: now)
+        #expect(ShareSheetModel(snapshot: noChief, recents: recents, now: { now }).selected?.id == terminal.id)
+    }
+
+    /// The composer names where it sends, and Chief's monogram is the avatar the app last had.
+    @Test func composerNamesTheDestinationAndChiefsAvatar() {
+        let chief = ShareDestination.chief(macID: "m1", macName: "Studio", avatar: "AZ")
+        let model = ShareSheetModel(snapshot: ShareSnapshot(account: .ready, userID: "u1", macs: [], destinations: [chief, agent],
+                                                            writtenAt: now), recents: ShareRecents(), now: { now })
+        #expect(model.selected?.avatar == "AZ")
+        #expect(ShareStrings.messageTo("Chief").contains("Chief"))
+    }
+
+    /// The send button takes the app's accent from the snapshot; a bad value falls back.
+    @Test func lookReadsTheAppsAccent() {
+        #expect(ShareLook.uiColor("#0064D1") != nil)
+        #expect(ShareLook.uiColor("0064D1") != nil)
+        #expect(ShareLook.uiColor("#XYZ") == nil)
+        #expect(ShareLook.dynamic(light: "#000000", dark: "nope") == nil)
     }
 
     @Test func sendsNeitherWhileLoadingNorWithNothing() {
