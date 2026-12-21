@@ -11,6 +11,7 @@
 @import "./environmentVault.css";
 @import "./cloudSection.css";
 @import "./glassControls.css";
+@import "./terminalMcp.css";
 @import "../shared/pageDensity.css";
 
 @import "../shared/transientMaterial.css";

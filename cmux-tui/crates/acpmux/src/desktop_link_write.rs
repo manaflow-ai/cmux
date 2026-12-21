@@ -31,6 +31,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 
+// One server entry other than the guest one (`cmux mcp install`), through these same editors.
+#[path = "desktop_link_server.rs"]
+pub mod server;
+
 /// How many rounds an edit runs against other writers before it is refused.
 pub(super) const EDIT_TRIES: usize = 3;
 

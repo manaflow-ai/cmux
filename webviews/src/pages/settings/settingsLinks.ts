@@ -63,6 +63,11 @@ function connectionNamed(name: string): SettingsConnection | null {
  * Cloud options > Environment variables > Open Projects & Setup). */
 const BARE_FOCUS_CARDS: readonly string[] = ["contextMenus", "cloudEnvironments"];
 
+/** Dotted focus keys that name a card (no row has them): the card's slot is the target, and the
+ * card reads the focus as given. `agents.terminalMcp` is Settings > Agents' terminal-agents card
+ * (Agents on This Mac's "Using an agent outside cmux?" pointer opens it). */
+const CARD_FOCUS: Readonly<Record<string, CategoryCard>> = { "agents.terminalMcp": "terminalMcp" };
+
 function ownsBareFocus(category: string): boolean {
   if (!isCategory(category)) return false;
   const { lead, trail } = categoryById(category);
@@ -103,6 +108,10 @@ type FocusHit = { section: string; focus: string | null; card: CategoryCard | nu
 function resolveFocus(focus: string, category: string | null, pathSection: string | undefined): FocusHit | null {
   const home = homes.get(focus);
   if (home) return { section: home.category, focus, card: null, target: rowTarget(focus), required: false };
+  const focusCard = CARD_FOCUS[focus];
+  const cardAt = focusCard ? cardHome(focusCard, category) : null;
+  if (focusCard && cardAt)
+    return { section: cardAt, focus, card: focusCard, target: cardTarget(focusCard), required: false };
   const customSection = phase1CustomRowSection(focus);
   if (customSection) return { section: customSection, focus, card: null, target: rowTarget(focus), required: false };
   if (focus.startsWith("card.")) {

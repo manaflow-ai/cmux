@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useCardMemory, useStore } from "../context";
+import { useCardMemory, useSettingsRouter, useStore } from "../context";
+import { sectionHref } from "../router";
 import type { AgentToolsCardRow, AgentToolsCardRun, AgentToolsCardState } from "../ops";
 import { t } from "../strings";
 
@@ -26,6 +27,7 @@ function statusPillFor(state: AgentToolsCardRow["state"]): { status: string; lab
 
 export function AgentToolsCard() {
   const store = useStore();
+  const router = useSettingsRouter();
   const [state, setState] = useCardMemory<AgentToolsCardState>("agentTools");
   const [busy, setBusy] = useState(false);
   const [copiedLine, setCopiedLine] = useState<string | null>(null);
@@ -38,7 +40,7 @@ export function AgentToolsCard() {
       read.current = true;
       void store.runAgentTools({ action: "refresh" }).then(setState);
     },
-    [store],
+    [store, setState],
   );
   // Re-check when returning from an external terminal after running a manual command.
   useEffect(() => {
@@ -56,7 +58,7 @@ export function AgentToolsCard() {
       document.removeEventListener("visibilitychange", onReturn);
       if (copyTimer.current) clearTimeout(copyTimer.current);
     };
-  }, [store]);
+  }, [store, setState]);
 
   const run = (gesture: AgentToolsCardRun) => {
     setBusy(true);
@@ -202,9 +204,26 @@ export function AgentToolsCard() {
         )}
       </section>
 
+      <section className="group" data-agent-tools-pointer="">
+        <div className="row-help agent-tools-pointer">
+          <span>{t("settingsWindow.terminalMcp.pointer.text")}</span>
+          <Button
+            type="button"
+            variant="subtle"
+            size="sm"
+            className="button"
+            data-agent-tools-action="terminalAgents"
+            onClick={() => void router.history.push(sectionHref("agents", "agents.terminalMcp"))}
+          >
+            {t("settingsWindow.terminalMcp.pointer.button")}
+          </Button>
+        </div>
+      </section>
+
+      {/* The manual lines stay, secondary: the terminal-agents card connects them in one click. */}
       {manual.length > 0 && (
-        <section className="group" data-agent-tools-manual="">
-          <h3 className="group-title">Use cmux Tools Outside cmux</h3>
+        <details className="group" data-agent-tools-manual="">
+          <summary className="group-title cursor-default select-none">Use cmux Tools Outside cmux</summary>
           <p className="accounts-sec-desc">Run a command in your terminal to connect agents started outside cmux.</p>
           <div className="rows">
             {manual.map((line) => {
@@ -239,7 +258,7 @@ export function AgentToolsCard() {
               );
             })}
           </div>
-        </section>
+        </details>
       )}
     </div>
   );

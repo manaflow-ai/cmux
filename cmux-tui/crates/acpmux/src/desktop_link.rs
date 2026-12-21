@@ -1017,9 +1017,9 @@ pub fn ensure_inbox_relay_once() {
     });
 }
 
-// Every edit of an app's config goes through it (`desktop_link_write.rs`).
+// Every edit of an app's config goes through it (`desktop_link_write.rs`; `write::server`: `cmux mcp install`).
 #[path = "desktop_link_write.rs"]
-mod write;
+pub mod write;
 use write::edit_file;
 
 #[cfg(all(test, acpmux_tests_rest))]

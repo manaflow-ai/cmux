@@ -1,0 +1,261 @@
+/* Settings > Agents > Use cmux in your terminal agents (components/TerminalAgentsMcpCard.tsx). The
+   page's own variables only, so it follows light and dark and the refined look; no font family of
+   its own (paths and diffs take the page's .font-mono). */
+.terminal-mcp-wrap-card {
+  display: contents;
+}
+
+.terminal-mcp .terminal-mcp-wrap {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.terminal-mcp .terminal-mcp-lede {
+  margin: 0 0 var(--ds-space-3);
+}
+
+.terminal-mcp-unlocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  margin: 0 0 var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-md, 8px);
+}
+
+.terminal-mcp-unlocks ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.terminal-mcp-unlock {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  font-size: var(--text-detail);
+  color: var(--text);
+}
+
+.terminal-mcp-unlock-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted-text);
+}
+
+.terminal-mcp-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  margin: 0 0 var(--ds-space-2);
+}
+
+.terminal-mcp .terminal-mcp-path {
+  font-size: var(--text-caption);
+}
+
+.terminal-mcp-badge {
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-detail);
+}
+
+.terminal-mcp-badge[data-tone="ok"],
+.terminal-mcp-ok {
+  color: var(--success);
+}
+
+.terminal-mcp-ok {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  margin-top: var(--ds-space-1);
+  font-size: var(--text-detail);
+}
+
+.terminal-mcp-check-icon {
+  flex: none;
+}
+
+.terminal-mcp-fix {
+  margin-left: var(--ds-space-1);
+  color: var(--text);
+}
+
+.terminal-mcp-under,
+.terminal-mcp-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  margin-top: var(--ds-space-2);
+}
+
+.terminal-mcp-confirm {
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-md, 8px);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.terminal-mcp-code {
+  display: block;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: var(--text-caption);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.terminal-mcp-diff {
+  max-height: 220px;
+  margin: 0;
+  padding: var(--ds-space-1) 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--muted-text);
+  white-space: pre;
+}
+
+.terminal-mcp-diff-line {
+  display: block;
+  padding: 0 8px;
+}
+
+.terminal-mcp-diff-line[data-diff="add"] {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.terminal-mcp-diff-line[data-diff="del"] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.terminal-mcp-diff-line[data-diff="hunk"],
+.terminal-mcp-diff-line[data-diff="meta"] {
+  color: var(--soft-text);
+}
+
+.terminal-mcp-actions,
+.terminal-mcp-copy-line {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-top: var(--ds-space-1);
+}
+
+.terminal-mcp-copy-line .terminal-mcp-code {
+  flex: 1;
+  min-width: 0;
+}
+
+.terminal-mcp-all-item {
+  border-top: 1px solid var(--border);
+  padding: var(--ds-space-1) 0;
+}
+
+.terminal-mcp-all-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  cursor: default;
+  user-select: none;
+}
+
+.terminal-mcp-all-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  margin-top: var(--ds-space-1);
+}
+
+.terminal-mcp .terminal-mcp-not-found {
+  margin-top: var(--ds-space-2);
+}
+
+.terminal-mcp-empty,
+.terminal-mcp-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  margin-top: var(--ds-space-3);
+}
+
+.terminal-mcp-footer {
+  align-items: stretch;
+  padding-top: var(--ds-space-3);
+  border-top: 1px solid var(--border);
+}
+
+.terminal-mcp-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.terminal-mcp-step {
+  display: flex;
+  gap: var(--ds-space-3);
+}
+
+.terminal-mcp-step-num {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-5);
+  height: var(--ds-space-5);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  font-size: var(--text-caption);
+  color: var(--muted-text);
+}
+
+.terminal-mcp-step[data-done="true"] .terminal-mcp-step-num {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.terminal-mcp-step-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.terminal-mcp-found {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+}
+
+.terminal-mcp-found-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+
+/* Agents on This Mac's pointer to the card (AgentToolsCard). */
+.agent-tools-pointer {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  white-space: normal;
+}

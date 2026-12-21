@@ -576,7 +576,7 @@ impl Backend for LiveBackend {
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command_args) = super::parse_globals(args).ok()?;
     let (scope, rest) = command_args.split_first()?;
-    (scope == "mcp").then(|| run(global, rest))
+    (scope == "mcp").then(|| super::setup::mcp_install::run_or(global, rest, run))
 }
 
 /// `cmux [global options] mcp <command>`.

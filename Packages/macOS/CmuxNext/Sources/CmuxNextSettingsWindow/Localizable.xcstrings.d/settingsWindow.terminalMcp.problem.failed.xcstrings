@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.problem.failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux couldn’t read which agents are set up. Try Refresh."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر على cmux معرفة الوكلاء المُعدّين. جرّب التحديث."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux nije mogao pročitati koji su agenti postavljeni. Pokušajte Osvježi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux kunne ikke læse, hvilke agenter der er konfigureret. Prøv Opdater."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux konnte nicht lesen, welche Agenten eingerichtet sind. Versuche Aktualisieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux no pudo leer qué agentes están configurados. Prueba Actualizar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux n’a pas pu lire quels agents sont configurés. Essayez Actualiser."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux non è riuscito a leggere quali agenti sono configurati. Prova Aggiorna."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux は設定済みのエージェントを読み取れませんでした。再読み込みしてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux មិនអាចអានថាភ្នាក់ងារណាខ្លះត្រូវបានរៀបចំទេ។ សាកល្បងផ្ទុកឡើងវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux가 설정된 에이전트를 읽지 못했습니다. 새로 고침을 눌러 보세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux kunne ikke lese hvilke agenter som er konfigurert. Prøv Oppdater."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux nie mógł odczytać, którzy agenci są skonfigurowani. Spróbuj Odśwież."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cmux não conseguiu ler quais agentes estão configurados. Tente Atualizar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux не удалось узнать, какие агенты настроены. Нажмите «Обновить»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux อ่านไม่ได้ว่าตั้งค่าเอเจนต์ใดไว้บ้าง ลองรีเฟรช"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux hangi ajanların ayarlı olduğunu okuyamadı. Yenile’yi deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux не вдалося дізнатися, які агенти налаштовано. Натисніть «Оновити»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux không đọc được những tác nhân nào đã thiết lập. Hãy thử Làm mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 无法读取已设置的智能体。请尝试刷新。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 無法讀取已設定的代理程式。請嘗試重新整理。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

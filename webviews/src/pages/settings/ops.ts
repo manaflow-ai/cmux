@@ -2179,6 +2179,72 @@ export type AgentToolsCardState = {
 /** One Agents on This Mac gesture; `turnOn` and `removeLeftover` run only on a click. */
 export type AgentToolsCardRun = { action: "refresh" | "turnOn" } | { action: "removeLeftover"; id: string };
 
+/** A terminal coding agent cmux can put its MCP server into (`cmux mcp status`, cmux-tui mcp_install.rs). */
+export type McpAgentId = "claude-code" | "codex" | "opencode" | "gemini" | "cursor" | "qwen";
+
+/** Where an agent's config stands with the cmux server: `notInstalled` (no CLI, no config folder),
+ * `absent` (no `cmux` entry), `connected` (ours, runs this cmux), `outdated` (ours from another
+ * cmux, or an older guest entry: Update replaces it), `foreign` (a `cmux` entry cmux did not write:
+ * never touched), `unreadable` (config could not be read; `detail` says why). */
+export type McpAgentState = "notInstalled" | "absent" | "connected" | "outdated" | "foreign" | "unreadable";
+
+/** What an install would change in one agent's config: a unified diff, and Claude Code's CLI line. */
+export type McpPreview = { file: string; diff: string; command: string | null };
+
+/** One agent row of `cmux --json mcp status|install|uninstall`. */
+export type McpAgentRow = {
+  id: McpAgentId;
+  /** The agent's own name ("Claude Code", "Gemini CLI"), never translated. */
+  name: string;
+  /** The detected binary, e.g. "/opt/homebrew/bin/claude". */
+  cli: string | null;
+  /** The config file, "~/"-abbreviated. */
+  config: string;
+  state: McpAgentState;
+  /** The CLI's own words (foreign/unreadable, or after a write: when it takes effect). */
+  detail: string | null;
+  /** The one terminal line that does the same install by hand. */
+  command: string;
+  /** Install and uninstall rows only. */
+  changed?: boolean;
+  preview?: McpPreview | null;
+  /** The copy of the file kept before the write (`<file>.cmux-backup`). */
+  backup?: string | null;
+};
+
+/** The server entry cmux writes: `{command: <this cmux binary>, args: ["mcp", "serve"]}`. */
+export type McpServerInfo = { command: string; args: string[] };
+
+/** `cmux --json mcp verify AGENT`, as the card keeps it. */
+export type McpCheck = { ok: boolean; tools: number; app: boolean; ms: number; error: string | null };
+
+/** Settings > Agents > Use cmux in your terminal agents (`SettingsTerminalAgentsMcp.state`). */
+export type TerminalMcpState = {
+  loading: boolean;
+  /** `unavailable`: no bundled CLI; `failed`: status did not answer. */
+  problem: "unavailable" | "failed" | null;
+  server: McpServerInfo | null;
+  agents: McpAgentRow[];
+  /** A dry-run install per agent id. */
+  previews: Record<string, McpPreview>;
+  /** The last verify per agent id, or `running`. */
+  checks: Record<string, McpCheck | "running">;
+  /** The last gesture's refusal per agent id. */
+  errors: Record<string, string>;
+  /** The agent id (or "all") a gesture runs for. */
+  busy: string | null;
+  /** The terminal command that does it all ("cmux mcp install"). */
+  manual: string;
+};
+
+/** One terminal-agents gesture; install and uninstall run only on a click (the host checks the gesture). */
+export type TerminalMcpRun =
+  | { action: "refresh" }
+  | { action: "preview"; id: string }
+  | { action: "install"; ids: string[] }
+  | { action: "uninstall"; id: string }
+  | { action: "verify"; id: string };
+
 /** Agent integrations part (`SettingsAgentIntegrations.state`). */
 export type IntegrationsState = {
   loading: boolean;
@@ -3152,6 +3218,10 @@ export type SettingsOps = {
   "cmux.settings.agentTools.state": [Record<string, never>, AgentToolsCardState];
   /** Native: Turn On (`agents.cmuxMcp`), Remove an old cmux entry (`cmux setup mcp --remove ID`) or refresh. */
   "cmux.settings.agentTools.run": [AgentToolsCardRun, AgentToolsCardState];
+  /** Native: terminal coding agents and whether their own configs hold the cmux MCP server (`cmux mcp status`). */
+  "cmux.settings.terminalMcp.state": [Record<string, never>, TerminalMcpState];
+  /** Native: refresh, preview, install, uninstall or verify (`cmux mcp ...`); returns the new state. */
+  "cmux.settings.terminalMcp.run": [TerminalMcpRun, TerminalMcpState];
   /** Native: the person's saved MCP servers (Settings > MCP Servers). */
   "cmux.settings.mcp.state": [Record<string, never>, McpServersState];
   /** Native: one MCP Servers gesture (`optchat-chief integrations --json signin|remove`, or refresh). */

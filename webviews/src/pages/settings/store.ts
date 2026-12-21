@@ -108,6 +108,8 @@ import {
   type ModelsState,
   type AgentToolsCardRun,
   type AgentToolsCardState,
+  type TerminalMcpRun,
+  type TerminalMcpState,
   type McpServersRun,
   type McpServersState,
   type HubRun,
@@ -1075,6 +1077,20 @@ export class SettingsStore {
   async runIntegrations(run: IntegrationsRun): Promise<IntegrationsState | null> {
     await this.request("cmux.settings.integrations.run", run);
     return this.integrationsState();
+  }
+
+  /** Settings > Agents > Use cmux in your terminal agents; null when the host has none. */
+  async terminalMcp(): Promise<TerminalMcpState | null> {
+    const reply = await this.request("cmux.settings.terminalMcp.state", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** One terminal-agents gesture, then the card as it is after it: the run's own answer, else a fresh
+   * read (null: the host has none). */
+  async runTerminalMcp(run: TerminalMcpRun): Promise<TerminalMcpState | null> {
+    const reply = await this.request("cmux.settings.terminalMcp.run", run);
+    if (reply.ok && reply.value && typeof reply.value === "object" && "agents" in reply.value) return reply.value;
+    return this.terminalMcp();
   }
 
   /** Settings > MCP Servers; null when the host has none. */

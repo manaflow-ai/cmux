@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.preview.backup" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A copy of the file is kept as %@. Disconnect removes only this entry."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُحتفظ بنسخة من الملف باسم %@. قطع الاتصال يزيل هذا الإدخال فقط."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopija datoteke čuva se kao %@. Prekid veze uklanja samo ovaj unos."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En kopi af filen gemmes som %@. Afbryd fjerner kun denne post."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Kopie der Datei bleibt als %@ erhalten. Trennen entfernt nur diesen Eintrag."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se guarda una copia del archivo como %@. Desconectar elimina solo esta entrada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une copie du fichier est conservée sous %@. Déconnecter ne retire que cette entrée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una copia del file viene conservata come %@. Disconnetti rimuove solo questa voce."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルのコピーは %@ として保存されます。接続解除はこの項目だけを削除します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ច្បាប់ចម្លងនៃឯកសារត្រូវបានរក្សាទុកជា %@។ ការផ្ដាច់លុបតែធាតុនេះប៉ុណ្ណោះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 사본은 %@(으)로 보관됩니다. 연결 해제는 이 항목만 제거합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En kopi av filen lagres som %@. Koble fra fjerner bare denne oppføringen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopia pliku zostaje zachowana jako %@. Rozłączenie usuwa tylko ten wpis."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma cópia do arquivo é mantida como %@. Desconectar remove apenas esta entrada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копия файла сохраняется как %@. Отключение удаляет только эту запись."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จะเก็บสำเนาไฟล์ไว้เป็น %@ การยกเลิกการเชื่อมต่อจะลบเฉพาะรายการนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyanın bir kopyası %@ olarak saklanır. Bağlantıyı kesmek yalnızca bu girdiyi kaldırır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копія файлу зберігається як %@. Відключення видаляє лише цей запис."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một bản sao của tệp được giữ là %@. Ngắt kết nối chỉ xóa mục này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件副本会保存为 %@。断开连接只会移除此条目。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檔案副本會保存為 %@。中斷連線只會移除此項目。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

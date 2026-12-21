@@ -69,6 +69,9 @@ import {
   type KeysState,
   type AgentToolsCardRun,
   type AgentToolsCardState,
+  type TerminalMcpRun,
+  type TerminalMcpState,
+  type McpCheck,
   type McpServersRun,
   type McpServersState,
   type LibraryListing,
@@ -118,6 +121,7 @@ import {
   type WebKitRuleSite,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
+import { MOCK_MCP_CHECK_OK, mockTerminalMcpSomeDetected, runMockTerminalMcp } from "./terminalMcpFixtures";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
 import { withEdits, type ThemeEditMap } from "../../theme/themeEdits";
 import { validate } from "./validate";
@@ -1268,6 +1272,13 @@ export class MockSettingsProvider {
         };
         return this.agentTools;
       },
+      "cmux.settings.terminalMcp.state": () => this.terminalMcp,
+      "cmux.settings.terminalMcp.run": (params) => {
+        const run = params as TerminalMcpRun;
+        if (run.action !== "refresh") this.terminalMcpRuns.push(run);
+        this.terminalMcp = runMockTerminalMcp(this.terminalMcp, run, this.terminalMcpCheck);
+        return this.terminalMcp;
+      },
       "cmux.settings.integrations.state": () => this.integrations,
       "cmux.settings.integrations.run": (params) => {
         const run = params as IntegrationsRun;
@@ -1585,6 +1596,8 @@ export class MockSettingsProvider {
       "cmux.settings.integrations.run",
       "cmux.settings.agentTools.state",
       "cmux.settings.agentTools.run",
+      "cmux.settings.terminalMcp.state",
+      "cmux.settings.terminalMcp.run",
       "cmux.settings.mcp.state",
       "cmux.settings.autocloud.state",
       "cmux.settings.autocloud.run",
@@ -2484,6 +2497,12 @@ export class MockSettingsProvider {
       "codex mcp add cmux -- '/Applications/cmux NEXT.app/Contents/Resources/bin/cmux' mcp serve",
     ],
   };
+  /** `cmux mcp status` as the app serves it (`SettingsTerminalAgentsMcp.state`). */
+  terminalMcp: TerminalMcpState = mockTerminalMcpSomeDetected();
+  /** Every terminal-agents gesture but refresh, in order. */
+  readonly terminalMcpRuns: TerminalMcpRun[] = [];
+  /** What a verify answers; default it reached cmux with two tools. */
+  terminalMcpCheck: McpCheck = MOCK_MCP_CHECK_OK;
   /** Agents on This Mac gestures the page sent (turnOn). */
   readonly agentToolsRuns: AgentToolsCardRun[] = [];
   /** When set, Remove keeps the entry and the host says why (`note`), as for an entry with
