@@ -26,6 +26,16 @@ extension ThemeTokens {
     }
 }
 
+extension SurfaceBackgrounds {
+    /// These backgrounds under `style`: its chrome tone on (Classic, ``ChromeStyle/stripTone``) or off. The window's
+    /// scope takes the file's `appearance.surfaces` and `appearance.twoTone` this way (`TerminalThemeSetting`).
+    public nonisolated func toned(by style: ChromeStyle) -> SurfaceBackgrounds {
+        var backgrounds = self
+        backgrounds.stripTone = style.stripTone
+        return backgrounds
+    }
+}
+
 extension SurfaceKind {
     /// Whether the Classic chrome tone paints this surface: the sidebar and the tab bar, never the content.
     public nonisolated var takesChromeStripTone: Bool { self == .sidebar || self == .tabBar }

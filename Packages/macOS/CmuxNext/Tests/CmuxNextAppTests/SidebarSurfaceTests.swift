@@ -210,8 +210,8 @@ extension MainPaneGutterSuites {
             // The app's settings path (`TerminalThemeSetting`) hands the window's scope the file's surface backgrounds.
             let file = CmuxConfigSnapshot.parse(.object(["appearance": .object(["chromeStyle": .string(style.rawValue)])]),
                                                 validDensities: SettingsApplier.validDensities, validMetrics: SettingsApplier.validMetrics)
-            #expect(file.windowSurfaceBackgrounds.stripTone == style.stripTone)
-            ThemeScope.app.setSurfaceBackgrounds(file.windowSurfaceBackgrounds)
+            #expect(file.surfaceBackgrounds.toned(by: file.chromeStyle).stripTone == style.stripTone)
+            ThemeScope.app.setSurfaceBackgrounds(file.surfaceBackgrounds.toned(by: file.chromeStyle))
             let (window, root) = openRoot()
             defer { window.close() }
             let surface = root.themeTokens.surfaceBackground.withAlpha(1)
