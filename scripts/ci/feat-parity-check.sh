@@ -144,14 +144,30 @@ cap_clippy_jobs() {
 # by their absolute $CARGO_HOME path, so clippy-base-seed.sh restore skips the seed whenever
 # CARGO_HOME differs from the seed's cargo-home. Prepare the seed's CARGO_HOME before restoring.
 prepare_clippy_seed_cargo_home() {
-  local have="${CARGO_HOME:-$HOME/.cargo}" want name
+  local have="${CARGO_HOME:-$HOME/.cargo}" want name tmp mode
   if ! want="$(bash "$root/scripts/ci/clippy-base-seed.sh" cargo-home-prepare)" || [[ -z "$want" ]]; then
     echo "clippy seed cargo-home: keeping $have (seed will be skipped)"
     return 0
   fi
+  # Never symlink into a per-user $have (e.g. 0700 /home/runner/.cargo) and never copy with raw 0600 perms:
+  # another UID on the same host (cmux-step vs runner) would hit Permission denied (os error 13) in cargo.
   for name in config.toml config credentials.toml; do
-    if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then
-      ln -s "$have/$name" "$want/$name" || true
+    if [[ -f "$have/$name" && -r "$have/$name" && ! -e "$want/$name" && ! -L "$want/$name" ]]; then
+      mode=0664
+      [[ "$name" == credentials.toml ]] && mode=0640
+      tmp="$(mktemp "$want/.${name}.XXXXXX" 2>/dev/null)" || tmp=""
+      if [[ -n "$tmp" ]]; then
+        if cat "$have/$name" > "$tmp" 2>/dev/null && chmod "$mode" "$tmp" 2>/dev/null; then
+          ln "$tmp" "$want/$name" 2>/dev/null || [[ -r "$want/$name" ]] || mv -f "$tmp" "$want/$name" 2>/dev/null || true
+        fi
+        rm -f "$tmp" 2>/dev/null || true
+      fi
+    fi
+  done
+  for name in config.toml config credentials.toml; do
+    if [[ ( -e "$want/$name" || -L "$want/$name" ) && ! -r "$want/$name" ]]; then
+      echo "clippy seed cargo-home: $want/$name is not readable; keeping $have (seed will be skipped)"
+      return 0
     fi
   done
   export CARGO_HOME="$want"

@@ -79,13 +79,67 @@ prepare_cargo_home() {
     fi
   else
     owner="$(stat -c %U "$want" 2>/dev/null || true)"
-    if [[ -n "$g" && "$owner" =~ ^runner[0-9]*$ && "$(stat -c %G "$want" 2>/dev/null)" != "$g" ]]; then
+    if [[ -n "$g" && "$owner" =~ ^(runner[0-9]*|cmux-step)$ && "$(stat -c %G "$want" 2>/dev/null)" != "$g" ]]; then
       share || echo "clippy base seed: could not share $want with group $g" >&2
     fi
   fi
-  if [[ -d "$want" && -w "$want" ]]; then echo "$want"; return 0; fi
-  echo "$want is not writable here (owner ${owner:-?}, shared group ${g:-none})" >&2
-  return 1
+  if [[ ! -d "$want" || ! -w "$want" ]]; then
+    echo "$want is not writable here (owner ${owner:-?}, shared group ${g:-none})" >&2
+    return 1
+  fi
+  # Heal or remove any symlinked/unreadable config/credentials files that another UID cannot read.
+  # On dual-use Linux hosts (e.g. owned cmux-step + pool runner sharing /var/tmp/cmux-clippy-seed-cargo-home),
+  # /opt/cmux-job-start.sh writes ~/.cargo/config.toml via mktemp (0600) + mv; workflows that then run
+  # `cp -n "$have/config.toml" "$want/config.toml"` preserve 0600 on open(O_CREAT, 0600), which masks
+  # the directory default POSIX ACL (mask::---, effective:---) and leaves config.toml unreadable by every
+  # other UID (`cargo metadata` fails with Permission denied, os error 13; job 4b436cfd19a810a91e43e84b).
+  # Symlinks into a 0700 per-user ~/.cargo fail the same way.
+  # Atomically replace any symlink/unreadable config.toml (or pre-populate if absent) with a clean 0664
+  # regular file so existing workflows' `[[ ! -e "$want/config.toml" ]] && cp -n ...` never drop a 0600
+  # per-slot config into the shared directory.
+  local name path tmp
+  path="$want/config.toml"
+  if [[ -L "$path" || ! -e "$path" || ! -r "$path" ]]; then
+    tmp="$(mktemp "$want/.config.toml.XXXXXX" 2>/dev/null)" || tmp=""
+    if [[ -n "$tmp" ]]; then
+      if printf '# Shared clippy-seed CARGO_HOME; per-slot settings come from env vars.\n' > "$tmp" 2>/dev/null \
+          && chmod 0664 "$tmp" 2>/dev/null; then
+        [[ -z "$g" ]] || chgrp "$g" "$tmp" 2>/dev/null || true
+        if [[ -L "$path" || ( -e "$path" && ! -r "$path" ) ]]; then
+          mv -f "$tmp" "$path" 2>/dev/null \
+            || { (( ${#sudo[@]} > 0 )) && "${sudo[@]}" mv -f "$tmp" "$path" 2>/dev/null; } || true
+        else
+          ln "$tmp" "$path" 2>/dev/null || [[ -r "$path" ]] || mv -f "$tmp" "$path" 2>/dev/null || true
+        fi
+      fi
+      rm -f "$tmp" 2>/dev/null || true
+    fi
+  elif [[ -f "$path" && -O "$path" ]]; then
+    [[ -z "$g" ]] || chgrp "$g" "$path" 2>/dev/null || true
+    chmod 0664 "$path" 2>/dev/null || true
+  fi
+  for name in config credentials.toml; do
+    path="$want/$name"
+    if [[ -L "$path" || ( -e "$path" && ! -r "$path" ) ]]; then
+      rm -f "$path" 2>/dev/null || { (( ${#sudo[@]} > 0 )) && "${sudo[@]}" rm -f "$path" 2>/dev/null; } || true
+    elif [[ -f "$path" && -O "$path" ]]; then
+      [[ -z "$g" ]] || chgrp "$g" "$path" 2>/dev/null || true
+      if [[ "$name" == credentials.toml ]]; then
+        chmod 0640 "$path" 2>/dev/null || true
+      else
+        chmod 0664 "$path" 2>/dev/null || true
+      fi
+    fi
+  done
+  for name in config.toml config credentials.toml; do
+    path="$want/$name"
+    if [[ ( -e "$path" || -L "$path" ) && ! -r "$path" ]]; then
+      echo "$path is not readable here" >&2
+      return 1
+    fi
+  done
+  echo "$want"
+  return 0
 }
 
 # The resolved CARGO_HOME is part of the key: Cargo fingerprints registry crates by their absolute source path, so a

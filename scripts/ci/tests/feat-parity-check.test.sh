@@ -458,6 +458,29 @@ out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" 
 grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset stamps=clippy-seed/clippy-seed/0 seed=1 scope=1 --repo --base --lints-on-changed-lines$' "$TMP/calls" || fail "compile-rust did not cap jobs at 2 (10 GiB/job): $(calls)"
 grep -q "^clippy-base-seed cargo-home-prepare " "$TMP/calls" || fail "compile-rust did not prepare seed CARGO_HOME: $(calls)"
 grep -q "^clippy-base-seed restore .* cargo_home=.*/\.build/clippy-seed-cargo-home$" "$TMP/calls" || fail "compile-rust restore did not see prepared CARGO_HOME: $(calls)"
+# prepare_clippy_seed_cargo_home copies 0600 $have/config.toml as a regular 0664 file (never a symlink, never 0600).
+rm -rf "$C/.build/clippy-seed-cargo-home" "$TMP/have-cargo"
+mkdir -p "$TMP/have-cargo"
+printf '[build]\njobs = 2\n' >"$TMP/have-cargo/config.toml"
+chmod 0600 "$TMP/have-cargo/config.toml"
+: >"$TMP/calls"
+out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CARGO_HOME="$TMP/have-cargo" CMUX_CI_STEP_KEY=k \
+  CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
+  /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust with 0600 have/config.toml failed: $out"
+[[ -f "$C/.build/clippy-seed-cargo-home/config.toml" && ! -L "$C/.build/clippy-seed-cargo-home/config.toml" ]] || fail "seed config.toml must be a regular file, not a symlink"
+cfg_mode=$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$C/.build/clippy-seed-cargo-home/config.toml")
+[[ "$cfg_mode" == "0o664" ]] || fail "seed config.toml must be 0o664, got $cfg_mode"
+# If the prepared CARGO_HOME still holds an unreadable config.toml (e.g. cross-UID 0600), fall back to $have instead of crashing cargo.
+if [[ "$(id -u)" != 0 ]]; then
+  chmod 0000 "$C/.build/clippy-seed-cargo-home/config.toml"
+  : >"$TMP/calls"
+  out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CARGO_HOME="$TMP/have-cargo" CMUX_CI_STEP_KEY=k \
+    CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
+    /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust fallback on unreadable seed config.toml failed: $out"
+  chmod 0644 "$C/.build/clippy-seed-cargo-home/config.toml"
+  grep -q "is not readable; keeping $TMP/have-cargo" < <(printf '%s\n' "$out") || fail "did not log fallback for unreadable seed config.toml: $out"
+  grep -q "^clippy-base-seed restore .* cargo_home=$TMP/have-cargo$" "$TMP/calls" || fail "did not keep have CARGO_HOME when seed config.toml was unreadable: $(calls)"
+fi
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"

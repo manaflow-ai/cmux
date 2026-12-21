@@ -167,5 +167,59 @@ mkdir -p "$work/ro"; chmod 555 "$work/ro"
 out="$(prep "$work/ro/cargo" "$mygroup" 2>"$work/prep.err")"; rc=$?
 check "a path this user cannot make or write fails with the reason" '[[ $rc == 1 && -z "$out" ]] && grep -q "is not writable here" "$work/prep.err"'
 chmod 755 "$work/ro"
+
+# Shared config.toml cross-UID / 0600 / symlink / concurrency regressions (job 4b436cfd19a810a91e43e84b).
+cfg_dir="$work/shared-cfg-cargo"
+out="$(prep "$cfg_dir" "$mygroup" 2>/dev/null)"; rc=$?
+check "cargo-home-prepare pre-populates a world- and group-readable regular config.toml"   '[[ $rc == 0 && -f "$cfg_dir/config.toml" && ! -L "$cfg_dir/config.toml" && "$(( 0$(stat -c %a "$cfg_dir/config.toml") & 044 ))" == "$(( 044 ))" ]]'
+# Simulate an existing workflow running `[[ ! -e "$want/config.toml" ]] && cp -n "$have/config.toml" "$want/config.toml"`
+# with a 0600 source file written by /opt/cmux-job-start.sh (mktemp + mv).
+mkdir -p "$work/private-have"
+printf '[build]\njobs = 4\n' > "$work/private-have/config.toml"
+chmod 0600 "$work/private-have/config.toml"
+if [[ -f "$work/private-have/config.toml" && ! -e "$cfg_dir/config.toml" ]]; then
+  cp -n "$work/private-have/config.toml" "$cfg_dir/config.toml" 2>/dev/null || true
+fi
+check "pre-populated config.toml prevents workflow cp -n from dropping a 0600 config"   '[[ "$(( 0$(stat -c %a "$cfg_dir/config.toml") & 044 ))" == "$(( 044 ))" ]] && ! grep -q "jobs = 4" "$cfg_dir/config.toml"'
+# Restrictive 0600 owned config.toml (e.g. left by an earlier runner job) is widened to group+world readable.
+printf '[build]\njobs = 4\n' > "$cfg_dir/config.toml"
+chmod 0600 "$cfg_dir/config.toml"
+out="$(prep "$cfg_dir" "$mygroup" 2>/dev/null)"; rc=$?
+check "cargo-home-prepare widens an owned 0600 config.toml to group+world readable"   '[[ $rc == 0 && -f "$cfg_dir/config.toml" && "$(( 0$(stat -c %a "$cfg_dir/config.toml") & 044 ))" == "$(( 044 ))" ]]'
+# Unreadable 0000 config.toml (simulating cross-UID 0600 owned by another runner user) is atomically replaced.
+printf 'secret\n' > "$cfg_dir/config.toml"
+chmod 0000 "$cfg_dir/config.toml"
+out="$(prep "$cfg_dir" "$mygroup" 2>/dev/null)"; rc=$?
+check "cargo-home-prepare replaces an unreadable config.toml with a readable 0664 file" \
+  '[[ $rc == 0 && -r "$cfg_dir/config.toml" && ! -L "$cfg_dir/config.toml" && "$(( 0$(stat -c %a "$cfg_dir/config.toml") & 044 ))" == "$(( 044 ))" ]] && { [[ "$(id -u)" == 0 ]] || ! grep -q "secret" "$cfg_dir/config.toml"; }'
+# If POSIX ACLs are active on the filesystem, verify cp -n from a 0600 file masks ACLs and cargo-home-prepare restores mask rw-.
+if command -v getfacl >/dev/null 2>&1 && getfacl "$cfg_dir" 2>/dev/null | grep -q "^default:mask::"; then
+  rm -f "$cfg_dir/config.toml"
+  cp -n "$work/private-have/config.toml" "$cfg_dir/config.toml"
+  out="$(prep "$cfg_dir" "$mygroup" 2>/dev/null)"; rc=$?
+  check "cargo-home-prepare restores POSIX ACL mask on a 0600 cp -n config.toml" \
+    '[[ $rc == 0 ]] && getfacl "$cfg_dir/config.toml" 2>/dev/null | grep -q "^mask::rw-"'
+fi
+# Symlinked config.toml (e.g. into a 0700 per-user ~/.cargo) and dangling config/credentials symlinks are replaced/removed.
+rm -f "$cfg_dir/config.toml"
+ln -s "$work/private-have/config.toml" "$cfg_dir/config.toml"
+ln -s "$work/no-such-file" "$cfg_dir/config"
+ln -s "$work/no-such-file" "$cfg_dir/credentials.toml"
+out="$(prep "$cfg_dir" "$mygroup" 2>/dev/null)"; rc=$?
+check "cargo-home-prepare replaces symlinked config.toml and removes symlinked config/credentials"   '[[ $rc == 0 && -f "$cfg_dir/config.toml" && ! -L "$cfg_dir/config.toml" && ! -L "$cfg_dir/config" && ! -L "$cfg_dir/credentials.toml" && "$(( 0$(stat -c %a "$cfg_dir/config.toml") & 044 ))" == "$(( 044 ))" ]]'
+# Concurrent cargo-home-prepare invocations on a fresh dir all succeed cleanly without stray temp files.
+conc_dir="$work/concurrent-cargo"
+conc_pids=()
+for i in $(seq 1 12); do
+  (umask 0077; prep "$conc_dir" "$mygroup" >"$work/conc-$i.out" 2>"$work/conc-$i.err") &
+  conc_pids+=($!)
+done
+conc_ok=1
+for i in $(seq 1 12); do
+  wait "${conc_pids[$((i - 1))]}" || conc_ok=0
+  [[ "$(cat "$work/conc-$i.out")" == "$conc_dir" ]] || conc_ok=0
+done
+check "concurrent cargo-home-prepare under umask 0077 leaves readable config.toml and no stray temp files"   '[[ $conc_ok == 1 && -f "$conc_dir/config.toml" && ! -L "$conc_dir/config.toml" && "$(( 0$(stat -c %a "$conc_dir/config.toml") & 044 ))" == "$(( 044 ))" && -z "$(find "$conc_dir" -maxdepth 1 -name ".config.toml.*" -print -quit)" ]]'
+
 check "usage error without a mode" '! bash "$work/repo/scripts/ci/clippy-base-seed.sh" >/dev/null 2>&1'
 exit $fail
