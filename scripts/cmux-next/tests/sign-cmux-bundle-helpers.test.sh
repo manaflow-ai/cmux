@@ -31,6 +31,9 @@ make_app() { # <app> <bundle id>
   printf '#!/bin/sh\n' > "$app/Contents/Resources/bin/cmux-shell-hook"
   chmod +x "$app/Contents/Resources/bin/cmux-shell-hook"
   ln -s cmux "$app/Contents/Resources/bin/cmux-tui"
+  mkdir -p "$app/Contents/Library/RemoteLayerSample"
+  printf 'MACHO\n' > "$app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample"
+  chmod +x "$app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample"
 }
 sign() { # <app> <log>
   CODESIGN_LOG="$2" CMUX_CODESIGN_TOOL="$TMP/tools/codesign" CMUX_FILE_TOOL="$TMP/tools/file" \
@@ -47,7 +50,7 @@ for f in "$APP"/Contents/Resources/libexec/* "$APP"/Contents/Resources/bin/cmux 
   grep -q -- "--sign Developer ID Application: Test (TEAMID1234) .*$f\$" "$TMP/nightly.log" \
     || fail "$rel was not signed with the team identity"
 done
-[[ "$(grep -c -- '--sign' "$TMP/nightly.log")" == 5 ]] || fail "expected 5 signatures: $(cat "$TMP/nightly.log")"
+[[ "$(grep -c -- '--sign' "$TMP/nightly.log")" == 6 ]] || fail "expected 6 signatures: $(cat "$TMP/nightly.log")"
 helper_line=$(grep -- '/libexec/cmux-server-helper$' "$TMP/nightly.log")
 [[ "$helper_line" == *"--options runtime --timestamp"*"--identifier cmux-server-helper"* ]] \
   || fail "root helper not signed with the hardened runtime, a timestamp and its identifier: $helper_line"
@@ -55,6 +58,11 @@ helper_line=$(grep -- '/libexec/cmux-server-helper$' "$TMP/nightly.log")
 grep -q -- "--entitlements .*cmux-helper.entitlements .*/libexec/cmux-extra-helper\$" "$TMP/nightly.log" \
   || fail "other libexec helpers must get the helper entitlements"
 grep -q 'cmux-shell-hook\|bin/cmux-tui$' "$TMP/nightly.log" && fail "a script or symlink was codesigned"
+# The sample helper app a Nightly carries: the team identity, the hardened runtime, its identifier, no entitlements.
+sample_line=$(grep -- '/Library/RemoteLayerSample/cmux-remote-layer-sample$' "$TMP/nightly.log") || fail "sample helper not signed"
+[[ "$sample_line" == *"--options runtime --timestamp --sign Developer ID Application: Test (TEAMID1234) --identifier cmux-remote-layer-sample"* ]] \
+  || fail "sample helper not signed with the hardened runtime, the team identity and its identifier: $sample_line"
+[[ "$sample_line" != *--entitlements* ]] || fail "sample helper got entitlements: $sample_line"
 
 # The launchd plists follow the final bundle id (they are sealed by the app signature).
 label() { /usr/libexec/PlistBuddy -c 'Print :Label' "$1"; }
@@ -71,5 +79,6 @@ sign "$APP" "$TMP/stable.log" >/dev/null || fail "stable signing failed"
 [[ ! -e "$APP/Contents/Library/LaunchDaemons" && ! -e "$APP/Contents/Library/LaunchAgents" ]] || fail "stable keeps server plists"
 grep -q 'cmux-server-helper' "$TMP/stable.log" && fail "stable signed a removed helper"
 grep -q -- '/libexec/cmux-extra-helper$' "$TMP/stable.log" || fail "stable did not sign the other libexec helper"
+grep -q -- '/RemoteLayerSample/cmux-remote-layer-sample$' "$TMP/stable.log" || fail "stable did not sign the sample helper"
 
 echo "sign-cmux-bundle-helpers tests: ok"

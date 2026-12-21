@@ -694,6 +694,10 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
             if codex {
                 flags(&mut env, &["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
                 env.insert("CODEX_PROMPT_CACHE_KEY".into(), key("turn"));
+                // The host can fence a text interruption only at the
+                // server's own pipes. Chief already has its own login
+                // directory and keeps this turn server across messages.
+                env.insert(crate::codex_pool::SWITCH_ENV.into(), "0".into());
                 let chief = ctx.chief(&b.home_id)?;
                 env.insert(
                     "CODEX_HOME".into(),

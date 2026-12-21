@@ -1,3 +1,4 @@
+import { translate } from "../i18n";
 import type { SubagentRetryNotice } from "../subagents/retryState";
 import { queuedAuthor, type Participant } from "../multiplayer/participants";
 import type {
@@ -25,6 +26,53 @@ import { incomingPrompt, type IncomingContext, type IncomingMessage } from "../c
 import type { InboxNotice } from "../conversation/inboxNotice";
 import { withoutRelayEnvelope, withoutRelayLabel, withoutRelayLabelOfMessage } from "../conversation/relayEnvelope";
 import { bareSender, provenanceAuthenticated } from "../conversation/senderIdentity";
+
+export function failedSteerDelivery(delivery: PromptDelivery, error: string): PromptDelivery {
+  return { ...delivery, state: "failed", failedAt: Date.now(), hop: "acpmux", error };
+}
+
+/// A rebuild may start before a refusal that released this prompt ID.
+/// The earlier echo must never claim the later resubmission's row.
+export function priorPromptKey(key: string | undefined, seq: number): string | undefined {
+  if (key?.startsWith("user-") && Number(key.slice(5)) > seq) return undefined;
+  return key;
+}
+
+/// A rejected steer cannot carry a later resubmission into a hidden row.
+/// Keep its original echo by the notice, without the waiting badge.
+export function retireRefusedSteer(
+  id: string,
+  rows: Map<string, AcpmuxRow>,
+  steers: Map<string, string>,
+  prompts: Map<string, string>,
+  waiting: readonly { rowId: string; promptId?: string }[],
+  late: string[],
+): [typeof waiting, string[]] {
+  const key = steers.get(id);
+  if (!key) return [waiting, late];
+  steers.delete(id);
+  if (prompts.get(id) === key) prompts.delete(id);
+  const row = rows.get(key);
+  if (row?.steer) {
+    rows.set(key, {
+      ...row,
+      steer: undefined,
+      steerOverReply: undefined,
+      steerPromptId: undefined,
+      version: row.version + 1,
+    });
+  }
+  return [waiting.filter((w) => w.rowId !== key), late.filter((rowId) => rowId !== key)];
+}
+
+/// A refused correction after a restart can be missing context. Its daemon
+/// diagnostic is for logs. Give the same resend advice on both delivery paths.
+export function refusalMessage(msg: { errorCode?: unknown; error?: unknown }, queued: boolean): string {
+  if (msg.errorCode === "correction_unconfirmed") return translate("queue.correctionUnconfirmed");
+  if (msg.errorCode === "correction_incomplete") return translate("queue.correctionIncomplete");
+  const reason = typeof msg.error === "string" && msg.error ? msg.error : translate("transport.refused");
+  return queued ? translate("queue.promptRefused", { reason }) : reason;
+}
 
 /// A queue row's entry. acpmux's ask to resume a failed subagent (`retry`) comes from its `queued`
 /// record (`subagentRetryNotice`) or a listing (`listedRetry`); every rebuild of the entry passes it on.

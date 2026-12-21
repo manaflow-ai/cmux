@@ -225,6 +225,9 @@ pub(super) struct Slot<'a> {
     pub(super) no_queue: bool,
     /// `PromptOptions::admitted`.
     pub(super) admitted: bool,
+    pub(super) fallback_steer_seq: Option<u64>,
+    /// Only until accepted: a Stop after queueing deliberately starts the queue.
+    pub(super) steer_epoch: Option<&'a super::prompt_admission::SteerStart>,
     /// An automatic continuation (`PromptOptions::after_turn`, `auto_resume.rs`): it never
     /// queues, so a prompt about to start its turn (`Session::turn_claimed`) does not make it
     /// queue; it waits for the lock, and `check_cut` decides after.
@@ -756,7 +759,14 @@ impl Hub {
                         }
                     };
                     let answer = self
-                        .steer_queued(session, run, p.client, p.prompt_id, on_start, agent_steer)
+                        .steer_queued(
+                            session,
+                            run,
+                            p.client,
+                            (p.prompt_id, &turn_id),
+                            on_start,
+                            agent_steer,
+                        )
                         .await;
                     // Refused: logged, so a restart does not queue it again (`lost_start.rs`).
                     if let Err(e) = &answer {
@@ -782,23 +792,19 @@ impl Hub {
         session: &Arc<Session>,
         run: Arc<PromptRun>,
         client: &str,
-        prompt_id: &str,
+        origin: (&str, &str),
         on_start: bool,
         agent_steer: bool,
     ) -> Answer {
+        let (prompt_id, queued_turn) = origin;
         let (control, trust_gate) = (run.control, run.trust_gate);
         let digest = super::digest::inbox_digest::is_digest(run.provenance.as_ref());
-        // The person's Send now (`queue_edit.rs`) marks it in `steer_now.step` until it steers.
-        let persons = session
-            .steer_now
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .step
-            .contains(prompt_id);
+        let persons = session.clicked_steer(prompt_id);
         let (prompt_id, provenance) = (Some(prompt_id.to_owned()), run.provenance.clone());
         let opts = PromptOptions {
             prompt_id,
             message_id: run.message_id.clone(),
+            from_queue_turn: Some(queued_turn.to_owned()),
             control,
             cloud_mobile: run.cloud_mobile,
             trust_gate,
@@ -828,20 +834,6 @@ impl Hub {
             && let Err(e) = self.cancel(session).await
         {
             tracing::warn!(session = %session.id, "interrupt for a steer: {}", e.message);
-        }
-    }
-
-    /// Stops only the targeted turn and preserves the prompt that requested its replacement.
-    pub(super) async fn cancel_turn_for_replacement(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        turn_id: &str,
-        prompt_id: &str,
-    ) {
-        if session.turn().is_some_and(|t| t.turn_id == turn_id)
-            && let Err(e) = self.cancel_preserving_queued(session, Some(prompt_id)).await
-        {
-            tracing::warn!(session = %session.id, "interrupt for a queued prompt: {}", e.message);
         }
     }
 
@@ -934,6 +926,10 @@ impl Hub {
         // run it (`restore_queues`). Made, and its images kept, before the queue's lock: a large
         // image is written without holding up the queue.
         let mut queued = json!({"text": p.text, "client": p.client, "promptId": p.prompt_id, "turnId": turn_id, "prompt": p.blocks, "control": p.control.as_str(), "trustGate": p.trust_gate, "cloudMobile": p.cloud_mobile, "phoneAsApp": self.phone_record(p.control, p.full_access_device)});
+        if let Some(seq) = p.fallback_steer_seq {
+            // Recovered rows have separate restart ordering semantics.
+            queued.set("fallbackSteerSeq", json!(seq));
+        }
         if let Some(agent) = p.agent {
             queued.set("fromAgent", json!(agent));
         }
@@ -991,6 +987,12 @@ impl Hub {
         }
         // Read before the queue's lock, as every other reader of the turn takes it.
         let behind_compact = queue_after_compaction::after_compaction(session, p);
+        // A cold stop index can require disk I/O. Load it before taking the queue.
+        if p.admitted || p.interrupt {
+            self.prompt_is_stopped(session, p.prompt_id).inspect_err(|_| {
+                session.queued.fetch_sub(1, Ordering::SeqCst);
+            })?;
+        }
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -998,6 +1000,15 @@ impl Hub {
         let refused = |_: &RpcError| {
             session.queued.fetch_sub(1, Ordering::SeqCst);
         };
+        // A correction can be stopped during the asynchronous liveness
+        // probe. Its epoch covers a whole-turn Stop, not a targeted one.
+        if p.steer_epoch.is_some_and(|start| start.stopped(session))
+            || ((p.steer_epoch.is_some() || p.admitted || p.interrupt)
+                && self.prompt_is_stopped(session, p.prompt_id).inspect_err(refused)?)
+        {
+            session.queued.fetch_sub(1, Ordering::SeqCst);
+            return Err(super::turns::stopped_before_prompt());
+        }
         if awaiting_owner {
             queue_approve::held_cap(&queue, p.provenance).inspect_err(refused)?;
         }
@@ -1378,37 +1389,6 @@ impl Hub {
         resumed
     }
 
-    /// Puts a waiting prompt sent now at the head of the queue; a failed turn no longer holds
-    /// it, nor does the turn it stops. False when it no longer waits; `queue.not_author` when
-    /// `editor` did not send it (`author.rs`).
-    pub(super) fn put_next(
-        &self,
-        session: &Arc<Session>,
-        prompt_id: &str,
-        editor: crate::author::Editor<'_>,
-    ) -> Result<bool, RpcError> {
-        {
-            let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(from) = queue.iter().position(|q| q.prompt_id == prompt_id) else {
-                return Ok(false);
-            };
-            let Some(item) = queue.get(from) else { return Ok(false) };
-            crate::author::may_change(editor, item.sender())?;
-            // Checked under the lock that moves it (`queue_approve.rs`).
-            released(item)?;
-            // Only the last prompt sent now: one sent before it is a queued prompt again.
-            queue.iter_mut().for_each(|q| q.sent_now = false);
-            let mut q = queue.remove(from);
-            (q.held, q.sent_now) = (false, true);
-            queue.insert(0, q);
-            let order: Vec<String> = queue.iter().map(|q| q.prompt_id.clone()).collect();
-            let msg = json!({"promptId": prompt_id, "order": order, "next": true});
-            self.append(session, "mux", "queue_order", msg);
-        }
-        session.queue_moved.notify_waiters();
-        Ok(true)
-    }
-
     /// With the turn lock held, takes a queued prompt out of the queue for its turn, with what it
     /// runs. A prompt `remove_queued` withdrew just as the lock freed (and counted off) gets no
     /// turn: the reply its `session/prompt` answers instead. One that still waits for the owner
@@ -1424,8 +1404,9 @@ impl Hub {
             let Some(i) = queue.iter().position(|q| q.turn_id == turn_id) else {
                 return Err(withdrawn_reply(prompt_id, turn_id));
             };
-            if let Some(q) = queue.get_mut(i).filter(|q| q.awaiting_owner) {
-                // Its steer flag goes: once approved it runs in its place, never as a steer.
+            if let Some(q) = queue.get_mut(i).filter(|q| q.awaiting_owner || (q.held && !q.steer)) {
+                // Stop or owner review can intervene after Wait::Steer.
+                // Only an explicit new click can release a held message.
                 q.steer = false;
                 return Ok(None);
             }
@@ -1634,7 +1615,7 @@ impl Hub {
             if pending || self.logged_prompt(session, &prompt_id).is_some() {
                 continue;
             }
-            let Some(queued) = self.queued_copy_of(session, &e, &turn_id) else {
+            let Ok(Some(queued)) = self.queued_copy_of(session, &e, &turn_id) else {
                 tracing::warn!(session = %session.id, prompt = %prompt_id, "an unstarted prompt cannot be rebuilt; a resend runs it");
                 continue;
             };
@@ -1655,9 +1636,9 @@ impl Hub {
         session: &Session,
         msg: &Value,
         turn_id: &str,
-    ) -> Option<Value> {
+    ) -> Result<Option<Value>, crate::rpc::RpcError> {
         let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-        let blocks = self.logged_prompt_blocks(session, msg)?;
+        let Some(blocks) = self.read_prompt_blocks(session, msg)? else { return Ok(None) };
         let mut queued = json!({
             "text": field("text"),
             "client": msg.get("client").cloned().unwrap_or(json!("acpmux")),
@@ -1677,7 +1658,7 @@ impl Hub {
                 queued.set(k, v.clone());
             }
         }
-        Some(queued)
+        Ok(Some(queued))
     }
 
     /// Runs the prompts `restore_queue` put back, each in its place in the queue (after any
@@ -1769,22 +1750,10 @@ impl Hub {
                 let hub = self.clone();
                 let session = session.clone();
                 tokio::spawn(async move {
-                    // After the login env and the catalog reload: its harness may need them.
-                    hub.wait_startup().await;
-                    let opts = PromptOptions {
-                        prompt_id: Some(q.prompt_id.clone()),
-                        message_id: q.run.message_id.clone(),
-                        control: q.run.control,
-                        cloud_mobile: q.run.cloud_mobile,
-                        trust_gate: q.run.trust_gate,
-                        // Who sent it: a queued agent message stays that agent's after a restart.
-                        provenance: q.run.provenance.clone(),
-                        message_sender: q.run.message_sender.clone(),
-                        agent: q.run.agent.clone(),
-                        class: q.run.class,
-                        display_parts: q.run.display_parts.clone(),
-                        ..PromptOptions::default()
-                    };
+                    if !hub.restored_ready(&session, &q).await {
+                        return;
+                    }
+                    let opts = q.restored_options();
                     let blocks = q.run.blocks.clone();
                     let result = hub.run_prompt(&session, blocks, &q.client, false, opts).await;
                     // A client that resent this prompt id waits on the entry `restore_queues` made.
