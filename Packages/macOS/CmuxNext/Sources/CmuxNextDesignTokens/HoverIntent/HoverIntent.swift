@@ -218,10 +218,10 @@ public nonisolated struct HoverIntent<Target: Hashable & Sendable>: Hashable, Se
 /// The safe triangle (Amazon's menu aim, macOS submenus).
 nonisolated extension CGRect {
     /// Whether a pointer moving from `from` to `to` heads for this rect (a
-    /// shown card): `to` lies in it, or the move heads for it (its step
-    /// toward the card is at least half its step along it) and `to` lies in
-    /// the triangle from `from` to its nearer edge. A target it crosses on
-    /// the way then does not take the card over. Screen coordinates; webviews/src/ui/hoverIntent.ts
+    /// shown card): `to` lies in it, or the move heads for it more than it
+    /// runs along it (`toward > along`) and `to` lies in the triangle from
+    /// `from` to its nearer edge. A target it crosses on the way then does not
+    /// take the card over. Screen coordinates; webviews/src/ui/hoverIntent.ts
     /// (`aimingAt`, for submenus) has the triangle without the heading test:
     /// a submenu sits beside its row, while a card hangs off a whole strip or
     /// list that the pointer runs along.
@@ -235,7 +235,7 @@ nonisolated extension CGRect {
         let dy = to.y - from.y
         let toward = beside ? (from.x < minX ? dx : -dx) : (from.y < minY ? dy : -dy)
         let along = beside ? abs(dy) : abs(dx)
-        guard toward > 0, toward * 2 >= along else { return false }
+        guard toward > 0, toward > along else { return false }
         let a: CGPoint
         let b: CGPoint
         if beside {

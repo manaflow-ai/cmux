@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextDesignTokens
+import CmuxNextWakeups
 
 /// Where a card sits relative to its target.
 public enum HoverCardPlacement: Sendable {
@@ -108,9 +109,8 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
     private weak var adoptedScope: ThemeScope?
     /// The clock shows are timed on (Core Animation's media time); tests pass their own.
     var now: () -> CFTimeInterval = CACurrentMediaTime
-    /// When the last show or retarget ran (`now`): the next one sooner than
-    /// `HoverCardTiming.sweepInterval` is part of a sweep.
-    private var lastPresentAt: CFTimeInterval?
+    var lastPresentAt: CFTimeInterval?
+    let restPrepareTimer = DemandTimer(owner: "HoverCardPanel.prepareSizes")
 
     /// `deferred` false makes the window-server window now (``HoverCardCoordinator/warm()``), not on the first show.
     init(deferred: Bool = true) {
@@ -143,6 +143,7 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
     nonisolated deinit {
         guard Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated {
+            restPrepareTimer.cancel()
             Self.liveInstances -= 1
         }
     }
@@ -181,8 +182,8 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
     /// `sliding` retargets a visible card. A sidebar row's first show is at full strength
     /// and at rest in this frame; the coordinator has already waited for the dwell.
     func present(body newBody: NSView, anchor: CGRect, placement: HoverCardPlacement, parent: NSWindow,
-                 themeAnchor: NSView?, sliding: Bool, interactive: Bool = false, cornerRadius: CGFloat? = nil,
-                 entrance: HoverCardEntrance = .slide, retarget: HoverCardRetarget = .jump,
+                 themeAnchor: NSView?, sliding: Bool, interactive: Bool = false, ignoresMouse: Bool? = nil,
+                 cornerRadius: CGFloat? = nil, entrance: HoverCardEntrance = .slide, retarget: HoverCardRetarget = .jump,
                  applyTheme: @escaping () -> Void) {
         if HoverSurfaceLook.current != hoverLook {
             hoverLook = HoverSurfaceLook.current
@@ -211,10 +212,9 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
         lastPresentAt = time
         let sameBody = body === newBody
         pendingRefit = nil
+        restPrepareTimer.cancel()
         isDismissing = false; dismissGeneration &+= 1; dismissCompletion = nil
-        // A morph still running lays its card out at rest first: the next one starts from what
-        // is drawn now (`previous`, read above).
-        finishMorph()
+        finishMorph(applyFrame: false)
         if sweeping {
             glass.contentView.layer?.removeAnimation(forKey: Self.crossfadeKey)
             // `.crossfade`: the card is at the next target at once; only its content fades over the last.
@@ -227,8 +227,9 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
         }
         install(newBody, fades: fadesBodies)
         isInteractive = interactive
-        ignoresMouseEvents = !interactive
-        acceptsMouseMovedEvents = interactive
+        let ignores = ignoresMouse ?? !interactive
+        if ignoresMouseEvents != ignores { ignoresMouseEvents = ignores }
+        if acceptsMouseMovedEvents != interactive { acceptsMouseMovedEvents = interactive }
         // The card draws in the theme scope of the view it describes and
         // follows that scope's changes while it shows, at full strength even
         // over an unfocused pane's subtle strip.
@@ -243,10 +244,8 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
         // This card's shape (a tab's card has the tab's), read on every show: the density setting
         // may have changed the radius since the last card.
         host?.cornerRadius = cornerRadius ?? Self.cornerRadius
-        // A glide sets the window's frame once, to the frame that holds both places (`morph`): placed at
-        // rest first, the window was resized and drawn twice in one show (msg 34360: 3 ms a show).
-        let morphs = glides && !sweeping && Motion.hoverCards.animatesMovement(in: self)
-        MotionTrace.measure("hoverCard.place") { place(appliesFrame: !morphs) }
+        let mayMorph = previous != nil && !sweeping && Motion.hoverCards.animatesMovement(in: self)
+        MotionTrace.measure("hoverCard.place") { place(appliesFrame: !mayMorph) }
         lastPresent = HoverCardPresentNote(onScreen: previous != nil, glides: glides, sweeping: sweeping, fadesBodies: fadesBodies,
                                            sameBody: sameBody, moves: Motion.hoverCards.animatesMovement(in: self),
                                            liveResize: Motion.isLiveResizing(self), inPlace: inPlace)
@@ -261,7 +260,7 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
             // fades back in from the alpha it reached).
             lastPresent.morphed = MotionTrace.measure("hoverCard.morph") { morph(from: previous, always: glides) }
             if !lastPresent.morphed {
-                if morphs { applyRestFrame() }
+                if mayMorph { applyRestFrame(); bodyRests() }
                 slide(from: offset(of: previous, to: cardFrame))
             }
             if wasDismissing || alphaValue < 1 { Self.motion.resume(self) }
@@ -446,15 +445,11 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
     /// Lays the card out for its anchor and size. `appliesFrame` false: the rest frame is worked out
     /// (`restCardFrame`) and the window stays where it is, for a morph that sets it next.
     func place(appliesFrame: Bool = true) {
-        // A morph lays the card out once, at the size its first frame shows (`morph`): a layout here would be at the
-        // size the window has now, never shown. The measure updates the content's constraints itself.
-        if appliesFrame { glass.layoutSubtreeIfNeeded() }
-        let scale = max(parentWindowRef?.backingScaleFactor ?? 2, 1)
-        // Whole device pixels, so the edge `origin(for:)` puts on the target stays there. The content's own size: the
-        // glass adds nothing around it, and its panel's views in the measure's temporary layout engine cost a fresh
-        // solve of their constraints on every refit (a Show details press, Lawrence 2026-11-18).
-        // The body's own size when it reports one and is the content's only view (a glide's leaving view sizes it too).
         let reported = leavingBody == nil ? (body as? HoverCardSizeReporting)?.reportedFittingSize : nil
+        // A morph lays the card out once, at the size its first frame shows (`morph`), and a body that
+        // reports its own fitting size needs no pre-measure layout at the previous card's stale window frame.
+        if appliesFrame, reported == nil { glass.layoutSubtreeIfNeeded() }
+        let scale = max(parentWindowRef?.backingScaleFactor ?? 2, 1)
         let fitting = reported ?? measuredContentSize()
         let size = CGSize(width: (fitting.width * scale).rounded(.up) / scale, height: (fitting.height * scale).rounded(.up) / scale)
         let screen = parentWindowRef?.screen ?? NSScreen.main
@@ -488,10 +483,10 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
         return glass.contentView.fittingSize
     }
 
-    /// The window at the card's rest frame plus its clear band.
+    /// The window at the card's rest frame plus its clear band (coalesces display when already visible).
     func applyRestFrame() {
-        let margin = Self.windowMargin
-        setFrame(restCardFrame.insetBy(dx: -margin, dy: -margin), display: true)
+        let target = restCardFrame.insetBy(dx: -Self.windowMargin, dy: -Self.windowMargin)
+        if frame != target { setFrame(target, display: !isVisible) }
     }
 
     /// Runs once the current hide has finished (ordered out); a show before then drops it.
@@ -504,6 +499,7 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
             if !isVisible { completion?() } else if let completion { dismissCompletion = completion }
             return
         }
+        restPrepareTimer.cancel()
         isDismissing = true; dismissGeneration &+= 1; let gen = dismissGeneration
         dismissCompletion = completion
         // A fading card takes no click (the pointer goes back to what is under it).

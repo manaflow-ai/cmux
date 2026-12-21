@@ -64,6 +64,8 @@ public final class SidebarCustomizationService: SidebarCustomization {
         return "\(app)#\(found.id)@\(client.app(app)?.manifest.version ?? "")"
     }
 
+    public var hasHoverCard: Bool { implementation(Self.hoverCardInterface) != nil }
+
     public func hoverCard(forWorkspace id: String, card: SidebarCardFacts) -> (any SidebarCustomContent)? {
         guard let (app, found) = implementation(Self.hoverCardInterface) else { return nil }
         let target: AppJSON = .object(["kind": .string("workspace"), "id": .string(id)])

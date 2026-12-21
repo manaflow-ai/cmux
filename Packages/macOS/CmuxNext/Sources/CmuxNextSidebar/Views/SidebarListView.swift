@@ -452,7 +452,7 @@ final class SidebarListView: NSView {
     override func mouseExited(with event: NSEvent) {
         forgetStillPointer()
         setHovered(nil)
-        hoverCards.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })
+        hoverCards.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) }, in: window)
         // Onto the row's hover card: rows hold still until the pointer leaves the card too.
         releaseHeldModelChangeIfPointerLeft()
     }
@@ -469,7 +469,7 @@ final class SidebarListView: NSView {
         }
         defer {
             if let windowPoint, let window {
-                hoverCards.pointerMoved(to: window.convertPoint(toScreen: windowPoint))
+                hoverCards.pointerMoved(to: window.convertPoint(toScreen: windowPoint), in: window)
             } else if !hoverFollowsScroll || hoverCards.machine.activeTarget != nil {
                 hoverCards.geometryChanged(in: window)
             }
