@@ -533,7 +533,7 @@ jobs:
       # Without a consumer (inputs.publish false), a live base whose sources differ is the one build: it is the
       # tree that lands, and nothing reads the consumer tree's bytes.
       - name: Build the web bundles (the build NIGHTLY runs)
-        if: steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')
+        if: steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web.outputs.build != 'true') && (inputs.publish || steps.live-web-key.outputs.differs != 'true')
         env:
           CMUX_WEB_SOURCE_KEY: ${{ steps.web-bundle-key.outputs.key }}
           CMUX_STRINGS_BEST_EFFORT: ${{ inputs.strings_best_effort && '1' || '' }}
