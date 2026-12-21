@@ -137,7 +137,11 @@ struct ReplyQuoteRepliesLabelTests {
             try #require(cells().count == messages.count, "the transcript shows the messages")
         }
 
+        /// Gives the theme back: the size this test asked for is global while this conversation is in
+        /// front, and other suites read the theme's size (ChiefConversationHooksTests expects none).
         func close() {
+            controller.textSize = nil
+            ConversationThemeOwners.disappeared(controller)
             controller.store.stop()
             window.isHidden = true
         }
