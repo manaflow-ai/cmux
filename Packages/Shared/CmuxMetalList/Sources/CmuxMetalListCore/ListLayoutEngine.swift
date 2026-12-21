@@ -82,6 +82,8 @@ public struct ListEngineCounters: Sendable {
     public var blankFrames = 0
     public var frames = 0
     public var snapshotsApplied = 0
+
+    public init() {}
 }
 
 /// The list without any view: the snapshot, the row layout cache, virtualization over a Fenwick index of heights,
