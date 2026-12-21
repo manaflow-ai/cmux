@@ -100,7 +100,7 @@ final class TabZoomStressUITests: XCTestCase {
     }
 
     /// The tabs button, then a tap on the terminal page right behind it (down as the tabs button
-    /// lifts, up 60 ms later, as the zoom takes the page): the grid comes with no keyboard over it,
+    /// lifts, up 50 ms later, as the zoom takes the page): the grid comes with no keyboard over it,
     /// and Done brings the page back. The tap gave the terminal the keyboard over the grid, where
     /// it covered Done for the rest of the run (`TerminalViewController.takesTaps`, 2026-12-21).
     @MainActor func testEasyTapOnPageBehindTabs() {
@@ -114,7 +114,7 @@ final class TabZoomStressUITests: XCTestCase {
         var keyboards = 0, stuck = 0
         for rep in 0..<5 {
             settle(to: "page")
-            _ = measureRows("T1", "tabs-then-page-tap", rep, count: 1) { taps([(tabsPoint, 0), (page, 0.05)]) }
+            _ = measureRows("T1", "tabs-then-page-tap", rep, count: 1) { tapsBackToBack([tabsPoint, page]) }
             let keyboard = app.keyboards.firstMatch.exists
             if keyboard { keyboards += 1; shot("page-tap-\(rep)") }
             var tries = 0
@@ -728,26 +728,46 @@ final class TabZoomStressUITests: XCTestCase {
     @MainActor
     private func tap(_ point: CGPoint) { taps([(point, 0)]) }
 
-    /// Taps at their own times (seconds after the first touch went down), each held 50 ms, in one
-    /// record on one touch path that lands and lifts again for each: no idle wait between. A path
-    /// per tap in one record was played one path after the other: every second tap came down as
-    /// the first lifted, whatever its time (the app's touch log, 2026-12-21), so a reversal's Done
-    /// or Tabs reached the screen before the zoom it was to turn had begun, and a card tapped "while
-    /// the grid arrives" landed on the page still under the finger.
+    /// Taps at their own times (seconds after the first touch went down), each held 50 ms, each in
+    /// a record of its own, the next sent when its time comes. XCTest plays a record's touches with
+    /// no wait where no finger is down: a second path in the first tap's record came down as the
+    /// first lifted, whatever its time (the app's touch log, 2026-12-21), so a reversal's Done or
+    /// Tabs reached the screen before the zoom it was to turn had begun, and a card tapped "while
+    /// the grid arrives" landed on the page still under the finger; and a path that lands again
+    /// after it lifted played nothing at all. A record's touch lands about its lead after the
+    /// call; the call returns once it has played (about 0.3 s after it started for the first tap,
+    /// which is when the earliest second tap can come).
     @MainActor
     private func taps(_ list: [(CGPoint, Double)]) {
-        guard let kit = AzizFlings.Kit(), let record = kit.record(), let first = list.first,
-              let path = kit.path(at: first.0, offset: AzizFlings.lead + first.1) else {
+        guard let kit = AzizFlings.Kit() else {
             for (point, _) in list { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap() }
             return
         }
-        kit.lift(path, at: AzizFlings.lead + first.1 + 0.05)
-        for (point, at) in list.dropFirst() {
-            kit.move(path, to: point, at: AzizFlings.lead + at - 0.01)
-            kit.press(path, at: AzizFlings.lead + at)
-            kit.lift(path, at: AzizFlings.lead + at + 0.05)
+        let started = Date()
+        let firstLead = AzizFlings.lead
+        for (index, (point, at)) in list.enumerated() {
+            // A later tap's record starts with its touch nearly at once: its time is when it is sent.
+            let lead = index == 0 ? firstLead : 0.02
+            guard let record = kit.record(), let path = kit.path(at: point, offset: lead) else { continue }
+            kit.lift(path, at: lead + 0.05)
+            kit.add(path, to: record)
+            let wait = firstLead + at - lead - Date().timeIntervalSince(started)
+            if index > 0, wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            _ = kit.synthesize(record)
         }
-        kit.add(path, to: record)
+    }
+
+    /// Taps one right after the other, in one record: XCTest plays each touch as the one before it
+    /// lifts (each held 50 ms). The second comes down while the first tap's action is still on its
+    /// way to the screen.
+    @MainActor
+    private func tapsBackToBack(_ points: [CGPoint]) {
+        guard let kit = AzizFlings.Kit(), let record = kit.record() else { return }
+        for point in points {
+            guard let path = kit.path(at: point, offset: AzizFlings.lead) else { continue }
+            kit.lift(path, at: AzizFlings.lead + 0.05)
+            kit.add(path, to: record)
+        }
         _ = kit.synthesize(record)
     }
 
