@@ -109,7 +109,14 @@ impl Brain {
             }
         }
         let mut unknown = None;
-        if !s.families.is_empty() && !s.families.contains_key(&engine.harness) {
+        // The startup catalog omits unavailable routes. A named Chief
+        // can be bound to a different account from the app default.
+        // Let live admission check that explicit route, even if it was
+        // down at startup. Managed brain homes keep their own stand-ins.
+        let explicit_route = !s.membership.is_default()
+            && choice.harness.as_deref() == Some(engine.harness.as_str())
+            && s.brains.get(&engine.harness).is_none();
+        if !explicit_route && !s.families.is_empty() && !s.families.contains_key(&engine.harness) {
             unknown = Some(std::mem::replace(&mut engine.harness, s.harness.clone()));
             // Do not carry the unknown harness's model or effort onto the default harness.
             engine.model = s.model.clone();

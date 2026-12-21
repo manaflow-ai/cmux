@@ -9,12 +9,14 @@ request's swift-test red with.
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -50,11 +52,99 @@ def tip_branch() -> str:
     return match.group(1)
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class TipSwiftSuite(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TipSwiftSuite:
+            _ensure_fork_pool()
+
+    @_fork_case("TipSwiftSuite")
     def test_the_dispatch_input_exists_and_names_the_run(self):
         self.assertRegex(WORKFLOW, r"\n      tip_swift_suite:\n(?:        .*\n)*?        type: boolean\n")
         self.assertIn("format('cmux-next tip Swift suite · {0}', github.sha)", WORKFLOW)
 
+    @_fork_case("TipSwiftSuite")
     def test_it_routes_only_the_whole_swift_suite(self):
         outputs = dict(re.findall(r"echo '(\w+)=([^']*)'", tip_branch()))
         self.assertEqual(outputs.get("swift"), "true")
@@ -65,14 +155,17 @@ class TipSwiftSuite(unittest.TestCase):
         for tier in ("native", "scheme", "generated", "daemon", "full", "swift_canary", "cmuxnext_swift"):
             self.assertEqual(outputs.get(tier), "false", tier)
 
+    @_fork_case("TipSwiftSuite")
     def test_it_runs_only_on_feat_cmux_next(self):
         self.assertIn('[[ "$GITHUB_REF" == refs/heads/feat-cmux-next ]]', tip_branch())
 
+    @_fork_case("TipSwiftSuite")
     def test_swift_test_is_not_skipped_for_it(self):
         condition = re.search(r"^    if: (.*)$", job("swift-test"), re.MULTILINE).group(1)
         self.assertNotIn("tip_swift_suite", condition)
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'", condition)
 
+    @_fork_case("TipSwiftSuite")
     def test_dedicated_swift_steps_name_existing_suites(self):
         # Literal swift test filters and swift test list ID patterns point to
         # suites in the package. Deleting a suite must retire its CI step too.
@@ -85,12 +178,14 @@ class TipSwiftSuite(unittest.TestCase):
         self.assertIn("CommitBoundaryAppKitTests", scheduled)
         self.assertEqual(sorted(scheduled - suites), [], "retire the CI steps for removed Swift suites")
 
+    @_fork_case("TipSwiftSuite")
     def test_swift_tip_dispatches_serialize_by_head_without_cancelling_the_active_run(self):
         concurrency = _safe_load_yaml(WORKFLOW)["concurrency"]
         self.assertIn("inputs.tip_swift_suite == true && format('cmux-next-tip-swift-{0}', github.sha)",
                       concurrency["group"])
         self.assertIn("github.ref != 'refs/heads/feat-cmux-next'", concurrency["cancel-in-progress"])
 
+    @_fork_case("TipSwiftSuite")
     def test_only_first_attempts_read_prior_verdicts_before_placement(self):
         jobs = _safe_load_yaml(WORKFLOW)["jobs"]
         admit, head = jobs["push-head-preflight"]["steps"]
@@ -101,6 +196,7 @@ class TipSwiftSuite(unittest.TestCase):
             self.assertIn("needs.push-head-preflight.outputs.current == 'true'", jobs[name]["if"])
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    @_fork_case("TipSwiftSuite")
     def test_admission_requires_an_exact_head_swift_verdict(self):
         steps = _safe_load_yaml(WORKFLOW)["jobs"]["push-head-preflight"]["steps"]
         body = steps[0]["with"]["script"]
@@ -172,8 +268,15 @@ class TipSwiftSuitePriority(unittest.TestCase):
     RelaunchBeforeHomeEnsuredTests (#72958) and InTreePageWindowPlacementTests (#72948) merged in the
     morning and ran in no tip suite by evening, its broad pass spilling the later shards each time."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is TipSwiftSuitePriority:
+            _ensure_fork_pool()
+
+
     SUITES = "InTreePageWindowPlacementTests,NewTabSparePressureTests,RelaunchBeforeHomeEnsuredTests"
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_the_input_reaches_the_route_step(self):
         workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())
         inputs = workflow[True]["workflow_dispatch"]["inputs"]  # PyYAML reads the `on:` key as True
@@ -185,6 +288,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
         self.assertEqual(workflow["jobs"]["path_route"]["outputs"]["swift_priority_filter"],
                          "${{ steps.route.outputs.swift_priority_filter }}")
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_the_named_suites_run_first(self):
         outputs, summary, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES)
         self.assertEqual(outputs["swift_priority_filter"],
@@ -193,6 +297,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
         self.assertEqual(outputs["swift_filter"], "")
         self.assertIn("NewTabSparePressureTests", summary)
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_the_filter_selects_only_those_suites(self):
         outputs, _, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES + ",PaneCommitMotionTests")
         pattern = re.compile(outputs["swift_priority_filter"])
@@ -209,6 +314,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
                      "CmuxNextAppTests.NewTabSparePressureTestsTwo/x()"):
             self.assertIsNone(pattern.search(test), test)
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_own_step_suites_never_go_first(self):
         # The broad pass (swift-test-package-tests.sh) skips these, and the swift-test job runs them after it in
         # steps of their own (cmux-next.yml, swift-test-fleet-step.sh); in the priority pass they would share one
@@ -221,6 +327,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
         self.assertEqual(outputs["swift_priority_filter"], "", "only own-step suites: no priority pass")
         self.assertNotIn("first, the suites changed", summary)
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_the_filter_fits_the_fleet_steps_env_limit(self):
         # cmux-ci refuses a step env value over 1024 bytes (ciStepMaxEnvValue), and the tip suite can take the
         # fleet route: 40 long names are cut to fit, and the ones left out run in the broad pass.
@@ -239,6 +346,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
         self.assertEqual(outputs["swift_priority_filter"], "[./](" + "|".join(short) + ")[./]")
         self.assertNotIn("cut::", stdout)
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_the_limit_is_exactly_1024_bytes(self):
         # 40 names whose filter is exactly 1024 bytes: 10 for the brackets, 39 bars and 975 of names.
         names = [f"S{i:02d}".ljust(24 if i < 25 else 25, "x") for i in range(40)]
@@ -259,6 +367,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
         self.assertEqual(outputs["swift_priority_filter"], "")
         self.assertIn("cut::1 suite(s)", stdout)
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_the_ignored_warning_carries_no_workflow_command(self):
         _, _, stdout = classify_tip_dispatch(TIP_PRIORITY_SUITES="FooTests\n::error::injected")
         warning = [line for line in stdout.splitlines() if "tip_priority_suites ignored" in line]
@@ -266,6 +375,7 @@ class TipSwiftSuitePriority(unittest.TestCase):
         self.assertNotIn("::error", "\n".join(line for line in stdout.splitlines() if line not in warning))
         self.assertIn("FooTests???error??injected", warning[0])
 
+    @_fork_case("TipSwiftSuitePriority")
     def test_no_names_or_bad_names_leave_the_plain_tip_suite(self):
         for value in ("", "Foo Tests", "Foo;rm -rf /", "A,", ",".join(f"S{i}Tests" for i in range(41))):
             outputs, summary, stdout = classify_tip_dispatch(TIP_PRIORITY_SUITES=value)
@@ -322,6 +432,12 @@ def run_fleet_swift_tests(build_exit: int, broad_exit: int = 0) -> tuple[int, st
 
 
 class FleetSwiftTestReceipt(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is FleetSwiftTestReceipt:
+            _ensure_fork_pool()
+
+    @_fork_case("FleetSwiftTestReceipt")
     def test_failed_build_stops_before_package_test_setup(self):
         status, verdict, rows = run_fleet_swift_tests(build_exit=47)
         self.assertEqual((status, verdict), (1, "verdict=fail"))
@@ -333,6 +449,7 @@ class FleetSwiftTestReceipt(unittest.TestCase):
             ("Build package and tests", "47"),
         ])
 
+    @_fork_case("FleetSwiftTestReceipt")
     def test_successful_build_runs_spilled_shards_even_if_the_broad_pass_fails(self):
         broad = "Run package tests (changed suites first, then selected targets)"
         for broad_exit, verdict in ((0, "pass"), (7, "fail")):
@@ -367,11 +484,19 @@ class TipDaemonSuite(unittest.TestCase):
     """A feat-cmux-next push never runs daemon-test, so main's tip suite dispatcher asks for a
     tip_daemon_suite run: the base daemon-test verdict base_red_excuse.py compares with (#27692)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is TipDaemonSuite:
+            _ensure_fork_pool()
+
+
+    @_fork_case("TipDaemonSuite")
     def test_the_dispatch_input_exists_and_names_the_tested_commit(self):
         self.assertRegex(WORKFLOW, r"\n      tip_daemon_suite:\n(?:        .*\n)*?        type: boolean\n")
         # A same-tree run tests inputs.same_tree_sha while github.sha is the tip by then.
         self.assertIn("format('cmux-next tip daemon suite · {0}', inputs.same_tree_sha || github.sha)", WORKFLOW)
 
+    @_fork_case("TipDaemonSuite")
     def test_it_routes_only_the_daemon_tier(self):
         outputs = dict(re.findall(r"echo '(\w+)=([^']*)'", tip_daemon_branch()))
         self.assertEqual(outputs.get("daemon"), "true")
@@ -380,16 +505,21 @@ class TipDaemonSuite(unittest.TestCase):
             self.assertEqual(outputs.get(tier), "false", tier)
         self.assertIn('[[ "$GITHUB_REF" == refs/heads/feat-cmux-next ]]', tip_daemon_branch())
 
+    @_fork_case("TipDaemonSuite")
     def test_its_tree_wait_marker_is_a_tip_suite(self):
         route = job("path_route")
         self.assertIn("TIP_DAEMON_SUITE: ${{ inputs.tip_daemon_suite || false }}", route)
         self.assertIn('marker.update(tip_suite="daemon")', route)
 
+    @_fork_case("TipDaemonSuite")
     def test_daemon_test_runs_for_a_dispatch_and_its_same_tree_run(self):
         condition = re.search(r"^    if: (.*)$", job("daemon-test"), re.MULTILINE).group(1)
         # Only a push's same-tree run is skipped; the tip suite's is origin dispatch.
         self.assertIn("inputs.same_tree_origin != 'push'", condition)
         self.assertNotIn("tip_daemon_suite", condition)
+
+
+_FORK_CLASSES.update({"TipSwiftSuite": TipSwiftSuite, "TipSwiftSuitePriority": TipSwiftSuitePriority, "FleetSwiftTestReceipt": FleetSwiftTestReceipt, "TipDaemonSuite": TipDaemonSuite})
 
 
 if __name__ == "__main__":

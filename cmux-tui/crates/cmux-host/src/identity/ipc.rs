@@ -1,14 +1,23 @@
+#[cfg(feature = "daemon")]
 use std::fs;
-use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+#[cfg(feature = "daemon")]
+use std::io::Write;
+use std::io::{self, Read};
+#[cfg(feature = "daemon")]
+use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
+#[cfg(feature = "daemon")]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(feature = "daemon")]
+use std::os::unix::net::UnixListener;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::{HostIdentity, SOCKET};
 
 const MAX_REPLY: usize = 2048;
+#[cfg(feature = "daemon")]
 const MAX_CLIENTS: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -110,11 +119,13 @@ fn read_reply(stream: &mut UnixStream, timeout: Duration) -> io::Result<HostIden
     }
 }
 
+#[cfg(feature = "daemon")]
 pub(crate) struct Listener {
     listener: UnixListener,
     pending: Vec<UnixStream>,
 }
 
+#[cfg(feature = "daemon")]
 impl Listener {
     pub fn bind(path: &Path, gid: Option<u32>) -> io::Result<Self> {
         let parent =
@@ -174,6 +185,6 @@ impl Listener {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "daemon"))]
 #[path = "ipc_tests.rs"]
 mod tests;

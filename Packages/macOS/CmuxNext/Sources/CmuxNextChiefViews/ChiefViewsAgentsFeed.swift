@@ -1,7 +1,6 @@
 import CmuxNextAgentActivity
 import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextSettings
 import Foundation
 
@@ -36,12 +35,11 @@ final class ChiefViewsAgentsFeed {
     }
 
     private let lanes: AgentLaneStore
-    private let workspaces: @MainActor () -> [(WorkspaceModel, DaemonService)]
-    private let machineName: @MainActor (DaemonService) -> String?
+    private let workspaces: @MainActor () -> [(WorkspaceModel, ChiefViewsHost.Machine)]
     private var changed: (@MainActor (JSON) -> Void)?
 
     /// Each listed workspace's machine, by the workspace's object, as of the last list.
-    private var daemons: [ObjectIdentifier: DaemonService] = [:]
+    private var machines: [ObjectIdentifier: ChiefViewsHost.Machine] = [:]
     private var terminals: ObservedItemsFeed<WorkspaceModel, WorkspaceAgents>?
     /// The JSON rows of each workspace that has a terminal agent, by its place in the workspace list.
     private var terminalRows: [Int: [JSON]] = [:]
@@ -56,11 +54,9 @@ final class ChiefViewsAgentsFeed {
     private var listedLanes = false
     private var listedWorkspaces = false
 
-    init(lanes: AgentLaneStore, workspaces: @escaping @MainActor () -> [(WorkspaceModel, DaemonService)],
-         machineName: @escaping @MainActor (DaemonService) -> String?) {
+    init(lanes: AgentLaneStore, workspaces: @escaping @MainActor () -> [(WorkspaceModel, ChiefViewsHost.Machine)]) {
         self.lanes = lanes
         self.workspaces = workspaces
-        self.machineName = machineName
     }
 
     /// Starts following the agents (once). `changed` gets every row after each change; the first rows are not sent
@@ -112,15 +108,15 @@ final class ChiefViewsAgentsFeed {
     /// which workspaces there are, never their tabs.
     private func listWorkspaces() -> [WorkspaceModel] {
         let listed = workspaces()
-        daemons = Dictionary(listed.map { (ObjectIdentifier($0.0), $0.1) }, uniquingKeysWith: { first, _ in first })
+        machines = Dictionary(listed.map { (ObjectIdentifier($0.0), $0.1) }, uniquingKeysWith: { first, _ in first })
         return listed.map(\.0)
     }
 
     /// One workspace's terminals with a live hook agent, in tab order. A chat tab is an acpmux session, so its lane
     /// already has a row.
     private func agents(in workspace: WorkspaceModel) -> WorkspaceAgents {
-        guard let daemon = daemons[ObjectIdentifier(workspace)] else { return WorkspaceAgents(rows: []) }
-        return WorkspaceAgents(rows: ChiefViewsAgent.terminals(in: workspace, daemon: daemon, machineName: machineName))
+        guard let machine = machines[ObjectIdentifier(workspace)] else { return WorkspaceAgents(rows: []) }
+        return WorkspaceAgents(rows: ChiefViewsAgent.terminals(in: workspace, machine: machine))
     }
 
     private func workspacesChanged(_ update: ObservedItemsFeed<WorkspaceModel, WorkspaceAgents>.Update) {

@@ -21,6 +21,7 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
         "remoteLayer.open",
         &["path", "args", "socket", "pane", "focus"],
     ),
+    ("helper.openNamed", "helper open-named", "remoteLayer.open", &["helper", "pane", "focus"]),
     ("helper.add", "helper add", "remoteLayer.helpers.add", &["path"]),
     ("helper.list", "helper list", "remoteLayer.helpers.list", &[]),
     ("helper.remove", "helper remove", "remoteLayer.helpers.remove", &["helper"]),
@@ -36,7 +37,7 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
 /// The rows the palette lists: the ones a person can finish there (a path to type, an added
 /// helper to pick). The rest need a tab's key, or answer data the palette cannot show (Reload
 /// answers the tabs it restarted, Access the helper's level).
-const IN_PALETTE: &[&str] = &["helper.open", "helper.add", "helper.remove"];
+const IN_PALETTE: &[&str] = &["helper.open", "helper.openNamed", "helper.add", "helper.remove"];
 
 fn row(id: &str) -> &'static Action {
     find(id).unwrap_or_else(|| panic!("{id} is not a catalog action"))
@@ -124,7 +125,7 @@ fn the_palette_lists_the_rows_a_person_can_finish_there() {
 /// get the waited-run one.
 #[test]
 fn waits_match_the_work() {
-    for id in ["helper.open", "helper.add", "helper.access"] {
+    for id in ["helper.open", "helper.openNamed", "helper.add", "helper.access"] {
         assert!(row(id).waits_for_person, "{id} waits for the approval card");
     }
     for id in ["helper.check", "helper.tree", "helper.restart", "helper.reload"] {
@@ -217,6 +218,31 @@ fn every_title_has_a_value_in_every_language() {
             Some(text.en),
             "{}: ja",
             text.key
+        );
+    }
+}
+
+/// Open Helper… (the palette's way to a helper with no path to type) lists the sample helper the
+/// build carries and the added ones, by id, and sends that id to `remoteLayer.open` as `helper`
+/// (`each_row_sends_its_app_method_with_its_arguments`), with the person deadline
+/// (`waits_match_the_work`): a helper whose code changed still asks on the card.
+#[test]
+fn open_helper_lists_the_openable_helpers_and_opens_one_by_name() {
+    let action = row("helper.openNamed");
+    assert_eq!(action.title.en, "Open Helper…");
+    let helper = argument(action, "helper");
+    assert!(helper.required);
+    let list =
+        list_source(helper.suggestions.expect("suggestions").source).expect("an op: list source");
+    assert_eq!(list.lane, RequestLane::App);
+    assert_eq!(list.operation, "remoteLayer.helpers.openable");
+    assert_eq!((list.items, list.value, list.title), (Some("helpers"), "id", "name"));
+    for (index, locale) in LOCALES.iter().enumerate().skip(1) {
+        let value = strings::lookup(action.title.table, action.title.key, index);
+        assert!(
+            value.is_some_and(|v| !v.trim().is_empty()),
+            "{} has no value in {locale}",
+            action.title.key
         );
     }
 }

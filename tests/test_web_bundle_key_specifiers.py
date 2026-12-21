@@ -11,9 +11,12 @@ strings made of the characters the two read.
 from __future__ import annotations
 
 import importlib.util
+import multiprocessing
 import os
 import random
 import subprocess
+import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -29,6 +32,27 @@ def by_regex(text: str) -> list[str]:
 
 def walked(text: str) -> list[str]:
     return list(key.relative_specifiers(text))
+
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _check_webviews_chunk(rels: list[str]) -> tuple[str, list[str], list[str]] | None:
+    for rel in rels:
+        try:
+            text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        got = walked(text)
+        want = by_regex(text)
+        if got != want:
+            return rel, got, want
+    return None
 
 
 CASES = [
@@ -59,16 +83,46 @@ class Specifiers(unittest.TestCase):
 
     def test_every_scanned_webviews_file_matches_the_regex(self) -> None:
         listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "webviews"], capture_output=True,
-                                check=True).stdout.split(b"\0")
+                                check=True, timeout=60).stdout.split(b"\0")
         files = [os.fsdecode(p) for p in listed if p.endswith(tuple(s.encode() for s in key.SCANNED_SUFFIXES))]
         if not files:
             self.skipTest("no webviews/ in this checkout")
-        for rel in files:
+        workers = min(_usable_cpus(), max(1, len(files) // 32))
+        if (
+            sys.platform != "win32"
+            and threading.active_count() == 1
+            and workers >= 2
+            and getattr(sys.modules.get(__name__), "_check_webviews_chunk", None) is _check_webviews_chunk
+        ):
             try:
-                text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            self.assertEqual(walked(text), by_regex(text), rel)
+                ctx = multiprocessing.get_context("fork")
+            except ValueError:
+                ctx = None
+            if ctx is not None:
+                chunk_size = (len(files) + workers - 1) // workers
+                chunks = [files[i:i + chunk_size] for i in range(0, len(files), chunk_size)]
+                try:
+                    pool = ctx.Pool(processes=len(chunks))
+                except (OSError, ValueError):
+                    pool = None
+                if pool is not None:
+                    try:
+                        mismatches = pool.map(_check_webviews_chunk, chunks)
+                        pool.close()
+                        pool.join()
+                    except BaseException:
+                        pool.terminate()
+                        pool.join()
+                        raise
+                    for mismatch in mismatches:
+                        if mismatch is not None:
+                            rel, got, want = mismatch
+                            self.assertEqual(got, want, rel)
+                    return
+        mismatch = _check_webviews_chunk(files)
+        if mismatch is not None:
+            rel, got, want = mismatch
+            self.assertEqual(got, want, rel)
 
 
 if __name__ == "__main__":

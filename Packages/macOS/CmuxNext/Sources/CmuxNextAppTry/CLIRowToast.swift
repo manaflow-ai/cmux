@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextActions
 import CmuxNextDaemon
-import CmuxNextDesign
 import Foundation
 import os
 
@@ -14,23 +13,28 @@ public struct CLIRowToast: Sendable {
     private let category: String
     private let didNotFinish: @MainActor @Sendable () -> String
     private let failed: @MainActor @Sendable (String) -> String
+    private let present: @MainActor @Sendable (_ id: String, _ message: String, _ duration: Duration, _ window: NSWindow) -> Void
 
     /// - Parameters:
     ///   - id: The toast's id, so each message replaces the last.
     ///   - category: The log category a message with no window goes to.
     ///   - didNotFinish: Why, when the command ran past its timeout.
     ///   - failed: The failure message around the command's reason.
+    ///   - present: Shows the toast in a window.
     public init(id: String, category: String, didNotFinish: @escaping @MainActor @Sendable () -> String,
-                failed: @escaping @MainActor @Sendable (String) -> String) {
+                failed: @escaping @MainActor @Sendable (String) -> String,
+                present: @escaping @MainActor @Sendable (_ id: String, _ message: String, _ duration: Duration, _ window: NSWindow) -> Void) {
         self.id = id
         self.category = category
         self.didNotFinish = didNotFinish
         self.failed = failed
+        self.present = present
     }
 
     /// A toast for messages a caller words itself (``show(_:in:duration:)`` only).
-    public init(id: String, category: String) {
-        self.init(id: id, category: category, didNotFinish: { "" }, failed: { $0 })
+    public init(id: String, category: String,
+                present: @escaping @MainActor @Sendable (_ id: String, _ message: String, _ duration: Duration, _ window: NSWindow) -> Void) {
+        self.init(id: id, category: category, didNotFinish: { "" }, failed: { $0 }, present: present)
     }
 
     /// Runs `cmux <arguments>` and shows how it went; `done` nil shows the command's last line.
@@ -54,6 +58,6 @@ public struct CLIRowToast: Sendable {
             Logger(subsystem: "com.cmuxterm.app.next", category: category).info("\(category, privacy: .public): \(message, privacy: .public)")
             return
         }
-        _ = CmuxToastCenter.shared.show(CmuxToast(id: id, message: message, duration: duration), in: window)
+        present(id, message, duration, window)
     }
 }

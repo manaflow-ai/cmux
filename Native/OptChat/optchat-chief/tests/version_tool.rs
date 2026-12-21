@@ -33,6 +33,7 @@ fn engine_home() -> tempfile::TempDir {
     save_resolved(
         home.path(),
         &ResolvedEngine {
+            turn_route: None,
             turn: Some(harness("claude-sr2", "2.1.303 (Claude Code)")),
             compactor: None,
             subagent: Some(harness("claude", "2.1.300 (Claude Code)")),
