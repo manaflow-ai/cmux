@@ -247,8 +247,10 @@ fn commit_reopen(
             &reopened.placements,
         )?;
     }
+    let mut pins_restored = false;
     for (closed_key, reopened_key) in &reopened.placements {
         changes.extend(restore_placement(transaction, closed_key, reopened_key)?);
+        pins_restored |= restore_room_pins(transaction, closed_key, reopened_key)?;
     }
     let group_restored = match &group {
         Some(group) => {
@@ -265,6 +267,9 @@ fn commit_reopen(
     if group_restored && !room_restored {
         changes.extend(crate::state::personal::all_groups(transaction)?);
         changes.extend(crate::state::personal::all_placements(transaction)?);
+    }
+    if pins_restored && !room_restored {
+        changes.extend(crate::state::personal::all_rooms(transaction)?);
     }
     if room_restored {
         changes.extend(crate::state::personal::all_rooms(transaction)?);
@@ -333,6 +338,28 @@ pub(super) fn restore_placement(
         state_delete("workspace_placement", &placement_id(&local, closed_key)),
         state_upsert("workspace_placement", &placement_id(&local, reopened_key), placement),
     ])
+}
+
+/// Give the reopened workspace the closed one's Room pin (`profile_pins`)
+/// when its Room stayed open while the workspace was closed or stashed.
+/// A deleted Room's pins are already restored by `room_archive::restore_room`.
+pub(super) fn restore_room_pins(
+    transaction: &rusqlite::Transaction<'_>,
+    closed_key: &str,
+    reopened_key: &str,
+) -> anyhow::Result<bool> {
+    use rusqlite::params;
+    let local = crate::state::values::local_registry_id(transaction)?;
+    let rekeyed = transaction.execute(
+        "UPDATE OR IGNORE profile_pins SET workspace_key = ?3
+         WHERE session_id = ?1 AND workspace_key = ?2
+           AND EXISTS(SELECT 1 FROM profiles WHERE profile_id = profile_pins.profile_id)",
+        params![local, closed_key, reopened_key],
+    )?;
+    if rekeyed > 0 {
+        crate::workspace_registry::personal_store::bump_personal_revision(transaction)?;
+    }
+    Ok(rekeyed > 0)
 }
 
 impl Mux {

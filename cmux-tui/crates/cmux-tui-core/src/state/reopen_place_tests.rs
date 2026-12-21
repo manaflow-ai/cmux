@@ -367,3 +367,128 @@ fn renaming_a_slotted_group_after_a_closed_row_keeps_group_order() {
     assert!(at(&after, &i1) < at(&after, &i2), "renaming G2 put it above G1: {after:?}");
     mux.shutdown();
 }
+
+fn room_pins(mux: &Arc<Mux>, room_id: &str) -> Vec<String> {
+    read(mux, "room.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["id"].as_str() == Some(room_id))
+        .expect("room exists")["pins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|pin| pin["workspace_id"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Closing one workspace of a Room that still holds another workspace leaves
+/// the Room alive; reopening that workspace migrates its `profile_pins` row
+/// onto the new `workspace_key` so it returns to its Room instead of falling
+/// back to Personal (#87630).
+#[test]
+fn a_reopened_workspace_keeps_its_room_pin_when_other_workspaces_stay_in_the_room() {
+    let session = Session::new("reopen-room-pin");
+    let mux = session.open();
+    let _home = home(&mux);
+    let a = empty_workspace(&mux, "a");
+    let b = empty_workspace(&mux, "b");
+    let room_id = mutate(&mux, "room.create", json!({"name": "Work"}), "room-work")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    mutate(&mux, "room.pin", json!({"room": room_id, "workspace": a}), "pin-a");
+    mutate(&mux, "room.pin", json!({"room": room_id, "workspace": b}), "pin-b");
+    let closed_key = key_of(&mux, &b);
+
+    close(&mux, &b);
+    let personal_before = mux.personal_snapshot().unwrap().personal_revision;
+    let events = mux.subscribe();
+
+    let new_b = reopen_newest(&mux, "reopen-b");
+
+    let mut pins = room_pins(&mux, &room_id);
+    pins.sort();
+    let mut expected = vec![a.clone(), new_b.clone()];
+    expected.sort();
+    assert_eq!(pins, expected, "reopened workspace lost its Room pin");
+    assert!(
+        events.try_iter().any(|event| matches!(
+            event,
+            MuxEvent::PersonalChanged { personal_revision } if personal_revision > personal_before
+        )),
+        "clients hear the migrated Room pin (personal-changed)"
+    );
+    let stale_pins: i64 = mux
+        .workspace_registry
+        .lock()
+        .unwrap()
+        .connection
+        .get()
+        .query_row(
+            "SELECT COUNT(*) FROM profile_pins WHERE workspace_key = ?1",
+            [closed_key.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale_pins, 0, "stale profile_pins row left behind for closed workspace_key");
+    mux.shutdown();
+}
+
+/// The same across a daemon restart: the closed workspace's pin survives on
+/// disk and migrates onto the reopened workspace.
+#[test]
+fn a_reopened_workspace_keeps_its_room_pin_after_a_restart() {
+    let session = Session::new("reopen-room-pin-restart");
+    let mux = session.open();
+    let _home = home(&mux);
+    let a = empty_workspace(&mux, "a");
+    let b = empty_workspace(&mux, "b");
+    let room_id = mutate(&mux, "room.create", json!({"name": "Work"}), "room-work")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    mutate(&mux, "room.pin", json!({"room": room_id, "workspace": a}), "pin-a");
+    mutate(&mux, "room.pin", json!({"room": room_id, "workspace": b}), "pin-b");
+    close(&mux, &b);
+    mux.shutdown();
+    drop(mux);
+
+    let mux = session.open();
+    let new_b = reopen_newest(&mux, "reopen-b-after-restart");
+
+    let mut pins = room_pins(&mux, &room_id);
+    pins.sort();
+    let mut expected = vec![a, new_b];
+    expected.sort();
+    assert_eq!(pins, expected, "reopened workspace lost its Room pin after restart");
+    mux.shutdown();
+}
+
+/// Restoring a stashed workspace also migrates its Room pin onto the restored
+/// workspace key.
+#[test]
+fn a_stashed_workspace_keeps_its_room_pin_on_restore() {
+    let session = Session::new("stash-room-pin");
+    let mux = session.open();
+    let _home = home(&mux);
+    let a = empty_workspace(&mux, "a");
+    let b = empty_workspace(&mux, "b");
+    let room_id = mutate(&mux, "room.create", json!({"name": "Work"}), "room-work")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    mutate(&mux, "room.pin", json!({"room": room_id, "workspace": a}), "pin-a");
+    mutate(&mux, "room.pin", json!({"room": room_id, "workspace": b}), "pin-b");
+
+    let stash = mutate(&mux, "stash.create", json!({"workspaces": [b]}), "stash-b");
+    let restored = mutate(&mux, "stash.restore", json!({"stash": stash["stash_id"]}), "restore-b");
+    let new_b = restored["workspace_ids"][0].as_str().unwrap().to_string();
+
+    let mut pins = room_pins(&mux, &room_id);
+    pins.sort();
+    let mut expected = vec![a, new_b];
+    expected.sort();
+    assert_eq!(pins, expected, "restored stashed workspace lost its Room pin");
+    mux.shutdown();
+}
