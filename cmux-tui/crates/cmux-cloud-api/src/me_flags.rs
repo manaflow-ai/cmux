@@ -133,9 +133,17 @@ async fn send(
         req = req.json(&p);
     }
     let res = req.send().await.map_err(|e| te(&e))?;
-    let (status, bytes) = (res.status().as_u16(), res.bytes().await.map_err(|e| te(&e))?);
-    if bytes.len() > 256 * 1024 {
+    let mut res = res;
+    let status = res.status().as_u16();
+    if res.content_length().is_some_and(|n| n > 256 * 1024) {
         return Err(te(&"response too large"));
+    }
+    let mut bytes = Vec::new();
+    while let Some(c) = res.chunk().await.map_err(|e| te(&e))? {
+        if bytes.len() + c.len() > 256 * 1024 {
+            return Err(te(&"response too large"));
+        }
+        bytes.extend_from_slice(&c);
     }
     let text = String::from_utf8_lossy(&bytes);
     if !(200..300).contains(&status) {

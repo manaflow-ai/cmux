@@ -144,4 +144,23 @@ import Testing
         forbidden.clear()
         #expect(forbidden.errorMessage == nil)
     }
+
+    @Test func overlappingRefreshAndSaveNeverLeavesFlagsStuckDisabled() async {
+        let gate = AsyncStream.makeStream(of: Void.self)
+        let service = StaffFlagsService(
+            credentials: { .init(baseURL: self.baseURL, bearer: "tok_staff", team: nil) },
+            transport: { req in
+                if req.httpMethod == "GET" { for await _ in gate.stream { break } }
+                return self.response(200, self.staffPayload)
+            }
+        )
+        let load = Task { await service.refresh() }
+        await Task.yield()
+        await service.setOverride(key: "cloud_backend", value: .string("v3"))
+        gate.continuation.finish()
+        await load.value
+        #expect(!service.isLoading)
+        #expect(!service.isSaving)
+        #expect(service.isVisible)
+    }
 }
