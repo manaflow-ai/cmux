@@ -1325,6 +1325,11 @@ path = "tests/test_ci_pr_router_handoff_queue.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_router_same_sha_qkey.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_router_same_sha_qkey.py"
+
+[[test]]
 path = "tests/test_ci_pr_runner_pool.py"
 lane = "linux-guard"
 
